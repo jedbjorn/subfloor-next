@@ -29,22 +29,25 @@ try {
     return (await Promise.all(ids.map(id => page.locator('#' + id).textContent()))).join(' ')
   }
   // The amber notice leads from the drawer to Global settings → Server, with or without a project.
-  async function follow() {
+  async function follow(name) {
     await page.locator('#workspace-home').click()
     const entry = page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Global settings' })
     await entry.waitFor()
-    assert.equal(await described(entry), 'Needs attention soon')
+    // Marked (other Global settings items may outrank the amber notice).
+    assert.match(await described(entry), /^Needs attention/)
+    if (name) await shot(page, name + '-drawer')
     await entry.click()
     const tab = page.getByRole('group', { name: 'Global settings sections' }).getByRole('button', { name: /^Server/ })
     await tab.waitFor()
     assert.equal(await described(tab), 'Update available')
+    if (name) await shot(page, name + '-tabs')
     await tab.click()
     return tab
   }
   if (phase === 'fresh') {
     await page.goto(local + '/')
     await page.getByRole('heading', { name: 'Add your first project' }).waitFor()
-    const tab = await follow()
+    const tab = await follow('no-project')
     await card().getByText(`Version ${version} is available.`).waitFor()
     await card().getByRole('button', { name: 'Update', exact: true }).waitFor()
     await shot(page, 'no-project')
