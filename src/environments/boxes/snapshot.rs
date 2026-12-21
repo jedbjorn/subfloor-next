@@ -1,0 +1,584 @@
+//! Snapshot mode: the host resets a box's VM to its image at every take and
+//! every release, and adopts an owner-picked snapshot as the first image.
+//! Every hypervisor change is marked in the database while it runs, so a
+//! restart in the middle is reported as an unknown outcome, never retried.
+use super::{exclusion, lease};
+use crate::{
+    Api, App, bad, conflict,
+    runner::boxes::{
+        self as transport, Outcome as Ran, Target,
+        hypervisor::{Domain, Hypervisor, Outcome, Owned, Power, Provider, Snapshot},
+    },
+};
+use serde_json::{Value, json};
+use std::time::Duration;
+use uuid::Uuid;
+
+/// How long a guest gets to shut down by itself before the host powers it
+/// off. Only a box that is being reverted anyway is ever powered off.
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(60);
+/// How long a booted box has to answer over Tailscale SSH.
+pub const BOOT_WAIT: Duration = Duration::from_secs(150);
+/// The least free space a box needs to be adopted.
+const FREE_KIB: u64 = 2 * 1024 * 1024;
+
+pub const PICK_VM: &str = "Pick a VM from the list.";
+pub const PICK_SNAPSHOT: &str = "Pick a snapshot from the list.";
+pub const SERVER_SNAPSHOT: &str = "Pick a snapshot the server did not make.";
+pub const OFFLINE: &str = "Pick a snapshot taken with the VM shut off.";
+pub const DOMAIN_TAKEN: &str = "Another test box uses this VM.";
+pub const SHUT_DOWN: &str = "Shut down the VM first.";
+pub const NO_VMS: &str = "The server could not read its VMs.";
+pub const RESET_UNKNOWN: &str = "The host could not confirm the VM reset. Check the VM.";
+pub const RESET_REFUSED: &str = "The VM refused the reset. Check the VM.";
+pub const NO_ANSWER: &str =
+    "The test box did not answer. Check its Tailscale SSH rule and account.";
+pub const SUDO: &str = "The box account needs passwordless sudo.";
+pub const DISK: &str = "The test box needs at least 2 GiB free.";
+pub const CREDENTIALS: &str = "Remove the saved credentials first.";
+pub const SAVE_FAILED: &str = "The host could not save the Fresh image. Check the VM.";
+pub const REREGISTER: &str = "Stop using it as a test box first.";
+pub const CHECKING: &str = "A check is running on this machine. Try again shortly.";
+pub const NO_IMAGE: &str = "This test box has no image yet. Ask the owner.";
+
+/// The VM behind one snapshot box, from owner-onboarded records only.
+pub struct Vm {
+    pub machine: Uuid,
+    pub provider: Provider,
+    pub domain: Domain,
+}
+
+impl Vm {
+    pub async fn load(app: &App, machine: Uuid) -> sqlx::Result<Option<Self>> {
+        let row = sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT hypervisor_id,domain FROM test_boxes WHERE machine_id=$1 AND reset='snapshots'",
+        )
+        .bind(machine)
+        .fetch_optional(&app.db)
+        .await?;
+        Ok(row.and_then(|(hypervisor, domain)| {
+            Some(Self {
+                machine,
+                provider: Provider::for_box(hypervisor)?,
+                domain: Domain::parse(&domain)?,
+            })
+        }))
+    }
+}
+
+/// The current image of a kind, as recorded by the server.
+pub async fn image(app: &App, machine: Uuid, kind: &str) -> sqlx::Result<Option<Snapshot>> {
+    let name = sqlx::query_scalar::<_, String>(
+        "SELECT snapshot FROM box_images WHERE machine_id=$1 AND kind=$2 AND state='current'
+            AND project_id IS NULL",
+    )
+    .bind(machine)
+    .bind(kind)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(name.as_deref().and_then(Snapshot::parse))
+}
+
+/// Why a reset or a boot stopped. Each names the operation for the owner.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The server cannot tell what happened. Never retried by the host.
+    Unknown(&'static str),
+    /// The hypervisor said no.
+    Refused(&'static str),
+    /// The box booted but did not answer in time.
+    NoAnswer,
+}
+
+impl Stop {
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Unknown(_) => "unknown",
+            Self::Refused(_) => "reset_failed",
+            Self::NoAnswer => "no_answer",
+        }
+    }
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Unknown(op) | Self::Refused(op) => op,
+            Self::NoAnswer => "start",
+        }
+    }
+}
+
+async fn mark(app: &App, machine: Uuid, op: Option<Value>) -> sqlx::Result<()> {
+    sqlx::query("UPDATE test_boxes SET operation=$2 WHERE machine_id=$1")
+        .bind(machine)
+        .bind(op)
+        .execute(&app.db)
+        .await?;
+    Ok(())
+}
+
+async fn power(app: &App, machine: Uuid, power: Power) -> sqlx::Result<()> {
+    sqlx::query("UPDATE test_boxes SET power=$2 WHERE machine_id=$1")
+        .bind(machine)
+        .bind(power.as_str())
+        .execute(&app.db)
+        .await?;
+    app.changed();
+    Ok(())
+}
+
+/// Run one hypervisor change with the in-flight marker around it. The
+/// marker stays only if this process dies before the call returns.
+async fn guarded<T>(
+    app: &App,
+    vm: &Vm,
+    op: &'static str,
+    snapshot: Option<&str>,
+    lease: Option<Uuid>,
+    call: impl std::future::Future<Output = Outcome<T>>,
+) -> sqlx::Result<Outcome<T>> {
+    let at = now_seconds();
+    mark(
+        app,
+        vm.machine,
+        Some(json!({"op":op,"snapshot":snapshot,"lease":lease,"at":at})),
+    )
+    .await?;
+    let outcome = call.await;
+    mark(app, vm.machine, None).await?;
+    Ok(outcome)
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Shut the guest down, and power it off if it does not go in time.
+pub async fn power_off(app: &App, vm: &Vm, lease: Option<Uuid>) -> sqlx::Result<Result<(), Stop>> {
+    let p = &vm.provider;
+    let shut = guarded(
+        app,
+        vm,
+        "shutdown",
+        None,
+        lease,
+        p.shutdown(&vm.domain, SHUTDOWN_WAIT),
+    )
+    .await?;
+    match shut {
+        Outcome::Done(true) => {}
+        Outcome::Done(false) | Outcome::Refused => {
+            match guarded(app, vm, "destroy", None, lease, p.destroy(&vm.domain)).await? {
+                Outcome::Done(()) => {}
+                Outcome::Refused => return Ok(Err(Stop::Refused("destroy"))),
+                Outcome::Unknown => return Ok(Err(Stop::Unknown("destroy"))),
+            }
+        }
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("shutdown"))),
+    }
+    power(app, vm.machine, Power::Off).await?;
+    Ok(Ok(()))
+}
+
+/// Power off, revert to the image and leave the VM off. The same steps at
+/// every release, at a take, and when the owner asks.
+pub async fn reset(
+    app: &App,
+    vm: &Vm,
+    image: &Snapshot,
+    lease: Option<Uuid>,
+) -> sqlx::Result<Result<(), Stop>> {
+    if let Err(stop) = power_off(app, vm, lease).await? {
+        return Ok(Err(stop));
+    }
+    let p = &vm.provider;
+    match guarded(
+        app,
+        vm,
+        "revert",
+        Some(image.as_str()),
+        lease,
+        p.revert(&vm.domain, image),
+    )
+    .await?
+    {
+        Outcome::Done(()) => {}
+        Outcome::Refused => return Ok(Err(Stop::Refused("revert"))),
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("revert"))),
+    }
+    // An offline image reverts to a powered-off VM. Anything else is not a
+    // reset the host can vouch for.
+    match p.state(&vm.domain).await {
+        Outcome::Done(Power::Off) => {}
+        Outcome::Done(_) | Outcome::Refused => return Ok(Err(Stop::Refused("revert"))),
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("revert"))),
+    }
+    power(app, vm.machine, Power::Off).await?;
+    Ok(Ok(()))
+}
+
+/// Start the VM and wait for the box to answer as its account.
+pub async fn boot(
+    app: &App,
+    vm: &Vm,
+    target: &Target,
+    lease: Option<Uuid>,
+) -> sqlx::Result<Result<(), Stop>> {
+    match guarded(app, vm, "start", None, lease, vm.provider.start(&vm.domain)).await? {
+        Outcome::Done(()) => {}
+        Outcome::Refused => return Ok(Err(Stop::Refused("start"))),
+        Outcome::Unknown => return Ok(Err(Stop::Unknown("start"))),
+    }
+    power(app, vm.machine, Power::Running).await?;
+    if answer(target, BOOT_WAIT).await {
+        Ok(Ok(()))
+    } else {
+        Ok(Err(Stop::NoAnswer))
+    }
+}
+
+/// Poll the tailnet and then the box itself until it runs a command.
+pub async fn answer(target: &Target, wait: Duration) -> bool {
+    let until = tokio::time::Instant::now() + wait;
+    loop {
+        let online = match transport::status().await {
+            Ok(status) => transport::device(&status, &target.address).is_ok(),
+            Err(_) => false,
+        };
+        if online
+            && let Ok(ran) =
+                transport::exec(target, "true", vec![], 1024, Duration::from_secs(20)).await
+            && ran.outcome == Ran::Exited(0)
+        {
+            return true;
+        }
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// Mark a snapshot box for the owner: one fixed reason and the operation.
+pub async fn blocked(app: &App, machine: Uuid, stop: &Stop) -> sqlx::Result<()> {
+    let power = if matches!(stop, Stop::Unknown(_)) {
+        "unknown"
+    } else {
+        "known"
+    };
+    sqlx::query(
+        "UPDATE test_boxes SET state='needs_look',operation=NULL,
+            power=CASE WHEN $4='unknown' THEN 'unknown' ELSE power END,
+            look=jsonb_build_object('reason',$2::text,'operation',$3::text,'at',extract(epoch FROM now())::bigint),
+            cleanup=jsonb_build_object('result',$2::text,'at',extract(epoch FROM now())::bigint),revision=revision+1
+         WHERE machine_id=$1",
+    )
+    .bind(machine)
+    .bind(stop.reason())
+    .bind(stop.operation())
+    .bind(power)
+    .execute(&app.db)
+    .await?;
+    app.changed();
+    Ok(())
+}
+
+/// A change this server started and never saw finish, as after a restart.
+/// Its outcome is unknown: the box waits for the owner.
+pub async fn interrupted(app: &App, machine: Uuid, op: &str) -> sqlx::Result<()> {
+    let op = match op {
+        "shutdown" => "shutdown",
+        "destroy" => "destroy",
+        "start" => "start",
+        "create" => "create",
+        _ => "revert",
+    };
+    blocked(app, machine, &Stop::Unknown(op)).await?;
+    lease::event(
+        app,
+        machine,
+        "interrupted",
+        None,
+        None,
+        json!({"operation":op}),
+    )
+    .await;
+    Ok(())
+}
+
+// ---------- Adoption ----------
+
+/// The VMs on this server for the registration form. Owner only.
+pub async fn domains(provider: &Provider) -> Api<Vec<Value>> {
+    let Outcome::Done(names) = provider.domains().await else {
+        return Err(conflict(NO_VMS));
+    };
+    let mut out = Vec::new();
+    for name in names.iter().take(64) {
+        let Some(domain) = Domain::parse(name) else {
+            continue;
+        };
+        let power = match provider.state(&domain).await {
+            Outcome::Done(p) => p.as_str(),
+            _ => "unknown",
+        };
+        out.push(json!({"name":name,"power":power}));
+    }
+    Ok(out)
+}
+
+/// A domain the owner picked, checked against the live list.
+pub async fn picked_domain(provider: &Provider, name: &str) -> Api<Domain> {
+    let domain = Domain::parse(name).ok_or_else(|| bad(PICK_VM))?;
+    let Outcome::Done(names) = provider.domains().await else {
+        return Err(conflict(NO_VMS));
+    };
+    if !names.iter().any(|n| n == name) {
+        return Err(bad(PICK_VM));
+    }
+    Ok(domain)
+}
+
+/// The snapshots a box can adopt: taken offline, internal, not the server's.
+pub async fn adoptable(provider: &Provider, domain: &Domain) -> Api<Vec<Value>> {
+    let Outcome::Done(names) = provider.snapshots(domain).await else {
+        return Err(conflict(NO_VMS));
+    };
+    let mut out = Vec::new();
+    for name in names.iter().take(64) {
+        let Some(snapshot) = Snapshot::parse(name) else {
+            continue;
+        };
+        if snapshot.server_owned() {
+            continue;
+        }
+        if let Outcome::Done(info) = provider.info(domain, &snapshot).await
+            && info.offline
+            && info.internal
+        {
+            out.push(json!({"name":name,"created":info.created}));
+        }
+    }
+    Ok(out)
+}
+
+pub struct Adoption<'a> {
+    pub machine: Uuid,
+    pub address: String,
+    pub account: String,
+    pub domain: &'a str,
+    pub snapshot: &'a str,
+}
+
+fn adoption_stop(stop: Stop) -> crate::ApiError {
+    match stop {
+        Stop::Unknown(_) => conflict(RESET_UNKNOWN),
+        Stop::Refused(_) => conflict(RESET_REFUSED),
+        Stop::NoAnswer => bad(NO_ANSWER),
+    }
+}
+
+/// Adopt an owner-picked snapshot as Fresh generation 1: reset to it, boot,
+/// prove the box healthy and free of credentials, reset again and save the
+/// server's own copy offline. The adopted snapshot becomes the recovery
+/// image, never deleted or overwritten. Nothing is recorded on failure.
+pub async fn adopt(app: &App, a: Adoption<'_>) -> Api<()> {
+    let provider = Provider::for_box(crate::environments::HERE).ok_or_else(|| conflict(NO_VMS))?;
+    let domain = picked_domain(&provider, a.domain).await?;
+    let snapshot = Snapshot::parse(a.snapshot).ok_or_else(|| bad(PICK_SNAPSHOT))?;
+    if snapshot.server_owned() {
+        return Err(bad(SERVER_SNAPSHOT));
+    }
+    let Outcome::Done(names) = provider.snapshots(&domain).await else {
+        return Err(conflict(NO_VMS));
+    };
+    if !names.iter().any(|n| n == snapshot.as_str()) {
+        return Err(bad(PICK_SNAPSHOT));
+    }
+    let info = match provider.info(&domain, &snapshot).await {
+        Outcome::Done(info) => info,
+        _ => return Err(conflict(NO_VMS)),
+    };
+    if !info.offline || !info.internal {
+        return Err(bad(OFFLINE));
+    }
+    let taken = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM test_boxes WHERE hypervisor_id=$1 AND domain=$2 AND machine_id<>$3)",
+    )
+    .bind(crate::environments::HERE)
+    .bind(domain.as_str())
+    .bind(a.machine)
+    .fetch_one(&app.db)
+    .await?;
+    if taken {
+        return Err(conflict(DOMAIN_TAKEN));
+    }
+    let status = transport::status()
+        .await
+        .map_err(|_| bad("Check Tailscale on the server."))?;
+    transport::tagged(&status, &a.address).map_err(bad)?;
+    match provider.state(&domain).await {
+        Outcome::Done(Power::Off) => {}
+        Outcome::Done(_) => return Err(conflict(SHUT_DOWN)),
+        _ => return Err(conflict(NO_VMS)),
+    }
+    // The next free generation: never reuse a name already on the VM.
+    let generation = names
+        .iter()
+        .filter_map(|n| Owned::fresh_generation(n))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let fresh = Owned::fresh(generation);
+    let _claim = lease::Claim::take(a.machine)
+        .ok_or_else(|| conflict("The host is already checking this box."))?;
+    {
+        let _gate = exclusion::gate().await;
+        if exclusion::checking(a.machine) {
+            return Err(conflict(CHECKING));
+        }
+    }
+    let vm = Vm {
+        machine: a.machine,
+        provider,
+        domain,
+    };
+    let target = Target {
+        address: a.address,
+        account: a.account.clone(),
+    };
+    // The box row does not exist yet: hypervisor changes here are not
+    // marked, and a failure is reported straight back to the owner.
+    let p = &vm.provider;
+    match p.revert(&vm.domain, &snapshot).await {
+        Outcome::Done(()) => {}
+        Outcome::Refused => return Err(conflict(RESET_REFUSED)),
+        Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
+    }
+    match p.start(&vm.domain).await {
+        Outcome::Done(()) => {}
+        Outcome::Refused => return Err(conflict(RESET_REFUSED)),
+        Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
+    }
+    let health = health(&target).await;
+    // Whatever the health check found, the VM goes back off and back to
+    // the snapshot: nothing from this boot is kept.
+    let off = match p.shutdown(&vm.domain, SHUTDOWN_WAIT).await {
+        Outcome::Done(true) => Ok(()),
+        Outcome::Done(false) | Outcome::Refused => match p.destroy(&vm.domain).await {
+            Outcome::Done(()) => Ok(()),
+            Outcome::Refused => Err(Stop::Refused("destroy")),
+            Outcome::Unknown => Err(Stop::Unknown("destroy")),
+        },
+        Outcome::Unknown => Err(Stop::Unknown("shutdown")),
+    };
+    off.map_err(adoption_stop)?;
+    match p.revert(&vm.domain, &snapshot).await {
+        Outcome::Done(()) => {}
+        Outcome::Refused => return Err(conflict(RESET_REFUSED)),
+        Outcome::Unknown => return Err(conflict(RESET_UNKNOWN)),
+    }
+    let fingerprint = health?;
+    if p.create(&vm.domain, &fresh).await != Outcome::Done(()) {
+        return Err(conflict(SAVE_FAILED));
+    }
+    match p.info(&vm.domain, fresh.snapshot()).await {
+        Outcome::Done(saved) if saved.offline && saved.internal => {}
+        Outcome::Done(_) => {
+            // Not the offline internal image the server asked for: remove
+            // the server's own copy. The adopted snapshot is never touched.
+            let _ = p.delete(&vm.domain, &fresh).await;
+            return Err(conflict(SAVE_FAILED));
+        }
+        _ => return Err(conflict(SAVE_FAILED)),
+    }
+    let mut tx = app.db.begin().await?;
+    let saved = sqlx::query(
+        "INSERT INTO test_boxes(machine_id,reset,account,os,checked_at,hypervisor_id,domain,power)
+         VALUES($1,'snapshots',$2,$3,now(),$4,$5,'off')
+         ON CONFLICT (machine_id) DO UPDATE SET reset='snapshots',account=$2,os=$3,checked_at=now(),
+            hypervisor_id=$4,domain=$5,power='off',reference=NULL,cleanup=NULL,revision=test_boxes.revision+1
+         WHERE test_boxes.reset='rolling' AND test_boxes.state='idle'
+            AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1)",
+    )
+    .bind(a.machine)
+    .bind(&a.account)
+    .bind(json!(fingerprint.get("os")))
+    .bind(crate::environments::HERE)
+    .bind(vm.domain.as_str())
+    .execute(&mut *tx)
+    .await?;
+    if saved.rows_affected() == 0 {
+        return Err(conflict(REREGISTER));
+    }
+    // The adopted snapshot's own age is the image's OS age.
+    sqlx::query(
+        "INSERT INTO box_images(machine_id,kind,gen,snapshot,state,os_checked_at,created_at,proven_at)
+         VALUES($1,'recovery',0,$2,'current',to_timestamp($4),coalesce(to_timestamp($4),now()),now()),
+               ($1,'fresh',$3,$5,'current',coalesce(to_timestamp($4),now()),now(),now())",
+    )
+    .bind(a.machine)
+    .bind(snapshot.as_str())
+    .bind(generation as i32)
+    .bind(info.created.map(|c| c as f64))
+    .bind(fresh.as_str())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    lease::event(
+        app,
+        a.machine,
+        "registered",
+        None,
+        None,
+        json!({"reset":"snapshots","generation":generation}),
+    )
+    .await;
+    app.changed();
+    lease::poke();
+    Ok(())
+}
+
+/// The adoption health check: the box answers as its account, has
+/// passwordless sudo and room to work, and holds no saved credentials.
+async fn health(target: &Target) -> Api<transport::Fingerprint> {
+    if !answer(target, BOOT_WAIT).await {
+        return Err(bad(NO_ANSWER));
+    }
+    let fingerprint = transport::fingerprint(target)
+        .await
+        .map_err(|_| bad(NO_ANSWER))?;
+    if fingerprint.get("limit").is_some_and(|l| l.contains("sudo")) {
+        return Err(bad(SUDO));
+    }
+    if !transport::credentials(&fingerprint).is_empty() {
+        return Err(conflict(CREDENTIALS));
+    }
+    let free = transport::exec(
+        target,
+        "df -Pk \"$HOME\" | awk 'NR==2 {print $4}'",
+        vec![],
+        1024,
+        Duration::from_secs(20),
+    )
+    .await
+    .map_err(|_| bad(NO_ANSWER))?;
+    let kib: u64 = free.stdout.trim().parse().map_err(|_| bad(NO_ANSWER))?;
+    if kib < FREE_KIB {
+        return Err(bad(DISK));
+    }
+    Ok(fingerprint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stops_name_a_reason_and_an_operation() {
+        assert_eq!(Stop::Unknown("revert").reason(), "unknown");
+        assert_eq!(Stop::Unknown("revert").operation(), "revert");
+        assert_eq!(Stop::Refused("destroy").reason(), "reset_failed");
+        assert_eq!(Stop::NoAnswer.reason(), "no_answer");
+    }
+}

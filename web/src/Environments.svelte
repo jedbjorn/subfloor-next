@@ -23,7 +23,7 @@
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
-  import { platforms, kinds, expired, ready, requirements, type EnvironmentView, type Environment, type RequestChange,
+  import { platforms, kinds, expired, ready, requirements, forDev, type EnvironmentView, type Environment, type RequestChange,
     type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
 
   let { view }: { view: EnvironmentView } = $props()
@@ -228,20 +228,23 @@
 {#snippet availability(m: Machine, state: ReturnType<typeof ready> | undefined)}
   {const stale = $derived(expired(m.checked_at, now))}
   {const available = $derived(stale ? null : m.observation?.available)}
+  {const dev = $derived(forDev(m))}
   <div class="health">
     <div class="row wrap">
       <strong class={available ? 'good' : available === false ? 'bad' : 'dim'}>
         {checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown'}
       </strong>
-      {#if state}
+      {#if state && dev}
         <span class="dim">·</span>
         <strong class={state.ready ? 'good' : 'warn'}>{state.ready ? (m.paused ? 'Setup ready' : 'Ready') : stale ? 'Check needed' : 'Not ready'}</strong>
       {:else if m.paused && view === 'Server' && !comparison}
         <strong class="warn">· New work paused</strong>
       {/if}
     </div>
-    <span class="dim small">{state?.detail ?? (stale ? 'Refresh to check this machine.' : m.observation?.detail)}</span>
-    {#if view !== 'Environments'}
+    {#if dev}
+      <span class="dim small">{state?.detail ?? (stale ? 'Refresh to check this machine.' : m.observation?.detail)}</span>
+    {/if}
+    {#if view !== 'Environments' && dev}
       <div class="dim small">{stale ? 'Last runner' : 'Runner'} {m.observation?.runner_version || 'version unknown'} · Connection revision {m.revision}</div>
     {/if}
   </div>
@@ -259,7 +262,7 @@
 {/snippet}
 
 {#snippet setup(m: Machine)}
-  {#if m.kind !== 'local'}
+  {#if m.kind !== 'local' && forDev(m)}
     <details class="small">
       <summary>Runner setup</summary>
       <p>Run as the dev account on this machine. <HelpLink page="tailscale" section="4-pair-the-dev-runner" label="How to pair the runner"/></p>
@@ -432,7 +435,7 @@
               <button class="link dim" onclick={() => edit = { action:'detach', target }}>Detach</button>
             {/if}
             <button class="btn" onclick={() => edit = { action:'edit', target }}>Configure</button>
-            {#if !target.active}
+            {#if !target.active && forDev(target)}
               <button class="btn" onclick={() => edit = { action:'activate', target }}>Use for dev</button>
             {/if}
           </div>

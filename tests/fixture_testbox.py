@@ -71,3 +71,39 @@ def agent(request):
         record["take"] = take()
         record["put"] = sc("put")
         save("die")
+    elif scenario == "snap":
+        record["take"] = sc("take", "fresh", "--why", "install from zero", "--for", "30m", "--wait", "60")
+        record["list"] = sc("list")
+        record["made"] = sc("run", "--", "sh", "-c", "touch ~/made-by-agent && echo made")
+        record["put"] = sc("put")
+        record["git"] = sc("run", "--", "sh", "-c",
+                           "cd ~/work/* && git log --format=%s && git rev-parse --short=12 HEAD && "
+                           "git status --porcelain && cat calculator.py")
+        record["release"] = sc("release")
+        save("snap")
+    elif scenario == "snapdie":
+        record["take"] = sc("take", "fresh", "--why", "crash test", "--wait", "60", status=None)
+        if record["take"].get("state") == "held":
+            record["made"] = sc("run", "--", "touch", "dead-holder-file")
+        save("snapdie")
+    elif scenario == "snaphold":
+        record["take"] = sc("take", "--box", "Snap box", "--why", "release with an injected fault", "--wait", "60")
+        save("snaphold-1")
+        for _ in range(300):
+            if (out / "go").exists():
+                break
+            time.sleep(0.1)
+        record["release"] = sc("release", status=4)
+        save("snaphold-2")
+    elif scenario == "snapready":
+        record["take"] = sc("take", "ready", "--why", "wants deps", "--wait", "5", status=None)
+        save("snapready")
+    elif scenario == "snapblocked":
+        record["take"] = sc("take", "fresh", "--why", "should not get it", "--wait", "20", status=None)
+        save("snapblocked")
+    elif scenario == "live":
+        record["take"] = sc("take", "fresh", "--why", "live snapshot check", "--for", "30m", "--wait", "840")
+        record["run"] = sc("run", "--timeout", "60", "--", "uname", "-s")
+        record["release"] = sc("release")
+        save("live")
+

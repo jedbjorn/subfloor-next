@@ -43,6 +43,36 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 - **Servers to dev and test boxes.** The dev runner uses OpenSSH on TCP 22. Test boxes use Tailscale SSH as the `sf-test` account, so the `ssh` rule names the server as its source.
 - Existing broad grants still apply. Keep production devices out of these rules.
 
+### Test boxes
+
+A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. Then add a tag owner, one grant and one SSH rule. The source is the machine that hosts the Subfloor server, `tag:sf-server`.
+
+```json
+{
+  "tagOwners": {
+    "tag:sf-test": ["admin@example.com"]
+  },
+  "grants": [
+    {
+      "src": ["tag:sf-server"],
+      "dst": ["tag:sf-test"],
+      "ip": ["tcp:22"]
+    }
+  ],
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["tag:sf-server"],
+      "dst": ["tag:sf-test"],
+      "users": ["sf-test"]
+    }
+  ]
+}
+```
+
+- Add no grant with `tag:sf-test` as its source. A test box then reaches nothing on your tailnet.
+- Never give a test box a `prod` tag. Subfloor refuses any device with one.
+
 ## 2. Connect people to the server
 
 ### Pair the host and use official sign-in

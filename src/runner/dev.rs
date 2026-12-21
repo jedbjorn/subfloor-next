@@ -685,6 +685,16 @@ impl Remote {
             !named || (probe["named_checks"] == true && current(packs, &probe["pack_versions"])),
             "Update the paired runner to enable named checks."
         );
+        // A test box being reset is never also running a check.
+        let _check = if m.kind == "local" {
+            None
+        } else {
+            Some(
+                crate::environments::boxes::exclusion::begin(&self.db, m.id)
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+            )
+        };
         let pack = checkout.export(tree).await?;
         let target = m.preflight(&self.state).await?;
         // Reconfirm the grant just before any project bytes leave the server.
