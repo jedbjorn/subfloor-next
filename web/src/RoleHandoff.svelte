@@ -7,7 +7,7 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Checkbox } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -75,8 +75,8 @@
       <div class="field">
         <div class="row wrap">
           <h3 class="grow">From {ws.role}</h3>
-          {#if !run.job_parent}<label><input type="checkbox" bind:checked={includeRequest}/>Request</label>{/if}
-          <label><input type="checkbox" bind:checked={includeAnswer}/>Answer</label>
+          {#if !run.job_parent}<Checkbox bind:checked={includeRequest}>Request</Checkbox>{/if}
+          <Checkbox bind:checked={includeAnswer}>Answer</Checkbox>
         </div>
         {#if includeRequest && previous}<p class="small dim">Earlier quotes omitted.</p>{/if}
         {#if includeRequest && !run.job_parent && request.shortened}<p class="small warn">Request · {request.shortened}</p>{/if}
@@ -105,8 +105,7 @@
 <style>
   .fields { overflow-wrap: anywhere; gap: 14px }
   .segments button { flex: 1; min-height: 32px; font-family: var(--mono) }
-  label:not(.field) { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; min-height: 32px }
-  input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent) }
+  .fields :global(.check) { gap: 5px; font-size: 12px; min-height: 32px }
   .context { font: 12px/1.5 var(--mono); height: min(27dvh, 250px); border-color: var(--line); color: var(--soft) }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   @media (max-width: 600px) {

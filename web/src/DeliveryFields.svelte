@@ -31,6 +31,7 @@
   import ModelPicker from './ModelPicker.svelte'
   import JobWake from './JobWake.svelte'
   import CheckSequence from './CheckSequence.svelte'
+  import { Checkbox } from './lib/ui'
 
   let { project, pause, choice = $bindable(), assignment, development, mixed = false, canWake = false, singleUnit = false, wake = $bindable(false) }: {
     pause: () => Parameters<typeof devSetup.open>[1]
@@ -82,9 +83,9 @@
       {/if}
     </section>
     <section>
-      <label class="row"><input type="checkbox" checked={choice.drive} disabled={(!choice.drive && (!hasCheck || !hasDrive)) || wakeOnly}
+      <Checkbox checked={choice.drive} disabled={(!choice.drive && (!hasCheck || !hasDrive)) || wakeOnly}
         title={!hasCheck || !hasDrive ? 'Set up dev environment for Live drive' : undefined}
-        onchange={e => { choice.drive = e.currentTarget.checked; if (choice.drive) review(true) }}/> Live drive</label>
+        onchange={e => { choice.drive = e.currentTarget.checked; if (choice.drive) review(true) }}>Live drive</Checkbox>
       {#if hasDrive}
         <details><summary>Saved scenario · Proof expires in 24h</summary><code>{project.live_drive}</code></details>
       {/if}
@@ -101,13 +102,13 @@
     {#if sprint}
       <h3 class="flow mono">{planning ? 'PLN → DEV → REV → PLN' : choice.review ? 'DEV → REV' : 'DEV only'}</h3>
       <section>
-        <label class="row"><input type="checkbox" checked={planning} disabled={(!hasCheck && !planning) || wakeOnly}
+        <Checkbox checked={planning} disabled={(!hasCheck && !planning) || wakeOnly}
           onchange={e => {
             choice.plan = e.currentTarget.checked
             choice.editingPln = false
             if (choice.plan) review(true)
             else choice.maxUnits = 1
-          }}/> Plan and conclude with PLN</label>
+          }}>Plan and conclude with PLN</Checkbox>
         {#if planning}
           <ModelPicker role="PLN" bind:selection={choice.planner} sprint bind:editing={choice.editingPln}/>
         {/if}
@@ -117,8 +118,8 @@
       {@render development()}
     </section>
     <section>
-      <label class="row"><input type="checkbox" disabled={(!hasCheck && !choice.review) || wakeOnly} checked={choice.review}
-        onchange={e => review(e.currentTarget.checked)}/> Independent review with REV</label>
+      <Checkbox disabled={(!hasCheck && !choice.review) || wakeOnly} checked={choice.review}
+        onchange={e => review(e.currentTarget.checked)}>Independent review with REV</Checkbox>
       {#if choice.review}
         <ModelPicker role="REV" bind:selection={choice.reviewer} {sprint} build={!sprint} bind:editing={choice.editingRev}/>
         {#if choice.drive}
@@ -154,8 +155,7 @@
   .flow { color: var(--accent) }
   code { display: block; font-size: 12px; color: var(--soft); white-space: pre-wrap; max-height: 9em; overflow-y: auto }
   summary { cursor: pointer; font-size: 12px; color: var(--accent) }
-  label { cursor: pointer; min-height: 28px }
-  input { flex: none; width: 15px; height: 15px; accent-color: var(--accent) }
+  label, .options :global(.check) { min-height: 28px }
   .allowance { flex-wrap: wrap; font-size: 12px; margin-block: 4px; justify-content: space-between }
   select { width: auto; font-size: 12px; padding: 5px }
   .limits { color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; gap: 5px 16px }
@@ -166,7 +166,7 @@
     .limits span:last-child { margin-left: auto }
   }
   @media (max-width: 600px) {
-    label { min-height: 36px }
+    label, .options :global(.check) { min-height: 36px }
     .sprint .column + .column { border-top: 1px solid var(--line); padding-top: 12px }
   }
 </style>

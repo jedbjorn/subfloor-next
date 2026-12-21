@@ -4,6 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { workloads, type Lead } from './models.svelte'
   import { helperChoices, helperLabel, fallbackLabel, matchesGrant, sameChoice, type HelperChoice, type HelperGrant } from './mixed'
+  import { Checkbox } from './lib/ui'
 
   let { lead, switching, current, apply, close, onChooseLead }: {
     lead: Lead; switching: boolean; current?: HelperGrant
@@ -35,7 +36,7 @@
       <div class="choices" role="group" aria-label="Allowed DEV presets">
         {#each initial.choices as choice}
           <label class={{ selected: selected.includes(choice.workload) }}>
-            <input type="checkbox" bind:group={selected} value={choice.workload}/>
+            <Checkbox bind:group={selected} value={choice.workload}/>
             <span>
               <strong>{workloads[choice.workload]}</strong>
               <span>{helperLabel(choice.expected)}</span>
@@ -67,7 +68,7 @@
     border-radius: 9px; background: var(--canvas); padding: 9px 12px }
   label:hover, .selected { border-color: var(--accent) }
   .selected { background: var(--selection) }
-  input { margin: 2px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--accent) }
+  label :global(input) { margin-top: 2px }
   span span, small { display: block; color: var(--soft); font-size: 12px; font-weight: 400 }
   .choices .link { justify-self: end; font-size: 12px }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }

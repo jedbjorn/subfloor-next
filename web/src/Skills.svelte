@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -205,7 +205,7 @@
             {/each}
           </select>
         </label>
-        <label class="row enabled"><input type="checkbox" bind:checked={draft.enabled}/>Enabled</label>
+        <Checkbox bind:checked={draft.enabled} class="enabled">Enabled</Checkbox>
       </div>
       <div class="field">
         <div class="row wrap">
@@ -218,7 +218,7 @@
         {#if selected}
           <div class="members">
             {#each data.members as login}
-              <label class="row"><input type="checkbox" bind:group={draft.users} value={login}/>{person(login)}</label>
+              <Checkbox bind:group={draft.users} value={login}>{person(login)}</Checkbox>
             {/each}
           </div>
           {#if !draft.users.length}<small>Select at least one member.</small>{/if}
@@ -247,10 +247,9 @@
   .instructions { margin: 12px 0 4px 24px; padding: 12px; border-radius: 7px; background: var(--bg); font-size: 13px }
   .instructions p { margin-bottom: 12px }
   .controls { gap: 4px; margin-top: 5px }
-  .enabled { margin: 26px 0 0 12px }
-  input[type=checkbox] { width: auto; accent-color: var(--accent) }
+  .fields :global(.enabled) { margin: 26px 0 0 12px }
   .members { max-height: 150px; overflow: auto; padding: 6px 12px; background: var(--bg); border-radius: 7px }
-  .members label { cursor: pointer; padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
+  .members :global(.check) { padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
   @media (max-width: 650px) {
     article { flex-direction: column; gap: 3px }
     details { width: 100% }

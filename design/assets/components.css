@@ -144,7 +144,7 @@
 .field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
 /* ---- checkbox: a choice in a form, or a pick from a list. The browser's own box in the system's
    blue, 16 px, with its words beside it as the label. ---- */
-.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }
 .check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
 .check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .check:has(input:disabled) { color: var(--dim); cursor: default; }

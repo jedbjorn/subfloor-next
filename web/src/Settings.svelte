@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -167,10 +167,7 @@
                   </select>
                 </label>
               </div>
-              <label class="row direct">
-                <input type="checkbox" bind:checked={converter_direct}/>
-                Open Markdown files from chat directly in MD Converter
-              </label>
+              <Checkbox bind:checked={converter_direct} class="direct">Open Markdown files from chat directly in MD Converter</Checkbox>
               <h3>Quick preview</h3>
               <div class="pair">
                 <label class="field">Profile
@@ -212,7 +209,6 @@
   h2 { margin-bottom: 20px }
   h3 + p { margin-top: 5px }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  .direct { line-height: 1.4; font-weight: 400; cursor: pointer }
-  .direct input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0 }
+  form :global(.direct) { line-height: 1.4; font-weight: 400 }
   @media (max-width: 750px) { .panels { grid-template-columns: minmax(0,1fr) } }
 </style>

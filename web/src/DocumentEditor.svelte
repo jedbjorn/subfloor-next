@@ -9,7 +9,7 @@
   import { featureFor, openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
-  import { Button, Segmented } from './lib/ui'
+  import { Button, Checkbox, Segmented } from './lib/ui'
 
   let { doc, restore, source, feature, close, saved }: {
     doc?: SavedDoc
@@ -124,7 +124,7 @@
     <footer class="row wrap">
       <span class="row dim small grow"><Users size={15}/>Shared with everyone in {ws.project!.name}</span>
       {#if existing}
-        <label class="row"><input type="checkbox" bind:checked={retired}/> Retired</label>
+        <Checkbox bind:checked={retired}>Retired</Checkbox>
       {/if}
       <Button type="button" onclick={cancel}>Cancel</Button>
       <Button type="submit" variant="primary" disabled={!title.trim() || !body.trim() || busy || stale || !!missing}>
@@ -151,8 +151,7 @@
   .preview, textarea { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: 10px }
   textarea { background: var(--panel); padding: 18px; font-size: 14px; line-height: 1.7; resize: none }
   footer span { overflow-wrap: anywhere }
-  footer input { width: auto; accent-color: var(--accent) }
-  footer label { font-size: 12px; color: var(--soft); margin-right: 10px }
+  footer :global(.check) { font-size: 12px; color: var(--soft); margin-right: 10px }
   @media (max-width: 600px) {
     .top .grow, footer .grow { flex-basis: 100% }
     footer { justify-content: flex-end }

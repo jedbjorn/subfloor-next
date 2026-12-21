@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
@@ -164,9 +164,7 @@
 {#snippet follow()}
   <div class="follow">
     <div class="row wrap">
-      <label class="row grow"><input type="checkbox" disabled={!canFollow} bind:checked={following}/>
-        Follow latest {family || 'release'}
-      </label>
+      <Checkbox class="grow" disabled={!canFollow} bind:checked={following}>Follow latest {family || 'release'}</Checkbox>
     </div>
     <p class="small dim">
       {#if canFollow}Refresh Codex updates this preset for new work.
@@ -182,15 +180,13 @@
       {#if provider === 'codex'}{@render follow()}{/if}
       {#if provider !== 'opencode'}
         <div class="fallback fields">
-          <label class="row"><input type="checkbox" bind:checked={useFallback}/>
-            Switch to {providers[alternate]} at 90% usage
-          </label>
+          <Checkbox bind:checked={useFallback}>Switch to {providers[alternate]} at 90% usage</Checkbox>
           {#if useFallback}
             <p class="small dim">New turns can share chat history and project context with {providers[alternate]}.</p>
             <LeadFields role={editing.role} provider={alternate} bind:model={secondModel} bind:effort={secondEffort}
               inherited={models.host(alternate)} source="the host" alternate/>
             {#if alternate === 'codex'}{@render follow()}{/if}
-            <label class="row"><input type="checkbox" bind:checked={unknown}/> Allow fallback with unknown usage</label>
+            <Checkbox bind:checked={unknown}>Allow fallback with unknown usage</Checkbox>
           {/if}
         </div>
       {/if}
@@ -214,8 +210,7 @@
   .buttons { gap: 14px }
   .reset { margin-right: auto }
   .fallback { padding-block: 14px; border-block: 1px solid var(--line); gap: 10px }
-  input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent) }
-  .follow p { margin-left: 23px }
+  .follow p { margin-left: 24px }
   @media (max-width: 720px) {
     .role { grid-template-columns: minmax(0,1fr) auto; gap: 7px }
     .role > .row:first-child { flex-wrap: wrap }

@@ -5,6 +5,7 @@
   import { reference } from './references'
   import { matches } from './search'
   import type { Entry, Report } from './legacy'
+  import { Checkbox } from './lib/ui'
 
   let { report }: { report: Report } = $props()
   let counts = $derived(report.counts)
@@ -105,7 +106,7 @@
     </select>
     <small class="dim grow">{results.length} of {rows.length}</small>
     {#if !preview}
-      <label class="row"><input type="checkbox" bind:checked={ids}/> Show Next IDs</label>
+      <Checkbox bind:checked={ids} class="ids">Show Next IDs</Checkbox>
     {/if}
   </div>
   {#each results.slice(0, limit) as item}
@@ -150,8 +151,7 @@
   .filters { background: var(--bg) }
   .filters input[type=search] { width: min(100%, 260px) }
   .filters select { width: auto; margin-right: 6px }
-  label { font-size: 12px }
-  input[type=checkbox] { width: auto; accent-color: var(--accent) }
+  .filters :global(.ids) { font-size: 12px }
   article { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) auto; align-items: baseline }
   .title { display: grid; gap: 4px; justify-items: start; grid-template-columns: minmax(0,1fr) }
   .title p { white-space: pre-wrap; font-size: 13px }

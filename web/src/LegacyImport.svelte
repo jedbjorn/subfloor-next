@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import { onMount, untrack } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import FileUp from '@lucide/svelte/icons/file-up'
@@ -193,10 +193,9 @@
           <p>Future chats may use roadmap details and linked drafts.</p>
           {#if current}
             <div class="choice">
-              <label class="row">
-                <input type="checkbox" checked={report.activate} onchange={e => run('preview', e.currentTarget.checked)}/>
+              <Checkbox checked={report.activate} onchange={e => run('preview', e.currentTarget.checked)}>
                 Activate all current decisions ({current})
-              </label>
+              </Checkbox>
               <p class={report.activate ? 'warn' : 'dim'}>{report.activate
                 ? 'Agents may receive these decisions.' : 'Import as proposals by default.'}</p>
               {#if report.counts.crowded_features}
@@ -275,10 +274,9 @@
   code { font-size: 12px }
   .command { display: block; padding: 8px 10px; background: var(--bg); border-radius: 6px; user-select: all }
   input[type=file] { display: none }
-  input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
   .choice { padding: 12px 14px; background: var(--bg); border-radius: 8px }
   .choice p { font-size: 12px; margin-top: 4px }
-  label, summary { cursor: pointer }
+  summary { cursor: pointer }
   details { font-size: 12px; color: var(--soft) }
   summary { color: var(--accent) }
   .metadata { margin-top: 10px; display: grid; gap: 6px }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Pencil from '@lucide/svelte/icons/pencil'
   import Plus from '@lucide/svelte/icons/plus'
@@ -124,7 +124,7 @@
           <summary>Blockers · {blockers.length}</summary>
           <div class="choices">
             {#each ws.plan.features.filter(f => f.id !== feature?.id) as other}
-              <label class="row"><input type="checkbox" value={other.id} bind:group={blockers}/>{featureLabel(other)}</label>
+              <Checkbox value={other.id} bind:group={blockers}>{featureLabel(other)}</Checkbox>
             {:else}
               <small class="dim">No other features yet.</small>
             {/each}
@@ -136,10 +136,9 @@
             {#each choices as d (d.id)}
               {const decision = $derived(byId.get(d.id))}
               {const text = $derived(decision && rulingText(decision))}
-              <label class="row">
-                <input type="checkbox" value={d.id} bind:group={decisions} aria-label={reference(d, 'Decision')}/>
+              <Checkbox value={d.id} bind:group={decisions} aria-label={reference(d, 'Decision')}>
                 <span>{reference(d, 'Decision')}{#if text}<small class="dim">{text}</small>{/if}</span>
-              </label>
+              </Checkbox>
             {:else}
               <small class="dim">No active decisions yet.</small>
             {/each}
@@ -251,9 +250,8 @@
   .fields { overflow-wrap: anywhere }
   .alert { margin-bottom: 12px }
   .choices { max-height: 150px; overflow: auto; margin: 8px 0 }
-  .choices label small { display: block; white-space: pre-wrap }
-  .choices label { padding: 5px 0; font-weight: 400; color: var(--soft); cursor: pointer }
-  input[type=checkbox] { width: auto; flex: none; accent-color: var(--accent) }
+  .choices :global(.check small) { display: block; white-space: pre-wrap }
+  .choices :global(.check) { padding: 5px 0; font-weight: 400; color: var(--soft) }
   summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--soft) }
   h2 { margin: 9px 0; font-size: 20px }
   section { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px }

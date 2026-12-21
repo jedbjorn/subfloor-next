@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Checkbox, Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -113,11 +113,10 @@
   {#if done}<p class="good" role="status">{done}</p>{/if}
   {#if pickable.length > 1}
     <div class="bulk surface row wrap">
-      <label class="row">
-        <input type="checkbox" bind:this={everything} checked={chosen.length === pickable.length}
-          onchange={e => pickAll(e.currentTarget.checked)}/>
+      <Checkbox bind:element={everything} checked={chosen.length === pickable.length}
+        onchange={e => pickAll(e.currentTarget.checked)}>
         {chosen.length ? chosen.length + ' of ' + pickable.length + ' selected' : 'Select all ' + pickable.length + ' proposed'}
-      </label>
+      </Checkbox>
       <span class="grow"></span>
       {#if chosen.length}
         <button class="link" onclick={() => pickAll(false)}>Clear</button>
@@ -129,7 +128,7 @@
     <article class={['surface record',{ selected: item.id === ws.route.decision }]} id={'decision-' + item.id}>
       <div class="row wrap meta">
         {#if admin && item.status === 'proposed' && pickable.length > 1}
-          <input type="checkbox" aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
+          <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
         {/if}
         <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
         <span class="truncate">{item.author}</span>
@@ -211,8 +210,6 @@
   .fields { overflow-wrap: anywhere }
   .selected { border-color: var(--accent) }
   .bulk { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }
-  .bulk label, .bulk input, .meta input { cursor: pointer }
-  input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
   .meta { color: var(--dim); font-size: 12px; gap: 12px }
   .original { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
 </style>

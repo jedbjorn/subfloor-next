@@ -4,7 +4,7 @@
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import { models, describeLead, type Lead, type Provider } from './models.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Checkbox } from './lib/ui'
 
   let { current, saved, saving, apply, close }: {
     current: Lead; saved: Lead; saving: boolean; apply: (choice: Lead, save: boolean) => void; close: () => void
@@ -22,7 +22,7 @@
     <LeadFields role="OPS" search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>
     {#if issue}<p class="small warn" role="status">{issue}</p>{/if}
     <p class="small dim">Your next send shares recent chat history.</p>
-    <label class="row"><input type="checkbox" bind:checked={save}/> Also use for new DevOps chats</label>
+    <Checkbox bind:checked={save}>Also use for new DevOps chats</Checkbox>
     <div class="actions">
       <Button onclick={() => apply(saved, false)}>Use default</Button>
       <Button variant="primary" disabled={!!issue} onclick={() => apply({ provider, model: model.trim() || null, effort: effort || null }, save)}>Apply to chat</Button>
@@ -32,6 +32,4 @@
 
 <style>
   .fields { gap: 10px; overflow-wrap: anywhere }
-  input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent) }
-  label { font-size: 13px; cursor: pointer }
 </style>

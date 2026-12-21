@@ -8,7 +8,7 @@
   import { modes as ciModes } from './github'
   import { describeLead, type Provider } from './models.svelte'
   import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
-  import { Button } from './lib/ui'
+  import { Button, Checkbox } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled }: {
     choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
@@ -120,10 +120,7 @@
           {/if}
         </div>
         {#if overlap}
-          <label class="row">
-            <input type="checkbox" bind:checked={checked}/>
-            I checked open Dependabot PRs for overlap.
-          </label>
+          <Checkbox bind:checked={checked}>I checked open Dependabot PRs for overlap.</Checkbox>
         {/if}
       {:else}
         <h3>New alerts · highest severity first</h3>
@@ -157,5 +154,4 @@
   .fields { font-size: 13px; overflow-wrap: anywhere; color: var(--soft); gap: 14px }
   .facts { background: var(--canvas); border-radius: 8px; padding: 12px; line-height: 1.75 }
   h3 { color: var(--ink) }
-  input[type=checkbox] { width: 16px; height: 16px; flex: none }
 </style>

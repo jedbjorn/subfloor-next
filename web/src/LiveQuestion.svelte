@@ -143,7 +143,6 @@
   @media (hover: hover) { label:hover { background: var(--hover) } }
   label.selected { border-color: var(--blue-edge); background: var(--selection) }
   label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
-  label input { flex: none; width: 17px; height: 17px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer }
   input { scroll-margin-block: 36px 138px }
   input[type=text] { margin-top: 8px }
   footer {

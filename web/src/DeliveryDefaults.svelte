@@ -8,7 +8,7 @@
   import { models, workloads } from './models.svelte'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Segmented } from './lib/ui'
+  import { Button, Checkbox, Segmented } from './lib/ui'
 
   let { close }: { close: (saved?: boolean) => void } = $props()
   const resume = untrack(() => devSetup.paused?.defaults)
@@ -73,12 +73,11 @@
             <summary>Mixed helpers · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
             <p class="dim">Up to 5 paid calls. DEV shares text with the latest presets and fallbacks.</p>
             {#each options as option}
-              <label class="row">
-                <input type="checkbox" value={option.workload} bind:group={values[slot].helpers}/>
+              <Checkbox value={option.workload} bind:group={values[slot].helpers}>
                 <span>{workloads[option.workload]} · {helperLabel(option.expected)}
                   {#if option.expected_fallback}<br/>{fallbackLabel(option.expected_fallback)}{/if}
                 </span>
-              </label>
+              </Checkbox>
             {/each}
             {#if policy.helpers.length}
               <button class="link" onclick={() => policy.helpers = []}>Turn off mixed helpers</button>
@@ -127,9 +126,9 @@
 
 {#snippet checks(policy: Policy, name: string)}
   <div class="row wrap">
-    <label class="row"><input type="checkbox" checked={policy.live_drive} aria-label={name + ' Live drive'}
+    <Checkbox checked={policy.live_drive} aria-label={name + ' Live drive'}
       title={needsDrive ? 'Set up dev environment for Live drive' : undefined}
-      onchange={e => drive(policy, e.currentTarget.checked)}/>Live drive</label>
+      onchange={e => drive(policy, e.currentTarget.checked)}>Live drive</Checkbox>
     {#if policy.live_drive}
       <span class="dim">Includes up to {policy.repairs} automatic {policy.repairs === 1 ? 'repair' : 'repairs'}</span>
     {:else}
@@ -150,8 +149,7 @@
   section, summary { font-size: 12px }
   details p { margin: 6px 0 }
   summary { cursor: pointer; color: var(--accent) }
-  label { min-height: 30px; cursor: pointer }
-  input { flex: none; width: 15px; height: 15px; accent-color: var(--accent) }
+  label, .fields :global(.check) { min-height: 30px }
   select { width: auto; margin-left: auto; font-size: 12px; padding: 5px }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   .warn.small { padding: 6px 18px }
