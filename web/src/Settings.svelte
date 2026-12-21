@@ -11,6 +11,7 @@
   import Vault from './Vault.svelte'
   import Research from './Research.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
+  import ServerUpdate from './ServerUpdate.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
@@ -21,7 +22,13 @@
   import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  let globalSection = $state<'general' | 'connections' | 'vault' | 'research'>('general')
+  type GlobalSection = 'general' | 'connections' | 'vault' | 'research' | 'server'
+  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : 'general')
+  /** Server is in the address too: an update reloads the page and lands there again. */
+  function show(next: GlobalSection) {
+    globalSection = next
+    ws.navigate({ global: next === 'server' ? 'server' : '1' })
+  }
   /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
   let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
@@ -59,7 +66,7 @@
 {#snippet flag(area: string)}
   {#if areas[area] !== 'none'}
     <Badge kind="settings" size="inline" level={areas[area]} decorative/>
-    <span id={'settings-' + area + '-status'} hidden>{levelLabels[areas[area]]}</span>
+    <span id={'settings-' + area + '-status'} hidden>{area === 'server' ? 'Update available' : levelLabels[areas[area]]}</span>
   {/if}
 {/snippet}
 {#snippet sections()}
@@ -101,15 +108,19 @@
     {#if global}
       <div class="page-tools">
         <Tabs label="Global settings sections">
-          <NavItem pressed={globalSection === 'general'} onclick={() => globalSection = 'general'}>General</NavItem>
-          <NavItem pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}
+          <NavItem pressed={globalSection === 'general'} onclick={() => show('general')}>General</NavItem>
+          <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
           {#if ws.data!.is_owner}
-            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; globalSection = 'vault' }}
+            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
               aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
           {/if}
-          <NavItem pressed={globalSection === 'research'} onclick={() => globalSection = 'research'}
+          <NavItem pressed={globalSection === 'research'} onclick={() => show('research')}
             aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
+          {#if ws.data!.is_owner}
+            <NavItem pressed={globalSection === 'server'} onclick={() => show('server')}
+              aria-describedby={areas.server === 'none' ? undefined : 'settings-server-status'}>Server{@render flag('server')}</NavItem>
+          {/if}
         </Tabs>
       </div>
     {:else}
@@ -131,6 +142,8 @@
       <Vault add={vaultAdd}/>
     {:else if section === 'research' && global}
       <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
+    {:else if section === 'server' && global && ws.data?.is_owner}
+      <ServerUpdate/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
     {:else}

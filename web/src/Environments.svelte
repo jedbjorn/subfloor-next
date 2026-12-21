@@ -20,7 +20,6 @@
   import MachineFit from './MachineFit.svelte'
   import MachineRequestEditor from './MachineRequestEditor.svelte'
   import OutputStorage from './OutputStorage.svelte'
-  import ServerUpdate from './ServerUpdate.svelte'
   import EnvironmentEditor from './EnvironmentEditor.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { api, ApiError, message, timestamp } from './api'
@@ -322,7 +321,6 @@
       <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
     </div>
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
-    {#if owner && !comparison}<ServerUpdate/>{/if}
     {#if requests.length || comparison}
       <Card as="section" pad class="requests" aria-label="Dev machine requests">
         <div class="row wrap">

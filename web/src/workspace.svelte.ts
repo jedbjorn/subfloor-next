@@ -22,7 +22,8 @@ type Location = {
   integration?: '1'
   output?: string
   ops?: '1'
-  global?: '1'
+  /** Global settings; 'server' opens its Server section (kept across the reload after an update). */
+  global?: '1' | 'server'
   research?: '1'
   /** A research run to open on the Research page, by number or id. */
   run?: string
@@ -115,8 +116,8 @@ function readLocation(): Location {
       && params.get('integration') === '1' ? '1' : undefined,
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
-    global: params.get('global') === '1' && params.get('ops') !== '1' ? '1' : undefined,
-    research: params.get('research') === '1' && params.get('ops') !== '1' && params.get('global') !== '1' ? '1' : undefined,
+    global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server' : undefined,
+    research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
   }
 }
