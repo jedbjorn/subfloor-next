@@ -1,0 +1,302 @@
+//! Settings-level notifications for the navigation drawer. Each source hands
+//! over plain facts (status words, expiry times); every threshold lives here.
+//! Polled by the web app, so sources must answer from cheap reads or caches.
+use crate::{
+    Api, App,
+    auth::{LOCAL, LocalConnection, Operator},
+};
+use axum::{
+    Json, Router,
+    extract::{Extension, State},
+    routing::get,
+};
+use serde::Serialize;
+use serde_json::json;
+use uuid::Uuid;
+
+pub fn routes() -> Router<App> {
+    Router::new().route("/api/attention", get(list))
+}
+
+const DAY: i64 = 86_400;
+/// A Claude sign-in this close to its end turns amber.
+const SIGN_IN_WARN: i64 = 7 * DAY;
+/// A vault entry this close to its expiry turns amber.
+const VAULT_WARN: i64 = 14 * DAY;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Level {
+    Amber,
+    Red,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(crate) struct Item {
+    area: &'static str,
+    source: &'static str,
+    level: Level,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<Uuid>,
+}
+
+/// Red within a day of `until` (or past it), amber within `warn`.
+fn countdown(until: i64, now: i64, warn: i64) -> Option<Level> {
+    let left = until - now;
+    if left <= DAY {
+        Some(Level::Red)
+    } else if left <= warn {
+        Some(Level::Amber)
+    } else {
+        None
+    }
+}
+
+/// The owner's own sign-ins: any break is red. A member's fresh profile starts
+/// signed out and they may only use OpenCode, so only a nearing end counts.
+fn claude_level(status: &str, expires: Option<i64>, now: i64, owner: bool) -> Option<Level> {
+    match status {
+        "connected" => expires.and_then(|at| countdown(at, now, SIGN_IN_WARN)),
+        "disconnected" | "unavailable" if owner => Some(Level::Red),
+        _ => None,
+    }
+}
+
+/// Codex and GitHub: only an installed CLI that is signed out. Not installed
+/// ("missing") means the owner does not use it.
+fn cli_level(status: Option<&str>, owner: bool) -> Option<Level> {
+    (owner && status == Some("disconnected")).then_some(Level::Red)
+}
+
+fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bool) -> Vec<Item> {
+    let item = |source, level, until| Item {
+        area: "connections",
+        source,
+        level,
+        until,
+        project: None,
+    };
+    let mut items = Vec::new();
+    if let Some(level) = claude_level(accounts.claude, accounts.claude_expires, now, owner) {
+        items.push(item("claude-sign-in", level, accounts.claude_expires));
+    }
+    if let Some(level) = cli_level(Some(accounts.codex), owner) {
+        items.push(item("codex-sign-in", level, None));
+    }
+    if let Some(level) = cli_level(accounts.github, owner) {
+        items.push(item("github-sign-in", level, None));
+    }
+    items
+}
+
+fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<Item> {
+    let mut items = Vec::new();
+    if locked {
+        items.push(Item {
+            area: "vault",
+            source: "vault-locked",
+            level: Level::Red,
+            until: None,
+            project: None,
+        });
+    }
+    for entry in entries {
+        let area = if entry.project_id.is_some() {
+            "tokens"
+        } else {
+            "vault"
+        };
+        let item = |source, level, until| Item {
+            area,
+            source,
+            level,
+            until,
+            project: entry.project_id,
+        };
+        if entry.rejected {
+            items.push(item("vault-rejected", Level::Red, None));
+        }
+        if entry.unreadable && !locked {
+            items.push(item("vault-unreadable", Level::Red, None));
+        }
+        if let Some(at) = entry.expires_at
+            && let Some(level) = countdown(at, now, VAULT_WARN)
+        {
+            items.push(item("vault-expiry", level, Some(at)));
+        }
+    }
+    items
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+async fn list(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Extension(LocalConnection(local)): Extension<LocalConnection>,
+) -> Api {
+    let owner = login == LOCAL;
+    let mut items = Vec::new();
+    if let Some(accounts) = crate::connections::accounts(&app, &login, local).await {
+        items.extend(connection_items(&accounts, now(), owner));
+    }
+    // The vault is the owner's alone; members never learn it exists.
+    if owner && let Some((locked, entries)) = crate::vault::notices().await {
+        items.extend(vault_items(locked, &entries, now()));
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{connections::Accounts, vault::Notice};
+
+    const NOW: i64 = 1_800_000_000;
+    const HOUR: i64 = 3600;
+
+    fn accounts(claude: &'static str, expires: Option<i64>) -> Accounts {
+        Accounts {
+            codex: "connected",
+            claude,
+            claude_expires: expires,
+            github: Some("connected"),
+        }
+    }
+    fn levels(items: &[Item]) -> Vec<(&'static str, &'static str, Level)> {
+        items.iter().map(|i| (i.area, i.source, i.level)).collect()
+    }
+
+    #[test]
+    fn claude_sign_in_thresholds() {
+        let at = |left: i64| claude_level("connected", Some(NOW + left), NOW, true);
+        assert_eq!(at(8 * DAY), None);
+        assert_eq!(at(7 * DAY + 1), None);
+        assert_eq!(at(7 * DAY), Some(Level::Amber));
+        assert_eq!(at(3 * DAY), Some(Level::Amber));
+        assert_eq!(at(DAY + 1), Some(Level::Amber));
+        assert_eq!(at(DAY), Some(Level::Red));
+        assert_eq!(at(12 * HOUR), Some(Level::Red));
+        assert_eq!(at(0), Some(Level::Red));
+        assert_eq!(at(-DAY), Some(Level::Red), "lapsed");
+        assert_eq!(claude_level("connected", None, NOW, true), None);
+        assert_eq!(
+            claude_level("disconnected", None, NOW, true),
+            Some(Level::Red)
+        );
+        assert_eq!(
+            claude_level("unavailable", None, NOW, true),
+            Some(Level::Red)
+        );
+        assert_eq!(claude_level("missing", None, NOW, true), None);
+        // Members: only their own nearing end.
+        assert_eq!(claude_level("disconnected", None, NOW, false), None);
+        assert_eq!(
+            claude_level("connected", Some(NOW + 3 * DAY), NOW, false),
+            Some(Level::Amber)
+        );
+    }
+
+    #[test]
+    fn connection_items_cover_each_cli() {
+        assert!(connection_items(&accounts("connected", None), NOW, true).is_empty());
+        let soon = connection_items(&accounts("connected", Some(NOW + 3 * DAY)), NOW, true);
+        assert_eq!(
+            soon,
+            vec![Item {
+                area: "connections",
+                source: "claude-sign-in",
+                level: Level::Amber,
+                until: Some(NOW + 3 * DAY),
+                project: None
+            }]
+        );
+        let mut out = accounts("connected", None);
+        out.codex = "disconnected";
+        out.github = Some("disconnected");
+        assert_eq!(
+            levels(&connection_items(&out, NOW, true)),
+            vec![
+                ("connections", "codex-sign-in", Level::Red),
+                ("connections", "github-sign-in", Level::Red)
+            ]
+        );
+        assert!(connection_items(&out, NOW, false).is_empty());
+        out.codex = "missing";
+        out.github = None;
+        assert!(connection_items(&out, NOW, true).is_empty());
+    }
+
+    #[test]
+    fn vault_thresholds() {
+        let entry = |left: Option<i64>| Notice {
+            project_id: None,
+            expires_at: left.map(|l| NOW + l),
+            rejected: false,
+            unreadable: false,
+        };
+        let one = |left| levels(&vault_items(false, &[entry(Some(left))], NOW));
+        assert_eq!(one(15 * DAY), vec![]);
+        assert_eq!(one(14 * DAY), vec![("vault", "vault-expiry", Level::Amber)]);
+        assert_eq!(one(5 * DAY), vec![("vault", "vault-expiry", Level::Amber)]);
+        assert_eq!(one(DAY), vec![("vault", "vault-expiry", Level::Red)]);
+        assert_eq!(
+            one(-DAY),
+            vec![("vault", "vault-expiry", Level::Red)],
+            "past"
+        );
+        assert!(vault_items(false, &[entry(None)], NOW).is_empty());
+        let rejected = Notice {
+            rejected: true,
+            ..entry(None)
+        };
+        assert_eq!(
+            levels(&vault_items(false, &[rejected], NOW)),
+            vec![("vault", "vault-rejected", Level::Red)]
+        );
+        let unreadable = Notice {
+            unreadable: true,
+            ..entry(None)
+        };
+        assert_eq!(
+            levels(&vault_items(false, &[unreadable], NOW)),
+            vec![("vault", "vault-unreadable", Level::Red)]
+        );
+        // Locked covers every unreadable entry with one item.
+        let unreadable = Notice {
+            unreadable: true,
+            ..entry(None)
+        };
+        assert_eq!(
+            levels(&vault_items(true, &[unreadable], NOW)),
+            vec![("vault", "vault-locked", Level::Red)]
+        );
+        let project = Uuid::nil();
+        let scoped = Notice {
+            project_id: Some(project),
+            ..entry(Some(5 * DAY))
+        };
+        let items = vault_items(false, &[scoped], NOW);
+        assert_eq!(items[0].area, "tokens");
+        assert_eq!(items[0].project, Some(project));
+    }
+
+    #[test]
+    fn items_carry_fixed_fields_only() {
+        let items = connection_items(&accounts("connected", Some(NOW + HOUR)), NOW, true);
+        let text = serde_json::to_string(&items).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"[{{"area":"connections","source":"claude-sign-in","level":"red","until":{}}}]"#,
+                NOW + HOUR
+            )
+        );
+    }
+}

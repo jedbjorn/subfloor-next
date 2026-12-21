@@ -267,6 +267,40 @@ impl Vault {
     }
 }
 
+/// What notifications need to know about one entry. Never a name or value.
+pub(crate) struct Notice {
+    pub project_id: Option<Uuid>,
+    pub expires_at: Option<i64>,
+    pub rejected: bool,
+    pub unreadable: bool,
+}
+
+/// Whether the vault is locked, plus every entry that has an expiry, a failed
+/// check or a lost value. `None` when there is no vault or the read fails.
+pub(crate) async fn notices() -> Option<(bool, Vec<Notice>)> {
+    let vault = get()?;
+    let locked = vault.state().await == State::Locked;
+    let rows = sqlx::query_as::<_, (Option<Uuid>, Option<i64>, bool, bool)>(
+        "SELECT project_id, extract(epoch FROM expires_at)::bigint,
+                coalesce(check_status = 'rejected', false), sealed IS NULL
+         FROM vault_entries
+         WHERE expires_at IS NOT NULL OR check_status = 'rejected' OR sealed IS NULL",
+    )
+    .fetch_all(&vault.db)
+    .await
+    .ok()?;
+    let notices = rows
+        .into_iter()
+        .map(|(project_id, expires_at, rejected, unreadable)| Notice {
+            project_id,
+            expires_at,
+            rejected,
+            unreadable,
+        })
+        .collect();
+    Some((locked, notices))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

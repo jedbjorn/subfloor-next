@@ -47,10 +47,11 @@ The drawer summarizes your work on this server. When several things are happenin
 
 | Indicator | What it means |
 | --- | --- |
-| Yellow exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
+| Amber exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
 | Blue activity | Work is running or queued. You can switch projects and let it continue. |
 | Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
 | No badge | No current work or recent result to show. |
+| Amber or red triangle | A project token expires soon or has a problem. Open the project's **Settings → Tokens**. |
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
@@ -134,6 +135,18 @@ Type `$skill-name` in a request to apply an available procedure. For example, in
 Project admins can create a skill for everyone or selected members. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
 
 Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.
+
+## Notifications
+
+The dot on the Subfloor logo is always there. Its colour is the most urgent thing inside the drawer: **red** needs attention now or something is broken, **amber** needs attention soon or is waiting on you, **blue** means work is running, **green** means work finished since it was last reported, and grey means nothing to report. Hover the logo, or use a screen reader, to hear the meaning.
+
+Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections** or **Vault**, and the row there explains what to do. Notifications cover:
+
+- **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
+- **Codex or GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
+- **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
+
+Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
 
 ## Token vault
 

@@ -25,6 +25,9 @@
   import { devSetup } from './devSetup.svelte'
   import Decisions from './Decisions.svelte'
   import NavigationDrawer from './NavigationDrawer.svelte'
+  import Badge from './Badge.svelte'
+  import { levelLabels } from './attention'
+  import { attention } from './attention.svelte'
 
   import Library from '@lucide/svelte/icons/library'
   import Flag from '@lucide/svelte/icons/flag'
@@ -61,6 +64,12 @@
     return () => light.removeEventListener('change', apply)
   })
   let navigation = $state(false)
+  // The drawer's dot and badges follow workspace state; the open drawer reads at once.
+  $effect(() => {
+    if (ws.receivedAt && ws.data && !ws.stale) attention.refresh(navigation)
+  })
+  let drawerLevel = $derived(attention.levels.drawer)
+  let projectSettings = $derived((ws.project && attention.levels.projectSettings[ws.project.id]) || 'none')
   let adding = $state(false)
   let connections = $state(false)
   let invitations = $state(false)
@@ -90,12 +99,14 @@
   const loadPlanning = () => import('./Planning.svelte')
   onMount(() => {
     const stop = ws.start()
+    const stopAttention = attention.start()
     // On a direct link, load the selected page alongside the workspace data.
     // Deferred handles failures and retries once the workspace is ready.
     if (planningTabs.includes(ws.route.tab) && !ws.route.outputs) void loadPlanning().catch(() => {})
     window.addEventListener('subfloor:check-in', trayCheckIn)
     return () => {
       window.removeEventListener('subfloor:check-in', trayCheckIn)
+      stopAttention()
       stop()
     }
   })
@@ -121,10 +132,14 @@
   <header class={{workspace: showWorkspace}}>
     <button class="brand row" id="workspace-home" aria-haspopup="dialog" aria-expanded={navigation}
       aria-label={showWorkspace ? 'Switch project, current project ' + ws.project!.name : 'Open navigation'}
-      aria-describedby={ws.data?.invitations.length ? 'navigation-invitations' : undefined}
-      title={showWorkspace ? 'Open navigation · ' + ws.project!.name : 'Open navigation'}
+      aria-describedby={ws.data?.invitations.length ? 'navigation-status navigation-invitations' : 'navigation-status'}
+      title={(showWorkspace ? 'Open navigation · ' + ws.project!.name : 'Open navigation') + ' · ' + levelLabels[drawerLevel]}
       onclick={() => navigation = true}>
-      <img src="/mark.svg" width="27" height="27" alt=""/>
+      <span class="mark">
+        <img src="/mark.svg" width="27" height="27" alt=""/>
+        <Badge level={drawerLevel} decorative/>
+      </span>
+      <span id="navigation-status" hidden>{levelLabels[drawerLevel]}</span>
       <span class="brand-label">
         <span class="product">Subfloor <b>Next</b></span>
         {#if showWorkspace}<small class="current-name truncate">{ws.project!.name}</small>{/if}
@@ -138,8 +153,10 @@
       <nav class={{ condensed: compact.current }} aria-label="Workspace" bind:clientWidth={tabsWidth}>
         {#each compact.current ? primary : visibleTabs as tab}
           {const Icon = $derived(icons[tab])}
-          <button aria-current={ws.route.tab === tab ? 'page' : undefined} onclick={() => navigate(tab)}>
+          <button aria-current={ws.route.tab === tab ? 'page' : undefined} onclick={() => navigate(tab)}
+            aria-describedby={tab === 'Settings' && projectSettings !== 'none' ? 'project-settings-status' : undefined}>
             <Icon size={15}/>{tab}
+            {#if tab === 'Settings' && projectSettings !== 'none'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}
             {#if tab === 'Sprints' && liveCount}
               <span class="count" aria-hidden="true">{liveCount}</span>
             {/if}
@@ -153,8 +170,10 @@
               <div class="menu">
                 {#each visibleTabs.filter(t => !primary.includes(t)) as tab}
                   {const Icon = $derived(icons[tab])}
-                  <button aria-current={ws.route.tab === tab ? 'page' : undefined} onclick={() => navigate(tab)}>
+                  <button aria-current={ws.route.tab === tab ? 'page' : undefined} onclick={() => navigate(tab)}
+                    aria-describedby={tab === 'Settings' && projectSettings !== 'none' ? 'project-settings-status' : undefined}>
                     <Icon size={16}/>{tab}
+                    {#if tab === 'Settings' && projectSettings !== 'none'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}
                   </button>
                 {/each}
               </div>
@@ -162,6 +181,7 @@
           </div>
         {/if}
       </nav>
+      {#if projectSettings !== 'none'}<span id="project-settings-status" hidden>{levelLabels[projectSettings]}</span>{/if}
     {/if}
     <div class="tools row">
       {#if canCheck}
@@ -353,7 +373,10 @@
     justify-self: start; justify-content: flex-start; max-width: 100%; height: 45px; border-radius: 8px; text-align: left;
   }
   .brand:hover { color: var(--accent) }
-  .brand img { flex: none }
+  .brand img { flex: none; display: block }
+  .mark { position: relative; flex: none }
+  .mark :global(.dot) { position: absolute; top: -1px; right: -1px; box-shadow: 0 0 0 2px var(--bg) }
+  .mark :global(.dot.none) { box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 2px var(--bg) }
   .brand-label { display: grid; min-width: 0; line-height: 1.2 }
   .product { overflow: hidden; text-overflow: ellipsis }
   .brand b { font-weight: 440; color: var(--dim) }
@@ -376,7 +399,7 @@
     position: absolute;
     inset: auto 0 0;
   }
-  nav button[aria-current] :global(svg) { color: var(--accent) }
+  nav button[aria-current] > :global(svg) { color: var(--accent) }
   .count {
     flex: none;
     min-width: 16px;
@@ -393,10 +416,11 @@
     color: var(--soft); font-size: 12.5px; font-weight: 500; gap: 6px;
   }
   .check-in:hover { background: var(--hover); color: var(--ink) }
-  .check-in.waiting { color: var(--accent); background: var(--selection) }
-  .check-in.waiting:hover { box-shadow: inset 0 0 0 1px var(--blue-edge) }
+  /* Questions wait on the operator: the amber notification level. */
+  .check-in.waiting { color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent) }
+  .check-in.waiting:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent) }
   .check-in span {
-    min-width: 17px; padding: 1px 4px; background: var(--accent); color: var(--canvas);
+    min-width: 17px; padding: 1px 4px; background: var(--amber); color: var(--canvas);
     border-radius: 6px; font: 600 11px var(--mono);
   }
   .pending { width: min(100%,520px); margin: auto }
@@ -445,7 +469,7 @@
     .workspace:has(.count, .check-in.waiting) nav { gap: 6px }
   }
   @media (max-width: 1410px) {
-    nav button :global(svg) { display: none }
+    nav button > :global(svg) { display: none }
   }
   @media (max-width: 1230px) {
     header { gap: 12px }
@@ -476,9 +500,9 @@
   .more > button { width: 100% }
   .more .menu { width: min(222px, 90vw) }
   .more .menu button { text-transform: none; letter-spacing: normal; font-size: 13px; min-height: 40px }
-  .more .menu button :global(svg) { display: inline }
+  .more .menu button > :global(svg) { display: inline }
   @media (min-width: 390px) {
-    .condensed button :global(svg) { display: inline }
+    .condensed button > :global(svg) { display: inline }
   }
   @media (max-width: 460px) {
     .tools { gap: 4px }
