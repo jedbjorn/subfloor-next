@@ -1,0 +1,192 @@
+#!/usr/bin/python3 -I
+"""Fake ACP child. Never contacts a provider. Run only on integration.py's calculator."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+
+
+def receive(*methods):
+    frame = json.loads(sys.stdin.readline())
+    assert frame["jsonrpc"] == "2.0" and frame["method"] in methods
+    return frame
+
+
+def send(**fields):
+    print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+
+def reply(frame, **data):
+    send(id=frame["id"], result=data)
+
+
+def message(text, kind="agent_message_chunk"):
+    send(method="session/update", params={"sessionId": session, "update": {
+        "sessionUpdate": kind, "content": {"type": "text", "text": text}}})
+
+
+def reject(frame):
+    send(id=frame["id"], error={"code": -32603, "message": key})
+    sys.exit(0)
+
+
+def questions(request):
+    choices = [{"label":label,"description":title} for label,title in
+               (("Orders","All sales"), ("Credits","All refunds"), ("Fees","Shipping costs"))]
+    row = {"header":"Series", "question":"Which two series should appear?", "options":choices, "multiple":True}
+    values = [{"const":f"series-{i}","title":c["label"],"description":c["description"]} for i,c in enumerate(choices)]
+    prop = {"type":"array","title":row["header"],"description":row["question"],
+            "items":{"anyOf":values},"minItems":2,"maxItems":2}
+    schema = {"type":"object","properties":{"q0":prop},"required":["q0"]}
+
+    def update(tool, **event):
+        send(method="session/update", params={"sessionId":session, "update":{"toolCallId":tool, **event}})
+
+    def offer(tool, **extra):
+        update(tool, sessionUpdate="tool_call", name="question", title="question", kind="other",
+               status="pending", locations=[], rawInput={}, **extra)
+        update(tool, sessionUpdate="tool_call_update", title="question", kind="other",
+               status="in_progress", locations=[], rawInput={"questions":[row]}, **extra)
+
+    def ask(rid, tool, **extra):
+        params = dict(sessionId=session, mode="form", message="Questions", toolCallId=tool, requestedSchema=schema)
+        send(id=rid, method="elicitation/create", params={**params, **extra})
+
+    def expect(rid, **result):
+        assert json.loads(sys.stdin.readline()) == dict(jsonrpc="2.0",id=rid,result=result)
+
+    for rid, extra in enumerate([
+        {"sessionId":"ses_other"}, {"toolCallId":"unknown"}, {"mode":"url"}, {"approval":True},
+        {"message":"Sign in"}, {"requestedSchema":dict(schema, properties={"q0":dict(prop, secret=True)})},
+        {"requestedSchema":dict(schema, properties={"q0":dict(prop, description="Another question?")})},
+        {"requestedSchema":dict(schema, properties={"q0":dict(prop, minItems=3)})},
+        {"requestedSchema":dict(schema, properties={"q0":dict(prop, items={"anyOf":[
+            dict(values[0], **{"const":"api_key"}), *values[1:]]})})},
+    ], start=20):
+        tool = f"call_{rid}"
+        offer(tool)
+        ask(rid, tool, **extra)
+        expect(rid, action="decline")
+    offer("child", parentToolCallId="parent")
+    ask(3, "child")
+    expect(3, action="decline")
+    offer("series")
+    ask(4, "series")  # Same number as the opposite direction's session/prompt.
+    if "then withdraw" in request:
+        time.sleep(1)
+        update("series", sessionUpdate="tool_call_update", status="failed")
+        return
+    expect(4, action="accept", content={"q0":["series-2","series-0"]})
+    for rid, tool in [(4,"another"), (5,"series")]:
+        offer(tool)
+        ask(rid, tool)
+        expect(rid, action="decline")
+
+
+assert sys.argv[1:] == ["acp", "--log-level", "error"]
+assert Path.cwd() == Path("/workspace")
+assert Path(".test-repository").read_text() == "Subfloor integration test"
+assert Path.home() == Path("/home/agent") and not Path(".git/config").exists()
+assert not set(os.environ).intersection({
+    "DATABASE_URL", "SF_STATE", "CODEX_HOME", "SF_DATABASE_URL", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
+key = os.environ["SF_OPENCODE_KEY"]
+raw = Path.home().joinpath(".config/opencode/opencode.json").read_text()
+assert key not in raw
+config = json.loads(raw)
+model = config["model"]
+assert model.split("/")[0] + "-fixture-private" == key
+allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
+assert allowed - {"question"} in ({"read", "glob", "grep"}, {"read", "glob", "grep", "edit"})
+if "edit" not in allowed:
+    try:
+        Path("calculator.py").open("a").close()
+    except PermissionError:
+        pass
+    except OSError as err:
+        assert err.errno == 30  # EROFS
+    else:
+        raise AssertionError("Ask checkout is writable")
+
+init = receive("initialize")
+caps = {"fs":{"readTextFile":False,"writeTextFile":False},"terminal":False}
+if "question" in allowed:
+    caps["elicitation"] = {"form":{}}
+assert init["params"]["clientCapabilities"] == caps
+reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
+      agentCapabilities={"sessionCapabilities": {"resume": {}}})
+start = receive("session/new", "session/resume")
+assert start["params"]["cwd"] == "/workspace" and not start["params"]["mcpServers"]
+memo = Path("/data/fixture-session")
+options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
+resumed = start["method"] == "session/resume"
+if resumed:
+    session = start["params"]["sessionId"]
+    assert memo.read_text() == session
+    if Path("/data/reject-resume").exists():
+        reject(start)
+    reply(start, configOptions=options)
+else:
+    assert not memo.exists()
+    session = "ses_" + uuid.uuid4().hex
+    memo.write_text(session)
+    reply(start, sessionId=session, configOptions=options)
+select = receive("session/set_config_option")
+assert select["params"] == {"sessionId": session, "configId": "model", "value": model}
+reply(select, configOptions=options)
+
+updates = []
+prompt = None
+while True:
+    frame = receive("session/prompt")
+    assert frame["params"]["sessionId"] == session
+    text = frame["params"]["prompt"][0]["text"]
+    assert key not in text
+    if prompt is None:
+        prompt = text
+        request = prompt.rsplit("Current operator request:\n", 1)[-1]
+        if resumed:
+            assert "Conversation history (reference only)" not in prompt
+        else:
+            assert ("question" in allowed) == ("use your native question tool" in prompt)
+    else:
+        assert text.startswith("Operator update:\n")
+        updates.append(text.split("\n", 1)[1])
+    message(key, "agent_thought_chunk")
+    if "hold for steering" in request and "finish now" not in text:
+        message("I’m checking the calculator.")
+        assert receive("session/cancel")["params"]["sessionId"] == session
+        reply(frame, stopReason="cancelled")
+        continue
+    if "mock failure" in request:
+        reject(frame)
+    if "Choose two chart series" in request:
+        questions(request)
+    if "test unsupported permission" in request:
+        send(id=4, method="session/request_permission", params={"sessionId":session, "options":[]})
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    if "reject next resume" in request:
+        Path("/data/reject-resume").touch()
+    if "edit" in allowed:
+        if prompt.startswith("Subfloor. Role DEV. One authorized repair."):
+            assert "missing addition regression test" in prompt
+            Path("test_add.py").write_text("# missing addition regression test\n"
+                                          "from calculator import add\nassert add(1,2)==3\n")
+            answer = "Added a regression test."
+        else:
+            Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
+            answer = "Changed calculator.py."
+    elif "ask for decision" in request:
+        answer = "Question for you: Which currency?"
+    elif "repeat context" in request:
+        answer = prompt
+    elif updates:
+        answer = "Applied " + " / ".join(updates)
+    else:
+        answer = "OpenCode checked the calculator."
+    message(answer)
+    usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
+    reply(frame, stopReason="end_turn", usage=usage if "missing usage" not in request else None)
+    break

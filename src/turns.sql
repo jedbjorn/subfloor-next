@@ -1,0 +1,105 @@
+-- Recent chat page ($4 NULL) or a bounded board slice by assignment kind.
+-- Select before loading patches, evidence or clocks. Job wakes stay attached
+-- to their authorized parent, including when a follow-up is still running.
+WITH selected AS MATERIALIZED (
+ SELECT r.id
+ FROM runs r JOIN conversations c ON r.conversation_id=c.id
+ JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+ LEFT JOIN runs f ON $4::text IS NOT NULL AND f.job_parent=r.id AND f.conversation_id=c.id
+ WHERE ($5::uuid IS NULL OR (r.created_at,r.id)<(SELECT created_at,id FROM runs WHERE conversation_id=$1 AND id=$5))
+   AND ($6::uuid IS NULL OR r.id=$6)
+   AND c.project_id=$2 AND c.owner_login=$3 AND
+       (($4 IS NOT NULL AND r.kind=$4 AND r.job_parent IS NULL) OR ($4 IS NULL AND r.conversation_id=$1))
+ ORDER BY CASE WHEN $4 IS NULL THEN 0
+               WHEN r.job_wake='pending' OR coalesce(f.status,r.status) IN ('running','queued') THEN 0
+               WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
+          r.created_at DESC,r.id DESC LIMIT 50
+), page AS (
+ SELECT r.id,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.worktree,
+        r.setup_grant IS NOT NULL AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
+            run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)) END AS timing,
+        CASE WHEN $4 IS NULL AND r.status='verified' AND r.delivery IS NOT NULL
+             THEN git_handoff(r,$2) ELSE false END AS git_handoff,
+        (r.worktree<>'' AND EXISTS (
+            SELECT FROM runs later WHERE later.conversation_id=r.conversation_id
+              AND (later.created_at,later.id)>(r.created_at,r.id) AND later.worktree=r.worktree
+              AND later.kind IN ('build','sprint'))) AS worktree_may_be_newer,
+        CASE WHEN r.delivery IS NULL THEN NULL
+             WHEN $4 IS NOT NULL THEN ((r.delivery - 'decisions' - 'decision_ids') #- '{plan,spec}' #- '{plan,reason}' #- '{conclusion,summary}')
+                || jsonb_build_object('units',coalesce((
+                    SELECT jsonb_agg(item-'task'-'summary'-'before'-'after' ORDER BY n)
+                    FROM jsonb_array_elements(r.delivery->'units') WITH ORDINALITY AS units(item,n)
+                ),'[]'::jsonb),'rounds',coalesce((
+                    SELECT jsonb_agg(((item-'verification'-'findings') #- '{drive,log}')
+                        || jsonb_strip_nulls(jsonb_build_object('evidence',left(item->>'evidence',800),
+                            'gaps',left(item->>'gaps',800))) ORDER BY n)
+                    FROM jsonb_array_elements(r.delivery->'rounds') WITH ORDINALITY AS rounds(item,n)
+                ),'[]'::jsonb))
+             -- Only new feature snapshots start with the host's URL line.
+             -- Leave old snapshots and the entire operator scope untouched.
+             ELSE (r.delivery - 'decisions') || jsonb_build_object('scope',
+                 CASE WHEN starts_with(r.feature_context,'Project links (feature then specs) ')
+                      THEN substr(r.feature_context,strpos(r.feature_context,E'\n')+1)
+                      ELSE coalesce(r.feature_context,'') END || coalesce(r.delivery->>'decisions','')) END AS delivery,
+        CASE WHEN $4 IS NOT NULL THEN left(r.prompt,800) ELSE r.prompt END AS prompt,
+        r.input_open,r.live_message,r.lead_policy,r.route_reason,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
+        CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE COALESCE((
+            SELECT jsonb_agg(jsonb_build_object('id',i.id,'body',i.body,'status',i.status,
+                'stage',i.stage,'round',i.round,'unit',i.unit,'provider',CASE
+                    WHEN i.unit IS NOT NULL THEN (r.delivery->'units'->(i.unit-1))#>>'{developer,provider}'
+                    WHEN i.stage='repair' THEN
+                    coalesce((r.delivery->'rounds'->(i.round-1))#>>'{developer,provider}',r.delivery#>>'{repairer,provider}')
+                    ELSE r.provider END,
+                'created_at',i.created_at,'accepted_at',i.accepted_at) ORDER BY i.position)
+            FROM run_inputs i WHERE i.run_id=r.id),'[]'::jsonb) END AS inputs,
+        CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE coalesce((
+            SELECT jsonb_agg(question_info(q) ORDER BY q.created_at)
+            FROM run_questions q WHERE q.run_id=r.id),'[]'::jsonb) END AS questions,
+        r.dev,r.verify,r.checks,r.machine_id,r.environment_revision,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_wake,r.job_parent,
+        (SELECT jsonb_build_object('id',f.id,'status',f.status,'progress',f.progress,'input_open',f.input_open,
+            'live_message',f.live_message,'timing',run_clock(f),'cancel_requested',f.cancel_requested)
+            FROM runs f WHERE f.job_parent=r.id AND f.conversation_id=r.conversation_id) AS job_followup,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('id',j.id,'label',j.label,'state',j.state,
+            'exit_code',j.exit_code,'cancel_requested',j.cancel_requested) ORDER BY j.id)
+            FROM (SELECT * FROM background_jobs WHERE source_run=r.id
+                ORDER BY (state IN ('running','queued')) DESC,id DESC
+                LIMIT CASE WHEN $4 IS NOT NULL THEN 24 END) j),'[]') AS jobs,
+        CASE WHEN $4 IS NOT NULL THEN '' ELSE left(r.verification,65536) END AS verification,
+        CASE WHEN $4 IS NOT NULL THEN '' ELSE left(r.diff,65536) END AS diff,
+        (length(r.diff)>65536) AS diff_truncated
+ FROM selected JOIN runs r USING(id)
+ LEFT JOIN LATERAL (
+     SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
+ ) w ON w.conversation_id=r.conversation_id AND w.project_id=$2 AND w.owner_login=$3
+ LEFT JOIN model_usage u ON u.run_id=r.id AND u.step='lead'
+ LEFT JOIN run_requests q ON q.run_id=r.id
+)
+SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE to_jsonb(page) END
+||jsonb_strip_nulls(jsonb_build_object('spec_review',(
+ SELECT jsonb_build_object('document_id',document_id,'revision',revision,'title',title,
+                           'number',number,'feature_id',page.feature_id,'feature_ref',feature_ref)
+ FROM spec_reviews WHERE $4 IS NULL AND run_id=page.id
+),'stream_split',(
+ SELECT jsonb_build_object('stream_id',stream_id,'name',snapshot->>'name','number',number,
+                           'proposed',page.status='complete' AND children IS NOT NULL)
+ FROM stream_splits WHERE $4 IS NULL AND page.kind='ask' AND run_id=page.id
+),'question',(
+ SELECT question FROM check_in WHERE id=page.id AND owner_login=$3 AND question IS NOT NULL
+)))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
+ 'delivery_documents',(
+    SELECT jsonb_build_object(
+        'spec',jsonb_build_object('id',s.id,'number',sn.number,'title',s.title,'revision',s.revision),
+        'doc',jsonb_build_object('id',gn.document_id,'number',gn.number,'title',gn.original_title))
+    FROM delivery_documents d JOIN documents s ON s.id=d.spec_id AND s.project_id=$2 AND s.frozen
+    JOIN document_numbers sn ON sn.document_id=s.id AND sn.project_id=$2
+    JOIN document_numbers gn ON gn.document_id=d.doc_id AND gn.project_id=$2
+    WHERE d.run_id=page.id),
+ 'delivery_flags',ARRAY(
+    SELECT jsonb_build_object('id',n.flag_id,'number',n.number,'title',n.original_title)
+    FROM delivery_flags f JOIN flag_numbers n ON n.flag_id=f.flag_id AND n.project_id=$2
+    WHERE f.run_id=page.id ORDER BY n.number)
+) ELSE '{}'::jsonb END||jsonb_build_object('outputs', coalesce((
+ SELECT jsonb_agg(output_info(o.id,o.name,o.kind,o.expires_at,o.kept_at,o.drive_round,
+        octet_length(o.bytes),page.status NOT IN ('queued','running')) ORDER BY o.name)
+ FROM outputs o WHERE o.run_id=page.id AND o.acceptance_id IS NULL AND $4 IS DISTINCT FROM 'build'),'[]'::jsonb))
+FROM page ORDER BY CASE WHEN $4 IS NOT NULL THEN page.created_at END DESC, page.created_at ASC,page.id ASC

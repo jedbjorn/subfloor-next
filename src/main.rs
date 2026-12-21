@@ -1,0 +1,415 @@
+mod acceptance;
+mod admin;
+mod api;
+mod auth;
+mod background;
+mod checkin;
+mod connections;
+mod delivery;
+mod diagnostics;
+mod doc_context;
+pub mod docs;
+mod environments;
+mod github;
+mod harness_updates;
+mod helpers;
+mod history;
+mod jobs;
+mod labels;
+mod legacy;
+mod login;
+mod maintenance;
+mod markdown;
+mod models;
+mod ops;
+mod outputs;
+mod planner_records;
+mod planning;
+mod progress;
+mod questions;
+mod report;
+mod runner;
+mod sharing;
+mod skills;
+mod steering;
+
+use anyhow::{Context, Result, ensure};
+use axum::{
+    Json, Router,
+    extract::{Extension, State, WebSocketUpgrade, ws::Message},
+    http::StatusCode,
+    middleware,
+    response::{IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use clap::Parser;
+use serde_json::{Value, json};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+use tokio::{
+    net::{TcpListener, UnixListener},
+    sync::{broadcast, watch},
+};
+use tower_http::services::{ServeDir, ServeFile};
+
+#[derive(Parser, Debug)]
+#[command(version, about = "Subfloor Next • shared project runtime")]
+struct Config {
+    #[arg(long, env = "SF_PORT", default_value_t = 39170)]
+    port: u16,
+    #[arg(long, env = "SF_STATE")]
+    state: PathBuf,
+    #[arg(long, env = "SF_WEB", default_value = concat!("web/dist/",env!("CARGO_PKG_VERSION")))]
+    web: PathBuf,
+    #[arg(long, env = "SF_CODEX", default_value = "codex")]
+    codex: PathBuf,
+    #[arg(long, env = "SF_CLAUDE", default_value = "claude")]
+    claude: PathBuf,
+    /// Opt in to manual OpenCode profiles with an absolute executable path.
+    #[arg(long, env = "SF_OPENCODE")]
+    opencode: Option<PathBuf>,
+    #[arg(long, env = "SF_MODEL")]
+    model: Option<String>,
+    #[arg(long, env = "SF_EFFORT")]
+    effort: Option<String>,
+    #[arg(long, env = "SF_TIMEOUT", default_value_t = 3600)]
+    timeout: u64,
+    /// Optional Tailscale Serve HTTPS host. Only the private Unix socket accepts proxy identity.
+    #[arg(long, env = "SF_TAILNET_HOST")]
+    tailnet_host: Option<String>,
+    /// Tailscale login to map to the host operator.
+    #[arg(long, env = "SF_OWNER", default_value = "local")]
+    owner: String,
+}
+
+// Workers receive every change. Only the authenticated operator's sockets
+// need notifications about their private work. Never put identifiers on the wire.
+#[derive(Clone)]
+enum Change {
+    Shared,
+    Access,
+    Private(Arc<str>),
+    Activity(Arc<str>),
+}
+
+#[derive(Clone)]
+struct App {
+    cfg: Arc<Config>,
+    db: PgPool,
+    events: broadcast::Sender<Change>,
+    input: Arc<tokio::sync::Notify>,
+    permissions: watch::Sender<()>,
+    markdown: Arc<markdown::Views>,
+    access: Arc<std::sync::RwLock<connections::Access>>,
+    harness: Arc<tokio::sync::RwLock<()>>,
+}
+impl App {
+    fn access(&self) -> connections::Access {
+        self.access.read().expect("access settings").clone()
+    }
+    fn changed(&self) {
+        let _ = self.events.send(Change::Shared);
+    }
+    fn private_changed(&self, login: &str) {
+        let _ = self.events.send(Change::Private(login.into()));
+    }
+    fn activity(&self, login: &str) {
+        let _ = self.events.send(Change::Activity(login.into()));
+    }
+    fn access_changed(&self) {
+        self.permissions.send_replace(());
+        let _ = self.events.send(Change::Access);
+    }
+}
+
+struct ApiError(StatusCode, String);
+type Api<T = Json<Value>> = std::result::Result<T, ApiError>;
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error":self.1}))).into_response()
+    }
+}
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        if matches!(e, sqlx::Error::RowNotFound) {
+            return missing();
+        }
+        if e.as_database_error()
+            .is_some_and(|db| db.is_unique_violation())
+        {
+            return conflict("This already exists or another turn is in progress.");
+        }
+        eprintln!("Database operation failed: {e}");
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database operation failed".to_owned(),
+        )
+    }
+}
+fn bad(msg: &str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg.into())
+}
+fn conflict(msg: &str) -> ApiError {
+    ApiError(StatusCode::CONFLICT, msg.into())
+}
+fn denied() -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, "Permission denied".into())
+}
+fn missing() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Not found".into())
+}
+
+async fn events(
+    State(app): State<App>,
+    Extension(auth::Operator(login)): Extension<auth::Operator>,
+    Extension(auth::LocalConnection(local)): Extension<auth::LocalConnection>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let mut updates = app.events.subscribe();
+    let mut permissions = app.permissions.subscribe();
+    let origin = app.access();
+    ws.on_upgrade(move |mut socket| async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        let mut activity = false;
+        permissions.mark_changed();
+        loop {
+            if !local && permissions.has_changed().unwrap_or(true) {
+                permissions.borrow_and_update();
+                if origin != app.access()
+                    || (login != auth::LOCAL && !auth::permitted(&app, &login).await.unwrap_or(false))
+                {
+                    let _ = socket.send(Message::Text("access-changed".into())).await;
+                    break;
+                }
+            }
+            let frame = tokio::select! {
+                update = updates.recv() => match update {
+                    Ok(Change::Private(owner) | Change::Activity(owner)) if *owner != login => continue,
+                    Ok(Change::Activity(_)) if activity => Message::Text("activity".into()),
+                    // Even a still-permitted login can lose the current project.
+                    Ok(Change::Access) | Err(broadcast::error::RecvError::Lagged(_)) if activity =>
+                        Message::Text("revalidate".into()),
+                    Err(broadcast::error::RecvError::Closed) => break,
+                    _ => Message::Text("refresh".into()),
+                },
+                _ = tick.tick() => Message::Ping(Default::default()),
+                msg = socket.recv() => match msg {
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(Message::Text(text))) if text == "activity" => {
+                        activity = true;
+                        continue;
+                    }
+                    _ => continue,
+                },
+            };
+            if socket.send(frame).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn documentation_routes() -> Router<App> {
+    let mut routes = Router::new();
+    for &(page, _) in docs::PAGES {
+        routes =
+            routes.route(
+                &format!("/help/{page}.html"),
+                get(move || async move {
+                    Redirect::temporary(&docs::url(&format!("help/{page}.html")))
+                }),
+            );
+    }
+    for (path, target) in [
+        ("/help", "help/workspace.html"),
+        ("/help/", "help/workspace.html"),
+        ("/guide", "guide/index.html"),
+        ("/guide/", "guide/index.html"),
+        ("/guide/index.html", "guide/index.html"),
+    ] {
+        routes = routes.route(
+            path,
+            get(move || async move { Redirect::temporary(&docs::url(target)) }),
+        );
+    }
+    routes
+}
+
+fn router(app: App, proxy: bool) -> Router {
+    let files =
+        ServeDir::new(&app.cfg.web).fallback(ServeFile::new(app.cfg.web.join("index.html")));
+    Router::new()
+        .merge(documentation_routes())
+        .merge(acceptance::routes())
+        .merge(admin::routes())
+        .merge(background::routes())
+        .merge(connections::routes())
+        .merge(diagnostics::routes())
+        .merge(environments::routes())
+        .merge(github::routes())
+        .merge(harness_updates::routes())
+        .merge(legacy::routes())
+        .merge(maintenance::routes())
+        .merge(markdown::routes())
+        .merge(models::routes())
+        .merge(ops::routes())
+        .merge(outputs::routes())
+        .merge(planning::routes())
+        .merge(skills::routes())
+        .merge(sharing::routes())
+        .route("/api/conversations/{cid}/turns", get(api::older))
+        .route("/api/status", get(api::status))
+        .route("/api/check-in", get(checkin::list))
+        .route("/api/questions", get(questions::list))
+        .route("/api/runs/{id}/questions/{batch}", post(questions::submit))
+        .route("/api/state", get(api::state))
+        .route("/api/events", get(events))
+        .route("/api/projects", post(api::add_project))
+        .route("/api/projects/{id}", post(api::edit_project))
+        .route("/api/project-badges", get(api::project_badges))
+        .route("/api/projects/{id}/repository", get(api::repository::show))
+        .route(
+            "/api/projects/{id}/delivery-defaults",
+            post(api::defaults::save),
+        )
+        .route("/api/projects/{id}/runs", post(api::submit))
+        .route("/api/projects/{id}/timing", get(progress::report))
+        .route("/api/runs/{id}/cancel", post(api::cancel))
+        .route("/api/runs/{id}/set-aside", post(checkin::set_aside))
+        .route("/api/runs/{id}/activity", get(api::activity))
+        .route("/api/runs/{id}/steer", post(steering::send))
+        .route("/api/runs/{id}/patch", get(api::patch))
+        .route("/api/runs/{id}/bundle", get(runner::bundle::download))
+        .route("/api/runs/{id}/report", get(report::open))
+        .route("/api/projects/{id}/decisions", post(api::decide))
+        .route("/api/decisions/{id}/accept", post(api::accept))
+        .route("/api/preferences", post(api::preferences))
+        .route("/api/{*rest}", get(|| async { missing() }))
+        .fallback_service(files)
+        .layer(axum::extract::DefaultBodyLimit::max(128 * 1024))
+        .layer(middleware::from_fn_with_state(
+            (app.clone(), proxy),
+            auth::identify,
+        ))
+        .with_state(app)
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn main() -> Result<()> {
+    let mut cfg = Config::parse();
+    ensure!(
+        cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
+        "set a valid operator"
+    );
+    if cfg.tailnet_host.is_some() {
+        ensure!(
+            cfg.owner.contains('@'),
+            "set SF_OWNER to your Tailscale login before enabling Serve"
+        )
+    }
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&cfg.state)?;
+    cfg.state = cfg.state.canonicalize()?;
+    use std::os::unix::fs::PermissionsExt;
+    ensure!(
+        cfg.state.metadata()?.permissions().mode() & 0o077 == 0,
+        "SF_STATE must be a private directory (mode 0700)"
+    );
+    std::fs::create_dir_all(cfg.state.join("worktrees"))?;
+    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
+    let url = std::env::var("SF_DATABASE_URL")
+        .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
+    let db = PgPoolOptions::new()
+        .max_connections(6)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&url)
+        .await
+        .context("PostgreSQL connection failed")?;
+    let mut lock = db.acquire().await?.detach();
+    ensure!(
+        sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(1820103370)")
+            .fetch_one(&mut lock)
+            .await?,
+        "another Subfloor daemon controls this database"
+    );
+    sqlx::migrate!().run(&db).await?;
+    if let Err(e) = markdown::recover(&cfg.state) {
+        eprintln!("Markdown storage unavailable: {}", e.kind());
+    }
+    sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(auth::LOCAL)
+        .execute(&db)
+        .await?;
+    let app = App {
+        db,
+        access: Arc::new(std::sync::RwLock::new(connections::Access::load(&cfg)?)),
+        cfg: Arc::new(cfg),
+        events: broadcast::channel(16).0,
+        input: Arc::new(tokio::sync::Notify::new()),
+        permissions: watch::channel(()).0,
+        markdown: Arc::default(),
+        harness: Arc::default(),
+    };
+    jobs::recover(&app).await?;
+    diagnostics::expire(&app).await?;
+    background::recover(&app).await?;
+    harness_updates::recover(&app).await?;
+    maintenance::events::recover(&app).await?;
+    maintenance::notify::recover(&app).await?;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let (shutdown, mut stop) = watch::channel(false);
+    {
+        // Disabled until the operator explicitly pairs Serve. This socket is
+        // private even on a shared filesystem. Never proxy to the owner port.
+        let path = app.cfg.state.join("serve.sock");
+        if path.try_exists()? {
+            std::fs::remove_file(&path)?
+        }
+        let listener = UnixListener::bind(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        let routes = router(app.clone(), true);
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(listener, routes).await {
+                eprintln!("Serve socket stopped: {e}")
+            }
+        });
+        if app.access().host.is_some() {
+            eprintln!("Private Tailscale Serve socket ready at {}", path.display());
+        }
+    }
+    let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
+    let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
+    let maintenance = async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            sqlx::query("SELECT 1").execute(&mut lock).await?;
+            outputs::expire(&app).await?;
+            diagnostics::expire(&app).await?;
+            app.markdown.maintain(&app.db).await?;
+            background::expire(&app).await?;
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), sqlx::Error>(())
+    };
+    println!("Subfloor • http://127.0.0.1:{}", app.cfg.port);
+    let server =
+        axum::serve(localhost, router(app.clone(), false)).with_graceful_shutdown(async move {
+            let _ = stop.changed().await;
+        });
+    tokio::select! {
+        result=server=>result?,
+        _=terminate.recv()=>{},
+        _=tokio::signal::ctrl_c()=>{},
+        Err(error)=maintenance=>eprintln!("Lost database connection: {error}"),
+    }
+    let _ = shutdown.send(true);
+    app.markdown.clear();
+    let _ = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(worker, checks)
+    })
+    .await;
+    Ok(())
+}

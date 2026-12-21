@@ -1,0 +1,98 @@
+import { strict as assert } from 'node:assert'
+
+export async function contextIntegrity(browser, page, url, fixture) {
+  const { project, conversation, review, outputs, feature, winner, wrong } = fixture
+  const chat = url + '/?tab=chats&project=' + project + '&conversation=' + conversation
+  const button = name => page.getByRole('button', { name, exact: true })
+  const image = () => page.waitForFunction(() => document.querySelector('dialog img')?.naturalWidth === 1)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const pages = []
+  page.on('request', req => {
+    if (req.url().includes('/turns?before=')) pages.push(req.url())
+  })
+  // Each navigation starts from a fresh document without cached transcript pages.
+  await page.goto(chat + '&output=' + outputs.image)
+  await image()
+  await button('Close').click()
+  await page.getByText('History 105', { exact: true }).waitFor()
+  assert.equal(await page.locator('.chatbar h3').innerText(), 'Historical arithmetic candidate')
+  assert.equal(await page.locator('.messages .prompt').count(), 50)
+  await page.goto(chat + '&output=' + outputs.markdown)
+  await page.getByRole('heading', { name: 'Historical report' }).waitFor()
+  await page.getByRole('link', { name: 'Open image' }).click()
+  await image()
+  await button('Close').click()
+  await page.getByRole('heading', { name: 'Historical report' }).waitFor()
+  await page.goto(chat + '&output=' + outputs.video)
+  await page.getByText('This output has expired.').waitFor()
+  await page.goto(chat.replace(conversation, wrong) + '&output=' + outputs.image)
+  await page.getByRole('alert').filter({ hasText: 'unavailable' }).waitFor()
+  assert.equal(await page.getByLabel('Message', { exact: true }).count(), 0)
+  await button('All projects').click()
+  await page.getByLabel('Filter by role').waitFor()
+
+  // A stale or inaccessible bookmark cannot trap the operator outside
+  // account settings. The rejected selectors must not be used on return.
+  await page.goto(chat.replace(conversation, wrong) + '&output=' + outputs.image)
+  await page.getByRole('alert').filter({ hasText: 'unavailable' }).waitFor()
+  await page.locator('#workspace-home').click()
+  await button('Global settings').click()
+  await page.getByLabel('History budget', { exact: true }).waitFor()
+  assert(!page.url().includes(wrong) && !page.url().includes(outputs.image))
+  await button('Back to project').click()
+  await page.getByLabel('Filter by role').waitFor()
+
+  await page.goto(chat + '&review=' + review)
+  await page.locator('.patch').getByText(/return a \+ b/).waitFor()
+  assert.equal(await page.getByLabel('Select run').inputValue(), review)
+  assert.equal(await page.getByText('Download patch').getAttribute('href'), '/api/runs/' + review + '/patch')
+  assert.equal(pages.length, 0)
+  await button('Chat').click()
+  const message = page.getByLabel('Message', { exact: true })
+  await message.fill('Continue in the historical chat')
+  await button('Load older turns').click()
+  await page.getByText('History 6', { exact: true }).waitFor()
+  await button('Load older turns').click()
+  await page.getByText('Start of conversation').waitFor()
+  assert.equal(await page.locator('.messages .prompt').count(), 106)
+  assert.equal(await message.inputValue(), 'Continue in the historical chat')
+  assert.equal(pages.length, 2)
+  await button('Review changes').click()
+  // The review component mounts asynchronously. Check the selected
+  // historical run before counting the options in its picker.
+  assert.equal(await page.getByLabel('Select run').inputValue(), review)
+  assert.equal(await page.getByLabel('Select run').locator('option').count(), 1)
+  await button('Chat').click()
+  assert.equal(await message.inputValue(), 'Continue in the historical chat')
+  console.log('✓ Fresh phone image, Markdown sibling, expiry, link denial, candidate review, paging and draft preservation')
+
+  await page.setViewportSize({ width: 1366, height: 850 })
+  const board = url + '/?tab=roadmap&project=' + project + '&feature=' + feature
+  const decisions = url + '/?tab=decisions&project=' + project
+  const dialog = page.locator('dialog[open]').last()
+  await page.goto(board)
+  await button('Edit feature').click()
+  // Keep the editor open while another admin publishes the replacement.
+  const second = await browser.newPage()
+  second.setDefaultTimeout(7500)
+  try {
+    await second.goto(decisions)
+    const record = name => second.locator('article.record').filter({ hasText: name })
+    await record('Selected Unicode proposal').getByRole('button', { name: 'Accept' }).click()
+    await second.getByRole('button', { name: 'Accept decision' }).click()
+    await record('Selected Unicode proposal').getByRole('button', { name: 'Supersede' }).waitFor()
+    assert.equal(await record('Competing Unicode proposal').count(), 0)
+    await dialog.getByRole('button', { name: 'Save changes' }).click()
+    await dialog.getByRole('alert').filter({ hasText: 'Reopen' }).waitFor()
+    await page.goto(board)
+    await dialog.getByText('Selected Unicode proposal').waitFor()
+    await record('Selected Unicode proposal').getByRole('button', { name: 'Supersede' }).click()
+    await second.locator('dialog textarea').fill('Direct Unicode replacement')
+    await second.getByRole('button', { name: 'Publish decision' }).click()
+    await dialog.getByText('Direct Unicode replacement').waitFor()
+    assert.equal(await dialog.getByText('Selected Unicode proposal').count(), 0)
+    const plan = await (await page.request.get(url + '/api/projects/' + project + '/plan')).json()
+    assert(!plan.features.find(f => f.id === feature).decisions.includes(winner))
+  } finally { await second.close() }
+  console.log('✓ Two browser tabs observe replacement, obsolete proposal removal, stale editor rejection and live feature refresh')
+}

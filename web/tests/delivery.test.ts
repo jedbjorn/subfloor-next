@@ -1,0 +1,88 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, turnLimit, workLabel } from '../src/delivery.ts'
+import type { Delivery, Status, WorkUnit } from '../src/api.ts'
+
+test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
+  const run = { kind: 'build', work_ref: { id: 'run', number: 12, title: 'Recent filters' },
+    feature_ref: { id: 'feature', number: 1, title: 'Saved views' } } as const
+  assert.equal(workLabel(run), 'Mini-sprint #12 · Recent filters')
+  assert.equal(matchesWork('#1', run, 'see #1'), false)
+  for (const q of ['#12', 'Recent filters', 'Feature #1 · Saved views']) assert(matchesWork(q, run))
+  assert.equal(workLabel({ kind: 'sprint', work_ref: null }), 'Sprint Number unavailable · Name unavailable')
+})
+
+test('active and prerequisite labels use immutable unit IDs, never execution order', () => {
+  const unit: WorkUnit = { id: 2, order: 1, title: 'Trace totals', kind: 'report', requires: [], state: 'done' }
+  const active: WorkUnit = { id: 1, order: 2, title: 'Add both fees', kind: 'build', requires: [2], state: 'active' }
+  const units = [unit, active]
+  assert.equal(prerequisites(active, units), 'After #2 · Trace totals')
+  assert.equal(prerequisites(active, []), 'After #2 · Name unavailable')
+  assert.equal(result('running', { ...approved, units, stage: 'development', active_unit: 1 }).label, 'DEV unit #1 · Add both fees')
+})
+
+const reviewer = { provider: 'claude', model: 'sonnet', effort: null } as const
+const approved: Delivery = {
+  stage: 'approved', reviewer, fallback: null, repairer: null, repair_route_reason: null,
+  rounds: [{ tree: 'new', base: 'same', reviewer, check: 'passed', verdict: 'approved', evidence: 'Observed the result' }],
+}
+
+function result(status: Status, delivery: Delivery | null, outdated = false) {
+  return outcome({ status, kind: 'sprint', delivery }, outdated)
+}
+
+test('a saved check and an independently approved sprint have different outcomes', () => {
+  assert.equal(result('verified', null).label, 'Check passed')
+  assert.equal(result('verified', approved).label, 'Review approved')
+  assert.equal(result('running', { ...approved, stage: 'repair' }).label, 'DEV repair 1')
+  assert.equal(result('blocked', { ...approved, stage: 'changes_requested' }).label, 'Changes requested')
+  assert.equal(checkLabel('pending', false), 'Check incomplete')
+})
+
+test('interruption, target changes and stale checks cannot turn into a reviewed success', () => {
+  for (const status of ['blocked', 'cancelled', 'failed'] as const) {
+    assert.equal(result(status, approved).status, status)
+  }
+  assert.notEqual(result('verified', approved, true).status, 'verified')
+  assert.notEqual(result('verified', { ...approved, rounds: [] }).status, 'verified')
+  assert.notEqual(result('verified', { ...approved, rounds: [{ ...approved.rounds[0], evidence: '' }] }).status, 'verified')
+  const afterRepair: Delivery = { ...approved, rounds: [...approved.rounds, { tree: 'newer', base: 'same', check: 'failed' }] }
+  assert.notEqual(result('verified', afterRepair).status, 'verified')
+})
+
+test('PLN conclusion needs the saved spec, docs, review and requested drive on the final candidate', () => {
+  const full: Delivery = {
+    ...approved, planner: reviewer, stage: 'concluded',
+    plan: { planner: reviewer, feasible: true, reason: 'Dev is ready', tree: 'before' },
+    conclusion: { planner: reviewer, summary: 'Complete', spec_id: 'spec', doc_id: 'doc' },
+    live_drive: 'test-interaction',
+    rounds: [{ ...approved.rounds[0], drive: { passed: true, omitted: false, proofs: [] } }],
+  }
+  assert.equal(result('verified', full).label, 'Sprint concluded')
+  assert.equal(result('running', { ...full, stage: 'concluding' }).label, 'PLN concluding')
+  assert.equal(result('blocked', { ...full, stage: 'concluding' }).label, 'Conclusion blocked')
+  assert.equal(concluded({ kind: 'build', status: 'verified', delivery: full }), false)
+  assert.equal(concluded({ kind: 'sprint', status: 'cancelled', delivery: full }), false)
+  for (const delivery of [
+    { ...full, rounds: approved.rounds },
+    { ...full, conclusion: null },
+    { ...full, plan: null },
+    { ...full, rounds: [{ ...full.rounds[0], drive: { passed: false, omitted: false, proofs: [] } }] },
+  ]) assert.equal(result('verified', delivery).status, 'blocked')
+})
+
+test('repair limits include rechecks, and each live DEV session is scoped to its exact candidate', () => {
+  assert.deepEqual([turnLimit(0, false), turnLimit(1, false), turnLimit(2, false)], [2, 4, 6])
+  assert.deepEqual([turnLimit(0, true), turnLimit(1, true), turnLimit(2, true)], [4, 6, 8])
+  assert.equal(liveRound({ ...approved, stage: 'development', rounds: [] }), 1)
+  assert.equal(liveRound({ ...approved, stage: 'repair' }), 2)
+  assert.equal(liveRound({ ...approved, stage: 'repair', rounds: [...approved.rounds, ...approved.rounds] }), 3)
+})
+
+test('only an explicit reviewer verdict can be labeled a stall or rejection', () => {
+  const last = approved.rounds[0]
+  assert.equal(result('blocked', { ...approved, stage: 'stalled', rounds: [{ ...last, verdict: 'stalled' }] }).label, 'REV stalled')
+  assert.equal(result('failed', { ...approved, stage: 'failed', rounds: [{ ...last, verdict: 'failed' }] }).label, 'REV rejected')
+  assert.equal(result('blocked', { ...approved, stage: 'stalled' }).label, 'Blocked')
+  assert.equal(result('failed', { ...approved, stage: 'failed' }).label, 'Failed')
+})

@@ -1,0 +1,129 @@
+export const kinds = { local: 'Local', vm: 'VM', tailscale: 'Tailscale' }
+export const platforms = { linux: 'Linux', windows: 'Windows', macos: 'macOS', unknown: 'Setup required' }
+export type Platform = keyof typeof platforms
+export type Kind = keyof typeof kinds
+export const adminViews = ['Environments', 'Add-ons', 'Worktrees', 'Dependencies', 'Services', 'Server', 'Maintenance', 'Import from v1'] as const
+export type AdminView = typeof adminViews[number]
+export type EnvironmentView = Extract<AdminView, 'Environments' | 'Add-ons' | 'Server'>
+export interface Registration {
+  name: string
+  kind: Exclude<Kind, 'local'>
+  platform: Exclude<Platform, 'unknown'>
+  address: string
+  runner: string
+}
+export type Snapshot = {
+  checked_at: string | null
+  observation: {
+    available: boolean | null; runner: boolean; live_drive?: boolean; named_checks?: boolean; tools: string[]; detail: string
+    runner_version?: string; pack_versions?: Record<string, number>; revit_years?: string[]
+    setup_test?: boolean; test_packs?: string[]
+  } | null
+}
+export type Machine = Snapshot & {
+  id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number
+  paused: boolean; pause_note: string
+}
+type SetupTest = {
+  status: 'passed' | 'failed' | 'unknown'; checked_at: string; machine_revision: number
+  version: number; runner_version: string | null; observed: string; detail: string
+}
+type Readiness = {
+  state: 'unknown' | 'stale' | 'missing' | 'unsupported' | 'available' | 'passed' | 'failed'
+  detail: string; test: SetupTest | null
+}
+type PackSettings = {
+  packs: string[]; pack_versions: Record<string, number>; revit_year: string; readiness: Record<string, Readiness>
+}
+export type NamedCheck = { label: string; script: string }
+export type Environment = Machine & PackSettings & {
+  active: boolean; has_runner: boolean; verify: string; live_drive: string; settings_revision: number
+  named_checks?: NamedCheck[]
+}
+export type Assignments = { in_flight: number; queued: number; follow_ups: number }
+export type ServerMachine = Machine & Assignments & {
+  runner: string; pause_revision: number; selected: number
+  projects: (Assignments & PackSettings & { id: string; name: string; active: boolean; attached: boolean })[]
+}
+export interface Pack {
+  id: string; name: string; summary: string; requires: string | null; platforms: Platform[]; setup: string
+  version: number; test: string
+}
+export interface MachineRequest extends Pick<Registration, 'kind' | 'platform'> {
+  project_id: string; project_name: string; revision: number; packs: string[]; note: string; requested_at: string
+  status: 'pending' | 'offered' | 'blocked'; answer: string; answered_at: string | null; machine_id: string | null
+}
+export type Match = { id: string; missing: string[] | null; recommended: boolean }
+export type PendingRequest = MachineRequest & { matches: Match[] }
+export interface Inventory {
+  environments: Environment[]; packs: Pack[]; request: MachineRequest | null; request_revision: number
+}
+export interface Fleet { as_of: string; machines: ServerMachine[]; requests: PendingRequest[]; packs: Pack[] }
+export type RequestChange =
+  | { action: 'request' | 'cancel'; inventory: Inventory }
+  | { action: 'block'; request: PendingRequest }
+  | { action: 'offer'; request: PendingRequest; machine: ServerMachine; match: Match; asOf: string }
+
+export function requirements(request: MachineRequest, packs: Pack[] = []) {
+  const device = request.kind === 'vm' ? 'VM' : 'Tailscale device'
+  const names = request.packs.map(id => packs.find(p => p.id === id)?.name ??
+    (id === request.platform ? platforms[request.platform] : id))
+  const target = platforms[request.platform] + ' ' + device
+  return names.length ? target + ' · ' + (names.length === 1 ? 'Add-on' : 'Add-ons') + ' (' + names.join(', ') + ')' : target
+}
+export function registration(kind: Registration['kind'] = 'vm', platform: Registration['platform'] = 'linux'): Registration {
+  return { kind, platform, name: '', address: '', runner: '' }
+}
+export function expired(checkedAt: string | null, now: number) {
+  const age = checkedAt ? now - Date.parse(checkedAt) : NaN
+  return !(age >= 0 && age < 300_000)
+}
+
+export function toolStatus(machine: Machine, id: string, now: number) {
+  const result = machine.observation
+  if (expired(machine.checked_at, now) || !result?.available || !result.runner) return 'Check runner'
+  return result.tools.includes(id) ? 'Tools found' : 'Tools missing'
+}
+
+export function supportsTest(machine: Machine, pack: Pack) {
+  const runner = machine.observation
+  return runner?.runner && runner.setup_test && runner.test_packs?.includes(pack.id)
+    && runner.pack_versions?.[pack.id] === pack.version
+}
+
+const labels = {
+  unknown: 'Setup unknown', stale: 'Check needed', missing: 'Missing prerequisites',
+  unsupported: 'Incompatible setup', available: 'Tools found', passed: 'Test passed', failed: 'Test failed',
+}
+
+// Keep the last receipt for inspection. A later machine check cannot extend its lifetime.
+export function packStatus(machine: Machine, settings: PackSettings, id: string, now: number) {
+  const result = settings.readiness[id]
+  const test = result?.test
+  let state = result?.state ?? 'unknown'
+  let detail = result?.detail ?? 'Check this machine.'
+  if (machine.checked_at && expired(machine.checked_at, now)) {
+    state = 'stale'
+    detail = 'Check this machine to refresh tool detection.'
+  } else if ((state === 'passed' || state === 'failed') && (!test || expired(test.checked_at, now))) {
+    state = 'stale'
+    detail = 'The setup test expired. Test again for a current result.'
+  }
+  return { state, detail, test, label: labels[state], attention: state !== 'available' && state !== 'passed' }
+}
+
+export function ready(target: Environment, packs: Pack[], now: number) {
+  const snapshot = target.observation
+  const stale = expired(target.checked_at, now)
+  const attention = target.packs.find(id => packStatus(target, target, id, now).attention)
+  const unsupported = target.kind !== 'local' && target.named_checks?.length && !snapshot?.named_checks
+  const detail = !snapshot || stale ? 'Refresh to check this machine.'
+    : !snapshot.runner ? snapshot.detail
+    : unsupported ? 'Update the paired runner for additional checks, then check this machine again.'
+    : attention ? (packs.find(p => p.id === attention)?.name ?? attention) + ' · ' + packStatus(target, target, attention, now).detail
+    : !target.verify ? 'Save a verification command.'
+    : snapshot.detail
+  const available = stale ? null : snapshot?.available
+  const verifiedSetup = available && snapshot?.runner && !unsupported && !attention && !!target.verify
+  return { available, detail, ready: !!verifiedSetup, stale }
+}

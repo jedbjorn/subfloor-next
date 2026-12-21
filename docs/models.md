@@ -1,0 +1,154 @@
+# Models, conversation history and usage
+
+## Choose a lead
+
+From an empty DEV chat, pick **Quick fix**, **Medium feature** or **Something big** on a card marked **Build** to prepare an implementation. The card shows the [delivery default](delivery.md#delivery-defaults) for that workload. **Ask a question** stays read-only. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.
+
+Select the model beside the composer. **Search models** can find a provider, model ID, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, local Codex catalog entries, Claude Code aliases and compatible [OpenCode choices](#configure-opencode). For Codex and Claude Code, you can also enter a model ID manually. Your installed harness and account determine which choices work.
+
+Select the effort where supported. **Apply to chat** pins the explicit model for subsequent sends and disables automatic fallback for this choice. **Follow preset** restores the latest saved route. **Apply to sprint** changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.
+
+Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Use host defaults** resets the selected role and workload to Codex host settings.
+
+The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. `SF_MODEL` and `SF_EFFORT` apply to Codex. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.
+
+Local CLI assignments use `--workload question|quick|medium|big` and accept `--provider codex|claude|opencode`, `--model` and `--effort`. With a conversation ID and no new lead options, the CLI continues the previous selection.
+
+## Update a shared CLI
+
+Each server uses the same installed harness across projects. An update affects everyone on that server. The server owner can opt into native updates for [Codex](https://developers.openai.com/codex/cli/reference/) and [Claude Code](https://code.claude.com/docs/en/setup). OpenCode, package manager installs and unsupported layouts stay under the operator's usual update procedure.
+
+1. Choose a trusted installation owned by the account that runs the server. Check the launcher and its target independently. The Linux pilot recognizes the native standalone layouts under that account's home. A matching path or version report alone cannot establish who published a binary. Version and capability checks currently cover Codex 0.x from 0.178.0 and Claude Code 2.x from 2.1.353. Other major versions need a compatibility review.
+2. In the server's environment, set `SF_ALLOW_HARNESS_UPDATES` to `codex`, `claude` or `codex,claude`. Name the exact absolute launcher path in `SF_CODEX` or `SF_CLAUDE`. The usual native launchers are under `$HOME/.local/bin`. Expand the home path before passing it. Restart Subfloor when work is idle to apply a configuration change.
+3. At the server, use **Settings → Connections → CLI updates**. Check the selected CLI's eligibility. **Check version** probes its version and capabilities. **Update when idle** requests one run of its own updater. The host waits for work across projects. You can cancel a pending request. Stop other clients sharing that installation first.
+4. Read the observed version and outcome. **Unchanged** means the reported version stayed the same. A failed or interrupted update can require manual repair and another **Check version**. After a change, check the login in Connections and refresh the models in your project presets. Account access and model availability are separate checks.
+
+For optional automatic updates at startup, also set `SF_STARTUP_HARNESS_UPDATES` to the allowed providers you want to include. After a successful manual check or update of the same installation, the server can request an update on the first idle opportunity following a restart, at most once per 24 hours. An installation or configuration change can require a new check. Remove this variable and restart when idle to stop startup updates. Native updater activity outside Subfloor is independent.
+
+The native updater runs with a restricted view of the filesystem. It can write the installation, the account’s entire `~/.local/bin` launcher directory and temporary files. Use a dedicated runtime account. Version and help checks each have eight seconds. An update has 90 seconds. It cannot read per-account preferences or project profiles. Use your existing update procedure if your organization pins a release channel through user settings. The offline checks used local test programs at both expected launcher paths. No published release was installed during testing.
+
+To inspect the same local controls from a terminal, run `./scripts/subfloor cli harness-updates`. For one explicit action, use `harness-updates check codex --revision REV`, `harness-updates update codex --revision REV` or `harness-updates cancel codex --revision REV` after the same CLI prefix. Replace `REV` with that provider's current revision. Inspect the result before requesting another action.
+
+## Configure OpenCode
+
+This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) and a manually selected [OpenAI-compatible endpoint](https://opencode.ai/docs/providers/). The server creates a restricted configuration for each launch. Each login supplies one provider and an explicit model list. Use a trusted endpoint that may receive project work.
+
+1. Install a supported standalone Linux executable on the server. Use OpenCode 2.x with ACP 1 and session resume. We tested 2.6.3. Set `SF_OPENCODE` to the absolute path of that executable in the server's environment before starting the host. Leaving it unset disables this integration.
+2. As the runtime account, use `$SF_STATE/profiles/local` for the local owner. The default `SF_STATE` is `${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next`. For another member, use the exact `home` returned by [the profile command](tailscale.md#connect-a-members-provider-account). Inside the selected profile, create an `opencode` directory with mode 0700. Keep it outside every project.
+3. Create `opencode/account.json` with mode 0600. The runtime account must own both. Enter the key privately on the host. Keep it out of chat, the repository, command history and screenshots. Use an alias of your choosing and supply the actual API URL and model IDs. The following example uses a dummy local endpoint.
+
+```json
+{
+  "provider": "office",
+  "base_url": "http://127.0.0.1:12345/v1",
+  "api_key": "local-example",
+  "models": ["fast", "large"]
+}
+```
+
+4. Use HTTPS for a remote endpoint. Plain HTTP is limited to loopback. Keep authentication in the private key field. Use a provider alias of up to 32 lowercase letters, digits or hyphens starting with a letter. Model IDs can include subpaths.
+5. Check **Settings → Connections**. Configured means the server can read the executable and profile. Checking configuration spends no model turn. Pick the full ID, for example `office/fast`, under a supported chat lead or project preset. To submit an actual Ask from the local CLI, adapt this command.
+
+```sh
+./scripts/subfloor cli run PROJECT_ID ask 'Where are totals calculated?' --provider opencode --model office/fast
+```
+
+| Use | Scope |
+| --- | --- |
+| Ask | Read-only DEV and ADM. Native session continuation, steering and [live questions](delivery.md#answer-a-live-question) are supported. |
+| ADM Manage | The same read-only repository tools. On an explicit admin goal the host can execute a scoped [dev setup operation](admin.md#give-adm-a-setup-goal). |
+| Build and single-unit Team sprint | DEV can edit files in the conversation checkout. The host still runs the saved check. Independent review, planning and Live drive use their usual routes with Codex or Claude Code for REV and PLN. |
+| Other modes | Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex. |
+| Usage | A manual ID has no effort selection or automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route. |
+
+OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up.
+
+The server uses a dedicated OpenCode session profile and [restricted file tools](https://opencode.ai/docs/permissions/). Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Keep provider files outside the checkout. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the [handoff rules](#history-and-provider-changes).
+
+## Set up the four workloads
+
+1. If you use Codex, open **Status → Refresh Codex** first to get the model list for your account. The suggestions use the latest cached list and make no provider requests on their own.
+2. Open **Settings → Model presets → Suggested presets** in the project. The action appears while any choices are missing. Choose **Codex**, **Claude Code** or **Both · 90% reserve**. Check your login and the project name. [See the preview](preview/suggested-presets.png).
+3. Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. With Claude Code, check the Opus and Sonnet aliases and supply an exact Fable ID if your account supports it. A blank field inherits that provider’s default. The installed harness checks support at launch.
+4. Review the primary, effort and optional alternate in each cell. For **Something big** with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. Codex effort can change to match reported support. Check the preview before saving.
+5. Choose **Fill missing presets**. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked **Kept** stay intact. If another tab changed a choice, review the updated preview first.
+
+The setup leaves Solo or Team mode as it was. It starts no work and never changes queued work or the lead pinned to an existing chat. Reset or edit an individual slot at any time. The starter choices keep their concrete IDs unless you opt into [following a compatible model](#follow-the-latest-compatible-model). Provider aliases and inherited defaults can resolve differently as the provider or server changes.
+
+## Follow the latest compatible model
+
+Open **Settings → Model presets** in the project. Edit a role and workload, then choose a numbered Codex model and an explicit effort. You can follow a compatible release for the primary or the Codex alternate. The option starts off. Saving keeps today's ID until you request a refresh.
+
+Choose **Refresh Codex** in **Status** or in an empty model catalog. From the server CLI, `./scripts/subfloor cli usage --refresh` does the same. Refresh checks your enrolled presets across projects on this server. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.
+
+Only a newer numbered Astra, Sol or Luna in the same family qualifies. The account's returned model list must include your chosen effort. If the CLI returns only quota windows, the last model list keeps its original timestamp. Missing lists, older versions, unrelated models and releases with a different supported effort leave the choice in place. If an upgrade would interrupt automatic maintenance, the preset stays put. Check **Admin → Maintenance** before changing the reviewer.
+
+New work can use the refreshed choice. Queued work, active assignments, saved retries and an existing chat's lead keep their original selections. A usage check at dispatch cannot promote a model. To keep the current ID, turn off following and save the preset. To use a different model for this chat, [choose a lead](#choose-a-lead).
+
+## Optional 90% reserve
+
+When editing a preset, enable **Switch to [alternate provider] at 90% usage** and choose its model and effort. Enable **Allow fallback with unknown usage** only if you want to proceed even when the alternate allowance is unavailable. The permission applies to new turns and authorizes sharing the chat's bounded history and project context with the alternate provider. Each provider needs a connected account under your login on this server.
+
+The host checks applicable reported quota windows at dispatch, including common provider windows and model-specific windows. It attempts a fresh Codex probe for presets using reserve routing. Readings less than five minutes old can establish available capacity. A window already at or above 90% is reserved until its reported reset, or for five minutes if it has no reset timestamp. Expired windows require fresh observations.
+
+On each review round, the server rechecks the operator's account and captured reserve policy after the dev check and optional Live drive. If neither provider is eligible, the patch and available proof remain accessible and no review verdict is recorded for that round. A later change in usage cannot recall a turn already sent to a provider.
+
+| Primary usage | Result with reserve enabled |
+| --- | --- |
+| Below 90% | Use primary. |
+| Unknown | Keep the chosen primary and record that the reading was unavailable. |
+| At or above 90% | Use the alternate if a recent applicable reading is below 90%. When alternate usage is unknown, the explicit unknown-usage option decides whether to proceed. |
+| Both at or above 90%, or primary reserved and alternate usage unknown with the option disabled | Block with a reason visible in chat and recent usage. |
+
+Job-enabled turns and automatic job follow-ups require Codex. If their Codex primary reaches the reserve, the host blocks the turn so you can inspect usage and continue manually. An explicit chat override bypasses reserve routing for that selection. A blocked request offers **Use as draft** in chat to recover the text when available. Choose a lead manually or wait for a reset, refresh usage and send again. Quota readings are advisory snapshots and the provider still enforces its actual allowance. Provider failures or quota errors during an active turn require inspecting that turn and deciding how to continue.
+
+## History and provider changes
+
+For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use [Mixed helpers](#consult-other-models-during-a-build).
+
+[DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose Codex or Claude Code for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
+
+Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. A cache hit depends on the provider.
+
+Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.
+
+Changing provider or model starts a fresh session. Scope changes such as switching from Ask to Build can also require a fresh session. The handoff includes saved operator prompts, accepted live updates, [live questions](delivery.md#answer-a-live-question) with replies sent to the agent and final answers from answered turns in the chat. The native session files and their tool traces stay in the provider profile on the server. An interrupted or unsuccessful native dispatch may require starting fresh with saved text.
+
+In a [planned sprint with several DEV units](delivery.md#split-a-larger-build-into-work-units), compatible editing assignments can reuse the same native session. A read-only investigation has its own inspection session. If the primary reaches the reserve during the sprint, a permitted fallback receives a clean handoff, the current spec and the completed units’ findings. Use each unit’s detail to check the actual lead and any accepted correction.
+
+Set **History budget** to 64, 128, 256 or 512 KB (1,024 bytes per KB). The default is 256 KB. This applies to your future handoffs across projects on this server. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.
+
+## Read usage
+
+Choose the **Status** gauge beside **Check in** to see your server connection and account usage. **Refresh Codex** checks the CLI for your account on this server using the documented [app-server model and rate-limit methods](https://learn.chatgpt.com/docs/app-server). It runs a bounded status probe (ten-second timeout) without initiating a generation. One refresh can run at a time on the host. A failed refresh retains earlier readings. **Your usage limits** shows Codex five-hour and weekly windows, additional reported windows and any Claude Code limit observations from session events. The age beneath each value comes from the server clock. Usage turns amber at 75% and red at 90%. Missing, stale or elapsed readings show **Unknown**. When the drawer shows **Last**, that percentage is historical. Check [the reserve rules](#optional-90-reserve) for the five-minute window and known reset times.
+
+**Your recent usage** shows up to ten usage entries from finished assignments in your own chats in projects you can access. Reviewed assignments can contribute separate DEV, REV and PLN entries. Each displays the requested lead, any routing decision, reported model and effort, and provider token counts. A reported zero remains zero. Missing counts show **Unknown**. Cached reads have provider-specific semantics.
+
+The ledger stores selected structured telemetry and limit fields. It is separate from billing information, credentials and native CLI transcripts. Member profiles have separate usage records. The same account configured in two profiles can still share a provider allowance, so use separate authorized accounts when configuring a reserve.
+
+## Consult other models during a Build
+
+For cross-provider help during a Build, allow a pinned Codex lead to consult models from your project's DEV presets. In the composer open **Mixed helpers**. Select one or more of **Quick fix**, **Medium feature** and **Something big**. Each slot fixes a model, effort and any configured fallback for the assignment. Review those choices and select **Allow for this Build**. To undo the choice before sending, reopen **Mixed helpers → Turn off**. Each consultation can spend usage on a connected account.
+
+To use the same helper workloads on future changes, set them once under [Delivery defaults](delivery.md#delivery-defaults). At launch the server checks the current lead, selected presets and fallback settings. A launch authorizes helper requests for that assignment only.
+
+The lead chooses among authorized slots. Each helper receives a focused brief and optional text excerpt supplied by DEV, in a fresh session with no file or tool access. It returns advice to the lead. DEV owns the edits and the normal verification steps still apply. The limit is five requests total across the original work and any repairs. Only one consultation runs at a time. Held and failed requests count too. The host never automatically retries them. At 90% reported usage it checks your [reserve policy](#optional-90-reserve).
+
+A consultation allows 2 KiB for the question, 8 KiB for an excerpt, 8 KiB for the answer and 60 seconds including connection checks. The provider has up to 45 seconds within that limit. Once completed consultations report 64,000 input and output tokens in total, the host holds further requests for this Build. Token counts can arrive late or be missing. One call can take the reported total above the threshold. This guard cannot guarantee a quota or a bill. The usual model reserve applies at dispatch. Open **Mixed helpers** in Chat, Review or **Status** for the [private receipt](preview/helpers-phone-receipt.png).
+
+This option replaces native delegation for that Build. It preserves live steering and starts a fresh lead session with clean handoff history. An ordinary Codex Build keeps the usual native helpers. The two paths have different cache and usage costs. If the lead has an automatic fallback, explicitly choose Codex for this assignment first. Leave automatic job continuation off.
+
+On an interactive terminal, choose an explicit Codex model and effort. The CLI previews the saved helper choices and asks you to type `yes` before submission. Replace the sample project and model IDs.
+
+```sh
+./scripts/subfloor cli run PROJECT_ID build 'Check the date parser with a second model and fix it.' \
+  --provider codex --model MODEL_ID --effort medium --consult quick,medium
+```
+
+## Native helpers and independent review
+
+For standard Codex work, Subfloor enables native delegation if the installed CLI reports support and limits it to five concurrent helpers, one level deep. The installed-CLI loopback test exercised five concurrent helpers editing and checking a shared candidate, a refused sixth request and child-level delegation disabled. Completed helpers free slots. Model choice and integration within native delegation belong to the lead and CLI. Each independent REV/PLN handoff is a separate host-controlled turn with its own configured provider. Cross-provider native helper routing and quota control inside provider sessions remain longer-term capabilities.
+
+Independent REV and PLN use fresh inspection sessions with read-only candidate access, the agreed scope and evidence. This route disables native helpers, project/account skills in the Codex inspection session and wide tool access. Codex requires an inspection-compatible global profile. A global `AGENTS.md` can still be loaded by the native CLI. If Codex reports account instructions at inspection startup, the host withholds the prompt and blocks that step. Use a dedicated Codex profile without global `AGENTS.md` or explicitly select Claude Code for that inspection role. Connect the dedicated profile on the server through the official authentication flow described in [Tailscale](tailscale.md#connect-a-members-provider-account). Use the built-in role settings and project skills for ordinary chat. See [the calibrated role guidance](research/role-posture.md).
+
+Claude Code uses restricted file tools in Ask, and adds file edits in Build. It has no shell or native delegation in this integration. The host runs its verification and any authorized Live drive using the configured target independently. Read-only inspection supports the available specialized tools on each provider. Both require compatible installed CLI versions. If a role is blocked by its profile, quota or a missing provider, review the saved evidence, refresh account status or choose a compatible lead and explicitly launch the next assignment. See [delivery](delivery.md) and [verification](verification.md) for the exercised boundaries.

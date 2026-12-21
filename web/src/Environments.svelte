@@ -1,0 +1,529 @@
+<script lang="ts">
+  import { onMount, untrack, type ComponentProps } from 'svelte'
+  import Plus from '@lucide/svelte/icons/plus'
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import Monitor from '@lucide/svelte/icons/monitor'
+  import Server from '@lucide/svelte/icons/server'
+  import MessagesSquare from '@lucide/svelte/icons/messages-square'
+  import { hasDraft, setupDraft } from './drafts'
+  import Network from '@lucide/svelte/icons/network'
+  import Blocks from '@lucide/svelte/icons/blocks'
+  import WorkspacePage from './WorkspacePage.svelte'
+  import AdminNav from './AdminNav.svelte'
+  import GuideLink from './GuideLink.svelte'
+  import HelpLink from './HelpLink.svelte'
+  import MachineWork from './MachineWork.svelte'
+  import PackCard from './PackCard.svelte'
+  import MachineRequest from './MachineRequest.svelte'
+  import MachineFit from './MachineFit.svelte'
+  import MachineRequestEditor from './MachineRequestEditor.svelte'
+  import OutputStorage from './OutputStorage.svelte'
+  import EnvironmentEditor from './EnvironmentEditor.svelte'
+  import CheckSequence from './CheckSequence.svelte'
+  import { api, ApiError, message, timestamp } from './api'
+  import { workspace as ws } from './workspace.svelte'
+  import { matches } from './search'
+  import { platforms, kinds, expired, ready, requirements, type EnvironmentView, type Environment, type RequestChange,
+    type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
+
+  let { view }: { view: EnvironmentView } = $props()
+  const endpoint = '/projects/' + ws.project!.id + '/environments'
+  const icons = { local: Monitor, vm: Server, tailscale: Network }
+  let edit = $state.raw<ComponentProps<typeof EnvironmentEditor>['edit']>()
+  let change = $state.raw<RequestChange>()
+  let requests = $state.raw<Fleet['requests']>([])
+  let notice = $state('')
+  let inventory = $state.raw<Inventory>()
+  let machines = $state.raw<ServerMachine[]>([])
+  let serverPacks = $state.raw<Pack[]>([])
+  let asOf = $state('')
+  let query = $state('')
+  let connection = $state('')
+  let checking = $state('')
+  let testing = $state<{ id: string; pack: string; error?: string }>()
+  let busy = $state(false)
+  let now = $state(Date.now())
+  let error = $state('')
+  let owner = $derived(ws.data!.is_owner)
+  let loaded = $derived(view === 'Server' ? !!asOf : !!inventory)
+  let targets = $derived(inventory?.environments ?? [])
+  let packs = $derived(inventory?.packs ?? [])
+  let unassigned = $derived(machines.filter(m => !targets.some(t => t.id === m.id)))
+  let selected = $derived(ws.route.target ? targets.find(t => t.id === ws.route.target) : targets.find(t => t.active))
+  let showing = $derived(targets.filter(t => visible(t, t.verify, t.live_drive, ...t.packs,
+    ...(t.named_checks ?? []).map(c => c.label))))
+  let comparison = $derived(view === 'Server' ? ws.route.target : undefined)
+  let comparing = $derived(requests.find(r => r.project_id === comparison))
+  let choices = $derived(new Map(comparing?.matches.map(match => [match.id, match])))
+  let fleet = $derived(machines.filter(m => (!comparison || choices.has(m.id)) &&
+    visible(m, m.runner, ...m.projects.flatMap(p => [p.name, ...p.packs]))))
+  let catalog = $derived(packs.filter(p => matches(query, p.name, p.summary, p.id, ...p.platforms))
+    .sort((a, b) => selected ? Number(b.platforms.includes(selected.platform)) - Number(a.platforms.includes(selected.platform)) : 0))
+  let title = $derived(view === 'Server' ? 'Server machines' : 'Project admin')
+  function visible(m: Machine, ...extra: string[]) {
+    return (!connection || m.kind === connection) &&
+      matches(query, m.name, kinds[m.kind], m.address, platforms[m.platform], m.paused ? 'paused ' + m.pause_note : '', ...extra)
+  }
+
+  $effect(() => {
+    void view
+    void comparison
+    query = ''
+    connection = ''
+  })
+
+  function display(server: Fleet) {
+    machines = server.machines
+    serverPacks = server.packs
+    requests = server.requests
+    asOf = server.as_of
+    now = Date.now()
+  }
+
+  async function add(platform?: Registration['platform']) {
+    if (busy || !owner) return
+    busy = true
+    error = ''
+    try {
+      machines = (await api<Fleet>('/machines')).machines
+      edit = { action: 'add', platform }
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+
+  // Read counts without probing runners. Bind owner actions to this exact reading.
+  async function assignments(source?: ServerMachine, action?: 'machine' | 'maintenance') {
+    if (busy || !owner) return
+    busy = true
+    error = ''
+    try {
+      display(await api<Fleet>('/machines'))
+      if (!source || !action || view !== 'Server') return
+      const machine = machines.find(m => m.id === source.id)
+      if (!machine || machine.revision !== source.revision || machine.pause_revision !== source.pause_revision) {
+        error = 'This machine changed. Review the refreshed assignments and try again.'
+        return
+      }
+      edit = { action, machine, asOf }
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+
+  async function read(server: boolean) {
+    if (server) display(await api<Fleet>('/machines'))
+    else inventory = await api<Inventory>(endpoint)
+    now = Date.now()
+  }
+
+  async function refresh(mode: 'stale' | 'all' | 'reload' | 'one', id?: string) {
+    if (busy) return
+    busy = true
+    error = ''
+    try {
+      const server = view === 'Server' && owner
+      await read(server)
+      const items = server ? machines : targets
+      for (const machine of items) {
+        if (mode === 'reload' || (mode === 'one' && id !== machine.id)) continue
+        if (mode === 'stale' && !expired(machine.checked_at, now)) continue
+        checking = machine.id
+        const url = server ? '/machines' : endpoint
+        try {
+          await api(url + '/' + machine.id + '/check', {})
+          if (testing?.id === machine.id) testing = undefined
+        } catch (e) { error = machine.name + ' · ' + message(e) }
+      }
+      // Recompute readiness for every project sharing this observation.
+      if (checking) await read(server)
+    } catch (e) { error = message(e) }
+    finally { checking = ''; busy = false }
+  }
+
+  async function testSetup(target: Environment, pack: string) {
+    if (busy) return
+    const id = target.id
+    testing = { id, pack }
+    busy = true
+    error = ''
+    let failure = ''
+    try {
+      await api(endpoint + '/' + id + '/test', {
+        pack, revision: target.settings_revision, machine_revision: target.revision,
+      }, AbortSignal.timeout(60_000))
+    } catch (e) {
+      failure = message(e)
+      if (e instanceof ApiError && [403, 404].includes(e.status)) void ws.refresh()
+    }
+    // A rejection can mean the connection, settings or permissions changed.
+    try { await read(false) }
+    catch (e) { failure ||= message(e) }
+    testing = failure ? { id, pack, error: failure } : undefined
+    busy = false
+  }
+
+  function saved(id: string, added: boolean) {
+    const isMachine = edit?.action === 'machine'
+    if (edit?.action !== 'maintenance') {
+      query = ''
+      connection = ''
+    }
+    edit = undefined
+    testing = undefined
+    if (added && view === 'Add-ons') ws.navigate({ target: id })
+    void ws.refresh()
+    void refresh(added || isMachine ? 'one' : 'reload', id)
+  }
+  function addons(target: Environment) {
+    ws.navigate({ admin: 'Add-ons', target: target.id })
+  }
+  function close(stale: boolean) {
+    const reload = edit?.action === 'maintenance' || edit?.action === 'pack'
+    edit = undefined
+    if (reload || stale) void refresh('reload')
+  }
+  function closeRequest(saved = false) {
+    if (saved && change && 'request' in change) {
+      notice = change.action === 'offer' ? change.machine.name + ' attached to ' + change.request.project_name + '. The active dev target is unchanged.'
+        : 'Answer sent to ' + change.request.project_name + '.'
+      if (comparison) ws.navigate({ target: undefined })
+    }
+    change = undefined
+    void refresh('reload')
+  }
+  onMount(() => {
+    void refresh(view === 'Server' ? 'reload' : 'stale')
+    const reload = () => { if (!edit && !change && !busy) void refresh('reload') }
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  })
+  $effect(() => {
+    const timer = setInterval(() => { now = Date.now() }, 1000)
+    return () => clearInterval(timer)
+  })
+  let context = $derived([view, ws.project!.environment_revision, ws.project!.dev_paused].join('/'))
+  let revision = untrack(() => context)
+  $effect(() => {
+    if (context !== revision && !edit && !change && !busy) {
+      revision = context
+      notice = ''
+      void refresh('reload')
+    }
+  })
+</script>
+
+{#snippet identity(m: Machine, active = false, runner = '')}
+  {const Icon = $derived(icons[m.kind])}
+  <div class="row identity">
+    <span class="device"><Icon size={20}/></span>
+    <div class="grow">
+      <div class="row wrap">
+        <h2>{m.name}</h2>
+        {#if active}<span class="chip">Active dev</span>{/if}
+      </div>
+      <span class="small dim">{kinds[m.kind]} · {platforms[m.platform]}{m.address ? ' · ' + m.address : ''}{runner ? ' · ' + runner : ''}</span>
+    </div>
+  </div>
+{/snippet}
+
+{#snippet availability(m: Machine, state: ReturnType<typeof ready> | undefined)}
+  {const stale = $derived(expired(m.checked_at, now))}
+  {const available = $derived(stale ? null : m.observation?.available)}
+  <div class="health">
+    <div class="row wrap">
+      <strong class={available ? 'good' : available === false ? 'bad' : 'dim'}>
+        {checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown'}
+      </strong>
+      {#if state}
+        <span class="dim">·</span>
+        <strong class={state.ready ? 'good' : 'warn'}>{state.ready ? (m.paused ? 'Setup ready' : 'Ready') : stale ? 'Check needed' : 'Not ready'}</strong>
+      {:else if m.paused && view === 'Server' && !comparison}
+        <strong class="warn">· New work paused</strong>
+      {/if}
+    </div>
+    <span class="dim small">{state?.detail ?? (stale ? 'Refresh to check this machine.' : m.observation?.detail)}</span>
+    {#if view !== 'Environments'}
+      <div class="dim small">{stale ? 'Last runner' : 'Runner'} {m.observation?.runner_version || 'version unknown'} · Connection revision {m.revision}</div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet probe(m: Machine)}
+  <div class="row wrap checked">
+    {#if m.checked_at && !comparison}
+      <time class="small dim" datetime={m.checked_at} title={new Date(m.checked_at).toLocaleString()}>
+        Checked {new Date(m.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+      </time>
+    {/if}
+    <button class="btn" aria-label={'Check ' + m.name} disabled={busy} onclick={() => refresh('one', m.id)}>Check</button>
+  </div>
+{/snippet}
+
+{#snippet setup(m: Machine)}
+  {#if m.kind !== 'local'}
+    <details class="small">
+      <summary>Runner setup</summary>
+      <p>Run as the dev account on this machine. <HelpLink page="tailscale" section="4-pair-the-dev-runner"/></p>
+      <code>subfloor-dev-runner --pair {m.id}</code>
+    </details>
+  {/if}
+{/snippet}
+
+<WorkspacePage {title} search={view === 'Server' ? 'Search machines' : 'Search ' + view.toLowerCase()} bind:query>
+  {#snippet filters()}
+    {#if view === 'Add-ons'}
+      <select aria-label="Add-on environment" value={selected?.id ?? ''} onchange={event => ws.navigate({ target: event.currentTarget.value })}>
+        {#if !selected}<option value="" disabled>Choose environment</option>{/if}
+        {#each targets as t}<option value={t.id}>{t.name}{t.active ? ' · active' : ''}</option>{/each}
+      </select>
+    {:else}
+      <select aria-label="Filter by connection" bind:value={connection}>
+        <option value="">All connections</option>
+        {#each Object.entries(kinds) as [key, name]}<option value={key}>{name}</option>{/each}
+      </select>
+    {/if}
+  {/snippet}
+  {#snippet actions()}
+    <button class="btn secondary-icon" aria-label={view === 'Server' ? 'Check all machines' : 'Refresh'} disabled={busy} onclick={() => refresh('all')}>
+      <RefreshCw size={14} class={busy ? 'spin' : ''}/><span class="secondary-label">{view === 'Server' ? 'Check all' : 'Refresh'}</span>
+    </button>
+    {#if view === 'Server'}
+      <button class="btn" title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</button>
+    {/if}
+    {#if owner && view !== 'Server'}
+      <button class="btn primary" disabled={!inventory || busy} onclick={() => add()}>
+        <Plus size={15}/> Add environment
+      </button>
+    {/if}
+  {/snippet}
+  <AdminNav/>
+  {#if error}<p class="alert" role="alert">{error}</p>{/if}
+  {#if !loaded}
+    {#if !error}<p class="page-note">Loading environments…</p>{/if}
+  {:else if view === 'Server'}
+    <div class="row wrap page-note">
+      <span class="grow">Manage dev machines and requests. <HelpLink page="admin" section="give-devops-a-server-goal"/></span>
+      <button class="btn" onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</button>
+    </div>
+    {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
+    {#if requests.length || comparison}
+      <section class="surface record requests" aria-label="Dev machine requests">
+        <div class="row wrap">
+          <h3 class="grow">{comparison ? 'Compare machines' : 'Dev machine requests · ' + requests.length}</h3>
+          {#if comparison}
+            <button class="btn" onclick={() => ws.navigate({ target: undefined })}>Show all machines</button>
+          {/if}
+        </div>
+        {#each (comparison ? requests.filter(r => r === comparing) : requests) as r (r.project_id)}
+          <div class="row wrap request">
+            <div class="grow">
+              <div class="row wrap">
+                <h2>{r.project_name}</h2>
+                <span>{requirements(r)}</span>
+                <time class="dim small" datetime={r.requested_at} title={timestamp(r.requested_at, true)}>{timestamp(r.requested_at)}</time>
+              </div>
+              {#if r.note}<p class="dim">{r.note}</p>{/if}
+              {#if !r.matches.length}
+                <p class="warn">No additional {platforms[r.platform]} {kinds[r.kind]} machines match.</p>
+              {:else if comparing}
+                <p class="dim">{r.matches.length} matching {r.matches.length === 1 ? 'machine' : 'machines'} at last refresh. Sharing reserves no capacity.</p>
+              {/if}
+            </div>
+            <div class="actions">
+              <button class="btn" disabled={busy} onclick={() => change = { action: 'block', request: r }}>Needs setup</button>
+              {#if !comparison && r.matches.length}
+                <button class="btn primary" disabled={busy} onclick={() => { notice = ''; ws.navigate({ target: r.project_id }); void assignments() }}>
+                  Compare machines
+                </button>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <p class="dim">This request is no longer pending.</p>
+        {/each}
+      </section>
+    {/if}
+    <div class="page-note reading">
+      <span role="status">Assignments as of <time datetime={asOf}>{new Date(asOf).toLocaleString()}</time></span>
+      <span>All Subfloor operators. Check outside use separately.
+        <HelpLink page="admin" section="prepare-a-machine-for-maintenance" label="Counts"/></span>
+      <GuideLink/>
+    </div>
+    {#each fleet as machine (machine.id)}
+      {const match = $derived(choices.get(machine.id))}
+      <article class="surface record" aria-label={machine.name}>
+        <div class="machine">
+          {@render identity(machine, false, machine.runner)}
+          {@render availability(machine, undefined)}
+          {@render probe(machine)}
+        </div>
+        {#if match && !checking}<MachineFit {machine} {match} {now}/>{/if}
+        <MachineWork {machine} {now} catalog={serverPacks}/>
+        <div class="actions">
+          <div class="grow dim small">
+            {#if machine.paused}
+              {#if machine.pause_note}<strong>{machine.pause_note}</strong>{/if}
+              <p>{machine.in_flight || machine.queued || machine.follow_ups ? 'Accepted work can still run.' : 'No outstanding Subfloor assignments.'}</p>
+            {:else}
+              {@render setup(machine)}
+            {/if}
+          </div>
+          <div class="actions">
+            <button class={['btn', {primary: machine.paused}]} disabled={busy} onclick={() => assignments(machine, 'maintenance')}>
+              {machine.paused ? 'Resume' : 'Pause new work'}
+            </button>
+            {#if machine.kind !== 'local'}
+              <button class="btn" disabled={busy} onclick={() => assignments(machine, 'machine')}>Edit machine</button>
+            {/if}
+            {#if match && comparing}
+              <button class="btn primary" disabled={busy}
+                onclick={() => change = { action: 'offer', request: comparing!, machine, match, asOf }}>Offer machine</button>
+            {/if}
+          </div>
+        </div>
+        {#if machine.paused}{@render setup(machine)}{/if}
+      </article>
+    {:else}<p class="page-note">No matching machines.</p>{/each}
+    {#if owner}<OutputStorage/>{/if}
+  {:else if view === 'Environments'}
+    <div class="row wrap page-note">
+      <span class="grow">Builds and sprints use the active target. <HelpLink page="admin" section="choose-a-dev-environment"/></span>
+      <GuideLink/>
+      <button class="btn" onclick={() => setupDraft('')}>
+        <MessagesSquare size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Manage with ADM'}
+      </button>
+      {#if inventory && !inventory.request}
+        <button class={['btn', { primary: !owner }]} disabled={busy}
+          onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev machine</button>
+      {/if}
+    </div>
+    {#if inventory?.request}
+      <MachineRequest {inventory} {now} {busy} change={action => change = action} reload={() => refresh('reload')}
+        configure={target => edit = { action: 'edit', target }}/>
+    {/if}
+    {#each showing as target (target.id)}
+      {const status = $derived(ready(target, packs, now))}
+      <article class="surface record" aria-label={target.name}>
+        <div class="machine">
+          {@render identity(target, target.active)}
+          {@render availability(target, status)}
+          {@render probe(target)}
+        </div>
+        {#if target.paused}
+          <p class="warn small">New builds and sprints paused for maintenance{target.pause_note ? ' · ' + target.pause_note : ''}</p>
+        {/if}
+        <div class="row wrap footer">
+          <div class="grow">
+            {#if target.verify}<code class="command">{target.verify}</code>
+            {:else}<div class="dim small">No verification command</div>{/if}
+            <CheckSequence labels={target.named_checks?.map(c => c.label)}/>
+            {#if target.live_drive}
+              <details class="small">
+                <summary>Live drive · saved</summary>
+                <code class="command">{target.live_drive}</code>
+              </details>
+            {:else}
+              <span class="dim small">No Live drive script</span>
+            {/if}
+            <button class="link packs" onclick={() => addons(target)}>
+              <Blocks size={14}/>{target.packs.length ? target.packs.map(id => packs.find(p => p.id === id)?.name).join(' · ') : 'Manage add-ons'}
+            </button>
+          </div>
+          <div class="actions">
+            {#if !target.active && target.kind !== 'local'}
+              <button class="link dim" onclick={() => edit = { action:'detach', target }}>Detach</button>
+            {/if}
+            <button class="btn" onclick={() => edit = { action:'edit', target }}>Configure</button>
+            {#if !target.active}
+              <button class="btn" onclick={() => edit = { action:'activate', target }}>Use for dev</button>
+            {/if}
+          </div>
+        </div>
+        {@render setup(target)}
+      </article>
+    {:else}<p class="page-note">No matching environments.</p>{/each}
+  {:else if selected}
+    <div class="surface record target">
+      <div class="machine">
+        {@render identity(selected, selected.active)}
+        {@render availability(selected, undefined)}
+        {@render probe(selected)}
+      </div>
+      <div class="row wrap small dim">
+        <div class="grow">
+          {ws.project!.name} · Shared test results expire in 5 minutes.
+          <div class="row wrap">
+            <HelpLink page="admin" section="add-ons" label="Add-ons"/>
+            <HelpLink page="admin" section="test-a-shared-setup" label="Setup tests"/>
+          </div>
+        </div>
+        {@render setup(selected)}
+      </div>
+    </div>
+    {#if selected.paused}<p class="warn page-note">New work paused for maintenance{selected.pause_note ? ' · ' + selected.pause_note : ''}</p>{/if}
+    <div class="catalog">
+      {#each catalog as pack (pack.id)}
+        {const other = $derived(targets.find(t => pack.platforms.includes(t.platform)))}
+        <PackCard target={selected} {pack} {packs} {now} {busy}
+          attempt={testing?.id === selected.id && testing.pack === pack.id ? testing : undefined}
+          configure={change => edit = { action: 'pack', target: selected!, pack, change }}
+          test={() => testSetup(selected!, pack.id)}>
+          {#if other}
+            <button class="btn" onclick={() => addons(other)}>View {platforms[other.platform]}</button>
+          {:else if owner}
+            <button class="btn" disabled={busy}
+              onclick={() => add(pack.platforms[0] === 'unknown' ? undefined : pack.platforms[0])}>Add environment</button>
+          {/if}
+        </PackCard>
+      {:else}<p class="page-note">No matching add-ons.</p>{/each}
+    </div>
+  {:else}
+    <p class="page-note">That environment is no longer attached. Choose an environment to see its add-ons.</p>
+  {/if}
+</WorkspacePage>
+
+{#if edit}
+  <EnvironmentEditor {edit} available={unassigned} catalog={packs} {now} {close} {saved}/>
+{:else if change}
+  <MachineRequestEditor edit={change} {now} close={() => closeRequest()} saved={() => closeRequest(true)}/>
+{/if}
+
+<style>
+  .machine { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto; align-items: center; gap: 18px }
+  .identity { gap: 14px }
+  .device { display: grid; place-items: center; width: 40px; height: 40px; flex: none; background: var(--selection); border-radius: 10px; color: var(--accent) }
+  .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; color: var(--accent); background: var(--selection) }
+  .reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
+  .reading span[role=status] { flex-basis: 100% }
+  .requests { margin-bottom: var(--section-gap); padding-block: 14px; border-color: var(--blue-edge) }
+  .request { border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px }
+  .request p { margin-top: 4px }
+  .request > .grow { flex-basis: 330px }
+  .actions > .grow { flex-basis: 210px }
+  .health { font-size: 13px }
+  .checked { justify-content: flex-end; gap: 12px }
+  .footer { padding-top: 12px; border-top: 1px solid var(--line); gap: 12px }
+  code { font-size: 12px; color: var(--soft); white-space: pre-wrap }
+  code.command { display: block; max-height: 7em; overflow-y: auto }
+  .packs { margin-top: 7px; display: flex; white-space: normal; text-align: left }
+  details { color: var(--dim) }
+  details p { margin-block: 8px }
+  summary { cursor: pointer; color: var(--soft) }
+  .alert { margin-bottom: var(--section-gap) }
+  .page-note > .grow { flex-basis: 340px }
+  .catalog { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr)); gap: var(--section-gap) }
+  .target { margin-bottom: var(--section-gap) }
+  .target .grow { flex-basis: 240px }
+  .target details[open] { flex-basis: 100% }
+  @media (max-width: 860px) {
+    .machine { grid-template-columns: minmax(0,1fr) auto; gap: 12px }
+    .health { grid-column: 1 / -1; grid-row: 2 }
+    .checked time { display: none }
+    .footer > .grow { flex-basis: 100% }
+  }
+  @media (max-width: 395px) {
+    .page-note { font-size: 12px }
+    .device { display: none }
+    :global(.page-toolbar) .primary { font-size: 11px; padding-inline: 5px }
+    :global(.page-toolbar) .primary :global(svg) { display:none }
+  }
+</style>

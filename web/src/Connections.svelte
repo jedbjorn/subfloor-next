@@ -1,0 +1,228 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import Network from '@lucide/svelte/icons/network'
+  import ExternalLink from '@lucide/svelte/icons/external-link'
+  import Deferred from './Deferred.svelte'
+  import Dialog from './Dialog.svelte'
+  import GuideLink from './GuideLink.svelte'
+  import HelpLink from './HelpLink.svelte'
+  import { api, message, type OpenCodeProfile } from './api'
+  import { workspace as ws } from './workspace.svelte'
+
+  const states = {
+    connected: 'Connected', disconnected: 'Signed out', missing: 'Not installed',
+    unavailable: 'Unavailable', pending: 'Awaiting device approval', stopped: 'Stopped',
+  }
+  type State = keyof typeof states
+  type Serve = {
+    device: { state: State; host: string | null; login: string | null }
+    access: { host: string | null; owner: string }
+    managed: boolean
+    binding: 'connected' | 'missing' | 'in_use' | 'unknown' | 'public'
+    command: string
+  }
+  type Accounts = { local: boolean; serve: Serve | null; codex: State; claude: State; opencode?: OpenCodeProfile | null; github: State | null }
+  let accounts = $state.raw<Accounts>()
+  let serve = $derived(accounts?.serve)
+  let busy = $state(false)
+  let error = $state('')
+  let info = $state('')
+  let confirming = $state(false)
+  const services = {
+    codex: { name: 'Codex', command: 'codex login' },
+    claude: { name: 'Claude Code', command: '' },
+    github: { name: 'GitHub', command: 'gh auth login --hostname github.com --web --skip-ssh-key' },
+    tailscale: { name: 'Tailscale', command: 'tailscale up' },
+  }
+
+  async function load() {
+    busy = true
+    error = info = ''
+    try {
+      accounts = await api<Accounts>('/connections')
+      if (JSON.stringify(accounts.opencode) !== JSON.stringify(ws.data?.opencode)) await ws.refresh()
+    }
+    catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+  async function open(service: keyof typeof services) {
+    busy = true
+    error = info = ''
+    try {
+      await api('/connections/open', { service })
+      info = 'Finish signing in to ' + services[service].name + ' here, then refresh.'
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+  async function pair() {
+    if (!serve || busy) return
+    const enable = !serve.access.host
+    busy = true
+    error = info = ''
+    try {
+      await api('/connections/serve', { enable, host: serve.access.host || serve.device.host, login: serve.device.login ?? '' })
+      confirming = false
+      await Promise.all([load(), ws.refresh()])
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+  onMount(() => { void load() })
+</script>
+
+{#snippet serviceRow(key: keyof typeof services, status: State)}
+  {const service = $derived(services[key])}
+  <article class="row wrap" aria-label={service.name}>
+    <div class="grow">
+      <h3>{service.name}</h3>
+      {#if key === 'github'}<p>Server owner’s GitHub CLI.</p>{/if}
+      {#if status === 'missing'}
+        <small>Install the CLI on the server and refresh.</small>
+      {:else if accounts?.local && service.command && ['disconnected', 'stopped', 'unavailable'].includes(status)}
+        <code>{service.command}</code>
+      {:else if accounts?.local && key === 'claude' && status !== 'connected'}
+        <p>Sign in through Claude Code on the server.</p>
+      {/if}
+    </div>
+    <div class="row wrap">
+      <strong class={status === 'connected' ? 'good' : 'warn'}>{states[status]}</strong>
+      {#if accounts?.local && service.command && ['disconnected','stopped'].includes(status)}
+        <button class="btn" aria-label={'Sign in to ' + service.name} onclick={() => open(key)} disabled={busy}>
+          <ExternalLink size={14}/>{status === 'stopped' ? 'Connect' : 'Sign in'}
+        </button>
+      {/if}
+    </div>
+  </article>
+{/snippet}
+
+<div class="row wrap heading">
+  <h2 class="grow">Accounts on {location.host}</h2>
+  <button class="btn" onclick={load} disabled={busy}><RefreshCw size={14} class={busy ? 'spin' : ''}/>{busy ? 'Checking…' : 'Refresh'}</button>
+</div>
+{#if error && !confirming}<p role="alert" class="alert">{error}</p>{/if}
+{#if info}<p role="status" class="accent">{info}</p>{/if}
+{#if accounts}
+  <p class="page-note"><strong>{ws.data!.user}</strong> · Model accounts cover all your projects here.
+    {#if accounts.local}
+      <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/>
+    {:else}
+      <HelpLink page="tailscale" section="connect-a-members-provider-account"/>
+    {/if}
+  </p>
+  <section class="surface accounts" aria-label="Accounts">
+    {@render serviceRow('codex', accounts.codex)}
+    {@render serviceRow('claude', accounts.claude)}
+    {#if accounts.opencode}
+      {const profile = $derived(accounts.opencode)}
+      <article class="row wrap" aria-label="OpenCode">
+        <div class="grow">
+          <h3>OpenCode</h3>
+          {#if profile.status === 'configured'}
+            <p>Profile · <code>opencode/account.json</code> <HelpLink page="models" section="configure-opencode"/></p>
+            <code>{profile.models.join(' · ')}</code>
+          {:else}
+            <p>Ask the owner to check your OpenCode profile. <HelpLink page="models" section="configure-opencode"/></p>
+          {/if}
+        </div>
+        {#if profile.status === 'configured'}
+          <strong class="good">Configured</strong>
+        {:else}
+          <strong class="warn">Unavailable</strong>
+        {/if}
+      </article>
+    {/if}
+    {#if accounts.github}{@render serviceRow('github', accounts.github)}{/if}
+  </section>
+  {#if serve}
+    <section class="surface record" aria-label="Tailscale access">
+      <div class="row wrap">
+        <h2 class="row grow"><Network size={18} class="accent"/> Remote access</h2>
+        <GuideLink/>
+      </div>
+      {@render serviceRow('tailscale', serve.device.state)}
+      <div class="row wrap pairing">
+        <div class="grow">
+          <h3>Tailscale Serve</h3>
+          {#if serve.access.host}
+            <p>Server owner · {serve.access.owner}</p>
+            <code>https://{serve.access.host}/</code>
+          {:else if serve.device.host && serve.device.login}
+            <p>{serve.device.host} · {serve.device.login}</p>
+            <small>Pairing grants full server owner access.</small>
+          {:else}
+            <p>Pair an untagged host with a user login and full device name.</p>
+          {/if}
+        </div>
+        {#if serve.managed}
+          <span class="dim small">Configured by host</span>
+        {:else if serve.access.host || (serve.device.host && serve.device.login)}
+          <button class="btn" disabled={busy || (!serve.access.host && serve.binding === 'public')}
+            onclick={() => { error = ''; confirming = true }}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
+        {/if}
+      </div>
+      {#if serve.binding === 'public'}
+        <p class="warn">Disable public Funnel here before using private Serve.</p>
+      {:else if serve.access.host}
+        {#if serve.binding === 'connected'}
+          <p class="good">Private Serve route connected.</p>
+        {:else if serve.binding === 'missing'}
+          <div class="setup">
+            <h3>Finish connecting this server</h3>
+            <p>Run on the server. Keep the local operator port private.
+              <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/></p>
+            <code>{serve.command}</code>
+          </div>
+        {:else if serve.binding === 'in_use'}
+          <p class="warn">Address in use. Review existing Serve routes first.</p>
+        {:else}
+          <p class="warn">Private route unconfirmed. Run <code>tailscale serve status</code>.</p>
+        {/if}
+      {/if}
+    </section>
+  {:else}
+    <section class="surface record">
+      <h3>Tailscale · {ws.data!.user}</h3>
+      <GuideLink/>
+      <p>Sign in to Tailscale on this device. Ask the owner for a server profile.</p>
+    </section>
+  {/if}
+  <p class="small dim">Enter credentials only in the official tools.</p>
+  {#if accounts.local}
+    <Deferred label="CLI updates" inline load={() => import('./HarnessUpdates.svelte')}>
+      {#snippet children(HarnessUpdates)}<HarnessUpdates/>{/snippet}
+    </Deferred>
+  {/if}
+{/if}
+
+{#if confirming && serve}
+  <Dialog title={serve.access.host ? 'Disable remote access' : 'Pair Tailscale'} close={() => { if (!busy) confirming = false }}>
+    <div class="fields">
+      {#if serve.access.host}
+        <p>Disable remote access for everyone? Local work continues. Serve routes stay in place.</p>
+      {:else}
+        <p>Grant <strong>{serve.device.login}</strong> full server owner access via <strong>{serve.device.host}</strong>?
+          <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/></p>
+      {/if}
+      {#if error}<p role="alert" class="alert">{error}</p>{/if}
+      <div class="actions">
+        <button class="btn" disabled={busy} onclick={() => confirming = false}>Cancel</button>
+        <button class={['btn', serve.access.host ? 'danger' : 'primary']} disabled={busy} onclick={pair}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
+      </div>
+    </div>
+  </Dialog>
+{/if}
+
+<style>
+  .heading { margin-bottom: 8px }
+  section { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
+  article, .pairing { gap: var(--section-gap) }
+  article + article, .pairing { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
+  h2, p { overflow-wrap: anywhere }
+  h2.row { flex-basis: max-content }
+  p, article strong { font-size: 13px }
+  h3 + p, small { color: var(--dim); margin-top: 4px }
+  .alert, [role=status] { margin-bottom: 14px }
+  .setup { display: grid; gap: 7px; color: var(--soft); padding: 14px; border-radius: 8px; background: var(--bg) }
+  code { font-size: 12px; color: var(--accent) }
+  @media (max-width: 630px) { article > .grow, .pairing > .grow { flex-basis: max-content } }
+</style>

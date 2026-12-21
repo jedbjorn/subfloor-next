@@ -1,0 +1,728 @@
+//! Linux local runner for a trusted operator and trusted repositories.
+//!
+//! CLI compatibility checked against Codex 0.178.0 (app-server) and
+//! Claude Code 2.1.353 (stream-json). Tests use a real child
+//! process, Git worktrees and local Bubblewrap, without a model call.
+//! Codex authenticates via the operator's login and uses its native sandbox.
+//! The CLI may still read host files as the runtime user. Run the daemon
+//! under a dedicated account without production access.
+
+pub(crate) mod acceptance;
+pub(crate) mod baseline;
+pub(crate) mod bot_pr;
+pub(crate) mod bundle;
+pub(crate) mod checks;
+mod claude;
+pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
+mod codex;
+pub(crate) mod dev;
+pub(crate) mod drive;
+mod git;
+pub(crate) mod opencode;
+mod pack;
+pub(crate) mod process;
+mod scratch;
+#[cfg(test)]
+mod tests;
+
+use anyhow::{Context, Result, bail, ensure};
+pub(crate) use scratch::recover;
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, watch},
+    time::timeout,
+};
+use uuid::Uuid;
+
+pub struct Job {
+    pub bot_pr: bool,
+    pub mixed: Option<crate::helpers::Grant>,
+    pub inbox: Option<crate::steering::Inbox>,
+    pub background: Option<crate::background::Agent>,
+    pub profile: Option<PathBuf>,
+    pub repo: PathBuf,
+    pub worktree: PathBuf,
+    pub kind: String,
+    pub prompt: String,
+    pub verify: Option<String>,
+    pub named_checks: Option<checks::Binding>,
+    pub remote: Option<dev::Remote>,
+    pub packs: Vec<String>,
+    pub provider: String,
+    pub session: Option<Uuid>,
+    pub codex: PathBuf,
+    pub claude: PathBuf,
+    pub opencode: Option<opencode::Launch>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub timeout: Duration,
+}
+
+impl Job {
+    pub(crate) fn helpers(&self) -> Option<&crate::helpers::Grant> {
+        self.mixed
+            .as_ref()
+            .filter(|_| self.kind == "build" && self.provider == "codex" && self.inbox.is_some())
+    }
+
+    fn snapshot(&self) -> bool {
+        matches!(self.kind.as_str(), "snapshot" | "consultation" | "ops")
+    }
+
+    // Isolated turns start without a native workspace. Only review gets
+    // explicit inspection tools for a copy of the candidate.
+    fn isolated(&self) -> bool {
+        self.kind == "review" || self.snapshot()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub review_read: bool,
+    pub readings_saved: bool,
+    pub base: String,
+    pub tree: String,
+    pub answer: String,
+    pub question: Option<String>,
+    pub telemetry: crate::models::Telemetry,
+    pub session: Option<Uuid>,
+    pub compacted: bool,
+    pub diff: String,
+    pub verification: String,
+    pub checks: Vec<checks::Receipt>,
+    pub verified: bool,
+    pub blocked: bool,
+    pub success: bool,
+}
+
+struct Reply {
+    review_read: bool,
+    answer: String,
+    telemetry: crate::models::Telemetry,
+    session: Uuid,
+    compacted: bool,
+}
+
+// The database supplies an exact, previously observed native ID. Do not
+// accept names, switch sessions, or retry a potentially completed operation.
+fn session_id(raw: &serde_json::Value, expected: Option<Uuid>) -> Result<Uuid> {
+    let id = raw
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .filter(|id| !id.is_nil())
+        .context("The provider did not return a valid session ID")?;
+    ensure!(
+        expected.is_none_or(|session| session == id),
+        "The provider returned a different session. The turn was stopped without replay"
+    );
+    Ok(id)
+}
+
+pub async fn init_repo(path: &Path) -> Result<()> {
+    timeout(Duration::from_secs(10), git::initialize(path))
+        .await
+        .context("Git initialization timed out")?
+}
+
+pub async fn validate_repo(path: &Path) -> Result<String> {
+    timeout(Duration::from_secs(10), git::validate_repo(path))
+        .await
+        .context("Git repository check timed out")?
+}
+
+pub(crate) async fn origin(path: &Path) -> Option<String> {
+    timeout(Duration::from_secs(3), git::origin(path))
+        .await
+        .ok()?
+        .ok()
+}
+
+pub(crate) async fn list_worktrees(repo: &Path) -> Result<String> {
+    timeout(Duration::from_secs(5), git::list_worktrees(repo))
+        .await
+        .context("Git worktree inspection timed out")?
+}
+
+pub enum Activity {
+    Check(tokio::sync::oneshot::Sender<()>),
+    Stage(String),
+    Message(String),
+}
+
+struct Progress {
+    channel: mpsc::Sender<Activity>,
+    readings: crate::models::reserve::Readings,
+    count: AtomicUsize,
+}
+
+impl Progress {
+    fn limits(&self, windows: Option<serde_json::Value>) {
+        self.readings.update(windows);
+    }
+
+    fn stage(&self, message: &str) {
+        let _ = self.channel.try_send(Activity::Stage(message.to_owned()));
+    }
+
+    // Providers distinguish public assistant messages from tool events and
+    // private reasoning. Show a bounded excerpt only during the active turn.
+    fn message(&self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let mut line = text[..text.floor_char_boundary(2048)].replace('\0', "");
+        if text.len() > 2048 {
+            line.push('…');
+        }
+        let _ = self.channel.try_send(Activity::Message(line));
+    }
+
+    fn note(&self, message: &str) {
+        // Never block a child's output pipe on a busy UI or recorder.
+        match self.count.fetch_add(1, Ordering::Relaxed) {
+            0..80 => self.stage(message),
+            80 => self.stage("Further tool events omitted for this turn"),
+            _ => {}
+        }
+    }
+}
+
+pub struct Proofs<'a> {
+    pub app: &'a crate::App,
+    pub run: Uuid,
+    pub round: usize,
+    pub receipt: &'a drive::Receipt,
+}
+
+/// Reviewed deliveries checkpoint each boundary before the next external action.
+/// The ordinary single-agent path still has a single timeout and run.
+pub enum Phase<'a> {
+    Direct,
+    Develop,
+    Check(Box<Outcome>),
+    Review {
+        candidate: &'a Outcome,
+        repair: Option<&'a str>,
+        proofs: Option<Proofs<'a>>,
+    },
+}
+
+pub async fn run(
+    job: &Job,
+    phase: Phase<'_>,
+    progress: mpsc::Sender<Activity>,
+    readings: crate::models::reserve::Readings,
+    mut cancel: watch::Receiver<bool>,
+) -> Result<Outcome> {
+    ensure!(
+        job.isolated() || matches!(job.kind.as_str(), "ask" | "build" | "sprint"),
+        "Unknown assignment type"
+    );
+    ensure!(
+        matches!(job.provider.as_str(), "claude" | "codex" | "opencode"),
+        "Unknown provider"
+    );
+    if job.provider == "opencode" {
+        ensure!(
+            !job.isolated() && job.background.is_none() && job.effort.is_none(),
+            "OpenCode requires a manual development lead without helpers or effort settings"
+        );
+    }
+    let progress = Progress {
+        channel: progress,
+        readings,
+        count: AtomicUsize::new(0),
+    };
+    tokio::select! {
+        biased;
+        Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
+        result = timeout(job.timeout, deliver(job, phase, &progress)) => {
+            result.context("Run timed out. Any edits remain in the conversation workspace")?
+        }
+    }
+}
+
+async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
+    if job.session.is_some() {
+        progress.stage("Resuming the saved provider session");
+    }
+    let reply = match job.provider.as_str() {
+        "claude" => claude::invoke(job, cwd, progress).await?,
+        "opencode" => opencode::invoke(job, cwd, progress).await?,
+        "codex" => codex::invoke(job, cwd, progress).await?,
+        _ => bail!("Unknown provider"),
+    };
+    Ok(Outcome {
+        review_read: reply.review_read,
+        readings_saved: true,
+        base: String::new(),
+        tree: String::new(),
+        telemetry: reply.telemetry,
+        answer: reply.answer,
+        question: crate::questions::finish(job).await?,
+        session: (!job.snapshot()).then_some(reply.session),
+        compacted: reply.compacted,
+        diff: String::new(),
+        verification: String::new(),
+        checks: Vec::new(),
+        verified: false,
+        blocked: false,
+        success: true,
+    })
+}
+
+async fn confirm(checkout: &git::Checkout, candidate: &Outcome) -> Result<()> {
+    ensure!(
+        checkout.base == candidate.base && checkout.snapshot().await? == candidate.tree,
+        "Candidate changed. Review the saved patch and run a fresh check."
+    );
+    Ok(())
+}
+
+pub(crate) async fn planned_checkout(job: &Job) -> Result<Outcome> {
+    let checkout = git::Checkout::prepare(job).await?;
+    let tree = checkout.snapshot().await?;
+    let diff = checkout.patch_from(&checkout.base, &tree, false).await?;
+    Ok(Outcome {
+        base: checkout.base,
+        tree,
+        diff,
+        ..Outcome::default()
+    })
+}
+
+pub async fn confirm_delivery(job: &Job, candidate: &Outcome) -> Result<()> {
+    timeout(Duration::from_secs(30), async {
+        ensure!(
+            job.worktree.try_exists()?,
+            "The candidate worktree is missing"
+        );
+        confirm(&git::Checkout::prepare(job).await?, candidate).await
+    })
+    .await
+    .context("Timed out confirming the candidate")?
+}
+
+pub(crate) async fn review_diff(job: &Job, previous: &str, tree: &str) -> Result<String> {
+    git::Checkout::prepare(job)
+        .await?
+        .patch_from(previous, tree, false)
+        .await
+}
+
+async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
+    if job.snapshot() {
+        ensure!(
+            matches!(phase, Phase::Direct)
+                && job.session.is_none()
+                && job.background.is_none()
+                && job.mixed.is_none()
+                && job.inbox.is_none(),
+            "Invalid snapshot permissions"
+        );
+        progress.stage("Reading the saved snapshot");
+        let empty = process::scratch()?;
+        return invoke(job, empty.path(), progress).await;
+    }
+    if let Phase::Review {
+        candidate,
+        repair,
+        proofs,
+    } = phase
+    {
+        ensure!(
+            job.kind == "review"
+                && job.session.is_none()
+                && job.background.is_none()
+                && job.inbox.is_none(),
+            "Invalid review permissions"
+        );
+        let checkout = git::Checkout::prepare(job).await?;
+        confirm(&checkout, candidate).await?;
+        // Never open the developer's checkout, ignored files or provider
+        // sessions to review. Supply complete patches alongside the candidate.
+        let scratch = process::scratch()?;
+        let root = scratch.path();
+        let code = root.join("candidate");
+        tokio::fs::create_dir(&code).await?;
+        git::task_copy(&checkout.path, &candidate.tree, &code).await?;
+        tokio::fs::write(root.join("changes.patch"), &candidate.diff).await?;
+        if let Some(repair) = repair {
+            tokio::fs::write(root.join("repair.patch"), repair).await?;
+        }
+        if let Some(Proofs {
+            app,
+            run,
+            round,
+            receipt,
+        }) = proofs
+        {
+            let path = root.join("proofs");
+            tokio::fs::create_dir(&path).await?;
+            drive::copy_proofs(app, run, round, receipt, &path).await?;
+        }
+        let reply = invoke(job, root, progress).await?;
+        ensure!(
+            checkout.copy_matches(&code, &candidate.tree).await?,
+            "Review copy changed. The assessment was discarded."
+        );
+        return Ok(reply);
+    }
+    if let Phase::Check(candidate) = phase {
+        ensure!(
+            job.worktree.try_exists()?,
+            "The candidate worktree is missing"
+        );
+        let checkout = git::Checkout::prepare(job).await?;
+        confirm(&checkout, &candidate).await?;
+        return verify(job, progress, &checkout, *candidate, true).await;
+    }
+    let ask = job.kind == "ask";
+    progress.stage(if ask {
+        "Opening the checkout for read-only investigation"
+    } else {
+        "Preparing the conversation worktree from committed code"
+    });
+    let checkout = git::Checkout::prepare(job).await?;
+    let mut out = invoke(job, &checkout.path, progress).await?;
+    // The provider adapter has confirmed a final answer. Read-only
+    // structured handoffs returned above and never use this convention.
+    out.question = crate::checkin::question(&out.answer).or(out.question);
+    if out.question.is_some() {
+        out.blocked = true;
+        out.success = false;
+    }
+    if ask {
+        return Ok(out);
+    }
+
+    progress.stage("Recording the candidate and patch");
+    out.base = checkout.base.clone();
+    let capture = async {
+        out.tree = checkout
+            .snapshot()
+            .await
+            .context("Cannot snapshot the candidate")?;
+        out.diff = checkout.patch(&out.tree).await?;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    if let Err(error) = capture {
+        if out.question.is_none() {
+            return Err(error);
+        }
+        // Even a patch too large to export must not swallow a question.
+        out.verification = format!("{error}. Inspect the conversation worktree.");
+        return Ok(out);
+    }
+    out.verification = format!("Base commit {}\nCandidate tree {}\n", out.base, out.tree);
+    if out.question.is_some() {
+        out.verification
+            .push_str("Stopped before verification for an operator decision.");
+        return Ok(out);
+    }
+    if matches!(phase, Phase::Develop) {
+        return Ok(out);
+    }
+    verify(job, progress, &checkout, out, false).await
+}
+
+async fn verify(
+    job: &Job,
+    progress: &Progress,
+    checkout: &git::Checkout,
+    mut out: Outcome,
+    reviewed: bool,
+) -> Result<Outcome> {
+    ensure!(
+        !job.bot_pr || (reviewed && job.remote.is_none()),
+        "Dependabot verification requires an isolated local check."
+    );
+    let tree = &out.tree;
+    let Some(check) = job.verify.as_deref().filter(|s| !s.trim().is_empty()) else {
+        if reviewed || job.remote.is_some() {
+            out.blocked = true;
+        }
+        out.verification
+            .push_str("No dev check configured. This candidate is unverified.");
+        progress.stage("No dev check configured");
+        return Ok(out);
+    };
+
+    if !reviewed {
+        let (ack, saved) = tokio::sync::oneshot::channel();
+        progress
+            .channel
+            .send(Activity::Check(ack))
+            .await
+            .map_err(|_| anyhow::anyhow!("Check recorder stopped"))?;
+        saved.await.context("Could not save the check milestone")?;
+    }
+    if let Some(binding) = &job.named_checks {
+        progress.stage("Running the configured checks in separate workspaces");
+        let current = || crate::delivery::current(&binding.app, binding.run);
+        let candidate = &out;
+        let evidence = checks::run(check, &binding.list, tree, |script| async move {
+            current().await?;
+            confirm(checkout, candidate).await?;
+            let result = if let Some(remote) = &job.remote {
+                remote
+                    .verify(
+                        checkout,
+                        tree,
+                        &script,
+                        &job.packs,
+                        dev::Verification::Named,
+                    )
+                    .await?
+            } else {
+                let script = local_script(&script, job.bot_pr);
+                verify_copy(checkout, tree, &script, &job.packs, current).await?
+            };
+            confirm(checkout, candidate).await?;
+            current().await?;
+            Ok(result.report())
+        })
+        .await?;
+        out.verification.push_str(&evidence.log);
+        out.checks = evidence.checks;
+        out.success = evidence.passed;
+        out.verified = evidence.passed;
+        out.blocked = evidence.blocked;
+        return Ok(out);
+    }
+    let (passed, log) = if let Some(remote) = &job.remote {
+        progress.stage("Checking the assigned dev runner and sending the candidate");
+        match remote
+            .verify(
+                checkout,
+                tree,
+                check,
+                &job.packs,
+                if reviewed {
+                    dev::Verification::Reviewed
+                } else {
+                    dev::Verification::Direct
+                },
+            )
+            .await
+        {
+            Ok(result) => result.report(),
+            Err(error) => {
+                out.blocked = true;
+                out.verification.push_str(&format!(
+                    "Cannot verify on the remote dev target. {error} No local check substituted."
+                ));
+                return Ok(out);
+            }
+        }
+    } else {
+        progress.stage("Running the saved dev check in an isolated local workspace");
+        let script = local_script(check, job.bot_pr);
+        match verify_copy(checkout, tree, &script, &job.packs, || {
+            confirm(checkout, &out)
+        })
+        .await
+        {
+            Ok(result) => result.report(),
+            Err(err) => {
+                out.blocked = true;
+                (false, format!("Cannot verify the local candidate. {err}"))
+            }
+        }
+    };
+    out.verification.push_str(&log);
+    let after = checkout
+        .snapshot()
+        .await
+        .context("Cannot confirm the candidate after verification")?;
+    if tree != &after {
+        out.blocked = true;
+        out.verification.push_str(&format!(
+            "\nThe workspace changed during verification. Final tree {after} requires fresh verification."
+        ));
+    }
+    out.verified = passed && tree == &after;
+    out.success = out.verified;
+    progress.stage(if out.verified {
+        "Dev check passed"
+    } else {
+        "Dev check did not verify this candidate"
+    });
+    Ok(out)
+}
+
+// Both a user-supplied check and an explicit background command may execute
+// project code. Give each a private home, PID tree and loopback. Keep the
+// host's Git administration directory and runtime state outside the sandbox.
+fn sandbox(cwd: &Path, scratch: &scratch::Scratch) -> Result<tokio::process::Command> {
+    let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
+    let passwd = scratch.path().join("passwd");
+    // initdb needs a username. Only provide the sandbox identity.
+    let uid = unsafe { libc::getuid() };
+    let gid = unsafe { libc::getgid() };
+    std::fs::write(
+        &passwd,
+        format!("subfloor:x:{uid}:{gid}:Dev checks:/home/subfloor:/bin/sh\n"),
+    )?;
+    cmd.args([
+        "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
+        "--die-with-parent",
+        "--new-session",
+    ]);
+    for path in [
+        "/usr",
+        "/bin",
+        "/lib",
+        "/lib64",
+        "/etc/ld.so.cache",
+        "/etc/hosts",
+    ] {
+        cmd.args(["--ro-bind-try", path, path]);
+    }
+    cmd.arg("--ro-bind")
+        .arg(&passwd)
+        .arg("/etc/passwd")
+        .args(["--proc", "/proc", "--dev", "/dev"])
+        .args(["--size", "268435456", "--tmpfs", "/tmp"])
+        .args([
+            "--dir",
+            "/home/subfloor",
+            "--setenv",
+            "HOME",
+            "/home/subfloor",
+        ])
+        .arg("--bind")
+        .arg(cwd)
+        .args(["/workspace", "--ro-bind"])
+        .arg(cwd.join(".git"))
+        .args(["/workspace/.git", "--chdir", "/workspace"]);
+    Ok(cmd)
+}
+
+pub async fn job_tree(cwd: &Path, edits: bool) -> Result<String> {
+    timeout(Duration::from_secs(30), git::task_tree(cwd, edits)).await?
+}
+
+pub async fn background_command(
+    repo: &Path,
+    tree: &str,
+    argv: &[String],
+    scratch: &scratch::Scratch,
+) -> Result<tokio::process::Command> {
+    let dir = scratch.path().join("checkout");
+    tokio::fs::create_dir(&dir).await?;
+    git::task_copy(repo, tree, &dir).await?;
+    let mut cmd = sandbox(&dir, scratch)?;
+    cmd.arg("--").args(argv);
+    Ok(cmd)
+}
+
+fn check_setup(packs: &[String]) -> String {
+    let mut setup = String::new();
+    if packs.iter().any(|p| p == "linux") {
+        setup.push_str("command -v git >/dev/null\n");
+    }
+    if packs.iter().any(|p| p == "pm2") {
+        setup.push_str(
+            "command -v pm2 >/dev/null\ncommand -v node >/dev/null\nexport PM2_HOME=/tmp/pm2\n",
+        );
+    }
+    if packs.iter().any(|p| p == "postgres") {
+        setup.push_str(include_str!("runner/postgres.sh"));
+    }
+    setup
+}
+
+// Set npm defaults inside the private Linux shell, including for named
+// checks and Live drive. Only the operator's saved script follows them.
+fn local_script(script: &str, bot_pr: bool) -> std::borrow::Cow<'_, str> {
+    if bot_pr {
+        format!("export npm_config_ignore_scripts=true npm_config_offline=true\n{script}").into()
+    } else {
+        script.into()
+    }
+}
+
+// Each check gets a fresh copy. Reconfirm the candidate or access immediately
+// before running the script, after potentially costly Git work.
+async fn verify_copy<F: Future<Output = Result<()>> + Send>(
+    checkout: &git::Checkout,
+    tree: &str,
+    script: &str,
+    packs: &[String],
+    authorized: impl FnOnce() -> F,
+) -> Result<checks::Execution> {
+    let scratch = process::scratch()?;
+    let dir = scratch.path().join("checkout");
+    tokio::fs::create_dir(&dir).await?;
+    git::task_copy(&checkout.path, tree, &dir).await?;
+    ensure!(
+        checkout.copy_matches(&dir, tree).await?,
+        "The candidate copy changed."
+    );
+    authorized().await?;
+    let result = check_dev_mode(&dir, script, packs, true).await?;
+    if !checkout.copy_matches(&dir, tree).await? {
+        return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
+    }
+    Ok(result)
+}
+
+async fn check_dev(cwd: &Path, script: &str, packs: &[String]) -> Result<(bool, String)> {
+    check_dev_mode(cwd, script, packs, false)
+        .await
+        .map(checks::Execution::report)
+}
+
+async fn check_dev_mode(
+    cwd: &Path,
+    script: &str,
+    packs: &[String],
+    isolated: bool,
+) -> Result<checks::Execution> {
+    let scratch = process::scratch()?;
+    let mut cmd = sandbox(cwd, &scratch)?;
+    cmd.args(["--", "/bin/sh", "-e", "-s"]);
+    let mut setup = check_setup(packs);
+    // A red assertion is reviewable. A sandbox that never reached the
+    // configured command cannot be mistaken for a failing product test.
+    let marker = format!("subfloor-{}\n", Uuid::new_v4());
+    if isolated {
+        setup.push_str(&format!("printf '%s' '{marker}'\n"));
+    }
+    setup.push_str(script);
+    let (status, out, err) = process::execute(&mut cmd, setup.as_bytes(), |pipe| {
+        process::capture(pipe, 48 * 1024)
+    })
+    .await?;
+    let mut log = format!("Local dev check ({status})\n{}", out.display());
+    if !err.bytes.is_empty() {
+        log.push_str(&format!("\n{}", err.display()));
+    }
+    // PostgreSQL TEXT cannot contain a NUL code point, even in a setup error.
+    let mut log = log.replace('\0', "�");
+    if isolated {
+        if !log.contains(&marker) {
+            return Err(checks::Stop::NotStarted
+                .error(format!("The configured check did not start. {log}")));
+        }
+        log = log.replacen(&marker, "", 1);
+        if let Some(code @ (126 | 127)) = status.code() {
+            return Err(checks::Stop::Unavailable(code.into())
+                .error(format!("Missing or non-executable dev command. {log}")));
+        }
+    }
+    Ok(checks::Execution {
+        passed: status.success(),
+        code: status.code().map(i64::from),
+        log,
+    })
+}

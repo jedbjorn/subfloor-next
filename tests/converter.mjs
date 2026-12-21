@@ -1,0 +1,196 @@
+import { strict as assert } from 'node:assert'
+import { readdirSync, readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+
+// tests/integration.py --converter-ui. Only the disposable daemon may receive requests.
+export async function converter(page, url, data, shot) {
+  const unexpected = []
+  await page.route('**/*', route => {
+    const target = new URL(route.request().url())
+    if (target.origin === url && !target.pathname.includes('untrusted')) return route.continue()
+    unexpected.push(target.href)
+    return route.abort()
+  })
+  const button = name => page.getByRole('button', { name, exact: true })
+  const select = name => page.getByRole('combobox', { name, exact: true })
+  const frame = page.frameLocator('dialog iframe[title="MD Converter"]')
+  const inside = name => frame.getByRole('button', { name, exact: true })
+  const open = () => button('Open in MD Converter').click()
+  const documentUrl = url + '/?tab=docs&project=' + data.project + '&doc=' + data.doc
+  const files = () => readdirSync(data.directory).filter(n => /^view-.*\.md$/.test(n))
+  async function expectFiles(count) {
+    for (let n = 0; n < 100; n++) {
+      if (files().length === count) return
+      await delay(25)
+    }
+    assert.equal(files().length, count)
+  }
+  async function capture(name) {
+    if (!process.env.SF_SCREENSHOTS) return
+    await page.mouse.move(0, 0)
+    await delay(550)
+    await shot('converter-' + name)
+  }
+  await page.goto(documentUrl)
+  await open()
+  await frame.locator('html[data-style="dossier"] .tab-panel.active .stats').waitFor()
+  await expectFiles(1)
+  assert.match(readFileSync(data.directory + '/' + files()[0], 'utf8'), /# Checkout study/)
+  assert.equal(page.url().includes('Checkout'), false)
+  assert.equal(await page.locator('dialog iframe').getAttribute('sandbox'), 'allow-same-origin')
+  assert.match(await frame.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'),
+    /default-src 'none'; script-src 'none'/)
+  await capture('doc')
+  await select('Converter style').focus()
+  await page.keyboard.press('Tab')
+  assert(await frame.locator('.tab-nav button').first().evaluate(el => el.ownerDocument.activeElement === el))
+  await page.keyboard.press('Shift+Tab')
+  assert(await select('Converter style').evaluate(el => document.activeElement === el))
+  const saved = page.waitForEvent('download')
+  await page.getByRole('dialog').getByRole('button', { name:'Download Markdown' }).click()
+  assert.equal((await saved).suggestedFilename(), 'Checkout study.md')
+  await inside('Review the next steps').click()
+  await frame.locator('.tab-panel.active .linear').waitFor()
+  await inside('Calculation').click()
+  await frame.locator('.tab-panel.active code.language-mermaid').waitFor()
+  await page.keyboard.press('ArrowUp')
+  await frame.locator('.tab-panel.active .linear').waitFor()
+  await button('Deck').click()
+  await frame.locator('.slide.active .linear').waitFor()
+  await inside('Previous slide').click()
+  await frame.locator('.slide.active .stats').waitFor()
+  await select('Converter style').selectOption('riviera')
+  await frame.locator('html[data-style="riviera"] .slide.active .stats').waitFor()
+  await capture('deck')
+  await inside('Next slide').click()
+  await page.keyboard.press('ArrowRight')
+  await frame.locator('.slide.active code.language-mermaid').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await expectFiles(0)
+
+  // Opening from a frozen spec on the roadmap keeps the version and read-only state.
+  await page.goto(url + '/?tab=roadmap&project=' + data.project + '&feature=' + data.feature)
+  await page.getByText('Frozen specs · 1').click()
+  await page.getByRole('button', { name: /Calculation rules/ }).click()
+  await button('New draft').waitFor()
+  await open()
+  await frame.locator('html[data-style="dossier"] .tab-panel.active').getByText('Round each amount once.').waitFor()
+  await expectFiles(1)
+  await button('Close').click()
+  await expectFiles(0)
+  assert.equal(await button('Edit').count(), 0)
+
+  const chat = url + '/?tab=chats&project=' + data.project + '&conversation=' + data.chat
+  const notes = page.getByRole('link', {name: 'Read the notes', exact: true})
+  await page.goto(chat)
+  await notes.click()
+  await page.getByRole('dialog').locator('.reader').waitFor()
+  await open()
+  await frame.locator('.tab-panel.active .stats').waitFor()
+  await expectFiles(1)
+  await inside('Attachments').click()
+  await frame.getByText('Pixel', {exact:false}).first().waitFor()
+  assert.equal(await frame.locator('script, [href], [src], [srcset], svg, video, [onload]').count(), 0)
+  assert.equal(await page.evaluate(() => window.bad), undefined)
+  await inside('Inspect receipt').click()
+  await page.waitForFunction(() => document.querySelector('dialog img')?.naturalWidth === 1)
+  await expectFiles(0)
+
+  await page.goto(url + '/?tab=settings&project=' + data.project)
+  await select('App theme').selectOption('Light')
+  await select('Preset profile').selectOption('deck')
+  await select('Converter style').selectOption('riviera')
+  await select('Profile').selectOption('Reading')
+  await select('Style').selectOption('Sepia')
+  await page.getByRole('checkbox', {name:/Open Markdown files/}).check()
+  await button('Save preferences').click()
+  await page.getByText('Saved', {exact:true}).waitFor()
+  await page.reload()
+  await page.locator('html[data-theme="Light"]').waitFor()
+  // The host theme is applied before the deferred Settings panel mounts.
+  assert.equal(await select('Converter style').inputValue(), 'riviera')
+  assert.equal(await select('Converter style').locator('option').count(), 14)
+  assert.equal(await select('Preset profile').inputValue(), 'deck')
+  await capture('settings')
+
+  // Direct chat links obtain the file from the handoff only, with the original
+  // source available for export, quick preview and Save to Docs.
+  await page.goto(chat)
+  const downloads = []
+  page.on('request', request => {
+    if (request.url() === url + '/api/outputs/' + data.output) downloads.push(request.method())
+  })
+  await notes.click()
+  await frame.locator('html[data-style="riviera"] .slide.active .stats').waitFor()
+  await expectFiles(1)
+  assert.deepEqual(downloads, [])
+  await capture('chat')
+  await page.getByRole('dialog').getByRole('button', {name:'Save to Docs'}).click()
+  const editor = page.getByRole('dialog', { name:'Save to Docs' })
+  assert.match(await editor.getByLabel('Markdown', {exact:true}).inputValue(), /## Attachments/)
+  await editor.getByRole('button', { name:'Close', exact:true }).click()
+  await button('Quick preview').click()
+  await page.locator('dialog .reader[data-profile="Reading"][data-style="Sepia"]').waitFor()
+  await expectFiles(0)
+  await button('Close').click()
+  await notes.waitFor()
+  await page.goto(url + '/?tab=docs&project=' + data.other + '&doc=' + data.second)
+  await open()
+  await frame.locator('html[data-style="riviera"] .slide.active').getByText('Retain the introduction.').waitFor()
+  await expectFiles(1)
+  await page.goto(documentUrl)
+  await expectFiles(0)
+
+  await page.setViewportSize({ width:360, height:780 })
+  await open()
+  await frame.locator('html[data-style="riviera"] .slide.active .stats').waitFor()
+  await capture('phone-deck')
+  await inside('Go to slide 2: Next steps').click()
+  await frame.locator('.slide.active .linear').waitFor()
+  await button('Document').click()
+  await frame.locator('.tab-panel.active .linear').waitFor()
+  await capture('phone-doc')
+  await inside('Calculation').click()
+  await frame.locator('.tab-panel.active code.language-mermaid').waitFor()
+  for (const style of await select('Converter style').locator('option').evaluateAll(nodes => nodes.map(n => n.value))) {
+    await select('Converter style').selectOption(style)
+    const html = frame.locator('html[data-style="' + style + '"]')
+    await html.waitFor({state:'attached'})
+    assert(await html.evaluate(el => el.scrollWidth <= el.clientWidth + 1), style)
+  }
+  assert(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await button('Close').click()
+  await expectFiles(0)
+  // Hold a real server response until after the viewer has been closed.
+  // Closing must still consume the response and release its exact lease.
+  const views = '**/api/markdown/views'
+  const gate = Promise.withResolvers()
+  await page.route(views, async route => {
+    const response = await route.fetch()
+    await gate.promise
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await open()
+  await expectFiles(1)
+  await button('Close').click()
+  gate.resolve()
+  await expectFiles(0)
+
+  // Simulate a malformed document payload after a successful handoff.
+  await page.route(views, async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), text:null } })
+  }, { times: 1 })
+  await open()
+  await page.getByRole('alert').getByText(/couldn’t open/).waitFor()
+  await expectFiles(0)
+  await button('Back to preview').click()
+  await open()
+  await frame.locator('.slide.active .stats').waitFor()
+  await expectFiles(1)
+  await button('Close').click()
+  await expectFiles(0)
+  assert.deepEqual(unexpected, [])
+  console.log('✓ MD Converter, navigation, source isolation, files and preferences')
+}

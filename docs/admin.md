@@ -1,0 +1,321 @@
+# Project Admin
+
+Open **Admin** as a project admin. It starts at **Environments**. A server owner can also open **Server machines** from the project drawer under the Subfloor logo. These sections configure dev verification and inspect project state.
+
+## Give ADM a setup goal
+
+Under **Chats → ADM** select **Set up dev** to start with a draft. You can also use **Admin → Environments → Manage with ADM**. Edit the goal and send when ready. An existing ADM draft stays intact.
+
+Open an **ADM** chat in Solo or Team. Choose **Manage** as a project admin to act on this project's dev setup. **Ask** is for advice. Both can read the repository with the selected model. A normal project member can use Ask. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.
+
+Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. To refresh the observation or run a check, use **Manage**.
+
+Try one of these goals in **Manage**.
+
+| What you say | What to look for |
+| --- | --- |
+| “Set up local dev. Find the project's usual test command and prove it.” | A run on an isolated copy of the current committed revision. Inspect the check results and look for the saved Local settings. |
+| “Set up Live drive for checkout. Prove that the totals include the shipping charge.” | ADM can propose a scenario using the project’s existing test tools. The host checks both the saved command and requested behavior before activating the settings. |
+| “Check the dev machine. Is it online and ready?” | A current runner observation. This operation does not test the application's behavior. |
+| “Move dev to Builder, enable PostgreSQL and run our checks.” | A project admin can use an assigned machine. An owner can also enroll and attach [a trusted Builder](tailscale.md#let-devops-enroll-a-trusted-dev-machine) in the same assignment. A failed baseline keeps the old settings. |
+| “Request a Windows VM with Revit from DevOps.” | A real request under Environments. The owner can offer a suitable machine or explain the missing requirement. |
+| “The runner is paired. Continue.” | ADM can check the current grant and machine again and finish the earlier goal. |
+
+### How to read the result
+
+In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. **Advice only** means the model answered without running an operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
+
+For **setup**, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.
+
+If setup stops, check which step ran, which steps were skipped and the target and revision shown. A blocked runner, a missing command, a nonzero test result and a missing drive proof call for different fixes. ADM can help with setup. For an application defect, ask DEV to fix it, integrate the change, then tell ADM to continue. A failed baseline leaves the previous settings in place.
+
+Omitted settings are retained. The agent can add packs and merge named checks by label. Use the environment editor to remove an existing check, make a manual exception or configure a machine before the repo has a meaningful test. A newly enrolled or attached machine can remain available and inactive after a failing test. For a real setup blocker, complete the one-time step outside chat and ask ADM to continue. Keep keys, tokens and raw production data out of prompts and test commands.
+
+## Give DevOps a server goal
+
+The server owner can use **DevOps** on the welcome screen before adding the first project. After that, use **Chats → OPS**, the project drawer under the Subfloor logo or **Admin → Server → DevOps**. OPS sees shared machine capacity, project assignments and pending resource requests. Its server conversation is private. It receives a scoped inventory and has no project working directory. To configure one project's tests, use that project's ADM conversation.
+
+| What the owner asks | What the host can do |
+| --- | --- |
+| “Help me connect my first Linux dev VM.” | Explain the [one-time steps](tailscale.md#let-devops-enroll-a-trusted-dev-machine) for a dedicated account, known host and trusted entry. |
+| “Enroll Builder and check it.” | Use the approved entry, register the machine once, install and pair the Linux runner when authorized, then inspect the result. |
+| “Offer Builder to the project asking for a Linux VM.” | Match a pending request, check the selected machine and offer the assignment. The project keeps its current active target until ADM proves the new one. |
+| “Pause Builder for maintenance.” | Pause new assignments and report existing work. Accepted work can finish. Ask again to resume. |
+
+OPS uses the same server queue as project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
+
+Read the receipt before continuing. A missing device, application login, required package or unverified host key can require a person. VM creation, VM power controls, system package installation and production operations stay outside agent authority.
+
+The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code. The server supplies a limited machine inventory and recent conversation text. Codex can look up the product guides. Neither model can open project files or run commands in DevOps. The server checks its proposed action against current authority. Read the receipt or cancel active work in DevOps. Send a correction as a follow-up after the current turn.
+
+The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.
+
+```sh
+./scripts/subfloor cli ops 'Help me set up my first Linux dev VM.'
+./scripts/subfloor cli ops
+./scripts/subfloor cli ops 'The host key is verified. Enroll Builder.' --conversation CONVERSATION_ID
+```
+
+An explicit `--provider codex` or `--provider claude` selection, with optional `--model` and `--effort`, applies to the chat. Add `--save-choice` to use it for new DevOps chats as well. Project role presets stay independent.
+
+## Check disk usage
+
+On the server, open **Admin → Server → Output storage**. Choose **Check disk usage** for a fresh reading. Use **Show bytes** for exact figures. Only the local server owner can run this check. To use the terminal, run `./scripts/subfloor cli disk` or `./scripts/subfloor trial cli disk`. Add a project ID to include your largest conversation worktrees there.
+
+- **Available space** measures the filesystem holding the server state. Another service, a backup or a provider cache on the same filesystem can use that space.
+- **Database** includes stored outputs and space PostgreSQL can reuse. After proof expires, the output allowance recovers on cleanup. The database files may stay the same size. Adding these two readings would count data twice.
+- **Outputs** shows what is kept, waiting for cleanup, expiring in the next day and due later. Choose **My kept outputs** to see your largest saved files in this project. [Check the original deadline](delivery.md#keep-a-finished-output) first. Download anything you still need.
+- **Worktrees** estimates disk blocks used by regular files in registered conversation worktrees. It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.
+
+A warning means that less than one maximum-size publication fits in the remaining allowance. That is 64 MiB for a turn or 32 MiB for one file under Keep. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.
+
+A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.
+
+## Choose a dev environment
+
+The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.
+
+1. Under **Admin → Environments**, choose **Configure** on **Local** to set a saved verification command for the Subfloor server itself. Commands execute in a Bubblewrap sandbox rooted at `/workspace` with private storage and loopback networking.
+2. For remote verification, the server owner chooses **Add environment**. Select a registered machine to reuse its connection, or register a new machine. Choose **VM · libvirt** for a domain on the server's `qemu:///system` connection. Choose **Tailscale device** for a dedicated remote dev host, including a VM reached through Tailscale. Enter its display name, operating system and domain or device address. **Find tagged devices** can fill connection details from the visible `tag:sf-dev` inventory. See [Tailscale setup](tailscale.md#3-add-a-dev-machine).
+3. Pair the machine's dev runner over SSH using the **Runner setup** instructions and the [runner setup guide](tailscale.md#4-pair-the-dev-runner). VM availability uses read-only `virsh domstate`. Tailscale availability uses the server's device status. A machine can be registered for availability checks before the runner is paired.
+4. **Check** the environment. **Available** reports the host or VM status. **Ready** requires a recent check, a working runner, all required add-on tools and a saved verification command. The observation becomes stale after five minutes. Start a stopped VM, connect an offline machine or repair its runner through your existing infrastructure tools, then check again.
+5. Choose **Configure** to save the check, **Manage add-ons** to select tools, then **Use for dev** to switch the active environment. The switch applies to future builds and sprints. An assignment captures its environment and revision when queued. Changed dev settings can block a queued run or invalidate verification during a run. Review the settings and retry the check through a new turn when this happens.
+
+Remote checks receive the exact candidate tree in a temporary Git checkout under the dedicated dev account and return bounded verification results. Configure dependencies and scripts for that machine. Remote verification requires the paired runner on the assigned machine. A missing runner blocks verification. The local host still owns the worktree and patch. **Review changes** links to the run and its original settings. A green check reflects that candidate and command at the time of verification.
+
+Verification, Live drive and review use temporary copies. Even the single command on a Direct Build starts from the candidate tree. If your check needs a build artifact, create it inside the check and keep generated files in ignored paths. If the server stops unexpectedly, the next start recovers abandoned copies under its storage lock. A paired runner uses the dev account’s private `~/.config/subfloor-next/drive-workspaces` directory for both kinds of check. After a hard stop, choose **Check** on the environment. The next valid request that acquires the runner lock removes abandoned checkouts before it measures free space. A busy runner or a request for the wrong machine leaves that directory alone. Check the guest for surviving add-on processes if the interruption killed the runner. Cleanup keeps conversation worktrees and the saved review records.
+
+### Share a machine across projects
+
+A server-wide machine represents one connection and runner identity. **Edit machine** updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can **Detach** an inactive remote environment from the project. Local stays attached. The owner can **Forget machine** after its last project is detached and work has finished.
+
+Configure legacy remote labels retained after an upgrade in **Server → Edit machine**, including the operating system, address and runner alias. Check and activate the intended target afterward.
+
+### Request a dev machine
+
+A project admin who needs another dev target can ask the server owner through **Admin → Environments**. Keep using the current target while the request is open. If the machine is already attached, just configure it.
+
+1. Choose **Request a dev machine** and select VM or Tailscale, the operating system and the required add-ons. Include any setup details in a short note. The owner and project admins can read the request and its answer. Leave out credentials, private conversations and production details.
+2. The owner reviews pending requests in **Admin → Server → Compare machines**. Compare matching machines, other projects using them, active and queued work, expected follow-ups and missing tools. A recent successful runner check can suggest an idle match. A match reserves no capacity.
+3. The owner can choose **Offer machine** to attach an existing machine or **Needs setup** to explain a blocker. The project keeps its current dev selection. You can revise a pending request, cancel it or ask again when requirements change. **Ask ADM** opens an editable question about this request. Nothing is sent until you send the draft.
+4. On an offered machine, configure the project’s own verification command, any Live drive scenario and add-ons. Recheck availability. Choose **Use for dev** when the environment is ready. Other projects retain their own commands and settings.
+
+### Prepare a machine for maintenance
+
+The server owner can open **Admin → Server** from any project. Check the observation time. For each machine, compare the projects that have selected it for dev with the work already assigned to it.
+
+| What the count tells you | What it includes |
+| --- | --- |
+| Selected for dev | A project's current target. The machine can be idle. |
+| In flight | An accepted Build or sprint is running. It could still be planning, implementing, checking or reviewing. |
+| Queued | Accepted work is waiting for its turn on the host. |
+| Follow-ups | An earlier run can still use this machine for a requested continuation after background jobs finish. When the continuation enters the queue, it counts as queued. |
+
+Assignments keep their original target. A project can remain in this view after a target switch or detachment until its outstanding work finishes. The inventory counts work across operators. It leaves out chat titles, prompts and account details. Project admins see their own environment and any maintenance note.
+
+1. Select **Pause new work**. Use the optional note for a short explanation such as “Updating the Windows SDK”. Project admins can read it. Leave private details out.
+2. Let accepted work finish. Pausing preserves active assignments, the queue and previously requested job follow-ups. A new Build or sprint on this machine stops at submission. Ask, ADM, setup, checking and review remain available. You can switch the project to another ready target for new work.
+3. Before changing the machine, refresh the counts and confirm that all work has cleared. Check for use outside Subfloor separately. The pause remains in effect across a server restart.
+4. Perform maintenance with your usual infrastructure tools. Check the connection, runner and required tools. Then **Resume** to accept new work. Pausing and resuming do not start an agent.
+
+### Use Admin from the server terminal
+
+Run these commands from the installation directory on the server. They use the loopback owner connection. `cli admin` asks the project's ADM a question. Add `--manage` for setup work. Both can spend a model turn. Continue an existing ADM chat with `--conversation CONVERSATION_ID`. If a response was lost, repeat the same command with the original `--request-id`. The `cli machine` and `cli env` controls work directly with the same records as the browser.
+
+```sh
+./scripts/subfloor cli projects
+./scripts/subfloor cli machine list
+./scripts/subfloor cli machine devices
+./scripts/subfloor cli env list PROJECT_ID
+./scripts/subfloor cli admin PROJECT_ID 'What does the current dev environment need?'
+./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.' --manage
+```
+
+Replace `PROJECT_ID` and `MACHINE_ID` with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale edits. A connection has `revision`, a maintenance pause has `pause_revision` and a project's settings on a particular machine have `settings_revision`.
+
+| Action | Command after `./scripts/subfloor cli` |
+| --- | --- |
+| Ask for a Linux VM | `env request PROJECT_ID --revision REQUEST_REV --kind vm --platform linux --pack linux --pack postgres` |
+| Cancel an open request | `env cancel-request PROJECT_ID --revision REQUEST_REV` |
+| Offer a machine | `machine offer PROJECT_ID MACHINE_ID --request-revision REQUEST_REV --revision REV --pause-revision PAUSE_REV` |
+| Explain a blocker | `machine block PROJECT_ID --request-revision REQUEST_REV --note "PostgreSQL still needs setup"` |
+| Refresh the machine observation | `machine check MACHINE_ID` |
+| Pause new work | `machine pause MACHINE_ID --revision REV --pause-revision PAUSE_REV --note "Updating the SDK"` |
+| Resume | `machine resume MACHINE_ID --revision REV --pause-revision PAUSE_REV` |
+| Update a shared connection | `machine edit MACHINE_ID --revision REV --runner new-alias` |
+| Register a new dev machine | `env register PROJECT_ID --name "Linux dev" --kind tailscale --platform linux --address devbox --runner dev-alias` |
+| Attach a registered machine | `env attach PROJECT_ID MACHINE_ID` |
+| Test an attached environment | `env check PROJECT_ID MACHINE_ID` |
+| Save checks and required packs | `env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --verify "make test" --live-drive "./smoke" --pack linux --pack postgres` |
+| Replace the extra checks in order | `env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --check 'Lint=make lint' --check 'Types=make types'` |
+| Return to one verification command | `env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --clear-checks` |
+| Test PostgreSQL setup without running a project check | `env test PROJECT_ID MACHINE_ID postgres --revision SETTINGS_REV --machine-revision REV` |
+| Select an installed Revit year on a Windows target | `env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --pack windows --pack revit --revit-year 2025` |
+| Adopt the bundled version of an enabled pack | `env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --update-pack postgres` |
+| Select the dev environment | `env use PROJECT_ID MACHINE_ID --revision SETTINGS_REV` |
+| Detach an inactive machine | `env detach PROJECT_ID MACHINE_ID --revision SETTINGS_REV` |
+| Remove a registration with no attachments or assignments | `machine forget MACHINE_ID --revision REV` |
+
+Omitted configuration options preserve the saved values. Specifying one or more `--pack` options replaces the list. Use `--clear-packs` to remove every requirement, `--live-drive ""` to clear the scenario or `--verify ""` to clear the check. Use `--revit-year ""` to clear the year. `env configure --activate` applies the change and selects that environment for dev.
+
+## Run several checks on one candidate
+
+[Configure on a phone](preview/checks-configure-phone.png) · [Compare both rounds](preview/checks-build.png)
+
+A single verification command is enough for most projects. To give lint, type checking or a build its own result, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a script, and choose **Save changes**. The first command is always **Verification**. Use **Move up** and **Move down** to arrange up to four additional checks. **Remove** takes one out of the list.
+
+For a project with an existing Makefile, the order might look like this.
+
+| Check | Command | Result if type checking fails |
+| --- | --- | --- |
+| Verification | `make test` | Passed |
+| Types | `make types` | Failed |
+| Build | `make build` | Skipped |
+
+Each step starts from its own clean copy of the same candidate, with its own temporary add-on setup. Make every script self-contained. If a test needs the previous step's build output, put both operations in the same script. Steps run in order under the existing time budget. A failure or a missing prerequisite stops the sequence. Live drive remains a separate option on reviewed work. A script that edits the candidate or leaves a new file outside the project's ignore rules can invalidate the result. Direct temporary build files into scratch space, or configure the project's usual ignore rules before starting. For example, `python3 -B` avoids writing import caches while running Python tests.
+
+Use plain names such as **Lint** or **Build**. Project members can see them. Keep credentials out of names, commands and output. For a paired target, update [the runner](tailscale.md#4-pair-the-dev-runner) before adding checks. Older runners support their existing single check. To remove the main verification command, clear the additional checks too.
+
+In **Review**, read **Verification results** on the relevant round. Open **Verification log** for the combined output. On a repaired candidate, compare the new results with the earlier round. After a merge, **Git handoff → Integration** runs the selected dev checks again on the integrated revision and keeps separate results.
+
+## Live drive
+
+A project admin can ask [ADM in Manage](#give-adm-a-setup-goal), “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.
+
+In **Admin → Environments → Configure**, save the **Verification command** and the optional **Live drive script** for the selected dev environment (up to 8,192 UTF-8 bytes each). A verification command can run the appropriate unit and integration tests. A Live drive scenario starts the real candidate, exercises a behavior, logs the observed result and exits nonzero when an assertion fails. Enable **Live drive** when launching a reviewed Build or full Sprint. See [delivery](delivery.md#live-drive-on-dev).
+
+The local Linux runner uses `/bin/sh -e` with the candidate copied into `/workspace`, local loopback networking, private scratch and selected add-ons. The remote runner uses a fresh checkout on the exact paired dev machine. Use the corresponding shell and installed tools, including PowerShell on Windows. The updated runner must advertise Live drive capability. Refresh/check the target after updating it. Live drive is optional for general readiness. Configure its script under project admin authority and keep production, private files and credentials outside the dev account.
+
+The following example is adapted from the disposable calculator exercised by the Live drive tests. For that fixture `calculator.py` supplies `add`. The scenario starts a real HTTP server calling the candidate code, asks it to add 2 and 3, records the observed response and checks the expected result. Adjust the launch command and assertions for your own app. It requires Python 3 and curl.
+
+```sh
+python3 -B - <<'SERVER' &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, parse_qs
+from calculator import add
+
+class App(BaseHTTPRequestHandler):
+    def do_GET(self):
+        query = parse_qs(urlsplit(self.path).query)
+        result = add(int(query["x"][0]), int(query["y"][0]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(f"<h1>Live result: {result}</h1>".encode())
+
+HTTPServer(("127.0.0.1", 8090), App).serve_forever()
+SERVER
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+url='http://127.0.0.1:8090/add?x=2&y=3'
+curl -fs --retry 5 --retry-connrefused --retry-delay 1 "$url" > "$TMPDIR/page"
+grep -F 'Live result: 5' "$TMPDIR/page"
+```
+
+If Firefox is preinstalled and works in the dev sandbox, append the following to capture a screenshot of the real page.
+
+```sh
+firefox --headless --window-size 720,320 --screenshot "$SF_PROOF_DIR/answer.png" "$url"
+```
+
+`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire exactly 24 hours after capture. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
+
+## Add-ons
+
+Ask ADM to add the tool to the project's assigned dev environment and prove the checks. For example, “Enable PostgreSQL for this project and run the integration tests.” A missing binary or license may need a person on the machine. Give the agent the machine's name after installing it so it can check again.
+
+Open **Admin → Add-ons**, choose an attached environment and select **Add** on the required pack. Compatibility is determined by the machine OS. Adding a pack saves the tool requirements for this project and prepares the environment during verification. The operator installs the actual system tools on the target using their normal package and deployment procedures.
+
+| Add-on | Requirements and check setup |
+| --- | --- |
+| Linux | Git and a POSIX shell. |
+| Windows | Git and PowerShell on the paired Windows runner. |
+| macOS | Xcode command line tools on a paired Mac. |
+| PostgreSQL (Linux/macOS) | The runner needs the PostgreSQL tools `initdb`, `pg_ctl`, `createdb` and `psql`. A disposable private database is created for the saved check, with `PGHOST`, `PGDATABASE` and `DATABASE_URL` set. |
+| PM2 (Linux/macOS) | Node.js and pm2. The check receives a temporary `PM2_HOME` and its processes are cleaned up afterward. |
+| Revit add-in (Windows) | Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives `REVIT_EXE`. Include the actual add-in loading test in your saved check. |
+
+Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.
+
+### Test a shared setup
+
+[Linux setup](preview/packs.png) · [Two affected projects](preview/shared-drift.png) · [Choose a Revit year](preview/revit-preview.png)
+
+1. Open **Admin → Add-ons** and select the target. Each enabled pack records the version that project expects. A runner version identifies the runner software. A pack version identifies how the runner sets up and tests one capability. PostgreSQL, PM2 and Revit have separate product versions.
+2. Check the target. When supported, choose **Test setup** on a pack. The host runs a fixed exercise in a temporary environment. It uses no agent turn, project source or user-supplied command. A busy or paused target can require another attempt later.
+3. Read the result and time. **Tools found** means the prerequisite was detected. **Test passed** means that particular setup exercise succeeded. Observations go stale after five minutes. A legacy runner without the test capability can still report tool availability. Check the runner setup instructions when you need newer behavior.
+4. On the host, compare the affected projects in **Admin → Server**. One shared machine observation can satisfy matching requirements in several projects. A different pack version or Revit year can still need attention. Recheck after maintenance. Make project-specific version changes deliberately. Open **Add-ons** from the affected project row. Choose **Change year** and **Save year** for a different Revit installation. When a pack version changes, use **Review v…** to see what the project will adopt, then select **Update** for that pack.
+
+On Linux the PostgreSQL test connects to a temporary database and reads a value back from a temporary table. It runs [psql without the user's startup files](https://www.postgresql.org/docs/current/app-psql.html). Keep the [connection variables](https://www.postgresql.org/docs/current/libpq-envars.html) from the current check when testing your app. The PM2 test runs a short Node process using a [separate PM2 home](https://pm2.keymetrics.io/docs/usage/specifics/). The host discards temporary state after the check. On macOS, Test setup covers Xcode tools. Use the project's saved verification command to exercise the PostgreSQL or PM2 setup on a Mac.
+
+For a Revit project, select the installed year you expect to test. Without a year, the current paired runner chooses the newest detected installation. It can check .NET and read back a temporary manifest. Include a check for your own add-in and its [manifest registration](https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API/files/Revit_API_Developers_Guide/Introduction/Add_In_Integration/Revit_API_Revit_API_Developers_Guide_Introduction_Add_In_Integration_Add_in_Registration_html.html) in the dev procedure. Finding the expected executable alone cannot demonstrate that the add-in loads. A Linux setup exercise cannot verify a Windows desktop session.
+
+## Inspect the project
+
+- **Worktrees** connects your latest Build or Sprint per conversation to its local Git registration. Filter by title, status, path, branch or commit. Select the conversation to open chat, or **Review run** to inspect the saved patch and verification. Previous results retain their original settings and review links.
+- **Dependencies** lists direct requirements in supported npm, Cargo and Python manifests. Search by name, constraint or source file. The displayed versions are declarations from the checkout.
+- **Services** lists declared Compose and Procfile processes, Dockerfiles, common npm scripts, explicit Cargo binaries and Python entry points.
+
+**Refresh** takes a read-only snapshot. Manifests come from the source checkout, including uncommitted changes. The scanner considers the root, immediate subdirectories and one more level under `apps`, `packages`, `services` and `crates`. It skips hidden and common generated directories, nested repositories, links and nonregular files. Compose support covers ordinary block-style, unquoted service names. Unrecognized syntax may be absent. The snapshot omits script bodies, environment values and registry URLs.
+
+The host limits each scan to 64 directories, 1,024 entries per directory, 64 manifest attempts, 256 KiB per manifest, 2 MiB of manifest text, 1,000 dependencies and 128 services. Git registration output is capped at 1 MiB. The list shows up to 100 worktrees from your 500 most recent conversations. Other operators' conversations and worktrees stay private in the app. Use your normal package manager and service tooling for installed version and health checks.
+
+## Bring in a production health summary
+
+An operator can compare two short observation windows without giving Subfloor access to production. Use your existing monitoring system to produce only the totals below. Keep logs, credentials, request details and identifiers in that system. This import accepts structured counts. It cannot safely redact a log for you.
+
+On the Subfloor host, the server owner must also be an admin of this project. Replace the sample project ID and time in your export. Use the actual observation time, in Unix seconds UTC, at the end of the window.
+
+```json
+{
+  "project_id": "9db2b930-f048-472f-a330-f9a2c0142ed8",
+  "observed_at": 1767225600,
+  "window_minutes": 15,
+  "version": "2.4.0",
+  "availability": "degraded",
+  "coverage": "complete",
+  "errors": {
+    "timeout": 12,
+    "upstream": 2,
+    "database": 0,
+    "application": 3,
+    "other": 0
+  }
+}
+```
+
+- Supply all five counts as whole numbers from 0 to 1,000,000 for this specific window of 1–60 whole minutes. Select `up`, `degraded`, `down` or `unknown` for availability and `complete`, `partial`, `reset` or `unknown` for coverage.
+- Use three numeric version components from 0 to 9,999, without leading zeroes. The reported version cannot prove that a particular commit reached production.
+- The file must fit within 2 KiB. Extra fields, an observation in the future, a window ending 24 hours ago or earlier and an update older than or equal to the latest observation are rejected.
+
+```sh
+./scripts/subfloor cli diagnostics show PROJECT_ID
+./scripts/subfloor cli diagnostics import PROJECT_ID --revision REVISION < safe-export.json
+```
+
+Open **Admin → Services → Production health** on the host. Subfloor can show two recent windows. An increase of three application errors, for example, means the newer window recorded three more than the earlier one. The comparison needs consecutive windows of equal length with complete coverage in both. Gaps, overlaps and counter resets suppress the difference. Review traffic volume and any release history in your monitoring system before assigning a cause.
+
+**Ask ADM** prepares an editable question with the visible totals. Review the text and provider first. Choose **Send to ADM** only if you want to share that text with the selected model. The report alone starts no chat. If you have replaced the snapshot, refresh and check the new numbers. The age is calculated when you read the summary. Refresh to see the latest age. Clearing a summary cannot stop a message already in transit.
+
+Summaries expire 24 hours after observation. To discard both earlier, choose **Clear summary** and confirm, or use the latest revision and `./scripts/subfloor cli diagnostics clear PROJECT_ID --revision REVISION`. Any text you sent to a chat persists with that chat. Remove the external export yourself when you finish with it.
+
+## Transfer v1 project knowledge
+
+See [switch an existing project](workspace.md#switch-an-existing-project) for the order of work and how to return to the original runtime.
+
+The server owner can transfer reviewed knowledge from the original v1 database into a fresh personal Next project. Pause the original project's work and make a completed SQLite backup with its normal backup tooling. Keep that backup privately for recovery. Use the exporter included in the Next archive on the machine with the backup, then inspect the resulting JSON before selecting it on the Next server.
+
+```sh
+./scripts/subfloor-v1-export BACKUP
+./scripts/subfloor-v1-export BACKUP --source-name "Legacy project" --output knowledge.json
+```
+
+The first command validates and prints counts. The second writes a new private file. The supplied backup must be a standalone regular file (no WAL, SHM or journal sidecars). The export is bounded to 16 MiB and retains original content and source IDs from supported knowledge tables. Remove secrets and outdated instructions from the reviewable copy. Keep the original archive intact.
+
+1. Open the desired Git repository in a clean Next project before chats, jobs, invitations, sharing, skills or planning records exist. Keep v1's runtime paused for the project during transfer.
+2. Open **Admin → Import from v1 → Choose JSON**. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.
+3. Current legacy decisions import as proposals by default. To enable them immediately, explicitly select **Activate all current decisions** after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. Choose **Import records** and confirm the preview. The import is atomic and saves a receipt. If a response is lost, **Refresh** the receipt before attempting a new import. Exact retries are deduplicated.
+4. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. Open an imported spec with **Open in MD Converter**. Feature blockers, document sequence/frozen/retired/successor metadata, decision history and flag links are retained. Unfinished and finished tasks become linked checklist documents. Use **Environments** to check your separately selected dev setup.
+5. The receipt offers **Undo import** only before later activity, sharing or changes. Confirm to remove the imported records while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.
+
+Conversations, sessions, old shell identities, jobs, wakes, skills, operational settings, logins and credentials stay in the legacy archive. Review custom skills manually before adding them to Next. No legacy work is launched by the import. The [v1 transfer notes](research/v1-transfer.md) describe field mapping, supported backup shapes, validation limits and test evidence.

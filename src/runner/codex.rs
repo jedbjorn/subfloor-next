@@ -1,0 +1,721 @@
+//! One stdio app-server per active assignment. Resume the exact native thread,
+//! accept input only for its current turn, and ignore all background threads.
+use super::{
+    Job, Progress, Reply,
+    process::{self, Interactive},
+    session_id,
+};
+use crate::{models::Telemetry, questions, steering};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+use tokio::{process::Command, time::timeout};
+use uuid::Uuid;
+
+mod documentation;
+mod input;
+mod inspection;
+
+fn cli(job: &Job, cwd: &Path) -> Result<Command> {
+    process::provider(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
+}
+
+async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
+    let features = process::output(cli(job, cwd)?.args(["features", "list"]), 65536)
+        .await
+        .context("Cannot inspect Codex. Check the CLI and SF_CODEX.")?;
+    Ok(["multi_agent_v2", "multi_agent"].into_iter().find(|name| {
+        features
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some(*name) && !line.contains("removed"))
+    }))
+}
+
+pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    let feature = if job.isolated() || job.bot_pr || job.helpers().is_some() {
+        None
+    } else {
+        capabilities(job, cwd).await?
+    };
+    let runtime = process::scratch()?;
+    let scratch = process::scratch()?;
+    let mut cmd = cli(job, cwd)?;
+    cmd.env("XDG_RUNTIME_DIR", runtime.path())
+        .env("TMPDIR", scratch.path())
+        .args(["app-server", "--listen", "stdio://"]);
+    for setting in [
+        "approval_policy=\"never\"",
+        "allow_login_shell=false",
+        "sandbox_workspace_write.network_access=false",
+        "sandbox_workspace_write.writable_roots=[]",
+        "sandbox_workspace_write.exclude_slash_tmp=true",
+        "sandbox_workspace_write.exclude_tmpdir_env_var=false",
+        "web_search=\"disabled\"",
+        "features.shell_snapshot=false",
+        "features.hooks=false",
+        "features.apps=false",
+        "features.plugins=false",
+        "features.remote_control=false",
+        "features.memories=false",
+        "features.remote_plugin=false",
+        if questions::enabled(job) {
+            "features.default_mode_request_user_input=true"
+        } else {
+            "features.default_mode_request_user_input=false"
+        },
+        "agents.max_threads=5",
+        "agents.max_depth=1",
+    ] {
+        cmd.args(["-c", setting]);
+    }
+    if let Some(name) = feature {
+        cmd.args(["--enable", name]);
+        progress.note("Codex started with native delegation available (up to 5 helpers)");
+    } else {
+        cmd.args([
+            "-c",
+            "features.multi_agent=false",
+            "-c",
+            "features.multi_agent_v2=false",
+        ]);
+        progress.note("Codex started without native delegation");
+    }
+    if job.isolated() || job.bot_pr {
+        inspection::restrict(&mut cmd);
+        if job.kind == "review" {
+            inspection::probe(cwd).await?;
+        } else if job.bot_pr {
+            ensure!(
+                job.kind == "build"
+                    && job.session.is_none()
+                    && job.inbox.is_none()
+                    && job.background.is_none()
+                    && job.mixed.is_none()
+                    && job.remote.is_none(),
+                "A Dependabot repair requires a fresh local editing session."
+            );
+            inspection::probe_repair(cwd).await?;
+        }
+    }
+    let mailbox = job
+        .background
+        .as_ref()
+        .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
+        .transpose()?;
+    let session = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
+    let invocation = run(session, job, cwd, progress);
+    if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
+        tokio::select! {
+            result=invocation=>result,
+            _=agent.serve(dir)=>bail!("Job service stopped"),
+        }
+    } else {
+        invocation.await
+    }
+}
+
+// This host does not grant supplemental network, tools or write access.
+async fn decline(server: &mut Interactive, frame: &Value) -> Result<bool> {
+    if frame.get("method").is_some()
+        && let Some(id) = frame.get("id")
+    {
+        server.send(&json!({"id":id,"error":{"code":-32601,"message":"Operation unavailable in Subfloor"}})).await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+async fn rpc(server: &mut Interactive, id: i64, method: &str, params: Value) -> Result<Value> {
+    exchange(server, id, method, params, None).await
+}
+
+struct Start {
+    session: Uuid,
+    early: Option<(Instant, Value)>,
+}
+
+async fn exchange(
+    server: &mut Interactive,
+    id: i64,
+    method: &str,
+    params: Value,
+    start: Option<&mut Start>,
+) -> Result<Value> {
+    let response = async {
+        server
+            .send(&json!({"id":id,"method":method,"params":params}))
+            .await?;
+        response(server, id, start).await
+    };
+    let mut frame = timeout(Duration::from_secs(30), response)
+        .await
+        .with_context(|| format!("Codex did not answer {method} in 30 seconds"))??;
+    if frame["result"].is_object() {
+        return Ok(frame["result"].take());
+    }
+    let message = frame["error"]["message"].as_str().unwrap_or_default();
+    bail!(
+        "Codex {method} failed. {}",
+        error_hint(message).unwrap_or("Check the installed model, CLI and login.")
+    )
+}
+
+async fn response(
+    server: &mut Interactive,
+    id: i64,
+    mut start: Option<&mut Start>,
+) -> Result<Value> {
+    loop {
+        let frame = server.recv().await?;
+        // A server request can race the turn/start receipt. Keep at most
+        // one until we know the actual turn, without starting a human wait.
+        if let Some(start) = start.as_deref_mut()
+            && frame["params"]["threadId"] == start.session.to_string()
+        {
+            if frame["method"] == input::METHOD
+                && request_id(&frame).is_some()
+                && start.early.is_none()
+            {
+                start.early = Some((Instant::now(), frame));
+                continue;
+            }
+            if let Some((_, early)) = &start.early {
+                if frame["method"] == "serverRequest/resolved"
+                    && frame["params"]["requestId"] == early["id"]
+                {
+                    start.early = None;
+                } else if frame["method"] == "turn/completed"
+                    && frame["params"]["turn"]["id"] == early["params"]["turnId"]
+                {
+                    bail!("Codex closed the turn before confirming its start");
+                } else if frame.get("method").is_some() && frame["id"] == early["id"] {
+                    bail!("Codex reused a pending request ID");
+                }
+            }
+        }
+        if !decline(server, &frame).await? && frame["id"] == id {
+            return Ok(frame);
+        }
+    }
+}
+
+fn receipt(frame: &Value, turn: &str) -> Result<bool> {
+    let accepted = frame["result"]["turnId"] == turn;
+    ensure!(
+        accepted && frame["error"].is_null()
+            || frame["result"].is_null() && frame["error"]["code"].is_i64(),
+        "Codex returned an unexpected steering receipt. Check the conversation before retrying."
+    );
+    Ok(accepted)
+}
+
+fn sandbox(response: &Value, cwd: &Path, ask: bool) -> Result<()> {
+    let policy = &response["sandbox"];
+    let valid = if ask {
+        policy["type"] == "readOnly"
+    } else {
+        policy["type"] == "workspaceWrite"
+            && policy["excludeSlashTmp"] == true
+            && policy["writableRoots"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+    };
+    ensure!(
+        valid
+            && policy["networkAccess"] == false
+            && response["approvalPolicy"] == "never"
+            && response["cwd"]
+                .as_str()
+                .is_some_and(|s| Path::new(s) == cwd),
+        "Codex did not confirm the requested sandbox and checkout. Prompt withheld."
+    );
+    Ok(())
+}
+
+async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    let isolated = job.isolated();
+    let restricted = isolated || job.bot_pr;
+    let helpers = job.helpers();
+    ensure!(
+        helpers.is_none() || job.session.is_none(),
+        "Mixed helpers require a fresh session"
+    );
+    let initialize = json!({
+        "clientInfo":{"name":"subfloor","title":"Subfloor","version":env!("CARGO_PKG_VERSION")},
+        "capabilities":{"experimentalApi":true}
+    });
+    rpc(&mut server, 1, "initialize", initialize).await?;
+    server.send(&json!({"method":"initialized"})).await?;
+    // Config tables merge by key, so an empty mcp_servers table would still
+    // inherit user-configured integrations. Never log any config values.
+    let mut disabled = serde_json::Map::new();
+    {
+        let config = rpc(
+            &mut server,
+            2,
+            "config/read",
+            json!({"includeLayers":false,"cwd":cwd}),
+        )
+        .await?;
+        ensure!(
+            config["config"].is_object(),
+            "Cannot inspect Codex tool configuration"
+        );
+        if restricted {
+            ensure!(
+                config["config"]["mcp_servers"].is_object(),
+                "Cannot verify Codex integrations. Prompt withheld."
+            );
+            ensure!(
+                config["config"]["model_instructions_file"].is_null()
+                    && config["config"]["experimental_compact_prompt_file"].is_null(),
+                "Codex is configured to read custom prompt files. Use a dedicated Codex profile or choose another provider. Prompt withheld."
+            );
+        }
+        if let Some(entries) = config["config"]["mcp_servers"].as_object() {
+            for name in entries.keys() {
+                disabled.insert(name.clone(), json!({"enabled":false}));
+            }
+        }
+    }
+    let ask = job.kind == "ask" || isolated;
+    let mut params = json!({"cwd":cwd,"approvalPolicy":"never","config":{"mcp_servers":disabled}});
+    let mut tools = Vec::new();
+    let profile = if restricted {
+        Some(inspection::configure(&mut server, cwd, &mut params, &job.kind, &mut tools).await?)
+    } else {
+        params["sandbox"] = json!(if ask { "read-only" } else { "workspace-write" });
+        None
+    };
+    if let Some(model) = &job.model {
+        params["model"] = json!(model);
+    }
+    if let Some(effort) = &job.effort {
+        params["config"]["model_reasoning_effort"] = json!(effort);
+    }
+    let method = if let Some(id) = job.session {
+        // Codex persists the tool definitions with the native thread.
+        // thread/resume accepts no dynamicTools override.
+        params["threadId"] = json!(id);
+        params["excludeTurns"] = json!(true);
+        "thread/resume"
+    } else {
+        if let Some(grant) = helpers {
+            tools.push(grant.tool());
+        }
+        if documentation::enabled(job) {
+            tools.push(documentation::tool());
+        }
+        params["dynamicTools"] = Value::Array(tools);
+        params["ephemeral"] = json!(restricted || helpers.is_some());
+        "thread/start"
+    };
+    let thread = rpc(&mut server, 3, method, params).await;
+    let thread = if let Some(profile) = profile {
+        let thread = thread.context("Codex could not start an isolated session. Check app-server support for permission profiles and dynamic tools.")?;
+        inspection::confirm(&thread, &profile, (!isolated).then_some(cwd))?;
+        thread
+    } else {
+        thread?
+    };
+    ensure!(
+        helpers.is_none() || thread["thread"]["ephemeral"] == true,
+        "Codex did not confirm an ephemeral session. Prompt withheld."
+    );
+    let session = session_id(&thread["thread"]["id"], job.session)?;
+    sandbox(&thread, cwd, ask)?;
+    let telemetry = Telemetry::codex_session(&thread);
+    let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
+    if let Some(effort) = &job.effort {
+        params["effort"] = json!(effort);
+    }
+    let mut start = Start {
+        session,
+        early: None,
+    };
+    let started = exchange(
+        &mut server,
+        4,
+        "turn/start",
+        params,
+        questions::enabled(job).then_some(&mut start),
+    )
+    .await?;
+    let turn = started["turn"]["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("Codex did not identify the active turn")?;
+    if let Some(input) = &job.inbox {
+        input.open().await?;
+    }
+    progress.stage("Codex is working on your request");
+    listen(server, job, cwd, progress, start, turn, telemetry).await
+}
+
+// Opening a question or recording a correction can wait on a run lock
+// held by the consultation. Keep polling it and leave its one reply for
+// the normal request-ID and turn handling in listen.
+async fn alongside_helper<T>(
+    pending: &mut Option<crate::helpers::Consultation<'_>>,
+    operation: impl Future<Output = T>,
+) -> T {
+    tokio::pin!(operation);
+    if let Some(helper) = pending {
+        tokio::select! {
+            outcome = &mut operation => return outcome,
+            reply = helper.as_mut() => *helper = Box::pin(std::future::ready(reply)),
+        }
+    }
+    operation.await
+}
+
+async fn listen(
+    mut server: Interactive,
+    job: &Job,
+    cwd: &Path,
+    progress: &Progress,
+    start: Start,
+    turn: &str,
+    mut telemetry: Telemetry,
+) -> Result<Reply> {
+    let mut in_flight: Option<Uuid> = None;
+    let mut serial = 4i64;
+    let mut answer = String::new();
+    let mut review_read = false;
+    let mut streaming: Option<(String, bool)> = None;
+    let mut compacted = false;
+    let mut issue = None;
+    let Start { session, mut early } = start;
+    let thread = session.to_string();
+    let inbox = job.inbox.as_ref();
+    // At most one consultation and one question belong to this turn. Poll
+    // them alongside provider events without a queue or detached worker.
+    let mut pending: Option<crate::helpers::Consultation<'_>> = None;
+    let mut pending_id = Value::Null;
+    let mut question: Option<input::Waiting<'_>> = None;
+    let mut question_requests = 0;
+    let mut seen_calls = std::collections::HashSet::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut helper_requests = 0;
+    let mut docs_requests = 0;
+    loop {
+        let (received, frame) = if let Some(first) = early.take() {
+            first
+        } else {
+            tokio::select! {
+                frame=server.recv()=>(Instant::now(),frame?),
+                result=async { pending.as_mut().unwrap().await }, if pending.is_some()=>{
+                    pending = None;
+                    server.send(&json!({"id":pending_id.take(),"result":result})).await?;
+                    continue;
+                }
+                reply=async { (&mut question.as_mut().unwrap().reply).await }, if question.is_some()=>{
+                    question.take().unwrap().send(job, &mut server, reply?).await?;
+                    continue;
+                }
+                _=steering::notified(inbox),if in_flight.is_none() && question.is_none()=>{
+                    if let Some(input)=inbox.unwrap().take().await? {
+                        serial+=1;
+                        server.send(&json!({"id":serial,"method":"turn/steer","params":{
+                            "threadId":session,"expectedTurnId":turn,"clientUserMessageId":input.native_id,
+                            "input":[{"type":"text","text":input.body}]
+                        }})).await?;
+                        in_flight=Some(input.id);
+                    }
+                    continue;
+                }
+            }
+        };
+        let params = &frame["params"];
+        let rpc_id = request_id(&frame);
+        if frame.get("method").is_some()
+            && let Some(id) = rpc_id
+        {
+            ensure!(
+                question.as_ref().is_none_or(|q| q.id != *id) && pending_id != *id,
+                "Codex reused a pending request ID"
+            );
+        }
+        if frame["method"] == input::METHOD && questions::enabled(job) {
+            question_requests += 1;
+            ensure!(question_requests <= 32, "Too many Codex question requests");
+            if params["threadId"] == thread
+                && params["turnId"] == turn
+                && let Some(key) = params["itemId"].as_str().filter(|s| valid_id(s, 256))
+                && let Some(id) = rpc_id
+                && (seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone()))
+                && frame.get("result").is_none()
+                && frame.get("error").is_none()
+                && question.is_none()
+                && in_flight.is_none()
+                && let Some(waiting) = alongside_helper(
+                    &mut pending,
+                    input::open(job, &thread, id, params, received),
+                )
+                .await?
+            {
+                question = Some(waiting);
+                continue;
+            }
+        }
+        let grant = job.helpers().filter(|_| params["tool"] == "consult_helper");
+        let docs = documentation::enabled(job) && params["tool"] == documentation::NAME;
+        if (docs || grant.is_some())
+            && frame["method"] == "item/tool/call"
+            && params["threadId"] == thread
+            && params["turnId"] == turn
+            && params["namespace"].is_null()
+            && let Some(key) = params["callId"].as_str().filter(|s| valid_id(s, 256))
+            && let Some(id) = rpc_id
+        {
+            // Share replay protection across tools, never the consultation
+            // allowance. Bound rejected requests as well as successful calls.
+            if docs {
+                docs_requests += 1;
+                ensure!(docs_requests <= 32, "Too many guide requests");
+            } else {
+                helper_requests += 1;
+                ensure!(helper_requests <= 32, "Too many helper tool requests");
+            }
+            let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
+            let result = if !fresh || pending.is_some() {
+                Err("Duplicate or simultaneous tool request refused.")
+            } else if let Some(grant) = grant {
+                pending_id = id.clone();
+                pending = Some(grant.consult(job, &progress.readings, params["arguments"].clone()));
+                continue;
+            } else if docs_requests > documentation::LIMIT {
+                Err("Guide lookup limit reached for this turn.")
+            } else {
+                documentation::lookup(&params["arguments"])
+            };
+            if result.is_ok() {
+                progress.note("Reading the Subfloor guides");
+            }
+            server.send(&json!({"id":id,"result":{
+                "success":result.is_ok(),
+                "contentItems":[{"type":"inputText","text":result.as_deref().unwrap_or_else(|e| e)}]
+            }})).await?;
+            continue;
+        }
+        let repair = job.bot_pr && job.kind == "build";
+        if (job.kind == "review" || repair)
+            && frame["method"] == "item/tool/call"
+            && frame.get("id").is_some()
+            && params["threadId"] == thread
+            && params["turnId"] == turn
+            && params["namespace"].is_null()
+            && (params["tool"] == "shell" || (!repair && params["tool"] == "inspect_proof"))
+        {
+            progress.note(if repair {
+                "Inspecting the candidate for repair"
+            } else {
+                "Inspecting files in the read-only review copy"
+            });
+            review_read |= inspection::respond(&mut server, &frame, cwd, repair).await?;
+            continue;
+        }
+        if decline(&mut server, &frame).await? {
+            continue;
+        }
+        if let Some(id) = in_flight
+            && frame["id"] == serial
+        {
+            let accepted = receipt(&frame, turn)?;
+            alongside_helper(&mut pending, inbox.unwrap().settle(id, accepted)).await?;
+            in_flight = None;
+            if accepted {
+                // A response produced before this correction cannot be the
+                // final answer, even if the CLI closes immediately afterward.
+                answer.clear();
+                if let Some((_, stale)) = &mut streaming {
+                    *stale = true;
+                }
+                progress.note("Codex accepted your update");
+            }
+            continue;
+        }
+        if frame["method"] == "account/rateLimits/updated" {
+            progress.limits(crate::models::reserve::codex(params));
+            continue;
+        }
+        if params["threadId"] != thread {
+            continue;
+        }
+        if (params.get("turnId").is_some() || params.get("item").is_some())
+            && params["turnId"] != turn
+        {
+            continue;
+        }
+        let item = &params["item"];
+        match frame["method"].as_str().unwrap_or_default() {
+            "serverRequest/resolved"
+                if question
+                    .as_ref()
+                    .is_some_and(|q| q.id == params["requestId"]) =>
+            {
+                drop(question.take());
+                questions::withdraw(job).await?;
+            }
+            "item/started" => match item["type"].as_str() {
+                Some("agentMessage") => {
+                    streaming = item["id"].as_str().map(|id| (id.to_owned(), false));
+                }
+                Some("commandExecution") => progress.note("Running a project command"),
+                Some("fileChange") => progress.note("Updating project files"),
+                Some("collabAgentToolCall") => progress.note("Coordinating native helpers"),
+                _ => {}
+            },
+            "item/completed" => match item["type"].as_str() {
+                Some("agentMessage") => {
+                    if let Some((id, true)) = streaming.take()
+                        && item["id"] == id
+                    {
+                        continue;
+                    }
+                    if item["phase"] == "commentary" && !job.isolated() {
+                        progress.message(item["text"].as_str().unwrap_or_default());
+                    } else if item["phase"].is_null() || item["phase"] == "final_answer" {
+                        let text = item["text"].as_str().unwrap_or_default();
+                        ensure!(text.len() <= 128 * 1024, "Codex response exceeds 128 KiB");
+                        answer = text.to_string();
+                    }
+                }
+                Some("commandExecution") if item["status"] == "failed" => {
+                    issue = sandbox_error(item["aggregatedOutput"].as_str().unwrap_or_default())
+                        .or(issue);
+                }
+                Some("contextCompaction") => compacted = true,
+                _ => {}
+            },
+            "thread/compacted" => compacted = true,
+            "thread/tokenUsage/updated" => telemetry.codex_request(&params["tokenUsage"]),
+            "error" => {
+                let msg = params["error"]["message"].as_str().unwrap_or_default();
+                issue = sandbox_error(msg).or(issue);
+            }
+            "turn/completed" if params["turn"]["id"] == turn => {
+                drop(pending.take());
+                if let Some(input) = inbox {
+                    if let Some(id) = in_flight {
+                        // The terminal notification can precede the reply to
+                        // turn/steer. A rejection leaves the answer valid.
+                        // Never verify a stale answer on a late or lost ACK.
+                        let reply =
+                            timeout(Duration::from_secs(2), response(&mut server, serial, None))
+                                .await
+                                .context("Codex completed without confirming the live update")??;
+                        let accepted = receipt(&reply, turn)?;
+                        input.settle(id, accepted).await?;
+                        ensure!(
+                            !accepted,
+                            "Codex accepted the update after its final answer. Inspect the conversation before retrying."
+                        );
+                    }
+                    input.close().await?;
+                }
+                if let Some(reason) = issue {
+                    bail!(reason);
+                }
+                let data = &params["turn"];
+                ensure!(
+                    data["status"] == "completed",
+                    "Codex failed. {}",
+                    error_hint(data["error"]["message"].as_str().unwrap_or_default()).unwrap_or(
+                        "Check the installed model, local Codex login and sandbox support."
+                    )
+                );
+                break;
+            }
+            _ => {}
+        }
+    }
+    ensure!(
+        !answer.trim().is_empty(),
+        "Codex completed without an answer"
+    );
+    server.finish().await?;
+    Ok(Reply {
+        review_read,
+        answer,
+        telemetry,
+        session,
+        compacted,
+    })
+}
+fn valid_id(id: &str, limit: usize) -> bool {
+    id.len() <= limit && !id.trim().is_empty() && !id.chars().any(char::is_control)
+}
+
+fn request_id(frame: &Value) -> Option<&Value> {
+    frame
+        .get("id")
+        .filter(|id| id.is_i64() || id.as_str().is_some_and(|s| valid_id(s, 128)))
+}
+
+// A model may still return a final answer after every command was rejected by
+// the host sandbox. Never treat that as a completed investigation or build.
+fn sandbox_error(message: &str) -> Option<&'static str> {
+    if message.contains("app-server socket directory must be a user-owned directory") {
+        Some(
+            "Codex requires a private app-server socket directory (mode 0700). Run the host outside nested Codex sandboxes.",
+        )
+    } else if message.contains("error building bubblewrap command")
+        || message.contains("failed to initialize sandbox")
+        || message.contains("bwrap: Creating new namespace failed")
+    {
+        Some(
+            "Codex could not start its command sandbox. Check Bubblewrap and Linux user namespace support.",
+        )
+    } else {
+        None
+    }
+}
+
+fn error_hint(message: &str) -> Option<&'static str> {
+    let message = message.to_ascii_lowercase();
+    if ["login", "unauthorized", "401", "authentication"]
+        .iter()
+        .any(|key| message.contains(key))
+    {
+        Some("Sign in with codex login under the runtime account.")
+    } else if ["usage limit", "rate limit", "429"]
+        .iter()
+        .any(|key| message.contains(key))
+    {
+        Some("Codex reported a usage or rate limit.")
+    } else if message.contains("model") && message.contains("supported") {
+        Some("Check the model and effort settings for this Codex account.")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn consultation_survives_fast_input_and_unblocks_waiting_input() {
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let (commit, committed) = tokio::sync::oneshot::channel();
+        let mut pending: Option<crate::helpers::Consultation<'_>> = Some(Box::pin(async move {
+            let reply = wait.await.unwrap();
+            commit.send(()).unwrap();
+            reply
+        }));
+        timeout(Duration::from_secs(1), async {
+            // A fast correction must not wait for the helper's response.
+            assert_eq!(alongside_helper(&mut pending, async { 7 }).await, 7);
+            release.send(json!({"success": true})).unwrap();
+            // Opening a question can require the helper to commit first.
+            alongside_helper(&mut pending, committed).await.unwrap();
+            assert_eq!(pending.take().unwrap().await, json!({"success": true}));
+        })
+        .await
+        .unwrap();
+    }
+}

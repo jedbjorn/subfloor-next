@@ -1,0 +1,66 @@
+admin#add-ons add ons|addons|packs|revit|postgres|postgresql|pm2|xcode|windows support|windows revit|revit year|pack|add on
+admin#bring-in-a-production-health-summary diagnostics|production health
+admin#choose-a-dev-environment dev environment|dev target|libvirt|activate dev|set up dev environment|setup dev environment
+admin#give-adm-a-setup-goal adm|local dev|dev setup|setup dev|set up local|dev checks|setup checks|set up checks|verification command|set up verification|baseline|local verification|set up this project|check my setup|dev check setup|check setup|set up the checks|set up a check|configure checks|configure verification|verification setup|set up dev|set up a dev check|set up this dev environment
+admin#give-devops-a-server-goal devops|ops|offer machine|fleet|enroll a machine|offer a machine
+admin#inspect-the-project worktrees|services|dependencies
+admin#live-drive live drive|live drive setup|set up live drive
+admin#prepare-a-machine-for-maintenance pause machine|machine maintenance|resume machine
+admin#request-a-dev-machine request machine|request a dev machine|request a vm
+admin#run-several-checks-on-one-candidate additional checks|named checks|several checks|multiple checks
+admin#test-a-shared-setup test setup|test pack|pack version
+admin#transfer-v1-project-knowledge v1|legacy|import
+admin#use-admin-from-the-server-terminal admin cli|machine cli|cli admin
+delivery#answer-a-live-question multiple choice|multi select|live questions|answer in chat|askuserquestion|requestuserinput|answer a question|interactive questions
+delivery#check-a-github-pull-request github|pull request|ci policy|check pr|ci|set up ci|review pr|github login for project
+delivery#check-in-across-projects check in|questions for you
+delivery#choose-the-workflow reviewed build|workflow|mini sprint
+delivery#create-a-presentation-or-video presentation|video|deck
+delivery#delivery-defaults quality|delivery|delivery policy|delivery presets|policies|quick fix|delivery settings|quality build
+delivery#get-a-private-ntfy-alert ntfy|notifications|phone alert
+delivery#inspect-and-close sprint report|offline report
+delivery#keep-a-finished-output proof expired|expired proof|proof expires|outputs|retention|delete old proof
+delivery#keep-roadmap-streams-specific roadmap|streams|split stream|consolidate a feature
+delivery#live-drive-on-dev live drive results|live drive receipt|live drive failed
+delivery#local-server-cli cli|server cli
+delivery#maintain-dependencies-across-projects dependabot|maintenance|security alerts|sync github
+delivery#progress-and-private-timing timing|forecast|estimate
+delivery#read-the-result-of-each-dev-check dev check|verification guide|verification results|read a dev check
+delivery#repair-stall-and-failure repairs|repair budget|stall|stalled
+delivery#respond-to-events-from-github webhook|github events
+delivery#review-a-spec-or-recover-an-edit spec review|recover edit|restore document
+delivery#split-a-larger-build-into-work-units work units|dev units
+delivery#start-a-sprint-from-chat sprint|sprint command|sprint shortcut
+delivery#take-an-approved-result-into-git git handoff|export patch
+delivery#verify-the-integrated-commit-on-dev integration check|merged commit|acceptance
+jobs#inspect-jobs-and-request-a-continuation wake|job status|stop job|job logs
+jobs#start-a-job sc job|cli jobs|background job|background test|start jobs|background tests|cli job|job start|run a job
+models#choose-a-lead choose model|choose a model|pick model|change model|change the model|switch models|model picker|effort|cross provider|switch lead|change my lead|change the lead|pick a lead
+models#configure-opencode opencode|acp
+models#consult-other-models-during-a-build mixed helpers|consult helpers|cross provider helpers|consult other models|cross provider help|mixed models
+models#history-and-provider-changes history|handoff history|change provider|switch provider|switching providers|compaction|autocompact|cross provider handoff|cross provider switch|cross provider switching|changing providers|cross provider changes|model handoff|codex to claude|claude to codex|switch providers
+models#native-helpers-and-independent-review native helpers|independent review|reviewer separate|separate reviewer|subagent|subagents
+models#optional-90-reserve fallback|reserve|90|reserve policy
+models#read-usage usage|quota|rate limits
+models#set-up-the-four-workloads presets|model presets|workloads|suggested presets
+models#update-a-shared-cli cli update|update cli|harness updates
+tailscale#1-set-up-access-in-tailscale tailscale|tailnet|device tags
+tailscale#4-pair-the-dev-runner runner|pair a dev machine|pair machine|runner pairing|pair a machine|pair a runner|pair the runner
+tailscale#connect-a-members-provider-account member account|member login|member profile
+tailscale#invite-collaborators invite|invitation|invitations|invite member|join project
+tailscale#let-devops-enroll-a-trusted-dev-machine machine|dev machine|dev vm|linux vm|local vm|connect vm|enroll|enrollment|trusted machine|set up dev machine|set up dev vm|set up a dev machine|set up a dev vm|connect a machine
+tailscale#pair-the-host-and-use-official-sign-in sign in|login|log in|check connections|pair tailscale|connections|provider setup|setup provider|set up provider|provider account|github login
+tailscale#switch-between-shared-servers switch server|shared servers
+tailscale#what-a-person-does-once host key|ssh|ssh config|known hosts|dev ssh config
+workspace#add-a-project new project|create project|existing repo|team mode|solo mode|solo and team|solo vs team|add a project|set up a project|new repo|open a project|create a project|open a repo|add a repo|open a repository|add a repository
+workspace#find-an-item-by-number-and-name item numbers|numbered items|display names|spec number|decision number|feature number|find a number|search by number
+workspace#appearance-and-motion appearance|motion|dark mode|light mode|theme|animation
+workspace#ask-an-agent-to-use-the-docs docs skill|subfloor docs|app docs|operator guides|help pages|built in docs|product docs|use the docs
+workspace#decisions-and-documents decisions|project docs|save to docs
+workspace#find-the-right-conversation chat|chats|conversation|shells|role chat
+workspace#md-converter markdown|converter|md converter
+workspace#share-a-project share project|share a project|membership
+workspace#skills skill|skills
+workspace#start-the-server-and-connect-an-account first run|start server|install subfloor|onboard|onboarding|get started|set up subfloor|first login|add an account|first steps|welcome|start here|connect an account|set up a server
+workspace#switch-an-existing-project switch project|switch an existing project
+workspace#try-next-on-two-small-projects pilot|linux pilot|trial

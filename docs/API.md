@@ -1,0 +1,429 @@
+# Subfloor Next · 0.3.0 client contract
+
+The daemon serves versioned assets and a same-origin HTTP API under `/api`. Use JSON POSTs unless indicated. IDs are UUID strings except numeric background job IDs and numeric legacy source IDs. Ordinary timestamps are ISO UTC strings, while `*_ms` values in timing records are integer Unix epoch milliseconds. Errors use `{"error":"message"}`. Changes can return 409 for stale revisions or conflicting requests.
+
+The local loopback API is the server owner. Remote clients use the private Tailscale Serve socket with the authenticated login. Current project membership governs access. Private runs, outputs, timing, jobs and reports require the originating operator as well. See [Tailscale](tailscale.md) and [delivery](delivery.md). The API and project IDs belong to one selected server.
+
+## Stable item references
+
+Use the UUID for identity and authorization. Show the type, human number and display name together. For example, **Spec #7 · Two-line estimate totals · revision 1** belongs to **Feature #1 · Estimate calculator**. Numbers are positive and stable within their scope. Treat unknown historical values as unavailable.
+
+- Each project has separate sequences for streams, features, documents, flags and decisions. Specs and docs share one sequence. The short decision title comes from the first line of the ruling. An active decision can include `previous` for the one it supersedes. A feature can include `decision_refs` even for linked decisions outside the main state window.
+- A saved document’s `feature_ref` identifies its current parent. Prior document versions and saved spec reviews use the reference captured with that version. A split proposal identifies its stream at launch. A reference is `{id,number,title}`. Stream records use `name`. Render all text as data.
+- Builds and sprints use one sequence per project and operator. Their private `work_ref` identifies the root run, including on a job continuation. An ordinary Ask has no work number. Scoped runs can carry `feature_ref` from launch, including Ask. Both references can also appear on conversation summaries, Check in, the sprint board and private timing records. They do not authorize a lookup across operators.
+- Detailed delivery turns can include `delivery_documents` with `spec` and `doc`, and `delivery_flags`. Use the original published titles, plus the frozen spec revision. Migrated rows may lack an original title or a historical parent. The private HTML report pairs the sprint number with the frozen spec title so the export can omit private prompt text.
+- Recent model usage for a named unit can include `unit_title` beside the `unitN` step. A maintenance item or latest event linked to a known assignment can include its `work_ref`. Only matched alerts with recorded facts can supply the latest event’s package and ecosystem.
+
+## State and conversations
+
+`GET /api/project-badges` returns one value per accepted project membership, keyed by project UUID. In descending priority the values are `attention`, `running`, `finished` and `idle`. Results cover the signed-in operator. Unresolved questions persist until answered or set aside. Recent failures and completions use a 24-hour window. The client requests this summary while the project drawer is open.
+
+`GET /api/projects/{id}/repository` returns `{"url": string | null}` to members. A configured GitHub repository takes precedence over a supported Git origin. The host reads only local repository metadata. The URL excludes user information, query and fragment. If the result is null, use the project's checkout path from state.
+
+`GET /api/state?project={id}&conversation={id}&review={run_id}` accepts optional selectors. It defaults to the first accessible project and most recently updated conversation. The selected conversation returns up to 50 runs oldest first. `review` can retrieve a specific authorized run via `linked_run` outside the current page. `GET /api/conversations/{id}/turns?before={run_id}` fetches the previous 50 turns in chronological order.
+
+Open one `WS /api/events` connection per page. Refetch selected state on `refresh` and after reconnect. A login that loses access to the server receives `access-changed` and disconnects. Membership removal can invalidate one project while leaving access to other projects intact.
+
+Optionally send the text `activity` on connection. The server then also sends two kinds of notification. Neither contains identifiers or message content.
+
+- `activity` tells the owner's clients that the active run's text may have changed. Read `GET /api/runs/{id}/activity` for the running assignment, identified by the run itself or the conversation’s `running_id`. This returns only `id`, `conversation_id`, `input_open`, `progress` and `live_message`. The caller must still own the run and belong to the project. Refresh full state on a mismatch or if the run has stopped.
+- `revalidate` signals an access change or a missed event. Discard outstanding reads and request fresh state before displaying newer activity.
+
+```ts
+type Kind = 'ask' | 'build' | 'sprint'
+type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
+type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
+type Project = {
+  id:string, name:string, path:string, mode:'solo'|'team', role:'admin'|'user', shared:boolean,
+  dev:string, machine_id:string, environment_revision:number, verify:string, live_drive:string,
+  plan_revision:number, active_jobs:number
+}
+type Thread = { id:string, title:string, updated_at:string, role:Role, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
+type State = {
+  server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
+  projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
+  conversations:Thread[], conversation_id:string|null, runs:Run[], linked_run:Run|null,
+  sprints:Run[], mini_sprints:Run[], decisions:object[], preferences:Preferences
+}
+type Preferences = {
+  profile:string, style:string, theme:'Light'|'Dark'|'System', history_kib:64|128|256|512,
+  converter_profile:'doc'|'deck', converter_style:string, converter_direct:boolean
+}
+type Run = {
+  id:string, request_id:string|null, conversation_id:string, kind:Kind, feature_id:string|null,
+  status:Status, created_at:string, finished_at:string|null, progress:string, live_message:string,
+  prompt:string, answer:string, diff:string, diff_truncated:boolean, verification:string, question?:string, questions?:LiveQuestion[],
+  provider:'codex'|'claude'|'opencode', workload:string|null, model:string|null, effort:string|null,
+  model_override:boolean, lead_policy:{primary:Lead,fallback:Fallback}|null, route_reason:string|null,
+  skills:string[], cached_input_tokens:number|null, context_stats:object|null,
+  worktree:string, worktree_may_be_newer:boolean, git_handoff?:boolean, dev:string, machine_id:string,
+  environment_revision:number, verify:string, packs:string[], cancel_requested:boolean,
+  input_open:boolean, inputs:LiveInput[], delivery:Delivery|null, timing:Timing|null,
+  outputs:Output[], jobs:JobSummary[], wake_on_jobs:boolean,
+  job_wake:'off'|'pending'|'queued'|'skipped', job_parent:string|null,
+  job_followup:Pick<Run,'id'|'status'|'progress'|'input_open'|'live_message'|'timing'|'cancel_requested'>|null
+}
+```
+
+`sprints` and `mini_sprints` each return up to 50 parent assignments of their kind, prioritizing pending wakes, active and blocked work before finished work. Board records omit or truncate large fields, including prompt, reply, diff, findings, verification and drive logs. Use the private run for exact details. Ask has no timing projection. Automatic job follow-ups are represented with the source run.
+
+| Method and path | Request and result |
+| --- | --- |
+| GET `/status` | `{running:number,action_needed:number}` for the operator's active/attention counts, including jobs. |
+| GET `/check-in` | Returns `{questions,active,recent,totals}` for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For `role=OPS`, `project_id` and `project_name` are absent. Use the `conversation_id` with `/ops`. The totals cover all matches. Recent issues cover the last 24 hours. |
+| POST `/runs/{id}/set-aside` | `{}` hides this operator’s stopped question on the named run, including an owner’s OPS turn. Idempotent. It keeps the original message and does not affect a newer question or dispatch work. |
+| GET `/questions` | Lists this operator’s pending live questions with project, conversation and server time. [Answering a live question](#live-questions) keeps the original assignment. |
+| POST `/runs/{id}/questions/{batch}` | Submit one answer group or skip the group, with an idempotency key. |
+| POST `/projects` | Server owner. `{path,name?,mode?,create?,verify?,target_id?,registration?}`. Absolute existing repository path or explicit creation in a missing directory. Defaults to Solo and Local. Returns the project. |
+| POST `/projects/{id}` | Project admin. `{name,mode,verify,environment_revision?,dev?}`. The environment editor handles registered targets. Returns updated project. |
+| POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. |
+| GET `/projects/{id}/members` | Admin roster including invitations and current members. |
+| POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
+| POST `/invitations/{id}` | Invitee `{action:'join'|'decline'}`. |
+| POST `/runs/{id}/cancel` | `{}` requests cancellation. |
+| GET `/runs/{id}/patch` | Cumulative Git patch for latest saved candidate. `?round=1` etc chooses an individual reviewed candidate (one-based). |
+| GET `/runs/{id}/bundle` | Download the approved final candidate as `subfloor-{id}.bundle` when the full run has `git_handoff:true`. The branch `refs/heads/subfloor-reviewed` has the final round's tree and requires its base commit. No round selector or remote operation. Access requires the original operator and active project membership. See [Git instructions](delivery.md#take-an-approved-result-into-git). |
+| GET `/outputs/{id}` | Authorized media/Markdown/HTML download with range support for media. Expired bytes return 410. |
+| GET `/projects/{id}/outputs` | A page of the caller's live files in this project, with personal totals and upcoming expiry. |
+| POST `/outputs/{id}/keep` | Preserve a finished private output or release an existing hold. |
+| GET `/outputs/usage` | Host owner only. Aggregate bytes and ceilings across projects. |
+| POST `/outputs/disk` | On-demand disk report for the local server owner. Include a project ID for the owner’s largest worktrees there. |
+
+## Submit work and select models
+
+`POST /api/projects/{id}/runs` returns `{id,conversation_id}`. With the optional request header `X-Subfloor-References: 1` the receipt also supplies known `work_ref` and `feature_ref` values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. `conversation_id:null` opens a new chat. Only DEV can Build or Sprint, and Sprint requires Team mode. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.
+
+```ts
+type Lead = {provider:'codex'|'claude'|'opencode', model:string|null, effort:string|null}
+type Fallback = Lead & {allow_unknown:boolean}
+type BuildSlot = 'quick'|'medium'|'big'
+type DeliveryPolicy = {
+  review:boolean, repairs:0|1|2, live_drive:boolean, max_units:1|2|3|4|5, helpers:BuildSlot[]
+}
+type DeliveryDefaults = Record<BuildSlot,DeliveryPolicy> & {
+  grant:string, sprint:DeliveryPolicy|null
+}
+type Selection = {
+  workload:'question'|'quick'|'medium'|'big', provider?:Lead['provider'], model?:string|null,
+  effort?:string|null, expected_provider?:Lead['provider'], expected?:Lead,
+  expected_fallback?:Fallback|null, continue_from?:string
+}
+type RunRequest = {
+  request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role,
+  feature_id?:string, selection?:Selection, reviewer?:Selection, planner?:Selection,
+  setup?:boolean, spec_review?:{ document_id:string, revision:number },
+  launch?:{project:string, user:string, grant:string, timeout_seconds:number,
+           expected:DeliveryPolicy|null, override?:boolean, from_run?:string} |
+          {use_current:true, drive?:boolean},
+  sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
+             {number:number, use_current:true},
+  mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
+  live_drive?:boolean, repairs?:0|1|2, max_units?:1|2|3|4|5, wake_on_jobs?:boolean,
+  expected_environment_revision?:number, expected_plan_revision?:number
+}
+```
+
+An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
+
+A reviewer requires a saved check. Reviewed assignments default to one grouped repair. Without Live drive, `repairs` can be 0, 1 or 2. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+
+`max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
+
+Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send `continue_from` with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use host defaults. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the personal history budget. Native sessions resume when compatible.
+
+- `GET /models` reads host lead defaults, recent usage and the operator's last provider readings. `POST /models/refresh {}` probes that operator's Codex account. It starts no model generation. The POST returns `{ok:true,family_refresh}`. GET includes the most recent explicit receipt or null. A receipt contains `checked_at`, `catalog_available`, `following`, `held` and `changed` with `{project,name,role,workload,slot,before,after,effort}` per update. It covers the caller's enrolled presets across current project grants. A quota probe at launch leaves the catalog and receipt alone.
+- `GET /state`, `GET /connections` and `GET /models` also include `opencode`. This is null when disabled, otherwise `{status:"configured"|"unavailable",models:string[]}` for the current operator. Use an explicit selection such as `{"workload":"quick","provider":"opencode","model":"office/fast"}`. DEV and ADM can use this route. ADM on Manage keeps the same read-only file tools. Select one listed model, no effort, no fallback, no job wake and at most one DEV work unit. REV and PLN still require Codex or Claude Code. See [manual configuration](models.md#configure-opencode).
+- `POST /projects/{id}/presets` uses `{role,workload,provider,model,effort,fallback?:Fallback|null,follow_latest?:boolean}` to save the authenticated member's per-project preset. To enroll or edit a [followed model](models.md#follow-the-latest-compatible-model), include `preview` with the inspected choices and `follow_latest` on the top-level preset. It applies to the Codex primary or the Codex alternate. `continue_from` refers to previous chat selection, while a new workload uses the current preset. Reserve routing takes place before authorized model dispatch. See [models](models.md) for unknown and stale readings.
+- `POST /projects/{id}/presets/fill` takes `{preview:{project,user,presets},additions}`. Use `project_id`, `user` and `presets` from the last state as the preview. The additions must cover exactly the missing role and workload combinations. The host checks membership, rejects a changed preview with 409 and inserts all new choices atomically. New fallbacks require `allow_unknown:false`. Added choices start with following off. The response is `{added:number}`, including zero on exact replay. The single-preset endpoint also accepts `preview` to guard the edited slot against concurrent changes.
+
+### Personal delivery settings
+
+`GET /api/state` includes `delivery_defaults` for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate `sprint` slot starts as null. A saved sprint uses PLN and REV and can authorize up to five DEV units. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with `live_drive:true` requires review and a positive repair allowance. The CLI's one-off `--live-drive` includes one repair if the saved non-drive sprint specified zero.
+
+Use `POST /api/projects/{id}/delivery-defaults` with `{project,user,expected,defaults}`. Send the original and new complete `DeliveryDefaults` with the same membership identifier. Treat `grant` as an opaque value from state. A successful response is `{ok:true}`. An identical retry is safe. A concurrent change can return 409. Save only intentional defaults. Picking a model for this conversation, removing a review for one Build or answering a question leaves this endpoint untouched.
+
+For browser submissions, send `launch` alongside the ordinary work options and a fresh `request_id`. Include the actual role, each selected role's lead and fallback preview, and the appropriate environment and plan revisions. Send `launch.expected` with the original selected policy, including null for Ask or an untouched sprint. For an existing conversation, include `launch.from_run` with its most recent idle run. The separate source chat for a numbered feature is bound by `sprint_go.from_run`. A one-off delivery change sets `launch.override:true`. The host still checks the preview, role access, current model choices, scope and dev requirements. A supplied helper list authorizes those choices for the assignment only. A changed draft needs a fresh submission. Retry a lost receipt with its original payload.
+
+The local CLI can use `launch:{use_current:true}` on a new Build or numbered sprint to resolve current personal settings during admission. A sprint can additionally set `drive` explicitly. Requests without `launch` keep their previous behavior. Admin setup, special review and planning requests and automatic work use their own explicit controls.
+
+### Manage project dev setup
+
+Use the [ADM Manage workflow](admin.md#give-adm-a-setup-goal) with `setup:true`, `kind:"ask"`, an explicit `request_id` and either `role:"ADM"` or an existing ADM conversation. Current admin membership is required. Omit `setup` for a read-only question. The server binds the initiating membership grant on enqueue. A change of role or removal and rejoining invalidates the grant. Use `setup` from the last conversation or turn to distinguish modes. A lost acknowledgment uses the same retry protocol as ordinary chat.
+
+A fresh inventory and one-use turn identity bound the available actions. The host checks the final typed proposal independently of the model. Advice has no effects. The setup path can register and attach an authorized target for an owner, test proposed checks and packs on committed HEAD and save settings only after success. The result uses the ordinary turn status, answer and progress fields. Partial receipts are retained. A client cannot supply an operation object to the chat API to bypass authorization or use the agent as a general host shell.
+
+### Server DevOps
+
+The [owner's OPS conversation](admin.md#give-devops-a-server-goal) is independent of projects. It uses the same queue and has no repository. The owner can use it with an empty project list.
+
+- `GET /api/ops` returns the default `choice` for new chats, conversation summaries, selected `conversation_id` and recent `turns`. Select a conversation by query parameter `conversation_id`. Add `before` with a run UUID to request older turns.
+- `POST /api/ops/runs` takes `{prompt,request_id,conversation_id?,choice?,save_choice?,expected_choice?,expected_default?}` and returns `{id,conversation_id}`. A choice has `provider` set to `codex` or `claude`, optional `model` and `effort`. An existing chat continues its last lead. A supplied choice overrides it. Only `save_choice:true` changes the default for new chats. The expectation fields protect the choices shown by a client. Reuse an identical submission with the original request UUID after a lost response.
+- `POST /api/runs/{id}/cancel` uses the ordinary cancellation path. OPS has no project conversation entry, steering channel or live model text. Follow the run status and read the returned answer and operation receipts.
+
+### Launch a numbered feature
+
+Each card in `GET /api/projects/{id}/plan` has a stable, positive `number` within this project. See [Start a sprint from chat](delivery.md#start-a-sprint-from-chat). Only a structured `sprint_go` submission starts this action. The host builds the request from the saved title, summary and criteria. It never interprets Ask text as a command.
+
+Use a fresh `request_id`, `kind:"sprint"`, `role:"DEV"`, `conversation_id:null` and `prompt:""`. A browser preview binds the number and feature UUID, user and timeout from state, project plan and environment revisions and the three expected big workload selections. Include `from_run` for the latest run in an idle source chat. Send each displayed allowance and the [personal launch policy](#personal-delivery-settings). Earlier clients omitting `launch` specify `repairs:1`, one unit and optional `live_drive`. The CLI variant uses the current choices in the same transaction. Omit the feature UUID, revisions and role selections with `use_current:true`. A fresh request for a feature with an active sprint is rejected. An exact retry with the same request ID returns the existing receipt.
+
+### Optional mixed helpers
+
+For one DEV Build with a Codex lead, include `request_id`, a pinned selection with `expected` and one to three distinct `mixed_helpers` slots. Each choice must match a saved DEV workload in the same project and login. The primary and alternate must use Codex or Claude Code. The lead cannot have automatic fallback or `wake_on_jobs` in this mode. Omit the field for ordinary work.
+
+The operator's run includes `mixed_helpers:{choices,calls}`. Each call carries `workload,phase,status,provider,model,effort,reason,input_tokens,output_tokens`. Its phase is `lead`, `repair` or `repair2`. Status is `running`, `complete`, `held`, `failed` or `cancelled`. The receipt omits the private excerpt and answer. See [limits and session behavior](models.md#consult-other-models-during-a-build).
+
+## Live questions
+
+The full conversation carries each run’s question history. Check in and the active conversation summary use `live_question_id` for a pending question. Check in also gives the first prompt and `expires_ms`. Use the live endpoint only while that batch is pending. A stopped lead uses the separate final-question path.
+
+```ts
+type QuestionField = {
+  header:string, question:string, options:{label:string,description:string}[],
+  multiple:boolean, custom:boolean, min:number, max:number
+}
+type Answer = {choices:number[], text:string}
+type LiveQuestion = {
+  id:string, run_id:string, role:Role, provider:string,
+  stage:string|null, round:number|null, unit:number|null,
+  status:'pending'|'submitted'|'sent'|'skipped'|'expired'|'interrupted',
+  fields:QuestionField[], answers:Answer[]|null,
+  created_ms:number, expires_ms:number, submitted_ms:number|null, sent_ms:number|null
+}
+```
+
+`GET /api/questions` adds `project_id`, `project_name`, `conversation_id`, `title`, `kind`, `server_ms` and nullable `work_ref`, `feature_ref` and `unit_ref`. The last is `{number,title}` for the active DEV unit. A repair keeps the work reference and clears the unit. Times use Unix milliseconds. Display provider text as plain text. The question group belongs to the active invocation, run owner and membership grant.
+
+`POST /api/runs/{id}/questions/{batch}` accepts exactly `{id,answers}` or `{id,skip:true}`. Supply a fresh client UUID for `id`. Provide one answer per field, in order. Use distinct zero-based choice indexes. Include both `choices` and `text`, using an empty list or string for unused input. A custom answer counts toward the field’s selection limit. The server validates available choices, custom input, shape, deadline and current access. The human-readable `cli questions` list and `cli answer` command use one-based choice numbers. `cli questions --json` preserves the API response. See [the CLI example](delivery.md#answer-a-live-question).
+
+An identical retry may repeat the submission key and original request. The response gives the batch `id` and current `status`. Only a successful provider pipe write counts as sent. Another client may already have answered. Refresh before retrying a conflict. The operator can still cancel a run. Steering waits for a pending exchange to clear. A reply is input to the current assignment and cannot grant permission or start work by itself.
+
+## Live steering and reviewed delivery
+
+`POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. Repair requires a round when two repairs are authorized. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
+
+```ts
+type LiveInput = {
+  id:string, body:string, stage?:'development'|'repair'|null, round?:number|null, unit?:number|null,
+  provider?:Lead['provider']|null, status:'pending'|'sending'|'accepted'|'missed'|'unconfirmed',
+  created_at:string, accepted_at:string|null
+}
+type Finding = {severity:'high'|'medium'|'low',title:string,body:string}
+type DriveReceipt = {
+  passed:boolean, log?:string, omitted:boolean,
+  proofs:{id:string,name:string,kind:string,sha256:string}[]
+}
+type Round = {
+  developer?:Lead, dev_route_reason?:string|null, base:string, tree:string, has_patch?:boolean,
+  binary_omitted?:boolean, check:'pending'|'passed'|'failed'|'blocked', verification?:string,
+  drive?:DriveReceipt|null, reviewer?:Lead|null, route_reason?:string|null,
+  verdict?:'approved'|'changes_requested'|'inconclusive'|'stalled'|'failed',
+  findings?:Finding[], flags?:string[], evidence?:string, gaps?:string
+}
+type WorkUnit = {
+  id:number, order:number, kind:'build'|'report', title:string, task?:string, requires:number[],
+  state:'pending'|'active'|'done'|'stopped', developer?:Lead|null, route_reason?:string|null,
+  before?:string|null, after?:string|null, summary?:string|null, resumed?:boolean,
+  started_ms?:number|null, ended_ms?:number|null
+}
+type Delivery = {
+  stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
+        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
+  repairs?:0|1|2, timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
+  max_units?:number, active_unit?:number|null, units?:WorkUnit[],
+  reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
+  planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],
+  plan?:{planner:Lead, route_reason?:string|null, tree:string, feasible:boolean, spec?:string,
+         reason?:string, estimate_minutes?:[number,number]}|null,
+  conclusion?:{planner:Lead, route_reason?:string|null, summary?:string, spec_id:string,doc_id:string}|null
+}
+```
+
+Use terminal `Run.status` as well as `delivery.stage` and the final round's actual check, drive and verdict before labeling a result. An earlier green round cannot represent approval of a later changed tree. Only the server's committed concluded full Sprint has an HTML report. `GET /runs/{id}/report` serves private printable HTML. `?download=true` returns a standalone attachment with unexpired, attested round media embedded. Private work membership and author are checked on each open. Stalled, failed and incomplete results remain inspectable through Review. A changed target or later worktree has warnings. Old reports retain their original evidence and links when accessible. See [delivery](delivery.md#inspect-and-close).
+
+## Private progress and timing
+
+`server_ms` anchors the client display clock. Timestamps use epoch milliseconds. Durations use seconds except for `wait_ms`, the elapsed milliseconds spent waiting for a live answer since that run, step or forecast began. UI steps count finished durable phases, including attempts added on repair. A `done` phase means it ended. Consult the delivery and run status for outcome. The clock stops at finish and excludes queue time. While queued, `ahead` counts the running turn or integrated check plus earlier work in both queues. The server orders by creation time and ID. An exact tie between a turn and a check puts the check first. Outside the queue `ahead` is null. A stopped/restarted run can have incomplete timestamps. `initial` and `planner` forecasts preserve their original origin and range for calibration. `refined` is a newer comparable-stage forecast. A later forecast cannot overwrite the original. `mixed_routes` marks a broader model-route sample. See [timing](delivery.md#progress-and-private-timing).
+
+During a pending question, `waiting_at_ms` records the snapshot through which the server counted the wait. `waiting_until_ms` caps any client-side extension at expiry. Keep the original estimate. Add waiting time to its projected finish. The run deadline stays fixed.
+
+```ts
+type Forecast = {at_ms:number,wait_ms?:number,low_seconds:number,high_seconds:number,samples:number,
+  mixed_routes:boolean,actual_seconds:number|null,result:'early'|'within'|'late'|null}
+type Step = {stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|'jobs'|'followup',
+  round:number,unit?:number,kind?:'build'|'report',state:'done'|'active'|'pending'|'stopped'|'skipped',
+  started_ms:number|null,ended_ms:number|null,wait_ms?:number}
+type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,interrupted:boolean,
+  wait_ms?:number,waiting_at_ms?:number,waiting_until_ms?:number,
+  ahead:number|null,steps:Step[],samples:number,mixed_routes:boolean,last_seconds:number|null,
+  initial:Forecast|null,planner:Forecast|null,refined:Forecast|null}
+```
+
+`GET /projects/{id}/timing` returns `{runs:TimedRun[]}` with up to 50 most recent eligible successes of each kind. Each row has `id`, `conversation_id`, `kind`, `workload`, `title`, `started_ms`, `ended_ms`, `seconds`, `initial`, `planner` and optional `wait_ms`, `work_ref`, `feature_ref`. Both `seconds` and forecast `actual_seconds` exclude answer waits after their respective origins. It uses the authenticated operator and selected project. The sampling excludes queue wait, cancelled/failed/stalled/interrupted work, separate continuations and missing timestamps. Samples and calibration cannot be read across memberships or from someone else's private work.
+
+## Shared project records and environment
+
+The following paths are relative to `/api/projects/{id}`. Project members can read and edit planning records according to role, and shared decisions require an admin to publish or accept them. Create a record without an ID or revision. For updates submit both and the edited record. Source types in the checkout are `web/src/planning.ts` and `web/src/environments.ts`. Frozen specs stay read-only, with editable successor drafts created as new records.
+
+A Team member can start a fresh read-only consultation with `POST /runs` under this project. Send `kind:"ask"`, `role:"REV"`, an empty `prompt`, a `request_id`, the usual REV `selection` and `spec_review:{document_id, revision}`. Omit conversation and feature IDs. The server reads the exact saved, editable active spec (up to 32 KiB). Changed or inactive records are rejected. The original turn's `spec_review` marker points at the private review snapshot. Its source revision and reply stay readable after ordinary history pruning. Later replies use ordinary chat. This consultation has no effect on a delivery verdict.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/plan` | Streams, features, documents and flags plus private feature run references for the caller. |
+| GET `/docs/{doc_id}` | Single document including the body, freeze and retirement metadata. |
+| POST `/docs` | Save Markdown up to 1 MiB. Send the current revision when editing. An unchanged save preserves the revision. Frozen records reject edits. |
+| GET `/docs/{doc_id}/history` | `{number,revision,history}` returns the current revision and prior metadata newest first, up to 20 previous saves and 4 MiB of previous bodies. |
+| GET `/docs/{doc_id}/history/{revision}` | Shared prior revision with body. Restore through an ordinary new save using the latest revision. |
+| GET `/docs/{doc_id}/reviews` | Current revision and up to 50 spec review attempts by the current operator, newest first. |
+| GET `/spec-reviews/{run_id}` | The operator’s exact reviewed version and answer, with the current revision when available. |
+| POST `/features` | Save a card including blockers and decision links. Cycles rejected. |
+| POST `/flags` | Create, update, resolve or reopen an issue. |
+| POST `/streams` | Save a stream with name and purpose. |
+| POST `/split` | Parent ID and children with name, purpose and feature ID array under `features`. Transaction moves every card once. |
+| GET `/stream-splits/{run_id}` | The requesting operator’s planning result with `stream_id,number,name,stale,children`. A null draft leaves the recommendation in chat. |
+| POST `/decisions` | `{body,supersedes?}`. Admin publishes, user proposes. `POST /api/decisions/{id}/accept {}` accepts a proposal as admin. |
+| GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only. |
+| GET `/admin/overview` | Admin-only [local inventory](admin.md). |
+| GET `/environments` | Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog. |
+| POST `/environments` | Register/attach (server owner), configure/detach (project admin). See actions below. |
+| POST `/environments/{machine_id}/check` | `{}` refreshes the selected machine observation. |
+| POST `/environments/{machine_id}/test` | `{pack,revision,machine_revision}` runs one built-in setup check for an enabled pack. Use the project's current settings revision. An occupied, paused or changed target can return 409. |
+
+To request a split suggestion in Team, send `POST /runs` under the project with `kind:"ask"`, `role:"PLN"`, empty `prompt`, a UUID `request_id`, PLN `selection`, `expected_plan_revision` and `stream_split:{stream_id}`. Check the original run’s `stream_split.proposed` before opening the draft. Confirm the edited proposal through `POST /split` with `proposal_run_id` set to the original run UUID. A changed stream or changed card can invalidate the draft. A manual split requires no prior model call.
+
+Environment mutations use `{action:'register',machine:Registration}`, `{action:'attach',id}`, `{action:'detach',id,revision}` or `{action:'configure',id,revision,verify,named_checks?,live_drive?,packs,activate,revit_year?,update_pack?}`. Machine registration includes `kind:'vm'|'tailscale'`, `name`, `platform`, `address`, `runner` (SSH alias). Active settings change the project's environment revision. Omitted `live_drive` preserves existing settings. Saved check and scenario each have an 8 KiB text limit. `GET /api/machines` lists the owner-only fleet and bindings. `POST /api/machines/{id}` changes it with `{registration,revision,remove}`. `POST /api/machines/{id}/check {}` probes it. See [Admin](admin.md).
+
+Connection endpoints include `GET /api/connections` (redacted status), local `POST /api/connections/open {service}`, local `POST /api/connections/serve {enable,host,login}`, local `POST /api/connections/profile {login}` for accepted member CLI homes, and owner `GET /api/connections/devices` for visible dev-tagged machines. See [account setup](tailscale.md#2-connect-people-to-the-server).
+
+### Additional dev checks
+
+`named_checks` holds up to four ordered `{label,script}` entries after the existing `verify` command. Include the current list when editing a configured environment, even if you are changing an unrelated field. Send `[]` to remove the additional steps. A nonempty list requires a primary verification command. A label must be unique ignoring case, 1–40 characters after trimming, and begin with a letter or digit. Letters, digits, spaces and `._+-()/` are accepted. Verification and Live drive are reserved. Each script is nonempty and at most 8 KiB. Only use trusted scripts.
+
+Read `checks` on a direct run, a reviewed delivery round or an integration result. Each receipt has `label`, `status`, `checked_ms`, `duration_ms` and `tree`. The time is in milliseconds since the Unix epoch. Status can be `passed`, `failed`, `blocked` or `skipped`. A skipped check has no duration. The first result is Verification. Receipts share their parent target and round. A run with a single command or an interrupted sequence can have no additional receipts. Use the actual outcome and saved evidence. Output text cannot certify a pass. The combined log is capped at 64 KiB.
+
+### Versioned add-ons
+
+The environment and server catalogs include each pack's version and the behavior its setup check covers. Enabling a pack records a version for the selected project and machine. Pass a pack ID in `update_pack` when you intend to move that one requirement to the bundled version. For Revit use a four-digit year to choose an installed release or an empty string to remove the year. Inspect the result after configuring.
+
+Each enabled pack has a readiness state, detail and an optional setup result. States distinguish `unknown`, `stale`, `unsupported`, `missing`, `available`, `passed` and `failed`. A tool found on PATH can be available without a passing setup check. An older runner may omit version or test capabilities. Refresh the environment and machine lists after a check. The machine observation is shared. Each project retains its own version requirements.
+
+`readiness[pack]` includes `state`, `detail` and an optional `test`. The test result includes `status`, `checked_at`, `machine_revision`, `version`, `runner_version`, `observed` and `detail`. Check the status even after a successful HTTP request. A probe that could not confirm the setup can return `unknown`. Baseline availability and the last setup result each have five minutes of freshness. Recheck after maintenance. The runner advertises its capabilities separately from the tools it detected.
+
+### Harness updates
+
+`GET /api/harness-updates` returns the local owner's saved status, with `busy,paused,providers`. Each provider includes its opaque revision, eligibility and reason, last known version and outcome, startup preference and any dispatch hold. A read launches no process.
+
+`POST /api/harness-updates` accepts `{provider,action,revision}` for Codex or Claude. Use `check`, `update` or `cancel`. The host supplies the exact executable, flags and installation policy. A change returns the updated inventory. Reload on conflict. No account or model catalog is returned by this API. See [server setup](models.md#update-a-shared-cli).
+
+### Requests for a dev machine
+
+Project admins read `request_revision` and `request` in the project environment inventory. A project can have one current request. The server owner sees pending requests in `GET /api/machines`. Neither read probes a machine.
+
+Use `POST /api/projects/{id}/environments/request`. Supply `revision` from the request or the inventory's `request_revision` (initially 0). Success returns `{ok:true}`. Refresh after a change or conflict. Optional notes are single lines of at most 300 characters.
+
+| Action | Who | Additional fields |
+| --- | --- | --- |
+| `request` | Project admin | `kind` (`vm` or `tailscale`), `platform` (`linux`, `windows` or `macos`), `packs`, optional `note`. Replaces an earlier request. |
+| `cancel` | Project admin | None. Applies to a pending request. |
+| `offer` | Server owner | Machine `id`, `machine_revision`, `pause_revision`, optional `note`. Attaches a matching existing machine with the requested packs. |
+| `block` | Server owner | `note` explaining what is missing. |
+
+The project sees the latest status, answer and offered machine ID when available. Owner-only `matches` use the machine ID, missing add-on IDs (null when unknown) and a recommendation from recent observations and observed work. A recommendation reserves no capacity. A shared connection leaves the current dev selection and commands untouched. An earlier offer can refer to an environment the project has since detached.
+
+### Shared dev machines
+
+The following paths are for the server owner. Project admins see their own request and attached environment data above. Members get `dev_paused` for their project's selected machine.
+
+| Method and path | Behavior |
+| --- | --- |
+| GET `/api/machines` | Returns `{as_of,machines,requests,packs}`. Each machine includes its connection and pause revisions, `paused`, `pause_note`, `selected` project count, `in_flight`, `queued`, `follow_ups` and `projects`. Project rows give `attached`, `active` for selected dev, packs and the same three work counts. An earlier assignment can outlive a project attachment. |
+| POST `/api/machines/{id}/pause` | Send `{revision,pause_revision,paused,pause_note?}`. A single-line note may have up to 200 characters. Stale versions return 409. Resume with `paused:false` to clear the note. Read the inventory again after a change. |
+
+Pausing blocks new Builds and sprints with HTTP 409. Previously accepted work can finish, including requested background job continuations. Repeating an accepted request with the same ID returns its receipt. A pause changes neither connection nor project revisions. See [machine maintenance](admin.md#prepare-a-machine-for-maintenance).
+
+## GitHub handoff and CI
+
+All reads of the local API use the current membership. Opening settings or a receipt reads only local state. Subfloor reads GitHub on an explicit check.
+
+- `GET /projects/{id}/github` returns `{revision,repository,ci,required,can_bind,can_edit}`. The server owner can connect a repository by `owner/repo`. A project admin can edit CI on a connected project. `POST` to the same route with the saved `revision`, `repository`, `ci` and `required`. Set the repository to an empty string, CI to off and requirements to an empty array to disconnect.
+- CI modes are `off`, `advisory` and `required`. Required mode takes 1–16 distinct entries in `required`, otherwise leave it empty. Each has `source:"check"|"status"`, numeric `issuer` (app or creator ID) and exact `name`.
+- `GET /runs/{id}/github` returns `{settings,base,tree,receipt,previous}` to the owner of the approved run. Base and tree are the approved local IDs. The last checked PR and an earlier one, when present, are private receipts.
+- `POST /runs/{id}/github` accepts `{revision,number,expected}` with the project settings revision, PR number and displayed receipt ID (null on first use). Check or replace a PR explicitly. Refresh on a conflict. Receipts include `id,number,checked_ms,stale,ready,result,head,tree,base,ci,checks`. The time is in Unix milliseconds. Treat an old or interrupted check as historical. Readiness is an observation at the recorded time. It grants no merge authority.
+
+## Production health summaries
+
+The local server owner with current project admin access can request `GET /projects/{id}/diagnostics`. It returns `project_id,revision,server_time,age_seconds,source,current,previous,comparison,delta` with Unix seconds and source `imported`. Each nonempty snapshot follows the [strict aggregate schema](admin.md#bring-in-a-production-health-summary). A signed difference in counts exists only when `comparison` is `comparable`. Other comparisons are `empty`, `first`, `coverage`, `duration`, `gap` or `overlap`.
+
+Use the local CLI for import. Clear both stored snapshots with `POST /projects/{id}/diagnostics/clear` and the current `{revision}`. A stale write requires a fresh read. Clearing summaries cannot remove copies a person already sent to a chat. The host keeps a maximum of 256 request records for up to seven days. The records cover the login, project, time, local connection flag, operation and outcome. They omit the input and the summaries.
+
+## Verify the integrated commit
+
+These routes belong to the operator who ran the approved Build or sprint and still has project access. The original review remains intact. No request in this group asks a model to merge, deploy or approve work.
+
+- `GET /runs/{id}/acceptance` previews the local HEAD, reviewed base and tree, saved dev target, GitHub configuration and up to 20 recent checks. The opaque `revision` pins the inputs. A nonempty `blocked` explains why a new check is unavailable. Reading the preview never contacts GitHub.
+- `POST /runs/{id}/acceptance` takes `{revision,commit,number,request_id}` for the displayed HEAD, a merged PR number or null and a fresh UUID. A local-only check omits the GitHub read. Required CI needs a PR. Choosing a PR authorizes reads of the merged result and any selected checks before and after the dev run. Retry the same request after a lost response. Refresh after a conflict.
+- `POST /runs/{id}/acceptance/cancel` takes `{id}` for a specific check. A cancelled check cannot provide current proof.
+- `POST /runs/{id}/acceptance/decision` records `{revision,commit,id,decision,request_id}` against the current successful check. Choose `needed`, `none` or `released`. This is a timestamped statement by the operator. A release entry alone gives no independent proof of a production deployment.
+
+The check shows its own target, state, log, optional PR and CI snapshot, optional Live drive evidence and operator decisions. Check `current` before using a passing receipt. A historical receipt can still describe a successful check of a different version. The job statuses are `queued`, `running`, `passed`, `cancelled`, `blocked` and `failed`. See [the operator workflow](delivery.md#verify-the-integrated-commit-on-dev).
+
+## Dependency maintenance
+
+Only the server owner on loopback can use this API. Check `can_maintain` in state. Projects must also have the owner as an admin. See [the operator workflow](delivery.md#maintain-dependencies-across-projects).
+
+- `GET /maintenance` returns the saved `{revision,lead,projects}` without contacting GitHub. `POST /maintenance` takes the displayed revision and an explicit `lead:{provider,model,effort}` for Codex or Claude. This sets the shared DEV. REV follows the project's preset.
+- Projects carry `id,name,repository,revision,github_revision,environment_revision,mode,dev,verify,live_drive,paused,pr_local,ci,checked_ms,alerts,prs,items`. Source coverage for `alerts` and `prs` is independently `never`, `complete` or `incomplete`. Old evidence can remain visible during a failed scan.
+- Items have `id,source,number,checked_ms,state,can_prepare,can_verify,hold` and optional alert or PR facts, `run_id` and `conversation_id`. States are `open,queued,running,blocked,integration,closed,tracked`. Integration means a reviewed candidate. For a bot PR the current snapshot must also match. Closed means an item left a complete list of open records.
+- On a linked PR, `bot_pr` carries `number,package,from,to,base,head,tree,local,receipt`. The version pair describes the locked dependency. `local` marks a repair with a different tree. A missing or stale receipt cannot establish readiness for the original PR. See [Verify a Dependabot PR](delivery.md#verify-a-dependabot-pr).
+- `POST /projects/{id}/maintenance` includes the displayed project `revision,github_revision,environment_revision`, the shared `model_revision`, a UUID `request_id` and one `operation`. Use `set` with `mode` of `off`, `track`, `prepare` or `drive`. Use `sync` for one read. Operations `prepare` for a security alert, `verify_pr` for one PR and `pickup` for an eligible alert authorize a fresh read and at most one reviewed Build. The first two need the selected `item` UUID. An unsupported PR can return a dashboard with a `hold` reason and no new assignment. Never retry under a new ID after a lost response. Reload the dashboard on a conflict.
+- Successful posts return the current dashboard. A successful response alone does not establish complete GitHub coverage or a queued run. Check the returned project and item.
+
+### Maintenance events
+
+`GET /maintenance` includes each project's `events` object with an opaque `revision`, profile `availability`, `action`, installation and repository IDs, count for the UTC day and the last receipt when present. Profile states are `unconfigured`, `invalid`, `changed` or `ready`. Reading the dashboard makes no GitHub request.
+
+`POST /projects/{id}/maintenance/events` takes the displayed `revision` and `action`. Use `off` to disable. Choose `sync` to track, `prepare` to allow eligible alert fixes, `verify_pr` for supported PRs or `prepare_and_verify` for both. The automatic choices share one assignment per project per UTC day. To enable any of these, also provide the decimal ID strings `repository_id` and `installation_id`. Re-read the dashboard after any conflict. The IDs are verified against the approved local profile and GitHub repository.
+
+The owner's CLI sends `POST /maintenance/import` over loopback with `X-SF-Import: 1`. No Origin, browser fetch metadata, forwarding or URI query is accepted. Supply a JSON object with `delivery` (canonical lowercase UUID), `event` (`dependabot_alert` or `pull_request`), `signature` (`sha256=` followed by the lowercase signature) and `body_base64` (standard padded Base64 of the signed body). Only the header values and body from the same delivery belong together. The server verifies the original bytes and independently checks the authoritative source. Keep all raw input out of access logs. Neither event headers nor the webhook secret belong in a URL.
+
+The receipt reports a status and a short reason. The CLI writes just the status (`synced`, `queued`, `held` or `duplicate`) in JSON. Inspect the new project state to see a queued assignment. [Operator instructions](delivery.md#respond-to-events-from-github) explain setting up the local receiver and limits.
+
+### Private maintenance notifications
+
+The local owner's project entry in `GET /maintenance` includes `notify:{revision,enabled,availability,last}`. The profile, credential, destination and subscription are outside the API. `availability` is one of `unconfigured,unpaired,invalid,changed,ready`. Ready describes local setup. It makes no network request. An enabled destination can be paused if eligibility changes.
+
+`POST /projects/{id}/maintenance/notify` takes the opaque notification `revision` and an `enabled` boolean. On success it returns the dashboard. Reload on conflict. Only eligible projects can enable delivery. Turning it off remains possible after configuration changes. The optional last attempt includes `kind,at_ms,status` with kind `integration`, `blocked` or `deployment` and status `accepted` or `unconfirmed`. An accepted publication cannot prove phone receipt. See [server setup](delivery.md#get-a-private-ntfy-alert).
+
+## Media and MD Converter
+
+`Output` includes `id`, `name`, `kind:'image'|'video'|'markdown'|'deck'`, authorized `url`, original `expires_at`, `expired`, byte `size` (0 after expiry), `kept_at` and `drive_round` (both nullable), `can_keep` and `deadline_passed`. Use `expired` to decide if the file is gone. A kept file can outlive its original deadline. The default lifetime is 24 hours for images and video, seven days for Markdown and standalone decks. The browser sanitizes Markdown and runs decks in a network-disabled iframe. Live drive keeps a strict 24-hour limit on up to 8 supported files totaling 8 MiB per round. See [Admin](admin.md#live-drive).
+
+`GET /projects/{id}/outputs` accepts optional `kind`, `status=kept|expiring|day`, `sort=recent|expires|size`, `offset` and `limit` (1–50, default 40). Omit status for all live files. Expiring covers all unkept files and day covers the next 24 hours. Results default to most recent run first. Other orders start with the next deadline or largest file.
+
+- `items` extends each output with `run_id`, `conversation_id`, `run_kind` and `created_at` (run time). `total` is the filtered count before paging.
+- `usage` covers the caller's whole selected project before filtering. It includes `count`, `bytes`, `kept_count`, `kept_bytes`, `day_count`, `day_bytes` and `next_expiry` (nullable).
+- `GET /outputs/usage` returns `bytes`, `limit`, `kept_bytes` and `kept_limit` across the server. These include stored bytes waiting for the next cleanup.
+- `POST /outputs/disk` accepts `{}` or `{"project_id":"uuid"}` from the local server owner. A remote request returns 403 even for a linked owner. A simultaneous scan returns 409. It reports the same totals plus `checked_at`, `count`, `kept_count`, `next_expiry` and the unkept groups `due`, `day` and `later` with `_bytes` and `_count` suffixes. These cover elapsed deadlines, the next 24 hours and later. Expired bytes count until the sweep. The next deadline, database allocation (`database_bytes`) and free space (`state_available_bytes`) can be null.
+- The report's `worktrees` object gives registered `count`, `measured`, regular-file allocated `bytes` and a `partial` flag. The scan budget covers 256 recent worktrees, 50,000 entries, 32 levels and 500 ms. Without a project, `largest` is empty. With one it lists up to five measured conversations belonging to this user in the requested project, each with `conversation_id`, `title`, `bytes` and `partial`. See [Check disk usage](admin.md#check-disk-usage).
+
+Use `POST /outputs/{id}/keep` with `{"keep":true}` for a live, finished, non-drive output. To release it, set `keep` to false and supply the exact saved `kept_at`. Beyond the original deadline, first confirm with the operator that release immediately removes the file. Only then include `confirm_expired:true`. A deadline crossed in transit returns 409 and keeps the file. Success returns updated output metadata. Missing or inaccessible files return 404, expired files cannot be recovered (410) and conflicting state or quota returns 409.
+
+`POST /markdown/views` accepts exactly `{document_id,revision}` for a shared document or `{output_id}` for a private Markdown output. Returns `{id,text}` from a private temporary `.md` handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. `POST /markdown/views/{id}/close {}` releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user `converter_profile`, `converter_style` and `converter_direct`. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are `editorial`, `bauhaus`, `terminal`, `atelier`, `dossier`, `risograph`, `almanac`, `neongrid`, `manuscript`, `expose`, `drafting`, `canopy`, `sorbet`, `riviera`.
+
+## Background jobs
+
+`GET /projects/{id}/jobs` lists up to 100 recent owned jobs. Local-only `POST /projects/{id}/jobs` accepts `{label,argv:string[],timeout,request_key}` for a command on committed HEAD and returns the job. Agent-started jobs use the private chat-local command mailbox and current candidate snapshot. `GET /jobs/{id}` reads status and log, and `POST /jobs/{id}/kill {}` requests cancellation. Each record includes `id`, `label`, `state`, `exit_code`, `cancel_requested`, `tree`, `project_id`, optional `conversation_id` and `source_run`, timestamps, `timeout_seconds`, `log`, `expired`, `wake`, `follow_up` and `follow_up_status`. Job state is `queued`, `running`, `succeeded`, `failed`, `cancelled`, `timed_out` or `lost`. Logs retain up to 32 KiB, expiring 24 hours after finish. See [jobs](jobs.md) for commands, execution boundaries and wake authorization.
+
+## v1 knowledge transfer
+
+Owner and project admin only. A clean personal project is required. Consult [transfer procedure](admin.md#transfer-v1-project-knowledge) and [format and field mapping](research/v1-transfer.md).
+
+A receipt can include `next` with the target number and original title, plus the initial revision for a document or task checklist. Keep it separate from the v1 source number. A preview has no target yet. After undo, earlier numbers remain historical. Removed decisions no longer expose a ruling through the receipt.
+
+| Method and path | Behavior |
+| --- | --- |
+| POST `/projects/{id}/legacy/preview?activate=false` | Reviewed raw JSON file bytes, `Content-Type: application/json`, up to 16 MiB. Returns preview report and token. `activate=true` opts in to making current legacy decisions active. |
+| POST `/projects/{id}/legacy/import?activate=false` | Same bytes, same activate choice and `X-Legacy-Preview` token. Returns durable receipt. Exact retries are deduplicated. A changed project or payload requires a new preview. |
+| GET `/projects/{id}/legacy/report` | `{receipt:Report|null}` with the most recent imported or undone receipt. |
+| POST `/projects/{id}/legacy/undo` | `{id}` of receipt. Removes imported records while still pristine and returns an undone receipt. |
+
+Report includes `state:'preview'|'imported'|'undone'`, receipt `id`, preview-only `token`, `imported_at`, `undone_at`, `activate`, `can_undo`, `project` identity, `source` label and backup SHA-256, `file_sha256`, `bytes`, `counts`, `skipped` and `items` for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported. Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.

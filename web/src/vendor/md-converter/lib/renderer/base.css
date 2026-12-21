@@ -1,0 +1,271 @@
+/* Structural defaults — themes layer visual styling on top.
+   Anything here is contract-level: layout grid, tab visibility toggle,
+   sensible resets. No colors, no fonts. */
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	/* Mobile browsers inflate text on pages they judge desktop-formatted;
+	   rendered docs size type deliberately, so opt out. */
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+}
+
+.layout {
+	display: grid;
+	grid-template-columns: 280px 1fr;
+	min-height: 100vh;
+}
+
+.sidebar {
+	border-right: 1px solid currentColor;
+	padding: 1.5rem 0;
+}
+
+.brand {
+	padding: 0 1.5rem 1.5rem;
+	border-bottom: 1px solid currentColor;
+}
+
+.tab-nav {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.tab-nav button {
+	display: block;
+	width: 100%;
+	background: none;
+	border: 0;
+	padding: 0.75rem 1.5rem;
+	text-align: left;
+	cursor: pointer;
+	font: inherit;
+	color: inherit;
+}
+
+.main {
+	padding: 2rem 3rem;
+	/* A grid item defaults to min-width:auto, so a wide atomic child (a <pre>, a
+	   long URL) would stretch this column past 1fr and force a page-level
+	   horizontal scrollbar. min-width:0 lets the column shrink and pushes the
+	   overflow handling down to the child (which scrolls or wraps internally). */
+	min-width: 0;
+}
+
+/* Long, unbreakable tokens (URLs, long inline code) wrap instead of widening
+   the column. Scoped to rendered content so it never touches nav/layout. */
+.tab-panel {
+	overflow-wrap: break-word;
+	/* Fragment navigation should leave the title below the sticky phone bar. */
+	scroll-margin-block-start: 100vh;
+}
+
+/* Wide tables scroll within this box (themed scrollbar) instead of widening the
+   page. The wrapper is emitted around every <table> by render-html.ts. */
+.table-scroll {
+	max-width: 100%;
+	overflow-x: auto;
+}
+
+.tab-panel {
+	display: none;
+}
+.tab-panel.active {
+	display: block;
+}
+
+/* Block images: render-html.ts wraps image-only paragraphs (plain or linked)
+   in <figure class="md-figure">, which activates each theme's figure/figcaption
+   framing. fit-content makes the themed frame hug the image instead of
+   stretching across the column, and — figure not being a <p> — the frame
+   escapes the themes' ~700px paragraph measure. */
+.md-figure {
+	width: fit-content;
+	max-width: 100%;
+	margin-inline: 0;
+}
+
+/* Embedded images: normalize to a consistent preview size across every theme.
+   Capped at 950px wide, natural aspect ratio (no crop, no upscaling of smaller
+   images), left-aligned with the text column. Higher specificity than the
+   themes' `figure img { width: 100% }`, so natural-size-capped wins — scoped
+   to `.tab-panel` so it never touches sidebar/nav imagery. (Deck images are
+   sized by deck.css against the slide's body band instead.) */
+.tab-panel img {
+	display: block;
+	width: auto;
+	max-width: min(100%, 950px);
+	height: auto;
+	margin-inline: 0;
+}
+
+.print-video {
+	display: none;
+}
+
+/* Inline video: same preview envelope as block images (capped 950px, natural
+   aspect, left-aligned with the text column). The .video-wrap is its own block
+   so it isn't bound by the themes' ~700px paragraph measure. */
+.tab-panel .video-wrap {
+	margin-block: 1rem;
+}
+.tab-panel .md-video {
+	display: block;
+	width: auto;
+	max-width: min(100%, 950px);
+	height: auto;
+	margin-inline: 0;
+}
+
+/* ---- phone: the doc sidebar becomes a sticky top bar ----
+   Structural only (no colors) — themes supply the bar's background/borders via
+   their own .sidebar/.brand rules. Selectors are .layout-scoped so they win
+   over each theme's single-class desktop rules, which are injected after this
+   file. Below the breakpoint the fixed-width grid collapses to a vertical
+   stack: a sticky top bar (brand + horizontally-scrollable tab strip) over the
+   content, so the content is reachable without scrolling past the whole nav. */
+@media (max-width: 900px) {
+	/* Doubled class: theme CSS is injected AFTER this file and every theme
+	   re-declares `.layout { display: grid }` at (0,1,0) — at equal specificity
+	   the theme's desktop rule would win by order and silently disable this
+	   whole phone block (the layout stays grid, the tab strip never contains,
+	   and the page overflows sideways). (0,2,0) outranks the themes without
+	   depending on injection order. The `.layout > .sidebar` rules below are
+	   already (0,2,0)+. */
+	.layout.layout {
+		display: flex;
+		flex-direction: column;
+	}
+	.layout > .sidebar {
+		position: sticky;
+		top: 0;
+		height: auto;
+		z-index: 10;
+		border-right: none;
+		border-bottom: 1px solid currentColor;
+		padding: 0;
+		overflow: visible;
+	}
+	.layout > .sidebar .brand {
+		padding: 0.7rem 1rem;
+	}
+	/* Tabs become one horizontal row that scrolls sideways; its own scrollbar is
+	   hidden (the row is the affordance), distinct from the themed content
+	   scrollbars elsewhere. */
+	.layout > .sidebar .tab-nav {
+		display: flex;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.layout > .sidebar .tab-nav::-webkit-scrollbar {
+		display: none;
+	}
+	.layout > .sidebar .tab-nav li {
+		flex: 0 0 auto;
+	}
+	.layout > .sidebar .tab-nav button {
+		width: auto;
+		white-space: nowrap;
+		padding: 0.8rem 1rem;
+	}
+}
+
+/* Author artwork uses native image rendering and keeps its aspect ratio.
+   Put it inside the section when the sidebar becomes a narrow sticky bar. */
+.md-graphics {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.65rem;
+}
+.md-graphics[hidden],
+.tab-panel > .md-graphics {
+	display: none;
+}
+.md-graphics picture {
+	flex: 1;
+	min-width: 0;
+}
+.md-graphics picture img {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: auto;
+	max-height: min(14rem, 26vh);
+	object-fit: contain;
+	margin: 0;
+}
+.sidebar > .md-graphics {
+	margin: 0 1.65rem 1.5rem;
+}
+@media (max-width: 900px) {
+	.sidebar > .md-graphics {
+		display: none;
+	}
+	.tab-panel > .md-graphics {
+		display: flex;
+		margin: 0 auto 1.4rem;
+		max-width: 32rem;
+	}
+}
+
+/* Linked diagrams use the theme's diagram frame without invoking Mermaid. */
+.md-diagram.mermaid-wrap {
+	margin-inline: 0;
+	padding: clamp(0.65rem, 2vw, 1.5rem);
+}
+.md-diagram picture img {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	height: auto;
+	margin: 0;
+	filter: none;
+	border: none;
+}
+.md-diagram figcaption {
+	margin-top: 0.8rem;
+	text-align: center;
+	color: var(--text-soft);
+	font-size: 0.9em;
+}
+
+/* Start when the section becomes visible, including in exported decks. */
+@media (prefers-reduced-motion: no-preference) {
+	:is(.slide, .tab-panel).active .md-animate .flowchart-link.edge-pattern-solid {
+		animation: md-flow 1.5s linear 3;
+	}
+	@keyframes md-flow {
+		from {
+			stroke-dasharray: 10 5;
+			stroke-dashoffset: 45;
+		}
+		to {
+			stroke-dasharray: 10 5;
+			stroke-dashoffset: 0;
+		}
+	}
+	:is(.slide, .tab-panel).active .md-animate .linear-step {
+		animation: md-step 0.85s ease-in-out;
+	}
+	@keyframes md-step {
+		0%,
+		100% {
+			outline: 2px solid transparent;
+			outline-offset: -2px;
+		}
+		45%,
+		60% {
+			outline: 2px solid var(--accent);
+			outline-offset: -2px;
+		}
+	}
+}

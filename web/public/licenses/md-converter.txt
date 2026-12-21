@@ -1,0 +1,50 @@
+MD Converter for Subfloor Next
+
+Source https://github.com/jedbjorn/md-converter
+Revision 7b9167fa4b8e1ff264f114eb0e36b9c8410411ef
+
+Subfloor ships a local, read-only adaptation. It uses the original Svelte
+document and deck layouts, parser extensions, navigation, style tokens, CSS
+and Riviera art. The changes support optional metadata and introductory
+text, remove remote resources, and restrict links to sections and authorized
+outputs. Subfloor inserts sanitized DOM fragments in a blank frame with
+a restrictive content security policy that blocks scripts, forms and
+network requests. The parent dialog handles keyboard input. The frame also
+uses the HTML sandbox unless the engine blocks the parent's own event
+listeners there, as WebKitGTK does. The compatibility check runs on an
+empty frame before any Markdown is requested.
+The diagram and Mermaid fences remain readable as source. Typography falls
+back to system fonts. The upstream editor, export and network tools are
+excluded.
+
+To update the snapshot under web/src/vendor/md-converter, review changes
+from the pinned revision in a separate clean checkout. Copy only matching
+files from upstream src/lib and src/themes. The navigation module is now
+TypeScript. Preserve the adaptations above, the strict HTML allowlist and
+the removal of remote font links. Review CSS and artwork before shipping.
+Update the revision and license here, then run npm run check and npm run
+build in web and python3 -B tests/integration.py --converter-ui at the repo
+root with SF_TEST_WEB pointing to that build. Add --converter-desktop for
+the Linux WebKit test under Xvfb.
+
+MIT License
+
+Copyright (c) 2026 jedbjorn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

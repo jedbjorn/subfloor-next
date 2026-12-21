@@ -1,0 +1,756 @@
+//! Dev machines and install packs. The host can inspect libvirt and its own
+//! Tailscale inventory. A remote check also needs a server-registered SSH
+//! connection and a runner paired to the machine ID on the dev computer.
+mod enroll;
+pub(crate) use enroll::{Target, trusted_targets};
+
+use super::{check_dev, checks, drive, git::Checkout, process};
+use crate::{Api, bad};
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+#[derive(Serialize)]
+pub struct Pack {
+    pub id: &'static str,
+    pub version: u32,
+    pub test: &'static str,
+    name: &'static str,
+    summary: &'static str,
+    pub platforms: &'static [&'static str],
+    pub requires: Option<&'static str>,
+    pub setup: &'static str,
+}
+
+const PACKS: &[Pack] = &[
+    Pack {
+        id: "windows",
+        version: 1,
+        test: "Check PowerShell and Git in a temporary Windows workspace.",
+        name: "Windows",
+        platforms: &["windows"],
+        requires: None,
+        summary: "Git and PowerShell on Windows.",
+        setup: "Pair a Windows dev runner with Git and PowerShell installed.",
+    },
+    Pack {
+        id: "postgres",
+        version: 1,
+        test: "Create a private database, write and read a value, then stop the database.",
+        name: "PostgreSQL",
+        platforms: &["linux", "macos"],
+        requires: None,
+        summary: "PostgreSQL tools for a fresh database per check.",
+        setup: "Make initdb, pg_ctl, createdb and psql available to the dev runner. The Subfloor database is never reused.",
+    },
+    Pack {
+        id: "macos",
+        version: 1,
+        test: "Check Xcode command line tools on the paired Mac.",
+        name: "macOS",
+        platforms: &["macos"],
+        requires: None,
+        summary: "Xcode command line tools on a Mac.",
+        setup: "Install Xcode command line tools on the paired Mac.",
+    },
+    Pack {
+        id: "revit",
+        version: 1,
+        test: "Check installed Revit and .NET versions and validate a temporary add-in manifest. Sign-in and add-in loading require a separate check.",
+        name: "Revit add-in",
+        platforms: &["windows"],
+        requires: Some("windows"),
+        summary: "Revit and the .NET SDK on Windows.",
+        setup: "Install the .NET SDK and the required Revit year in the default Autodesk directory. Check sign-in and add-in loading separately.",
+    },
+    Pack {
+        id: "pm2",
+        version: 1,
+        test: "Start a temporary Node.js process, check its result and stop the private PM2 daemon.",
+        name: "PM2",
+        platforms: &["linux", "macos"],
+        requires: None,
+        summary: "Node.js and PM2 with a temporary home.",
+        setup: "Install Node.js and pm2 on the dev target.",
+    },
+    Pack {
+        id: "linux",
+        version: 1,
+        test: "Run a shell and check Git in an empty Linux workspace.",
+        name: "Linux",
+        platforms: &["linux"],
+        requires: None,
+        summary: "Git and a POSIX shell on Linux.",
+        setup: "Install Git and a POSIX shell.",
+    },
+];
+
+pub fn catalog() -> &'static [Pack] {
+    PACKS
+}
+
+pub fn versions(packs: &[String]) -> Value {
+    Value::Object(
+        PACKS
+            .iter()
+            .filter(|p| packs.iter().any(|id| id == p.id))
+            .map(|p| (p.id.into(), json!(p.version)))
+            .collect(),
+    )
+}
+
+pub fn compatible(id: &str, expected: &Value) -> bool {
+    PACKS
+        .iter()
+        .any(|p| p.id == id && expected[id] == p.version)
+}
+
+pub fn current(packs: &[String], expected: &Value) -> bool {
+    packs.iter().all(|id| compatible(id, expected))
+}
+
+pub fn valid_year(s: &str) -> bool {
+    s.len() == 4 && s.starts_with("20") && s.bytes().all(|c| c.is_ascii_digit())
+}
+
+pub fn validate_packs(packs: &[String], platform: &str) -> Api<()> {
+    for id in packs {
+        let p = PACKS
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or_else(|| bad("Unknown add-on."))?;
+        if !p.platforms.contains(&platform) {
+            return Err(bad("That add-on needs a different operating system."));
+        }
+        if p.requires.is_some_and(|r| !packs.iter().any(|id| id == r)) {
+            return Err(bad("Enable the required add-on first."));
+        }
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct Machine {
+    pub id: Uuid,
+    pub revision: i64,
+    pub kind: String,
+    pub platform: String,
+    address: String,
+    runner: String,
+    #[sqlx(skip)]
+    target: Option<Target>,
+}
+
+#[derive(Debug)]
+pub struct Remote {
+    pub db: sqlx::PgPool,
+    pub machine: Machine,
+    pub project: Uuid,
+    pub run: Uuid,
+    pub acceptance: bool,
+    pub revit_year: String,
+    pub state: PathBuf,
+}
+
+// CLI paths can be pinned on the server. No path, program or command line
+// comes from the browser, checkout or a model response.
+fn program(var: &str, default: &str) -> PathBuf {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| default.into())
+}
+
+fn production(peer: &Value) -> bool {
+    peer["Tags"].as_array().is_some_and(|tags| {
+        tags.iter().any(|tag| {
+            tag.as_str()
+                .is_some_and(|s| s.to_lowercase().contains("prod"))
+        })
+    })
+}
+
+/// This view is restricted to devices deliberately advertised for dev. No
+/// raw peer records, machine keys or other users are returned to the browser.
+pub fn tagged_devices(overview: &Value) -> Vec<Value> {
+    let mut devices: Vec<_> = overview["Peer"].as_object().into_iter()
+        .flat_map(|peers| peers.values())
+        .filter(|peer| !production(peer) && peer["Tags"].as_array()
+            .is_some_and(|tags| tags.iter().any(|tag| tag == "tag:sf-dev")))
+        .filter_map(|peer| {
+            let name = peer["HostName"].as_str()?;
+            let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
+            let platform = match peer["OS"].as_str()?.to_ascii_lowercase().as_str() {
+                "darwin" | "macos" => "macos",
+                "linux" => "linux",
+                "windows" => "windows",
+                _ => return None,
+            };
+            let address = if dns.is_empty() { name } else { dns };
+            Some(json!({"name":name,"address":address,"platform":platform,"online":peer["Online"].as_bool()}))
+        }).collect();
+    devices.sort_by(|a, b| a["address"].as_str().cmp(&b["address"].as_str()));
+    devices
+}
+
+fn tailnet(
+    overview: &Value,
+    name: &str,
+    required_os: Option<&str>,
+) -> (Option<bool>, &'static str) {
+    let Some(peers) = overview.get("Peer").and_then(Value::as_object) else {
+        return (None, "No Tailscale inventory. Check the server’s login.");
+    };
+    let mut matching = peers.values().filter(|p| {
+        ["DNSName", "HostName"].iter().any(|field| {
+            p[*field].as_str().is_some_and(|v| {
+                v.trim_end_matches('.')
+                    .eq_ignore_ascii_case(name.trim_end_matches('.'))
+            })
+        }) || p["TailscaleIPs"]
+            .as_array()
+            .is_some_and(|ips| ips.iter().any(|ip| ip.as_str() == Some(name)))
+    });
+    let Some(peer) = matching.next() else {
+        return (None, "Device not found on the tailnet.");
+    };
+    if matching.next().is_some() {
+        return (None, "Multiple devices match. Use the full Tailscale name.");
+    }
+    if production(peer) {
+        return (Some(false), "Production devices cannot be used for dev.");
+    }
+    if let Some(os) = required_os {
+        let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
+        let address = dns.eq_ignore_ascii_case(name)
+            || peer["TailscaleIPs"]
+                .as_array()
+                .is_some_and(|ips| ips.iter().any(|ip| ip == name));
+        let dev = peer["Tags"].as_array().is_some_and(|tags| {
+            tags.iter().all(Value::is_string) && tags.iter().any(|tag| tag == "tag:sf-dev")
+        });
+        let platform = peer["OS"].as_str().unwrap_or("").to_ascii_lowercase();
+        if overview["BackendState"] != "Running"
+            || !address
+            || !dev
+            || !(platform == os || (platform == "darwin" && os == "macos"))
+        {
+            return (
+                Some(false),
+                "Check the approved Tailscale address, operating system, tag:sf-dev and server login.",
+            );
+        }
+    }
+    match peer["Online"].as_bool() {
+        Some(true) => (Some(true), "Online on Tailscale."),
+        Some(false) => (Some(false), "The Tailscale device is offline."),
+        None => (None, "Tailscale did not report a device status."),
+    }
+}
+
+impl Machine {
+    async fn availability(&self, trusted: bool) -> (Option<bool>, &'static str) {
+        if self.kind == "local" {
+            return (Some(true), "The server is online.");
+        }
+        if self.address.is_empty() {
+            return (None, "Add the machine’s connection details.");
+        }
+        let cwd = Path::new("/");
+        if self.kind == "vm" {
+            let mut cmd = process::command(&program("SF_VIRSH", "/usr/bin/virsh"), cwd);
+            cmd.args([
+                "--readonly",
+                "--connect",
+                "qemu:///system",
+                "domstate",
+                "--domain",
+                &self.address,
+            ]);
+            let state = timeout(Duration::from_secs(5), process::output(&mut cmd, 1024)).await;
+            return match state {
+                Ok(Ok(s)) if matches!(s.trim(), "running" | "idle") => {
+                    (Some(true), "The VM is running.")
+                }
+                Ok(Ok(s)) if s.trim() == "paused" => (Some(false), "The VM is paused."),
+                Ok(Ok(_)) => (Some(false), "The VM is not running."),
+                _ => (
+                    None,
+                    "Cannot read the libvirt domain. Check its name and host permissions.",
+                ),
+            };
+        }
+        let mut cmd = process::command(&program("SF_TAILSCALE", "/usr/bin/tailscale"), cwd);
+        cmd.args(["status", "--json"]);
+        if let Ok(Ok(text)) = timeout(
+            Duration::from_secs(5),
+            process::output(&mut cmd, 4 * 1024 * 1024),
+        )
+        .await
+            && let Ok(status) = serde_json::from_str::<Value>(&text)
+        {
+            return tailnet(&status, &self.address, trusted.then_some(&self.platform));
+        }
+        (None, "Cannot read Tailscale status on the server.")
+    }
+
+    async fn manual_ssh(&self, state: &Path) -> Result<tokio::process::Command> {
+        ensure!(self.target.is_none(), "Approved dev connection required");
+        ensure!(!self.runner.is_empty(), "No dev runner assigned");
+        let config = state.join("dev_ssh_config");
+        let meta = tokio::fs::symlink_metadata(&config)
+            .await
+            .context("Missing dev SSH configuration")?;
+        ensure!(
+            meta.is_file() && meta.permissions().mode() & 0o077 == 0,
+            "Dev SSH config must be private"
+        );
+        let mut cmd = process::command(&program("SF_DEV_SSH", "/usr/bin/ssh"), Path::new("/"));
+        cmd.arg("-F").arg(config).args([
+            "-T",
+            "-oBatchMode=yes",
+            "-oClearAllForwardings=yes",
+            "-oForwardAgent=no",
+            "-oConnectTimeout=5",
+            "-oStrictHostKeyChecking=yes",
+            "--",
+            &self.runner,
+            "subfloor-dev-runner",
+        ]);
+        Ok(cmd)
+    }
+
+    async fn call(
+        &self,
+        state: &Path,
+        target: Option<&Target>,
+        header: Value,
+        pack: Vec<u8>,
+    ) -> Result<Value> {
+        let limit = if header["operation"] == "drive" {
+            drive::MAX_REPLY
+        } else if header["operation"] == "test" {
+            4096
+        } else {
+            256 * 1024
+        };
+        let mut data = serde_json::to_vec(&header)?;
+        data.push(b'\n');
+        data.extend_from_slice(&pack);
+        drop(pack);
+        let mut cmd = match target {
+            Some(t) => t.ssh(state, self, false)?,
+            None => self.manual_ssh(state).await?,
+        };
+        let (status, out, _) =
+            process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+        ensure!(
+            status.success() && !out.truncated,
+            "Runner did not return a bounded response"
+        );
+        let value: Value = serde_json::from_slice(&out.bytes)?;
+        ensure!(
+            value["protocol"] == 1
+                && value["machine"] == self.id.to_string()
+                && value["platform"] == self.platform,
+            "Wrong dev runner identity"
+        );
+        if let Some(t) = target {
+            t.current(state)?;
+        }
+        Ok(value)
+    }
+
+    pub async fn inspect(&self, state: &Path) -> Value {
+        let target = match self.target(state) {
+            Ok(target) => target,
+            Err(e) => {
+                return json!({"available":null,"runner":false,"tools":[],"detail":e.to_string()});
+            }
+        };
+        let (available, why) = self.availability(target.is_some()).await;
+        let unavailable =
+            |detail: &str| json!({"available":available,"runner":false,"tools":[],"detail":detail});
+        if available != Some(true) {
+            return unavailable(why);
+        }
+        if self.kind == "local" {
+            let script = "set -e\ncommand -v git >/dev/null\necho linux\nif test -x /usr/bin/python3; then echo live_drive; fi\nif command -v pm2 >/dev/null && command -v node >/dev/null; then echo pm2; fi\nif command -v initdb >/dev/null && command -v pg_ctl >/dev/null && command -v createdb >/dev/null && command -v psql >/dev/null; then echo postgres; fi";
+            let probe = async {
+                let tmp = process::scratch()?;
+                std::fs::write(tmp.path().join(".git"), "")?;
+                check_dev(tmp.path(), script, &[]).await
+            };
+            return match timeout(Duration::from_secs(5), probe).await {
+                Ok(Ok((true, log))) => {
+                    let tools: Vec<_> = PACKS
+                        .iter()
+                        .filter(|p| log.lines().any(|line| line == p.id))
+                        .map(|p| p.id)
+                        .collect();
+                    json!({"available":true,"runner":true,"tools":tools,
+                        "runner_version":env!("CARGO_PKG_VERSION"),"setup_test":true,
+                        "pack_versions": PACKS.iter().filter(|p| p.platforms.contains(&"linux"))
+                            .map(|p| (p.id.to_owned(),json!(p.version))).collect::<serde_json::Map<_,_>>(),
+                        "revit_years":[], "test_packs":["linux","postgres","pm2"], "live_drive":log.lines().any(|line| line == "live_drive"),"detail":"Local sandbox and Git are available."})
+                }
+                _ => unavailable(
+                    "The local check sandbox could not start. Check Git, Bubblewrap and user namespaces.",
+                ),
+            };
+        }
+        if self.runner.is_empty() {
+            return unavailable("Pair a dev runner to run checks here.");
+        }
+        let request = json!({"protocol":1,"machine":self.id,"operation":"status"});
+        match timeout(
+            Duration::from_secs(10),
+            self.call(state, target.as_ref(), request, vec![]),
+        )
+        .await
+        {
+            Ok(Ok(v)) if v["busy"] == true => {
+                let mut busy = unavailable(
+                    "The dev machine is busy with another check. Check again after it finishes.",
+                );
+                busy["busy"] = json!(true);
+                busy
+            }
+            Ok(Ok(v)) if v["ready"] == true => {
+                let tools: Vec<_> = PACKS
+                    .iter()
+                    .filter(|p| {
+                        v["tools"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|v| v == p.id))
+                    })
+                    .map(|p| p.id)
+                    .collect();
+                let version = v["runner_version"]
+                    .as_str()
+                    .filter(|s| s.len() <= 40 && super::pack::version(s));
+                let versions: serde_json::Map<_, _> = PACKS
+                    .iter()
+                    .filter(|p| {
+                        p.platforms.contains(&self.platform.as_str())
+                            && v["pack_versions"][p.id].is_u64()
+                    })
+                    .map(|p| (p.id.into(), v["pack_versions"][p.id].clone()))
+                    .collect();
+                let tests: Vec<_> = PACKS
+                    .iter()
+                    .filter(|p| {
+                        p.platforms.contains(&self.platform.as_str())
+                            && v["test_packs"]
+                                .as_array()
+                                .is_some_and(|ids| ids.iter().any(|id| id == p.id))
+                    })
+                    .map(|p| p.id)
+                    .collect();
+                let mut years: Vec<_> = v["revit_years"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|s| valid_year(s) && self.platform == "windows")
+                    .collect();
+                years.sort_unstable();
+                years.dedup();
+                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,
+                    "detail":"Paired dev runner is online.","named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
+                    "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
+                    "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()})
+            }
+            Ok(Ok(_)) => {
+                unavailable("Runner found. Check Git, the shell and free space on the dev target.")
+            }
+            _ => unavailable(
+                "Check dev_ssh_config, the SSH host key, runner pairing and operating system.",
+            ),
+        }
+    }
+}
+
+impl Machine {
+    /// The caller has already checked the target, binding and status. A
+    /// status-only response or a receipt for a different test proves nothing.
+    pub async fn test_setup(
+        &self,
+        state: &Path,
+        pack: &Pack,
+        year: &str,
+        version: &Value,
+    ) -> Result<Option<String>> {
+        let observed = if self.kind == "local" {
+            super::pack::test(pack.id).await?
+        } else {
+            let run = Uuid::new_v4();
+            let header = json!({"operation":"test","protocol":1,"machine":self.id,"run":run,
+                "pack":pack.id,"version":pack.version,"revit_year":year});
+            let target = self.preflight(state).await?;
+            let receipt = self.call(state, target.as_ref(), header, vec![]).await?;
+            ensure!(
+                receipt["ready"] == true
+                    && receipt["busy"] != true
+                    && receipt["run"] == run.to_string()
+                    && receipt["pack"] == pack.id
+                    && receipt["version"] == pack.version
+                    && receipt["revit_year"] == year
+                    && receipt["runner_version"] == *version,
+                "Mismatched setup response"
+            );
+            match receipt["passed"]
+                .as_bool()
+                .context("Missing test outcome")?
+            {
+                true => Some(
+                    receipt["observed"]
+                        .as_str()
+                        .context("Missing version")?
+                        .to_owned(),
+                ),
+                false => None,
+            }
+        };
+        if let Some(s) = &observed {
+            ensure!(
+                super::pack::valid_observation(pack.id, s, year),
+                "Missing or invalid setup version"
+            );
+        }
+        Ok(observed)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Verification<'a> {
+    Direct,
+    Reviewed,
+    Named,
+    Baseline(&'a super::baseline::Lease<'a>),
+}
+
+impl Remote {
+    pub(super) async fn verify(
+        &self,
+        checkout: &Checkout,
+        tree: &str,
+        script: &str,
+        packs: &[String],
+        mode: Verification<'_>,
+    ) -> Result<checks::Execution> {
+        let named = matches!(mode, Verification::Named | Verification::Baseline(_));
+        let v = self
+            .execute(checkout, tree, script, packs, None, mode)
+            .await?;
+        let m = &self.machine;
+        let log = v["log"].as_str().context("Missing dev runner log")?;
+        let passed = v["passed"].as_bool().context("Missing dev runner result")?;
+        if self.acceptance || named {
+            ensure!(
+                v["unchanged"].is_boolean() && v["code"].is_i64(),
+                "Incomplete remote verification receipt"
+            );
+        }
+        let code = v["code"].as_i64();
+        if !matches!(mode, Verification::Direct) {
+            if v["unchanged"] == false {
+                return Err(checks::Stop::ChangedFiles
+                    .error("The remote check changed the candidate. Verify a clean build."));
+            }
+            ensure!(
+                code.is_none_or(|code| (code == 0) == passed),
+                "Inconsistent remote verification result"
+            );
+            if let Some(code @ (126 | 127)) = code {
+                return Err(checks::Stop::Unavailable(code)
+                    .error("Cannot start the remote verification command."));
+            }
+        }
+        Ok(checks::Execution {
+            passed,
+            code,
+            log: format!("Remote dev check · {} · {}\n{}", m.kind, m.platform, log),
+        })
+    }
+
+    pub(super) async fn drive(
+        &self,
+        checkout: &Checkout,
+        tree: &str,
+        script: &str,
+        packs: &[String],
+        round: usize,
+        lease: Option<&super::baseline::Lease<'_>>,
+    ) -> Result<drive::Observation> {
+        let mode = lease.map_or(Verification::Reviewed, Verification::Baseline);
+        let mut v = self
+            .execute(checkout, tree, script, packs, Some(round), mode)
+            .await?;
+        ensure!(
+            v["live_drive"] == 1 && v["round"] == round && v["project"] == self.project.to_string(),
+            "Missing or mismatched Live drive response"
+        );
+        ensure!(v["unchanged"].is_boolean(), "Missing Live drive result");
+        if v["unchanged"] == false {
+            return Err(checks::Stop::ChangedFiles
+                .error("Live drive changed project files. Use a clean build."));
+        }
+        serde_json::from_value(v["observation"].take()).context("Missing Live drive observation")
+    }
+
+    async fn execute(
+        &self,
+        checkout: &Checkout,
+        tree: &str,
+        script: &str,
+        packs: &[String],
+        round: Option<usize>,
+        mode: Verification<'_>,
+    ) -> Result<Value> {
+        let m = &self.machine;
+        let named =
+            round.is_none() && matches!(mode, Verification::Named | Verification::Baseline(_));
+        if let Verification::Baseline(lease) = mode {
+            ensure!(m.bound());
+            lease.authorized().await?;
+        }
+        let probe = m.inspect(&self.state).await;
+        if let Verification::Baseline(lease) = mode {
+            ensure!(
+                lease.matches(self, tree, packs, &probe),
+                "Dev setup changed."
+            );
+        }
+        ensure!(
+            probe["runner"] == true,
+            "{}",
+            probe["detail"]
+                .as_str()
+                .unwrap_or("Remote runner unavailable")
+        );
+        ensure!(
+            packs.iter().all(|p| probe["tools"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == p))),
+            "Install the required add-ons on the dev target."
+        );
+        ensure!(
+            if probe["legacy"] == true {
+                packs
+                    .iter()
+                    .all(|id| PACKS.iter().any(|p| p.id == id && p.version == 1))
+            } else {
+                current(packs, &probe["pack_versions"])
+            },
+            "The runner does not support the saved add-on versions. Check Add-ons."
+        );
+        ensure!(
+            self.revit_year.is_empty()
+                || (probe["setup_test"] == true
+                    && probe["revit_years"]
+                        .as_array()
+                        .is_some_and(|years| years.iter().any(|y| y == &self.revit_year))),
+            "Check the selected Revit year and update the paired runner."
+        );
+        ensure!(
+            round.is_none() || probe["live_drive"] == true,
+            "Update the paired dev runner to enable Live drive."
+        );
+        ensure!(
+            !named || (probe["named_checks"] == true && current(packs, &probe["pack_versions"])),
+            "Update the paired runner to enable named checks."
+        );
+        let pack = checkout.export(tree).await?;
+        let target = m.preflight(&self.state).await?;
+        // Reconfirm the grant just before any project bytes leave the server.
+        let valid = if let Verification::Baseline(lease) = mode {
+            ensure!(target.is_some());
+            lease.authorized().await?;
+            true
+        } else if self.acceptance {
+            crate::acceptance::authorized(&self.db, self.run)
+                .await
+                .is_ok()
+        } else {
+            sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT FROM runs r JOIN conversations c ON r.conversation_id=c.id
+             JOIN members a ON a.project_id=c.project_id AND a.login=c.owner_login
+             JOIN projects p ON p.id=c.project_id JOIN dev_machines d ON d.id=p.machine_id
+             WHERE r.id=$1 AND p.id=$2 AND p.machine_id=$3 AND p.environment_revision=r.environment_revision
+               AND d.revision=$4 AND NOT r.cancel_requested AND r.status='running')"
+        ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.db).await?
+        };
+        ensure!(valid, "Dev settings or project access changed.");
+        let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
+            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len()});
+        // The run and tree are identical across checks, so bind each reply
+        // to the individual invocation without transmitting the label.
+        let invocation = named.then(Uuid::new_v4);
+        if let Some(id) = invocation {
+            header["check_id"] = json!(id);
+        }
+        if !self.revit_year.is_empty() {
+            header["revit_year"] = json!(self.revit_year);
+        }
+        if let Some(round) = round {
+            header["operation"] = json!("drive");
+            header["round"] = json!(round);
+            if m.platform == "linux" {
+                header["setup"] = json!(super::check_setup(packs));
+            }
+        }
+        let v = m
+            .call(&self.state, target.as_ref(), header, pack)
+            .await
+            .context("No verified response from the dev runner")?;
+        if matches!(mode, Verification::Baseline(_)) {
+            ensure!(
+                v["runner_version"] == probe["runner_version"]
+                    && v["busy"] == false
+                    && current(packs, &v["pack_versions"]),
+                "Mismatched setup runner or add-on versions"
+            );
+        }
+        ensure!(
+            v["run"] == self.run.to_string()
+                && v["tree"] == tree
+                && v["ready"] == true
+                && invocation.is_none_or(|id| v["check_id"] == id.to_string()
+                    && v["project"] == self.project.to_string()
+                    && v["busy"] == false
+                    && current(packs, &v["pack_versions"]))
+                && (self.revit_year.is_empty() || v["revit_year"] == self.revit_year),
+            "Mismatched remote verification response"
+        );
+        Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checks_only_the_named_dev_peer() {
+        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.70.1.1"],"Online":true},
+            "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true}}});
+        assert_eq!(tailnet(&state, "work", None).0, Some(true));
+        assert_eq!(tailnet(&state, "100.70.1.1", None).0, Some(true));
+        assert_eq!(tailnet(&state, "release", None).0, Some(false));
+        assert_eq!(tailnet(&state, "other", None).0, None);
+    }
+    #[test]
+    fn pack_requirements_are_enforced() {
+        assert!(validate_packs(&["windows".into()], "linux").is_err());
+        assert!(validate_packs(&["revit".into()], "windows").is_err());
+        assert!(validate_packs(&["windows".into(), "revit".into()], "windows").is_ok());
+        assert!(validate_packs(&["unexpected".into()], "windows").is_err());
+    }
+}

@@ -1,0 +1,76 @@
+/* Botanical field journal. The paired leaves and curved notes echo the index. */
+.layout,
+.deck-root {
+	--radius: 1.1rem 0.25rem;
+}
+.sidebar {
+	background: var(--bg);
+}
+.brand-name::before,
+.callout::before {
+	content: '';
+	display: inline-block;
+	width: 0.7em;
+	height: 0.7em;
+	border-radius: 100% 0;
+	background: var(--tone, var(--accent));
+	margin-right: 0.4em;
+}
+.brand-name::before {
+	display: block;
+	width: 1.25em;
+	height: 1.25em;
+	box-shadow: 0.48em 0.2em 0 -0.16em var(--rule);
+	margin-bottom: 0.65em;
+}
+.tab-nav {
+	padding-inline: 1rem;
+}
+.tab-nav button {
+	padding: 0.8rem 1rem;
+	border-radius: 1.4rem 0.3rem;
+}
+.tab-nav button.active {
+	background: var(--bg-2);
+}
+.tab-num::before {
+	content: counter(section, lower-roman) '.';
+}
+.doc-tab-heading,
+.deck .deck-heading {
+	color: var(--accent);
+	font-weight: 500;
+}
+:is(.tab-panel, .deck-body) h3 {
+	font-weight: 500;
+	font-style: italic;
+	color: var(--accent);
+}
+.callout {
+	position: relative;
+	border: 0;
+	padding: 1.5rem 1.5rem 1.5rem 3.2rem;
+}
+.callout::before {
+	position: absolute;
+	left: 1.45rem;
+	top: 2rem;
+}
+.stat-card {
+	border: 0;
+	background: color-mix(in srgb, var(--tone) 7%, var(--bg-3));
+}
+.stat-value {
+	font-style: italic;
+}
+.task-checkbox {
+	border-radius: 50%;
+}
+.doc-footer {
+	border-top: 3px double var(--rule-soft);
+}
+@media (max-width: 900px) {
+	.brand-name::before {
+		display: none;
+	}
+}

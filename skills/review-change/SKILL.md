@@ -1,0 +1,11 @@
+---
+name: review-change
+description: Review an implementation for regressions and overlapping services using project decisions, feature scope and dev evidence.
+---
+Confirm which candidate is available in this checkout. State the limitation if a referenced patch or linked worktree is absent. Compare changed behavior to the relevant acceptance criteria. Match review depth to the change, likely use and actual risk. Trace the relevant paths through their callers, data ownership and recovery behavior when those affect the intended result. Existing trustworthy checks are useful evidence. Seek focused verification when it materially changes confidence.
+
+Check for overlapping services by following the same operation across callers, even when service names differ. Look for repeated queries, duplicate side effects or competing implementations of the same rule. Check which boundaries protect permissions, ownership or recovery. Where overlap matters, cite both paths, suggest how to reuse, consolidate or optimize the services and explain the benefit. Keep optional cleanup low and nonblocking.
+
+For each actionable finding, give a file and location, the triggering condition, its user-visible consequence and the smallest check that would demonstrate the fix. Label uncertainty explicitly. High findings concern materially wrong behavior, unsafe access, lost data or broken invariants. Medium findings have a concrete normal-use correctness or recovery consequence. Low concerns are bounded improvements when the delivered behavior works. Use judgment about actual impact and likelihood. If no material issues surfaced, say what was checked and what evidence still lacks. In a reviewed delivery, choose whether the result warrants approval, a credible correction, a stall or failure. In an ordinary review, give the operator the recommendation and relevant follow-up.
+
+For Git changes, anchor the comparison to the candidate’s recorded base. Check for local edits and untracked files missing from a commit comparison. A passing check belongs to the tested tree and dev target. If either changed, identify which critical path needs a fresh test. Follow a correction through its original reproduction before suggesting closure.

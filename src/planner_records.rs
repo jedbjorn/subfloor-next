@@ -1,0 +1,144 @@
+//! Shared records from a guarded delivery. The caller locks the project, run
+//! and membership and commits the private receipt in this same transaction.
+//! Only the explicit public fields from REV and PLN cross into the plan.
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+type Tx<'a> = Transaction<'a, Postgres>;
+
+async fn scope(tx: &mut Tx<'_>, run: Uuid) -> Result<(Uuid, Option<Uuid>)> {
+    Ok(sqlx::query_as(
+        "SELECT c.project_id,r.feature_id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 AND r.delivery IS NOT NULL",
+    )
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+async fn changed(tx: &mut Tx<'_>, project: Uuid) -> Result<()> {
+    sqlx::query("UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1")
+        .bind(project)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn flags(
+    tx: &mut Tx<'_>,
+    run: Uuid,
+    items: &[(String, String)],
+) -> Result<Vec<Uuid>> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (project, feature) = scope(tx, run).await?;
+    let mut known: HashMap<String, Uuid> = sqlx::query_as::<_, (String, Uuid)>(
+        "SELECT title_key,flag_id FROM delivery_flags WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
+    let before = known.len();
+    let mut ids = Vec::new();
+    for (title, body) in items {
+        // REV reuses the issue title across rounds. Keep the first published
+        // details and any subsequent human edits, including resolution.
+        let key = title
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let id = if let Some(id) = known.get(&key) {
+            *id
+        } else {
+            let id = sqlx::query_scalar(
+                "WITH raised AS (
+                    INSERT INTO flags(project_id,feature_id,title,body) VALUES($1,$2,$3,$4)
+                    RETURNING id
+                ) INSERT INTO delivery_flags(run_id,title_key,flag_id)
+                SELECT $5,$6,id FROM raised RETURNING flag_id",
+            )
+            .bind(project)
+            .bind(feature)
+            .bind(title.trim())
+            .bind(body)
+            .bind(run)
+            .bind(&key)
+            .fetch_one(&mut **tx)
+            .await?;
+            known.insert(key, id);
+            id
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if known.len() != before {
+        changed(tx, project).await?;
+    }
+    Ok(ids)
+}
+
+fn title<'a>(body: &'a str, fallback: &'a str) -> &'a str {
+    // Use the public heading or a short lead sentence. Never use the chat title.
+    let first = body.trim_start().lines().next().unwrap_or_default();
+    let heading = if first.starts_with('#') {
+        first.trim_start_matches('#').trim()
+    } else {
+        first
+            .split_once(". ")
+            .map_or(first, |(lead, _)| lead)
+            .trim()
+    };
+    if heading.is_empty() || (!first.starts_with('#') && heading.len() > 100) {
+        return fallback;
+    }
+    &heading[..heading.floor_char_boundary(240)]
+}
+
+pub(crate) async fn conclude(tx: &mut Tx<'_>, run: Uuid, spec: &str, docs: &str) -> Result<Value> {
+    if let Some(ids) = sqlx::query_scalar(
+        "SELECT jsonb_build_object('spec_id',spec_id,'doc_id',doc_id)
+         FROM delivery_documents WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await?
+    {
+        return Ok(ids);
+    }
+    ensure!(
+        !spec.trim().is_empty() && !docs.trim().is_empty(),
+        "Missing sprint documents."
+    );
+    let (project, feature) = scope(tx, run).await?;
+    // Freeze the exact governing PLN text, never an operator's draft. Insert
+    // both records and the private links without touching roadmap status.
+    let (spec_id, doc_id): (Uuid, Uuid) = sqlx::query_as(
+        "WITH frozen AS (
+            INSERT INTO documents(project_id,feature_id,title,body,kind,frozen)
+            VALUES($1,$2,$3,$4,'spec',true) RETURNING id
+        ), guide AS (
+            INSERT INTO documents(project_id,feature_id,title,body,kind)
+            VALUES($1,$2,$5,$6,'doc') RETURNING id
+        ) INSERT INTO delivery_documents(run_id,spec_id,doc_id)
+        SELECT $7,frozen.id,guide.id FROM frozen,guide RETURNING spec_id,doc_id",
+    )
+    .bind(project)
+    .bind(feature)
+    .bind(title(spec, "Sprint specification"))
+    .bind(spec)
+    .bind(title(docs, "How it works"))
+    .bind(docs)
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?;
+    changed(tx, project).await?;
+    Ok(json!({"spec_id":spec_id, "doc_id":doc_id}))
+}

@@ -1,0 +1,152 @@
+//! A question is a terminal result of an existing assignment. It never
+//! enqueues a turn and has no independent conversation or delivery lifecycle.
+use crate::{
+    Api, App,
+    auth::{LOCAL, Operator},
+};
+use axum::{
+    Json,
+    extract::{Extension, Path, State},
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub const GUIDANCE: &str = "Only if you need an operator decision to proceed, end the final reply with one standalone line starting \"Question for you:\" and the specific question.\n";
+pub const WAITING: &str = "Stopped for your decision.";
+
+// Called only on a successful provider's final reply, outside the JSON-only
+// handoffs. A quoted example or an unfinished code block is not a request.
+pub fn question(answer: &str) -> Option<String> {
+    let answer = answer.trim_end();
+    let (before, last) = answer.rsplit_once('\n').unwrap_or(("", answer));
+    let text = last.strip_prefix("Question for you:")?.trim();
+    if text.is_empty()
+        || text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return None;
+    }
+    let mut fence = None;
+    for line in before.lines() {
+        let line = line.trim();
+        if let Some((marker, width)) = fence {
+            if line.len() >= width && line.trim_matches(marker).is_empty() {
+                fence = None;
+            }
+        } else if line.starts_with("```") || line.starts_with("~~~") {
+            let marker = line.as_bytes()[0] as char;
+            fence = Some((marker, line.len() - line.trim_start_matches(marker).len()));
+        }
+    }
+    if fence.is_some() {
+        return None;
+    }
+    let mut question: String = text.chars().take(360).collect();
+    if question.len() < text.len() {
+        question.pop();
+        question.push('…');
+    }
+    Some(question)
+}
+
+pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    let groups = sqlx::query_as::<_, (String, i64, Value)>(
+        "WITH items AS (
+            SELECT i.*,q.id AS live_question_id,q.question AS live_prompt,run_ms(q.expires_at) AS expires_ms,
+                CASE WHEN i.question IS NOT NULL OR q.id IS NOT NULL THEN 'questions'
+                WHEN i.status IN ('queued','running') THEN 'active' ELSE 'recent' END AS bucket
+            FROM check_in i LEFT JOIN pending_questions q ON q.run_id=i.id WHERE i.owner_login=$1
+        ), ranked AS (
+            SELECT *,row_number() OVER (PARTITION BY bucket ORDER BY live_question_id IS NOT NULL DESC,updated_at DESC,id DESC) AS position
+            FROM items
+        )
+        SELECT bucket,count(*),jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+            'id',r.id,'project_id',r.project_id,'project_name',p.name,
+            'conversation_id',r.conversation_id,'title',left(r.title,640),'role',r.role,
+            'work_ref',w.work_ref,'feature_ref',w.feature_ref,
+            'kind',r.kind,'status',r.status,'progress',left(r.progress,240),
+            'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t
+                WHERE t.id=r.id AND t.setup_grant IS NOT NULL) END,
+            'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
+            'question',coalesce(r.live_prompt,r.question),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested
+        )) ORDER BY position) FILTER (WHERE position<=100)
+        FROM ranked r LEFT JOIN projects p ON p.id=r.project_id
+        LEFT JOIN runs t ON position<=100 AND t.id=r.id
+        LEFT JOIN work_references w ON w.run_id=coalesce(t.job_parent,t.id)
+            AND w.conversation_id=r.conversation_id AND w.project_id=r.project_id AND w.owner_login=r.owner_login
+        GROUP BY bucket",
+    )
+    .bind(login)
+    .fetch_all(&app.db)
+    .await?;
+    let mut result = json!({"questions":[],"active":[],"recent":[],
+                            "totals":{"questions":0,"active":0,"recent":0}});
+    for (name, count, items) in groups {
+        result["totals"][&name] = json!(count);
+        result[&name] = items;
+    }
+    Ok(Json(result))
+}
+
+pub async fn set_aside(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    // A delayed second tab may name a superseded question. Only ever
+    // update that exact run, never the chat's current or future turn.
+    let changed = sqlx::query_scalar::<_, bool>(
+        "WITH owned AS (
+            SELECT r.id,r.question_set_aside FROM runs r JOIN conversations c ON r.conversation_id=c.id
+            WHERE r.id=$1 AND c.owner_login=$2 AND r.question IS NOT NULL
+              AND ((c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3)
+                OR EXISTS (SELECT FROM members m WHERE m.project_id=c.project_id
+                           AND m.login=c.owner_login FOR SHARE))
+            FOR UPDATE OF r
+         ), dismissed AS (
+            UPDATE runs SET question_set_aside=true FROM owned
+            WHERE runs.id=owned.id AND NOT owned.question_set_aside
+         )
+         SELECT NOT question_set_aside FROM owned",
+    )
+    .bind(id)
+    .bind(&login)
+    .bind(LOCAL)
+    .fetch_one(&app.db)
+    .await?;
+    if changed {
+        app.private_changed(&login);
+    }
+    Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_standalone_final_signal() {
+        for answer in [
+            "Anything else?",
+            "Question for you: Which one?\nDone.",
+            "Question for you:  \n",
+            "The example is Question for you: Which one?",
+            "> Question for you: Which one?",
+            "    Question for you: Which one?",
+            "```text\nQuestion for you: Example?",
+            "~~~\nQuestion for you: Example?",
+            "Question for you: First\rSecond",
+            "Question for you: First\u{2028}Second",
+            "Question for you: First\0Second",
+        ] {
+            assert_eq!(question(answer), None, "{answer}");
+        }
+        let answer =
+            "```\nQuestion for you: Example?\n```\r\nQuestion for you:  Which tax rate? \r\n \n";
+        assert_eq!(question(answer).as_deref(), Some("Which tax rate?"));
+        let long = question(&format!("Question for you: {}", "水".repeat(400))).unwrap();
+        assert_eq!(long.chars().count(), 360);
+        assert!(long.ends_with('…'));
+    }
+}

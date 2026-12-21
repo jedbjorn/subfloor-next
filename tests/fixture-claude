@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Disposable Claude Code stand-in. Never calls a provider or reads a login."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import select
+import uuid
+
+args = sys.argv[1:]
+if args == ["auth","status"]:
+    print('{"loggedIn":true,"email":"sensitive@example.test","authMethod":"api_key"}')
+    sys.exit(0)
+if args == ["--help"]:
+    print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
+          "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
+          "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence")
+    sys.exit(0)
+
+
+def option(name):
+    return args[args.index(name) + 1]
+
+
+reviewing = Path("candidate/.test-repository").is_file() and Path("changes.patch").is_file()
+snapshot = option("--tools") == ""
+if snapshot:
+    assert Path.cwd().parent.name == "runner-scratch" and not list(Path.cwd().iterdir())
+else:
+    assert Path("candidate/.test-repository" if reviewing else ".test-repository").read_text() == "Subfloor integration test"
+assert all(name in args for name in (
+    "--print", "--verbose", "--restricted", "--safe-mode",
+    "--disable-slash-commands", "--strict-mcp-config", "--no-chrome"))
+assert not set(args).intersection({"--dangerously-skip-permissions", "--continue", "--allowedTools", "--allowed-tools"})
+interactive = "--permission-prompt-tool" in args
+if interactive:
+    assert not (snapshot or reviewing)
+    assert option("--permission-prompts") == "host" and option("--permission-prompt-tool") == "stdio"
+else:
+    assert option("--permission-prompts") == "none"
+mode = option("--permission-mode")
+readonly = mode != "acceptEdits"
+if readonly:
+    assert mode == ("manual" if interactive else "dontAsk")
+else:
+    assert not (snapshot or reviewing)
+files = "" if snapshot else ("Read,Glob,Grep" if readonly else "Read,Glob,Grep,Edit,Write")
+assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
+assert option("--output-format") == "stream-json"
+assert json.loads(option("--settings"))["disableAllHooks"]
+assert not set(os.environ).intersection({
+    "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
+assert option("--input-format") == "stream-json" and "--replay-user-messages" in args
+def receive_user():
+    data = json.loads(sys.stdin.readline())
+    assert data["type"] == "user" and data["message"]["role"] == "user"
+    return str(uuid.UUID(data["uuid"])),data["message"]["content"]
+
+
+def emit(kind, **kwargs):
+    print(json.dumps({"type":kind, "session_id":session, **kwargs}),flush=True)
+
+
+key,prompt = receive_user()
+advice = prompt.startswith("Subfloor. DEV helper.")
+assert ("--no-session-persistence" in args) is advice
+if advice:
+    assert snapshot and option("--max-turns") == "1"
+
+request = prompt.split("Current operator request:\n")[-1]
+repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
+if reviewing or repairing:
+    import fixture_delivery
+    request = ""
+assigned=None
+if "\nAssigned unit: " in prompt:
+    import fixture_units
+    assigned=fixture_units.assignment(prompt)
+    if fixture_units.WAIT in assigned["task"]:
+        request="Long running"
+resumed = "--resume" in args
+if request.startswith("DEV_CONTEXT"):
+    assert prompt.count("You are a builder.") == int(not resumed)
+    assert "Host verification command: " in prompt and "PLN spec: " in prompt
+    assert "\nAfter planning: " not in prompt
+if "require resume" in request:
+    assert resumed
+if "require fresh" in request:
+    assert not resumed
+session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
+permissions = dict(cwd=str(Path.cwd()), tools=[] if snapshot else option("--tools").split(","),
+                   permissionMode="default" if mode == "manual" else mode, mcp_servers=[], additional_directories=[])
+emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if "Choose report sections" in request:
+    assert interactive
+    fields = [dict(header="Sections", question="Which sections should the report include?",
+                   options=[dict(label="Overview", description="Summarize key findings."),
+                            dict(label="Trends", description="Compare results over time.")], multiSelect=True)]
+    tool = dict(type="tool_use", id="toolu_sections", name="AskUserQuestion", input={"questions":fields})
+    emit("assistant", message={"role":"assistant", "content":[tool]}, user_message_uuid=key,
+         user_message_uuids=[key], parent_tool_use_id=None)
+    request_id = str(uuid.uuid4())
+    control = dict(subtype="can_use_tool", tool_name=tool["name"], display_name=tool["name"],
+                   input=tool["input"], tool_use_id=tool["id"], requires_user_interaction=True)
+    print(json.dumps(dict(type="control_request", request_id=request_id, request=control)), flush=True)
+    event = json.loads(sys.stdin.readline())
+    assert event["type"] == "control_response"
+    response = event["response"]
+    assert response["request_id"] == request_id and response["subtype"] == "success"
+    decision = response["response"]
+    if decision["behavior"] == "allow":
+        answer = decision["updatedInput"]["answers"][fields[0]["question"]]
+        assert answer and decision == dict(behavior="allow", updatedInput=dict(
+            questions=fields, answers={fields[0]["question"]:answer}))
+    else:
+        assert decision["behavior"] == "deny" and "updatedInput" not in decision
+if "report usage" in request:
+    emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
+         "rateLimitType":"five_hour","resetsAt":int(time.time())+3600,"utilization":.94 if "high usage" in request else .22})
+if resumed:
+    print(json.dumps({"type": "result", "subtype": "success", "session_id": session,
+                      "num_turns": 0, "is_error": False, "result": "prior notification"}))
+if "native compact" in request:
+    print(json.dumps({"type": "system", "subtype": "compact_boundary", "session_id": session}))
+if "mismatch session" in request:
+    session = str(uuid.uuid4())
+updates = []
+if "hold for steering" in request or request.startswith("Long running"):
+    emit("assistant",message={"content":[{"type":"text","text":"I’m checking the input amounts."},
+         {"type":"thinking","thinking":"private reasoning"},{"type":"tool_use","input":"private tool"}]})
+    deadline = time.monotonic() + (120 if request.startswith("Long running") else 4)
+    while select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
+        event = json.loads(sys.stdin.readline())
+        assert event["type"] == "control_request" and event["request"] == {"subtype":"interrupt"}
+        emit("control_response",response={"request_id":event["request_id"], "subtype":"success"})
+        emit("result",subtype="error_during_execution",is_error=True,num_turns=1)
+        previous = key
+        key,message = receive_user()
+        assert key == event["request_id"]
+        updates.append(message)
+        emit("system",subtype="init",user_message_uuids=[key],**permissions)
+        emit("result",subtype="success",num_turns=1,is_error=False,result="private tool answer",
+             user_message_uuids=[key],parent_tool_use_id="child")
+        emit("result",subtype="success",num_turns=1,is_error=False,result="stale answer",
+             user_message_uuids=[previous])
+        if "finish now" in message:
+            break
+
+if assigned:
+    answer=fixture_units.deliver(prompt,assigned,readonly,resumed)
+elif readonly:
+    if snapshot:
+        assert not resumed and (advice or prompt.startswith("Subfloor. Role PLN. Stream split."))
+    if advice:
+        sys.dont_write_bytecode = True
+        import helpers
+        answer = helpers.advice(prompt)
+    elif reviewing:
+        assert not resumed
+        if "REV_UNCHANGED_READ" in prompt:
+            path=Path.cwd()/"candidate/calculator.py"
+            emit("user", message={"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"toolu_read","content":path.read_text()}]},
+                tool_use_result={"type":"text","file":{"filePath":str(path),"content":path.read_text()}})
+        if "REV_LARGE_READ" in prompt:
+            path = Path.cwd()/"changes.patch"
+            excerpt = path.read_text()[:4096]
+            assert "+    return a + b" in excerpt
+            emit("user", message={"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"toolu_read","content":excerpt}]},
+                tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
+        answer = fixture_delivery.review(prompt)
+    else:
+        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
+else:
+    source = Path("calculator.py")
+    assert Path(".git").is_file()
+    if "Show the correct total on two-line estimates." in request:
+        import report_case
+        Path("test_estimate.py").write_text(report_case.TEST)
+    elif "REV_UNCHANGED" not in request:
+        source.write_text(source.read_text().replace("a - b", "a + b"))
+    if "REV_BLIND" in request or "REV_LARGE_READ" in request:
+        Path("long.txt").write_text("long fixture file\n"*5000)
+    if "REV_BINARY" in request:
+        Path("artifact.bin").write_bytes(b"test\0data")
+    if "GIT_HANDOFF" in request:
+        Path("deleted.bin").unlink()
+        Path("old name.txt").rename("new name.txt")
+        Path("calculator link").symlink_to("calculator.py")
+        source.chmod(0o755)
+    if "GIT_OVERSIZE" in request:
+        with Path("large.bin").open("wb") as file:
+            file.truncate(64 * 1024 * 1024)
+    if "REV_LATER" in request:
+        source.write_text(source.read_text()+"# later edit\n")
+    if "REV_BURST" in request:
+        for i in range(900):
+            emit("assistant", message={"content":[{"type":"text","text":"Checking inputs."}]})
+        for bucket,usage in (("five_hour",.94),("seven_day",.19)):
+            emit("rate_limit_event",rate_limit_info={"status":"allowed_warning",
+                "rateLimitType":bucket,"resetsAt":int(time.time())+3600,"utilization":usage})
+    answer = fixture_delivery.repair(prompt) if repairing else (
+        "Added a regression test for the estimate total." if Path("test_estimate.py").exists()
+        else "Claude updated calculator.py in the conversation checkout.")
+
+if updates:
+    answer += " Applied " + " / ".join(updates)
+if "CHECK_IN_QUESTION" in request:
+    import checkin
+    answer = checkin.final(prompt, request, resumed, answer)
+print(json.dumps({
+    "type": "result", "subtype": "success", "is_error": False, "result": answer,
+    "session_id": session, "num_turns": 1,
+    "user_message_uuids": [key],
+    "usage": {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11},
+    "modelUsage": {"claude-fixture": {}},
+    "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
+}))

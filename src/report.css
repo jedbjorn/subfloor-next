@@ -1,0 +1,155 @@
+:root {
+    --ink: #142639;
+    --text: #32485f;
+    --muted: #54677b;
+    --line: #d7e1eb;
+    --accent: #165fb1;
+    --green: #08684d;
+    --rust: #9c3d1a;
+    --faint: #f3f7fb;
+    font: 16px/1.55 system-ui, sans-serif;
+    color: var(--text);
+    background: #eaf0f6;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, figure, p, dl, dd, pre { margin: 0 }
+main {
+    max-width: 59rem;
+    margin: 2rem auto;
+    background: white;
+    padding: 0 clamp(1.25rem, 6vw, 4rem);
+    box-shadow: 0 0.6rem 3rem #14263912;
+    overflow-wrap: anywhere;
+}
+header, .brand, nav, .line, .checks, .links, footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .55rem 1rem;
+}
+header, .line, footer { justify-content: space-between }
+header {
+    color: white;
+    background: #132d49;
+    margin: 0 clamp(-4rem, -6vw, -1.25rem);
+    padding: 1.15rem clamp(1.25rem, 6vw, 4rem);
+}
+.brand { font-weight: 700; font-size: 1.125rem; gap: .6rem }
+.brand svg { width: 1.75rem; height: 1.75rem }
+.brand span, nav { font-size: .875rem; font-weight: 500; color: #d0e3fa }
+.brand span { padding-left: .8rem; border-left: 1px solid #6a8199 }
+a { color: var(--accent); text-underline-offset: .22em; text-decoration-color: #9ab6cf }
+a:hover { text-decoration-color: currentColor }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: .2rem }
+nav a { color: white }
+.save { padding: .4rem .8rem; border: 1px solid #7396bf; border-radius: .4rem; text-decoration: none }
+.save:hover { background: #2d4d70 }
+article, section { padding-block: 2rem; border-bottom: 1px solid var(--line) }
+.intro { padding-top: 2.4rem; border: none; padding-bottom: 0 }
+.line, footer, figcaption, .note, .byline { color: var(--muted); font-size: .875rem }
+.overline, dt { font-weight: 650; text-transform: uppercase; letter-spacing: .09em; font-size: .75rem }
+.overline { color: var(--accent) }
+h1, h2, h3, strong, dd { color: var(--ink) }
+h1 { font-size: clamp(2rem, 5vw, 3.125rem); line-height: 1.08; letter-spacing: -.042em; margin-top: .8rem; text-wrap: balance }
+h2 { font-size: 1.375rem; line-height: 1.35; letter-spacing: -.02em }
+h2 span { color: var(--muted); font-weight: 450 }
+h3 { margin-top: 1.3rem; font-size: 1rem }
+p, pre { white-space: pre-wrap; tab-size: 4; unicode-bidi: plaintext }
+p, .note { margin-top: .85rem }
+.summary { font-size: 1.16rem; line-height: 1.6 }
+dl {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: var(--faint);
+    margin-top: 1.7rem;
+    padding: 1rem 0;
+    border-block: 1px solid var(--line);
+}
+dl div { padding-inline: 1.4rem; border-left: 1px solid var(--line) }
+dl div:first-child { border: none }
+dt { color: var(--muted); letter-spacing: .04em }
+dd { font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums }
+.checks, .links { margin-top: .75rem; font-size: .9rem; font-weight: 550 }
+.checks a[download] { margin-left: auto }
+.links:empty { display: none }
+.pass, .fix { padding: .2rem .65rem; border-radius: .35rem; background: #e2f5ee }
+.pass, .passed { color: var(--green) }
+.fix, .failed, .notice { color: var(--rust) }
+.fix, .notice { background: #fff0e4 }
+.notice { padding: .55rem .85rem }
+figure { margin: 1.25rem 0 1rem }
+img, video {
+    display: block;
+    width: 100%;
+    max-height: 80vh;
+    object-fit: contain;
+    border: 1px solid var(--line);
+    border-radius: .6rem;
+}
+figcaption { margin-top: .4rem }
+.finding { padding-left: 1rem; border-left: .2rem solid var(--line); margin-block: 1rem }
+.finding p, .records p, h3 + .note { margin-top: .25rem }
+.unit { padding-left: 1rem; border-left: .2rem solid var(--line) }
+.unit p, .unit .note { margin-top: .4rem }
+.unit b { color: var(--ink); font-size: .9em }
+.trees { display: flex; flex-wrap: wrap; gap: .25rem 1rem }
+.timing {
+    border-collapse: collapse;
+    width: 100%;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+    font-size: .9rem;
+    margin-top: 1rem;
+}
+.timing th, .timing td { padding: .5rem .65rem; border-bottom: 1px solid var(--line) }
+.timing th { font-weight: 600 }
+.timing thead { background: var(--faint); color: var(--muted) }
+.timing small { display: block; color: var(--muted); font-weight: 400; font-size: .93em }
+.timing .early { color: var(--accent) }
+.receipts caption { color: var(--muted); text-align: left; padding-bottom: .4rem }
+.receipts td:last-child { color: var(--muted); font-size: .93em }
+code, pre { font-family: ui-monospace, monospace; font-size: .92em }
+pre { margin-top: .45rem; background: var(--faint); padding: 1rem; font-size: .825rem }
+:target { scroll-margin-block: 1rem }
+h3:target + pre, article:target h2 { border-left: 3px solid var(--accent); padding-left: .65rem }
+footer { padding-block: 1.4rem }
+@media screen and (max-width: 45rem) {
+    main { margin: 0 auto }
+    header { gap: .8rem; padding-block: 1rem }
+    nav { width: 100%; justify-content: space-between }
+    article, section, .intro { padding-top: 1.5rem }
+    .summary { font-size: 1.05rem }
+    dl { grid-template-columns: 1fr 1fr; gap: .8rem 0 }
+    dl div { padding-inline: .85rem }
+    dl div:nth-child(odd) { border: none }
+    .checks a[download] { margin: 0 }
+    .checks, .links { column-gap: .85rem }
+    .checks a, .links a { padding-block: .2rem }
+    .line { gap: .45rem }
+    .units h2 { text-wrap: balance }
+    .unit code { display: block; font-size: .875em }
+    .timing { font-size: .8125rem; line-height: 1.4 }
+    .timing th, .timing td { padding: .55rem .25rem; overflow-wrap: normal }
+    .receipts th:first-child { overflow-wrap: anywhere }
+    .receipts td:last-child { width: 7em }
+    pre { padding: .65rem }
+}
+@page { margin: 15mm }
+@media print {
+    :root { background: white; font-size: 10pt }
+    main { box-shadow: none; margin: 0; max-width: none; padding: 0 }
+    header { margin: 0; padding: 0 0 .75rem; background: transparent; border-bottom: 1.5pt solid var(--ink) }
+    header, .brand span, nav, a { color: inherit; text-decoration: none }
+    header a, footer a, .links a[href^="#"], a[download] { display: none }
+    .intro, article, section { padding-top: 1rem }
+    article, section { padding-bottom: 1rem }
+    h1 { font-size: 25pt }
+    h2 { font-size: 15pt }
+    dl, figure { margin-top: .85rem }
+    .line, .checks, h2, h3, dt { break-after: avoid }
+    .finding, figure, dl, .note, .execution, .unit, .receipts { break-inside: avoid }
+    img, video { max-height: 92mm; border-radius: 0 }
+    article + article { break-before: page }
+    pre { padding: .4rem .65rem; border-left: 2px solid var(--line) }
+    p, pre { orphans: 3; widows: 3 }
+}

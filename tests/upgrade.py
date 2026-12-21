@@ -1,0 +1,214 @@
+"""Upgrade an isolated copy of the previous Linux package to this host.
+
+Usage: python3 tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]
+Uses no model login and never opens an operator's state directory.
+"""
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+import launcher
+
+
+def check(previous, candidate, base):
+    port=launcher.port()
+    addr=f"http://127.0.0.1:{port}/"
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    state=base/"state"
+    env={"PATH":os.environ["PATH"],"HOME":str(base),"SF_STATE":str(state),"SF_PORT":str(port),
+         "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false"}
+    def host(tree, command):
+        subprocess.run(["scripts/subfloor",command],cwd=tree,env=env,check=True,timeout=45)
+    def call(path,body=None):
+        data=None if body is None else json.dumps(body).encode()
+        with opener.open(urllib.request.Request(addr+"api/"+path,data,headers={"Content-Type":"application/json"}),timeout=10) as res:
+            return json.load(res)
+    def sql(query):
+        subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-c",query],
+                       env={**env,"PGHOST":str(state/"pg"),"PGDATABASE":"postgres"},check=True)
+    def fingerprint():
+        # Compare user data and schema from this fixture's private PostgreSQL socket.
+        fields = ["_sqlx_migrations", "projects", "decisions", "conversations", "runs"]
+        if has_records:
+            fields += ["model_presets"]
+        query = "SELECT " + ", ".join(
+            f"(SELECT json_agg(row_to_json(r) ORDER BY row_to_json(r)::text) FROM {table} AS r)"
+            for table in fields)
+        return subprocess.check_output(["psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c", query],
+                       env={**env, "PGHOST":str(state/"pg"), "PGDATABASE":"postgres"},timeout=15)
+    # Use foreground serve for the restart and recovery checks.
+    def start(tree):
+        proc=subprocess.Popen(["scripts/subfloor","serve"],cwd=tree,env=env)
+        import time
+        for _ in range(120):
+            try:
+                assert proc.poll() is None
+                call("status")
+                return proc
+            except OSError:
+                time.sleep(.1)
+        proc.terminate()
+        proc.wait(timeout=15)
+        raise AssertionError("Startup timed out")
+    def stop(tree,proc):
+        proc.terminate()
+        proc.wait(timeout=20)
+        host(tree,"stop")
+
+    host(previous,"start")
+    try:
+        p=call("projects",{"path":str(base/"repo"),"create":True})["id"]
+        second=call("projects",{"path":str(base/"second"),"create":True})["id"]
+        sql(f"UPDATE projects SET dev='Old VM',verify='echo old-check' WHERE id='{second}'")
+        call("preferences",{"profile":"Compact","style":"Sepia"})
+        decision=call(f"projects/{p}/decisions",{"body":"Preserve this rule"})["id"]
+        has_records="plan_revision" in call("state")["projects"][0]
+        if has_records:
+            # 0.2 allowed links to multiple generations and kept proposals
+            # pending even after another replacement had been published.
+            records=f"projects/{second}"
+            first=call(records+"/decisions",{"body":"Legacy rule"})["id"]
+            card={"title":"Carried feature","status":"next","decisions":[first]}
+            feature=call(records+"/features",card)["id"]
+            sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
+                    VALUES('{second}','local','Obsolete proposal','proposed','{first}')""")
+            middle=call(records+"/decisions",{"body":"Second rule","supersedes":first})["id"]
+            final=call(records+"/decisions",{"body":"Current rule","supersedes":middle})["id"]
+            call(records+"/features",{**card,"title":"Already linked","decisions":[first,middle,final]})
+            rev=next(p["plan_revision"] for p in call("state")["projects"] if p["id"]==second)
+            sql("""INSERT INTO model_presets(login,role,workload,provider,model,effort)
+                VALUES ('local','DEV','big','codex','sample','high');
+            UPDATE operators SET codex_cache='{"models":[],"windows":[{"bucket":"codex","minutes":300,"used":51,"reset":1900000000}]}',
+                codex_checked_at=now() WHERE login='local'""")
+        sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+              VALUES ('{p}','local','Earlier thread','DEV') RETURNING id)
+              INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
+              SELECT id,'ask','Original request','Earlier answer','running','Local','' FROM c""")
+        # A first-generation host has no newer queue or job tables.
+        # Even here, install must wait for outstanding work to finish.
+        launcher.launch(candidate, "install", env, "busy")
+        assert call("state?project="+p)["runs"][0]["status"] == "running"
+        assert not (base / ".local/share/applications/dev.subfloor.next.local.desktop").exists()
+        sql("UPDATE runs SET status='complete' WHERE prompt='Original request'")
+        previous_data = fingerprint()
+        launcher.install_running(candidate, env, state)
+    finally:
+        if (state/"subfloord.pid").exists() or (state/"postgres/postmaster.pid").exists():
+            host(previous,"stop")
+        launcher.reap()
+    print("✓ Install refused active work, then stopped the old host and its managed database.")
+
+    # Keep a complete, cold backup. Clients and daemon keep the same absolute paths.
+    backup = base / "before-upgrade"
+    assert not (state/"postgres/postmaster.pid").exists()
+    shutil.copytree(state, backup, symlinks=True)
+    for i in range(2):
+        proc=start(candidate)
+        try:
+            if i==0:
+                # Foreground serve has no launcher PID file.
+                launcher.launch(candidate, "install", env, "already uses port")
+                assert proc.poll() is None
+            snapshot=call("state?project="+p)
+            assert snapshot["project_id"]==p and snapshot["decisions"][0]["id"]==decision
+            assert snapshot["runs"][0]["answer"]=="Earlier answer"
+            original=snapshot["runs"][0]
+            assert original.get("inputs")==[] and not original["input_open"]
+            assert original.get("jobs")==[] and original["job_wake"]=="off"
+            assert not original["lead_policy"] and not original["route_reason"]
+            other=call("state?project="+second)
+            targets=call(f"projects/{second}/environments")["environments"]
+            old=next(t for t in targets if t["active"])
+            assert old["name"]=="Old VM" and old["kind"]=="vm" and old["platform"]=="unknown"
+            assert not old["address"] and not old["has_runner"] and old["verify"]=="echo old-check"
+            assert any(t["kind"]=="local" and not t["verify"] for t in targets)
+            if has_records:
+                cards=call(records+"/plan")["features"]
+                assert len(cards)==2 and any(c["id"]==feature for c in cards)
+                assert all(c["decisions"]==[final] and c["revision"]==2 for c in cards)
+                assert [d["id"] for d in other["decisions"]]==[final]
+                assert next(p["plan_revision"] for p in other["projects"] if p["id"]==second)==rev+1
+                assert other["presets"][0]["model"]=="sample"
+                assert snapshot["presets"][0]["model"]==("sample" if i==0 else "edited")
+                assert call("models")["cache"]["data"]["windows"][0]["used"]==51
+            else:
+                assert not other["presets"] and not snapshot["presets"]
+            appearance={"profile":"Compact","style":"Sepia","theme":"Dark","history_kib":256}
+            converter={"converter_profile":"deck","converter_style":"canopy","converter_direct":True}
+            defaults={"converter_profile":"doc","converter_style":"dossier","converter_direct":False}
+            assert snapshot["preferences"]==other["preferences"]=={**appearance,**(converter if i else defaults)}
+            with opener.open(addr,timeout=10) as page:
+                html=page.read().decode()
+                import re
+                asset=re.search('src="(/assets/[^"]+\\.js)"',html)[1]
+                assert b"Roadmap" in opener.open(addr+asset.lstrip("/"),timeout=10).read()
+            if i==0:
+                call("preferences",converter)
+                call("preferences",{"profile":"Compact","style":"Sepia"})
+                call(f"projects/{p}/features",{"title":"New feature","status":"next"})
+                fresh=call("projects",{"path":str(base/"fresh"),"create":True})["id"]
+                assert not call("state?project="+fresh)["presets"]
+                if has_records:
+                    call(f"projects/{p}/presets",{"role":"DEV","workload":"big","provider":"codex","model":"edited"})
+            assert len(call(f"projects/{p}/plan")["features"])==1
+        finally:
+            stop(candidate,proc)
+    print("✓ Upgrade preserved earlier data, isolated model defaults and kept old VM labels unpaired. Restart passed.")
+
+    # Rehearse a rollback without exposing a migrated database to the older host.
+    assert not (state/"postgres/postmaster.pid").exists()
+    newer = base / "after-upgrade"
+    state.rename(newer)
+    shutil.copytree(backup, state, symlinks=True)
+    proc = start(previous)
+    try:
+        assert {item["id"] for item in call("state")["projects"]} == {p, second}
+        assert fingerprint() == previous_data, "The old state changed after restore"
+    finally:
+        stop(previous,proc)
+
+    # The backup and work saved after cutover must both remain usable.
+    state.rename(base/"recovered")
+    newer.rename(state)
+    proc = start(candidate)
+    try:
+        assert {item["id"] for item in call("state")["projects"]} == {p, second, fresh}
+        assert call("state?project="+p)["preferences"] == {**appearance, **converter}
+        assert call(f"projects/{p}/plan")["features"][0]["title"] == "New feature"
+    finally:
+        stop(candidate,proc)
+    print("✓ Restored the pre-upgrade backup on the prior release, then reopened later work on the new host.")
+
+    # Without a worker, queued work stays queued. An idle-looking port
+    # must not hide it, even when only the private database is running.
+    host(candidate, "db")
+    postmaster = state / "postgres/postmaster.pid"
+    try:
+        postgres = Path("/proc", postmaster.read_text().splitlines()[0], "exe")
+        sql("UPDATE runs SET status='queued' WHERE prompt='Original request'")
+        launcher.launch(candidate, "install", env, "busy")
+        assert postgres.exists()
+        sql("UPDATE runs SET status='complete' WHERE prompt='Original request'")
+        launcher.launch(candidate, "install", env)
+        assert not postgres.exists() and not postmaster.exists()
+    finally:
+        if postmaster.exists():
+            host(candidate, "stop")
+    print("✓ Install checked queued work before stopping a standalone managed database.")
+
+
+if __name__=="__main__":
+    if not __debug__ or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
+        sys.exit("Run with assertions and Linux child process reaping available.")
+    with tempfile.TemporaryDirectory(prefix="sf-upgrade-") as tmp:
+        base=Path(tmp)
+        previous=launcher.unpack(sys.argv[1],base/"previous")
+        candidate=launcher.unpack(sys.argv[2],base/"candidate") if len(sys.argv)>2 else launcher.ROOT
+        check(previous,candidate,base)
+        launcher.reap()

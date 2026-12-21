@@ -1,0 +1,19 @@
+# Source from the repository root. Respect an existing system toolchain.
+if [[ -x "$PWD/.local/cargo/bin/cargo" ]]; then
+    export CARGO_HOME="$PWD/.local/cargo" RUSTUP_HOME="$PWD/.local/rustup"
+    export PATH="$CARGO_HOME/bin:$PATH"
+fi
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+export SF_STATE="${SF_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next}"
+export SF_PORT="${SF_PORT:-39170}"
+SF_VERSION=0.3.2
+export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
+if [[ -x "$PWD/bin/subfloord" ]]; then
+    SF_HOST="$PWD/bin/subfloord"
+    SF_CLI="$PWD/bin/sf"
+    SF_CLIENT="$PWD/bin/subfloor-desktop"
+else
+    SF_HOST="$PWD/target/debug/subfloord"
+    SF_CLI="$PWD/target/debug/sf"
+    SF_CLIENT="$PWD/desktop/target/debug/subfloor-desktop"
+fi

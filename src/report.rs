@@ -1,0 +1,711 @@
+//! A read-only view of committed sprint receipts. Scripts, prompts,
+//! working paths, provider sessions and private chat context stay out of it.
+use crate::{Api, App, auth::Operator, missing, outputs, progress};
+use axum::{
+    extract::{Extension, Path, Query, State},
+    http::header,
+    response::{Html, IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct Options {
+    #[serde(default)]
+    download: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Media {
+    id: Uuid,
+    round: i32,
+    mime: String,
+    expires: String,
+    expired: bool,
+    bytes: Option<Vec<u8>>,
+}
+
+pub async fn open(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Query(Options { download }): Query<Options>,
+) -> Api<Response> {
+    let run = progress::project(
+        sqlx::query_scalar(include_str!("report.sql"))
+            .bind(id)
+            .bind(&login)
+            .fetch_one(&app.db)
+            .await?,
+    );
+    let delivery = &run["delivery"];
+    let rounds = delivery["rounds"].as_array().ok_or_else(missing)?;
+    let (last, previous) = rounds.split_last().ok_or_else(missing)?;
+    if last["verdict"] != "approved"
+        || !unit_chain(delivery, &rounds[0]["tree"])
+        || previous.iter().any(|r| r["verdict"] != "changes_requested")
+        || last["check"] != "passed"
+        || last["reviewer"].is_null()
+        || ["base", "tree", "evidence"]
+            .iter()
+            .any(|k| text(&last[k]).trim().is_empty())
+        || !text(&last["gaps"]).trim().is_empty()
+        || (delivery["live_drive"] == true && last["drive"]["passed"] != true)
+        || text(&delivery["conclusion"]["summary"]).trim().is_empty()
+    {
+        return Err(missing());
+    }
+
+    // Only the files attested for this exact round are eligible. No developer
+    // attachments, no reliance on filenames alone and no second durable copy.
+    let media = sqlx::query_as::<_, Media>(
+        "SELECT o.id,o.drive_round AS round,o.mime,o.expires_at<=now() AS expired,
+            to_char(o.expires_at AT TIME ZONE 'UTC','DD Mon YYYY HH24:MI \"UTC\"') AS expires,
+            CASE WHEN $3 AND o.expires_at>now() THEN o.bytes END AS bytes
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         JOIN outputs o ON o.run_id=r.id,
+         jsonb_array_elements(r.delivery->'rounds') WITH ORDINALITY AS attempt(item,n),
+         jsonb_array_elements(attempt.item#>'{drive,proofs}') AS proof
+         WHERE r.id=$1 AND c.owner_login=$2 AND o.drive_round=attempt.n
+            AND o.id::text=proof->>'id' AND o.name=proof->>'name' AND o.kind=proof->>'kind'
+            AND (o.expires_at<=now() OR encode(sha256(o.bytes),'hex')=proof->>'sha256')",
+    )
+    .bind(id)
+    .bind(&login)
+    .bind(download)
+    .fetch_all(&app.db)
+    .await?;
+    let policy = if download {
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; form-action 'none'; base-uri 'none'"
+    } else {
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'"
+    };
+    let report = Report {
+        id,
+        run: &run,
+        download,
+        media: &media,
+    };
+    let html = report.render(policy, rounds);
+    let disposition = if download {
+        format!("attachment; filename=\"subfloor-sprint-{id}.html\"")
+    } else {
+        "inline".into()
+    };
+    Ok((
+        [
+            (
+                header::CONTENT_SECURITY_POLICY,
+                format!("{policy}; frame-ancestors 'none'"),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        Html(html),
+    )
+        .into_response())
+}
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_default()
+}
+
+fn items(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+// Unit checkpoints describe the original candidate. A later repair has its
+// own receipt and must never be attributed to the last DEV work unit.
+fn unit_chain(delivery: &Value, candidate: &Value) -> bool {
+    let units = progress::ordered_units(delivery);
+    if units.is_empty() {
+        return true;
+    }
+    let mut tree = &delivery["plan"]["tree"];
+    for unit in units {
+        if unit["state"] != "done"
+            || text(tree).is_empty()
+            || unit["before"] != *tree
+            || text(&unit["after"]).is_empty()
+            || (unit["kind"] == "report" && unit["after"] != *tree)
+        {
+            return false;
+        }
+        tree = &unit["after"];
+    }
+    tree == candidate
+}
+
+// Always render free text as text. This includes author names, project titles,
+// filenames, raw output, Markdown in the spec and every field from a model.
+fn escape(v: &Value) -> String {
+    html_text(text(v))
+}
+
+fn escaped_label(v: &Value) -> String {
+    html_text(&crate::labels::single_line(text(v)))
+}
+
+fn html_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn agent(v: &Value) -> String {
+    ["provider", "model", "effort"]
+        .iter()
+        .filter(|key| v[**key].is_string())
+        .map(|key| escape(&v[*key]))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+fn elapsed(seconds: f64) -> String {
+    // Keep the measured milliseconds. Rounding near a boundary could make
+    // a late finish look identical to the upper bound.
+    let ms = (seconds * 1000.).round() as u64;
+    let minutes = ms / 60_000;
+    let rest = (ms % 60_000) as f64 / 1000.;
+    match (minutes, rest) {
+        (0, _) => format!("{rest} s"),
+        (_, 0.) => format!("{minutes} min"),
+        _ => format!("{minutes} min {rest} s"),
+    }
+}
+
+fn duration(clock: &Value) -> String {
+    match (clock["started_ms"].as_i64(), clock["ended_ms"].as_i64()) {
+        (Some(start), Some(end)) if end > start && clock["interrupted"] != true => {
+            let wait = clock["wait_ms"].as_i64().unwrap_or_default();
+            elapsed((end - start - wait) as f64 / 1000.)
+        }
+        _ => "Unavailable".to_owned(),
+    }
+}
+
+fn answer_wait(clock: &Value) -> String {
+    clock["wait_ms"].as_u64().map_or_else(String::new, |ms| {
+        format!("{} waiting for answers", elapsed(ms as f64 / 1000.))
+    })
+}
+
+fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
+    let units = progress::ordered_units(delivery);
+    if units.is_empty() {
+        return;
+    }
+    *html += &format!(
+        r##"<section class="units"><h2>DEV work units <span>· {} of {} authorized</span></h2>
+<p class="note">Shown in execution order with PLN’s original unit numbers. <a href="#round-1">Round 1</a> covers the combined candidate.</p>"##,
+        units.len(),
+        delivery["max_units"].as_u64().unwrap_or(units.len() as u64)
+    );
+    for unit in &units {
+        let id = unit["id"].as_u64().unwrap_or_default();
+        let kind = if unit["kind"] == "report" {
+            "Read-only report"
+        } else {
+            "Build"
+        };
+        let needs = items(&unit["requires"])
+            .iter()
+            .filter_map(Value::as_u64)
+            .map(|n| {
+                let title = units
+                    .iter()
+                    .find(|other| other["id"] == n)
+                    .map(|other| escaped_label(&other["title"]))
+                    .unwrap_or_else(|| "Title unavailable".into());
+                format!("Unit {n} · {title}")
+            })
+            .collect::<Vec<_>>();
+        let dependencies = if needs.is_empty() {
+            "No prerequisites".to_owned()
+        } else {
+            format!("Requires {}", needs.join(", "))
+        };
+        let step = items(&clock["steps"])
+            .iter()
+            .find(|step| step["unit"] == id)
+            .unwrap_or(unit);
+        let mut time = duration(step);
+        if step["wait_ms"].is_number() {
+            time += &format!(" AI time · {}", answer_wait(step));
+        }
+        *html += &format!(
+            r#"<div class="unit"><h3>Unit {id} · {}</h3>
+<div class="note">{kind} · {dependencies} · {} · {}</div>
+<p><b>PLN task</b> · {}</p>"#,
+            escaped_label(&unit["title"]),
+            time,
+            agent(&unit["developer"]),
+            escape(&unit["task"])
+        );
+        if !text(&unit["summary"]).is_empty() {
+            *html += &format!("<p><b>DEV summary</b> · {}</p>", escape(&unit["summary"]));
+        }
+        if !text(&unit["route_reason"]).is_empty() {
+            *html += &format!(
+                "<p class='note'>Model route · {}</p>",
+                escape(&unit["route_reason"])
+            );
+        }
+        let before = escape(&unit["before"]);
+        if unit["before"] == unit["after"] {
+            *html += &format!(r#"<div class="note">Tree unchanged <code>{before}</code></div>"#);
+        } else {
+            *html += &format!(
+                r#"<div class="note trees"><span>Tree before <code>{before}</code></span>
+<span>Tree after <code>{}</code></span></div>"#,
+                escape(&unit["after"])
+            );
+        }
+        *html += "</div>";
+    }
+    *html += "</section>";
+}
+
+// Both forecasts are frozen by the host. Each carries its own start and
+// measured interval. Never substitute total elapsed time for the PLN interval.
+fn comparison(label: &str, forecast: &Value) -> String {
+    let (Some(low), Some(high)) = (
+        forecast["low_seconds"].as_f64(),
+        forecast["high_seconds"].as_f64(),
+    ) else {
+        return format!(
+            r#"<tr><th scope="row">{label}</th><td colspan="3">No estimate recorded</td></tr>"#
+        );
+    };
+    let range = if low == high {
+        elapsed(low)
+    } else if high < 60. {
+        format!("{low}–{high} s")
+    } else if low % 60. == 0. && high % 60. == 0. {
+        format!("{}–{} min", low / 60., high / 60.)
+    } else {
+        format!("{}–{}", elapsed(low), elapsed(high))
+    };
+    let mut row = format!(r#"<tr><th scope="row">{label}</th><td>{range}</td>"#);
+    let result = match text(&forecast["result"]) {
+        "early" => Some(("early", "Early")),
+        "within" => Some(("passed", "In range")),
+        "late" => Some(("failed", "Late")),
+        _ => None,
+    };
+    if let (Some(actual), Some((class, verdict))) = (forecast["actual_seconds"].as_f64(), result) {
+        let wait = if forecast["wait_ms"].is_number() {
+            format!("<small>{}</small>", answer_wait(forecast))
+        } else {
+            String::new()
+        };
+        row += &format!(
+            r#"<td>{}{wait}</td><td><b class="{class}">{verdict}</b></td></tr>"#,
+            elapsed(actual)
+        );
+    } else {
+        row += r#"<td colspan="2">Timing unavailable</td></tr>"#;
+    }
+    row
+}
+
+fn timing(clock: &Value) -> String {
+    let history = &clock["initial"];
+    let planner = &clock["planner"];
+    let samples = clock["samples"].as_u64().unwrap_or_default();
+    let sparse = if (1..progress::MIN_SAMPLES as u64).contains(&samples) {
+        format!(
+            "Too little history · {samples} of {} comparable runs",
+            progress::MIN_SAMPLES
+        )
+    } else {
+        String::new()
+    };
+    if history.is_null() && planner.is_null() {
+        return format!("<p class='note'>No historical or PLN estimates recorded. {sparse}</p>");
+    }
+    let mut source = "History · From start".to_string();
+    if let Some(samples) = history["samples"].as_u64() {
+        let routes = if history["mixed_routes"] == true {
+            " · Across model routes"
+        } else {
+            ""
+        };
+        source += &format!("<small>{samples} runs{routes}</small>");
+    } else if !sparse.is_empty() {
+        source += &format!("<small>{sparse}</small>");
+    }
+    format!(
+        r#"<table class="timing"><thead><tr><th scope="col">AI execution time</th>
+<th scope="col">Estimate</th><th scope="col">Actual</th><th scope="col">Result</th></tr></thead>
+<tbody>{}{}</tbody></table>"#,
+        comparison(&source, history),
+        comparison("PLN · After planning", planner)
+    )
+}
+
+// A later edit to a mutable guide or flag must not relabel an old review.
+fn reference(kind: &str, number: &Value, title: &Value) -> String {
+    let number = number
+        .as_u64()
+        .map(|n| format!(" #{n}"))
+        .unwrap_or_default();
+    let title = if text(title).is_empty() {
+        "Original title unavailable".into()
+    } else {
+        escaped_label(title)
+    };
+    format!("{kind}{number} · {title}")
+}
+
+// Omit the heading only if the linked title already contains it verbatim.
+// Embedded links, tags and other Markdown stay inert.
+fn document(label: &str, title: &Value, body: &Value) -> String {
+    let escaped = escape(body);
+    let body = escaped
+        .strip_prefix("# ")
+        .and_then(|s| s.split_once('\n'))
+        .filter(|(heading, _)| *heading == escape(title))
+        .map_or(escaped.as_str(), |(_, rest)| rest);
+    format!("<h3>{label}</h3><p>{body}</p>")
+}
+
+struct Report<'a> {
+    id: Uuid,
+    run: &'a Value,
+    download: bool,
+    media: &'a [Media],
+}
+
+impl Report<'_> {
+    fn render(&self, policy: &str, rounds: &[Value]) -> String {
+        let r = self.run;
+        let d = &r["delivery"];
+        let id = self.id;
+        // The private board title can contain part of the chat prompt. Bind the
+        // sprint number to its published, frozen name in both report formats.
+        let title = reference("Sprint", &r["work_number"], &r["title"]);
+        let feature = match (r["feature_id"].as_str(), r["feature_label"].as_str()) {
+            (Some(id), Some(_)) => format!(
+                r#"<p class="byline">{}</p>"#,
+                self.link(
+                    "roadmap",
+                    "feature",
+                    id,
+                    &escaped_label(&r["feature_label"])
+                )
+            ),
+            _ => String::new(),
+        };
+        let controls = if self.download {
+            "Private · Offline copy".to_owned()
+        } else {
+            format!(
+                r#"<a href="/?review={id}">Open Review</a><a class="save" href="/api/runs/{id}/report?download=true" download>Save offline</a>"#
+            )
+        };
+        let mut html = format!(
+            r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{policy}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Subfloor sprint report</title>
+<style>{}</style></head>
+<body><main id="top">
+<header><div class="brand">{} Subfloor <span>Sprint report</span></div>
+<nav>{controls}</nav></header>
+<section class="intro">
+<div class="line"><span class="overline">{}</span><span>{}</span></div>
+<h1>{title}</h1>{feature}
+<p class="summary">{}</p>
+<p class="byline"><strong>PLN concluded</strong> · REV approved round {}. Release remains with the operator.</p>
+"#,
+            include_str!("report.css"),
+            include_str!("../web/public/mark.svg"),
+            escaped_label(&r["project"]),
+            escape(&r["closed"]),
+            escape(&d["conclusion"]["summary"]),
+            rounds.len()
+        );
+        if r["outdated"] == true {
+            html += "<p class='notice'>The dev target has changed. Results apply only to the recorded environment.</p>";
+        }
+        if r["later"] == true {
+            html += "<p class='notice'>Later work in this conversation may have changed the worktree.</p>";
+        }
+        let count = rounds.len();
+        let limit = d["repairs"].as_u64().unwrap_or_default();
+        let flags = r["flags"].as_object().map_or(0, |f| f.len());
+        let duration = duration(&r["timing"]);
+        let wait = if r["timing"]["wait_ms"].is_number() {
+            format!(
+                "<p class=\"note\">AI time excludes {}.</p>",
+                answer_wait(&r["timing"])
+            )
+        } else {
+            String::new()
+        };
+        html += &format!(
+            r#"<dl>
+<div><dt>Reviews</dt><dd>{count}</dd></div>
+<div><dt>Repairs used</dt><dd>{} of {limit}</dd></div>
+<div><dt>Flags raised</dt><dd>{flags}</dd></div>
+<div><dt>Active time</dt><dd>{duration}</dd></div></dl>{wait}</section>"#,
+            count - 1
+        );
+        for (i, round) in rounds.iter().enumerate().rev() {
+            self.round(&mut html, round, i + 1, count);
+        }
+        work_units(&mut html, d, &r["timing"]);
+        self.records(&mut html);
+        html += r#"<section class="logs"><h2>Verification logs</h2>"#;
+        for (i, round) in rounds.iter().enumerate().rev() {
+            let n = i + 1;
+            html += &format!(
+                r##"<h3 id="log-{n}"><a href="#round-{n}">Round {n}</a> · Dev check</h3><pre>{}</pre>"##,
+                escape(&round["verification"])
+            );
+            if !round["drive"].is_null() {
+                html += &format!(
+                    r##"<h3 id="drive-{n}"><a href="#round-{n}">Round {n}</a> · Live drive</h3><pre>{}</pre>"##,
+                    escape(&round["drive"]["log"])
+                );
+            }
+        }
+        html += r##"</section><footer><span>Private sprint report</span><a href="#top">Back to top ↑</a></footer>
+</main></body></html>"##;
+        html
+    }
+
+    fn round(&self, html: &mut String, round: &Value, n: usize, count: usize) {
+        let approved = n == count;
+        let status = if approved {
+            "REV approved"
+        } else {
+            "REV requested changes"
+        };
+        let tone = if approved { "pass" } else { "fix" };
+        let kind = if n == 1 {
+            "Original candidate"
+        } else {
+            "Repair"
+        };
+        *html += &format!(
+            r#"<article id="round-{n}">
+<div class="line"><h2>Round {n} <span>· {kind}</span></h2><strong class="{tone}">{status}</strong></div>
+<div class="checks">"#
+        );
+        for (name, key, passed) in [
+            ("Dev check", "log", round["check"] == "passed"),
+            ("Live drive", "drive", round["drive"]["passed"] == true),
+        ] {
+            if key == "drive" && round["drive"].is_null() {
+                *html += "<span>Live drive off</span>";
+                continue;
+            }
+            let result = if passed { "passed" } else { "failed" };
+            *html += &format!(r##"<a class="{result}" href="#{key}-{n}">{name} {result}</a>"##);
+        }
+        if round["has_patch"] == true && !self.download {
+            *html += &format!(
+                r#"<a href="/api/runs/{}/patch?round={n}" download>Round {n} patch ↓</a>"#,
+                self.id
+            );
+        }
+        *html += "</div>";
+        self.receipts(html, round);
+        *html += &format!("<p>{}</p>", escape(&round["evidence"]));
+        if !text(&round["gaps"]).trim().is_empty() {
+            *html += &format!(
+                "<p><strong>Remaining gaps</strong> · {}</p>",
+                escape(&round["gaps"])
+            );
+        }
+        let drive = &round["drive"];
+        if !drive.is_null() {
+            for proof in items(&drive["proofs"]) {
+                self.proof(html, proof, n);
+            }
+            if items(&drive["proofs"]).is_empty() {
+                *html += "<p class='note'>Live drive recorded a log without media.</p>";
+            }
+            if drive["omitted"] == true {
+                *html +=
+                    "<p class='notice'>Live drive omitted some proof files during capture.</p>";
+            }
+        }
+        for item in items(&round["findings"]) {
+            let severity = match text(&item["severity"]) {
+                "high" => "High",
+                "medium" => "Medium",
+                _ => "Low",
+            };
+            *html += &format!(
+                r#"<div class="finding"><strong>{severity} · {}</strong><p>{}</p></div>"#,
+                escape(&item["title"]),
+                escape(&item["body"])
+            );
+        }
+        *html += "<div class='links'>";
+        for flag in items(&round["flags"]) {
+            let key = text(flag);
+            let record = &self.run["flags"][key];
+            if let Some(resolved) = record["resolved"].as_bool() {
+                let state = if resolved { "resolved" } else { "open" };
+                let label = reference("Flag", &record["number"], &record["title"]);
+                *html += &self.link("flags", "flag", key, &format!("{label} · {state}"));
+            }
+        }
+        if !approved {
+            *html += &format!(r##"<a href="#round-{}">Review after repair ↑</a>"##, n + 1);
+        }
+        *html += &format!(
+            r#"</div><div class="note"><b>DEV</b> {} &nbsp; <b>REV</b> {}<br>
+Tree <code>{}</code></div>"#,
+            agent(&round["developer"]),
+            agent(&round["reviewer"]),
+            escape(&round["tree"])
+        );
+        if round["binary_omitted"] == true {
+            *html += "<p class='notice'>Binary payloads were omitted from the text diff provided to REV.</p>";
+        }
+        *html += "</article>";
+    }
+
+    fn receipts(&self, html: &mut String, round: &Value) {
+        let checks = items(&round["checks"]);
+        if checks.is_empty() {
+            return;
+        }
+        *html += &format!(
+            r#"<table class="timing receipts"><caption><bdi>{}</bdi> · Environment {}</caption>
+<thead><tr><th scope="col">Check</th><th scope="col">Result</th>
+<th scope="col">Duration</th><th scope="col">Recorded (UTC)</th></tr></thead><tbody>"#,
+            escape(&self.run["target"]),
+            self.run["environment"].as_u64().unwrap_or_default()
+        );
+        for check in checks {
+            let (tone, status) = match text(&check["status"]) {
+                "passed" => ("passed", "Passed"),
+                "failed" => ("failed", "Failed"),
+                "blocked" => ("failed", "Blocked"),
+                "skipped" => ("", "Skipped"),
+                _ => ("", "Unknown"),
+            };
+            let duration = check["duration_ms"]
+                .as_u64()
+                .map_or_else(|| "—".to_owned(), |ms| elapsed(ms as f64 / 1000.));
+            let recorded = &self.run["check_times"][check["checked_ms"].to_string()];
+            *html += &format!(
+                r#"<tr><th scope="row"><bdi>{}</bdi></th><td><b class="{tone}">{status}</b></td><td>{duration}</td><td>{}</td></tr>"#,
+                escape(&check["label"]),
+                escape(recorded)
+            );
+        }
+        *html += "</tbody></table>";
+    }
+
+    fn link(&self, tab: &str, field: &str, id: &str, label: &str) -> String {
+        if self.download {
+            format!("<span>{label}</span>")
+        } else {
+            format!(
+                r#"<a href="/?project={}&amp;tab={tab}&amp;{field}={id}">{label}</a>"#,
+                text(&self.run["pid"])
+            )
+        }
+    }
+
+    fn proof(&self, html: &mut String, proof: &Value, round: usize) {
+        let name = escape(&proof["name"]);
+        let file = self
+            .media
+            .iter()
+            .find(|f| f.id.to_string() == text(&proof["id"]) && f.round as usize == round);
+        let unavailable = format!("<p class='notice'>{name} · Proof unavailable or changed.</p>");
+        let Some(file) = file else {
+            *html += &unavailable;
+            return;
+        };
+        if file.expired {
+            *html += &format!(
+                "<p class='notice'>{name} · Proof expired {}.</p>",
+                file.expires
+            );
+            return;
+        }
+        let url = format!("/api/outputs/{}", file.id);
+        let caption = if self.download {
+            let raw = text(&proof["name"])
+                .strip_prefix(&format!("drive-{round}-"))
+                .unwrap_or_default();
+            if !file
+                .bytes
+                .as_deref()
+                .and_then(|b| outputs::proof_format(raw, b))
+                .is_some_and(|(k, m)| k == text(&proof["kind"]) && m == file.mime)
+            {
+                *html += &unavailable;
+                return;
+            }
+            format!("{name} · Saved in this copy")
+        } else {
+            format!(r#"<a href="{url}">{name}</a> · Expires {}"#, file.expires)
+        };
+        let image = proof["kind"] == "image";
+        if image {
+            *html +=
+                &format!(r#"<figure><img alt="Live drive proof for round {round} · {name}" src=""#);
+        } else {
+            *html += &format!(
+                r#"<figure><video controls preload="metadata" aria-label="Live drive proof for round {round} · {name}" src=""#
+            );
+        }
+        if let Some(bytes) = &file.bytes {
+            *html += &format!("data:{};base64,", file.mime);
+            STANDARD.encode_string(bytes, html);
+        } else {
+            *html += &url;
+        }
+        *html += if image { "\">" } else { "\"></video>" };
+        *html += &format!("<figcaption>{caption}</figcaption></figure>");
+    }
+
+    fn records(&self, html: &mut String) {
+        let r = self.run;
+        let d = &r["delivery"];
+        let label = reference("Frozen spec", &r["spec_number"], &r["title"]);
+        let spec = self.link("docs", "doc", text(&r["spec_id"]), &label);
+        let spec = format!("{spec} · revision {}", r["spec_revision"]);
+        let label = reference("Doc", &r["doc_number"], &r["doc_title"]);
+        let guide = self.link("docs", "doc", text(&r["doc_id"]), &label);
+        *html += r#"<section class="records"><h2>Project records</h2>"#;
+        *html += &document(&spec, &r["title"], &r["spec"]);
+        if r["guide"].is_string() {
+            *html += &document(&guide, &r["doc_title"], &r["guide"]);
+        } else {
+            *html += &format!(
+                "<h3>{guide}</h3><p>The guide has changed since this sprint. See Docs for the current revision.</p>"
+            );
+        }
+        *html += &format!(
+            r#"<div class="execution"><h3>Execution</h3><div class="note">
+PLN plan · {} &nbsp; PLN conclusion · {}<br>
+{} · Environment {} · {} accepted updates · {} s time limit<br>
+Starting tree <code>{}</code></div>{}</div></section>"#,
+            agent(&d["plan"]["planner"]),
+            agent(&d["conclusion"]["planner"]),
+            escape(&r["target"]),
+            r["environment"].as_u64().unwrap_or_default(),
+            r["updates"].as_u64().unwrap_or_default(),
+            d["timeout_seconds"].as_u64().unwrap_or_default(),
+            escape(&d["plan"]["tree"]),
+            timing(&r["timing"])
+        );
+    }
+}

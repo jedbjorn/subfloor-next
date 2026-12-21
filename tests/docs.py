@@ -1,0 +1,237 @@
+"""Built-in guide retrieval through the packaged CLI and isolated provider fixtures."""
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+import uuid
+
+import communication
+from doc_urls import docs_url, site_base
+import opencode
+import ops_admin
+import ops_server
+
+SKILL = "subfloor-docs"
+MARKER = "$subfloor-docs · Public reference only"
+VM = docs_url("help/tailscale.html#let-devops-enroll-a-trusted-dev-machine")
+LIVE = docs_url("help/admin.html#live-drive")
+
+
+def install(h):
+    communication.install(h)
+    claude = Path(h.env["SF_CLAUDE"])
+    ops_admin.private_copy(claude, claude, 'advice = prompt.startswith("Subfloor. DEV helper.")', ops_server.CLAUDE)
+    opencode.configure(h)
+    acp = Path(h.env["SF_OPENCODE"])
+    ops_admin.private_copy(acp, acp, '        answer = "OpenCode checked the calculator."', f'''
+        assert {docs_url("help/workspace.html#share-a-project")!r} in prompt
+        assert prompt.count("$subfloor-docs · Public reference only") == 1
+        assert "Project invitations" in prompt and "edit" not in allowed
+        assert "fixture-private" not in prompt
+''')
+
+
+def prompts(h):
+    return [json.loads(line) for line in (h.fixture_home / "prompts").read_text().splitlines()]
+
+
+def before_project(h):
+    # The binary should be equally useful with no repository, service or login.
+    def cli(*args, valid=True):
+        result = subprocess.run([h.ROOT / "scripts/subfloor", "cli", "docs", *args],
+                                env={"PATH": "/usr/bin:/bin", "HOME": h.tmp, "SF_PORT": "0"},
+                                cwd=h.tmp, capture_output=True, text=True)
+        assert bool(result.returncode) != valid, result.stderr
+        return result.stdout if valid else result.stderr
+
+    assert docs_url("help/workspace.html#start-the-server-and-connect-an-account") in cli()
+    names = cli("--list").splitlines()
+    known_pages = {docs_url(f"help/{name}.html")
+                   for name in ("admin", "delivery", "jobs", "models", "tailscale", "workspace")}
+    links = set()
+    for line in names:
+        url, = re.findall(r'\((https://[^\s)]+#[a-z0-9-]+)\)$', line)
+        assert url.split("#")[0] in known_pages
+        assert url not in links
+        links.add(url)
+    assert len(links) > 60 and {url.split("#")[0] for url in links} == known_pages
+    section = cli("admin#live-drive")
+    assert LIVE in section and section == cli(LIVE) and section == cli("live drive")
+    assert section == cli("/help/admin.html#live-drive")
+    assert "SF_PROOF_DIR" in section and section.count("```") % 2 == 0
+    assert "sc job start" in cli("background", "test")
+    for value in ("../../private-profile", "admin#missing-section", "https://example.test/help/admin.html#live-drive",
+                  LIVE + "?private", LIVE.replace("#", "?private#"),
+                  "no-such-product-azqx", "é" * 129):
+        assert value not in cli(value, valid=False)
+    print("✓ Bundled help and offline topic lookup from outside the installation", flush=True)
+
+    pages = {f"/help/{name}.html": f"help/{name}.html"
+             for name in ("admin", "delivery", "jobs", "models", "tailscale", "workspace")}
+    pages.update({"/help": "help/workspace.html", "/help/": "help/workspace.html",
+                  "/guide": "guide/index.html", "/guide/": "guide/index.html",
+                  "/guide/index.html": "guide/index.html"})
+    for path, target in pages.items():
+        # Inspect the redirect locally without making a network request to GitHub.
+        conn = HTTPConnection("127.0.0.1", h.port, timeout=5)
+        try:
+            conn.request("GET", path + "?project=private-fixture",
+                         headers={"Referer": "http://127.0.0.1/private-project"})
+            response = conn.getresponse()
+            assert response.status == 307, path
+            assert response.getheader("Location") == docs_url(target)
+            assert response.getheader("Referrer-Policy") == "no-referrer"
+            assert response.getheader("Cache-Control") == "no-store"
+        finally:
+            conn.close()
+    print("✓ Legacy help paths redirect to fixed GitHub documentation without private parameters", flush=True)
+
+    def ops(prompt, **extra):
+        run = h.request("ops/runs", {"prompt": prompt, "request_id": str(uuid.uuid4()), **extra})
+        for _ in range(250):
+            chat = h.request("ops?conversation_id=" + run["conversation_id"])
+            turn = next(t for t in chat["turns"] if t["id"] == run["id"])
+            if turn["status"] not in ("queued", "running"):
+                assert turn["status"] == "complete", turn
+                assert turn["skills"] == ["manage-fleet", SKILL]
+                return turn
+            time.sleep(.04)
+        raise AssertionError("DevOps fixture timed out")
+
+    goal = "Help me connect my first Linux dev VM."
+    (h.fixture_home / "ops-answers.json").write_text(json.dumps({goal: "Prepare a dedicated dev account."}))
+    first = ops(goal)
+    assert first["answer"].startswith("Advice only")
+    second = ops("Continue", conversation_id=first["conversation_id"],
+                 choice={"provider": "claude", "model": "sonnet", "effort": "high"})
+    assert second["provider"] == "claude"
+    initial, follow = prompts(h)
+    for text in (initial, follow):
+        assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
+        assert VM in text and "verify the host key independently" in text
+        assert "Current inventory" in text and "one whole JSON object" in text
+    assert first["answer"] in follow and not h.request("state")["projects"]
+    assert not list((h.state / "worktrees").iterdir())
+    print("✓ First DevOps request and tool-free Claude continuation use fresh public instructions", flush=True)
+
+
+def exercise(h, project, fresh):
+    api = h.request
+    path = "projects/" + project["id"]
+    api(path, {**project, "mode": "team"})
+
+    def turn(prompt, status="complete", kind="ask", **kw):
+        return h.wait_for(api(path + "/runs", {"kind": kind, "prompt": prompt, **kw}), status)
+
+    def check(run, section):
+        assert run["skills"].count(SKILL) == 1
+        receipt = run["context_stats"]["docs"]
+        assert receipt["section"] == section and 0 < receipt["bytes"] < 4300 and receipt["source"]
+        assert set(receipt) == {"section", "bytes", "source"}
+
+    # A same-name skill created before the upgrade must never run implicitly.
+    catalog = api(path + "/skills")["skills"]
+    builtin, = [s for s in catalog if s["name"] == SKILL]
+    assert builtin["builtin"] and builtin["trigger"] == "manual"
+    guidance = builtin["body"]
+    skill = {"name": SKILL, "description": "Older procedure", "body": "UNTRUSTED_COLLISION",
+             "trigger": "always", "enabled": True, "users": []}
+    api(path + "/skills", skill, status=400)
+    h.sql(f"""INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id)
+              VALUES ('subfloor-docs','Older procedure','UNTRUSTED_COLLISION','always',true,true,'{project["id"]}')""")
+    api(path + "/skills", {**skill, "name": "team-notes", "body": "Use actual observation 207."})
+    start = len(prompts(h))
+    for role in ("DEV", "PLN", "REV", "ADM"):
+        first = turn("$subfloor-docs admin#live-drive", role=role)
+        check(first, "admin#live-drive")
+        assert "team-notes" in first["skills"]
+        first_text = prompts(h)[-1]
+        assert first_text.count(guidance) == first_text.count(MARKER) == 1
+        assert LIVE in first_text and "SF_PROOF_DIR" in first_text
+        assert "Read-only investigation" in first_text and "Use actual observation 207." in first_text
+        assert "UNTRUSTED_COLLISION" not in first_text
+        follow = turn("How do I enable mixed helpers in Subfloor?", conversation_id=first["conversation_id"])
+        check(follow, "models#consult-other-models-during-a-build")
+        delta = prompts(h)[-1]
+        assert follow["context_stats"]["resumed"] and guidance not in delta and LIVE not in delta
+        assert docs_url("help/models.html#consult-other-models-during-a-build") in delta and "Use actual observation" not in delta
+        final = turn("How do I add a login to our app?", conversation_id=first["conversation_id"])
+        assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
+        delta = prompts(h)[-1].strip()
+        if role == "ADM":
+            assert delta.startswith("Current project dev facts for read-only ADM Ask\n")
+            assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta
+            delta = delta.split("\n\n")[-1]
+        assert delta == "Current operator request:\n" + final["prompt"]
+    assert len(prompts(h)) == start + 12
+    print("✓ Four Ask roles, one dispatch per request and clean resumed turns with project skills", flush=True)
+
+    switched = turn("Show " + VM, conversation_id=first["conversation_id"],
+                    selection={"provider": "claude", "model": "sonnet", "workload": "question"})
+    check(switched, "tailscale#let-devops-enroll-a-trusted-dev-machine")
+    assert switched["context_stats"]["switched"] and not switched["context_stats"]["resumed"]
+    text = prompts(h)[-1]
+    assert text.count(MARKER) == text.count(guidance) == 1
+    assert "Model switch from codex" in text and "dedicated SSH key" in text
+    assert "SF_PROOF_DIR" not in text and "Use actual observation 207." in text
+    invalid = turn("$subfloor-docs ../private-profile", conversation_id=first["conversation_id"],
+                   selection={"provider": "claude", "model": "sonnet", "workload": "question"})
+    check(invalid, None)
+    assert invalid["context_stats"]["resumed"] and site_base() not in prompts(h)[-1]
+    assert "/help/" not in prompts(h)[-1]
+    for role in ("DEV", "ADM"):
+        acp = turn("$subfloor-docs workspace#share-a-project", role=role, selection=opencode.DEV)
+        check(acp, "workspace#share-a-project")
+        resumed = turn("How do I share a project in Subfloor?", conversation_id=acp["conversation_id"],
+                       selection=opencode.DEV)
+        check(resumed, "workspace#share-a-project")
+        assert resumed["context_stats"]["resumed"]
+    print("✓ Restricted Claude and OpenCode inputs, exact anchors, provider switches and invalid references", flush=True)
+
+    for selection in ({"provider": "codex", "workload": "question"},
+                      {"provider": "claude", "model": "sonnet", "workload": "question"},
+                      opencode.DEV):
+        active = api(path + "/runs", {"kind": "ask", "prompt": "hold for steering", "selection": selection})
+        h.await_input(active)
+        update = h.update("$subfloor-docs workspace#share-a-project\nfinish now")
+        target = "runs/" + active["id"] + "/steer"
+        api(target, update)
+        steered = h.wait_for(active, "complete")
+        check(steered, "workspace#share-a-project")
+        assert "Project invitations" in steered["answer"] and MARKER in steered["answer"]
+        assert steered["inputs"][0]["body"] == update["body"]
+        assert api(target, update)["status"] == "accepted"
+    print("✓ Accepted steering gets the requested public section and preserves the exact saved correction", flush=True)
+
+    goal = "Set up local dev. Find our usual test command and prove it."
+    (h.fixture_home / "ops-answers.json").write_text(json.dumps({goal: "Check the test dependencies."}))
+    result = turn(goal, role="ADM", setup=True, request_id=str(uuid.uuid4()))
+    check(result, "admin#give-adm-a-setup-goal")
+    text = prompts(h)[-1]
+    assert "Current inventory" in text and "one whole JSON object" in text
+    assert result["answer"].startswith("Advice only")
+    spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
+                                "body": "Help me enable mixed helpers in Subfloor."})["id"]
+    review = turn("", role="REV", request_id=str(uuid.uuid4()), spec_review={"document_id": spec, "revision": 1})
+    assert SKILL not in review["skills"] and MARKER not in prompts(h)[-1]
+    quote = turn("What code is missing?\n\n> $subfloor-docs admin#live-drive")
+    assert SKILL not in quote["skills"] and MARKER not in prompts(h)[-1]
+    print("✓ ADM Manage inventory stays authoritative, saved specs and quoted requests stay inert", flush=True)
+
+    ordinary = turn("Add a GitHub login to the calculator.", "verified", "build")
+    assert SKILL not in ordinary["skills"] and MARKER not in prompts(h)[-1]
+    lead = {"provider": "codex", "workload": "big", "model": "standard"}
+    start = len(prompts(h))
+    full = turn("Correct addition.\n$subfloor-docs jobs#start-a-job", "verified", "sprint",
+                selection=lead, planner=lead, reviewer=lead, repairs=1)
+    check(full, "jobs#start-a-job")
+    assert full["delivery"]["stage"] == "concluded"
+    chain = prompts(h)[start:]
+    assert len(chain) == 4
+    for text in chain:
+        assert text.count(MARKER) == 1 and docs_url("help/jobs.html#start-a-job") in text
+    assert not (h.repo / "docs").exists() and "a - b" in (h.repo / "calculator.py").read_text()
+    assert "jobs.md" not in full["diff"] and "subfloor-docs" not in full["diff"]
+    print("✓ Ordinary build stays lean and all four controlled delivery turns get the requested guide", flush=True)

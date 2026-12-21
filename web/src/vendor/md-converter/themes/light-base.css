@@ -1,0 +1,311 @@
+/* Shared structures for Drafting, Canopy, Sorbet and Riviera. Keep document
+   typography inside the renderer so it never restyles the editor. */
+body {
+	background: var(--bg);
+	color: var(--text);
+	font: 400 17px/1.65 var(--font-body);
+}
+.layout,
+.deck-root {
+	--radius: 0px;
+	--panel-border: 1px solid var(--rule-soft);
+	scrollbar-color: var(--rule) var(--bg);
+}
+.sidebar {
+	position: sticky;
+	top: 0;
+	height: 100vh;
+	padding-block: 4.5rem 2rem;
+	overflow-y: auto;
+	background: var(--bg-2);
+	border-color: var(--rule-soft);
+}
+.brand {
+	padding-inline: 2rem;
+	border: 0;
+}
+.brand-name {
+	font: 600 1.9rem/1.12 var(--font-display);
+	letter-spacing: -0.04em;
+	overflow-wrap: anywhere;
+}
+.tab-nav {
+	counter-reset: section;
+}
+.tab-nav li {
+	counter-increment: section;
+}
+.tab-nav button {
+	padding: 0.85rem 2rem;
+	font-size: 0.94rem;
+	font-weight: 500;
+	color: var(--text-soft);
+	overflow-wrap: anywhere;
+}
+.tab-nav button:hover {
+	color: var(--accent);
+}
+.tab-nav button.active {
+	color: var(--accent);
+	background: var(--bg-3);
+	font-weight: 600;
+}
+.tab-num {
+	font: 500 0.75rem var(--font-mono);
+	margin-right: 0.9rem;
+}
+.tab-num::before {
+	content: counter(section, decimal-leading-zero);
+}
+.main {
+	padding: 4.5rem clamp(2.5rem, 6vw, 6rem);
+	max-width: 1080px;
+}
+.doc-tab-heading {
+	font: 600 clamp(2.5rem, 5vw, 4.5rem)/1.07 var(--font-display);
+	letter-spacing: -0.045em;
+	margin: 0 0 2rem;
+}
+:is(.tab-panel, .deck-body) {
+	overflow-wrap: anywhere;
+	& :first-child {
+		margin-top: 0;
+	}
+	& :last-child {
+		margin-bottom: 0;
+	}
+	& h3 {
+		font: 600 1.6rem/1.25 var(--font-display);
+		letter-spacing: -0.025em;
+		margin: 2.2rem 0 0.85rem;
+	}
+	& p,
+	& ul,
+	& ol {
+		max-width: min(100%, 70ch);
+		margin-block: 0 1.3rem;
+	}
+	& a {
+		color: var(--accent);
+		text-underline-offset: 0.2em;
+	}
+	& a:hover {
+		text-decoration-thickness: 0.14em;
+	}
+	& li::marker {
+		color: var(--accent);
+	}
+	& li + li {
+		margin-top: 0.5em;
+	}
+	& code {
+		background: var(--bg-2);
+		padding: 0.12em 0.36em;
+		border-radius: 0.25em;
+		font: 0.85em var(--font-mono);
+	}
+	& pre {
+		padding: 1.2rem;
+		overflow-x: auto;
+		background: var(--text);
+		color: var(--bg);
+		text-align: left;
+		border-radius: var(--radius);
+	}
+	& pre code {
+		background: none;
+		padding: 0;
+	}
+	& hr {
+		border: 0;
+		border-top: 1px solid var(--rule);
+		margin-block: 2.5rem;
+	}
+	& blockquote {
+		margin: 2rem 0;
+		padding-inline-start: 1.5rem;
+		border-left: 3px solid var(--accent);
+		font-style: italic;
+	}
+	& table {
+		width: 100%;
+		border-collapse: collapse;
+		text-align: left;
+		font-size: 0.94rem;
+	}
+	& th,
+	& td {
+		padding: 0.8rem 1rem;
+		border-bottom: var(--panel-border);
+	}
+	& th {
+		background: var(--bg-2);
+	}
+	& figcaption {
+		margin-top: 0.5rem;
+		color: var(--text-soft);
+		font-size: 0.86rem;
+	}
+}
+.task-list {
+	padding: 0;
+	list-style: none;
+	text-align: left;
+}
+.task-list li {
+	display: flex;
+	align-items: baseline;
+	gap: 0.75rem;
+}
+.task-checkbox {
+	display: inline-grid;
+	place-content: center;
+	width: 1em;
+	height: 1em;
+	flex: none;
+	border: 1px solid var(--rule);
+	border-radius: 0.24rem;
+}
+.task-checkbox.done {
+	background: var(--accent);
+	color: var(--bg);
+	border-color: var(--accent);
+}
+.task-checkbox.done::after {
+	content: '✓';
+	font-size: 0.8em;
+}
+.task-list li.done {
+	color: var(--text-soft);
+	text-decoration: line-through;
+}
+.class1,
+.callout-class1 {
+	--tone: var(--class1);
+}
+.class2,
+.callout-class2 {
+	--tone: var(--class2);
+}
+.class3,
+.callout-class3 {
+	--tone: var(--class3);
+}
+.class4,
+.callout-class4 {
+	--tone: var(--class4);
+}
+.callout,
+.stat-card,
+.linear-step,
+.mermaid-wrap {
+	border-radius: var(--radius);
+	border: var(--panel-border);
+	background: var(--bg-3);
+}
+.callout {
+	margin-block: 1.25rem;
+	padding: 1.15rem 1.5rem;
+	border-left: 0.25rem solid var(--tone);
+	background: color-mix(in srgb, var(--tone) 6%, var(--bg-3));
+}
+.stats {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1rem;
+	margin-block: 2rem;
+}
+.stat-card {
+	padding: 1.35rem 1.6rem;
+	border-top: 3px solid var(--tone);
+}
+.stat-card:last-child:nth-child(odd) {
+	grid-column: 1 / -1;
+}
+.stat-value {
+	font: 600 clamp(2rem, 4vw, 3.4rem)/1.12 var(--font-display);
+	color: var(--tone);
+	letter-spacing: -0.04em;
+}
+.stat-label {
+	font-weight: 600;
+	margin-top: 0.55rem;
+}
+.stat-desc {
+	font-size: 0.9rem;
+	color: var(--text-soft);
+}
+.linear {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2rem;
+	margin-block: 2rem;
+}
+.linear-step {
+	position: relative;
+	padding: 0.6rem 1rem;
+	border-color: var(--tone, var(--rule));
+	color: var(--tone, var(--text));
+	font-weight: 500;
+	max-width: 100%;
+}
+.linear-step:not(:last-child)::after {
+	content: '→';
+	position: absolute;
+	left: 100%;
+	width: 2rem;
+	text-align: center;
+	color: var(--text-soft);
+}
+.mermaid-wrap {
+	padding: 1.25rem;
+	margin-block: 2rem;
+	overflow: auto;
+}
+.mermaid {
+	display: flex;
+	justify-content: center;
+}
+.doc-footer {
+	margin-top: 3.5rem;
+	padding-top: 1.3rem;
+	border-top: var(--panel-border);
+	display: flex;
+	gap: 1.6rem 3rem;
+	flex-wrap: wrap;
+	font-size: 0.9rem;
+	overflow-wrap: anywhere;
+}
+.meta-label {
+	font: 500 0.7rem var(--font-mono);
+	text-transform: uppercase;
+	letter-spacing: 0.12em;
+	color: var(--text-soft);
+	margin-bottom: 0.35rem;
+}
+@media (max-width: 900px) {
+	.main {
+		padding: 2rem 5vw;
+	}
+	.layout .sidebar .brand {
+		margin: 0;
+		padding-right: 6rem;
+	}
+	.brand-name {
+		font-size: 1.4rem;
+	}
+}
+@media (max-width: 640px) {
+	.stats {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.linear {
+		flex-direction: column;
+		align-items: center;
+	}
+	.linear-step:not(:last-child)::after {
+		content: '↓';
+		bottom: -1.9rem;
+		left: calc(50% - 1rem);
+	}
+}

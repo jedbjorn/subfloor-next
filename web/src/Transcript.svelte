@@ -1,0 +1,388 @@
+<script lang="ts">
+  import { tick, untrack } from 'svelte'
+  import ArrowDown from '@lucide/svelte/icons/arrow-down'
+  import GitCompare from '@lucide/svelte/icons/git-compare'
+  import Play from '@lucide/svelte/icons/play'
+  import History from '@lucide/svelte/icons/history'
+  import Layers from '@lucide/svelte/icons/layers'
+  import Terminal from '@lucide/svelte/icons/terminal'
+  import CornerDownLeft from '@lucide/svelte/icons/corner-down-left'
+  import Forward from '@lucide/svelte/icons/forward'
+  import { active, message, timestamp, type Run, type LiveInput, type LiveQuestion as Batch } from './api'
+  import { describeLead, providers } from './models.svelte'
+  import { activeUnit, changedDev, outcome, prerequisites, unitLabel, workLabel } from './delivery'
+  import { featureLabel, reference, specLabel } from './references'
+  import { workspace as ws } from './workspace.svelte'
+  import Cancel from './Cancel.svelte'
+  import Markdown from './Markdown.svelte'
+  import OperationAnswer from './OperationAnswer.svelte'
+  import MachineSetup from './MachineSetup.svelte'
+  import Outputs from './Outputs.svelte'
+  import Status from './Status.svelte'
+  import SaveToDocs from './SaveToDocs.svelte'
+  import RoleHandoff from './RoleHandoff.svelte'
+  import { sourceReference, turnId } from './roleHandoff'
+  import StartSprint from './StartSprint.svelte'
+  import SpecReport from './SpecReport.svelte'
+  import SplitReply from './SplitReply.svelte'
+  import TurnContext from './TurnContext.svelte'
+  import HelperReceipt from './HelperReceipt.svelte'
+  import JobPanel from './JobPanel.svelte'
+  import { jobLabel, wakeLabel } from './jobs'
+  import LiveQuestion from './LiveQuestion.svelte'
+  import QuestionReceipt from './QuestionReceipt.svelte'
+
+  let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
+  let job = $state<number>()
+  let plan = $state.raw<Run>()
+  let review = $state.raw<Run>()
+  let handoff = $state.raw<Run>()
+  let scroll: HTMLDivElement
+  let height = $state(0)
+  let nearEnd = $state(true)
+  let questionBelow = $state(false)
+  let loading = $state(false)
+  let exhausted = $state(false)
+  let error = $state('')
+  let seeking = $state(false)
+  let turn = $derived(ws.route.turn)
+  let found = $derived(turn && ws.runs.some(run => run.id === turn))
+  let unavailable = $derived(turn && (!turnId.test(turn) || exhausted || ws.runs.length < 50))
+  let batch = $derived(ws.question?.status === 'pending' ? ws.question : undefined)
+  let scope = $derived(ws.plan.features.find(feature => feature.id === ws.runs.at(-1)?.feature_id))
+
+  // Handoff links identify exact turns. A thread's latest assignment can
+  // change, so only label a source that is present in this private view.
+  function sourceLabel(conversation: string, turn: string) {
+    const same = (r: { id: string; conversation_id: string }) => r.id === turn && r.conversation_id === conversation
+    const source = ws.linkedRuns.find(same) ?? ws.data!.mini_sprints.find(same) ??
+      ws.data!.sprints.find(same) ?? ws.plan.runs.find(same)
+    if (!source) return ''
+    return (source.work_ref ? ' · ' + workLabel(source) : '') +
+      (source.feature_ref ? ' · ' + featureLabel(source.feature_ref) : '')
+  }
+
+  function latest() {
+    if (!scroll) return
+    const card = scroll.querySelector<HTMLElement>('.live-question')
+    if (card) card.scrollIntoView({ block: 'start' })
+    else scroll.scrollTop = scroll.scrollHeight
+  }
+
+  function exchanges(run: Run) {
+    if (!run.questions?.length) return run.inputs
+    const at = (item: LiveInput | Batch) => 'created_ms' in item ? item.created_ms : Date.parse(item.created_at)
+    return [...run.inputs, ...run.questions.filter(q => q.status !== 'pending')].sort((a, b) => at(a) - at(b))
+  }
+
+  function position() {
+    // A scroll queued during navigation can outlive the transcript.
+    if (seeking || !scroll?.isConnected) return
+    nearEnd = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 80
+    const card = batch && scroll.querySelector('.live-question')
+    questionBelow = !!card && card.getBoundingClientRect().top >= scroll.getBoundingClientRect().bottom
+  }
+
+  async function older() {
+    if (loading || exhausted) return
+    loading = true
+    // Keep the first visible batch in position, independent of changes to the last reply.
+    const anchor = scroll.querySelector<HTMLElement>('.prompt')
+    const start = anchor?.offsetTop ?? 0
+    error = ''
+    try {
+      const count = await ws.loadOlder()
+      exhausted = count < 50
+      await tick()
+      if (anchor?.isConnected && count > 0) scroll.scrollTop += anchor.offsetTop - start
+    } catch (e) {
+      error = message(e)
+    } finally { loading = false }
+  }
+
+  // Only an explicit saved link may load history automatically. Keep the
+  // normal paging cursor and stop after 100 older turns, even on a bad link.
+  async function findTurn(id: string) {
+    nearEnd = false
+    seeking = true
+    for (let page = 0; page < 2 && !found && !unavailable && !loading; page++) {
+      await older()
+      if (turn !== id || !scroll?.isConnected || error) break
+    }
+    await tick()
+    if (turn === id && scroll?.isConnected && found) {
+      scroll.querySelector('.reply.linked')?.scrollIntoView({ block: 'start' })
+    }
+    seeking = false
+  }
+
+  $effect(() => {
+    const id = turn
+    if (id) untrack(() => void findTurn(id))
+  })
+
+  let shown: string | undefined
+  $effect(() => {
+    ws.runs
+    height
+    const id = batch?.id
+    if (shown !== id || (!id && untrack(() => nearEnd && !loading))) void tick().then(latest)
+    else if (id && document.activeElement?.matches('.live-question input:focus')) {
+      // On phones the soft keyboard may move a focused field beneath the footer.
+      document.activeElement.scrollIntoView({ block: 'nearest' })
+    }
+    shown = id
+  })
+</script>
+
+{#if turn && !found}
+  <div class="lookup row wrap small" role="status">
+    {#if unavailable}
+      This result is unavailable in this chat.
+    {:else if seeking}
+      Looking for the saved result…
+    {:else}
+      <span>{error || 'The result may be further back in this chat.'}</span>
+      <button class="link" disabled={loading} onclick={() => findTurn(turn!)}>Continue looking</button>
+    {/if}
+    <button class="link dim" onclick={() => ws.navigate({ turn: undefined })}>Dismiss</button>
+  </div>
+{/if}
+<div class="transcript">
+  <div class="scroll" bind:this={scroll} bind:clientHeight={height} role="log" aria-label="Conversation" onscroll={position}>
+    <div class="messages">
+      {#if ws.runs.length >= 50}
+        <div class="history">
+          {#if exhausted}
+            <p class="dim small" role="status">Start of conversation</p>
+          {:else}
+            <button type="button" class="btn" disabled={loading} onclick={older}>
+              <History size={15}/>{loading ? 'Loading…' : 'Load older turns'}
+            </button>
+            {#if error}<p class="bad small" role="alert">{error}</p>{/if}
+          {/if}
+        </div>
+      {/if}
+      {#each ws.runs as run (run.id)}
+        {const pending = $derived(active(run.status))}
+        {const status = $derived(outcome(run, changedDev(run, ws.project!)))}
+        {const unit = $derived(activeUnit(run.delivery))}
+        <div class="meta row wrap user">
+          {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
+            <span>{run.setup ? 'Manage' : workLabel(run)}</span>
+          {/if}
+          {#if !run.spec_review && (run.feature_ref || run.feature_id) &&
+            (!scope || scope.id !== run.feature_ref?.id || scope.title !== run.feature_ref.title)}
+            <span>{featureLabel(run.feature_ref)}</span>
+          {/if}
+          <time title={timestamp(run.created_at, true)}>{timestamp(run.created_at)}</time>
+          <strong>{run.job_parent ? 'Job follow-up' : 'You'}</strong>
+        </div>
+        {const source = $derived(sourceReference(run.prompt))}
+        <div class="prompt">{#if source}{source.before}<a href={source.href} onclick={e => {
+          if (!e.button && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            e.preventDefault()
+            ws.navigate({ tab: 'Chats', conversation: source.conversation, turn: source.turn, context: undefined })
+          }
+        }}>Open source result{sourceLabel(source.conversation, source.turn)}</a>{source.after}{:else}{run.prompt}{/if}</div>
+        {#if run.spec_review}
+          {const source = $derived(run.spec_review)}
+          {const current = $derived(ws.plan.docs.find(d => d.id === source.document_id))}
+          <div class="spec row wrap small">
+            <button class="link" onclick={() => review = run}>
+              View {specLabel(source)}{source.feature_id || source.feature_ref ? ' · ' + featureLabel(source.feature_ref) : ''}
+            </button>
+            {#if !current}<span class="warn">Historical · Document unavailable</span>
+            {:else if current.revision !== source.revision}<span class="warn">Historical · v{current.revision} is current</span>
+            {/if}
+          </div>
+        {/if}
+        {#each exchanges(run) as item (item.id)}
+          {#if 'fields' in item}
+            <QuestionReceipt batch={item} unit={item.unit ? unitLabel(item.unit, run.delivery?.units) : undefined}/>
+          {:else}
+            {const retry = $derived(item.status === 'missed' || item.status === 'unconfirmed')}
+            {const provider = $derived(providers[item.provider ?? run.provider])}
+            {const at = $derived(item.accepted_at ?? item.created_at)}
+            <div class="update prompt">
+              <div class="row wrap receipt">
+                <strong>{item.stage === 'repair' ? 'Repair update' : 'Live update'}
+                  {item.stage === 'repair' && item.round ? '· DEV repair ' + (item.round - 1) : item.unit ? '· ' + unitLabel(item.unit, run.delivery?.units) : ''}</strong>
+                <span class={retry ? 'warn' : item.status === 'accepted' ? 'good' : 'dim'}>
+                  {{ pending: 'Queued for ' + provider, sending: 'Sending to ' + provider + '…',
+                    accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}
+                </span>
+                <time class="dim" datetime={at} title={(item.accepted_at ? 'Accepted ' : 'Submitted ') + timestamp(at, true)}>{timestamp(at)}</time>
+              </div>
+              {item.body}
+              {#if retry}
+                <div class="row wrap recovery">
+                  {#if item.status === 'unconfirmed'}<small>Check the reply before resending.</small>{/if}
+                  <button class="link" disabled={!canRestore} title={canRestore ? 'Copy this update to the composer' : 'Finish your current draft first'} onclick={() => restore(item.body)}>
+                    <CornerDownLeft size={13}/> Use as draft
+                  </button>
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/each}
+        {#if !pending}
+          <div class="meta row wrap">
+            <span class="row role"><Layers size={15}/>{ws.role}</span>
+            {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
+            <Status {...status}/>
+            {#if run.id === turn}<span class="accent">Linked result</span>{/if}
+          </div>
+        {/if}
+        <article class={['reply', { pending, waiting: batch?.run_id === run.id, linked: run.id === turn }]}>
+          {#if !unit && run.route_reason && run.route_reason !== run.progress}
+            <p class="small dim">{run.route_reason}</p>
+          {/if}
+          {#if run.setup && run.answer}
+            <OperationAnswer text={run.answer}/>
+            {#if ws.data!.is_owner && run.status === 'blocked'}
+              <div><MachineSetup/></div>
+            {/if}
+          {:else if run.answer}
+            <Markdown text={run.answer} outputs={run.outputs}/>
+          {/if}
+          {#if unit}
+            <div class="unit">
+              <p class="dim small">{prerequisites(unit, run.delivery?.units)}{unit.developer ? ' · ' + describeLead(unit.developer) : ''}</p>
+            </div>
+          {/if}
+          {#if run.input_open && run.live_message}<Markdown text={run.live_message} live/>{/if}
+          {const warning = $derived(run.progress.includes('Output warning'))}
+          {#if pending}
+            <div class="row wrap current">
+              <Status {run} {...status} prominent/>
+              <Cancel {run}/>
+            </div>
+          {:else if run.progress && (!run.answer || warning || ['failed','blocked'].includes(run.status))}
+            <p class={['progress', run.status === 'failed' ? 'bad' : warning || run.status === 'blocked' ? 'warn' : 'dim']}>{run.progress}</p>
+          {:else if !run.answer}
+            <span class="dim">No response recorded.</span>
+          {/if}
+          {#if run.outputs.length}<Outputs items={run.outputs}/>{/if}
+          {#if run.jobs.length}
+            <div class="jobs">
+              {#each run.jobs as command (command.id)}
+                <button class="row" onclick={() => job = command.id} title="View log">
+                  <Terminal size={14}/><span class="grow">{reference({ number: command.id, title: command.label }, 'Job')}</span>
+                  <span class={active(command.state) ? 'accent' : command.state === 'succeeded' ? 'good' : 'warn'}>{jobLabel(command)}</span>
+                </button>
+              {/each}
+              {#if run.wake_on_jobs}<small class="dim">{wakeLabel[run.job_wake]}</small>{/if}
+            </div>
+          {/if}
+          {#if run.delivery && (pending || run.delivery.units?.length)}
+            <div class="row wrap small dim">
+              {#if run.delivery.units?.length}
+                <button class="link" onclick={() => ws.navigate({ review: run.id })}>{run.delivery.units.length} work units · Timeline</button>
+              {/if}
+              <span class="mono">Initial DEV</span>
+              <TurnContext {run}/>
+            </div>
+          {:else}
+            <TurnContext {run}/>
+          {/if}
+          {#if run.mixed_helpers}<HelperReceipt receipt={run.mixed_helpers}/>{/if}
+          {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
+            <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
+          {/if}
+          {#if !pending && (run.kind !== 'ask' || run.answer || run.stream_split)}
+            <div class="row wrap summary">
+              {#if run.kind !== 'ask'}
+                <button class="btn compact" onclick={() => ws.navigate({ review: run.id })}>
+                  <GitCompare size={14}/>{run.diff ? 'Review changes' : 'Review run'}
+                </button>
+                <small class="dim">{run.dev} · {changedDev(run, ws.project!) ? 'Dev changed' : run.delivery
+                  ? outcome(run).label ?? run.status : run.status === 'verified' ? 'Check passed' : 'Unverified'}</small>
+              {/if}
+              {#if run.stream_split}
+                <SplitReply {run} source={run.stream_split}/>
+              {/if}
+              {#if run.answer}
+                {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode === 'team' && run.status === 'complete' && run.answer.trim()}
+                  <button class="btn compact" disabled={ws.stale} onclick={() => plan = run}>
+                    <Play size={14}/> Start sprint from plan
+                  </button>
+                {/if}
+                {#if (run.status === 'complete' || run.status === 'verified') && run.answer.trim()}
+                  <button class="btn compact" disabled={ws.stale} onclick={() => handoff = run}>
+                    <Forward size={14}/> Ask another role
+                  </button>
+                {/if}
+                <SaveToDocs {run} text={run.answer} title={run.spec_review || run.stream_split ? ws.thread!.title : run.prompt.split('\n')[0]}/>
+              {/if}
+            </div>
+          {/if}
+        </article>
+        {#if batch && batch.run_id === run.id}
+          {#key batch.id}
+            <LiveQuestion {batch} {run}/>
+          {/key}
+        {/if}
+      {/each}
+    </div>
+  </div>
+  {#if !nearEnd && (!batch || questionBelow)}
+    <button class="icon latest" onclick={latest} aria-label="Jump to latest" title="Jump to latest"><ArrowDown size={16}/></button>
+  {/if}
+</div>
+{#if job}<JobPanel initial={job} close={() => job = undefined}/>{/if}
+{#if handoff}<RoleHandoff run={handoff} close={() => handoff = undefined}/>{/if}
+{#if review}<SpecReport {review} fromChat close={() => review = undefined}/>{/if}
+{#if plan}
+  <StartSprint fromPlan initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
+{/if}
+
+<style>
+  .transcript { position: relative; min-height: 0; flex: 1 }
+  .lookup { padding: 8px var(--gutter); background: var(--selection); overflow-wrap: anywhere }
+  .lookup .dim { margin-left: auto }
+  .reply.linked { border-color: var(--accent); scroll-margin-top: 44px }
+  .scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 24px var(--gutter) }
+  .history { align-self: center; display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 36px }
+  .messages { display: flex; flex-direction: column; align-items: flex-start }
+  .meta { font-size: 11.5px; gap: 10px; margin: 18px 0 7px; color: var(--dim); max-width: 100%; overflow-wrap: anywhere }
+  .user { align-self: flex-end; margin-top: 26px; justify-content: flex-end }
+  .user:first-child { margin-top: 0 }
+  .spec { margin-top: 6px; align-self: flex-end; justify-content: flex-end; max-width: 100% }
+  .spec .link { text-align: left; white-space: normal; overflow-wrap: anywhere; max-width: 100% }
+  strong { color: var(--soft); font-size: 12px }
+  .role { color: var(--accent); font: 600 12.5px var(--mono); gap: 6px }
+  .reply, .prompt {
+    overflow-wrap: anywhere;
+    max-width: 94%;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px 12px 12px;
+    padding: 12px 16px;
+  }
+  .prompt { white-space: pre-wrap; background: var(--selection); border-color: var(--blue-edge); align-self: flex-end; border-radius: 12px 4px 12px 12px }
+  .update { margin-top: 8px; padding-block: 9px }
+  .receipt, .recovery { white-space: normal; font-size: 11.5px; gap: 8px }
+  .receipt { margin-bottom: 4px }
+  .receipt time { margin-left: auto }
+  .recovery { margin-top: 6px }
+  .good { color: var(--green) }
+  .jobs { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px }
+  .jobs button { text-align: left; font-size: 12px; color: var(--soft); border-radius: 7px; padding: 8px; background: var(--canvas); border: 1px solid var(--line) }
+  .jobs button:hover { border-color: var(--blue-edge) }
+  .jobs button > :last-child { flex: none }
+  .reply { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px }
+  .pending { min-width: min(94%, 32rem); margin-top: 18px }
+  .pending.waiting { width: min(100%, 42rem); max-width: 100% }
+  .current { min-height: 44px; gap: 12px }
+  .current :global(.bad) { flex-basis: 100% }
+  .progress { white-space: pre-wrap; font-size: 13px }
+  .unit { border-left: 2px solid var(--accent); padding-left: 9px }
+  .summary { border-top: 1px solid var(--line); padding-top: 10px; gap: 12px }
+  .latest { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--edge); box-shadow: var(--shadow); border-radius: 50% }
+  @media (max-width: 600px) {
+    .reply, .prompt { max-width: 100%; padding: 10px 12px }
+    .pending { width: 100% }
+    .scroll { padding-top: 14px }
+  }
+</style>

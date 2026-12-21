@@ -1,0 +1,778 @@
+//! Local operator CLI. Uses the same API and permissions as the desktop.
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand, ValueEnum};
+use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+use uuid::Uuid;
+
+#[path = "sf/acceptance.rs"]
+mod acceptance;
+#[path = "sf/diagnostics.rs"]
+mod diagnostics;
+#[path = "../docs.rs"]
+pub mod docs;
+#[path = "sf/fleet.rs"]
+mod fleet;
+#[path = "sf/github.rs"]
+mod github;
+#[path = "sf/helpers.rs"]
+mod helpers;
+#[path = "../labels.rs"]
+mod labels;
+#[path = "sf/maintenance.rs"]
+mod maintenance;
+#[path = "sf/ops.rs"]
+mod ops;
+#[path = "sf/questions.rs"]
+mod questions;
+#[path = "sf/sprint.rs"]
+mod sprint;
+
+#[derive(Parser)]
+#[command(version, about = "Manage the local Subfloor host")]
+struct Args {
+    #[arg(long, env = "SF_PORT", default_value_t = 39170)]
+    port: u16,
+    #[command(subcommand)]
+    command: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// Read the bundled Subfloor guides offline
+    Docs {
+        /// List all sections and their app links
+        #[arg(long, conflicts_with = "topic")]
+        list: bool,
+        /// Feature name or exact page#section, e.g. "live drive" or admin#live-drive
+        topic: Vec<String>,
+    },
+    /// Overview for the tray
+    Status,
+    /// Check host disk space, stored outputs and conversation worktrees
+    Disk {
+        /// Include up to five of your largest worktrees in this project
+        project: Option<Uuid>,
+    },
+    /// Manage private, imported production health summaries on this host
+    #[command(subcommand)]
+    Diagnostics(diagnostics::Command),
+    /// Inspect updates on this server or request one action across all projects
+    HarnessUpdates {
+        #[command(subcommand)]
+        action: Option<HarnessAction>,
+    },
+    /// Read private AI execution times and original forecasts for this project
+    Timing { project: Uuid },
+    /// Read usage and available models for the local operator
+    Usage {
+        /// Query Codex for a current reading first
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Locate the private CLI home for an accepted server member
+    Profile { login: String },
+    /// List projects, IDs, verification targets and modes
+    Projects,
+    /// List this project's roadmap features and stable numbers
+    Features { project: Uuid },
+    /// Build with your saved delivery choices. Use sf run for an independent one-off assignment.
+    Build {
+        project: Uuid,
+        prompt: String,
+        #[command(flatten)]
+        options: RunOptions,
+    },
+    /// Start a full Team sprint with your delivery settings and current big presets
+    Sprint {
+        project: Uuid,
+        /// A feature number like 42 or the exact chat command "sprint. feature 42. go"
+        feature: String,
+        /// Include the saved Live drive scenario and automatic repair
+        #[arg(long)]
+        live_drive: bool,
+        /// Omit Live drive for this sprint
+        #[arg(long, conflicts_with = "live_drive")]
+        no_live_drive: bool,
+        /// Repeat the same UUID only to recover this assignment's receipt
+        #[arg(long)]
+        request_id: Option<Uuid>,
+    },
+    /// Chat with DevOps as the server owner, even before adding a project
+    Ops(ops::Command),
+    /// Inspect project assignments and manage shared dev machines as server owner
+    #[command(subcommand)]
+    Machine(fleet::Machine),
+    /// Manage project dev environments, checks and add-ons
+    #[command(subcommand)]
+    Env(fleet::Env),
+    /// Manage opted-in dependency maintenance as the server owner
+    #[command(subcommand)]
+    Maintenance(maintenance::Command),
+    /// Inspect or edit a project's GitHub connection and optional CI policy
+    Github(github::Settings),
+    /// Preview local integration, dev checks and operator decisions for an approved run
+    Acceptance {
+        run: Uuid,
+        #[command(subcommand)]
+        command: Option<acceptance::Command>,
+    },
+    /// Inspect the last private PR receipt for an approved Git handoff
+    Pr {
+        run: Uuid,
+        /// Read this GitHub PR now and replace or refresh the receipt
+        #[arg(long)]
+        check: Option<i32>,
+    },
+    /// Open an existing repository in Solo mode
+    Add {
+        path: std::path::PathBuf,
+        /// Create a new repository. The folder must not exist yet.
+        #[arg(long)]
+        create: bool,
+        #[arg(long, default_value = "")]
+        verify: String,
+    },
+    /// Show active decisions, conversations and sprint results
+    Show {
+        project: Uuid,
+        #[arg(long)]
+        conversation: Option<Uuid>,
+    },
+    /// Ask the project's Admin about its environment or authorize setup
+    Admin {
+        project: Uuid,
+        prompt: String,
+        /// Authorize ADM to manage this project's dev environment for this turn
+        #[arg(long)]
+        manage: bool,
+        /// Continue a private ADM conversation
+        #[arg(long)]
+        conversation: Option<Uuid>,
+        #[command(flatten)]
+        options: RunOptions,
+    },
+    /// Submit an assignment. Return IDs immediately
+    Run {
+        project: Uuid,
+        kind: Kind,
+        prompt: String,
+        #[arg(long)]
+        conversation: Option<Uuid>,
+        /// New chats default to DEV. Only DEV can build or sprint.
+        #[arg(long, value_parser=["DEV","ADM","REV","PLN"], conflicts_with = "conversation")]
+        role: Option<String>,
+        /// Request one follow-up when this build's background jobs finish
+        #[arg(long)]
+        wake_on_jobs: bool,
+        /// Confirm saved DEV helper presets for this pinned Codex Build, e.g. quick,medium
+        #[arg(long, value_delimiter=',', value_parser=["quick","medium","big"],
+            conflicts_with="wake_on_jobs", requires_all=["provider","model","effort"])]
+        consult: Vec<String>,
+        /// Link a new chat to a feature number or UUID and its active specs
+        #[arg(long)]
+        feature: Option<String>,
+        #[command(flatten)]
+        handoff: Box<Handoff>,
+        #[command(flatten)]
+        options: RunOptions,
+    },
+    /// Stop the selected queued or running turn
+    Cancel { run: Uuid },
+    /// List your live questions across projects, including choices and time left
+    Questions {
+        /// Print the API response as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Answer or skip a live question on the existing assignment
+    Answer(questions::Answer),
+    /// Send an update to the currently running agent
+    Steer {
+        run: Uuid,
+        body: String,
+        #[arg(long)]
+        id: Option<Uuid>,
+        /// Expected DEV round, required when two repairs are authorized
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        round: Option<u8>,
+        /// Expected PLN unit number, required while editing a multi-unit sprint
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=5))]
+        unit: Option<u8>,
+    },
+    /// Publish or propose a project decision
+    Decide {
+        project: Uuid,
+        body: String,
+        #[arg(long)]
+        supersedes: Option<Uuid>,
+    },
+    /// Invite a trusted operator, change their project role or revoke access
+    Member {
+        project: Uuid,
+        login: String,
+        #[arg(value_parser=["admin","user","remove"])]
+        role: String,
+    },
+    /// Write a candidate Git patch to stdout
+    Patch {
+        run: Uuid,
+        /// Download a specific saved candidate (default latest)
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        round: Option<u8>,
+    },
+    /// Save a private Git bundle of the final approved change
+    Bundle {
+        run: Uuid,
+        /// New file. Existing files are never replaced.
+        #[arg(long)]
+        output: std::path::PathBuf,
+    },
+    /// Save a concluded sprint's private HTML report, including unexpired proof
+    Report {
+        run: Uuid,
+        /// New file for this offline copy. Keep it private.
+        #[arg(long)]
+        output: std::path::PathBuf,
+    },
+}
+#[derive(Subcommand)]
+enum HarnessAction {
+    /// Check the installed version and CLI capabilities when idle
+    Check(HarnessRequest),
+    /// Request one native update when idle. Close external clients first
+    Update(HarnessRequest),
+    /// Cancel a pending request
+    Cancel(HarnessRequest),
+}
+
+#[derive(clap::Args)]
+struct HarnessRequest {
+    #[arg(value_parser = ["codex", "claude"])]
+    provider: String,
+    /// Revision from harness-updates. Keep the same value to retry a request
+    #[arg(long)]
+    revision: String,
+}
+
+#[derive(clap::Args)]
+struct Handoff {
+    /// Authorize independent REV on Build or Sprint, including shared low-priority flags
+    #[arg(long, conflicts_with = "wake_on_jobs")]
+    review: bool,
+    /// Run the saved interaction on dev. Includes independent review and automatic repair
+    #[arg(long, conflicts_with = "wake_on_jobs")]
+    live_drive: bool,
+    /// Maximum DEV and REV repair pairs. Defaults to 1. Live drive requires at least 1.
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=2))]
+    repairs: Option<u8>,
+    /// REV preset, defaults to medium
+    #[arg(long,value_parser=["question","quick","medium","big"])]
+    review_workload: Option<String>,
+    /// Pin the REV provider, bypassing preset fallback
+    #[arg(long,value_parser=["codex","claude"])]
+    review_provider: Option<String>,
+    #[arg(long)]
+    review_model: Option<String>,
+    #[arg(long)]
+    review_effort: Option<String>,
+    /// Full Team sprint, including REV and PLN feasibility, conclusion and shared docs
+    #[arg(long, conflicts_with = "wake_on_jobs")]
+    plan: bool,
+    /// Allow PLN to divide the sprint into at most this many DEV units (default 1)
+    #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=5))]
+    max_units: Option<u8>,
+    /// PLN preset, defaults to big
+    #[arg(long,requires="plan",value_parser=["question","quick","medium","big"])]
+    plan_workload: Option<String>,
+    #[arg(long,requires="plan",value_parser=["codex","claude"])]
+    plan_provider: Option<String>,
+    #[arg(long, requires = "plan")]
+    plan_model: Option<String>,
+    #[arg(long, requires = "plan")]
+    plan_effort: Option<String>,
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum Kind {
+    Ask,
+    Build,
+    Sprint,
+}
+#[derive(clap::Args, Default)]
+struct RunOptions {
+    /// Reuse this UUID only to retry the same assignment. Generated if omitted.
+    #[arg(long)]
+    request_id: Option<Uuid>,
+    /// Project preset. Defaults to question for ask, medium for build, big for sprint
+    #[arg(long, value_parser=["question","quick","medium","big"])]
+    workload: Option<String>,
+    /// Pin the provider for this chat, bypassing automatic fallback
+    #[arg(long, value_parser=["codex","claude","opencode"])]
+    provider: Option<String>,
+    /// OpenCode requires an allowed provider/model ID and no effort
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    effort: Option<String>,
+}
+
+// The launcher verifies the trial under the lifecycle lock, then releases
+// it during prompts. Recheck that exact process before each connection.
+fn trial_guard() -> Result<Option<std::fs::File>> {
+    if std::env::var_os("SF_TRIAL_CLI").is_none() {
+        return Ok(None);
+    }
+    let state = std::fs::File::open(std::env::var_os("SF_STATE").context("Missing trial state")?)?;
+    state.lock_shared()?;
+    if !std::path::Path::new("/proc/self/fd/8/exe").is_file() {
+        bail!("The trial stopped. Check trial status before retrying.");
+    }
+    Ok(Some(state))
+}
+
+async fn send(req: RequestBuilder) -> Result<Response> {
+    let _guard = trial_guard()?;
+    Ok(req.send().await?)
+}
+
+async fn request(req: RequestBuilder) -> Result<Response> {
+    let res = send(req).await.context("Check scripts/subfloor status")?;
+    let status = res.status();
+    if !status.is_success() {
+        bail!("{status} {}", res.text().await?)
+    }
+    Ok(res)
+}
+
+fn save(output: std::path::PathBuf, data: &[u8], kind: &str) -> Result<()> {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    let path = std::path::absolute(output)?;
+    let mut file = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o600))
+        .tempfile_in(path.parent().context("Expected a file")?)?;
+    file.write_all(data)?;
+    file.persist_noclobber(&path)?;
+    println!("Saved private {kind} to {}", path.display());
+    Ok(())
+}
+
+#[derive(Clone, Deserialize)]
+struct Turn {
+    id: Uuid,
+    request_id: Option<Uuid>,
+    workload: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Chat {
+    conversation_id: Option<Uuid>,
+    runs: Vec<Turn>,
+}
+
+// A retry must inherit the same workload and continue_from anchor, even
+// if the submitted turn has finished and the chat has since moved on.
+async fn predecessor(
+    client: &Client,
+    base: &str,
+    project: Uuid,
+    cid: Uuid,
+    request_id: Option<Uuid>,
+) -> Result<Option<Turn>> {
+    let chat = request(client.get(format!("{base}/state?project={project}&conversation={cid}")))
+        .await?
+        .json::<Chat>()
+        .await?;
+    if chat.conversation_id != Some(cid) {
+        bail!("Conversation unavailable on this project.");
+    }
+    let mut runs = chat.runs;
+    let Some(key) = request_id else {
+        return Ok(runs.pop());
+    };
+    let latest = runs.last().cloned();
+    loop {
+        let found = runs.iter().position(|r| r.request_id == Some(key));
+        if let Some(position) = found
+            && position > 0
+        {
+            return Ok(Some(runs.swap_remove(position - 1)));
+        }
+        if runs.len() < 50 {
+            return Ok(if found.is_some() { None } else { latest });
+        }
+        let before = runs[0].id;
+        runs = request(client.get(format!("{base}/conversations/{cid}/turns?before={before}")))
+            .await?
+            .json()
+            .await?;
+        if found.is_some() {
+            return Ok(runs.pop());
+        }
+    }
+}
+
+impl RunOptions {
+    fn submit(
+        &self,
+        client: &Client,
+        base: &str,
+        project: Uuid,
+        mut body: Value,
+    ) -> RequestBuilder {
+        let id = self.request_id.unwrap_or_else(Uuid::new_v4);
+        body["request_id"] = json!(id);
+        eprintln!("If the reply is lost, repeat this command with --request-id {id}");
+        client
+            .post(format!("{base}/projects/{project}/runs"))
+            .header("x-subfloor-references", "1")
+            .json(&body)
+    }
+
+    async fn selection(
+        &self,
+        client: &Client,
+        base: &str,
+        project: Uuid,
+        kind: Kind,
+        conversation: Option<Uuid>,
+    ) -> Result<Value> {
+        if self.provider.as_deref() == Some("opencode")
+            && (self.model.is_none() || self.effort.is_some())
+        {
+            bail!("OpenCode requires --model provider/model and no --effort.");
+        }
+        let mut workload = self.workload.clone();
+        if workload.is_none()
+            && let Some(cid) = conversation
+            && let Some(last) = predecessor(client, base, project, cid, self.request_id).await?
+            && let Some(key) = last.workload
+        {
+            if self.provider.is_none() && self.model.is_none() && self.effort.is_none() {
+                // Same optimistic concurrency check as the chat composer.
+                return Ok(json!({"workload": key, "continue_from": last.id}));
+            }
+            workload = Some(key);
+        }
+        let key = workload.as_deref().unwrap_or(match kind {
+            Kind::Ask => "question",
+            Kind::Build => "medium",
+            Kind::Sprint => "big",
+        });
+        Ok(json!({"workload":key,"provider":self.provider,"model":self.model,"effort":self.effort}))
+    }
+}
+
+fn reference_label(item: &Value, label: &str) -> Option<String> {
+    let number = item["number"].as_u64()?;
+    let name = labels::single_line(item["title"].as_str()?);
+    Some(format!("{label} #{number} · {name}"))
+}
+
+// Keep references on stderr so receipts remain usable in scripts.
+fn show_references(receipt: &mut Value, kind: &str) {
+    let Some(fields) = receipt.as_object_mut() else {
+        return;
+    };
+    for (key, label) in [
+        ("work_ref", kind),
+        ("feature_ref", "Feature"),
+        ("unit_ref", "DEV unit"),
+    ] {
+        if let Some(item) = fields.remove(key)
+            && let Some(line) = reference_label(&item, label)
+        {
+            eprintln!("{line}");
+        }
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let args = Args::parse();
+    if let Action::Docs { list, topic } = args.command {
+        if list {
+            for section in &docs::GUIDES.sections {
+                println!("{}", section.link);
+            }
+        } else {
+            let query = if topic.is_empty() {
+                println!(
+                    "Search with sf docs \"live drive\" or browse sections with sf docs --list.\n"
+                );
+                "workspace#start-the-server-and-connect-an-account".to_owned()
+            } else {
+                topic.join(" ")
+            };
+            println!("{}", docs::lookup(&query).map_err(anyhow::Error::msg)?);
+        }
+        return Ok(());
+    }
+    let base = format!("http://127.0.0.1:{}/api", args.port);
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let list = matches!(&args.command, Action::Projects);
+    let patch = matches!(&args.command, Action::Patch { .. });
+    let receipt_kind = match &args.command {
+        Action::Build { .. }
+        | Action::Run {
+            kind: Kind::Build, ..
+        } => Some("Build"),
+        Action::Sprint { .. }
+        | Action::Run {
+            kind: Kind::Sprint, ..
+        } => Some("Sprint"),
+        Action::Admin { .. } | Action::Run { .. } => Some("Ask"),
+        Action::Steer { .. } => Some("DEV unit"),
+        _ => None,
+    };
+    let req = match args.command {
+        Action::Docs { .. } => unreachable!(),
+        Action::Diagnostics(command) => return command.execute(&client, &base).await,
+        Action::Status => client.get(format!("{base}/status")),
+        Action::Disk { project } => client
+            .post(format!("{base}/outputs/disk"))
+            .json(&json!({"project_id":project})),
+        Action::HarnessUpdates { action } => {
+            let url = format!("{base}/harness-updates");
+            if let Some(action) = action {
+                let (name, req) = match action {
+                    HarnessAction::Check(req) => ("check", req),
+                    HarnessAction::Update(req) => ("update", req),
+                    HarnessAction::Cancel(req) => ("cancel", req),
+                };
+                client.post(url).json(&json!({
+                    "action":name,"provider":req.provider,"revision":req.revision
+                }))
+            } else {
+                client.get(url)
+            }
+        }
+        Action::Timing { project } => client.get(format!("{base}/projects/{project}/timing")),
+        Action::Usage { refresh } => {
+            if refresh {
+                request(
+                    client
+                        .post(format!("{base}/models/refresh"))
+                        .json(&json!({})),
+                )
+                .await?;
+            }
+            client.get(format!("{base}/models"))
+        }
+        Action::Profile { login } => client
+            .post(format!("{base}/connections/profile"))
+            .json(&json!({"login":login})),
+        Action::Projects => client.get(format!("{base}/state")),
+        Action::Features { project } => {
+            let cards = sprint::features(&client, &base, project).await?;
+            println!("{}", serde_json::to_string_pretty(&cards)?);
+            return Ok(());
+        }
+        Action::Build {
+            project,
+            prompt,
+            options,
+        } => {
+            if options.workload.as_deref() == Some("question") {
+                bail!("Choose quick, medium or big for a Build.");
+            }
+            let selection = options
+                .selection(&client, &base, project, Kind::Build, None)
+                .await?;
+            options.submit(
+                &client,
+                &base,
+                project,
+                json!({"kind":"build","role":"DEV","prompt":prompt,"selection":selection,
+                       "launch":{"use_current":true}}),
+            )
+        }
+        Action::Sprint {
+            project,
+            feature,
+            live_drive,
+            no_live_drive,
+            request_id,
+        } => {
+            let (number, instruction) = sprint::parse(&feature)?;
+            let flag = (live_drive || no_live_drive).then_some(live_drive);
+            if instruction.is_some() && flag.is_some() && instruction != flag {
+                bail!("Choose one Live drive instruction for this sprint.");
+            }
+            RunOptions {
+                request_id,
+                ..Default::default()
+            }
+            .submit(
+                &client,
+                &base,
+                project,
+                json!({"kind":"sprint","role":"DEV","prompt":"",
+                    "launch":{"use_current":true,"drive":flag.or(instruction)},
+                    "sprint_go":{"number":number,"use_current":true}}),
+            )
+        }
+        Action::Ops(command) => command.build(&client, &base),
+        Action::Machine(command) => command.build(&client, &base).await?,
+        Action::Env(command) => command.build(&client, &base).await?,
+        Action::Maintenance(command) => return command.execute(&client, &base).await,
+        Action::Github(command) => command.build(&client, &base).await?,
+        Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
+        Action::Pr { run, check } => github::pull(&client, &base, run, check).await?,
+        Action::Add {
+            path,
+            verify,
+            create,
+        } => client
+            .post(format!("{base}/projects"))
+            .json(&json!({"path":std::path::absolute(path)?,"verify":verify,"create":create})),
+        Action::Show {
+            project,
+            conversation,
+        } => {
+            let mut url = format!("{base}/state?project={project}");
+            if let Some(id) = conversation {
+                url += &format!("&conversation={id}")
+            }
+            client.get(url)
+        }
+        Action::Admin {
+            project,
+            prompt,
+            manage,
+            conversation,
+            options,
+        } => {
+            let selection = options
+                .selection(&client, &base, project, Kind::Ask, conversation)
+                .await?;
+            options.submit(
+                &client,
+                &base,
+                project,
+                json!({"prompt":prompt,"kind":"ask","role":"ADM","selection":selection,
+                       "setup":manage,"conversation_id":conversation}),
+            )
+        }
+        Action::Run {
+            project,
+            kind,
+            prompt,
+            conversation,
+            role,
+            wake_on_jobs,
+            consult,
+            feature,
+            handoff: h,
+            options,
+        } => {
+            let feature = match feature {
+                Some(input) => Some(sprint::resolve(&client, &base, project, &input).await?),
+                None => None,
+            };
+            let review = h.review || h.plan || h.live_drive;
+            if !review
+                && (h.repairs.is_some()
+                    || h.review_workload.is_some()
+                    || h.review_model.is_some()
+                    || h.review_provider.is_some()
+                    || h.review_effort.is_some())
+            {
+                bail!("Choose --review, --plan or --live-drive before setting review options.");
+            }
+            let reviewer = review.then(|| {
+                json!({"workload":h.review_workload.as_deref().unwrap_or("medium"),
+                "provider":h.review_provider,"model":h.review_model,"effort":h.review_effort})
+            });
+            let planner = h.plan.then(|| {
+                json!({"workload":h.plan_workload.as_deref().unwrap_or("big"),
+                "provider":h.plan_provider,"model":h.plan_model,"effort":h.plan_effort})
+            });
+            let mut selection = options
+                .selection(&client, &base, project, kind, conversation)
+                .await?;
+            let choices =
+                helpers::confirm(&client, &base, project, kind, &mut selection, &consult).await?;
+            options.submit(&client, &base, project,
+                json!({"kind":kind.to_possible_value().unwrap().get_name(),"prompt":prompt,
+                    "conversation_id":conversation,"role":role,"wake_on_jobs":wake_on_jobs,"selection":selection,"mixed_helpers":choices,
+                    "feature_id":feature,"reviewer":reviewer,"planner":planner,"repairs":h.repairs,"max_units":h.max_units,"live_drive":h.live_drive}))
+        }
+        Action::Cancel { run } => client
+            .post(format!("{base}/runs/{run}/cancel"))
+            .json(&json!({})),
+        Action::Questions { json } => return questions::list(&client, &base, json).await,
+        Action::Answer(answer) => return answer.submit(&client, &base).await,
+        Action::Steer {
+            run,
+            body,
+            id,
+            round,
+            unit,
+        } => client
+            .post(format!("{base}/runs/{run}/steer"))
+            .header("x-subfloor-references", "1")
+            .json(&json!({"body":body,"id":id.unwrap_or_else(Uuid::new_v4),"round":round,"unit":unit})),
+        Action::Decide {
+            project,
+            body,
+            supersedes,
+        } => client
+            .post(format!("{base}/projects/{project}/decisions"))
+            .json(&json!({"body":body,"supersedes":supersedes})),
+        Action::Member {
+            project,
+            login,
+            role,
+        } => client
+            .post(format!("{base}/projects/{project}/members"))
+            .json(&json!({"login":login,"role":role})),
+        Action::Patch { run, round } => client
+            .get(format!("{base}/runs/{run}/patch"))
+            .query(&[("round", round)]),
+        Action::Bundle { run, output } => {
+            let response = request(client.get(format!("{base}/runs/{run}/bundle")))
+                .await
+                .context("Git export requires your own run with a final approved patch.")?;
+            if response
+                .content_length()
+                .is_none_or(|size| size > 16 * 1024 * 1024)
+            {
+                bail!("Missing or oversized Git bundle.");
+            }
+            let bundle = response.bytes().await?;
+            if !bundle.starts_with(b"# v2 git bundle\n")
+                && !bundle.starts_with(b"# v3 git bundle\n")
+            {
+                bail!("The server did not return a Git bundle.");
+            }
+            return save(output, &bundle, "Git bundle");
+        }
+        Action::Report { run, output } => {
+            let report = request(client.get(format!("{base}/runs/{run}/report?download=true")))
+                .await?
+                .bytes()
+                .await?;
+            return save(output, &report, "report");
+        }
+    };
+    let res = request(req).await?;
+    if patch {
+        print!("{}", res.text().await?);
+        return Ok(());
+    }
+    let mut v = res.json::<Value>().await?;
+    if let Some(kind) = receipt_kind {
+        show_references(&mut v, kind);
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(if list { &v["projects"] } else { &v })?
+    );
+    Ok(())
+}

@@ -1,0 +1,34 @@
+WITH conversation AS (
+    SELECT id,created_at,answer,prompt||coalesce((
+        SELECT string_agg((CASE WHEN i.decision THEN E'\n' ELSE E'\nOperator update: ' END)||i.body,'' ORDER BY i.created_at,i.position)
+        FROM operator_updates i WHERE i.run_id=runs.id),'') AS prompt
+    FROM runs WHERE conversation_id=$1 AND id<>$2 AND answer<>''
+        AND setup_grant IS NOT DISTINCT FROM (SELECT setup_grant FROM runs WHERE id=$2)
+        -- ADM advice may summarize admin-only assignments. A restored or
+        -- changed membership starts with the newly authorized facts alone.
+        AND (setup_grant IS NOT NULL OR (SELECT role FROM conversations WHERE id=$1)<>'ADM'
+             OR split_part(session_scope,'/',2)=(SELECT md5(m.grant_id::text)
+                 FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+                 WHERE c.id=$1))
+        AND status IN ('complete','verified','blocked','failed')
+), ranked AS (
+    SELECT id, row_number() OVER w AS pos, count(*) OVER () AS total,
+        (octet_length(prompt)+octet_length(answer)+24)::bigint AS full_size,
+        sum(octet_length(prompt)+octet_length(answer)+24) OVER w AS running_size
+    FROM conversation
+    WINDOW w AS (ORDER BY created_at DESC,id DESC)
+), sized AS (
+    SELECT *,max(running_size) OVER () > $3::int AS overflow FROM ranked
+), chosen AS (
+    SELECT *, overflow AND running_size > ($3*2/3) AS compressed
+    FROM sized
+), sampled AS (
+    SELECT *,sum(compressed::int) OVER (ORDER BY pos) AS older_position FROM chosen
+), sized_excerpt AS (
+    SELECT *, greatest(64,$3::bigint/greatest(1,count(*) FILTER (WHERE compressed) OVER ()))::int AS allowance
+    FROM sampled WHERE NOT compressed OR older_position <= ($3/192)-1 OR pos=total
+)
+SELECT CASE WHEN compressed AND length(prompt)>allowance THEN left(prompt,allowance/2)||' […] '||right(prompt,allowance/2) ELSE prompt END AS prompt,
+       CASE WHEN compressed AND length(answer)>allowance THEN left(answer,allowance/2)||' […] '||right(answer,allowance/2) ELSE answer END AS answer,
+       total, full_size
+FROM sized_excerpt JOIN conversation USING(id) ORDER BY pos

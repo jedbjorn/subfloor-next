@@ -1,0 +1,194 @@
+"""One-shot setup protocol fixtures, standalone or via integration.py --packs."""
+from contextlib import nullcontext, redirect_stdout
+import fcntl
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+import uuid
+import xml.etree.ElementTree as xml
+
+RUNNER = "scripts/subfloor-dev-runner"
+
+
+def setup(status, pack, year=""):
+    return dict(status, operation="test", run=str(uuid.uuid4()), pack=pack, version=1, revit_year=year)
+
+
+def check_failure_cleanup(runner, root):
+    """Leave a live PM2 daemon and child in the sandbox as if cleanup failed."""
+    command, env = runner["linux_sandbox"](root)
+    assert command[0] == "/usr/bin/bwrap" and "--unshare-all" in command
+    assert "--die-with-parent" in command and "--bind" not in command
+    command[1:1] = ["--json-status-fd", "1"]
+    script = runner["LINUX_TESTS"]["pm2"].split("version=")[0]
+    script = script.replace("String(6*7))", "String(6*7));setInterval(function(){},1000)")
+    script += """
+test -s "$PM2_HOME/pm2.pid"
+trap - EXIT
+exit 5
+"""
+    code, output = runner["execute"](command + ["/bin/sh", "-ec", script], root, env, timeout=16)
+    assert code == 5, output
+    started, finished = map(json.loads, output.splitlines())
+    assert finished["exit-code"] == 5
+    for namespace in ("pid", "net"):
+        assert started[namespace + "-namespace"] != Path(f"/proc/self/ns/{namespace}").stat().st_ino
+    # When namespace init exits the kernel terminates all its processes.
+    init = Path(f"/proc/{started['child-pid']}/ns/pid")
+    # Bubblewrap can report the command exit before /proc drops the private
+    # namespace. Wait for that same process and namespace to disappear.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            if init.stat().st_ino != started["pid-namespace"]:
+                break
+        except FileNotFoundError:
+            break
+        assert time.monotonic() < deadline, "PM2 test namespace stayed alive after its command exited"
+        time.sleep(0.01)
+
+
+def synthetic_targets(runner, home, status):
+    """Only Windows and Mac process launch and OS locking are simulated."""
+    pair = home / ".config/subfloor-next/dev-machine"
+    scratch = pair.with_name("drive-workspaces")
+    programs = home / "Program Files"
+    for year in ("2024", "2026", "2027 Trial", "20XX"):
+        path = programs / "Autodesk" / ("Revit " + year) / "Revit.exe"
+        path.parent.mkdir(parents=True)
+        path.touch()
+    main = runner["main"]
+    seen = []
+
+    def invoke(request, refuse=False):
+        data = io.TextIOWrapper(io.BytesIO((json.dumps(request) + "\n").encode()))
+        with patch.object(sys, "stdin", data), redirect_stdout(io.StringIO()) as output:
+            try:
+                main()
+            except ValueError:
+                assert refuse
+                return
+            assert not refuse and not list(scratch.iterdir())
+            return json.loads(output.getvalue())
+
+    def command(argv, cwd, env, *, limit, timeout):
+        assert cwd.parent == scratch and Path(env["HOME"]).parent == cwd
+        assert limit <= 4096 and timeout <= 20 and "PM2_HOME" not in env
+        assert "PGHOST" not in env and "DATABASE_URL" not in env
+        if argv[0] == "pwsh":
+            assert argv[1:4] == ["-NoProfile", "-NonInteractive", "-Command"]
+            if "REVIT_EXE" in env:
+                assert "GetVersionInfo" in argv[-1] and "dotnet --version" in argv[-1]
+                assert "Start-Process" not in argv[-1] and env["DOTNET_CLI_TELEMETRY_OPTOUT"] == "1"
+                seen.append(Path(env["REVIT_EXE"]).parent.name)
+                addin = xml.parse(cwd / "Sample.addin").find("./AddIn[@Type='Command']")
+                assert uuid.UUID(addin.findtext("AddInId"))
+                assert Path(addin.findtext("Assembly")).parent == cwd
+                return 0, "24.1.0.5\r\n8.0.100\r\n"
+            assert "git --version" in argv[-1] and "$PSVersionTable" in argv[-1]
+            return 0, "7.4.0\r\ngit version 2.50.0.windows.1\r\n"
+        assert "xcode-select -p" in argv[-1] and "xcrun clang --version" in argv[-1]
+        return 0, "Apple clang version 16.0.0 (clang-123)\nInstalledDir: /private/fixture\n"
+
+    def verify(request, revit, root):
+        seen.append(revit.parent.name)
+        return {"unchanged": True}
+
+    fake = dict(PAIR=pair, SYSTEM="windows", SHELL="pwsh", GIT="git", execute=command,
+                runner_slot=lambda: nullcontext(True), recover_workspaces=lambda: scratch,
+                windows_drive_job=lambda: None, verify=verify)
+    with patch.dict(main.__globals__, fake), patch.object(sys, "argv", [RUNNER]), \
+            patch.dict(os.environ, {"ProgramFiles": str(programs)}), \
+            patch("shutil.which", side_effect=lambda name: name):
+        info = invoke(status)
+        assert info["tools"] == info["test_packs"] == ["windows", "revit"]
+        assert info["revit_years"] == ["2024", "2026"]
+        with patch("shutil.which", return_value=None):
+            missing = invoke(status)
+            assert missing["tools"] == ["windows"] and missing["revit_years"] == info["revit_years"]
+            invoke(setup(status, "revit"), refuse=True)
+        assert invoke(setup(status, "windows"))["observed"] == "PowerShell 7.4.0 / Git 2.50.0.windows.1"
+        invoke(setup(status, "windows", "2024"), refuse=True)
+        invoke(setup(status, "revit", "2025"), refuse=True)
+        pinned = invoke(setup(status, "revit", "2024"))
+        assert pinned["observed"] == "Revit 2024 (24.1.0.5) / .NET SDK 8.0.100"
+        assert pinned["revit_year"] == "2024"
+        assert invoke(setup(status, "revit"))["observed"].startswith("Revit 2026 ")
+        for action in ("verify", "drive"):
+            header = dict(status, operation=action, packs=["windows", "revit"], revit_year="2024",
+                          tree="1"*40, run=str(uuid.uuid4()), project=str(uuid.uuid4()), round=1)
+            assert invoke(header)["revit_year"] == "2024"
+            invoke(dict(header, revit_year="2025"), refuse=True)
+        assert seen == ["Revit 2024", "Revit 2026", "Revit 2024", "Revit 2024"]
+        assert not list(programs.rglob("*.addin"))
+        main.__globals__.update(SYSTEM="macos", SHELL="/bin/sh")
+        info = invoke(status)
+        assert info["test_packs"] == ["macos"] and "postgres" in info["tools"]
+        invoke(setup(status, "pm2"), refuse=True)
+        invoke(setup(status, "postgres"), refuse=True)
+        assert invoke(setup(status, "macos"))["observed"] == "Xcode tools / Apple clang 16.0.0"
+        for code, output in [(1, "Apple clang version 1.0"), (0, "private"), (0, "x"*9000)]:
+            main.__globals__["execute"] = lambda *a, **k: (code, output)
+            failed = invoke(setup(status, "macos"))
+            assert not failed["passed"] and failed["observed"] == ""
+
+
+def exercise():
+    with tempfile.TemporaryDirectory(prefix="packs-runner-") as directory:
+        home = Path(directory)
+        env = dict(HOME=directory, PATH="/usr/local/bin:/usr/bin:/bin", PM2_HOME=str(home / "unrelated"),
+                   PGHOST=str(home / "absent"), DATABASE_URL="fixture-only")
+        status = dict(protocol=1, operation="status", machine=str(uuid.uuid4()))
+        subprocess.run([RUNNER, "--pair", status["machine"]], check=True, env=env, capture_output=True)
+        scratch = home / ".config/subfloor-next/drive-workspaces"
+
+        def invoke(request, *, refuse=False, extra=b""):
+            data = (json.dumps(request) + "\n").encode() + extra
+            answer = subprocess.run([RUNNER], input=data, capture_output=True, timeout=23, env=env)
+            if refuse:
+                assert answer.returncode and not answer.stdout
+                return
+            assert answer.returncode == 0 and not answer.stderr, answer.stderr
+            assert not list(scratch.iterdir()) and not Path(env["PM2_HOME"]).exists()
+            assert len(answer.stdout) < 2048 and directory.encode() not in answer.stdout
+            return json.loads(answer.stdout)
+
+        info = invoke(status)
+        assert info["ready"] and info["runner_version"] == "1.0.0" and info["setup_test"]
+        assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1}
+        assert set(info["test_packs"]) == set(info["pack_versions"])
+        request = setup(status, "linux")
+        for invalid in [dict(machine=str(uuid.uuid4())), dict(run="bad"), dict(pack="macos"),
+                        dict(version=2), dict(version=True), dict(script="false"), dict(revit_year="2025")]:
+            invoke(dict(request, **invalid), refuse=True)
+        invoke(request, refuse=True, extra=b"unexpected")
+        with scratch.with_name("runner.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            busy = invoke(request)
+            assert busy["busy"] and not busy["ready"] and "passed" not in busy
+        runner = runpy.run_path(RUNNER)
+        for pack, label in (("linux", "git version "), ("postgres", "PostgreSQL "), ("pm2", "PM2 ")):
+            if pack == "pm2" and pack not in info["tools"]:
+                continue
+            request = setup(status, pack)
+            result = invoke(request)
+            for key in ("run", "machine", "protocol", "pack", "version", "revit_year"):
+                assert result[key] == request[key]
+            assert result["ready"] and result["passed"] and "log" not in result, result
+            assert result["observed"].startswith(label) and len(result["observed"]) <= 160
+            print("✓ Private paired setup", result["observed"], flush=True)
+            if pack == "pm2":
+                check_failure_cleanup(runner, home)
+        synthetic_targets(runner, home, status)
+        print("✓ Paired test protocol and simulated PowerShell, Revit and Xcode tools", flush=True)
+
+
+if __name__ == "__main__":
+    exercise()

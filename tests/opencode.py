@@ -1,0 +1,288 @@
+"""Private OpenCode profiles, manual selection and conversational ACP with only a fake child."""
+import json
+from pathlib import Path
+import subprocess
+import time
+import uuid
+
+
+MODEL = "demo/office-8107"
+SECOND = "demo/office-8108"
+DEV = {"workload": "quick", "provider": "opencode", "model": MODEL}
+MEMBER = {**DEV, "model": "guest/office-8107"}
+CODEX = {"workload": "medium", "provider": "codex"}
+
+
+def configure(h, login=None):
+    """Populate only this disposable daemon's private profile and executable."""
+    if login:
+        profile = Path(h.request("connections/profile", {"login": login})["home"])
+        alias = "guest"
+    else:
+        h.state.mkdir(mode=0o700, exist_ok=True)
+        profile = h.state / "profiles/local"
+        profile.parent.mkdir(mode=0o700, exist_ok=True)
+        profile.mkdir(mode=0o700, exist_ok=True)
+        alias = "demo"
+        fake = h.state / "fixture-opencode"
+        fake.write_bytes(Path(__file__).with_name("opencode_acp.py").read_bytes())
+        fake.chmod(0o700)
+        h.env["SF_OPENCODE"] = str(fake)
+    folder = profile / "opencode"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    file = folder / "account.json"
+    file.write_text(json.dumps({"provider": alias, "api_key": alias + "-fixture-private",
+                                "base_url": "http://127.0.0.1:12345/v1",
+                                "models": ["office-8107"] if login else ["office-8107", "office-8108"]}))
+    file.chmod(0o600)
+    return file
+
+
+def check(h, project, fresh):
+    request, wait, sql = h.request, h.wait_for, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
+    runs = url + "/runs"
+    presets = url + "/presets"
+    account = h.state / "profiles/local/opencode/account.json"
+    initial = account.read_text()
+    configured = {"status": "configured", "models": [MODEL, SECOND]}
+    unavailable = {"status": "unavailable", "models": []}
+
+    def launch(prompt, **options):
+        return request(runs, {"kind": "ask", "selection": DEV, "prompt": prompt, **options})
+
+    def reject(**options):
+        result = request(runs, {"kind": "ask", "selection": DEV, "prompt": "Declined", **options}, status=400)
+        assert "fixture-private" not in json.dumps(result)
+
+    def usage():
+        return request("models")["recent"][0]
+
+    for path in ("connections", "state", "models"):
+        assert request(path)["opencode"] == configured
+        assert request(path, remote=h.USER)["opencode"] == unavailable
+    assert h.cli("usage", "--refresh")["opencode"] == configured
+    assert not list(account.parent.glob("*/data"))
+    account.chmod(0o644)
+    assert request("state")["opencode"] == unavailable
+    reject()
+    account.chmod(0o600)
+    for change in ({"api_key": ""}, {"base_url": "http://example.test/v1"}, {"plugins": ["extra"]}):
+        account.write_text(json.dumps({**json.loads(initial), **change}))
+        assert request("state")["opencode"] == unavailable
+        reject()
+    account.write_text(initial)
+    request(url, {**project, "mode": "team"})
+    preset = {"role": "DEV", **DEV}
+    for model in (None, "unnamed", "demo/unknown", "demo/../bad", "guest/office-8107"):
+        selection = {**DEV, "model": model}
+        reject(selection=selection)
+        request(presets, {"role": "DEV", **selection}, status=400)
+    for role in ("PLN", "REV"):
+        reject(role=role)
+        request(presets, {**preset, "role": role}, status=400)
+    reject(selection={**DEV, "effort": "low"})
+    reject(kind="build", wake_on_jobs=True)
+    reject(kind="build", reviewer=DEV)
+    reject(kind="sprint", reviewer=CODEX, planner=DEV)
+    reject(kind="sprint", reviewer=CODEX, planner=CODEX, max_units=2)
+    request(presets, {**preset, "fallback": CODEX}, status=400)
+    request(presets, {**preset, "provider": "codex", "fallback": {**DEV, "allow_unknown": True}}, status=400)
+    invalid = subprocess.run(["scripts/subfloor", "cli", "run", pid, "ask", "Declined",
+                              "--provider", "opencode"], env=h.env, capture_output=True)
+    assert invalid.returncode and b"--model provider/model" in invalid.stderr
+    assert sql("SELECT count(*) FROM runs") == "0"
+    assert sql("SELECT count(*) FROM conversations") == "0"
+    print("✓ Private model list, missing profile, settings, role and fallback gates before queueing", flush=True)
+
+    request(presets, preset)
+    assert request("state?project=" + pid)["presets"][0]["model"] == MODEL
+    assert not request("state?project=" + fresh["id"])["presets"]
+    assert not request("state", remote=h.USER)["presets"]
+    first = wait(h.cli("run", pid, "ask", "Ask about sums", "--workload", "quick"), "complete")
+    assert first["model"] == MODEL and first["effort"] is None and not first["model_override"]
+    assert first["answer"] == "OpenCode checked the calculator."
+    assert first["lead_policy"] is None and first["route_reason"] is None
+    data = usage()
+    assert data["provider"] == "opencode" and data["requested_model"] == MODEL
+    observed = data["usage"]
+    assert observed["input_tokens"] == 125 and observed["output_tokens"] == 9
+    assert observed["model"] == MODEL and observed["cached_input_tokens"] is None
+    assert not sql("SELECT 1 FROM rate_windows WHERE provider='opencode'")
+
+    def session(row):
+        return sql(f"SELECT session_id FROM runs WHERE id='{row['id']}'")
+
+    # A preset change cannot retarget an existing turn, including across restart.
+    sid = session(first)
+    assert uuid.UUID(sid) and (account.parent / sid / "data/fixture-session").is_file()
+    request(presets, {**preset, "model": SECOND})
+    stale = {"workload": "quick", "expected": {"provider": "opencode", "model": MODEL}}
+    request(runs, {"kind": "ask", "prompt": "Review", "selection": stale}, status=409)
+    reject(selection={"provider": "opencode", "workload": "quick"})
+    h.stop()
+    h.launch()
+    chat = ["--conversation", first["conversation_id"]]
+    again = wait(h.cli("run", pid, "ask", "Continue", *chat), "complete")
+    assert again["context_stats"]["resumed"] and again["model"] == MODEL and session(again) == sid
+    manual = ["--provider", "opencode", "--model", SECOND]
+    changed = wait(h.cli("run", pid, "ask", "repeat context", *chat, *manual), "complete")
+    assert changed["context_stats"]["switched"] and session(changed) != sid
+    assert "Ask about sums" in changed["answer"] and changed["model_override"]
+    assert changed["model"] == SECOND
+    missing = wait(launch("missing usage"), "complete")
+    assert missing["model"] == MODEL and usage()["usage"]["input_tokens"] is None
+    assert usage()["usage"]["output_tokens"] is None
+    failed = wait(launch("mock failure"), "failed")
+    assert not failed["answer"] and "fixture-private" not in json.dumps(failed)
+    broken = wait(launch("reject next resume"), "complete")
+    refused = wait(launch("Continue", conversation_id=broken["conversation_id"]), "failed")
+    assert "resume" in refused["progress"] and not refused["answer"] and not session(refused)
+    assert wait(h.cli("admin", pid, "How does the test work?", *manual), "complete")["model"] == SECOND
+    blocked = wait(launch("ask for decision"), "blocked")
+    assert blocked["question"] == "Which currency?"
+    print("✓ Explicit CLI leads, saved choices, private resume after restart, model swap and missing usage", flush=True)
+
+    held = launch("hold for steering")
+    active = h.await_input(held, lambda r: r["input_open"] and r["live_message"])
+    assert "I’m checking" in active["live_message"] and "fixture-private" not in json.dumps(active)
+    steer = "runs/" + held["id"] + "/steer"
+    request(steer, h.update("Other operator"), status=404, remote=h.USER)
+    update = h.update("Use euros")
+    request(steer, update)
+    request(steer, update)
+    h.cli("steer", held["id"], "round to cents and finish now")
+    result = wait(held, "complete")
+    assert result["answer"] == "Applied Use euros / round to cents and finish now", result
+    assert len(result["inputs"]) == 2 and all(i["status"] == "accepted" for i in result["inputs"])
+    request(steer, h.update("Too late"), status=409)
+    thread = {"conversation_id": held["conversation_id"]}
+    handoff = wait(launch("repeat context", selection=CODEX, **thread), "complete")
+    assert handoff["context_stats"]["switched"] and handoff["context_stats"]["turns"] == 1
+    assert "Operator update: Use euros" in handoff["answer"]
+    assert "I’m checking" not in handoff["answer"] and "fixture-private" not in handoff["answer"]
+    back = wait(launch("repeat context", **thread), "complete")
+    assert back["context_stats"]["switched"] and not back["context_stats"]["resumed"]
+    assert session(back) != session(result) and "round to cents" in back["answer"]
+    cancelled = launch("hold for steering")
+    h.await_input(cancelled)
+    request("runs/" + cancelled["id"] + "/cancel", {})
+    assert not wait(cancelled, "cancelled")["answer"]
+    print("✓ Typed steering, private cancellation, retry and cross-provider history without partial text", flush=True)
+
+    chart = launch("Choose two chart series")
+    h.await_input(chart, lambda r:r["questions"] and r["questions"][0]["status"] == "pending")
+    form, = request("questions")
+    item, = form["fields"]
+    assert form["run_id"] == chart["id"] and item["min"] == item["max"] == 2
+    assert item["multiple"] and not item["custom"] and "series-0" not in str(form)
+    url_answer = f"runs/{chart['id']}/questions/{form['id']}"
+    for indexes, text in [([1],""), ([0,1,2],""), ([1],"Other")]:
+        request(url_answer, {"id":str(uuid.uuid4()),"answers":[dict(choices=indexes,text=text)]}, status=400)
+    request(url_answer, {"id":str(uuid.uuid4()),"answers":[dict(choices=[2,0],text="")]})
+    chart_done = wait(chart,"complete")
+    assert [q["status"] for q in chart_done["questions"]] == ["sent"]
+    transferred = wait(launch("repeat context",selection=CODEX,conversation_id=chart["conversation_id"]), "complete")
+    assert '["Fees","Orders"]' in transferred["answer"]
+    assert all(v not in transferred["answer"] for v in ("series-2","Credits","toolCallId","api_key"))
+    withdrawn = launch("Choose two chart series then withdraw")
+    removed = wait(withdrawn,"complete")["questions"]
+    assert len(removed) == 1 and removed[0]["status"] == "interrupted" and not request("questions")
+    request(f"runs/{withdrawn['id']}/questions/{removed[0]['id']}", {"id":str(uuid.uuid4()),"skip":True},status=409)
+    assert not wait(launch("test unsupported permission"),"failed")["questions"]
+    print("✓ Bound ACP request and tool IDs, native values, selection limits, withdrawal and clean handoff", flush=True)
+
+    direct = wait(launch("Fix addition", kind="build"), "verified")
+    assert "a + b" in direct["diff"] and not direct["jobs"]
+    assert "a - b" in (h.repo / "calculator.py").read_text()
+    reviewed = wait(launch("REV_REPAIR", kind="build", reviewer=CODEX), "verified")
+    assert reviewed["git_handoff"] and len(reviewed["delivery"]["rounds"]) == 2
+    assert all(r["developer"]["provider"] == "opencode" and r["reviewer"]["provider"] == "codex"
+               for r in reviewed["delivery"]["rounds"])
+    assert "test_add.py" in reviewed["diff"]
+    import drive
+    target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
+    request(url + "/environments", {"action": "configure", "id": target["id"],
+            "revision": target["settings_revision"], "verify": h.CHECK,
+            "live_drive": drive.HTTP, "activate": True, "packs": []})
+    sprint = wait(h.cli("run", pid, "sprint", "Add both numbers", *manual, "--live-drive", "--plan",
+                        "--plan-provider", "claude", "--review-provider", "codex"), "verified")
+    assert sprint["git_handoff"] and sprint["delivery"]["conclusion"]
+    assert sprint["delivery"]["rounds"][0]["drive"]["passed"]
+    assert [r["provider"] for r in request("models")["recent"][:4]] == ["claude", "codex", "opencode", "claude"]
+    print("✓ Verified private Build, independent REV, DEV repair, Live drive and single-unit Team sprint", flush=True)
+
+    # Member credentials, presets and session data are independent even on the same project.
+    guest_body = {"kind": "ask", "selection": MEMBER, "prompt": "Member question"}
+    request(runs, guest_body, remote=h.USER, status=400)
+    guest_account = configure(h, h.USER)
+    request(runs, {**guest_body, "selection": DEV}, remote=h.USER, status=400)
+    request(presets, {"role": "DEV", **MEMBER}, remote=h.USER)
+    guest_state = request("state", remote=h.USER)
+    assert guest_state["opencode"]["models"] == [MEMBER["model"]]
+    assert guest_state["presets"][0]["model"] == MEMBER["model"]
+    assert request("state?project=" + pid)["presets"][0]["model"] == SECOND
+    guest = request(runs, {**guest_body, "selection": {"workload": "quick"}}, remote=h.USER)
+
+    def await_guest(run, condition):
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            row = request("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][-1]
+            if condition(row):
+                return row
+            time.sleep(.05)
+        raise AssertionError(row)
+
+    row = await_guest(guest, lambda r: r["status"] == "complete")
+    assert row["model"] == MEMBER["model"] and not row["model_override"]
+    assert (guest_account.parent / session(row) / "data/fixture-session").is_file()
+    assert not (account.parent / session(row)).exists()
+    assert request("models", remote=h.USER)["recent"][0]["requested_model"] == MEMBER["model"]
+    assert MEMBER["model"] not in json.dumps(request("models"))
+    request("state?conversation=" + guest["conversation_id"], status=404)
+    request("state?conversation=" + first["conversation_id"], remote=h.USER, status=404)
+
+    active = request(runs, {**guest_body, "prompt": "hold for steering"}, remote=h.USER)
+    await_guest(active, lambda r: r["input_open"])
+    queued = request(runs, guest_body, remote=h.USER)
+    request(url + "/members", {"login": h.USER, "role": "remove"})
+    request("state", remote=h.USER, status=403)
+    for _ in range(80):
+        if sql(f"""SELECT count(*) FROM runs WHERE id IN ('{queued["id"]}', '{active["id"]}')
+                   AND status='cancelled' AND NOT input_open""") == "2":
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError("Revoked work remained active")
+    assert not sql("SELECT 1 FROM model_presets WHERE login <> 'local'")
+
+    # An edited host config after queueing cannot buy a planning turn.
+    held = launch("hold for steering")
+    h.await_input(held)
+    queued = launch("Planned assignment", kind="sprint", reviewer=CODEX, planner=CODEX)
+    account.unlink()
+    request("runs/" + held["id"] + "/cancel", {})
+    wait(held, "cancelled")
+    stopped = wait(queued, "blocked")
+    assert not stopped["answer"] and "OpenCode" in stopped["progress"]
+    assert not sql(f"SELECT 1 FROM model_usage WHERE run_id='{queued['id']}'")
+    for path in ("connections", "state", "models", "check-in"):
+        data = json.dumps(request(path))
+        assert not any(token in data for token in ("fixture-private", "127.0.0.1:12345", "ses_"))
+    for table in ("runs", "model_usage", "model_presets", "run_inputs", "run_requests"):
+        assert not sql(f"""SELECT 1 FROM {table} t WHERE to_jsonb(t)::text
+                         ~ '(fixture-private|127[.]0[.]0[.]1:12345|ses_[a-f0-9]{{32}})'""")
+    print("✓ Separate member profile, private sessions, revocation and no credential or native ID leaks", flush=True)
+
+    h.stop()
+    h.env.pop("SF_OPENCODE")
+    h.launch()
+    for path in ("state", "connections", "models"):
+        assert request(path)["opencode"] is None
+    reject(selection={"workload": "quick"})
+    request(presets, preset, status=400)
+    request(presets, {"role": "DEV", "workload": "quick", "provider": "codex"})
+    fallback = wait(launch("Default choice", selection={"workload": "quick"}), "complete")
+    assert fallback["provider"] == "codex"
+    print("✓ Disabled server rejects saved choices until explicitly reset", flush=True)

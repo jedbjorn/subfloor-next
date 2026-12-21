@@ -1,0 +1,82 @@
+/* A technical drawing sheet with a squared index and measured title rule. */
+.sidebar,
+.mermaid-wrap {
+	--grid: color-mix(in srgb, var(--rule) 17%, transparent);
+	background-image:
+		linear-gradient(var(--grid) 1px, transparent 1px),
+		linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+	background-size: 20px 20px;
+}
+.brand-name,
+.doc-tab-heading,
+.deck .deck-heading {
+	font-weight: 800;
+}
+.brand-name::before {
+	content: '';
+	display: block;
+	width: 2rem;
+	height: 2rem;
+	background: linear-gradient(
+		135deg,
+		transparent 49%,
+		var(--accent) 50% 67%,
+		transparent 68% 74%,
+		var(--accent) 75%
+	);
+	margin-bottom: 1rem;
+}
+.tab-nav {
+	border-block: var(--panel-border);
+}
+.tab-nav li + li {
+	border-top: var(--panel-border);
+}
+.tab-nav button.active {
+	box-shadow: inset 4px 0 var(--accent);
+}
+.tab-num::before {
+	content: '[' counter(section, decimal-leading-zero) ']';
+}
+.doc-tab-heading {
+	display: flex;
+	gap: 1.5rem;
+	align-items: baseline;
+	padding-bottom: 1.4rem;
+	border-bottom: 2px solid var(--accent);
+}
+.doc-tab-heading::before {
+	content: attr(data-tab-index);
+	color: var(--accent);
+	font: 500 0.95rem var(--font-mono);
+}
+:is(.tab-panel, .deck-body) h3,
+.stat-label {
+	font: 600 0.85rem var(--font-mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--accent);
+}
+.stat-card,
+.callout {
+	position: relative;
+}
+.stat-card::after,
+.callout::after {
+	content: '';
+	position: absolute;
+	top: 0.65rem;
+	right: 0.65rem;
+	width: 0.5rem;
+	height: 0.5rem;
+	border-top: 1px solid var(--tone);
+	border-right: 1px solid var(--tone);
+}
+.stat-value {
+	font-family: var(--font-mono);
+}
+@media (max-width: 900px) {
+	.brand-name::before {
+		display: none;
+	}
+}

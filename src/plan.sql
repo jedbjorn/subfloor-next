@@ -1,0 +1,27 @@
+-- A single consistent snapshot. Never read or transmit document bodies here.
+SELECT jsonb_build_object(
+ 'streams',ARRAY(SELECT to_jsonb(s)||jsonb_build_object('number',n.number)
+    FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.project_id=$1 ORDER BY lower(name)),
+ 'features',ARRAY(SELECT to_jsonb(f)||jsonb_build_object(
+    'number',n.number,
+    'blockers',ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
+    'decisions',ARRAY(SELECT decision_id FROM feature_decisions WHERE feature_id=f.id),
+    'decision_refs',ARRAY(SELECT jsonb_build_object('id',d.id,'number',dn.number,'title',decision_title(d.body))
+        FROM feature_decisions fd JOIN decisions d ON d.id=fd.decision_id
+        JOIN decision_numbers dn ON dn.decision_id=d.id
+        WHERE fd.feature_id=f.id AND d.project_id=f.project_id AND d.status='active'))
+    FROM features f JOIN feature_numbers n ON n.feature_id=f.id WHERE f.project_id=$1 ORDER BY f.updated_at DESC,f.id),
+ 'docs',ARRAY(SELECT to_jsonb(d) FROM (
+    SELECT id,number,title,kind,feature_id,revision,updated_at,retired,frozen FROM documents d
+    JOIN document_numbers n ON n.document_id=d.id
+    WHERE d.project_id=$1 ORDER BY updated_at DESC,frozen,id) d),
+ 'flags',ARRAY(SELECT to_jsonb(t)||jsonb_build_object('number',n.number)
+    FROM flags t JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$1 ORDER BY updated_at DESC),
+ 'runs',ARRAY(SELECT to_jsonb(r) FROM (
+    SELECT r.id,r.feature_id,r.conversation_id,r.created_at,r.kind,r.status,w.work_ref,w.feature_ref
+    FROM runs r JOIN conversations c ON r.conversation_id=c.id
+    LEFT JOIN work_references w ON w.run_id=coalesce(r.job_parent,r.id) AND w.conversation_id=c.id
+        AND w.project_id=c.project_id AND w.owner_login=c.owner_login
+    WHERE c.project_id=$1 AND c.owner_login=$2 AND r.feature_id IS NOT NULL
+    ORDER BY r.created_at DESC LIMIT 500) r)
+) FROM members WHERE project_id=$1 AND login=$2

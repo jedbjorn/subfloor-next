@@ -1,0 +1,306 @@
+"""Conformance assertions shared by the two disposable provider adapters."""
+from pathlib import Path
+import json
+import os
+import time
+
+
+SPEC = "Addition behavior. Return the sum of both inputs in calculator.py. Include a regression test."
+DOCS = "Using addition. Call add(a, b) to return the sum. Run the saved arithmetic check to verify."
+
+
+def assert_service_guidance(instructions):
+    # Keep the severity tied to service overlap, separate from generic review advice.
+    terms = ("overlap", "service", "reuse", "consolidat", "optimiz", "low", "nonblocking")
+    paragraphs = instructions.lower().replace("non-blocking", "nonblocking").split("\n\n")
+    assert any(all(term in paragraph for term in terms) for paragraph in paragraphs)
+
+
+def planner(prompt, tree, scope):
+    request = scope["assignment"]
+    assert prompt.startswith("Subfloor. Role PLN.")
+    assert Path("candidate/calculator.py").exists() and Path("changes.patch").exists()
+    assert not Path("candidate/.subfloor-outputs").exists()
+    assert not any(name.startswith("SF_JOB") for name in os.environ)
+    if "REV_DECISION" in request:
+        assert "Use exact decimals" in scope["project_decisions"]
+    if prompt.startswith("Subfloor. Role PLN. Planning."):
+        # A human staffing estimate would be misleading for unattended work.
+        if "PLN_ESTIMATE" in request:
+            assert all(term in prompt for term in ("estimate_minutes", "AI agent execution",
+                                                    "queue waits", "human schedules"))
+        setup = json.loads(prompt.split("\nDev readiness: ")[1].splitlines()[0])
+        assert setup["inspection"]["runner"] and setup["command"]
+        work = json.loads(prompt.split("\nAfter planning: ")[1].splitlines()[0])
+        assert work["round"] == ["DEV","check"] + (["Live drive"] if setup["live_drive"] else []) + ["REV"]
+        assert work["on_approval"] == "PLN conclusion" and work["max_repairs"] in (0,1,2)
+        assert set(work) <= {"round","on_approval","max_repairs","comparable_runs"}
+        history = work.get("comparable_runs")
+        if history is not None:
+            assert set(history) == {"samples","range_seconds","mixed_routes"}
+            assert history["samples"] >= 5 and isinstance(history["mixed_routes"], bool)
+            low, high = history["range_seconds"]
+            assert 0 < low <= high
+        if "TIMING_COLD" in request or "TIMING_SPARSE" in request:
+            assert "comparable_runs" not in work and work["max_repairs"] == 1
+        if "TIMING_EXACT" in request:
+            assert work["max_repairs"] == 0 and "Prior handoff" not in prompt
+            assert history == {"samples":5,"range_seconds":[180,180],"mixed_routes":False}
+        if "TIMING_MIXED" in request:
+            assert work["max_repairs"] == 2 and history["samples"] == 6 and history["mixed_routes"]
+        if "PLN_WAIT" in request and "PLN_WAIT_DOCS" not in request:
+            time.sleep(120)
+        if "PLN_INVALID" in request:
+            return "OK"
+        possible = "PLN_IMPOSSIBLE" not in request
+        result = {"tree":tree,"spec":SPEC if possible else "", "feasible":possible,
+            "reason":"The calculator and local arithmetic check are available." if possible else "A required test target is unavailable."}
+        import fixture_units
+        fixture_units.plan(request,result)
+        if "PLN_ESTIMATE" in request:
+            result["estimate_minutes"]=[2,5]
+        if "PLN_BAD_ESTIMATE" in request:
+            result["estimate_minutes"]={"invalid":-1}
+        return json.dumps(result)
+    assert "\nAfter planning: " not in prompt
+    assert prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] == SPEC
+    assert "a + b" in Path("candidate/calculator.py").read_text()
+    history = json.loads(prompt.split("\nReview history: ")[1].splitlines()[0])
+    assert history[-1]["assessment"]["verdict"]=="approved" and history[-1]["tree"]==tree
+    evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+    assert evidence["passed"] and tree in evidence["verification"]
+    if evidence.get("live_drive"):
+        assert evidence["drive"]["passed"]
+        for proof in evidence["drive"]["proofs"]:
+            assert Path("proofs",proof["name"]).is_file()
+    if "PLN_WAIT_DOCS" in request:
+        time.sleep(120)
+    if "PLN_BAD_DOCS" in request:
+        return json.dumps({"tree":tree,"docs":"","summary":"Partial"})
+    return json.dumps({"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.","docs":DOCS})
+
+
+def bot_pr(prompt, tree):
+    assert "Build #" in prompt and "minimist" in prompt
+    assert "Private assignment reference" in prompt
+    assert not any(token in prompt for token in ("PRIVATE_", "Conversation history"))
+    assert not any(name.startswith("SF_JOB") for name in os.environ)
+    assert Path("candidate/.git").read_bytes() == b""
+    manifest = json.loads(Path("candidate/package.json").read_text())
+    packages = json.loads(Path("candidate/package-lock.json").read_text())["packages"]
+    assert manifest["dependencies"] == packages[""]["dependencies"]
+    assert packages["node_modules/minimist"]["version"] == "1.2.8"
+    changes = json.loads(prompt.split("\nCandidate patches: ")[1].splitlines()[0])
+    assert changes["changes"] == Path("changes.patch").read_text()
+    assert "1.2.8" in changes["changes"] and "1.2.7" in changes["changes"]
+    if prompt.startswith("Subfloor. Role DEV. Read-only Dependabot assessment."):
+        assert "Host dev evidence" not in prompt
+        assert changes["repair"] is None and "diff --git a/calculator.py" not in changes["changes"]
+        return json.dumps(dict(tree=tree, summary="DEV inspected minimist 1.2.8. Runtime compatibility needs verification."))
+    assert prompt.startswith("Subfloor. Role REV.") and "DEV inspected" not in prompt
+    home = Path(os.environ.get("CODEX_HOME", os.environ["HOME"]))
+    if (home/"wait-review").exists():
+        (home/"reviewing").touch()
+        while (home/"wait-review").exists():
+            time.sleep(.02)
+    evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+    assert tree in evidence["verification"]
+    if evidence["drive"] and not evidence["drive"]["passed"]:
+        assert "Live drive failed on this candidate" in prompt
+        gap = "Live drive needs addition in calculator.py."
+        return json.dumps(dict(tree=tree, verdict="changes_requested", evidence=gap, gaps=gap,
+                               findings=[dict(severity="medium", title="Restore addition", body=gap)]))
+    if changes["repair"] is not None:
+        assert changes["repair"] == Path("repair.patch").read_text()
+        assert "a + b" in changes["repair"] and "a + b" in Path("candidate/calculator.py").read_text()
+    return json.dumps(dict(tree=tree, verdict="approved" if evidence["passed"] else "failed",
+                           evidence="Reviewed the minimist update against the saved dev check.", gaps="", findings=[]))
+
+
+def review(prompt):
+    assert "Only if you need an operator decision to proceed" not in prompt
+    scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
+    schema = json.loads(prompt.splitlines()[-1])
+    tree = schema["tree"]
+    if scope["assignment"].startswith("Dependabot PR #"):
+        return bot_pr(prompt, tree)
+    if scope["assignment"].startswith("Show the correct total on two-line estimates."):
+        import report_case
+        return report_case.review(prompt, scope, tree)
+    if prompt.startswith("Subfloor. Role PLN."):
+        return planner(prompt,tree,scope)
+    assert "\nAfter planning: " not in prompt
+    assert prompt.startswith("Subfloor. Role REV.")
+    if "REV_SERVICE" in scope["assignment"]:
+        assert_service_guidance(prompt.partition("\nAgreed requirements: ")[0])
+    assert not any(token in prompt for token in (
+        "Conversation history", "reject this steering", "private reasoning", "private tool",
+        "Fixed the arithmetic in", "Claude updated calculator", "do not leak prior chat",
+    ))
+    evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+    if scope["spec"] is not None:
+        assert scope["spec"]==SPEC
+    if "DRIVE_FIX" in scope["assignment"]:
+        assert evidence["passed"] and "Live drive includes automatic repair" in prompt
+        interaction = evidence["drive"]
+        if not interaction["passed"]:
+            assert "Live drive failed on this candidate" in prompt
+            assert "Calculator / Original" in interaction["log"]
+            gap = "Live drive showed Original. Add the missing addition regression test for the Repaired label."
+            return json.dumps(dict(tree=tree, verdict="changes_requested", evidence=gap, gaps=gap,
+                                   findings=[dict(severity="medium", title="Fix the live result", body=gap)]))
+        assert "Calculator / Repaired" in interaction["log"] and Path("repair.patch").is_file()
+    if evidence["live_drive"]:
+        assert evidence["drive"] is not None
+        if "REV_DRIVE" in scope["assignment"]:
+            assert "Live result: 5" in evidence["drive"]["log"]
+            prefix="drive-2-" if Path("repair.patch").is_file() else "drive-1-"
+            assert any(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n") for p in Path("proofs").glob(prefix+"*.png"))
+    else:
+        assert evidence["drive"] is None
+    assert evidence["command"] and tree in evidence["verification"]
+    changes = prompt.split("\nCandidate patches: ")[1].splitlines()[0]
+    if scope.get("units"):
+        import fixture_units
+        prompt=fixture_units.review(prompt,scope)
+    else:
+        prompt = scope["assignment"]
+    if "QUESTION_SCOPE" in prompt:
+        updates = scope["accepted_updates_in_order"]
+        assert "Keep headings compact" in updates[0] and "Summary first" not in str(updates)
+        if Path("repair.patch").is_file():
+            assert len(updates) == 2 and "Preserve the footer" in updates[1]
+            assert scope["repair_updates_in_order"] == updates[1:]
+        else:
+            assert len(updates) == 1 and not scope["repair_updates_in_order"]
+    if "REV_BLIND" in prompt:
+        assert "long fixture file" not in changes
+        return json.dumps({"tree":tree,"verdict":"approved","evidence":"Looks correct","gaps":""})
+    if "REV_LARGE_READ" in prompt:
+        assert Path("changes.patch").stat().st_size > 65536
+        return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
+    inline = json.loads(changes)
+    if "REV_UNCHANGED" in prompt:
+        assert not inline["changes"] and not Path("changes.patch").read_bytes()
+        return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py already subtracts the second input.","gaps":""})
+    if "REV_BINARY" in prompt:
+        assert "GIT binary patch" not in inline["changes"] and "Binary files" in inline["changes"]
+        assert Path("candidate/artifact.bin").read_bytes()==b"test\0data"
+    assert "+    return a + b" in inline["changes"]
+    if "REV_INLINE" in prompt:
+        # Valid assessment with no file tool calls. Only the complete inline
+        # diff and host dev evidence are available to this reviewer.
+        return json.dumps({"tree":tree,"verdict":"approved","evidence":"calculator.py adds","gaps":""})
+    assert "a + b" in Path("candidate/calculator.py").read_text()
+    assert inline["changes"] == Path("changes.patch").read_text()
+    assert not Path("candidate/.subfloor-outputs").exists()
+    assert Path("candidate/.git").read_bytes() == b""
+    assert not any(name.startswith("SF_JOB") for name in os.environ)
+    if "REV_ARRAY" in prompt:
+        return json.dumps([tree,"approved","calculator.py adds",""])
+    if "REV_SCOPE" in prompt:
+        assert scope["accepted_updates_in_order"] == ["Use euros", "round to cents and finish now"]
+        assert "original-spec-508" in scope["linked_scope"] and "edited-spec-733" not in scope["linked_scope"]
+        assert "include decimals" in scope["linked_scope"]
+    if "REV_REPAIR_UPDATE" in prompt and Path("repair.patch").is_file():
+        assert scope["accepted_updates_in_order"] == ["Keep the decimal behavior", "include fractions and finish now"]
+    if "REV_DECISION" in prompt:
+        assert "Use exact decimals" in scope["project_decisions"]
+    if "REV_GUEST" in prompt:
+        assert Path.home().parent.name == "profiles"
+    if "REV_WAIT" in prompt:
+        time.sleep(120)
+    if "REV_SLOW" in prompt:
+        time.sleep(3)
+    if "REV_DELAY" in prompt:
+        time.sleep(1.5)
+    if "REV_INVALID" in prompt:
+        return "Looks good."
+    if "REV_EMPTY" in prompt:
+        return ""
+    if "REV_MUTATE" in prompt:
+        Path("candidate/calculator.py").write_text("untrusted")
+    final = Path("repair.patch").is_file()
+    if final:
+        assert inline["repair"] == Path("repair.patch").read_text()
+        if "REV_NO_FIX" not in prompt:
+            assert "missing addition regression test" in Path("repair.patch").read_text()
+    gap = "Add the missing addition regression test in test_add.py." if (
+        "REV_REJECT" in prompt or ("REV_REPAIR" in prompt and not final) or
+        ("REV_TWO" in prompt and not Path("candidate/test_second.py").exists())
+    ) else ""
+    if final and "Add a negative regression case and finish now" in scope["repair_updates_in_order"]:
+        assert "assert add(-" not in Path("candidate/test_add.py").read_text()
+        gap = "The accepted negative regression test is still absent."
+    verdict = "changes_requested" if gap else "approved"
+    if "REV_STALL" in prompt or ("REV_NO_FIX" in prompt and final and "findings" in schema):
+        verdict="stalled"
+        gap="Another attempt needs a new diagnosis."
+    if "REV_FAIL" in prompt:
+        verdict="failed"
+        gap="The result violates the required behavior."
+    if "REV_LOW_ONLY_FIX" in prompt:
+        verdict="changes_requested"
+        gap="Polish the naming."
+    result = {
+        "tree":tree if "REV_WRONG_TREE" not in prompt else "wrong",
+        "verdict":verdict,
+        "evidence":"calculator.py adds both inputs. The saved dev check %s for this tree." % ("passed" if evidence["passed"] else "failed"),
+        "gaps":gap,
+    }
+    if "findings" in schema:
+        findings = []
+        if "REV_SERVICE" in prompt:
+            assert "def total(a, b):\n    return a + b" in Path("candidate/invoice_service.py").read_text()
+            findings.append({"severity":"low","title":"Reuse the calculator for invoice totals",
+                             "body":"Invoice totals repeat calculator.add. Calling it directly keeps the two rules in sync."})
+        if "REV_LOW" in prompt:
+            findings.append({"severity":"low","title":"Clarify the calculator example",
+                             "body":"Consider clearer labels for a rarely repeated action. Three clicks in one second is unlikely."})
+        if verdict=="changes_requested" and "REV_LOW_ONLY_FIX" not in prompt:
+            findings.append({"severity":"medium","title":"Cover additions","body":gap})
+            if "REV_HIGH" in prompt:
+                findings.append({"severity":"high","title":"Correct material input behavior","body":"Exercise both positive and negative inputs."})
+        result["findings"]=findings
+    raw = json.dumps(result)
+    if "REV_FENCE" in prompt:
+        return "```json\n" + raw + "\n```"
+    return raw
+
+
+def repair(prompt):
+    assert prompt.startswith("Subfloor. Role DEV. One authorized repair.")
+    assert "Only if you need an operator decision to proceed" in prompt
+    if "Dependabot PR #" in prompt:
+        assert "Restore addition" in prompt and "private candidate" in prompt
+        assert not any(name.startswith("SF_JOB") for name in os.environ)
+        path = Path("calculator.py")
+        path.write_text(path.read_text().replace("a - b", "a + b"))
+        return "Repaired addition locally. Review and integrate this local patch separately."
+    if Path("test_estimate.py").exists():
+        assert "Add the second fee" in prompt
+        return "Changed the calculation to include both fees."
+    assert "missing addition regression test" in prompt
+    if "QUESTION_SCOPE" in prompt:
+        assert "Keep headings compact" in prompt and "Full details" not in prompt
+    if "DRIVE_FIX" in prompt:
+        evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
+        assert not evidence["drive"]["passed"] and "Calculator / Original" in evidence["drive"]["log"]
+        assert "Fix the live result" in prompt
+    if "REV_DECISION" in prompt:
+        assert "Use exact decimals" in prompt
+    assert "a + b" in Path("calculator.py").read_text()
+    if "REV_REVERT" in prompt:
+        Path("calculator.py").write_text("def add(a, b):\n    return a - b\n")
+        if "CHECK_IN_REPAIR" in prompt:
+            return "Reverted the source changes.\nQuestion for you: Which calculation should be restored?"
+        return "Reverted the source changes."
+    if "REV_HIGH" in prompt:
+        assert "Correct material input behavior" in prompt
+    if "REV_TWO" in prompt and Path("test_add.py").exists():
+        Path("test_second.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(-1,2)==1\n")
+        return "DEV added a second regression test."
+    if "REV_NO_FIX" not in prompt:
+        assert not Path("test_add.py").exists()
+        Path("test_add.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n")
+    return "DEV added an addition regression test."

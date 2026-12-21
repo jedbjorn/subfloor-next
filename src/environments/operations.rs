@@ -1,0 +1,439 @@
+//! The model can select a single operation. Only the worker holding the
+//! original turn and a current grant can apply it. Effects and partial
+//! receipts commit together so a lost provider response cannot repeat them.
+mod context;
+mod machines;
+mod reply;
+#[cfg(test)]
+mod tests;
+
+use super::{
+    HERE, LOCAL, PROBES, Pause, Registration, Tx, attach, lock_admin, pause, requests,
+    settings::{self, Settings},
+    setup,
+};
+use crate::{
+    Api, App, bad, conflict, denied,
+    runner::{
+        self, baseline,
+        dev::{self, Machine, Target},
+    },
+};
+use context::{Choice, Project, Registered, Request};
+pub(crate) use context::{Context, snapshot};
+use reply::{Action, Proposal};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+pub(crate) struct Receipt {
+    pub answer: String,
+    pub blocked: bool,
+}
+
+fn stale() -> crate::ApiError {
+    conflict("The assignment, access or dev settings changed. Refresh and retry the setup request.")
+}
+fn problem(e: anyhow::Error) -> crate::ApiError {
+    conflict(&e.to_string())
+}
+
+struct Session<'a> {
+    app: &'a App,
+    run: Uuid,
+    login: String,
+    project: Option<Project>,
+    request: Option<Request>,
+    stop: watch::Receiver<bool>,
+    taken: bool,
+    answer: String,
+}
+
+pub(crate) async fn apply(
+    app: &App,
+    context: Context,
+    final_reply: &str,
+    shutdown: watch::Receiver<bool>,
+) -> anyhow::Result<Receipt> {
+    let Context {
+        run,
+        login,
+        project,
+        turn,
+        inventory,
+        requests,
+        ..
+    } = context;
+    let mut session = Session {
+        app,
+        run,
+        login,
+        project,
+        request: None,
+        stop: shutdown,
+        taken: false,
+        answer: String::new(),
+    };
+    let result = match reply::parse(final_reply, &turn) {
+        Ok(None) => {
+            session.answer = format!("Advice only · no operations ran\n\n{}", final_reply.trim());
+            Ok(())
+        }
+        Ok(Some(action)) => session.perform(action, inventory, requests).await,
+        Err(e) => Err(e),
+    };
+    let blocked = result.is_err();
+    if let Err(e) = result {
+        if !session.answer.is_empty() {
+            session.answer.push('\n');
+        }
+        session.answer.push_str(&e.1);
+    }
+    Ok(Receipt {
+        answer: session.answer,
+        blocked,
+    })
+}
+
+impl Session<'_> {
+    fn running(&self) -> Api<()> {
+        if *self.stop.borrow() {
+            return Err(conflict(
+                "Host stopping. Check the last saved setup result before retrying.",
+            ));
+        }
+        Ok(())
+    }
+
+    // Every short transaction locks the same identity and current grant.
+    // The device observations, trusted install and project baseline each run
+    // outside this transaction and must pass this boundary again on return.
+    async fn begin(&self, choice: Option<&Choice>) -> Api<Tx<'static>> {
+        self.running()?;
+        let mut tx = self.app.db.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout='2s'")
+            .execute(&mut *tx)
+            .await?;
+        if let Some(p) = &self.project {
+            sqlx::query("SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
+                WHERE p.id=$1 AND m.login=$2 AND m.role='admin' AND m.grant_id=$3 AND p.machine_id=$4
+                AND p.environment_revision=$5 AND p.plan_revision=$6 AND p.path=$7 FOR UPDATE OF p,m")
+                .bind(p.id).bind(&self.login).bind(p.grant).bind(p.active).bind(p.environment_revision)
+                .bind(p.plan_revision).bind(&p.path).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+        }
+        if let Some(q) = &self.request {
+            if self.project.is_none() {
+                lock_admin(&mut tx, q.project, &self.login).await?;
+            }
+            sqlx::query(
+                "SELECT project_id FROM machine_requests WHERE project_id=$1 AND revision=$2
+                         AND status='pending' FOR UPDATE",
+            )
+            .bind(q.project)
+            .bind(q.revision)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(stale)?;
+        }
+        sqlx::query("SELECT r.id FROM runs r JOIN conversations c ON r.conversation_id=c.id
+            WHERE r.id=$1 AND c.owner_login=$2 AND c.project_id IS NOT DISTINCT FROM $3
+              AND r.setup_grant IS NOT DISTINCT FROM $4
+              AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
+                OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$5))
+              AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
+              AND r.job_parent IS NULL AND NOT r.wake_on_jobs AND r.setup_taken=$6 FOR UPDATE OF r FOR SHARE OF c")
+            .bind(self.run).bind(&self.login).bind(self.project.as_ref().map(|p|p.id))
+            .bind(self.project.as_ref().map(|p|p.grant)).bind(LOCAL).bind(self.taken)
+            .fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+        if let Some(choice) = choice {
+            if let Some(m) = &choice.registered {
+                sqlx::query("SELECT d.id FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
+                    WHERE d.id=$1 AND d.revision=$2 AND s.pause_revision=$3 AND s.paused=$4
+                    FOR UPDATE OF d,s")
+                    .bind(m.machine.id).bind(m.machine.revision).bind(m.pause_revision).bind(m.paused)
+                    .fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+                if let Some(pid) = self
+                    .project
+                    .as_ref()
+                    .map(|p| p.id)
+                    .or_else(|| self.request.as_ref().map(|q| q.project))
+                {
+                    let assignment = sqlx::query_as::<_, (Uuid, i64)>(
+                        "SELECT assignment_id, revision FROM project_environments
+                         WHERE project_id=$1 AND machine_id=$2 FOR UPDATE",
+                    )
+                    .bind(pid)
+                    .bind(m.machine.id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    if assignment
+                        != choice
+                            .settings
+                            .as_ref()
+                            .map(|s| (s.assignment_id, s.revision))
+                    {
+                        return Err(stale());
+                    }
+                }
+            }
+            if let Some(t) = &choice.trust {
+                t.current(&self.app.cfg.state).map_err(problem)?
+            }
+        }
+        self.running()?;
+        Ok(tx)
+    }
+
+    async fn commit(&mut self, mut tx: Tx<'_>, detail: &str) -> Api<()> {
+        let answer = if self.answer.is_empty() {
+            detail.into()
+        } else if detail.is_empty() {
+            self.answer.clone()
+        } else {
+            format!("{}\n{detail}", self.answer)
+        };
+        sqlx::query("UPDATE runs SET setup_taken=true,answer=$2 WHERE id=$1")
+            .bind(self.run)
+            .bind(&answer)
+            .execute(&mut *tx)
+            .await?;
+        self.running()?;
+        tx.commit().await?;
+        self.taken = true;
+        self.answer = answer;
+        self.app.changed();
+        Ok(())
+    }
+
+    async fn perform(
+        &mut self,
+        action: Action,
+        inventory: Vec<Choice>,
+        requests: Vec<(String, Request)>,
+    ) -> Api<()> {
+        if !action.allowed(self.project.is_some(), self.login == LOCAL) {
+            return Err(denied());
+        }
+        let mut requests = requests.into_iter();
+        if let Action::Offer { request, .. } | Action::Block { request, .. } = &action {
+            self.request = Some(requests.find(|(id, _)| id == request).ok_or_else(stale)?.1);
+        }
+        let target = match &action {
+            Action::Request { .. } | Action::Cancel {} | Action::Block { .. } => {
+                return self.request_change(action).await;
+            }
+            Action::Setup(p) => &p.target,
+            Action::Check { target }
+            | Action::Enroll { target }
+            | Action::Attach { target }
+            | Action::Offer { target, .. }
+            | Action::Pause { target, .. }
+            | Action::Resume { target } => target,
+        };
+        let mut choice = inventory
+            .into_iter()
+            .find(|c| &c.handle == target)
+            .ok_or_else(|| bad("Choose an available dev target from the current inventory."))?;
+        // An owner ADM can fulfill the project's matching outstanding
+        // request in the same assignment, with all requested requirements.
+        if self.project.is_some()
+            && self.login == LOCAL
+            && choice.settings.is_none()
+            && matches!(action, Action::Setup(_) | Action::Attach { .. })
+        {
+            self.request = requests
+                .find(|(_, q)| q.kind == choice.kind() && q.platform == choice.platform())
+                .map(|(_, q)| q);
+        }
+        let mut proposed = None;
+        let mut action = action;
+        match &mut action {
+            Action::Pause { note, .. } => {
+                return self.maintenance(&choice, true, note.clone()).await;
+            }
+            Action::Setup(p) => {
+                let project = self.project.as_ref().ok_or_else(denied)?;
+                self.check_head().await?;
+                let mut tx = self.begin(Some(&choice)).await?;
+                let active = settings::load(&mut tx, project.id, project.active)
+                    .await?
+                    .ok_or_else(stale)?
+                    .0;
+                if let Some(q) = &self.request {
+                    p.packs.extend(q.packs.iter().cloned());
+                }
+                proposed = Some(p.propose(choice.platform(), choice.settings.as_ref(), &active)?);
+                tx.commit().await?;
+            }
+            Action::Enroll { .. } if choice.handle == "local" => {
+                return Err(bad(
+                    "Local already belongs to this server. Use check to inspect it.",
+                ));
+            }
+            Action::Offer { note, .. } => {
+                let q = self.request.as_ref().ok_or_else(denied)?;
+                if q.kind != choice.kind() || q.platform != choice.platform() {
+                    return Err(bad("Choose a device matching the request."));
+                }
+                requests::validate_note(note)?;
+                dev::validate_packs(&q.packs, &q.platform)?;
+            }
+            _ => {}
+        }
+        let inspect_only = matches!(action, Action::Check { .. } | Action::Resume { .. });
+        let probe = self.inspect(&mut choice, inspect_only).await?;
+        match action {
+            Action::Resume { .. } => self.maintenance(&choice, false, String::new()).await,
+            Action::Offer { note, .. } => self.offer(&choice, &note).await,
+            Action::Setup(p) => {
+                self.connect(&mut choice).await?;
+                self.configure(&choice, proposed.ok_or_else(stale)?, p, probe)
+                    .await
+            }
+            Action::Attach { .. } => self.connect(&mut choice).await,
+            Action::Check { .. } | Action::Enroll { .. } => Ok(()),
+            _ => Err(denied()),
+        }
+    }
+
+    async fn request_change(&mut self, action: Action) -> Api<()> {
+        let (pid, revision) = if let Some(q) = &self.request {
+            (q.project, q.revision)
+        } else {
+            let p = self.project.as_ref().ok_or_else(denied)?;
+            (p.id, p.request_revision)
+        };
+        let (change, note, receipt) = match action {
+            Action::Request {
+                kind,
+                platform,
+                packs,
+                note,
+            } => {
+                let receipt = format!(
+                    "Requested a {platform} {kind} for this project. The current dev target stays active."
+                );
+                (
+                    requests::Action::Request {
+                        kind,
+                        platform,
+                        packs,
+                    },
+                    note,
+                    receipt,
+                )
+            }
+            Action::Block { note, .. } => (
+                requests::Action::Block {},
+                note,
+                "Recorded the setup blocker for the project admins.".into(),
+            ),
+            Action::Cancel {} => (
+                requests::Action::Cancel {},
+                String::new(),
+                "Cancelled this project's machine request.".into(),
+            ),
+            _ => return Err(denied()),
+        };
+        let mut tx = self.begin(None).await?;
+        let admins = requests::apply(&mut tx, pid, &self.login, revision, change, &note).await?;
+        self.commit(tx, &receipt).await?;
+        for admin in admins {
+            self.app.private_changed(&admin)
+        }
+        Ok(())
+    }
+
+    async fn check_head(&self) -> Api<()> {
+        let p = self.project.as_ref().ok_or_else(denied)?;
+        let head = p
+            .head
+            .as_ref()
+            .ok_or_else(|| bad("Commit the project before running its setup check."))?;
+        if !baseline::still_head(&p.path, head).await {
+            return Err(conflict(
+                "The committed project changed. Run setup again on the current HEAD.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    async fn configure(
+        &mut self,
+        choice: &Choice,
+        next: Settings,
+        action: Proposal,
+        probe: Value,
+    ) -> Api<()> {
+        let p = self.project.as_ref().ok_or_else(denied)?;
+        let r = choice.registration()?;
+        let prior = choice.settings.as_ref().ok_or_else(stale)?;
+        self.check_head().await?;
+        let plan = baseline::Proposal {
+            run: self.run,
+            login: self.login.clone(),
+            grant: p.grant,
+            project: p.id,
+            path: p.path.clone(),
+            head: p.head.clone().ok_or_else(stale)?,
+            plan_revision: p.plan_revision,
+            environment_revision: p.environment_revision,
+            active: p.active,
+            machine: r.machine.id,
+            machine_revision: r.machine.revision,
+            pause_revision: r.pause_revision,
+            settings_revision: prior.revision,
+            assignment_id: prior.assignment_id,
+            target: choice.trust.clone(),
+            probe,
+            verify: next.verify.clone(),
+            named_checks: next.named_checks.clone(),
+            live_drive: next.live_drive.clone(),
+            run_live: action.test_live(),
+            packs: next.packs.clone(),
+            pack_versions: next.pack_versions.clone(),
+            revit_year: next.revit_year.clone(),
+        };
+        let proof = baseline::run(self.app, &plan, self.stop.clone())
+            .await
+            .map_err(problem)?;
+        if !proof.passed {
+            return Err(conflict(&format!(
+                "{}\nKept the current dev selection and saved checks.",
+                proof.summary
+            )));
+        }
+        self.project
+            .as_mut()
+            .ok_or_else(stale)?
+            .environment_revision = proof.environment_revision;
+        let mut tx = self.begin(Some(choice)).await?;
+        sqlx::query("SELECT d.id FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
+            WHERE d.id=$1 AND NOT s.paused AND s.setup_until<=statement_timestamp() AND d.observation=$2")
+            .bind(plan.machine).bind(&plan.probe).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+        self.check_head().await?;
+        let active = action.activate || plan.active == plan.machine;
+        prior
+            .save(&mut tx, plan.project, plan.machine, &next, active)
+            .await?;
+        if let Some(t) = &choice.trust {
+            t.current(&self.app.cfg.state).map_err(problem)?
+        }
+        let state = if active {
+            "is active for future work"
+        } else {
+            "remains inactive"
+        };
+        self.commit(
+            tx,
+            &format!(
+                "{}\nSaved the tested configuration. {} {state}.",
+                proof.summary,
+                choice.label()
+            ),
+        )
+        .await
+    }
+}

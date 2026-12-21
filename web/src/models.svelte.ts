@@ -1,0 +1,192 @@
+import { api, message, type OpenCodeProfile, type Role, type Run } from './api'
+import { workspace as ws } from './workspace.svelte'
+
+export const workloads = {
+  big: 'Something big', medium: 'Medium feature', quick: 'Quick fix', question: 'Ask a question',
+}
+export type Workload = keyof typeof workloads
+export type Provider = Run['provider']
+export const providers = { codex: 'Codex', claude: 'Claude Code', opencode: 'OpenCode' }
+export interface Lead { provider: Provider; model: string | null; effort: string | null }
+
+export function supportsOpenCode(role: Role) {
+  return role === 'DEV' || role === 'ADM'
+}
+
+export function describeLead(lead: Lead) {
+  const provider = providers[lead.provider]
+  if (lead.provider === 'opencode') return provider + ' · ' + (lead.model || 'Choose a model')
+  return [lead.model ? provider : provider + ' default', lead.model, lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
+}
+
+export interface Fallback extends Lead { allow_unknown: boolean }
+export interface Preset extends Lead { role: Role; workload: Workload; fallback: Fallback | null; follow_latest?: boolean }
+export interface FamilyRefresh {
+  checked_at: string
+  catalog_available: boolean
+  following: number
+  held: number
+  changed: {
+    project: string; name: string; role: Role; workload: Workload
+    slot: 'primary' | 'fallback'; before: string; after: string; effort: string
+  }[]
+}
+export interface Selection {
+  workload: Workload
+  provider?: Provider
+  model?: string
+  effort?: string
+  previous?: Lead & { id: string; override: boolean; fallback: Fallback | null }
+}
+export type LeadRequest = Omit<Selection, 'previous'> & { continue_from?: string; expected: Lead; expected_fallback: Fallback | null }
+export interface Limit {
+  provider?: Provider; bucket: string; minutes: number | null; used: number | null; reset: number | null
+  checked_at?: string
+}
+interface Usage {
+  model: string | null
+  effort: string | null
+  input_tokens: number | null
+  cached_input_tokens: number | null
+  output_tokens: number | null
+  reasoning_output_tokens: number | null
+}
+interface Models {
+  opencode?: OpenCodeProfile | null
+  family_refresh: FamilyRefresh | null
+  cache: {
+    checked_at: string | null
+    data: { models: { id: string; efforts: string[] }[]; windows: Limit[] } | null
+  } | null
+  recent: {
+    role: Role | 'OPS'; project: string; provider: Provider; workload: Workload | null; requested_model: string | null
+    step?: string
+    unit_title?: string | null
+    requested_effort: string | null; finished_at: string; usage: Usage | null; route_reason: string | null
+  }[]
+}
+
+function storageKey(role: Role) {
+  return ['subfloor.workload', ws.data?.user, ws.project?.id, role].join('/')
+}
+
+export function remember(role: Role, workload: Workload) {
+  try { localStorage.setItem(storageKey(role), workload) } catch { /* Storage is optional. */ }
+}
+
+export function initialSelection(role: Role, last?: Run): Selection {
+  if (last?.workload && Object.hasOwn(workloads, last.workload)) {
+    const { provider, model, effort } = last.lead_policy?.primary ?? last
+    return { workload: last.workload as Workload, previous: {
+      id: last.id, provider, model, effort, override: last.model_override, fallback: last.lead_policy?.fallback ?? null,
+    } }
+  }
+  let value: string | null = null
+  try { value = localStorage.getItem(storageKey(role)) } catch { /* Private browsing. */ }
+  return { workload: value && Object.hasOwn(workloads, value) ? value as Workload : 'question' }
+}
+
+class ModelSettings {
+  data = $state.raw<Models>()
+  error = $state('')
+  refreshing = $state(false)
+  private version = 0
+
+  async read() {
+    const version = ++this.version
+    try {
+      const data = await api<Models>('/models')
+      if (version === this.version) {
+        this.data = data
+        this.error = ''
+      }
+    } catch (e) {
+      if (version === this.version) this.error = message(e)
+    }
+  }
+
+  async refresh() {
+    if (this.refreshing) return
+    this.refreshing = true
+    this.error = ''
+    try {
+      const { family_refresh } = await api<{ family_refresh: FamilyRefresh }>('/models/refresh', {})
+      await Promise.all([this.read(), family_refresh?.changed.length ? ws.refresh() : undefined])
+      // Report this action even if the follow-up read of quotas failed or
+      // another client has since requested a refresh.
+      return family_refresh
+    } catch (e) {
+      ++this.version
+      this.error = message(e)
+    } finally {
+      this.refreshing = false
+    }
+  }
+
+  preset(role: Role, workload: Workload) {
+    return ws.data?.presets.find(p => p.role === role && p.workload === workload)
+  }
+
+  get opencode() { return ws.data?.opencode }
+
+  issue(role: Role, provider: Provider, model: string | null) {
+    if (provider !== 'opencode') return
+    if (!supportsOpenCode(role)) return 'Choose Codex or Claude Code for ' + role + '.'
+    if (!this.opencode) return 'OpenCode is disabled on this server. Choose another lead.'
+    if (this.opencode.status !== 'configured') return 'OpenCode is unavailable. Check Settings → Connections or choose another lead.'
+    if (!model) return 'Choose a model from your OpenCode profile.'
+    if (!this.opencode.models.includes(model)) return 'This OpenCode model is unavailable. Choose another model or lead.'
+  }
+
+  host(provider: Provider) {
+    if (provider === 'opencode') return { model: '', effort: 'default' }
+    return provider === 'claude' ? { model: 'Claude Code default', effort: 'default' }
+      : { model: ws.data!.model, effort: ws.data!.effort }
+  }
+
+  private resolveFallback(value?: Fallback | null): Fallback | null {
+    if (!value) return null
+    const host = this.host(value.provider)
+    return {
+      ...value,
+      model: value.model ?? (host.model === providers[value.provider] + ' default' ? null : host.model),
+      effort: value.effort ?? (host.effort === 'default' ? null : host.effort),
+    }
+  }
+
+  resolve(role: Role, selection: Selection) {
+    const saved = this.preset(role, selection.workload)
+    const previous = selection.previous
+    const provider = previous?.provider ?? selection.provider ?? saved?.provider ?? 'codex'
+    const preset = saved?.provider === provider ? saved : undefined
+    // A manual override must name a model. Only following a preset can inherit its ID.
+    if (provider === 'opencode') {
+      const model = previous ? previous.model : selection.provider ? selection.model : preset?.model
+      const expected: Lead = { provider, model: model || null, effort: null }
+      return { provider, model: model ?? '', effort: 'default', label: describeLead(expected), expected,
+        alternate: null, issue: this.issue(role, provider, expected.model) }
+    }
+    const host = this.host(provider)
+    const fallback = providers[provider] + ' default'
+    // Keep a CLI default distinct from a requested model ID in dispatches.
+    const expected: Lead = {
+      provider,
+      model: previous ? previous.model : selection.model || preset?.model || (host.model === fallback ? null : host.model),
+      effort: previous ? previous.effort : selection.effort || preset?.effort || (host.effort === 'default' ? null : host.effort),
+    }
+    const model = expected.model ?? fallback
+    const effort = expected.effort ?? 'default'
+    const label = model === fallback ? model : providers[provider] + ' · ' + model
+    const alternate = previous ? previous.fallback : selection.provider || selection.model || selection.effort
+      ? null : this.resolveFallback(preset?.fallback)
+    return { provider, model, effort, label: label + ' · ' + effort + ' effort', expected, alternate }
+  }
+
+  request(role: Role, selection: Selection): LeadRequest {
+    const { previous, ...choice } = selection
+    const { expected, alternate } = this.resolve(role, selection)
+    return { ...choice, continue_from: previous?.id, expected, expected_fallback: alternate }
+  }
+}
+
+export const models = new ModelSettings()

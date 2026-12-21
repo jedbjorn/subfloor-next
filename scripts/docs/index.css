@@ -1,0 +1,17 @@
+main, .bar { width: min(1120px, 100%); margin-inline: auto; padding-inline: var(--gap) }
+main { padding-block: clamp(32px, 6vw, 72px) 65px }
+.intro small { color: var(--dim); font-size: .86rem; font-weight: 600 }
+h1 { margin: 4px 0 10px; font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.15; letter-spacing: -.05em }
+p { max-width: 56ch; margin: 0 0 20px; font-size: 1.07rem }
+main a { text-decoration: none }
+main .primary { display: inline-flex; gap: 16px; align-items: center; padding: 10px 16px; color: var(--bg); background: var(--accent); border-radius: 7px; font-size: .94rem; font-weight: 650 }
+.primary:hover { color: var(--bg); text-decoration: underline }
+.directory { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 33px clamp(25px, 5vw, 62px); margin-top: clamp(40px, 5vw, 65px) }
+.directory section { border-top: 1px solid var(--line); padding-top: 18px }
+.directory h2 { margin: 0 0 8px; border: 0; padding: 0; font-size: 1.18rem }
+.directory a { display: block; width: fit-content; padding: 5px 0; font-size: .96rem }
+.directory a:hover { text-decoration: underline }
+@media (max-width: 600px) {
+  .directory { gap: 22px }
+  .directory a { padding-block: 9px }
+}

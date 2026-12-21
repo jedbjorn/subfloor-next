@@ -1,0 +1,548 @@
+import { api, ApiError, message, roles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
+
+import { readActivity } from './activity'
+import { emptyPlan, type Plan, type PlanDoc } from './planning'
+import { featureLabel, specLabel, streamLabel } from './references'
+import type { LeadRequest, Selection } from './models.svelte'
+import type { HelperChoice, HelperGrant } from './mixed'
+import { adminViews, type AdminView } from './environments'
+import { compact } from './viewport.svelte'
+import type { Launch, Policy } from './deliveryDefaults'
+import type { SprintCommand } from './sprintGo'
+
+export const tabs = ['Chats', 'Sprints', 'Roadmap', 'Docs', 'Flags', 'Decisions', 'Admin', 'Settings'] as const
+export type Tab = typeof tabs[number]
+type Location = {
+  tab: Tab
+  project?: string
+  conversation?: string
+  turn?: string
+  draft?: Role
+  review?: string
+  integration?: '1'
+  output?: string
+  ops?: '1'
+  global?: '1'
+  stream?: string
+  feature?: string
+  doc?: string
+  outputs?: '1'
+  decision?: string
+  flag?: string
+  context?: string
+  inbox?: '1'
+  settings?: 'presets' | 'skills' | 'members' | 'github' | 'connections'
+  preset?: string
+  admin?: AdminView
+  target?: string
+}
+export type Draft = {
+  setup?: boolean
+  prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
+  target?: string; updateId?: string; wake: boolean; busy?: boolean; error?: string
+  review?: BuildReview | null
+  helpers?: HelperGrant | null
+  snapshot?: string
+  choseLead?: boolean
+  literal?: boolean
+  sprint?: { command: SprintCommand; snapshot: string }
+  retryText?: string
+}
+export type BuildReview = {
+  reviewer: LeadRequest; repairs: RepairLimit; live_drive: boolean
+}
+export type Assignment = {
+  launch?: Launch
+  setup?: boolean
+  prompt: string; kind: Kind; role: Role; conversation_id: string | null
+  sprint_go?: { number: number; user: string; timeout_seconds: number; from_run?: string }
+  spec_review?: Run['spec_review']
+  mixed_helpers?: HelperChoice[]
+  stream_split?: { stream_id: string }
+  selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
+  reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
+  expected_environment_revision?: number; expected_plan_revision?: number
+}
+export type Submission = Assignment & { request_id: string; labels: string[] }
+
+type QuestionDraft = {
+  id: string
+  project: string
+  scope: string
+  answers: QuestionAnswer[]
+  retry?: { id: string; skip: boolean }
+  busy?: boolean
+  submitted?: boolean
+  error?: string
+}
+
+export function draftScope(data: State) {
+  return [data.user, data.project_id, data.delivery_defaults?.grant].join('/') + '/'
+}
+
+function readLocation(): Location {
+  const params = new URLSearchParams(location.search)
+  const tab = tabs.find(t => t.toLowerCase() === params.get('tab')) ?? 'Chats'
+  const linked = !!(params.get('review') || params.get('output'))
+  const draft = linked ? undefined : roles('team').find(r => r === params.get('draft'))
+  const settings = params.get('settings')
+  return {
+    tab, draft,
+    inbox: tab === 'Chats' && !draft && !linked && (params.get('inbox') === '1' ||
+      (compact.current && !params.has('conversation'))) ? '1' : undefined,
+    settings: settings === 'presets' || settings === 'skills' || settings === 'members' || settings === 'github' || settings === 'connections' ? settings : undefined,
+    preset: params.get('preset') || undefined,
+    admin: adminViews.find(t => t === params.get('admin')),
+    target: params.get('target') || undefined,
+    stream: params.get('stream') || undefined,
+    feature: params.get('feature') || undefined,
+    doc: params.get('doc') || undefined,
+    outputs: tab === 'Docs' && params.get('outputs') === '1' ? '1' : undefined,
+    decision: params.get('decision') || undefined,
+    flag: params.get('flag') || undefined,
+    context: params.get('context') || undefined,
+    project: params.get('project') || undefined,
+    conversation: params.get('conversation') || undefined,
+    turn: tab === 'Chats' && !linked && !draft && params.get('conversation') ? params.get('turn') || undefined : undefined,
+    review: params.get('review') || undefined,
+    integration: tab === 'Chats' && params.get('review') && !params.has('output') && !params.has('guide')
+      && params.get('integration') === '1' ? '1' : undefined,
+    output: params.get('output') || undefined,
+    ops: params.get('ops') === '1' ? '1' : undefined,
+    global: params.get('global') === '1' && params.get('ops') !== '1' ? '1' : undefined,
+  }
+}
+
+function href(route: Location) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(route)) {
+    if (value) params.set(key, key === 'tab' ? value.toLowerCase() : value)
+  }
+  return '?' + params
+}
+
+class Workspace {
+  data = $state.raw<State>()
+  receivedAt = $state(0)
+  route = $state.raw<Location>(readLocation())
+  plan = $state.raw<Plan>(emptyPlan)
+  private listening = $state(false)
+  stale = $state(false)
+  connected = $derived(this.listening && !this.stale)
+  syncMessage = $derived(this.stale ? 'Reconnecting · Showing last known activity' :
+    this.listening ? '' : 'Live updates paused · Checking periodically')
+  loading = $state(true)
+  error = $state('')
+  drafts = $state<Record<string, Draft>>({})
+  project = $derived(this.data?.projects.find(p => p.id === this.data?.project_id))
+  thread = $derived(this.route.draft ? undefined : this.data?.conversations.find(t => t.id === this.data?.conversation_id))
+  role = $derived(this.thread?.role ?? this.route.draft ?? 'DEV')
+  private older = $state.raw<Run[]>([])
+  runs = $derived(this.thread ? [...this.older, ...this.data!.runs] : [])
+  // Only the selected conversation carries the fields. Board rows can
+  // identify the waiting run from the lightweight conversation index.
+  question = $derived.by(() => {
+    const run = this.runs.at(-1)
+    if (run?.status !== 'running' || run.cancel_requested || !run.input_open) return
+    return run.questions?.find(q => q.run_id === run.id && (q.status === 'pending' || q.status === 'submitted'))
+  })
+  questionRun = $derived(this.question?.run_id ?? this.data?.conversations.find(t => t.live_question_id)?.running_id)
+  // One waiting lead. Keep unfinished replies in this tab across Check in,
+  // review and project switches. Never restore one into another request.
+  questionDraft = $state<QuestionDraft>()
+
+  launch(expected: Policy | null, override = false, from_run?: string): Launch {
+    const { user, delivery_defaults, timeout_seconds } = this.data!
+    return { user, project: this.project!.id, grant: delivery_defaults!.grant, timeout_seconds,
+      expected, override: override || undefined, from_run }
+  }
+
+  async loadOlder() {
+    const cid = this.thread?.id
+    const before = this.runs[0]?.id
+    if (!cid || !before) return 0
+    const page = await api<Run[]>('/conversations/' + cid + '/turns?before=' + before)
+    if (this.thread?.id !== cid || this.runs[0]?.id !== before) return 0
+    this.older = [...page, ...this.older]
+    return page.length
+  }
+  // A deep link may reference a single turn outside the loaded transcript.
+  // Keep the transcript and its pagination cursor contiguous.
+  linkedRuns = $derived.by(() => {
+    const linked = this.data?.linked_run
+    return linked && linked.conversation_id === this.thread?.id && !this.runs.some(r => r.id === linked.id)
+      ? [linked, ...this.runs] : this.runs
+  })
+  outputGroup = $derived(this.linkedRuns.find(r => r.outputs.some(o => o.id === this.route.output))?.outputs)
+  output = $derived(this.outputGroup?.find(o => o.id === this.route.output))
+
+  private request?: AbortController
+  private transient = false
+  private queued?: 'activity' | 'refresh'
+  private planKey = ''
+  private previousViews = new Map<string, Location>()
+
+  // Progress notifications can arrive faster than a phone can fetch state.
+  // Full reads always supersede transient text, even when it is in flight.
+  private changed(kind: 'activity' | 'refresh' = 'refresh') {
+    if (this.request && (!this.transient || kind === 'activity')) {
+      if (this.queued !== 'refresh') this.queued = kind
+    } else void this.refresh(kind)
+  }
+
+  async refresh(kind: 'activity' | 'refresh' = 'refresh') {
+    this.request?.abort()
+    this.queued = undefined
+    this.transient = kind === 'activity' && !!this.data && this.connected && !this.loading
+    const request = this.request = new AbortController()
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)])
+    const params = new URLSearchParams()
+    if (this.route.project) params.set('project', this.route.project)
+    if (this.route.conversation) params.set('conversation', this.route.conversation)
+    if (this.route.review) params.set('review', this.route.review)
+    if (this.route.output) params.set('output', this.route.output)
+    try {
+      if (this.transient && this.data) {
+        const next = await readActivity(this.data, signal).catch(() => null)
+        if (request.signal.aborted) return
+        if (!next) void this.refresh()
+        else if (this.connected) this.data = next
+        return
+      }
+      const data = await api<State>('/state?' + params, undefined, signal)
+      const receivedAt = performance.now()
+      if (request.signal.aborted) return
+      if (this.data && data.user !== this.data.user) {
+        location.replace('/')
+        return
+      }
+      // Tool progress can change several times per second. Reuse the board
+      // unless project records, feature conversations or run status changed.
+      const current = data.projects.find(p => p.id === data.project_id)
+      const boardKey = JSON.stringify([current?.id, current?.plan_revision,
+        data.conversations.map(t => [t.id, t.status, t.updated_at])])
+      if (boardKey !== this.planKey) {
+        const plan = current
+          ? await api<Plan>('/projects/' + current.id + '/plan', undefined, signal)
+          : emptyPlan
+        if (request.signal.aborted) return
+        this.plan = plan
+        this.planKey = boardKey
+      }
+      this.error = ''
+      this.stale = false
+      if (this.data?.conversation_id !== data.conversation_id) this.older = []
+      else if (this.older.length && this.data && data.runs[0]?.id !== this.data.runs[0]?.id) {
+        const first = this.data.runs.findIndex(r => r.id === data.runs[0]?.id)
+        this.older = first < 0 ? [] : [...this.older, ...this.data.runs.slice(0, first)]
+      }
+      // Refresh retained file metadata even if the linked turn is in older history.
+      if (data.linked_run && this.older.length) {
+        const linked = data.linked_run
+        this.older = this.older.map(run => run.id === linked.id ? linked : run)
+      }
+      // A membership change rotates the grant. Keep only the operator's
+      // unsent words when the same account stays in the same project.
+      if (current && this.data?.project_id === current.id && draftScope(this.data) !== draftScope(data)) {
+        const old = draftScope(this.data)
+        for (const [key, draft] of Object.entries(this.drafts)) {
+          if (!key.startsWith(old)) continue
+          if (draft.prompt.trim()) {
+            this.drafts[draftScope(data) + key.slice(old.length)] = {
+              kind: 'ask', literal: true, wake: false, prompt: draft.prompt,
+              target: 'access-changed', selection: { workload: draft.selection.workload },
+              error: 'Project access changed. Check your draft before sending.',
+            }
+          }
+          delete this.drafts[key]
+        }
+        for (const key of Object.keys(this.pending)) if (key.startsWith(old)) delete this.pending[key]
+      }
+      this.receivedAt = receivedAt
+      this.data = data
+      if (this.previousViews.size) {
+        const accessible = new Set(data.projects.map(p => p.id))
+        for (const id of this.previousViews.keys()) if (!accessible.has(id)) this.previousViews.delete(id)
+      }
+      // An interrupted unsent reply remains available to copy until the
+      // next question. Drop it on submission, changed access or removal.
+      const local = this.questionDraft
+      if (local && (!data.projects.some(p => p.id === local.project) ||
+        (local.project === data.project_id && local.scope !== draftScope(data)) ||
+        data.runs.some(run => run.questions?.some(q => q.id === local.id && q.submitted_ms !== null)))) {
+        this.questionDraft = undefined
+      }
+      const { draft } = this.route
+      this.route = {
+        ...this.route,
+        project: data.project_id ?? undefined,
+        conversation: draft ? undefined : data.conversation_id ?? undefined,
+      }
+      history.replaceState(history.state, '', href(this.route))
+    } catch (e) {
+      if (request.signal.aborted) return
+      // Keep the current chat (including the keyboard and draft) mounted
+      // during a network failure. Never retain it on an access error.
+      this.stale = !(e instanceof ApiError) || e.status >= 500
+      if (!this.stale) {
+        this.data = undefined
+        this.previousViews.clear()
+        this.questionDraft = undefined
+        this.older = []
+        this.plan = emptyPlan
+        this.planKey = ''
+      }
+      if (!this.stale || this.loading || !this.data) this.error = message(e)
+    } finally {
+      if (!request.signal.aborted) {
+        this.loading = false
+        this.request = undefined
+        if (this.queued) this.changed(this.queued)
+      }
+    }
+  }
+
+  private routeTo(next: Location) {
+    // Remember the underlying page in this window. A project switch should
+    // return to the selected chat or draft without reopening a dialog.
+    if (!this.loading && !this.error && this.route.project && this.route.project !== next.project) {
+      this.previousViews.set(this.route.project, { ...this.route, global: undefined, ops: undefined,
+        output: undefined, integration: undefined })
+    }
+    const needsData = this.loading || !!this.error || next.project !== (this.data?.project_id ?? undefined) ||
+      (!next.draft && next.conversation !== (this.data?.conversation_id ?? undefined)) ||
+      (next.review && !this.linkedRuns.some(r => r.id === next.review && r.kind !== 'ask')) ||
+      (next.output && !this.linkedRuns.some(r => r.outputs.some(o => o.id === next.output)))
+    const linkChanged = next.review !== this.route.review || next.output !== this.route.output
+    this.route = next
+    if (needsData) this.loading = true
+    if (needsData || (linkChanged && this.request)) void this.refresh()
+  }
+
+  navigate(next: Partial<Location>) {
+    // A denied deep link has no workspace to return to. The operator can
+    // still open their personal settings without retrying that private link.
+    if (next.global && this.error && !this.data) {
+      this.openLocation({ tab: 'Chats', global: '1', inbox: compact.current ? '1' : undefined })
+      return
+    }
+    const route = { ...this.route, integration: undefined, output: undefined,
+      ...('global' in next ? {} : { turn: undefined, review: undefined }),
+      ...(next.global ? { ops: undefined } : {}),
+      ...(next.tab || next.ops ? { global: undefined } : {}),
+      ...(next.tab ? { ops: undefined, decision: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
+        settings: undefined, preset: undefined, admin: undefined, target: undefined, outputs: undefined } : {}), ...next }
+    this.openLocation(route)
+  }
+
+  private openLocation(route: Location) {
+    if (href(route) === location.search) return
+    history.pushState(route.output ? { viewer: true } : null, '', href(route))
+    this.routeTo(route)
+  }
+
+  devOps() {
+    if (this.data?.is_owner) this.navigate({ ops: '1' })
+  }
+
+  switchProject(project?: string) {
+    if (project && project === this.route.project && !this.error) {
+      this.navigate({ global: undefined, ops: undefined })
+      return
+    }
+    const previous = project && this.previousViews.get(project)
+    if (previous && this.data?.projects.some(p => p.id === project)) {
+      this.openLocation(previous)
+      return
+    }
+    this.navigate({ project, tab: 'Chats', inbox: compact.current ? '1' : undefined, conversation: undefined,
+      draft: undefined, context: undefined, stream: undefined })
+  }
+
+  showInbox() {
+    this.navigate({ tab: 'Chats', inbox: '1', draft: undefined, context: undefined })
+  }
+
+  openThread(conversation: string, review?: string, project = this.route.project) {
+    this.navigate({ tab: 'Chats', project, conversation, review, draft: undefined, context: undefined,
+      stream: project === this.route.project ? this.route.stream : undefined })
+  }
+
+  newChat(draft: Role, context?: string) {
+    this.navigate({ tab: 'Chats', draft, conversation: undefined, context })
+  }
+
+  outputLink(output: string) {
+    // A copied proof URL must resolve on its own, even from inside Review.
+    // The server selects its owning project and chat after authorization.
+    return href({ tab: 'Chats', output })
+  }
+
+  closeIntegration() {
+    // A direct notification link has no in-app entry to pop. Keep the
+    // selected review in place and consume its dialog marker on close.
+    this.route = { ...this.route, integration: undefined }
+    history.replaceState(history.state, '', href(this.route))
+  }
+
+  closeOutput() {
+    if (history.state?.viewer) {
+      history.back()
+    } else {
+      this.route = { ...this.route, output: undefined }
+      history.replaceState(null, '', href(this.route))
+    }
+  }
+
+  async savePlan(kind: 'streams' | 'features' | 'docs' | 'flags' | 'split', body: unknown) {
+    const pid = this.project!.id
+    const saved = await api<{ id: string }>('/projects/' + pid + '/' + kind, body)
+    const plan = await api<Plan>('/projects/' + pid + '/plan')
+    if (pid !== this.project?.id) throw new Error('Project changed.')
+    this.plan = plan
+    return saved.id
+  }
+
+  getDoc(id: string) {
+    return api<PlanDoc & {body: string}>('/projects/' + this.project!.id + '/docs/' + encodeURIComponent(id))
+  }
+
+  // Only unconfirmed submissions survive in this tab. Freeze the original
+  // lead, reviewer and revisions across a reconnect or a preset change.
+  pending = $state<Record<string, Submission>>({})
+
+  // Keep the scope the operator saw before the first attempt. A later
+  // refresh may rename a feature, move a spec or change a stream.
+  private submissionLabels(request: Assignment) {
+    const labels = []
+    let feature = request.feature_id ?? (request.conversation_id ? this.runs.at(-1)?.feature_id : null)
+    if (request.spec_review) {
+      const { document_id, revision } = request.spec_review
+      const doc = this.plan.docs.find(d => d.id === document_id && d.revision === revision)
+      labels.push(specLabel(doc ?? { revision }))
+      feature = doc?.feature_id
+    }
+    if (request.stream_split) {
+      const stream = this.plan.streams.find(s => s.id === request.stream_split!.stream_id)
+      labels.push(stream ? streamLabel(stream) : 'Stream unavailable')
+    }
+    if (feature) labels.push(featureLabel(this.plan.features.find(f => f.id === feature)))
+    return labels
+  }
+
+  receipt(request: Submission) {
+    const runs = request.kind === 'sprint' ? this.data?.sprints : this.data?.runs
+    return runs?.find(run => run.request_id === request.request_id)
+  }
+
+  async send(key: string, assignment: Assignment | Submission, { fromPreview = false } = {}) {
+    const project = this.project!.id
+    // On the first chat in a project a live receipt can populate the
+    // background conversation while the operator is still outside Chats.
+    const dedicated = fromPreview || assignment.spec_review || assignment.stream_split
+    const locationKey = () => dedicated ? href({ ...this.route, conversation: undefined }) : location.search
+    const origin = locationKey()
+    const { kind, role, conversation_id } = assignment
+    const last = this.runs.at(-1)?.id
+    const request = 'request_id' in assignment ? assignment :
+      { ...assignment, request_id: crypto.randomUUID(), labels: this.submissionLabels(assignment) }
+    // Display labels are local to this tab, never part of the idempotent POST.
+    const { labels, ...payload } = request
+    const post = () => api<{ id: string; conversation_id: string }>(
+      '/projects/' + project + '/runs', payload, AbortSignal.timeout(20_000))
+    let result: { id: string; conversation_id: string }
+    try {
+      result = this.receipt(request) ?? await post().catch(e => {
+        if (e instanceof ApiError && e.status < 500) throw e
+        // A live receipt is conclusive. Otherwise retry the exact POST once.
+        const receipt = this.receipt(request)
+        if (receipt) return receipt
+        // A private preview must recheck access and its source revision before every attempt.
+        if (fromPreview || this.stale || locationKey() !== origin || (conversation_id && last !== this.runs.at(-1)?.id)) throw e
+        return post()
+      })
+    } catch (e) {
+      void this.refresh()
+      if (e instanceof ApiError && e.status < 500) {
+        delete this.pending[key]
+        throw e
+      }
+      this.pending[key] = request
+      throw new Error('Couldn’t confirm delivery.')
+    }
+    delete this.pending[key]
+    if (project !== this.project?.id || locationKey() !== origin) return
+    if (kind === 'sprint') {
+      this.navigate({ tab: 'Sprints', conversation: result.conversation_id, draft: undefined, context: undefined })
+    } else if (dedicated || (role === this.role && conversation_id === (this.thread?.id ?? null))) {
+      this.openThread(result.conversation_id)
+    }
+    if (!this.loading) void this.refresh()
+  }
+
+  start() {
+    let socket: WebSocket
+    let retry: ReturnType<typeof setTimeout>
+    let delay = 1000
+    const disconnect = () => {
+      clearTimeout(retry)
+      socket.onopen = socket.onmessage = socket.onclose = null
+      socket.close()
+      this.listening = false
+    }
+    const connect = () => {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+      socket = new WebSocket(protocol + '//' + location.host + '/api/events')
+      socket.onopen = () => {
+        socket.send('activity')
+        this.listening = true
+        delay = 1000
+        this.changed()
+      }
+      socket.onmessage = ({ data }) => {
+        if (data === 'refresh' || data === 'activity') this.changed(data)
+        // A read already in flight can predate a membership change.
+        if (data === 'revalidate' || data === 'access-changed') {
+          this.stale = true
+          if (data === 'revalidate') void this.refresh()
+          else location.replace('/')
+        }
+      }
+      socket.onclose = () => {
+        this.listening = false
+        retry = setTimeout(connect, delay)
+        delay = Math.min(delay * 2, 15000)
+      }
+    }
+    const resume = () => {
+      if (document.hidden) return
+      // A suspended phone may still report OPEN on a dead socket.
+      this.stale = true
+      disconnect()
+      void this.refresh()
+      connect()
+    }
+    const offline = () => { this.stale = true }
+    const check = setInterval(() => {
+      if (!document.hidden && !this.connected && !this.request) void this.refresh()
+    }, 5000)
+    const back = () => this.routeTo(readLocation())
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    window.addEventListener('offline', offline)
+    window.addEventListener('popstate', back)
+    void this.refresh()
+    connect()
+    return () => {
+      window.removeEventListener('popstate', back)
+      window.removeEventListener('offline', offline)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+      this.request?.abort()
+      clearInterval(check)
+      disconnect()
+    }
+  }
+}
+
+export const workspace = new Workspace()

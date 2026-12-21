@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Export only project knowledge from an explicitly supplied v1 SQLite backup."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import sys
+import tempfile
+
+
+MAX_ID = (1 << 53) - 1  # lossless in the web client as well as Python/Rust
+MAX_ROWS = 10_000
+MAX_FILE = 16 * 1024 * 1024
+MAX_BODY = 1024 * 1024
+MAX_TEXT = 16 * 1024
+MAX_BACKUP = 8 * 1024 * 1024 * 1024
+FORMAT = "subfloor-v1-knowledge"
+
+
+class ExportError(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ExportError(message)
+
+
+def integer(value, label, low=1, high=MAX_ID):
+    require(type(value) is int and low <= value <= high, f"Invalid {label}.")
+    return value
+
+
+def reference(value, label):
+    return None if value is None else integer(value, label)
+
+
+def boolean(value, label):
+    return bool(integer(value, label, 0, 1))
+
+
+def value_text(value, label, limit=MAX_TEXT, *, nullable=False):
+    if value is None and nullable:
+        return None
+    require(isinstance(value, str), f"Invalid {label}: expected text.")
+    require("\0" not in value and len(value.encode("utf-8")) <= limit,
+            f"Invalid or oversized {label}.")
+    return value
+
+
+def optional_text(value, label, limit=MAX_TEXT):
+    return value_text("" if value is None else value, label, limit)
+
+
+def title(value, label, fallback=None):
+    if value is None and fallback is not None:
+        return fallback
+    value = value_text(value, label, 240)
+    if not value.strip() and fallback is not None:
+        return fallback
+    require(value.strip(), f"Missing {label}.")
+    return value
+
+
+def choice(value, label, options):
+    require(isinstance(value, str) and value in options, f"Unknown {label}.")
+    return value
+
+
+def date(value, label, *, nullable=True):
+    return value_text(value, label, 128, nullable=nullable)
+
+
+def safe_path(raw, *, parent_only=False):
+    path = Path(raw)
+    require(".." not in path.parts, "Path traversal is not supported. Use an explicit file path.")
+    path = path.absolute()
+    inspected = path.parent if parent_only else path
+    for part in reversed((inspected, *inspected.parents)):
+        info = part.lstat()
+        require(not stat.S_ISLNK(info.st_mode), "Symbolic links are not supported. Use a regular backup file and directory.")
+    return path
+
+
+def check_sidecars(path):
+    for suffix in ("-wal", "-shm", "-journal"):
+        require(not os.path.lexists(str(path) + suffix),
+                "SQLite journal or WAL sidecar found. Supply a completed standalone backup.")
+
+
+def signature(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def fingerprint(file):
+    digest = hashlib.sha256()
+    size = 0
+    while True:
+        chunk = file.read(1024 * 1024)
+        if not chunk:
+            break
+        size += len(chunk)
+        require(size <= MAX_BACKUP, "Backup exceeds the 8 GiB size limit.")
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+class Snapshot:
+    def __init__(self, connection, source):
+        self.db = connection
+        self.payload = {
+            "format": FORMAT,
+            "version": 1,
+            "source": source,
+            "streams": [], "features": [], "blockers": [], "documents": [],
+            "decisions": [], "flags": [], "tasks": [],
+            "skipped": {
+                "deleted_streams": 0, "deleted_decisions": 0, "deleted_flags": 0,
+                "system_flags": 0, "skills": 0, "links_to_deleted_streams": 0,
+                "links_to_deleted_decisions": 0, "links_to_excluded_flags": 0,
+            },
+        }
+        self.bytes = len(encode(self.payload))
+        self.columns = {}
+        self.ledger = self.read_ledger()
+        self.latest_migration = max(int(name[:4]) for name in self.ledger)
+
+    def table(self, name, key, required):
+        entry = self.db.execute(
+            "SELECT type,sql FROM main.sqlite_schema WHERE name=?", (name,)
+        ).fetchone()
+        require(entry is not None and entry["type"] == "table" and
+                re.match(r"\s*CREATE\s+TABLE\b", entry["sql"] or "", re.I),
+                f"Required v1 table {name} is missing or is not an ordinary table.")
+        # Fixed, internal table and column names only. Do not query views,
+        # generated columns or any executable objects embedded in the backup.
+        info = list(self.db.execute(f'PRAGMA main.table_xinfo("{name}")'))
+        columns = {row["name"]: row for row in info}
+        expect = set(required) | set(key)
+        require(expect <= columns.keys(), f"Incomplete v1 schema for {name}.")
+        require(all(row["hidden"] == 0 for row in info), f"Unsupported generated column in {name}.")
+        actual_key = tuple(row["name"] for row in sorted(info, key=lambda row: row["pk"]) if row["pk"])
+        require(actual_key == key, f"Invalid primary key for v1 table {name}.")
+        expected_type = "TEXT" if name == "schema_migrations" else "INTEGER"
+        require(all(columns[k]["type"].upper() == expected_type for k in key),
+                f"Invalid primary key type for {name}.")
+        # A partial quick check verifies the selected ordinary table without
+        # traversing unrelated runtime tables or executing their views.
+        checked = self.db.execute(f'PRAGMA main.quick_check("{name}")').fetchone()
+        require(checked is not None and checked[0] == "ok", f"SQLite integrity check failed for {name}.")
+        self.columns[name] = columns.keys()
+
+    def read_ledger(self):
+        self.table("schema_migrations", ("filename",), ("applied_at",))
+        ledger = set()
+        for row in self.rows("schema_migrations", "filename"):
+            name = value_text(row["filename"], "migration filename", 240)
+            require(re.fullmatch(r"[0-9]{4}_[A-Za-z0-9_]+\.sql", name),
+                    "Unrecognized v1 migration ledger.")
+            ledger.add(name)
+        # Both tables are part of the earliest compatible shape. An absent
+        # ledger or partial build must never become an empty successful export.
+        require({"0012_spec_tasks.sql", "0017_feature_blockers.sql"} <= ledger,
+                "Missing v1 knowledge migrations. Supply a completed compatible backup.")
+        return ledger
+
+    def addition(self, table, filename, defaults):
+        present = self.columns[table] & defaults.keys()
+        if present:
+            require(present == defaults.keys(), f"Incomplete v1 migration for {table}.")
+            return list(defaults)
+        require(self.latest_migration < int(filename[:4]), f"Missing v1 migration columns for {table}.")
+        # Optional columns from a later compatible migration. A complete,
+        # earlier backup reads with that migration's original defaults.
+        return [f"{default} AS {name}" for name, default in defaults.items()]
+
+    def rows(self, table, projection, *, where="", order=""):
+        for idx, row in enumerate(self.db.execute(
+                f"SELECT {projection} FROM main.{table} {where} {order}")):
+            require(idx < MAX_ROWS, f"Too many {table} records (limit {MAX_ROWS}).")
+            yield row
+
+    def add(self, category, record):
+        self.bytes += len(encode(record)) + 1
+        require(self.bytes <= MAX_FILE, "Knowledge exceeds the 16 MiB transfer limit.")
+        self.payload[category].append(record)
+
+    def ids(self, category):
+        return {row["id"] for row in self.payload[category]}
+
+    def skip(self, category):
+        self.payload["skipped"][category] += 1
+
+    def selected_ids(self, table, key, deleted):
+        kept, skipped = set(), set()
+        for row in self.rows(table, f"{key},{deleted} AS excluded"):
+            ident = integer(row[key], key)
+            target = skipped if boolean(row["excluded"], f"{table} deletion marker") else kept
+            target.add(ident)
+        return kept, skipped
+
+    def link(self, value, label, allowed, excluded=None, count=None):
+        ident = reference(value, label)
+        if ident is not None and ident not in allowed:
+            require(excluded is not None and ident in excluded, f"Broken {label} reference.")
+            self.skip(count)
+            return None
+        return ident
+
+    def read(self):
+        self.read_streams()
+        self.read_features()
+        self.read_documents()
+        self.read_decisions()
+        self.read_flags()
+        self.read_tasks()
+        self.read_blockers()
+        self.table("skills", ("skill_id",), (
+            "name", "description", "category", "content", "command", "common", "is_deleted",
+        ))
+        # The schema has no durable engine/local origin field. A count is all
+        # we can safely infer without consulting instance files or runtime.
+        self.payload["skipped"]["skills"] = integer(
+            self.db.execute("SELECT COUNT(*) FROM main.skills").fetchone()[0], "skill count", 0)
+        categories = ("streams", "features", "documents", "decisions", "flags", "tasks")
+        require(any(self.payload[key] for key in categories),
+                "No transferable project knowledge. Check the selected backup.")
+        return self.payload
+
+    def read_streams(self):
+        self.table("projects", ("project_id",), (
+            "shortname", "title", "purpose", "standing", "status", "is_deleted", "created_at",
+        ))
+        _, self.deleted_streams = self.selected_ids("projects", "project_id", "is_deleted")
+        self.payload["skipped"]["deleted_streams"] = len(self.deleted_streams)
+        for row in self.rows("projects", "project_id,title,purpose,standing,status",
+                             where="WHERE is_deleted=0", order="ORDER BY project_id"):
+            self.add("streams", {
+                "id": integer(row["project_id"], "project_id"),
+                "name": title(row["title"], "stream name"),
+                "purpose": optional_text(row["purpose"], "stream purpose"),
+                "standing": optional_text(row["standing"], "stream standing"),
+                "status": choice(row["status"], "stream status", ("active", "inactive", "paused")),
+            })
+
+    def read_features(self):
+        self.table("roadmap", ("feature_id",), (
+            "title", "roadmap_status", "sort_order", "owning_shell", "summary", "created_at", "updated_at",
+        ))
+        additions = self.addition("roadmap", "0018_roadmap_project.sql", {"project_id": "NULL"})
+        stream_ids = self.ids("streams")
+        projection = "feature_id,title,summary,roadmap_status,sort_order," + ",".join(additions)
+        statuses = ("brainstorm", "in_progress", "next", "near_term", "long_term", "shipped", "retired")
+        for row in self.rows("roadmap", projection, order="ORDER BY feature_id"):
+            self.add("features", {
+                "id": integer(row["feature_id"], "feature_id"),
+                "stream_id": self.link(row["project_id"], "stream", stream_ids,
+                                       self.deleted_streams, "links_to_deleted_streams"),
+                "title": title(row["title"], "feature title"),
+                "summary": optional_text(row["summary"], "feature summary"),
+                "status": choice(row["roadmap_status"], "roadmap status", statuses),
+                "sort_order": integer(row["sort_order"], "feature sort order", -(1 << 31), (1 << 31) - 1),
+            })
+
+    def read_documents(self):
+        self.table("documents", ("document_id",), (
+            "feature_id", "kind", "seq", "title", "body", "render_path", "frozen", "frozen_date", "created_at", "updated_at",
+        ))
+        additions = self.addition("documents", "0268_document_retirement.sql", {
+            "retired": "0", "retired_date": "NULL", "superseded_by": "NULL",
+        })
+        feature_ids = self.ids("features")
+        seen_seq = set()
+        projection = "document_id,feature_id,kind,seq,title,body,frozen,frozen_date," + ",".join(additions)
+        for row in self.rows("documents", projection, order="ORDER BY document_id"):
+            ident = integer(row["document_id"], "document_id")
+            feature = self.link(row["feature_id"], "document feature", feature_ids)
+            kind = choice(row["kind"], "document kind", ("spec", "doc"))
+            seq = integer(row["seq"], "document sequence")
+            if feature is not None:
+                lineage = (feature, kind, seq)
+                require(lineage not in seen_seq, "Duplicate document sequence in a feature lineage.")
+                seen_seq.add(lineage)
+            frozen = boolean(row["frozen"], "frozen document marker")
+            retired = boolean(row["retired"], "retired document marker")
+            successor = reference(row["superseded_by"], "document successor")
+            require(retired or successor is None, "Current document cannot have a successor.")
+            self.add("documents", {
+                "id": ident, "feature_id": feature, "kind": kind, "seq": seq,
+                "title": title(row["title"], "document title", f"Legacy document #{ident}"),
+                "body": optional_text(row["body"], "document body", MAX_BODY),
+                "frozen": frozen, "frozen_date": date(row["frozen_date"], "freeze date"),
+                "retired": retired, "retired_date": date(row["retired_date"], "retirement date"),
+                "superseded_by": successor,
+            })
+        self.check_parents("documents", "superseded_by")
+
+    def read_decisions(self):
+        self.table("shell_decisions", ("decision_id",), (
+            "shell_id", "decision_date", "priority", "decision", "rationale", "parent_decision_id", "is_deleted", "created_at",
+        ))
+        additions = self.addition("shell_decisions", "0047_decisions_feature_link.sql", {
+            "feature_id": "NULL", "document_id": "NULL",
+        })
+        kept, deleted = self.selected_ids("shell_decisions", "decision_id", "is_deleted")
+        self.payload["skipped"]["deleted_decisions"] = len(deleted)
+        feature_ids = self.ids("features")
+        docs = {row["id"]: row for row in self.payload["documents"]}
+        projection = "decision_id,decision_date,priority,decision,rationale,parent_decision_id," + ",".join(additions)
+        for row in self.rows("shell_decisions", projection, where="WHERE is_deleted=0", order="ORDER BY decision_id"):
+            feature = self.link(row["feature_id"], "decision feature", feature_ids)
+            document = self.link(row["document_id"], "decision document", docs)
+            if document is not None and feature is not None:
+                require(docs[document]["feature_id"] in (None, feature), "Decision feature and document disagree.")
+            decision = value_text(row["decision"], "decision")
+            require(decision.strip(), "Missing decision text.")
+            self.add("decisions", {
+                "id": integer(row["decision_id"], "decision_id"),
+                "feature_id": feature, "document_id": document,
+                "decision": decision,
+                "rationale": optional_text(row["rationale"], "decision rationale"),
+                "priority": choice(row["priority"], "decision priority", ("M", "m")),
+                "decision_date": date(row["decision_date"], "decision date", nullable=False),
+                "supersedes": self.link(row["parent_decision_id"], "decision predecessor",
+                                        kept, deleted, "links_to_deleted_decisions"),
+            })
+        self.check_parents("decisions", "supersedes")
+
+    def read_flags(self):
+        self.table("flags", ("flag_id",), (
+            "display_name", "priority", "description", "created_date", "resolved_date", "resolved",
+            "shell_id", "feature_id", "resolution_notes", "parent_flag_id", "is_deleted",
+        ))
+        # Validate this entire migration's column group without reading its
+        # private runtime keys, digests or evidence payloads.
+        self.addition("flags", "0210_runtime_advisory_flags.sql", {
+            "source_kind": "NULL", "source_key": "NULL", "source_generation": "NULL",
+            "evidence_digest": "NULL", "management_state": "'human'", "severity": "'tracker'",
+            "blocking_scope": "'feature'", "blocks_runtime": "1", "source_payload": "NULL",
+        })
+        has_management = "management_state" in self.columns["flags"]
+        managed = "management_state" if has_management else "'human' AS management_state"
+        kept, excluded = set(), set()
+        for row in self.rows("flags", "flag_id,is_deleted," + managed):
+            ident = integer(row["flag_id"], "flag_id")
+            state = choice(row["management_state"], "flag management state", ("human", "system"))
+            if boolean(row["is_deleted"], "flag deletion marker"):
+                self.skip("deleted_flags")
+                excluded.add(ident)
+            elif state == "system":
+                self.skip("system_flags")
+                excluded.add(ident)
+            else:
+                kept.add(ident)
+        where = "WHERE is_deleted=0"
+        if has_management:
+            where += " AND management_state='human'"
+        feature_ids = self.ids("features")
+        projection = ("flag_id,feature_id,display_name,description,priority,resolved,created_date,"
+                      "resolved_date,resolution_notes,parent_flag_id")
+        for row in self.rows("flags", projection, where=where, order="ORDER BY flag_id"):
+            ident = integer(row["flag_id"], "flag_id")
+            self.add("flags", {
+                "id": ident, "feature_id": self.link(row["feature_id"], "flag feature", feature_ids),
+                "title": title(row["display_name"], "flag title", f"Legacy flag #{ident}"),
+                "body": optional_text(row["description"], "flag description"),
+                "priority": choice(row["priority"], "flag priority", ("High", "Medium", "Low")),
+                "resolved": boolean(row["resolved"], "resolved flag marker"),
+                "created_date": date(row["created_date"], "flag creation date", nullable=False),
+                "resolved_date": date(row["resolved_date"], "flag resolution date"),
+                "resolution_notes": optional_text(row["resolution_notes"], "flag resolution notes"),
+                "parent_id": self.link(row["parent_flag_id"], "flag parent",
+                                       kept, excluded, "links_to_excluded_flags"),
+            })
+        self.check_parents("flags", "parent_id")
+
+    def read_tasks(self):
+        self.table("spec_tasks", ("task_id",), (
+            "feature_id", "document_id", "seq", "title", "description", "status", "completed_date", "shell_id", "created_date",
+        ))
+        additions = self.addition("spec_tasks", "0064_spec_tasks_cancelled.sql", {"resolution_notes": "NULL"})
+        features = self.ids("features")
+        docs = {row["id"]: row for row in self.payload["documents"]}
+        seen_seq = set()
+        projection = "task_id,feature_id,document_id,seq,title,description,status,completed_date," + ",".join(additions)
+        for row in self.rows("spec_tasks", projection, order="ORDER BY task_id"):
+            feature = integer(row["feature_id"], "task feature")
+            document = integer(row["document_id"], "task document")
+            require(feature in features and document in docs and docs[document]["feature_id"] == feature,
+                    "Task feature and document disagree or are missing.")
+            seq = integer(row["seq"], "task sequence", 0)
+            require((document, seq) not in seen_seq, "Duplicate task sequence in a document.")
+            seen_seq.add((document, seq))
+            self.add("tasks", {
+                "id": integer(row["task_id"], "task_id"), "feature_id": feature,
+                "document_id": document, "seq": seq, "title": title(row["title"], "task title"),
+                "description": optional_text(row["description"], "task description"),
+                "status": choice(row["status"], "task status", ("pending", "in_progress", "done", "cancelled")),
+                "completed_date": date(row["completed_date"], "task completion date"),
+                "resolution_notes": optional_text(row["resolution_notes"], "task resolution notes"),
+            })
+
+    def read_blockers(self):
+        self.table("feature_blockers", ("feature_id", "blocked_by"), ("created_at",))
+        features = self.ids("features")
+        edges = {ident: [] for ident in features}
+        seen = set()
+        for row in self.rows("feature_blockers", "feature_id,blocked_by", order="ORDER BY feature_id,blocked_by"):
+            feature = integer(row["feature_id"], "blocked feature")
+            blocker = integer(row["blocked_by"], "blocking feature")
+            require(feature in features and blocker in features, "Broken feature blocker reference.")
+            require((feature, blocker) not in seen, "Duplicate feature blocker link.")
+            seen.add((feature, blocker))
+            edges[feature].append(blocker)
+            self.add("blockers", {"feature_id": feature, "blocker_id": blocker})
+        check_acyclic(edges, "feature blocker")
+
+    def check_parents(self, category, field):
+        edges = {}
+        ids = self.ids(category)
+        for row in self.payload[category]:
+            linked = row[field]
+            require(linked is None or linked in ids, f"Broken {category} {field} reference.")
+            edges[row["id"]] = [] if linked is None else [linked]
+        check_acyclic(edges, category)
+
+
+def check_acyclic(edges, label):
+    # Kahn's algorithm avoids recursion depth limits for long histories.
+    incoming = dict.fromkeys(edges, 0)
+    for children in edges.values():
+        for child in children:
+            incoming[child] += 1
+    pending = [node for node, count in incoming.items() if not count]
+    visited = 0
+    while pending:
+        node = pending.pop()
+        visited += 1
+        for child in edges[node]:
+            incoming[child] -= 1
+            if not incoming[child]:
+                pending.append(child)
+    require(visited == len(edges), f"Cycle in {label} links.")
+
+
+def encode(payload):
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def read_backup(raw_path, source_name):
+    path = safe_path(raw_path)
+    check_sidecars(path)
+    # No special files, symlinks or implicit source discovery. Keep the
+    # descriptor open and detect changes to the completed backup during reads.
+    initial = path.lstat()
+    require(stat.S_ISREG(initial.st_mode), "Supply a regular SQLite backup file.")
+    require(initial.st_nlink == 1, "Supply an independent backup file, without hard links.")
+    require(0 < initial.st_size <= MAX_BACKUP, "Backup is empty or exceeds 8 GiB.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as file:
+        require(signature(initial) == signature(os.fstat(file.fileno())), "Backup changed before export.")
+        require(file.read(16) == b"SQLite format 3\x00", "File is not a SQLite backup.")
+        file.seek(0)
+        digest = fingerprint(file)
+        name = title(source_name if source_name is not None else path.name, "source name")
+        require("/" not in name and "\\" not in name, "Use a plain source name without path separators.")
+        connection = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA trusted_schema=OFF")
+            connection.execute("PRAGMA query_only=ON")
+            # Bound a single SQLite cell/row before it reaches Python. Older
+            # Python releases do not expose sqlite3_limit; field and aggregate
+            # validation still apply after fetching a row.
+            if hasattr(connection, "setlimit"):
+                connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 2 * MAX_BODY)
+            result = Snapshot(connection, {"name": name, "sha256": digest}).read()
+        finally:
+            connection.close()
+        check_sidecars(path)
+        require(signature(initial) == signature(path.lstat()) == signature(os.fstat(file.fileno())),
+                "Backup changed during export. Supply a completed standalone backup.")
+    return result
+
+
+def write_private(raw_path, data):
+    path = safe_path(raw_path, parent_only=True)
+    require(not os.path.lexists(path), "Output already exists. Choose a new filename.")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix=".subfloor-v1-export-", delete=False) as file:
+            temporary = Path(file.name)
+            os.fchmod(file.fileno(), 0o600)
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        # Atomic publish without replacement, including if another process
+        # creates the destination after our earlier existence check.
+        os.link(temporary, path, follow_symlinks=False)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def summarize(payload, written):
+    print("Knowledge file written with private permissions." if written else "Backup validated. No output file was requested.")
+    for name in ("streams", "features", "blockers", "documents", "decisions", "flags", "tasks"):
+        print(f"  {name}: {len(payload[name])}")
+    print("Skipped knowledge records and links:")
+    for name, count in payload["skipped"].items():
+        print(f"  {name.replace('_', ' ')}: {count}")
+    names = [row["name"].strip().lower() for row in payload["streams"]]
+    if len(set(names)) != len(names):
+        print("Review warning: stream titles must be unique in Next. Rename conflicting titles in the exported copy.")
+    superseded = {row["supersedes"] for row in payload["decisions"] if row["supersedes"] is not None}
+    if len(payload["decisions"]) - len(superseded) > 500:
+        print("Review warning: this export has more than 500 current decisions. Next's preview requires a smaller reviewed list.")
+    print("Conversations, shell identities, jobs, runtime settings and credentials are excluded.")
+    print("Skills require separate review. Check all included text for private data and obsolete instructions "
+          "before sharing or importing the file.")
+    print("Keep the original completed backup private for recovery.")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=("Supply a completed standalone backup after pausing v1 work. Without --output, "
+                "only validation and counts are printed. Never use a running database."),
+    )
+    parser.add_argument("backup", metavar="BACKUP", help="completed v1 SQLite backup")
+    parser.add_argument("--output", metavar="FILE", help="create a new private JSON knowledge file")
+    parser.add_argument("--source-name", metavar="NAME", help="label for the source project (default: backup filename)")
+    args = parser.parse_args()
+    try:
+        payload = read_backup(args.backup, args.source_name)
+        data = encode(payload) + b"\n"
+        require(len(data) <= MAX_FILE, "Knowledge exceeds the 16 MiB transfer limit.")
+        if args.output is not None:
+            write_private(args.output, data)
+        summarize(payload, args.output is not None)
+    except ExportError as exc:
+        print(f"Export failed: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, sqlite3.Error, UnicodeError):
+        # SQLite and OS exceptions can contain private text or absolute paths.
+        print("Export failed: cannot read the complete v1 backup or create the requested private file.", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

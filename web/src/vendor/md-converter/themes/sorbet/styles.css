@@ -1,0 +1,93 @@
+/* A bright, type-led presentation with offset keylines and four ink colors. */
+.layout,
+.deck-root {
+	--radius: 1rem;
+	--panel-border: 1.5px solid var(--text);
+}
+.brand-name {
+	font-weight: 700;
+	font-size: 1.55rem;
+}
+.sidebar {
+	border-color: var(--text);
+}
+.tab-nav {
+	padding-inline: 1rem;
+}
+.tab-nav button {
+	padding: 0.65rem 1rem;
+	border: 1.5px solid transparent;
+	border-radius: 2rem;
+}
+.tab-nav button.active {
+	color: var(--text);
+	border-color: var(--text);
+	box-shadow: 2px 3px var(--text);
+}
+.tab-nav li + li {
+	margin-top: 0.35rem;
+}
+.tab-nav li:nth-child(4n + 1) {
+	--ink: var(--class1);
+}
+.tab-nav li:nth-child(4n + 2) {
+	--ink: var(--class2);
+}
+.tab-nav li:nth-child(4n + 3) {
+	--ink: var(--class3);
+}
+.tab-nav li:nth-child(4n + 4) {
+	--ink: var(--class4);
+}
+.tab-num::before {
+	content: '✳';
+	font: 1.1rem sans-serif;
+	color: var(--ink);
+}
+.doc-tab-heading,
+.deck .deck-heading {
+	font-weight: 800;
+}
+.doc-tab-heading::after {
+	content: '';
+	display: block;
+	height: 0.45rem;
+	width: 6rem;
+	margin-top: 1.25rem;
+	border-radius: 1rem;
+	background: linear-gradient(
+		90deg,
+		var(--class1) 25%,
+		var(--class2) 25% 50%,
+		var(--class3) 50% 75%,
+		var(--class4) 75%
+	);
+}
+.callout,
+.stat-card,
+.linear-step {
+	background: color-mix(in srgb, var(--tone, var(--accent)) 7%, var(--bg-3));
+	border: 1.5px solid var(--tone, var(--accent));
+	box-shadow: 3px 4px var(--tone, var(--accent));
+}
+.stats,
+.linear {
+	padding: 0 5px 6px 0;
+}
+.callout {
+	margin-right: 5px;
+}
+.stat-value {
+	font-weight: 700;
+}
+@media (max-width: 900px) {
+	.brand-name {
+		font-size: 1.2rem;
+	}
+	.tab-nav {
+		padding-block: 0.4rem 0.65rem;
+	}
+	.tab-nav li + li {
+		margin: 0;
+	}
+}

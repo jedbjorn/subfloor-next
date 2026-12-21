@@ -1,0 +1,269 @@
+"""Stop this local profile before installing its menu entry (Linux, under lock)."""
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import socket
+import stat
+import subprocess
+import sys
+
+
+state = Path(os.environ["SF_STATE"])
+port = os.environ["SF_PORT"]
+pidfile = state / "subfloord.pid"
+data = state / "postgres"
+postmaster = data / "postmaster.pid"
+pg = state / "pg"
+endpoint = pg / ".s.PGSQL.5432"
+
+
+def refuse(reason):
+    sys.exit(f"Install stopped. {reason}")
+
+
+def metadata(path, kind):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not kind(info.st_mode) or info.st_uid != os.getuid()
+            or (kind != stat.S_ISDIR and info.st_nlink != 1)):
+        refuse(f"Unexpected link, type or owner at {path}. Check the original installation.")
+    return info
+
+
+def read_pid(path):
+    info = metadata(path, stat.S_ISREG)
+    if not info:
+        return []
+    lines = path.read_text().splitlines() if info.st_size < 4096 else []
+    if not lines or not re.fullmatch(r"[1-9][0-9]{0,9}", lines[0]) or (path == pidfile and len(lines) != 1):
+        refuse(f"Invalid {path.name}. Check the running server and SF_STATE.")
+    return lines
+
+
+class Process:
+    """Hold the process identity from before inspection through shutdown."""
+    def __init__(self, pid):
+        self.proc = Path("/proc", pid)
+        self.fd = os.pidfd_open(int(pid))
+        if self.proc.stat().st_uid != os.getuid():
+            refuse(f"PID {pid} belongs to another account.")
+        self.exe = os.readlink(self.proc / "exe").removesuffix(" (deleted)")
+        self.cwd = Path(os.readlink(self.proc / "cwd"))
+        self.env = dict(pair.split("=", 1) for pair in
+                        os.fsdecode((self.proc / "environ").read_bytes()).split("\0") if "=" in pair)
+
+    def matches(self):
+        return self.env.get("SF_STATE") == str(state) and self.env.get("SF_PORT") == port
+
+    def program(self, binary):
+        target = "desktop/target" if binary == "subfloor-desktop" else "target"
+        return self.exe in (str(self.cwd / folder / binary)
+                            for folder in ("bin", f"{target}/debug", f"{target}/release"))
+
+    def owns_socket(self, inodes):
+        if len(inodes) != 1:
+            return False
+        for fd in (self.proc / "fd").iterdir():
+            try:
+                if os.readlink(fd) == f"socket:[{inodes[0]}]":
+                    return True
+            except FileNotFoundError:
+                pass  # An unrelated connection closed while reading /proc.
+        return False
+
+    def stop(self, label):
+        print(f"Stopping {label} (PID {self.proc.name})…", flush=True)
+        try:
+            signal.pidfd_send_signal(self.fd, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        poll = select.poll()
+        poll.register(self.fd, select.POLLIN)
+        if not poll.poll(18000):
+            refuse(f"{label} is still shutting down. Check its logs before retrying.")
+
+
+def clients(trial):
+    # Old clients have no pidfile. Include hidden windows and in-place rebuilds.
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            if Path(os.readlink(proc / "exe").removesuffix(" (deleted)")).name != "subfloor-desktop":
+                continue
+            client = Process(proc.name)
+            args = (proc / "cmdline").read_bytes().split(b"\0")[1:-1]
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if not client.matches() or not client.program("subfloor-desktop"):
+            continue
+        if args != ([b"--trial"] if trial else []):
+            continue
+        if trial and any(client.env.get(f"XDG_{folder.upper()}_HOME") != str(state / "desktop" / folder)
+                         for folder in ("config", "cache", "data")):
+            continue
+        if client.env.get("SUBFLOOR_URL") == f"http://127.0.0.1:{port}/":
+            yield client
+
+
+def host_process(lines):
+    if lines:
+        try:
+            host = Process(lines[0])
+        except ProcessLookupError:
+            pass  # Stale file. The port must still be free.
+        else:
+            if not host.matches() or not host.program("subfloord"):
+                refuse("Daemon PID does not match the Subfloor executable, SF_STATE and SF_PORT.")
+            addr = int.from_bytes(socket.inet_aton("127.0.0.1"), sys.byteorder)
+            local = f"{addr:08X}:{int(port):04X}"
+            with open("/proc/net/tcp") as table:
+                listeners = [row[9] for row in map(str.split, table)
+                             if row[1] == local and row[3] == "0A"]
+            if not host.owns_socket(listeners):
+                refuse(f"Daemon PID does not own the listener on port {port}. Check subfloord.pid.")
+            return host
+    # Never probe an unknown HTTP service, even on a fresh install.
+    with socket.socket() as test:
+        test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            test.bind(("127.0.0.1", int(port)))
+        except OSError:
+            refuse(f"Another server already uses port {port}. Check SF_STATE and SF_PORT. "
+                   "If you started 'serve' in a terminal, stop it there when idle.")
+
+
+def database_process(host):
+    for directory in (data, pg):
+        info = metadata(directory, stat.S_ISDIR)
+        if info and info.st_mode & 0o077:
+            refuse(f"Expected a private database directory at {directory}.")
+    lines = read_pid(postmaster)
+    if os.environ.get("SF_DATABASE_URL") or (host and (
+            host.env.get("SF_DATABASE_URL") != "postgresql:///postgres"
+            or host.env.get("PGHOST") != str(pg) or host.env.get("PGPORT") != "5432")):
+        if host or lines:
+            refuse("Cannot check all logins with a separate SF_DATABASE_URL. "
+                   "Stop the original server when idle and back up its database first.")
+        return
+    if not lines:
+        if host or metadata(endpoint, stat.S_ISSOCK):
+            refuse("Cannot verify the private database. Check postgres/postmaster.pid.")
+        return
+    if len(lines) < 8 or lines[1] != str(data) or lines[3:6] != ["5432", str(pg), ""] or "," in str(pg):
+        refuse("PostgreSQL PID or socket does not match the private database.")
+    sock = metadata(endpoint, stat.S_ISSOCK)
+    with open("/proc/net/unix") as table:
+        listeners = [row[6] for row in (line.rstrip("\n").split(None, 7) for line in table)
+                     if len(row) == 8 and row[7] == str(endpoint) and row[3] == "00010000"]
+    try:
+        db = Process(lines[0])
+    except ProcessLookupError:
+        if host or listeners:
+            refuse("PostgreSQL PID is stale while the server is running. Check the original installation.")
+        # PostgreSQL handles its own lock files and crash recovery on startup.
+        print("Leaving stale postmaster.pid in place. Start and stop the original build "
+              "to recover PostgreSQL before backing up and launching the upgrade.")
+        return
+    # A prior 'db' may have started before this host chose its HTTP port.
+    # Without a verified host, require the original port on the database too.
+    if (not sock or lines[7].strip() != "ready" or db.env.get("SF_STATE") != str(state)
+            or (not host and not db.matches())
+            or db.cwd != data or Path(db.exe).name != "postgres"
+            or db.env.get("SF_PG_SOCKET") != str(pg) or not db.owns_socket(listeners)):
+        refuse("PostgreSQL PID does not match the private database, SF_STATE and SF_PORT.")
+    return db
+
+
+# /api/status is scoped to one login. The current view includes all operators'
+# turns, opted-in follow-ups, jobs and checks. 0.1 and 0.2 only had turns.
+ACTIVITY = r"""
+BEGIN;
+SET LOCAL lock_timeout='1s';
+SELECT to_regclass('public.harness_work') IS NOT NULL AS modern,
+       to_regclass('public.runs') IS NOT NULL AS migrated,
+       EXISTS (SELECT FROM pg_stat_activity WHERE backend_type='client backend'
+               AND pid<>pg_backend_pid() AND (NOT :host OR datname<>'postgres'
+               OR usename<>current_user OR application_name<>'')) AS shared \gset
+\if :shared
+SELECT 'shared';
+\elif :modern
+LOCK TABLE public.runs,public.background_jobs,public.acceptance_checks,public.harness_updates IN SHARE MODE;
+SELECT busy OR EXISTS (SELECT FROM public.harness_updates WHERE state IN ('requested','running'))
+FROM public.harness_work;
+\elif :migrated
+LOCK TABLE public.runs IN SHARE MODE;
+SELECT EXISTS (SELECT FROM public.runs WHERE status IN ('queued','running'));
+\else
+SELECT 'empty';
+\endif
+"""
+
+
+def stop_when_idle(host):
+    # Keep psql's input open to hold the queue locks until the host exits.
+    # Closing the pipe rolls the transaction back, also on an error or interrupt.
+    settings = {"PATH": os.environ["PATH"], "PGCONNECT_TIMEOUT": "3",
+                "PGOPTIONS": "-c search_path=pg_catalog -c statement_timeout=3000"}
+    command = ["psql", "-XAtqw", "-h", str(pg), "-p", "5432", "-d", "postgres",
+               "-v", "ON_ERROR_STOP=1", "-v", f"host={bool(host)}"]
+    with subprocess.Popen(command, env=settings, text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as check:
+        check.stdin.write(ACTIVITY)
+        check.stdin.flush()
+        if not select.select([check.stdout], [], [], 5)[0]:
+            check.terminate()
+            refuse("Database check timed out. Check PostgreSQL and retry when idle.")
+        result = check.stdout.readline().strip()
+        if result == "shared":
+            refuse("Other clients are using PostgreSQL. Close those connections and retry.")
+        if result == "t":
+            refuse("Subfloor is busy. Wait for all logins' queued and running work to finish, then retry.")
+        if result != "f" and (host or result != "empty"):
+            refuse("Could not verify idle queues. Check psql and database locks, then retry.")
+        if host:
+            host.stop("Subfloor host")
+
+
+def main():
+    if not os.path.samestat(os.fstat(9), state.stat()) or sys.argv[1] not in ("trial", "local"):
+        refuse("Run scripts/subfloor install or scripts/subfloor trial install.")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
+        refuse("Choose a numeric SF_PORT from 1 to 65535.")
+    recorded = read_pid(pidfile)
+    host = host_process(recorded)
+    db = database_process(host)
+    trays = list(clients(sys.argv[1] == "trial"))
+    if db:
+        stop_when_idle(host)
+    if read_pid(pidfile) != recorded:
+        refuse("subfloord.pid changed during shutdown. Check the original installation.")
+    if recorded:
+        pidfile.unlink()
+    for tray in trays:
+        tray.stop("Subfloor tray")
+    if db:
+        # Smart shutdown lets PostgreSQL finish any outstanding connections.
+        db.stop("private PostgreSQL")
+        if postmaster.exists():
+            refuse("PostgreSQL did not shut down cleanly. Check postgres.log.")
+    if host or trays or db:
+        print("Stopped the running Subfloor services for this profile.")
+    else:
+        print("No running Subfloor services found for this profile.")
+    if data.exists() or (state / "worktrees").exists():
+        print(f"Before launching an upgrade, back up {state} and any separate database.")
+
+
+try:
+    main()
+except AttributeError:
+    refuse("Checking running services requires Python 3.9+ with Linux pidfd support.")
+except (OSError, ValueError, OverflowError) as error:
+    refuse(f"Could not verify or stop this profile ({error}). Check the original installation.")

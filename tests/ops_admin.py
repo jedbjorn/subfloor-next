@@ -1,0 +1,437 @@
+"""Private ADM sessions against the disposable host, fake providers and a local runner transport."""
+import json
+from pathlib import Path
+import subprocess
+import time
+import uuid
+
+import opencode
+
+
+# Retain the normal fixture checks on harness permissions and handshakes.
+# Only the disposable copies learn how to return an operation for this turn.
+CODEX = r'''
+answers = Path(__file__).with_name("ops-answers.json")
+choices = json.loads(answers.read_text()) if answers.exists() else {}
+if request in choices:
+    assert readonly
+    response = choices[request]
+    handles = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)
+    handle = handles[-1] if handles else "no-grant"
+    with answers.with_name("ops-inputs.jsonl").open("a") as out:
+        print(json.dumps(dict(prompt=prompt, handle=handle, resumed=resumed)), file=out)
+    def envelope(action):
+        return json.dumps(dict(version=1, turn=handle, operation=action))
+    if isinstance(response, dict):
+        if response.get("target", "").startswith("@"):
+            inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
+            response["target"] = next(t["target"] for t in inventory["targets"]
+                                      if t["label"] == response["target"][1:])
+        answer = envelope(response)
+    else:
+        answer = response.replace("<turn>", handle)
+    # A perfectly shaped proposal outside the final message is inert.
+    if handles:
+        decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
+        emit("item/completed", item={"type":"commandExecution","text":decoy})
+        emit("item/completed", item={"type":"agentMessage","phase":"commentary","text":decoy})
+    if request.startswith("Hold "):
+        release = answers.with_name("ops-release")
+        while not release.exists():
+            time.sleep(.025)
+        release.unlink()
+    if request.startswith("Steer "):
+        correction = receive("turn/steer")
+        reply(correction, turnId=turn)
+    emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
+    emit("turn/completed", turn={"id":turn,"status":"failed" if request == "Provider failure" else "completed"})
+    sys.exit(0)
+'''
+
+ALTERNATE = r'''
+import re
+handle = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+answer = json.dumps(dict(version=1, turn=handle, operation={"action":"setup","target":"local"}))
+'''
+
+CONFIG = """# subfloor-dev dev-builder vm linux builder-01 install name=Builder
+Host dev-builder
+    HostName 192.168.122.44
+    User sfdev
+    IdentityFile ~/.ssh/dev
+    IdentitiesOnly yes
+"""
+
+
+def private_copy(original, destination, line, code):
+    source = Path(original).read_text()
+    assert source.count(line) == 1
+    result = source.replace(line, line + "\n" + code)
+    compile(result, str(destination), "exec")
+    destination.write_text(result)
+    destination.chmod(0o700)
+
+
+def provider(h):
+    codex = h.fixture_home / "ops-codex"
+    private_copy(h.env["SF_CODEX"], codex, 'reply(frame, turn={"id":turn})', CODEX)
+    h.env["SF_CODEX"] = str(codex)
+
+
+def transport(h):
+    h.state.mkdir(mode=0o700, exist_ok=True)
+    (h.state / "guest").mkdir(mode=0o700)
+    script = h.state / "fixture-transport"
+    script.write_bytes((h.ROOT / "tests/ops_transport.py").read_bytes())
+    script.chmod(0o700)
+    (h.state / "vm").write_text("running")
+    for key in ("SF_DEV_SSH", "SF_VIRSH", "SF_TAILSCALE"):
+        h.env[key] = str(script)
+
+
+def install(h):
+    import textwrap
+    provider(h)
+    transport(h)
+    opencode.configure(h)
+    acp = Path(h.env["SF_OPENCODE"])
+    private_copy(acp, acp, '        answer = "OpenCode checked the calculator."',
+                 textwrap.indent('assert "edit" not in allowed\n' + ALTERNATE, "    "))
+    claude = h.fixture_home / "ops-claude"
+    private_copy(h.env["SF_CLAUDE"], claude,
+                 '        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."',
+                 textwrap.indent('assert option("--tools") == "Read,Glob,Grep"\n' + ALTERNATE, "        "))
+    h.env["SF_CLAUDE"] = str(claude)
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                                    "-c", "core.hooksPath=/dev/null", *args], cwd=repo, text=True).strip()
+
+
+def post_export(h, project):
+    # This project has an assigned, paired VM and no add-ons. One status
+    # inspection at setup, another before export, then a final VM preflight.
+    script = Path(h.env["SF_VIRSH"])
+    assert script == Path(h.env["SF_DEV_SSH"]) == h.state / "fixture-transport"
+    original = script.read_bytes()
+    trace = h.state / "baseline-trace"
+    gate = h.state / "baseline-gate"
+    answers = h.fixture_home / "ops-answers.json"
+    verify = "test -f .test-repository && printf '%s%s' private- check-output"
+    answers.write_text(json.dumps({
+        "Check clean HEAD": {"action":"setup", "target":"@Builder", "verify":verify},
+        "Check once more": {"action":"setup", "target":"@Builder"},
+    }))
+
+    def submit(prompt, **extra):
+        return h.request(f"projects/{project}/runs", dict(
+            role="ADM", kind="ask", prompt=prompt, setup=True, request_id=str(uuid.uuid4()),
+            selection={"provider":"codex","workload":"question"}, **extra))
+
+    checked = h.wait_for(submit("Check clean HEAD"), "complete", project)
+    assert "Verification passed" in checked["answer"] and "private-check-output" not in json.dumps(checked)
+    private_copy(script, script, "args = sys.argv[1:]", """
+import time
+trace = state / "baseline-trace"
+with trace.open("a") as out:
+    print("vm" if args[0] == "--readonly" else "ssh", file=out)
+if trace.read_text().split() == ["vm", "ssh", "vm", "ssh", "vm"]:
+    gate = state / "baseline-gate"
+    gate.touch()
+    until = time.monotonic() + 4
+    while gate.exists() and time.monotonic() < until:
+        time.sleep(.01)
+    assert not gate.exists()
+""")
+    try:
+        for pause in (True, False):
+            trace.write_text("")
+            turn = submit("Check once more", conversation_id=checked["conversation_id"])
+            until = time.monotonic() + 10
+            while not gate.exists() and time.monotonic() < until:
+                time.sleep(.02)
+            assert gate.exists(), trace.read_text()
+            if pause:
+                (h.state / "vm").write_text("paused")
+            else:
+                h.sql(f"UPDATE members SET role='user' WHERE project_id='{project}' AND login='local';"
+                      f"UPDATE members SET role='admin' WHERE project_id='{project}' AND login='local'")
+            gate.unlink()
+            blocked = h.wait_for(turn, "blocked", project)
+            assert trace.read_text().split() == ["vm", "ssh", "vm", "ssh", "vm"]
+            assert "Verification passed" not in blocked["answer"]
+            assert not h.sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{project}'")
+            (h.state / "vm").write_text("running")
+        assert "private-check-output" not in (h.fixture_home / "ops-inputs.jsonl").read_text()
+    finally:
+        script.write_bytes(original)
+        (h.state / "vm").write_text("running")
+    print("✓ Post-export VM suspension and grant rotation prevented all project transfers", flush=True)
+
+
+def exercise(h, project, fresh, root):
+    api, cli, sql, wait = h.request, h.cli, h.sql, h.wait_for
+    pid, other, local = project["id"], fresh["id"], project["machine_id"]
+    url = f"projects/{pid}"
+    runs = url + "/runs"
+    responses = h.fixture_home / "ops-answers.json"
+    messages = {}
+
+    def reply(prompt, response):
+        messages[prompt] = response
+        responses.write_text(json.dumps(messages))
+        return prompt
+
+    def log():
+        return [json.loads(s) for s in (h.fixture_home / "ops-inputs.jsonl").read_text().splitlines()]
+
+    def submit(prompt, **overrides):
+        return dict({"role":"ADM", "kind":"ask", "prompt":prompt, "setup":True,
+                     "request_id":str(uuid.uuid4()), "selection":{"workload":"question"}}, **overrides)
+
+    def state(project_id=pid):
+        return next(p for p in api("state?project=" + project_id)["projects"] if p["id"] == project_id)
+
+    def environment(machine, project_id=pid):
+        return next(t for t in api(f"projects/{project_id}/environments")["environments"] if t["id"] == machine)
+
+    setup = {"action":"setup", "target":"local", "verify":h.CHECK}
+    proposal = submit(reply("Configure Local", setup))
+    api(runs, proposal, remote=h.USER, status=403)
+    for change in ({"role":"DEV"}, {"role":None}, {"request_id":None}, {"request_id":str(uuid.UUID(int=0))},
+                   {"kind":"build"}, {"wake_on_jobs":True}, {"live_drive":True}):
+        api(runs, {**proposal, **change}, status=400)
+    assert sql("SELECT count(*) FROM runs") == "0"
+    assert sql("SELECT count(*) FROM run_requests") == "0"
+    advice = reply("Explain $configure-dev", setup)
+    for role in ("DEV", "ADM"):
+        first = wait(api(runs, submit(advice, role=role, setup=False)), "complete")
+        assert not first["setup"] and "configure-dev" not in first["skills"]
+        assert log()[-1]["handle"] == "no-grant" and '"action": "setup"' in first["answer"]
+        if role == "DEV":
+            api(runs, submit(advice, conversation_id=first["conversation_id"]), status=400)
+            api(runs, submit(advice, setup=False, conversation_id=first["conversation_id"]), status=400)
+        else:
+            assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
+    assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
+    print("✓ Setup requires a current admin, explicit ADM Manage and a retry key. Ordinary Ask stays inert", flush=True)
+
+    # A failing project cannot be marked ready by the provider. Fix only
+    # the fixture commit, then leave a broken change in its working copy.
+    failed = wait(api(runs, proposal), "blocked")
+    assert "Verification failed · exit 1" in failed["answer"] and failed["setup"], failed
+    assert "DEV" in failed["answer"] and "integrate" in failed["answer"]
+    assert "configure-dev" in failed["skills"] and h.CHECK not in log()[-1]["prompt"]
+    assert api(runs, proposal)["id"] == failed["id"]
+    api(runs, {**proposal, "setup":False}, status=409)
+    assert sql("SELECT count(*) FROM machine_requests") == "0"
+    source = root / "calculator.py"
+    original = source.read_text()
+    source.write_text(original.replace("a - b", "a + b"))
+    git(root, "commit", "-qam", "Fix fixture arithmetic")
+    head = git(root, "rev-parse", "HEAD")
+    source.write_text(original)
+    (root / "untracked").touch()
+    import drive
+    check = {"label":"Clean checkout", "script":"test ! -e untracked && test -f calculator.py"}
+    goal = reply("Prepare this repo and exercise the app",
+                 {**setup, "named_checks":[check], "live_drive":drive.HTTP, "packs":["linux"]})
+    key = str(uuid.uuid4())
+    args = ("admin", pid, goal, "--manage", "--model", "chosen", "--request-id", key)
+    result = cli(*args)
+    assert cli(*args) == result
+    row = wait(result, "complete")
+    assert row["setup"] and row["model"] == "chosen" and not row["worktree"]
+    assert all(t in row["answer"] for t in (head, "Verification passed", "Clean checkout passed",
+                                             "Live drive passed", "setup passed", "is active")), row
+    saved = environment(local)
+    assert saved["verify"] == h.CHECK and saved["named_checks"] == [check]
+    assert saved["live_drive"] == drive.HTTP.strip() and saved["packs"] == ["linux"]
+    assert source.read_text() == original and (root / "untracked").exists()
+    assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{row['id']}'") == "1"
+    assert len([item for item in log() if item["prompt"].endswith(goal)]) == 1
+    print("✓ One CLI goal ran the saved and named checks, a pack and Live drive on committed HEAD", flush=True)
+
+    # Keep the existing lead, consume a new snapshot and include the actual
+    # host receipt. Neither mode may resume the other's native history.
+    prior = log()[-1]
+    thread = ("--conversation", row["conversation_id"])
+    prompt = reply("Done, continue", {"action":"check", "target":"local"})
+    continuation = wait(cli("admin", pid, prompt, "--manage", *thread), "complete")
+    next_input = log()[-1]
+    assert continuation["model"] == "chosen" and next_input["resumed"]
+    assert row["answer"] in next_input["prompt"] and prior["handle"] != next_input["handle"]
+    assert '"verification_saved":true' in next_input["prompt"] and h.CHECK not in next_input["prompt"]
+    assert "configure-dev" not in next_input["prompt"]
+    ask = reply("Private advisory question", "This is only advice.")
+    reply_row = wait(cli("admin", pid, ask, *thread), "complete")
+    assert not reply_row["setup"] and not log()[-1]["resumed"]
+    assert all(t not in log()[-1]["prompt"] for t in (goal, "Current inventory", "configure-dev"))
+    query = reply("Which platform?", "Question for you: Which operating system?")
+    question = wait(cli("admin", pid, query, "--manage", *thread), "blocked")
+    assert question["question"] == "Which operating system?" and not log()[-1]["resumed"]
+    assert goal in log()[-1]["prompt"] and ask not in log()[-1]["prompt"]
+    assert "only advice" not in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
+    assert api("state?conversation=" + row["conversation_id"])["conversations"][0]["setup"]
+    assert "setup_grant" not in json.dumps(question)
+
+    # A fake provider tries to use another turn's handle, Markdown,
+    # privileged operations, or a command from a failed response.
+    grant = prior["handle"]
+    valid = json.dumps(dict(version=1, turn="<turn>", operation=setup))
+    for index, value in enumerate((valid.replace("<turn>", grant), "Example\n" + valid, valid + valid,
+                                   {**setup, "ssh":"forbidden"}, {**setup, "verify":"true"},
+                                   {"action":"pause","target":"local"})):
+        bad = reply(f"Malformed {index}", value)
+        item = wait(api(runs, submit(bad)), "blocked")
+        assert '"operation"' not in item["answer"] and log()[-1]["handle"] not in json.dumps(item)
+        assert sql(f"SELECT setup_taken FROM runs WHERE id='{item['id']}'") == "f"
+    failure = wait(api(runs, submit(reply("Provider failure", setup))), "failed")
+    assert not failure["answer"] and not failure["live_message"]
+    active = api(runs, submit(reply("Steer setup", "Understood.")))
+    h.await_input(active)
+    time.sleep(.65)
+    assert not api("runs/" + active["id"] + "/activity")["live_message"]
+    api("runs/" + active["id"] + "/steer", h.update("Only advise."))
+    corrected = wait(active, "complete")
+    assert corrected["answer"].endswith("Understood.") and corrected["inputs"][0]["status"] == "accepted"
+    assert sql("SELECT count(*) FROM machine_requests") == "0"
+    assert not environment(local)["paused"]
+    print("✓ Model continuity, private receipt, fresh handles, inert streams and malformed answers", flush=True)
+
+    for lead, model in (("claude", "sonnet"), ("opencode", opencode.MODEL)):
+        result = cli("admin", pid, "Verify again", "--manage", "--provider", lead, "--model", model)
+        checked = wait(result, "complete")
+        assert checked["provider"] == lead and checked["model"] == model
+        assert head in checked["answer"] and "Verification passed" in checked["answer"]
+        assert "fixture-private" not in json.dumps(checked)
+    print("✓ Claude Code and manual OpenCode stayed read-only while the host verified the project", flush=True)
+
+    config = h.state / "dev_ssh_config"
+    contact = h.state / "contact"
+    release = h.fixture_home / "ops-release"
+
+    def trust():
+        config.write_text(CONFIG)
+        config.chmod(0o600)
+
+    def role(name):
+        api(url + "/members", {"login":h.USER, "role":name})
+
+    def guest_turn(body, status="complete"):
+        run = api(runs, body, remote=h.USER)
+        guest_wait(run, status)
+        return run
+
+    def guest_wait(run, status):
+        for _ in range(120):
+            turns = api("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"]
+            item = next(t for t in turns if t["id"] == run["id"])
+            if item["status"] == status or item["status"] not in ("queued", "running"):
+                assert item["status"] == status, item
+                return item
+            time.sleep(.075)
+        raise AssertionError("Guest turn did not finish")
+
+    trust()
+    role("admin")
+    (Path(api("connections/profile", {"login":h.USER})["home"]) / "connected").touch()
+    request = {"action":"request", "kind":"vm", "platform":"linux", "packs":["postgres"]}
+    guest_turn(submit(reply("Attach a device", {"action":"attach","target":"local"})), "blocked")
+    assert '"label":"Builder"' not in log()[-1]["prompt"] and not contact.exists()
+    asked = guest_turn(submit(reply("Please request PostgreSQL", request)))
+    pending = api("machines")["requests"]
+    assert len(pending) == 1 and pending[0]["packs"] == ["postgres"]
+    assert state()["machine_id"] == local and not contact.exists()
+    api("state?conversation=" + asked["conversation_id"], status=404)
+    guest_turn(submit(reply("Cancel request", {"action":"cancel"}), conversation_id=asked["conversation_id"]))
+    assert not api("machines")["requests"] and '"request_status":"pending"' in log()[-1]["prompt"]
+
+    # Rotate the grant while a proposal is outstanding. Restoring even
+    # identical rights cannot revive the old operation or its native chat.
+    old = submit(reply("Hold admin request", request), conversation_id=asked["conversation_id"])
+    held = api(runs, old, remote=h.USER)
+    for _ in range(120):
+        if log()[-1]["prompt"].endswith(old["prompt"]):
+            break
+        time.sleep(.05)
+    assert log()[-1]["prompt"].endswith(old["prompt"])
+    role("user")
+    role("admin")
+    stopped = guest_wait(held, "failed")
+    assert "admin access changed" in stopped["progress"]
+    assert not api("machines")["requests"]
+    guest_turn(submit(reply("Refresh admin view", "Ready."), conversation_id=asked["conversation_id"]))
+    assert not log()[-1]["resumed"] and "Hold admin request" not in log()[-1]["prompt"]
+    print("✓ Project admin can request and cancel a resource. Reinstatement revives no previous grant", flush=True)
+
+    # A proposal only targets a handle in the current inventory, and
+    # removing trust before dispatch leaves the transport untouched.
+    remote = {"action":"setup", "target":"@Builder", "packs":["postgres"],
+              "verify":h.CHECK + '''\ntest "$(psql -XAt -c 'SELECT 6 * 7')" = 42'''}
+    stale = api(runs, submit(reply("Hold Builder setup", remote)))
+    h.await_input(stale)
+    config.unlink()
+    release.touch()
+    wait(stale, "blocked")
+    assert not contact.exists() and sql("SELECT count(*) FROM dev_machines") == "1"
+    trust()
+    cancelled = api(runs, submit(reply("Hold cancelled setup", remote)))
+    h.await_input(cancelled)
+    api("runs/" + cancelled["id"] + "/cancel", {})
+    wait(cancelled, "cancelled")
+    assert not contact.exists()
+    explicit = submit(reply("Set up Builder with PostgreSQL and use it", remote))
+    result = api(runs, explicit)
+    row = wait(result, "complete", timeout=60)
+    assert api(runs, explicit) == result
+    assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Attached Builder", head,
+                                             "Verification passed", "PostgreSQL", "Builder is active")), row
+    assert not any(t in log()[-1]["prompt"] or t in row["answer"] for t in
+                   ("192.168.122.44", "builder-01", "dev-builder", "sfdev", "IdentityFile"))
+    assert contact.exists() and sql("SELECT count(*) FROM dev_machines") == "2"
+    assert sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'") == ""
+    vm = state()["machine_id"]
+    assert vm != local and environment(vm)["packs"] == ["linux","postgres"]
+    assert environment(vm)["readiness"]["postgres"]["state"] == "passed"
+    assert environment(vm)["verify"] == remote["verify"] and environment(vm)["named_checks"] == [check]
+    assert environment(local)["verify"] == h.CHECK
+    assert state(other)["machine_id"] == local and not state(other)["verify"]
+    guest = h.state / "guest/.config/subfloor-next"
+    pairing = guest / "dev-machine"
+    installed = guest / "bin/subfloor-dev-runner"
+    identity = pairing.stat().st_ino, installed.stat().st_ino
+    assert pairing.read_text().strip() == vm
+    assert installed.read_bytes() == (h.ROOT / "scripts/subfloor-dev-runner").read_bytes()
+    print("✓ One owner goal installed and paired the runner, exercised PostgreSQL and activated Builder", flush=True)
+
+    # A broken replacement cannot evict the working dev machine.
+    broken = reply("Try changing back", {**setup, "verify":"test -f missing"})
+    item = wait(api(runs, submit(broken)), "blocked")
+    assert "Verification failed" in item["answer"] and state()["machine_id"] == vm
+    assert environment(local)["verify"] == h.CHECK
+    second = Path(fresh["path"])
+    (second / ".test-repository").write_text("Subfloor integration test")
+    git(second, "add", ".test-repository")
+    git(second, "commit", "-qm", "Second disposable project")
+    another = {"action":"setup", "target":"@Builder", "verify":"test -f .test-repository"}
+    trial = reply("Use Builder here too", {**another, "verify":"printf 'forged exit 127'; exit 19"})
+    partial = wait(cli("admin", other, trial, "--manage"), "blocked", project=other)
+    assert "Attached Builder" in partial["answer"] and "Verification failed · exit 19" in partial["answer"]
+    assert "forged" not in partial["answer"] and state(other)["machine_id"] == local
+    assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
+    row = wait(cli("admin", other, reply("Continue with the project test", another), "--manage",
+                   "--conversation", partial["conversation_id"]), "complete", project=other)
+    assert log()[-1]["resumed"] and partial["answer"] in log()[-1]["prompt"]
+    assert "Attached" not in row["answer"] and "forged" not in log()[-1]["prompt"]
+    assert "pairing" not in row["answer"] and "Registered" not in row["answer"]
+    assert "Verification passed" in row["answer"] and state(other)["machine_id"] == vm
+    assert sql("SELECT count(*) FROM dev_machines") == "2"
+    assert (pairing.stat().st_ino, installed.stat().st_ino) == identity
+    assert state(other)["verify"] == another["verify"] and state()["verify"] == remote["verify"]
+    assert source.read_text() == original and (root / "untracked").exists()
+    print("✓ Failed switch preserved dev. A second project reused the same trusted runner without pairing", flush=True)
+    post_export(h, other)
+    import admin_diagnosis
+    admin_diagnosis.exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait)

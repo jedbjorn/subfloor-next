@@ -1,0 +1,165 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import DevSetup from './DevSetup.svelte'
+  import { devSetup } from './devSetup.svelte'
+  import Dialog from './Dialog.svelte'
+  import HelpLink from './HelpLink.svelte'
+  import LeadFields from './LeadFields.svelte'
+  import CheckSequence from './CheckSequence.svelte'
+  import { modes as ciModes } from './github'
+  import { describeLead, type Provider } from './models.svelte'
+  import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
+
+  let { choice, dashboard, current, save, close, disabled }: {
+    choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
+  } = $props()
+  // Keep the exact project, lead and revisions the owner opened. Another
+  // window can change the dashboard while this dialog is on screen.
+  const { lead, revision } = untrack(() => dashboard)
+  const project = untrack(() => 'project' in choice ? choice.project : undefined)
+  const item = untrack(() => choice.kind === 'work' ? choice.item : undefined)
+  const pr = item?.source === 'pr'
+  const overlap = project && item && !pr && hasPR(project)
+  const resumed = untrack(() => devSetup.paused?.maintenance)
+  if (resumed) devSetup.origin = undefined
+  let mode = $state<Mode>(resumed?.mode ?? project?.mode ?? 'off')
+  let provider = $state<Provider>(lead?.provider ?? 'codex')
+  let model = $state(lead?.model ?? '')
+  let effort = $state(lead?.effort ?? '')
+  let checked = $state(false)
+  let title = $derived(choice.kind === 'lead' ? 'Shared maintenance lead' : choice.kind === 'mode'
+    ? 'Project maintenance' : !item ? 'Pick up one fix' : pr ? 'Verify PR' : item.state === 'blocked' ? 'Retry fix' : 'Prepare fix')
+  let valid = $derived(/^[a-z0-9][a-z0-9_.:/-]{0,127}$/i.test(model.trim()))
+  let latest = $derived(current.projects.find(p => p.id === project?.id))
+  let stale = $derived.by(() => {
+    if (current.revision !== revision) return true
+    if (!project) return false
+    if (latest?.revision !== project.revision || latest.github_revision !== project.github_revision ||
+        latest.environment_revision !== project.environment_revision || latest.paused !== project.paused) return true
+    if (choice.kind !== 'work') return false
+    if (latest.items.some(active) || current.projects.flatMap(p => p.items).filter(active).length >= 3) return true
+    if (!item) return hasPR(latest)
+    const selected = latest.items.find(i => i.id === item.id)
+    return pr ? !latest.pr_local || !selected?.can_verify || selected.head !== item.head || selected.base !== item.base
+      : !selected?.can_prepare
+  })
+  let canFix = $derived(!!lead && !!project?.verify.trim())
+  let canDrive = $derived(canFix && !!project?.live_drive.trim())
+  let changed = $derived(provider !== lead?.provider || model.trim() !== lead.model || effort !== lead.effort)
+  let invalid = $derived(disabled || stale || (choice.kind === 'lead' ? !changed || !valid || !effort || provider === 'opencode'
+    : choice.kind === 'mode' ? mode === project?.mode || (preparing(mode) && !canFix) || (mode === 'drive' && !canDrive)
+    : overlap && !checked))
+  let warning = $derived.by(() => {
+    if (choice.kind === 'work' || (choice.kind === 'mode' && mode === project?.mode)) return ''
+    const shared = choice.kind === 'lead'
+    const pending = shared ? !!lead : preparing(choice.project.mode)
+    const events = shared ? current.projects.some(p => p.events && p.events.action !== 'off')
+      : latest?.events && latest.events.action !== 'off'
+    const resets = [!shared && latest?.notify?.enabled && 'ntfy alerts', events && 'GitHub events'].filter(Boolean).join(' and ')
+    const changes = [pending && 'invalidates pending fixes', resets && 'turns off ' + resets].filter(Boolean).join(' and ')
+    return changes ? 'Saving ' + changes + (shared ? ' across projects.' : '.') : ''
+  })
+
+  function submit() {
+    if (invalid) return
+    if (choice.kind === 'lead') {
+      if (provider !== 'opencode') save({ lead: { provider, model: model.trim(), effort } })
+    } else if (choice.kind === 'mode') save({ operation: 'set', mode })
+    else if (item) save({ operation: pr ? 'verify_pr' : 'prepare', item: item.id })
+    else save({ operation: 'pickup' })
+  }
+</script>
+
+<Dialog {title} {close}>
+  <div class="fields">
+    {#if project && !stale}
+      <div>
+        <h3>{project.name}</h3>
+        <p class="dim">{project.repository}</p>
+      </div>
+    {/if}
+    {#if stale}
+      <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
+    {:else if choice.kind === 'lead'}
+      <p>{warning ? 'DEV stops at 90% usage.' : 'DEV handles fixes across projects and stops at 90% reported usage.'}
+        <HelpLink page="delivery" section="maintain-dependencies-across-projects"/></p>
+      <LeadFields role="DEV" reviewed bind:provider bind:model bind:effort/>
+      {#if model && !valid}
+        <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
+      {/if}
+    {:else if choice.kind === 'mode' && project}
+      <label class="field">Maintenance mode
+        <select bind:value={mode}>
+          {#each Object.entries(modes) as [key, name]}
+            <option value={key} disabled={(key === 'prepare' && !canFix) || (key === 'drive' && !canDrive)}>{name}</option>
+          {/each}
+        </select>
+      </label>
+      <p>
+        {#if mode === 'off'}Stop syncing and hide items.
+        {:else if mode === 'track'}Reads GitHub. No model calls.
+        {:else}Saving starts no work.{/if}
+        <HelpLink page="delivery" section="maintain-dependencies-across-projects"/>
+      </p>
+      {#if !canDrive}
+        <div class="dim">
+          {#if !lead}<p>Choose Set lead to enable fixes.</p>{/if}
+          {#if !project.verify.trim() || !project.live_drive.trim()}
+            <DevSetup project={project.id} pause={() => ({ maintenance: { project: project.id, mode } })}/>
+          {/if}
+        </div>
+      {/if}
+    {:else if choice.kind === 'work' && project}
+      {#if item}
+        <div class="facts">
+          <a href={github(project, item)} target="_blank" rel="noopener noreferrer">{sourceLabel(project, item)}</a>
+          {#if pr}
+            <p>Head <code>{item.head?.slice(0, 10)}</code> · Base <code>{item.base?.slice(0, 10)}</code></p>
+            <p>CI · {ciModes[project.ci]}</p>
+          {:else}
+            <p>First patched in <code>{item.version}</code> · {item.manifest}</p>
+            <p class="dim">{item.advisory} · {item.severity}</p>
+          {/if}
+        </div>
+        {#if overlap}
+          <label class="row">
+            <input type="checkbox" bind:checked={checked}/>
+            I checked open Dependabot PRs for overlap.
+          </label>
+        {/if}
+      {:else}
+        <h3>New alerts · highest severity first</h3>
+      {/if}
+      {#if pr}
+        <p>Allow one paid Build for a supported npm update. You merge and release.
+          <HelpLink page="delivery" section="verify-a-dependabot-pr"/></p>
+      {:else}
+        <p>Allow one paid, reviewed Build on committed HEAD. You merge and release.
+          <HelpLink page="delivery" section="maintain-dependencies-across-projects"/></p>
+      {/if}
+    {/if}
+    {#if !stale && warning}<p class="warn">{warning}</p>{/if}
+    {#if !stale && project && preparing(mode) && lead}
+      <div class="facts">
+        <p>DEV · {describeLead(lead)} · Stops at 90% reported usage</p>
+        <p>REV · Your Medium feature preset · Up to one repair</p>
+        <p>Dev check · {project.dev} · <code>{project.verify}</code></p>
+        <CheckSequence labels={project.check_labels}/>
+        {#if mode === 'drive'}<p>Live drive · {project.live_drive}</p>{/if}
+      </div>
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={close}>Cancel</button>
+      <button class="btn primary" disabled={!!invalid} onclick={submit}>
+        {choice.kind === 'lead' ? 'Save lead' : choice.kind === 'mode' ? 'Save mode' : item ? 'Queue reviewed Build' : 'Sync and pick up one'}
+      </button>
+    </div>
+  </div>
+</Dialog>
+
+<style>
+  .fields { font-size: 13px; overflow-wrap: anywhere; color: var(--soft); gap: 14px }
+  .facts { background: var(--canvas); border-radius: 8px; padding: 12px; line-height: 1.75 }
+  h3 { color: var(--ink) }
+  input[type=checkbox] { width: 16px; height: 16px; flex: none }
+</style>

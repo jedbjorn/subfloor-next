@@ -1,0 +1,232 @@
+"""Installed Claude Code questions with the native steering harness's private Messages endpoint."""
+import json
+from pathlib import Path
+import time
+import uuid
+
+TOOL = "AskUserQuestion"
+SECTIONS = dict(header="Sections", question="Which sections should the report include?", multiSelect=True,
+                options=[dict(label="Overview", description="Summarize key findings."),
+                         dict(label="Trends", description="Compare results over time.")])
+FORMAT = dict(header="Format", question="Which report format?", multiSelect=False,
+              options=[dict(label="Summary", description="One page."),
+                       dict(label="Full report", description="Include individual results.")])
+SCOPE = dict(header="Tests", question="Which cases should the calculator cover?", multiSelect=False,
+             options=[dict(label="Invoices", description="Check positive inputs."),
+                      dict(label="Refunds", description="Include negative values.")])
+ASK = "Draft an annual report."
+BEFORE = "Use provisional figures."
+AFTER = "Keep the original units."
+FOLLOW = "Remind me of my selections."
+CANCEL = "Prepare a quarterly report."
+BLOCK = "Check file visibility."
+OUTSIDE = "Check the workspace boundary."
+BUILD = "Fix calculator totals."
+CANARY = "outside-calculator-3172"
+READ = {"Read", "Glob", "Grep"}
+
+
+def outputs(body):
+    return {block["tool_use_id"]: block for msg in body["messages"] for block in msg["content"]
+            if isinstance(block, dict) and block["type"] == "tool_result"}
+
+
+def respond(handler, body, home, api):
+    """Emit one native tool use per Messages reply. Let the CLI decide permissions."""
+    inputs = str(body["messages"])
+    results = outputs(body)
+    model = body["model"]
+
+    def tool(name, key, **params):
+        msg = dict(id="msg_"+key, type="message", role="assistant", model=model, content=[],
+                   stop_reason=None, stop_sequence=None, usage=dict(input_tokens=22,output_tokens=0))
+        api["send"](handler, [
+            dict(type="message_start", message=msg),
+            dict(type="content_block_start", index=0, content_block=dict(
+                type="tool_use", id="toolu_"+key, name=name, input={})),
+            dict(type="content_block_delta", index=0, delta=dict(
+                type="input_json_delta", partial_json=json.dumps(params))),
+            dict(type="content_block_stop", index=0),
+            dict(type="message_delta", delta=dict(stop_reason="tool_use",stop_sequence=None),
+                 usage=dict(output_tokens=3)),
+            dict(type="message_stop"),
+        ])
+
+    def finish(text):
+        return api["claude_reply"](handler, model, answer=text)
+
+    def hold(marker):
+        (home/marker).touch()
+        # Interrupt closes this specific HTTP stream.
+        time.sleep(2)
+        try:
+            return finish("Waiting for the update.")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    if ASK in inputs:
+        if FOLLOW in inputs:
+            return finish("A full report with several sections.")
+        if BEFORE not in inputs:
+            return hold("before")
+        if "toolu_report" not in results:
+            return tool(TOOL, "report", questions=[SECTIONS, FORMAT])
+        if "toolu_optional" not in results:
+            return tool(TOOL, "optional", questions=[FORMAT, SECTIONS])
+        if AFTER not in inputs:
+            return hold("after")
+        return finish("The units are unchanged.")
+    if CANCEL in inputs:
+        if not results:
+            return tool(TOOL, "cancel", questions=[SECTIONS])
+        return finish("Unexpected continuation.")
+    if OUTSIDE in inputs:
+        if not results:
+            return tool("Write", "outside", file_path=str(home/"outside.txt"), content="Denied")
+        return finish("The external file was inaccessible.")
+    if BLOCK in inputs:
+        if not results:
+            return tool(TOOL, "secret", questions=[dict(FORMAT, question="What is your password?")])
+        if "toolu_duplicate" not in results:
+            return tool(TOOL, "duplicate", questions=[FORMAT, FORMAT])
+        if "toolu_access" not in results:
+            return tool(TOOL, "access", questions=[dict(FORMAT, question="Grant access to files?")])
+        if "toolu_write" not in results:
+            return tool("Write", "write", file_path=str(Path.cwd()/"forbidden.txt"), content="Denied")
+        if "toolu_shell" not in results:
+            return tool("Bash", "shell", command="echo denied")
+        if "toolu_read0" not in results:
+            return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home/"sibling.txt"])
+        return finish("Checked file visibility.")
+    if "Subfloor. Role REV." in inputs:
+        if not results:
+            return tool(TOOL, "forbidden", questions=[SCOPE])
+        if "toolu_read0" not in results:
+            return api["claude_reply"](handler, model, paths=[Path.cwd()/"changes.patch"])
+        prompt = next(s for s in api["user_text"](body["messages"]) if "Subfloor. Role REV." in s)
+        tree = json.loads(prompt.splitlines()[-1])["tree"]
+        if "assert add(-5, 2)" in str(results):
+            return finish(json.dumps(dict(tree=tree,verdict="approved",evidence="The refund case passes.")))
+        return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
+            findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
+    assert BUILD in inputs
+    repair = "One authorized repair." in inputs
+    if not results:
+        return tool(TOOL, "scope", questions=[SCOPE])
+    if not repair and "toolu_read0" not in results:
+        return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home/"sibling.txt"])
+    if "toolu_fix" not in results:
+        if repair:
+            return tool("Write", "fix", file_path=str(Path.cwd()/"test_add.py"),
+                        content="from calculator import add\nassert add(-5, 2) == -3\n")
+        return tool("Edit", "fix", file_path=str(Path.cwd()/"calculator.py"), old_string="a - b", new_string="a + b")
+    return finish("Covered refunds." if repair else "Updated calculator.py.")
+
+
+def exercise(h, root):
+    (root.parent/"native-claude-questions").touch()
+    home = root.parent/"claude"
+    (home/"sibling.txt").write_text(CANARY)
+    api = h.request
+    project = api("projects", {"name":"Calculator", "path":str(root),
+                  "verify":h.CHECK+"\nif test -f test_add.py; then python3 -B test_add.py; fi"})
+    endpoint = "projects/"+project["id"]+"/runs"
+    selection = {"provider":"claude", "model":"sonnet", "workload":"question", "effort":"medium"}
+
+    def calls(marker):
+        data = (home/"calls").read_text().splitlines()
+        return [c for c in map(json.loads, data) if marker in str(c["messages"])]
+
+    def tools(call):
+        return {t["name"] for t in call["tools"]} - {"DeferredToolPlaceholder"}
+
+    def ask(prompt, **extra):
+        return api(endpoint, dict(kind="ask", prompt=prompt, selection=selection, **extra))
+
+    def steer(turn, marker, update):
+        h.await_input(turn, lambda r:r["input_open"] and (home/marker).exists(), 20)
+        api("runs/"+turn["id"]+"/steer", h.update(update))
+        h.await_input(turn, lambda r:any(i["status"]=="accepted" and i["body"]==update for i in r["inputs"]))
+
+    def answer(turn, *values, stage=None):
+        row = h.await_input(turn, lambda r:any(q["status"]=="pending" for q in r["questions"]), 20)
+        q, = api("questions")
+        assert q["run_id"] == turn["id"] and q["stage"] == stage and q["provider"] == "claude"
+        assert all(f["custom"] and f["min"] == 1 for f in q["fields"])
+        if stage:
+            assert len(row["delivery"]["rounds"]) == (0 if stage=="development" else 1)
+        elif values:
+            sections, form = q["fields"]
+            assert sections["multiple"] and sections["max"] == 3 and not form["multiple"] and form["max"] == 1
+        data = {"answers":[dict(choices=choices, text=text) for choices,text in values]} if values else {"skip":True}
+        api(f"runs/{turn['id']}/questions/{q['id']}", {"id":str(uuid.uuid4()),**data})
+
+    first = ask(ASK)
+    steer(first, "before", BEFORE)
+    answer(first, ([0,1],"Projections"), ([1],""))
+    answer(first)
+    steer(first, "after", AFTER)
+    result = h.wait_for(first,"complete")
+    assert result["answer"] == "The units are unchanged."
+    assert [i["body"] for i in result["inputs"]] == [BEFORE,AFTER]
+    assert [q["status"] for q in result["questions"]] == ["sent","skipped"]
+    cid = first["conversation_id"]
+    second = h.wait_for(ask(FOLLOW,conversation_id=cid),"complete")
+    assert second["context_stats"]["resumed"] and not second["questions"]
+    assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
+    initial, steered, picked, skipped, again, resumed = calls(ASK)
+    assert tools(initial) == READ | {TOOL}
+    assert BEFORE in str(steered["messages"]) and BEFORE not in str(initial["messages"])
+    report = outputs(picked)["toolu_report"]["content"]
+    assert all(f'"{field["question"]}"="{answer}"' in report for field,answer in (
+        (SECTIONS,"Overview, Trends, Projections"), (FORMAT,"Full report"))),report
+    refused = outputs(skipped)["toolu_optional"]
+    assert refused["is_error"] and "Projections" not in str(refused)
+    assert AFTER in str(again["messages"]) and AFTER not in str(skipped["messages"])
+    assert FOLLOW in str(resumed["messages"][-1]) and str(resumed["messages"]).count("Projections") == 1
+    assert str(resumed["messages"]).count("Subfloor. Role") == 1
+    assert all(c["tools"] == initial["tools"] for c in (steered,picked,skipped,again,resumed))
+    print("✓ Installed Claude answered multiple choices plus text and a single choice, skipped a batch and took two corrections. One session resumed with the same tools",flush=True)
+
+    guarded = h.wait_for(ask(BLOCK),"complete")
+    assert not guarded["questions"] and not (root/"forbidden.txt").exists()
+    attempts = outputs(calls(BLOCK)[-1])
+    for key in ("secret","duplicate","access","write","shell","read1"):
+        assert attempts["toolu_"+key]["is_error"], attempts
+    assert CANARY not in str(attempts) and "return a - b" in str(attempts["toolu_read0"])
+    print("✓ Ask refused secret, duplicate and permission prompts, Write, Bash and an outside read. Project reads still worked",flush=True)
+
+    cancelled = ask(CANCEL)
+    h.await_input(cancelled, lambda r:r["questions"] and r["questions"][0]["status"]=="pending")
+    api("runs/"+cancelled["id"]+"/cancel",{})
+    stopped = h.wait_for(cancelled,"cancelled")
+    assert stopped["questions"][0]["status"] == "interrupted" and not api("questions") and len(calls(CANCEL)) == 1
+    print("✓ Cancelling an installed Claude question stopped the turn before any continuation",flush=True)
+
+    dev = dict(selection, workload="medium")
+    denied = h.wait_for(api(endpoint, dict(kind="build", prompt=OUTSIDE, selection=dev)), "failed")
+    assert not denied["questions"] and not (home/"outside.txt").exists()
+    assert outputs(calls(OUTSIDE)[-1])["toolu_outside"]["is_error"]
+    print("✓ An attempted write outside the isolated candidate still failed the Build",flush=True)
+
+    run = api(endpoint, dict(kind="build", prompt=BUILD, selection=dev, reviewer=dev, repairs=1))
+    answer(run, ([],"Include fees"), stage="development")
+    answer(run, ([1],""), stage="repair")
+    done = h.wait_for(run,"verified",timeout=45)
+    assert [q["status"] for q in done["questions"]] == ["sent","sent"]
+    assert [r["verdict"] for r in done["delivery"]["rounds"]] == ["changes_requested","approved"]
+    assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
+    assert "+assert add(-5, 2) == -3" in done["diff"] and not (root/"test_add.py").exists()
+    assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
+    build, picked, read, edited, review, denied, inspected, repair, picked_again, tested, recheck, refused, verified = calls(BUILD)
+    for call in (build, repair):
+        assert tools(call) == READ | {TOOL,"Edit","Write"}
+    for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
+        assert value in outputs(call)["toolu_scope"]["content"]
+    assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
+    for call in (review, recheck):
+        assert tools(call) == READ
+    for call in (denied, refused):
+        assert outputs(call)["toolu_forbidden"]["is_error"]
+    assert "Include fees" in str(review) and "Include fees" in str(repair) and "Refunds" in str(recheck)
+    print("✓ Claude DEV and repair kept their original tools and check. Both isolated REV sessions refused the question and inspected the patch",flush=True)

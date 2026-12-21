@@ -1,0 +1,134 @@
+use super::{Scope, Start};
+use crate::{Api, App, bad};
+use anyhow::Result;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{process::Command, time::sleep};
+use uuid::Uuid;
+
+pub struct Agent {
+    pub app: App,
+    pub source: Uuid,
+    pub conversation: Uuid,
+    pub project: Uuid,
+    pub login: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Request {
+    Start(Start),
+    List,
+    Status { id: i64 },
+    Tail { id: i64 },
+    Kill { id: i64 },
+}
+
+impl Agent {
+    /// This mailbox exists only in the turn's sandbox temp directory. The
+    /// host resolves the project and chat itself. No bearer token, shared
+    /// socket, model credential or network access is needed for sc.
+    pub fn install(&self, cmd: &mut Command, temp: &Path, runtime: &Path) -> Result<fs::File> {
+        let dir = runtime.join(".subfloor-jobs");
+        fs::create_dir(&dir)?;
+        let queue = temp.join(".subfloor-jobs");
+        fs::create_dir(&queue)?;
+        std::os::unix::fs::symlink(&queue, dir.join("queue"))?;
+        let mut client = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o700)
+            .open(dir.join("sc"))?;
+        client.write_all(include_bytes!("../../scripts/sc"))?;
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(dir.join("sc_media.py"))?
+            .write_all(include_bytes!("../../scripts/sc_media.py"))?;
+        let path = cmd
+            .as_std()
+            .get_envs()
+            .find(|(k, _)| *k == "PATH")
+            .and_then(|(_, v)| v)
+            .unwrap_or_else(|| std::ffi::OsStr::new("/usr/bin:/bin"));
+        cmd.env(
+            "PATH",
+            env::join_paths(std::iter::once(dir.clone()).chain(env::split_paths(path)))?,
+        );
+        Ok(fs::File::open(&queue)?)
+    }
+
+    async fn dispatch(&self, raw: &[u8]) -> Api<Value> {
+        let scope = Scope {
+            app: &self.app,
+            login: &self.login,
+            conversation: Some(self.conversation),
+        };
+        match serde_json::from_slice::<Request>(raw).map_err(|_| bad("Invalid job request."))? {
+            Request::Start(start) => scope.start(self.project, Some(self.source), start).await,
+            Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
+            Request::Status { id } => scope.get(id, false).await,
+            Request::Tail { id } => scope.get(id, true).await,
+            Request::Kill { id } => scope.cancel(id).await,
+        }
+    }
+
+    async fn consume(&self, dir: &Path, key: Uuid) -> Result<()> {
+        let name = dir.join(format!("{key}.request"));
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&name)?;
+        fs::remove_file(&name)?;
+        anyhow::ensure!(file.metadata()?.is_file(), "Not a regular request");
+        let mut raw = Vec::new();
+        file.take(131073).read_to_end(&mut raw)?;
+        let reply = if raw.len() > 131072 {
+            json!({"error":"Job request too large."})
+        } else {
+            self.dispatch(&raw)
+                .await
+                .unwrap_or_else(|error| json!({"error":error.1}))
+        };
+        let tmp = dir.join(format!("{}.tmp", Uuid::new_v4()));
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp)?
+            .write_all(&serde_json::to_vec(&reply)?)?;
+        fs::rename(tmp, dir.join(format!("{key}.reply")))?;
+        Ok(())
+    }
+
+    pub async fn serve(&self, handle: fs::File) {
+        // Anchor every access to the open directory. A renamed or replaced
+        // directory and symlinks inside the sandbox cannot redirect the host.
+        let dir = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+        loop {
+            sleep(Duration::from_millis(150)).await;
+            let Ok(entries) = fs::read_dir(&dir) else {
+                return;
+            };
+            for entry in entries.flatten().take(256) {
+                let name = entry.file_name();
+                let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".request"))
+                else {
+                    continue;
+                };
+                let Ok(key) = Uuid::parse_str(stem) else {
+                    continue;
+                };
+                let _ = self.consume(&dir, key).await;
+            }
+        }
+    }
+}

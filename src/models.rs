@@ -1,0 +1,622 @@
+//! Lead requests, host quota readings and per-operator reported usage.
+//! The drawer reads PostgreSQL. Explicit refresh and opted-in reserve checks
+//! can query the operator’s own Codex CLI without starting a model turn.
+mod presets;
+mod probe;
+pub(crate) mod reserve;
+
+use crate::{Api, App, auth::Operator, bad, conflict, denied, runner::opencode};
+use axum::{
+    Json, Router,
+    extract::{Extension, State},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction, types::Json as DbJson};
+use uuid::Uuid;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/models", get(read))
+        .route("/api/models/refresh", post(refresh))
+        .route("/api/projects/{id}/presets", post(presets::save))
+        .route("/api/projects/{id}/presets/fill", post(presets::fill))
+}
+
+#[derive(Default, Deserialize, Serialize)]
+pub struct Selection {
+    pub(crate) workload: String,
+    provider: Option<String>,
+    expected_provider: Option<String>,
+    expected: Option<Lead>,
+    expected_fallback: Option<Fallback>,
+    continue_from: Option<Uuid>,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+fn model_id(id: &str) -> bool {
+    id.len() <= 128
+        && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.:/".contains(&b))
+}
+
+fn effort_level(s: &str) -> bool {
+    matches!(s, "none" | "minimal" | "low" | "medium" | "high" | "xhigh")
+}
+
+impl Selection {
+    pub(crate) fn preset(workload: &str) -> Self {
+        Self {
+            workload: workload.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn has_preview(&self) -> bool {
+        self.expected.is_some()
+    }
+
+    pub(crate) fn sprint_choice(&self, allow_override: bool) -> bool {
+        self.workload == "big"
+            && self.expected.is_some()
+            && self.continue_from.is_none()
+            && (allow_override || !self.custom())
+    }
+
+    pub(crate) fn saved(workload: String, expected: Lead, fallback: Option<Fallback>) -> Self {
+        Self {
+            workload,
+            expected: Some(expected),
+            expected_fallback: fallback,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn medium(lead: Option<Lead>) -> Self {
+        Self {
+            workload: "medium".into(),
+            provider: lead.as_ref().map(|l| l.provider.clone()),
+            model: lead.as_ref().and_then(|l| l.model.clone()),
+            effort: lead.and_then(|l| l.effort),
+            ..Self::default()
+        }
+    }
+
+    fn custom(&self) -> bool {
+        self.provider.is_some() || self.model.is_some() || self.effort.is_some()
+    }
+
+    fn validate(&self, provider: &str) -> Api<()> {
+        validate_workload(&self.workload)?;
+        // A preset or continue_from supplies the entire previous choice.
+        // A new manual OpenCode selection must include its own model.
+        if self.custom() {
+            validate_lead(provider, self.model.as_deref(), self.effort.as_deref())?;
+        }
+        Ok(())
+    }
+}
+
+fn validate_workload(workload: &str) -> Api<()> {
+    if !matches!(workload, "big" | "medium" | "quick" | "question") {
+        return Err(bad("Choose a workload."));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_lead(provider: &str, model: Option<&str>, effort: Option<&str>) -> Api<()> {
+    if model.is_some_and(|s| !model_id(s)) {
+        return Err(bad("Enter a model ID without spaces or command options."));
+    }
+    let valid = match provider {
+        "codex" => effort.is_none_or(effort_level),
+        "claude" => effort.is_none_or(claude_effort),
+        "opencode" => {
+            if !model.is_some_and(opencode::valid_model) || effort.is_some() {
+                return Err(bad("OpenCode requires a provider/model ID and no effort."));
+            }
+            true
+        }
+        _ => return Err(bad("Choose a supported provider.")),
+    };
+    if !valid {
+        return Err(bad("Choose a valid effort level for this provider."));
+    }
+    Ok(())
+}
+
+async fn check_opencode(
+    app: &App,
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+    role: &str,
+    model: Option<&str>,
+) -> Api<()> {
+    if !matches!(role, "DEV" | "ADM") {
+        return Err(bad("OpenCode is available for DEV and read-only ADM only."));
+    }
+    let profile = crate::connections::profile_path(&mut **tx, &app.cfg, login).await?;
+    opencode::check(&app.cfg, profile.as_deref(), model).map_err(|e| bad(&e.to_string()))
+}
+
+fn claude_effort(s: &str) -> bool {
+    matches!(s, "low" | "medium" | "high" | "xhigh" | "max")
+}
+
+#[derive(sqlx::FromRow, Clone, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Lead {
+    pub provider: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+pub(crate) struct Fallback {
+    #[serde(flatten)]
+    pub(crate) lead: Lead,
+    #[serde(default)]
+    allow_unknown: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct Policy {
+    pub primary: Lead,
+    pub fallback: Fallback,
+}
+
+#[derive(sqlx::FromRow)]
+struct Stored {
+    #[sqlx(flatten)]
+    lead: Lead,
+    fallback: Option<DbJson<Fallback>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct Previous {
+    id: Uuid,
+    workload: Option<String>,
+    #[sqlx(flatten)]
+    lead: Lead,
+    model_override: bool,
+    lead_policy: Option<DbJson<Policy>>,
+}
+
+fn resolve(host: Lead, preset: Option<Lead>, selection: Option<&Selection>) -> Api<Lead> {
+    let provider = selection
+        .and_then(|s| s.provider.as_deref())
+        .or_else(|| preset.as_ref().map(|p| p.provider.as_str()))
+        .unwrap_or("codex");
+    if let Some(s) = selection {
+        s.validate(provider)?;
+        if s.expected_provider
+            .as_deref()
+            .is_some_and(|p| p != provider)
+        {
+            return Err(conflict(
+                "Provider changed on another client. Check the preset in Settings.",
+            ));
+        }
+    }
+    // Both layers inherit only within the chosen provider. In particular,
+    // SF_MODEL and SF_EFFORT are strictly Codex settings.
+    let preset = preset.as_ref().filter(|p| p.provider == provider);
+    let host = (host.provider == provider).then_some(host);
+    Ok(Lead {
+        provider: provider.into(),
+        model: selection
+            .and_then(|s| s.model.clone())
+            .or_else(|| preset.and_then(|p| p.model.clone()))
+            .or_else(|| host.as_ref().and_then(|h| h.model.clone())),
+        effort: selection
+            .and_then(|s| s.effort.clone())
+            .or_else(|| preset.and_then(|p| p.effort.clone()))
+            .or_else(|| host.and_then(|h| h.effort)),
+    })
+}
+
+pub async fn select(
+    app: &App,
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    role: &str,
+    run_id: Option<Uuid>,
+    selection: Option<&Selection>,
+) -> Api<(Lead, bool, Option<Fallback>)> {
+    let workload = selection.map(|s| s.workload.as_str());
+    let (lead, custom, fallback) = if let Some(previous) = selection.and_then(|s| s.continue_from) {
+        let run_id = run_id.ok_or_else(|| bad("PLN and REV need fresh sessions."))?;
+        // A preset edit should never silently switch a conversation’s model.
+        // submit() holds the conversation lock and has checked its project and owner.
+        let last = sqlx::query_as::<_, Previous>(
+            "SELECT id,workload,provider,model,effort,model_override,lead_policy FROM runs
+             WHERE conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND id<>$1
+             ORDER BY created_at DESC,id DESC LIMIT 1",
+        )
+        .bind(run_id)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| bad("Start a conversation before continuing a previous turn."))?;
+        if last.id != previous || last.workload.as_deref() != workload {
+            return Err(conflict(
+                "The conversation changed. Review the latest turn and try again.",
+            ));
+        }
+        let (lead, fallback) = match last.lead_policy {
+            Some(DbJson(policy)) => (policy.primary, Some(policy.fallback)),
+            None => (last.lead, None),
+        };
+        if let Some(s) = selection {
+            s.validate(&lead.provider)?;
+            if s.custom() || s.expected_provider.is_some() {
+                return Err(bad("Choose a new lead or continue the previous one."));
+            }
+        }
+        (lead, last.model_override, fallback)
+    } else {
+        let preset = sqlx::query_as::<_, Stored>(
+            "SELECT provider,model,effort,fallback FROM model_presets
+             WHERE project_id=$1 AND login=$2 AND role=$3 AND workload=$4",
+        )
+        .bind(project)
+        .bind(login)
+        .bind(role)
+        .bind(workload)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let host = Lead {
+            provider: "codex".into(),
+            model: app.cfg.model.clone(),
+            effort: app.cfg.effort.clone(),
+        };
+        let custom = selection.is_some_and(Selection::custom);
+        let fallback = if custom {
+            None
+        } else {
+            preset
+                .as_ref()
+                .and_then(|p| p.fallback.as_deref())
+                .cloned()
+                .map(|mut choice| {
+                    if choice.lead.provider == "codex" {
+                        choice.lead.model = choice.lead.model.or_else(|| host.model.clone());
+                        choice.lead.effort = choice.lead.effort.or_else(|| host.effort.clone());
+                    }
+                    choice
+                })
+        };
+        (
+            resolve(host, preset.map(|p| p.lead), selection)?,
+            custom,
+            fallback,
+        )
+    };
+    if let Some(s) = selection
+        && let Some(shown) = &s.expected
+        && (shown != &lead || s.expected_fallback != fallback)
+    {
+        return Err(conflict(
+            "The preset changed. Check the lead before sending again.",
+        ));
+    }
+    if lead.provider == "opencode" {
+        check_opencode(app, tx, login, role, lead.model.as_deref()).await?;
+    }
+    Ok((lead, custom, fallback))
+}
+
+pub async fn assign(
+    app: &App,
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    role: &str,
+    run_id: Uuid,
+    selection: Option<&Selection>,
+) -> Api<(Lead, bool)> {
+    let workload = selection.map(|s| s.workload.as_str());
+    let (lead, custom, fallback) =
+        select(app, tx, project, login, role, Some(run_id), selection).await?;
+    let has_fallback = fallback.is_some();
+    let policy = fallback.map(|fallback| {
+        DbJson(Policy {
+            primary: lead.clone(),
+            fallback,
+        })
+    });
+    sqlx::query(
+        "UPDATE runs SET workload=$2,provider=$3,model=$4,effort=$5,model_override=$6,lead_policy=$7 WHERE id=$1",
+    )
+    .bind(run_id)
+    .bind(workload)
+    .bind(&lead.provider)
+    .bind(&lead.model)
+    .bind(&lead.effort)
+    .bind(custom)
+    .bind(policy)
+    .execute(&mut **tx)
+    .await?;
+    Ok((lead, has_fallback))
+}
+
+async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    let (cache, family_refresh) = sqlx::query_as::<_, (Value, Option<Value>)>(
+            "SELECT jsonb_build_object('checked_at',codex_checked_at,'data',jsonb_build_object(
+                'models',coalesce(codex_cache->'models','[]'::jsonb),
+                'windows',coalesce((SELECT jsonb_agg(jsonb_build_object(
+                    'provider',provider,'bucket',bucket,'minutes',nullif(minutes,0),
+                    'used',used,'reset',reset_at,'checked_at',checked_at) ORDER BY provider,bucket,minutes)
+                    FROM rate_windows WHERE login=$1),'[]'::jsonb))),family_receipt(operators)
+             FROM operators WHERE login=$1",
+        )
+        .bind(&login).fetch_one(&app.db).await?;
+    let recent = sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_build_object('role',CASE WHEN u.step IN ('review','recheck','recheck2') THEN 'REV' WHEN u.step IN ('plan','conclusion') THEN 'PLN' ELSE c.role END,
+            'project',coalesce(p.name,'DevOps'),'step',coalesce(u.step,'lead'),
+            'unit_title',CASE WHEN u.step LIKE 'unit%' THEN (
+                SELECT item->>'title' FROM jsonb_array_elements(r.delivery->'units') AS units(item)
+                WHERE 'unit'||(item->>'id')=u.step
+            ) END,
+            'workload',CASE WHEN u.step IN ('review','recheck','recheck2') THEN r.delivery->>'workload' WHEN u.step IN ('plan','conclusion') THEN r.delivery->>'planner_workload' ELSE r.workload END,
+            'provider',coalesce(u.route->>'provider',r.provider),
+            'route_reason',CASE WHEN u.route IS NULL THEN r.route_reason ELSE u.route->>'reason' END,
+            'requested_model',CASE WHEN u.route IS NULL THEN r.model ELSE u.route->>'model' END,
+            'requested_effort',CASE WHEN u.route IS NULL THEN r.effort ELSE u.route->>'effort' END,
+            'finished_at',r.finished_at,'usage',to_jsonb(u)-'run_id'-'step'-'route')
+         FROM runs r JOIN conversations c ON r.conversation_id=c.id
+         LEFT JOIN projects p ON p.id=c.project_id
+         LEFT JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         LEFT JOIN model_usage u ON u.run_id=r.id
+         WHERE c.owner_login=$1 AND r.finished_at IS NOT NULL
+           AND (m.login IS NOT NULL OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$2))
+         ORDER BY r.finished_at DESC,u.recorded_at DESC LIMIT 10",
+    )
+    .bind(&login)
+    .bind(crate::auth::LOCAL)
+    .fetch_all(&app.db)
+    .await?;
+    let opencode = crate::connections::opencode(&app, &login).await;
+    Ok(Json(
+        json!({"cache":cache,"recent":recent,"opencode":opencode,"family_refresh":family_refresh}),
+    ))
+}
+
+async fn refresh(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    let home = crate::connections::profile(&app, &login)
+        .await
+        .map_err(|_| denied())?;
+    let snapshot = presets::families::snapshot(&app.db, &login).await?;
+    let receipt = reserve::refresh(&app, &login, home.as_deref(), Some(&snapshot)).await?;
+    if receipt["changed"].as_array().is_some_and(|c| !c.is_empty()) {
+        app.private_changed(&login);
+    }
+    Ok(Json(json!({"ok":true,"family_refresh":receipt})))
+}
+
+// Keep only allowlisted, typed fields from harness-level events. No tool output,
+// transcript, token values, account identifiers or stderr reach this table.
+#[derive(Debug, Default)]
+pub struct Telemetry {
+    model: Option<String>,
+    effort: Option<String>,
+    input: Option<i64>,
+    cached: Option<i64>,
+    output: Option<i64>,
+    reasoning: Option<i64>,
+    last_total: Option<i64>,
+}
+
+impl Telemetry {
+    pub(crate) fn token_counts(&self) -> (Option<i64>, Option<i64>) {
+        (self.input, self.output)
+    }
+
+    pub(crate) fn opencode(model: &str, usage: &Value) -> Self {
+        let count = |key: &str| usage[key].as_i64().filter(|n| *n >= 0);
+        Self {
+            model: Some(model.to_owned()),
+            input: count("inputTokens"),
+            output: count("outputTokens"),
+            ..Self::default()
+        }
+    }
+
+    pub fn codex_session(thread: &Value) -> Self {
+        Self {
+            model: thread["model"]
+                .as_str()
+                .filter(|s| model_id(s))
+                .map(str::to_owned),
+            effort: thread["reasoningEffort"]
+                .as_str()
+                .filter(|s| effort_level(s))
+                .map(str::to_owned),
+            ..Self::default()
+        }
+    }
+
+    // A native turn can span many Responses requests. Sum the reported
+    // increments, excluding repeated snapshots and previous native turns.
+    pub fn codex_request(&mut self, usage: &Value) {
+        let total = usage["total"]["totalTokens"].as_i64().filter(|n| *n >= 0);
+        if total.is_some() && total == self.last_total {
+            return;
+        }
+        self.last_total = total;
+        let add = |value: &mut Option<i64>, key: &str| {
+            if let Some(amount) = usage["last"][key].as_i64().filter(|n| *n >= 0) {
+                *value = Some(value.unwrap_or_default().saturating_add(amount));
+            }
+        };
+        add(&mut self.input, "inputTokens");
+        add(&mut self.cached, "cachedInputTokens");
+        add(&mut self.output, "outputTokens");
+        add(&mut self.reasoning, "reasoningOutputTokens");
+    }
+    pub fn observe_claude(&mut self, event: &Value) {
+        if event["type"] != "result" {
+            return;
+        }
+        let sole_model = event["modelUsage"]
+            .as_object()
+            .filter(|m| m.len() == 1)
+            .and_then(|m| m.keys().next())
+            .map(String::as_str);
+        self.model = event["model"]
+            .as_str()
+            .or(sole_model)
+            .filter(|s| model_id(s))
+            .map(str::to_owned);
+        self.effort = event["effort"]
+            .as_str()
+            .filter(|s| claude_effort(s))
+            .map(str::to_owned);
+        let count = |key: &str| event["usage"][key].as_i64().filter(|n| *n >= 0);
+        self.input = count("input_tokens");
+        self.cached = count("cache_read_input_tokens");
+        self.output = count("output_tokens");
+    }
+}
+
+pub async fn record(
+    app: &App,
+    id: Uuid,
+    data: &Telemetry,
+    step: &str,
+    route: Option<Value>,
+) -> sqlx::Result<()> {
+    record_in(&app.db, id, data, step, route).await
+}
+
+pub(crate) async fn record_in<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    data: &Telemetry,
+    step: &str,
+    route: Option<Value>,
+) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (run_id,step) DO NOTHING")
+        .bind(id).bind(&data.model).bind(&data.effort)
+        .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(step).bind(route)
+        .execute(db).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn host() -> Lead {
+        Lead {
+            provider: "codex".into(),
+            model: Some("host".into()),
+            effort: Some("high".into()),
+        }
+    }
+
+    fn selection(value: Value) -> Selection {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn explicit_choices_stay_within_the_selected_provider() {
+        let preset = Lead {
+            provider: "codex".into(),
+            model: Some("personal".into()),
+            effort: None,
+        };
+        let custom =
+            selection(json!({"workload":"big","provider":"claude","expected_provider":"claude"}));
+        let lead = resolve(host(), Some(preset), Some(&custom)).ok().unwrap();
+        assert_eq!(lead.provider, "claude");
+        assert_eq!((lead.model, lead.effort), (None, None));
+        let saved = Lead {
+            provider: "claude".into(),
+            model: Some("personal".into()),
+            effort: Some("max".into()),
+        };
+        let back = selection(json!({"workload":"quick","provider":"codex","effort":"medium"}));
+        let lead = resolve(host(), Some(saved), Some(&back)).ok().unwrap();
+        assert_eq!(lead.model.as_deref(), Some("host"));
+        assert_eq!(lead.effort.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn preset_inherits_host_and_rejects_stale_provider() {
+        let preset = Lead {
+            provider: "codex".into(),
+            model: Some("personal".into()),
+            effort: None,
+        };
+        let normal = selection(json!({"workload":"question"}));
+        let lead = resolve(host(), Some(preset), Some(&normal)).ok().unwrap();
+        assert_eq!(lead.model.as_deref(), Some("personal"));
+        assert_eq!(lead.effort.as_deref(), Some("high"));
+        let stale = selection(json!({"workload":"medium","expected_provider":"claude"}));
+        assert!(resolve(host(), None, Some(&stale)).is_err());
+        let unsupported =
+            selection(json!({"workload":"quick","provider":"claude","effort":"minimal"}));
+        assert!(resolve(host(), None, Some(&unsupported)).is_err());
+    }
+
+    #[test]
+    fn manual_opencode_requires_its_own_model_and_observed_usage() {
+        let preset = Lead {
+            provider: "opencode".into(),
+            model: Some("demo/model".into()),
+            effort: None,
+        };
+        let missing = selection(json!({"workload":"big","provider":"opencode"}));
+        assert!(resolve(host(), Some(preset.clone()), Some(&missing)).is_err());
+        let saved = selection(json!({"workload":"big"}));
+        let lead = resolve(host(), Some(preset), Some(&saved)).ok().unwrap();
+        assert_eq!(lead.model.as_deref(), Some("demo/model"));
+        assert_eq!(lead.effort, None);
+        let t = Telemetry::opencode(
+            "demo/model",
+            &json!({
+                "inputTokens":-2, "outputTokens":0, "totalTokens":128, "effort":"high"
+            }),
+        );
+        assert_eq!((t.input, t.output, t.effort), (None, Some(0), None));
+    }
+
+    #[test]
+    fn claude_totals_do_not_imply_a_lead_model() {
+        let mut t = Telemetry::default();
+        t.observe_claude(
+            &json!({"type":"result","modelUsage":{"first":{},"second":{}},
+            "usage":{"input_tokens":100,"cache_read_input_tokens":9,"output_tokens":16}}),
+        );
+        assert_eq!(
+            (t.input, t.cached, t.output, t.model),
+            (Some(100), Some(9), Some(16), None)
+        );
+    }
+
+    #[test]
+    fn only_observed_fields_are_recorded() {
+        let mut t =
+            Telemetry::codex_session(&json!({"model":"unexpected text","reasoningEffort":"high"}));
+        let increment = json!({"total":{"totalTokens":1123},"last":{"inputTokens":30,"outputTokens":0,"cachedInputTokens":-1}});
+        t.codex_request(&increment);
+        t.codex_request(&increment);
+        assert_eq!(t.effort.as_deref(), Some("high"));
+        assert_eq!(
+            (t.input, t.cached, t.output, t.model),
+            (Some(30), None, Some(0), None)
+        );
+    }
+    #[test]
+    fn validates_lead_selections() {
+        for invalid in ["", "--help", "effort=high", "a b", "a\n"] {
+            assert!(!model_id(invalid));
+        }
+        assert!(model_id("provider/model-v1.2"));
+        assert!(!effort_level("other"));
+    }
+}

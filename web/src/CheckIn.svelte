@@ -1,0 +1,166 @@
+<script lang="ts">
+  import ArrowRight from '@lucide/svelte/icons/arrow-right'
+  import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
+  import Server from '@lucide/svelte/icons/server'
+  import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
+  import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem } from './api'
+  import { workspace as ws } from './workspace.svelte'
+  import Status from './Status.svelte'
+  import QuestionTime from './QuestionTime.svelte'
+  import { now } from './clock.svelte'
+  import { workLabel } from './delivery'
+  import { featureLabel } from './references'
+
+  let { visit }: { visit: (item: CheckItem, review?: boolean) => void } = $props()
+  const groups: { key: CheckGroup; title: string; empty: string }[] = [
+    { key: 'questions', title: 'Questions for you', empty: 'No questions waiting.' },
+    { key: 'active', title: 'Active', empty: 'No runs in progress.' },
+    { key: 'recent', title: 'Recent issues', empty: 'No blocked or failed runs.' },
+  ]
+  let items = $state.raw<CheckIn>()
+  let error = $state('')
+  let saving = $state('')
+  let failure = $state('')
+
+  // Only a full workspace update changes receivedAt. Assistant text can
+  // stream independently, without causing another check-in request.
+  $effect(() => {
+    ws.receivedAt
+    if (ws.stale) {
+      items = undefined
+      failure = ''
+      return
+    }
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+    api<CheckIn>('/check-in', undefined, signal).then(result => {
+      if (controller.signal.aborted) return
+      items = result
+      error = ''
+    }).catch(e => {
+      if (controller.signal.aborted) return
+      items = undefined
+      error = message(e)
+    })
+    return () => controller.abort()
+  })
+
+  async function setAside(id: string) {
+    failure = ''
+    saving = id
+    try {
+      await api('/runs/' + id + '/set-aside', {}, AbortSignal.timeout(15000))
+    } catch (e) {
+      failure = message(e)
+    } finally {
+      await ws.refresh()
+      saving = ''
+    }
+  }
+</script>
+
+<div class="scope small dim">Your agents on this server</div>
+{#if ws.stale}
+  <p class="small warn" role="status">Reconnecting…</p>
+{:else if items}
+  {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
+  {#each groups as group (group.key)}
+    {const rows = $derived(items[group.key])}
+    {const total = $derived(items.totals[group.key])}
+    <section aria-label={group.title}>
+      <h3 class="row">
+        {#if group.key === 'questions'}<MessageCircleQuestionMark size={17} class="accent"/>{/if}
+        {group.title} <span class="mono dim">{total}</span>
+        {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
+      </h3>
+      {#if rows.length < total}
+        <p class="dim small">Showing the latest {rows.length} of {total}</p>
+      {/if}
+      {#each rows as item (item.id)}
+        {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
+        <article class={['surface', { question: !!item.question }]}>
+          <div class="row wrap meta small dim">
+            <span class="row source">
+              {#if item.role === 'OPS'}
+                <Server size={14}/>
+                <strong>DevOps</strong>
+              {:else}
+                <FolderGit2 size={14}/>
+                <strong>{item.project_name}</strong>
+              {/if}
+            </span>
+            <span class="row">
+              <span class="mono">{item.role}</span>
+              {#if item.role !== 'OPS' && item.kind === 'ask'}<span>{item.setup ? 'Manage' : 'Ask'}</span>{/if}
+              <time datetime={item.updated_at} title={timestamp(item.updated_at, true)}>{timestamp(item.updated_at)}</time>
+            </span>
+          </div>
+          <h4>{item.kind === 'ask' ? item.title : workLabel(item)}</h4>
+          {#if item.feature_ref}<div class="small dim">{featureLabel(item.feature_ref)}</div>{/if}
+          {#if item.question}
+            <p>{item.question}</p>
+          {:else if item.progress && item.progress.toLowerCase() !== item.status}
+            <p class="small dim">{item.progress}</p>
+          {/if}
+          <div class="row actions">
+            {#if item.live_question_id && item.expires_ms}
+              {const seconds = $derived(Math.ceil((item.expires_ms - now()) / 1000))}
+              <button class="link open" onclick={() => visit(item)}>{seconds > 0 ? 'Answer in chat' : 'Open chat'} <ArrowRight size={14}/></button>
+              <QuestionTime {seconds}/>
+            {:else if item.question}
+              <button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>
+              {#if item.kind !== 'ask'}
+                <button class="link" onclick={() => visit(item, true)}>Review</button>
+              {/if}
+              <button class="link aside" title="Hide this question here and keep it in chat" disabled={!!saving}
+                onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
+            {:else}
+              <Status status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
+              <button class="link open" onclick={() => visit(item, review)}>
+                {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
+              </button>
+            {/if}
+          </div>
+        </article>
+      {:else}
+        <p class="dim small">{group.empty}</p>
+      {/each}
+    </section>
+  {/each}
+{:else if error}
+  <p class="alert" role="alert">{error}</p>
+  <button class="btn" onclick={() => ws.refresh()}>Try again</button>
+{:else}
+  <p class="small dim" role="status">Loading your work…</p>
+{/if}
+
+<style>
+  .scope { margin-bottom: 18px }
+  .alert { margin-bottom: 12px }
+  section { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px }
+  section + section { margin-top: 22px }
+  h3 .mono { font-weight: 500; font-size: 12px }
+  h3 small { margin-left: auto; font-weight: 400 }
+  article { padding: 12px 14px 6px; position: relative; overflow-wrap: anywhere }
+  article:hover { border-color: var(--edge) }
+  .meta { gap: 3px 7px; font-size: 11.5px }
+  .meta .row { gap: 7px }
+  .source { align-items: flex-start; margin-right: auto }
+  .source :global(svg) { margin-top: 2px }
+  .meta strong { color: var(--soft); font-size: 12px }
+  time { font-variant-numeric: tabular-nums }
+  h4 { margin: 6px 0 3px; font-size: 13.5px }
+  .question { border-color: var(--blue-edge) }
+  .question:hover { border-color: var(--accent) }
+  .question h4 { color: var(--dim); font-size: 12px; font-weight: 450 }
+  .question p { font-weight: 500; margin: 5px 0 }
+  .actions { justify-content: space-between; gap: 12px }
+  .link { min-height: 34px }
+  .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
+  .link:not(.open) { position: relative }
+  .aside { margin-left: auto; color: var(--dim) }
+  @media (max-width: 600px) {
+    .link { min-height: 40px }
+    article { padding: 12px 12px 4px }
+  }
+</style>

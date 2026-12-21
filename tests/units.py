@@ -1,0 +1,258 @@
+"""Private, bounded planned work units in one disposable calculator checkout."""
+from pathlib import Path
+import uuid
+import time
+
+
+def exercise(h, project):
+    request, wait, sql = h.request, h.wait_for, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
+    runs = url+"/runs"
+    team = {**project, "mode":"team"}
+    request(url,team)
+    codex = {"provider":"codex","workload":"big","model":"standard"}
+    claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
+    body = {"kind":"sprint","selection":claude,"reviewer":codex,"planner":claude,"max_units":3}
+
+    def launch(prompt, **extra):
+        return request(runs,{**body,"prompt":prompt,**extra})
+
+    def verify(prompt, status="verified", **extra):
+        return wait(launch(prompt,**extra),status)
+
+    def usage(row):
+        return sql(f"""SELECT string_agg(step,',' ORDER BY recorded_at)
+                      FROM model_usage WHERE run_id='{row['id']}'""")
+
+    def ordered(row):
+        return sorted(row["delivery"]["units"],key=lambda u:u["order"])
+
+    def states(row):
+        return [u["state"] for u in ordered(row)]
+
+    def count(row,table):
+        return int(sql(f"SELECT count(*) FROM {table} WHERE run_id='{row['id']}'"))
+
+    def active(turn,unit):
+        return h.await_input(turn,lambda row:row["delivery"].get("active_unit")==unit and row["input_open"])
+
+    # PLN array order differs from execution. The only editing session
+    # resumes with the previous edit still on disk, in the same checkout.
+    key = str(uuid.uuid4())
+    prompt = "UNITS_CHAIN PLN_ESTIMATE"
+    row = verify(prompt,request_id=key,max_units=5)
+    d = row["delivery"]
+    assert usage(row)=="plan,unit2,unit3,unit1,review,conclusion"
+    assert d["max_units"]==5 and not d.get("active_unit") and d["plan"]["estimate_minutes"]==[2,5]
+    assert [u["id"] for u in d["units"]]==[1,2,3] and states(row)==["done"]*3
+    report, fix, tests = ordered(row)
+    assert [u["id"] for u in ordered(row)]==[2,3,1]
+    assert [u["requires"] for u in ordered(row)]==[[],[2],[3]]
+    assert report["kind"]=="report" and "subtracts" in report["summary"]
+    assert report["before"]==d["plan"]["tree"]==report["after"]==fix["before"]
+    assert fix["before"]!=fix["after"]==tests["before"]!=tests["after"]==d["rounds"][0]["tree"]
+    assert [u["resumed"] for u in ordered(row)]==[False,False,True]
+    assert all(u["started_ms"]<=u["ended_ms"] and u["summary"] in row["answer"] for u in ordered(row))
+    assert report["ended_ms"]<=fix["started_ms"] and fix["ended_ms"]<=tests["started_ms"]
+    assert all(u["developer"]["provider"]=="claude" for u in ordered(row))
+    assert [u["step"] for u in request("models")["recent"][:6]]==usage(row).split(",")[::-1]
+    assert "test_total.py" in row["diff"] and "calculator.py" in row["diff"]
+    assert "a - b" in Path(project["path"],"calculator.py").read_text()
+    assert count(row,"delivery_patches")==0 and count(row,"delivery_documents")==1
+    board=next(r for r in request("state?project="+pid)["sprints"] if r["id"]==row["id"])
+    assert all(set(u).isdisjoint({"task","summary","before","after"}) for u in ordered(board))
+    request("state?review="+row["id"],remote=h.USER,status=404)
+    assert launch(prompt,request_id=key,max_units=5)["id"]==row["id"]
+    request(runs,{**body,"prompt":prompt,"request_id":key},status=409)
+    print("✓ 2→3→1 dependency order, isolated investigation, compatible session reuse, combined receipt and private retry",flush=True)
+
+    # Real checked Git patches and two loopback exercises. One fix and one
+    # release of project-facing records for the cumulative change.
+    import drive
+    def configure(script="",check=h.CHECK):
+        target=next(e for e in request(url+"/environments")["environments"] if e["id"]==project["machine_id"])
+        request(url+"/environments",{"action":"configure","id":target["id"],"revision":target["settings_revision"],
+            "verify":check,"live_drive":script,"activate":True,"packs":[]})
+    configure(drive.HTTP,h.CHECK+"\npython3 -B test_total.py")
+    turn=launch("UNITS_CHAIN UNITS_STEER REV_REPAIR REV_LOW",selection=codex,reviewer=claude,live_drive=True)
+    steer="runs/"+turn["id"]+"/steer"
+    a=active(turn,3)
+    assert request("runs/"+turn["id"]+"/activity")["active_unit"]==3
+    assert states(a)==["done","active","pending"]
+    first={**h.update("Preserve cents and finish now"),"unit":3,"stage":"development","round":1}
+    request(steer,h.update("Draft with no recipient"),status=409)
+    assert request(steer,first)["unit"]==3
+    b=active(turn,1)
+    assert states(b)==["done","done","active"] and "calculator.py" in b["diff"]
+    assert request(steer,first)=={"id":first["id"],"status":"accepted","unit":3}
+    request(steer,{**first,"id":str(uuid.uuid4())},status=409)
+    request(steer,{**first,"id":str(uuid.uuid4()),"unit":1,"stage":"repair"},status=409)
+    assert h.cli("steer",turn["id"],"Use fractional values and finish now","--unit","1")["unit"]==1
+    full=wait(turn,"verified")
+    assert [i["unit"] for i in full["inputs"]]==[3,1]
+    assert all(i["status"]=="accepted" and i["provider"]=="codex" for i in full["inputs"])
+    assert request(steer,first)["status"]=="accepted"
+    assert usage(full)=="plan,unit2,unit3,unit1,review,repair,recheck,conclusion"
+    assert count(full,"delivery_patches")==count(full,"delivery_flags")==count(full,"delivery_documents")==1
+    initial,repair=full["delivery"]["rounds"]
+    assert initial["tree"]==ordered(full)[-1]["after"]!=repair["tree"]
+    for i,r in enumerate((initial,repair),1):
+        assert r["check"]=="passed" and r["drive"]["passed"] and "Live result: 5" in r["drive"]["log"]
+        assert ("Original" if i==1 else "Repaired") in r["drive"]["log"]
+        patch=request(f"runs/{full['id']}/patch?round={i}",raw=True)[1]
+        assert b"test_total.py" in patch and (b"test_add.py" in patch)==(i==2)
+    configure()
+    print("✓ Unit-bound steering with retries, cumulative patches and Live drive, one grouped fix, flag and conclusion",flush=True)
+
+    for marker in ("UNITS_INVALID","UNITS_MISSING","UNITS_DUPLICATE","UNITS_REPORT_ONLY","UNITS_UNKNOWN",
+                   "UNITS_MALFORMED","UNITS_OVERSIZED","UNITS_CHAIN"):
+        invalid=verify(marker,"blocked",max_units=2)
+        assert usage(invalid)=="plan" and not invalid["diff"] and not invalid["delivery"]["rounds"]
+    infeasible=verify("PLN_IMPOSSIBLE UNITS_INVALID","blocked")
+    assert usage(infeasible)=="plan" and "unavailable" in infeasible["delivery"]["plan"]["reason"]
+    for changes in ({"max_units":0},{"max_units":6},{"planner":None},{"kind":"build","planner":None}):
+        request(runs,{**body,"prompt":"Invalid permission",**changes},status=400)
+    for marker in ("UNITS_ONE","UNITS_ZERO","Single development"):
+        single=verify(marker)
+        assert usage(single)=="plan,lead,review,conclusion" and not single["delivery"].get("units")
+    ordinary=wait(h.cli("run",pid,"sprint","UNITS_INDEPENDENT","--plan","--max-units","3",
+                        "--plan-provider","codex","--review-provider","codex","--provider","claude"),"verified")
+    assert usage(ordinary)=="plan,unit1,unit2,review,conclusion" and ordered(ordinary)[1]["requires"]==[]
+    print("✓ Launch ceiling, malformed graphs, infeasibility, ordinary single DEV choice and independent units",flush=True)
+
+    # Live usage reported by DEV after its first unit governs the next
+    # authorized unit, including an investigation preceding all edits.
+    def preset(allow):
+        request(url+"/presets",{"role":"DEV",**codex,
+            "fallback":{"provider":"claude","model":"sonnet","allow_unknown":allow}})
+    def reset():
+        sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
+    auto={"workload":"big"}
+    preset(True)
+    for chain in ("UNITS_PAIR","UNITS_CHAIN"):
+        prior=request(runs,{"kind":"ask","prompt":"Remember TOTALS_CHECK_CONTEXT","selection":codex})
+        wait(prior,"complete")
+        routed=verify(chain+" UNITS_ROUTE UNITS_CONTEXT",selection=auto,reviewer=claude,conversation_id=prior["conversation_id"])
+        units=ordered(routed)
+        assert routed["provider"]==units[0]["developer"]["provider"]=="codex"
+        assert all(u["developer"]["provider"]=="claude" and "90%" in u["route_reason"] for u in units[1:])
+        assert not units[1]["resumed"] and (len(units)==2 or units[2]["resumed"])
+        assert routed["delivery"]["rounds"][0]["developer"]["provider"]=="claude"
+        assert sql(f"SELECT session_id IS NULL FROM runs WHERE id='{routed['id']}'")=="t"
+        reset()
+    prior=verify("UNITS_PAIR TOTALS_CHECK_CONTEXT",selection=auto,reviewer=claude)
+    routed=verify("UNITS_PAIR UNITS_ROUTE UNITS_CONTEXT",selection=auto,reviewer=claude,conversation_id=prior["conversation_id"])
+    assert [u["resumed"] for u in ordered(routed)]==[True,False]
+    reset()
+    preset(False)
+    blocked=verify("UNITS_PAIR UNITS_ROUTE","blocked",selection=auto,reviewer=claude)
+    assert states(blocked)==["done","pending"] and usage(blocked)=="plan,unit1" and "unknown" in blocked["progress"]
+    assert "calculator.py" in blocked["diff"] and not blocked["delivery"]["rounds"]
+    manual=verify("UNITS_PAIR UNITS_ROUTE",selection=codex,reviewer=claude)
+    assert [u["developer"]["provider"] for u in ordered(manual)]==["codex"]*2
+    reset()
+    request(url+"/presets",{"role":"DEV","provider":"codex","workload":"big"})
+    print("✓ Live reserve after edit and investigation, clean DEV context on fallback, manual override and unknown quota stop",flush=True)
+
+    # A decision is terminal and still present in chat after a new answer.
+    for marker,steps in (("UNITS_QUESTION UNITS_LONG","plan,unit1"),
+                         ("UNITS_CHAIN UNITS_REPORT_QUESTION","plan,unit2")):
+        stopped=verify(marker,"blocked",selection=codex)
+        assert usage(stopped)==steps and not stopped["delivery"]["rounds"] and not count(stopped,"delivery_documents")
+        assert states(stopped)==["stopped"]+["pending"]*(len(ordered(stopped))-1)
+        question=stopped["question"]
+        assert stopped["answer"].endswith("Question for you: "+question)
+        assert len(ordered(stopped)[0]["summary"].encode())<=8192
+        assert bool(stopped["diff"])==("UNITS_LONG" in marker)
+        current=next(q for q in request("check-in")["questions"] if q["id"]==stopped["id"])
+        assert current["question"]==question
+        answer=wait(request(runs,{"kind":"ask","conversation_id":stopped["conversation_id"],
+                                   "prompt":"repeat context","selection":claude}),"complete")
+        assert question in answer["answer"] and not answer["context_stats"]["resumed"]
+        assert all(q["id"]!=stopped["id"] for q in request("check-in")["questions"])
+    empty=verify("UNITS_CHAIN UNITS_EMPTY","blocked")
+    assert usage(empty)=="plan,unit2,unit3,unit1" and not empty["diff"] and "No integrated patch" in empty["progress"]
+    assert "subtracts" in empty["answer"] and states(empty)==["done"]*3 and not count(empty,"delivery_documents")
+    trailing=verify("UNITS_TRAILING")
+    assert ordered(trailing)[-1]["kind"]=="report" and ordered(trailing)[-1]["before"]==ordered(trailing)[-1]["after"]
+    assert sql(f"SELECT session_id IS NULL FROM runs WHERE id='{trailing['id']}'")=="t"
+    print("✓ Long questions survive follow-up history, investigation stop, empty candidate blocked and trailing report isolated",flush=True)
+
+    # The inspection copy is disposable. Editing it invalidates a report.
+    # A separate edit to the real checkout stops the next assignment while
+    # retaining the completed investigation against the previous snapshot.
+    scratch=h.state/"runner-scratch"
+    corrupt=verify("UNITS_CHAIN UNITS_MUTATE_REPORT","blocked")
+    assert states(corrupt)==["stopped","pending","pending"] and "Review copy changed" in corrupt["progress"],corrupt
+    assert "a - b" in Path(corrupt["worktree"],"calculator.py").read_text()
+    turn=launch("UNITS_CHAIN UNITS_DELAY_REPORT")
+    held=h.await_input(turn,lambda row:row["delivery"].get("active_unit")==2 and any(scratch.rglob("changes.patch")))
+    assert not held["input_open"]
+    request("runs/"+turn["id"]+"/steer",{**h.update("Do this instead"),"unit":2},status=409)
+    private=Path(held["worktree"])
+    assert private.parent==h.state/"worktrees"
+    (private/"unrelated.txt").write_text("Concurrent edit")
+    changed=wait(turn,"blocked")
+    assert states(changed)==["stopped","pending","pending"] and "Candidate changed" in changed["progress"]
+    assert usage(changed)=="plan,unit2" and not count(changed,"delivery_documents")
+    assert (private/"unrelated.txt").read_text()=="Concurrent edit"
+    print("✓ Confined report rejects steering and mutation, concurrent worktree edit stops dispatch",flush=True)
+
+    for action in ("cancel","settings","restart"):
+        # Stop in unit two of three, leaving the regression test report pending.
+        turn=launch("UNITS_TRAILING UNITS_STEER",selection=codex,reviewer=claude,request_id=str(uuid.uuid4()))
+        active(turn,1)
+        path="runs/"+turn["id"]
+        correction={**h.update("Keep cents and finish now"),"unit":1}
+        request(path+"/steer",correction)
+        saved=active(turn,2)
+        assert usage(turn)=="plan,unit1" and "calculator.py" in saved["diff"]
+        if action=="cancel":
+            request(path+"/cancel",{})
+        elif action=="settings":
+            configure(check="exit 9")
+        else:
+            h.daemon.kill()
+            h.daemon.wait(timeout=10)
+            h.launch()
+        row=wait(turn,"cancelled" if action=="cancel" else "blocked")
+        assert states(row)==["done","stopped","pending"] and not row["delivery"].get("active_unit")
+        assert usage(row)=="plan,unit1" and not row["delivery"]["rounds"] and not count(row,"delivery_documents")
+        assert row["diff"]==saved["diff"] and row["answer"]==saved["answer"] and not row["input_open"]
+        assert request(path+"/steer",correction)["status"]=="accepted"
+        assert not Path(row["worktree"],"test_total.py").exists()
+        assert bool(ordered(row)[1]["ended_ms"])==(action!="restart")
+        if action=="settings":
+            configure()
+        if action=="restart":
+            assert "host stopped" in row["progress"] and not list(scratch.iterdir())
+            assert request(path+"/patch",raw=True)[1].decode()==saved["diff"]
+    print("✓ Cancel, changed dev settings and hard restart keep the prior patch, steering and usage without new turns",flush=True)
+
+    # The owner's session cannot inspect the invited operator's private unit
+    # history. Losing the grant closes the active edit and keeps the rest idle.
+    profile=Path(request("connections/profile",{"login":h.USER})["home"])
+    assert profile.parent==h.state/"profiles"
+    (profile/"connected").touch()
+    guest=request(runs,{**body,"prompt":"UNITS_TRAILING UNITS_SECOND_HOLD","selection":codex},remote=h.USER)
+    review="state?review="+guest["id"]
+    request(review,status=404)
+    for _ in range(150):
+        private=request(review,remote=h.USER)["runs"][-1]
+        if private["input_open"] and private["delivery"].get("active_unit")==2:
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError(private)
+    request(url+"/members",{"login":h.USER,"role":"remove"})
+    for _ in range(120):
+        if sql(f"SELECT status FROM runs WHERE id='{guest['id']}'")=="cancelled":
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError(guest)
+    request(review,remote=h.USER,status=403)
+    assert usage(guest)=="plan,unit1" and not count(guest,"delivery_documents")
+    assert sql(f"SELECT delivery#>>'{{units,1,state}}' FROM runs WHERE id='{guest['id']}'")=="stopped"
+    print("✓ Access revocation while editing a private candidate closes the unit and stops the sprint",flush=True)

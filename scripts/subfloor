@@ -1,0 +1,325 @@
+#!/usr/bin/env bash
+# Host lifecycle. Keep the desktop's lifetime independent of both services.
+set -euo pipefail
+caller=$PWD
+cd "$(dirname "$0")/.."
+source scripts/env
+unset SF_TRIAL_CLI
+if [[ ${1:-} == cli && ${2:-} == job ]]; then shift; exec scripts/sc "$@"; fi
+if [[ ${1:-} == cli ]]; then shift; cd "$caller"; exec "$SF_CLI" "$@"; fi
+if [[ ${1:-} == desktop ]]; then
+    [[ -x "$SF_CLIENT" ]] || { echo "Build the desktop client first." >&2; exit 1; }
+    # Connecting to a different server needs no local database or daemon.
+    server_file="${XDG_CONFIG_HOME:-$HOME/.config}/dev.subfloor.desktop/server"
+    target="${SUBFLOOR_URL:-}"
+    if [[ -z "$target" && -r "$server_file" ]]; then target=$(<"$server_file"); fi
+    if [[ -n "$target" && "${target%/}" != "http://127.0.0.1:$SF_PORT" ]]; then
+        unset SF_DATABASE_URL
+        exec "$SF_CLIENT"
+    fi
+fi
+umask 077
+# Applications launched from the desktop may not inherit a login shell's PATH.
+export PATH="$PATH:$HOME/.local/bin"
+if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
+    export PATH="$(pg_config --bindir):$PATH"
+fi
+# Never target another project's generic connection string or PostgreSQL service.
+unset DATABASE_URL PGSERVICE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD
+
+action=${1:-start}
+trial=false
+app_name="Subfloor Next"
+refuse() {
+    echo "$1" >&2
+    if [[ $action == desktop ]] && command -v notify-send >/dev/null; then
+        notify-send "$app_name" "$1" 2>/dev/null || true
+    fi
+    exit 1
+}
+valid_trial_port() {
+    [[ $1 =~ ^[1-9][0-9]{3,4}$ ]] && (( $1 >= 1024 && $1 <= 65535 ))
+}
+if [[ $action == trial ]]; then
+    trial=true
+    app_name="Subfloor Next Trial"
+    action=${2:-start}
+    if [[ $action == cli ]]; then
+        if [[ -z ${3:-} ]]; then echo 'Usage: scripts/subfloor trial cli COMMAND ...' >&2; exit 2; fi
+    elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|install|status|stop)$ ]]; then
+        echo 'Usage: scripts/subfloor trial [start|desktop|install|status|stop] or trial cli COMMAND ...' >&2
+        exit 2
+    fi
+    if [[ $action == desktop && ! -x $SF_CLIENT ]]; then refuse "Build the desktop client first."; fi
+    ordinary_port=$SF_PORT
+    SF_PORT=${SF_TRIAL_PORT-39171}
+    valid_trial_port "$SF_PORT" || refuse "Choose a numeric SF_TRIAL_PORT from 1024 to 65535."
+    stop_command="SF_TRIAL_PORT=$SF_PORT ./scripts/subfloor trial stop"
+    if [[ -n ${XDG_STATE_HOME:-} ]]; then
+        printf -v stop_command 'XDG_STATE_HOME=%q %s' "$XDG_STATE_HOME" "$stop_command"
+    fi
+
+    # Keep the operator's provider tools, but start a separate local installation.
+    unset SF_DATABASE_URL SF_TAILNET_HOST SF_OWNER SUBFLOOR_URL SF_PG_SOCKET SF_TRIAL_PORT
+    unset SF_ALLOW_HARNESS_UPDATES SF_STARTUP_HARNESS_UPDATES SF_GITHUB_EVENTS_CONFIG SF_NTFY_CONFIG
+    unset "${!PG@}"
+    SF_WEB="$PWD/web/dist/$SF_VERSION"
+    base=${XDG_STATE_HOME:-$HOME/.local/state}
+    [[ $base == /* ]] || refuse "Use an absolute XDG_STATE_HOME for the trial."
+    base=$(realpath -m -- "$base")
+    directory="${base%/}/subfloor-next-trial"
+    for path in "$SF_STATE" "$base/subfloor-next"; do
+        ordinary=$(realpath -m -- "$path")
+        if [[ -L $directory || $ordinary/ == "$directory/"* || $directory/ == "$ordinary/"* ]]; then
+            refuse "Choose a separate XDG_STATE_HOME for the trial. Its directory overlaps ordinary state or is a link."
+        fi
+    done
+    SF_STATE=$directory
+    if [[ ( $action == stop || $action == status || $action == cli ) && ! -e $SF_STATE ]]; then
+        if [[ $action == stop ]]; then echo "No trial in $SF_STATE."; exit 0; fi
+        refuse "No trial in $SF_STATE."
+    fi
+fi
+
+if [[ $action == install && -L ${SF_STATE%/} ]]; then
+    refuse "Unexpected link at SF_STATE. Use the original private state directory."
+fi
+if [[ $action != cli ]]; then mkdir -p "$SF_STATE"; fi
+SF_STATE=$(realpath "$SF_STATE")
+export SF_STATE
+if [[ $(stat -c '%u:%a' "$SF_STATE") != "$(id -u):700" ]]; then
+    echo "Expected a private SF_STATE owned by you with permissions 0700" >&2
+    exit 1
+fi
+pgdata="$SF_STATE/postgres"
+socket="$SF_STATE/pg"
+marker="$SF_STATE/.subfloor-trial"
+adopt=false
+started_db=false
+local_db=true
+if [[ -n ${SF_DATABASE_URL:-} ]]; then local_db=false; fi
+start_db() {
+    if ! "$local_db"; then return; fi
+    for tool in initdb pg_ctl pg_isready; do
+        command -v "$tool" >/dev/null || { echo "Install the PostgreSQL server tools ($tool missing)." >&2; exit 1; }
+    done
+    mkdir -p "$socket"
+    if (( ${#socket} > 88 )); then
+        if "$trial"; then refuse "Use a shorter XDG_STATE_HOME for the trial (Unix socket path limit)."; fi
+        refuse "Use a shorter path for SF_STATE (Unix socket path limit)."
+    fi
+    if [[ ! -s "$pgdata/PG_VERSION" ]]; then
+        initdb -D "$pgdata" --encoding=UTF8 --locale=C --auth-local=peer --auth-host=reject >/dev/null
+        cat >> "$pgdata/postgresql.conf" <<'PG'
+listen_addresses = ''
+max_connections = 16
+shared_buffers = '32MB'
+work_mem = '2MB'
+jit = off
+PG
+    fi
+    if ! pg_ctl -D "$pgdata" status >/dev/null; then
+        # The private socket directory is the only database listener.
+        # pg_ctl invokes a shell for -o, so pass the path via the environment.
+        export SF_PG_SOCKET="$socket"
+        started_db=true
+        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET"' -w start 9<&-
+    fi
+    export PGHOST="$socket" PGPORT=5432 PGUSER="$(id -un)"
+    export SF_DATABASE_URL="postgresql:///postgres"
+}
+stop_db() {
+    if "$local_db" && pg_ctl -D "$pgdata" status &>/dev/null; then pg_ctl -D "$pgdata" -m fast -w stop; fi
+}
+pidfile="$SF_STATE/subfloord.pid"
+check_daemon() {
+    [[ -s "$pidfile" ]] || return 1
+    pid=$(<"$pidfile")
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || refuse "Invalid subfloord.pid. Check the running server and SF_STATE."
+    [[ -e /proc/$pid/exe ]] || return 1
+    # A stale PID may point to a different personal server, even from this build.
+    if ! grep -zFxq "SF_STATE=$SF_STATE" "/proc/$pid/environ" ||
+       ! grep -zFxq "SF_PORT=$SF_PORT" "/proc/$pid/environ"; then
+        refuse "Daemon PID $pid does not match SF_STATE and SF_PORT. Check the original settings and subfloord.pid."
+    fi
+    [[ /proc/$pid/exe -ef "$SF_HOST" ]] && return 0
+    # A rebuild can replace the binary in place. Allow an explicit stop there.
+    if [[ $action == stop && $(readlink "/proc/$pid/exe") == "$SF_HOST (deleted)" ]]; then return 0; fi
+    if "$trial"; then refuse "Another trial build is running. When idle, run $stop_command from the original installation."; fi
+    refuse "Another Subfloor build is running. When idle, quit the tray app and run ./scripts/subfloor stop from the original installation. Back up SF_STATE and the database before starting $SF_VERSION."
+}
+check_trial_state() {
+    # Under the lifecycle lock, claim only empty directories. Never follow a
+    # redirected socket, data directory, log or pidfile into another server.
+    local entries path postmaster="$pgdata/postmaster.pid" dbpid
+    shopt -s dotglob nullglob
+    entries=("$SF_STATE"/*)
+    for path in "${entries[@]}" "$postmaster" "$SF_STATE/desktop"/{config,data,cache}; do
+        [[ ! -L $path ]] || refuse "Unexpected link at $path. Check the trial directory."
+    done
+    if [[ -f $marker ]]; then
+        recorded_port=$(<"$marker")
+        valid_trial_port "$recorded_port" || refuse "Invalid trial port in $marker. Check the trial directory."
+        if [[ $recorded_port != "$SF_PORT" && ( -e $pidfile || -e $postmaster ) ]]; then
+            refuse "Use the same SF_TRIAL_PORT=$recorded_port as when you started the trial."
+        fi
+    elif (( ${#entries[@]} )); then
+        refuse "$SF_STATE already contains other data. Choose a separate XDG_STATE_HOME for the trial."
+    fi
+    if [[ -e $postmaster ]]; then
+        read -r dbpid < "$postmaster" && [[ $dbpid =~ ^[1-9][0-9]*$ ]] &&
+            [[ ! -d /proc/$dbpid || ( /proc/$dbpid/cwd -ef $pgdata && $(<"/proc/$dbpid/comm") == postgres ) ]] ||
+            refuse "PostgreSQL PID does not match the trial database. Check $postmaster."
+    fi
+}
+trial_port_free() {
+    # Test the bind without sending an HTTP request to an unknown listener.
+    python3 -IS - "$SF_PORT" <<'PY'
+import socket, sys
+with socket.socket() as sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", int(sys.argv[1])))
+    except OSError:
+        sys.exit(1)
+PY
+}
+status() {
+    # A listener can win a race during initdb. Only query our daemon.
+    if "$trial" || "$adopt"; then
+        python3 -IS - "$pid" "$SF_PORT" <<'PY' || return 1
+import os, socket, sys
+proc = "/proc/" + sys.argv[1]
+loopback = int.from_bytes(socket.inet_aton("127.0.0.1"), sys.byteorder)
+addr = "%08X:%04X" % (loopback, int(sys.argv[2]))
+try:
+    with open(proc + "/net/tcp") as table:
+        sockets = {"socket:[%s]" % row[9] for row in map(str.split, table)
+                   if row[1] == addr and row[3] == "0A"}
+    for fd in os.scandir(proc + "/fd"):
+        try:
+            if os.readlink(fd) in sockets:
+                sys.exit(0)
+        except FileNotFoundError:
+            pass
+except OSError:
+    pass
+sys.exit(1)
+PY
+    fi
+    curl -q --noproxy '*' -sf --max-time "${1:-2}" "http://127.0.0.1:$SF_PORT/api/status"
+}
+stop_daemon() {
+    if check_daemon; then
+        kill -TERM "$pid"
+        for _ in {1..180}; do if [[ ! -e /proc/$pid/exe ]]; then break; fi; sleep .1; done
+        if [[ -e /proc/$pid/exe ]]; then refuse "Still shutting down"; fi
+    fi
+    if [[ -f "$pidfile" ]]; then unlink "$pidfile"; fi
+}
+failed_start() {
+    stop_daemon
+    if "$started_db"; then stop_db; fi
+}
+boot() {
+    [[ -x "$SF_HOST" && -f "$SF_WEB/index.html" ]] || { echo "Run scripts/build first" >&2; exit 1; }
+    if check_daemon; then
+        status >/dev/null ||
+            refuse "Daemon is running but unavailable on port $SF_PORT. Check SF_PORT or service logs."
+        return
+    fi
+    if "$trial" || "$adopt"; then
+        trial_port_free || refuse "Another server already uses port $SF_PORT. Choose a free SF_TRIAL_PORT for the trial."
+        if "$trial"; then echo "$SF_PORT" > "$marker"; fi
+        trap failed_start EXIT
+    elif curl -q --noproxy '*' -s --max-time 1 "http://127.0.0.1:$SF_PORT/api/status" >/dev/null; then
+        refuse "Another server already uses port $SF_PORT. Check SF_STATE and SF_PORT."
+    fi
+    start_db
+    nohup "$SF_HOST" 9<&- </dev/null >>"$SF_STATE/daemon.log" 2>&1 &
+    local pid=$!
+    echo "$pid" > "$pidfile"
+    for _ in {1..100}; do
+        if ! kill -0 "$pid" 2>/dev/null; then break; fi
+        if [[ /proc/$pid/exe -ef "$SF_HOST" ]] && status 1 >/dev/null; then
+            if "$adopt"; then unlink "$marker"; fi
+            trap - EXIT
+            return
+        fi
+        sleep .1
+    done
+    tail -n 10 "$SF_STATE/daemon.log" >&2
+    exit 1
+}
+# Serialize local lifecycle commands, including first-time database setup.
+# Close descriptor 9 in each long-lived child so it never holds this lock.
+exec 9<"$SF_STATE"
+python3 -ISc 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+if "$trial"; then
+    check_trial_state
+    if [[ $action != stop && $action != status && ( $SF_PORT == 39170 || $SF_PORT == "$ordinary_port" ) ]]; then
+        refuse "Choose a free SF_TRIAL_PORT different from the ordinary server's port."
+    fi
+    if [[ $action == cli ]]; then
+        check_daemon || refuse "Trial daemon is not running. Start the trial first."
+        status >/dev/null || refuse "Trial daemon unavailable on port $SF_PORT."
+        shift 2
+        # Pin the global flag so a second --port is rejected by sf. The job
+        # client takes only the verified SF_PORT from the environment.
+        command=("$SF_CLI" --port "$SF_PORT")
+        if [[ $1 == job ]]; then command=(python3 -IS "$PWD/scripts/sc"); fi
+        cd "$caller"
+        # Descriptor 8 identifies this process even after PID reuse. Clients
+        # check it under a shared lock per request, never while awaiting input.
+        export SF_TRIAL_CLI=1
+        exec "${command[@]}" "$@" 8<"/proc/$pid" 9<&-
+    fi
+elif [[ -f $marker ]]; then
+    # An explicit ordinary start on the stopped trial's state and port
+    # keeps that database in place and retires the trial after a healthy boot.
+    check_trial_state
+    if [[ $action != start || $SF_PORT != "$recorded_port" || -e $pidfile || -e "$pgdata/postmaster.pid" ]] || ! "$local_db"; then
+        refuse "This is trial state. Stop the trial first. To keep it, use start with the trial's SF_STATE and SF_PORT and unset SF_DATABASE_URL."
+    fi
+    adopt=true
+fi
+case "$action" in
+    install)
+        # Keep the state lock through validation, shutdown and menu replacement.
+        source scripts/install-launcher ;;
+    start|desktop)
+        boot
+        if "$trial"; then
+            echo "Open the trial at http://127.0.0.1:$SF_PORT"
+            echo "Private app state in $SF_STATE. Work uses your local files and provider accounts."
+            echo "When idle, stop with $stop_command"
+        else
+            echo "Subfloor is running at http://127.0.0.1:$SF_PORT"
+        fi
+        if [[ $action == desktop ]]; then
+            export SUBFLOOR_URL="http://127.0.0.1:$SF_PORT/"
+            unset SF_DATABASE_URL
+            if "$trial"; then
+                # Only the client gets a private WebKit profile and chooser.
+                unset PGHOST PGPORT PGUSER SF_PG_SOCKET
+                export XDG_CONFIG_HOME="$SF_STATE/desktop/config"
+                export XDG_DATA_HOME="$SF_STATE/desktop/data"
+                export XDG_CACHE_HOME="$SF_STATE/desktop/cache"
+                mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+                exec "$SF_CLIENT" --trial 9<&-
+            fi
+            exec "$SF_CLIENT" 9<&-
+        fi ;;
+    serve) start_db; exec "$SF_HOST" 9<&- ;;
+    db) start_db ;;
+    status)
+        if "$trial" || [[ -s "$pidfile" ]]; then check_daemon || refuse "Daemon is not running."; fi
+        status; echo ;;
+    stop)
+        if "$trial" && ! check_daemon && [[ -s "$pgdata/postmaster.pid" ]]; then
+            trial_port_free || refuse "Missing trial PID while port $SF_PORT is in use. Check $pidfile."
+        fi
+        stop_daemon
+        stop_db ;;
+    *) echo 'Usage: scripts/subfloor [start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+esac

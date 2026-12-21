@@ -1,0 +1,37 @@
+/* The frame owns the viewport. Keep long notes usable in every original theme. */
+html { overflow-wrap: anywhere }
+.tab-panel, .deck .deck-body { overflow-wrap: anywhere }
+.layout .sidebar, .deck .slide-inner, .stat-card { min-width: 0 }
+.deck .deck-head { overflow-wrap: anywhere; min-height: max-content; padding-top: 1rem }
+.deck .deck-body { min-height: min(10rem, 35vh) }
+pre { max-width: 100%; text-align: left; overflow: auto }
+pre code { white-space: pre; font-size: max(.85rem, 13px); line-height: 1.55 }
+.reference {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .17em;
+  cursor: pointer;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+@media (max-width: 900px) {
+  .layout .main { padding: clamp(20px, 5vw, 40px); max-width: 100% }
+  .layout .sidebar .brand { margin: 0 }
+  .layout .brand-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .layout .tab-nav li { margin: 0 }
+  .layout .tab-nav button { max-width: 90vw; overflow: hidden; text-overflow: ellipsis }
+  .layout .doc-tab-heading { font-size: clamp(28px, 7vw, 42px) }
+  .layout .doc-tab-heading::before { font-size: 1em }
+}
+@media (max-width: 540px) {
+  body .stats { grid-template-columns: minmax(0, 1fr) }
+  body .deck-counter { top: 8px; right: 8px; bottom: auto }
+  .deck .deck-brand { margin: .65rem 0 }
+  .deck .deck-heading { margin-bottom: .75rem }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}

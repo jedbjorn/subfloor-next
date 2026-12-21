@@ -1,0 +1,412 @@
+/* Deck (slideshow) layout chrome. Structural + themeable via the same CSS
+   variables every theme sets on :root (--bg, --accent, --font-*, …). Content
+   inside a slide (.callout, .stats, p, h3, …) is styled by the active theme's
+   global rules — this file only lays out slides and the deck navigation. */
+
+.deck {
+	position: fixed;
+	inset: 0;
+	z-index: 1;
+	background: var(--bg);
+	overflow: hidden;
+}
+
+/* ---- slides ---- */
+.deck .slide {
+	/* Vertical bands, top to bottom: a fixed title band, the body band (fills the
+	   rest), a footer gap, then the page-numbers dock pinned at the bottom. So the
+	   body band height is deterministic per viewport: 100vh − title − footer −
+	   dock (e.g. on a 1140px screen: 1140 − 200 − 20 − 74 ≈ 846px). */
+	--deck-title-h: 200px;
+	--deck-footer-pad: 20px;
+	--deck-dock-h: 74px; /* height of the visible page-number row at the bottom */
+
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	/* No top padding — the title band starts at the true top of the slide. The
+	   bottom padding is the footer gap plus the page-numbers dock. */
+	padding: 0 clamp(2rem, 6vw, 7rem) calc(var(--deck-footer-pad) + var(--deck-dock-h));
+	opacity: 0;
+	visibility: hidden;
+	transform: scale(0.985);
+	transition:
+		opacity 0.45s ease,
+		transform 0.45s ease;
+	background: radial-gradient(120% 90% at 50% -10%, var(--bg-2), var(--bg) 60%);
+}
+.deck .slide.active {
+	opacity: 1;
+	visibility: visible;
+	transform: none;
+}
+.deck .slide-inner {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	/* The body band (.deck-body) scrolls on overflow; this wrapper only scrolls
+	   in the rare case the title band itself is taller than the viewport. */
+	overflow-y: auto;
+	text-align: center;
+}
+
+/* Title band: a fixed-height strip at the top with the title (brand + heading)
+   centred inside it. */
+.deck .deck-head {
+	flex: 0 0 var(--deck-title-h);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	width: 100%;
+}
+
+/* Body band: fills the space between the title band and the footer. Content is
+   top-aligned (sits directly under the title), max 1050px wide. Each top-level
+   block inside shrinks to its own content and centres itself in the band (see
+   the `> *` rule below) rather than filling one column. When a slide is taller
+   than the band, the band scrolls (themed scrollbar). */
+.deck .deck-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	min-width: 0;
+	width: 100%;
+	max-width: 1050px;
+	overflow-y: auto;
+	/* Long, unbreakable tokens wrap rather than widening the band; wide code
+	   blocks/tables scroll within their own boxes (pre overflow-x, .table-scroll)
+	   so the slide never grows a horizontal scrollbar. */
+	overflow-wrap: break-word;
+	text-align: center;
+}
+
+/* Every top-level block shrinks to its own content width and centres itself in
+   the band — short paragraphs, callouts, code blocks, headings, lists each sit
+   centred over the slide instead of spanning a full-width column. Text inside
+   stays centred via the deck-body text-align above. */
+.deck .deck-body > * {
+	width: fit-content;
+	margin-inline: auto;
+}
+/* Band clamp at zero specificity: a theme's own measure cap (p { max-width:
+   700px }, .stats { max-width: 68ch }, …) must keep winning, so long text keeps
+   its readable measure — as a centred box — instead of stretching to the full
+   band. Elements no theme caps still can't overflow the band. */
+:where(.deck .deck-body > *) {
+	max-width: 100%;
+}
+/* Exceptions that must keep the full band width: an <hr> carries no content, so
+   fit-content would collapse it to zero; tables need the full band for their
+   scroll box. Block figures and diagrams keep their presentation width via the
+   more specific rules below. */
+.deck .deck-body > hr,
+.deck .deck-body > .table-scroll {
+	width: 100%;
+}
+
+/* Dossier and Expose cap tables at a readable measure. Their theme margins use
+   explicit zero side values, so centre the capped table inside its full-width
+   scroll wrapper without changing the document layout. */
+.deck .table-scroll > table {
+	margin-inline: auto;
+}
+
+/* Block media fills the band width — small screenshots scale UP to the column,
+   big ones scale down, so every slide's imagery lands at the same width (the
+   sizing the themes' own `figure img { width: 100% }` was designed for). Height
+   follows the aspect ratio; a taller-than-band image scrolls with the band
+   (deck-body overflow) rather than being shrunk to fit. The figure must span
+   the band (width:auto block) — base.css's fit-content would pin it to the
+   image's natural width and stop the upscale. */
+.deck .deck-body .md-figure {
+	width: auto;
+}
+.deck .deck-body .md-figure img,
+.deck .deck-body .md-video {
+	width: 100%;
+	height: auto;
+}
+/* Images outside a block figure (inline icons, badge rows) keep their natural
+   size — just never wider than the band. */
+.deck .deck-body img {
+	max-width: 100%;
+	height: auto;
+}
+
+/* Mermaid writes an intrinsic pixel max-width onto each generated SVG. That is
+   useful in documents, but leaves portrait diagrams tiny on a slide. Give deck
+   diagrams a consistent presentation measure, while keeping enough of a tall
+   flow visible at once; results taller than the body scroll vertically. */
+.deck .deck-body > .mermaid-wrap {
+	width: min(100%, 900px);
+}
+.deck .mermaid svg {
+	width: 100% !important;
+	max-width: none !important;
+	height: auto;
+}
+
+/* Heading + brand. Body content keeps the theme's own element styling. */
+.deck .deck-brand {
+	font-family: var(--font-mono, monospace);
+	font-size: 0.72rem;
+	letter-spacing: 0.28em;
+	text-transform: uppercase;
+	color: var(--text-soft);
+	margin-bottom: 1.2rem;
+	text-align: center;
+}
+.deck .deck-heading {
+	font-family: var(--font-display, serif);
+	font-weight: 600;
+	font-size: clamp(2rem, 5vw, 3.6rem);
+	line-height: 1.05;
+	letter-spacing: -0.015em;
+	color: var(--text);
+	margin: 0 0 1.6rem;
+	text-align: center;
+}
+
+/* ---- progress bar ---- */
+.deck-progress {
+	position: fixed;
+	top: 0;
+	left: 0;
+	height: 3px;
+	background: var(--accent);
+	transition: width 0.45s ease;
+	z-index: 20;
+	box-shadow: 0 0 12px var(--accent);
+}
+
+/* ---- prev / next arrows ---- */
+.deck-arrow {
+	position: fixed;
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 15;
+	background: none;
+	border: none;
+	color: var(--text-soft);
+	font-size: 2rem;
+	line-height: 1;
+	cursor: pointer;
+	padding: 1rem;
+	opacity: 0.35;
+	transition:
+		opacity 0.2s,
+		color 0.2s;
+}
+.deck-arrow:hover {
+	opacity: 1;
+	color: var(--accent);
+}
+.deck-arrow:disabled {
+	opacity: 0.1;
+	cursor: default;
+}
+.deck-arrow.prev {
+	left: 0.5rem;
+}
+.deck-arrow.next {
+	right: 0.5rem;
+}
+
+/* ---- curved dial dock ---- */
+.deck-dock-wrap {
+	position: fixed;
+	left: 0;
+	right: 0;
+	/* Clear the iPhone home indicator (0 everywhere else). */
+	bottom: calc(0.8rem + env(safe-area-inset-bottom, 0px));
+	z-index: 18;
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+}
+.deck-dock {
+	position: relative;
+	width: min(88vw, 760px);
+	height: 6.5rem;
+	pointer-events: auto;
+}
+/* Soft glow under the centred (active) item — the dial's focal point. */
+.deck-dock::before {
+	content: '';
+	position: absolute;
+	left: 50%;
+	bottom: 0;
+	transform: translateX(-50%);
+	width: 8rem;
+	height: 6.5rem;
+	border-radius: 50%;
+	background: radial-gradient(
+		circle,
+		color-mix(in srgb, var(--accent) 16%, transparent),
+		transparent 70%
+	);
+	pointer-events: none;
+	z-index: 0;
+}
+.deck-dock-item {
+	position: absolute;
+	left: 50%;
+	bottom: 0.6rem;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.35rem;
+	border: none;
+	background: none;
+	cursor: pointer;
+	color: var(--text-soft);
+	font-family: var(--font-body, sans-serif);
+	transform-origin: bottom center;
+	transition:
+		transform 0.4s cubic-bezier(0.22, 0.61, 0.36, 1),
+		opacity 0.4s ease,
+		color 0.2s ease;
+	will-change: transform, opacity;
+	padding: 0 0.15rem;
+}
+/* Invisible hit-area expansion: the visible dock number is ~30px (scaled down
+   further for neighbours), well under the ~44px touch minimum. Items sit 60px
+   apart, so ±12px horizontal growth never overlaps the next item's target. */
+.deck-dock-item::after {
+	content: '';
+	position: absolute;
+	inset: -12px;
+}
+.deck-dock-num {
+	width: 2.2rem;
+	height: 2.2rem;
+	display: grid;
+	place-items: center;
+	border-radius: 10px;
+	background: var(--bg-3);
+	border: 1px solid var(--rule-soft);
+	font-family: var(--font-mono, monospace);
+	font-size: 0.95rem;
+	transition: all 0.15s ease;
+}
+.deck-dock-label {
+	font-size: 0.62rem;
+	letter-spacing: 0.04em;
+	opacity: 0;
+	transition: opacity 0.15s ease;
+	white-space: nowrap;
+	max-width: 7rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.deck-dock-item:hover {
+	color: var(--text);
+}
+.deck-dock-item:hover .deck-dock-label {
+	opacity: 1;
+}
+.deck-dock-item.active {
+	color: var(--accent);
+}
+.deck-dock-item.active .deck-dock-num {
+	background: var(--accent);
+	color: var(--bg);
+	border-color: var(--accent);
+	box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.deck-dock-item.active .deck-dock-label {
+	opacity: 1;
+	color: var(--accent);
+}
+
+/* ---- slide counter ---- */
+.deck-counter {
+	position: fixed;
+	bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+	right: 1.5rem;
+	z-index: 18;
+	font-family: var(--font-mono, monospace);
+	font-size: 0.8rem;
+	color: var(--text-soft);
+}
+
+/* ---- phone ---- */
+@media (max-width: 760px) {
+	.deck .slide {
+		/* Reclaim vertical room: a much shorter title band and a tighter dock
+		   so the body band gets most of a short screen. */
+		--deck-title-h: 110px;
+		--deck-dock-h: 60px;
+		padding: 0 clamp(1rem, 5vw, 2rem) calc(var(--deck-footer-pad) + var(--deck-dock-h));
+	}
+	.deck .deck-heading {
+		font-size: clamp(1.5rem, 7vw, 2.2rem);
+		margin-bottom: 1.1rem;
+	}
+	.deck .deck-brand {
+		font-size: 0.62rem;
+		margin-bottom: 0.8rem;
+	}
+	/* Edge arrows obscure the viewing window at phone width — the dock numbers
+	   (with their expanded tap targets) are the nav. Drop them. */
+	.deck-arrow {
+		display: none;
+	}
+	.deck-dock {
+		width: min(94vw, 420px);
+		height: 5rem;
+	}
+	.deck-dock-num {
+		width: 1.9rem;
+		height: 1.9rem;
+		font-size: 0.82rem;
+	}
+	.deck-counter {
+		bottom: calc(0.9rem + env(safe-area-inset-bottom, 0px));
+		right: 0.9rem;
+		font-size: 0.7rem;
+	}
+}
+
+/* Size against the actual deck pane, including the split-screen editor. */
+.deck:has(.md-graphics) {
+	container-type: inline-size;
+}
+.deck .deck-head:has(.md-graphics) {
+	position: relative;
+	padding-inline: 16%;
+}
+.deck .deck-head > .md-graphics {
+	position: absolute;
+	left: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 15%;
+}
+.deck .md-graphics picture img {
+	max-height: calc(var(--deck-title-h) * 0.75);
+}
+@container (max-width: 900px) {
+	.deck .deck-head:has(.md-graphics) {
+		padding-inline: 0;
+	}
+	.deck .deck-head > .md-graphics {
+		position: static;
+		transform: none;
+		order: 1;
+		width: min(100%, 12rem);
+		margin-block: 0 0.65rem;
+	}
+	.deck .deck-head:has(.md-graphics) .deck-heading {
+		margin-bottom: 0.45rem;
+	}
+	.deck .md-graphics picture img {
+		max-height: 3.75rem;
+	}
+	.deck .slide:has(.md-graphics) {
+		--deck-title-h: 11rem;
+	}
+}

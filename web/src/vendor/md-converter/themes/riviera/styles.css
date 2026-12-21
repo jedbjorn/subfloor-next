@@ -1,0 +1,172 @@
+/* The coastal vignette is embedded at build time for offline HTML exports. */
+.layout,
+.deck-root {
+	--radius: 0.25rem;
+}
+.sidebar {
+	padding-top: clamp(1.75rem, 6vh, 4.5rem);
+}
+.brand-name {
+	font-weight: 400;
+	text-align: center;
+}
+.brand-name::before,
+.deck .slide::before {
+	content: '';
+	display: block;
+	background: var(--artwork) center / cover;
+	border-radius: 50% 50% 3px 3px / 45% 45% 3px 3px;
+	aspect-ratio: 240 / 268;
+	width: min(100%, 22vh);
+	margin: 0 auto 1.65rem;
+	box-shadow:
+		0 0 0 5px var(--bg-2),
+		0 0 0 6px var(--rule);
+}
+.tab-nav {
+	padding-inline: 1.5rem;
+}
+.tab-nav button {
+	border-top: 1px solid var(--rule-soft);
+	padding-inline: 0.6rem;
+}
+.tab-nav button.active {
+	background: transparent;
+}
+.tab-num {
+	letter-spacing: 0.08em;
+}
+.tab-nav button.active::after {
+	content: '✦';
+	float: right;
+}
+.doc-tab-heading,
+.deck .deck-heading {
+	font-style: italic;
+	font-weight: 400;
+	letter-spacing: -0.05em;
+}
+.doc-tab-heading::before {
+	content: 'N° ' attr(data-tab-index) '  ✦';
+	color: var(--accent);
+	display: block;
+	letter-spacing: 0.15em;
+	font: 600 0.85rem var(--font-mono);
+	margin-bottom: 0.7rem;
+}
+.doc-tab-heading {
+	padding-bottom: 1.1rem;
+	border-bottom: 3px double var(--text);
+}
+:is(.tab-panel, .deck-body) h3 {
+	color: var(--accent);
+	font-weight: 400;
+	font-size: 1.9rem;
+}
+.callout {
+	border: 0;
+	border-block: 1px solid var(--tone);
+	padding: 1.15rem 1.5rem;
+	background: color-mix(in srgb, var(--tone) 5%, var(--bg));
+}
+.stat-card {
+	border: 0;
+	border-block: 2px solid var(--tone);
+	background: color-mix(in srgb, var(--tone) 6%, var(--bg));
+}
+.stat-value {
+	font-weight: 400;
+	font-style: italic;
+}
+.doc-footer {
+	border-top: 3px double var(--text);
+}
+.deck {
+	container-type: inline-size;
+}
+.deck .slide {
+	background: var(--bg);
+}
+.deck .slide::before {
+	position: absolute;
+	left: 3rem;
+	top: 2rem;
+	width: 7rem;
+	margin: 0;
+}
+.deck .deck-head {
+	padding-inline: 8rem;
+}
+.deck .deck-brand {
+	color: var(--accent);
+}
+.deck-progress {
+	box-shadow: none;
+}
+@media (max-width: 900px) {
+	.brand-name {
+		text-align: left;
+	}
+	.tab-nav {
+		padding: 0;
+	}
+	.brand-name::before,
+	.tab-nav button.active::after {
+		display: none;
+	}
+	.doc-tab-heading {
+		position: relative;
+		padding-right: 5rem;
+		min-height: 5.75rem;
+	}
+	.doc-tab-heading::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		right: 0.25rem;
+		width: 3.9rem;
+		aspect-ratio: 240 / 268;
+		border-radius: 50% 50% 2px 2px / 45% 45% 2px 2px;
+		background: var(--artwork) center / cover;
+	}
+	.tab-nav button.active {
+		box-shadow: inset 0 -3px var(--accent);
+	}
+}
+
+/* The editor can leave a narrow deck even on a large display. */
+@container (max-width: 900px) {
+	.deck .slide::before {
+		display: none;
+	}
+	.deck .deck-head {
+		padding-inline: 0;
+	}
+	.deck .deck-heading::before {
+		content: '';
+		display: inline-block;
+		width: 1.35em;
+		aspect-ratio: 1;
+		background: var(--artwork) center / cover;
+		border-radius: 50%;
+		vertical-align: middle;
+		margin-right: 0.4em;
+	}
+	.deck .deck-heading {
+		overflow-wrap: anywhere;
+		max-width: 100%;
+	}
+}
+.deck .deck-body > .callout {
+	width: min(100%, 74ch);
+}
+.tab-panel:has(> .md-graphics) .doc-tab-heading {
+	padding-right: 0;
+	min-height: 0;
+}
+.sidebar:has(> .md-graphics:not([hidden])) .brand-name::before,
+.tab-panel:has(> .md-graphics) .doc-tab-heading::after,
+.deck .slide:has(.md-graphics)::before,
+.deck .slide:has(.md-graphics) .deck-heading::before {
+	display: none;
+}

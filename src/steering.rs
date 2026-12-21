@@ -1,0 +1,220 @@
+//! An update belongs to one active run, and its UUID identifies retries.
+//! An acknowledged correction joins the conversational history. An ambiguous
+//! delivery stays visible but is never replayed to a provider.
+use crate::{Api, App, api::text, auth::Operator, bad, conflict};
+use anyhow::Result;
+use axum::{
+    Json,
+    extract::{Extension, Path, State},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct Update {
+    id: Uuid,
+    body: String,
+    stage: Option<String>,
+    round: Option<i32>,
+    unit: Option<i32>,
+}
+
+pub async fn send(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(run): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(update): Json<Update>,
+) -> Api {
+    let body = text(&update.body, 16384)?;
+    if update.id.is_nil() {
+        return Err(bad("A message ID is required."));
+    }
+    let mut tx = app.db.begin().await?;
+    let (open, stage, round, multi, unit, titles) = sqlx::query_as::<_, (bool, Option<String>, Option<i32>, bool, Option<i32>, Option<Value>)>(
+        "SELECT r.input_open AND r.status='running' AND NOT r.cancel_requested,r.delivery->>'stage',
+             jsonb_array_length(r.delivery->'rounds')+1, coalesce((r.delivery->>'repairs')::int=2,false), (r.delivery->>'active_unit')::int,
+             CASE WHEN $3 THEN (SELECT jsonb_object_agg(item->>'id',item->'title')
+                FROM jsonb_array_elements(r.delivery->'units') AS units(item) WHERE item->>'id' IS NOT NULL) END
+        FROM runs r JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+        WHERE r.id=$1 AND c.owner_login=$2 FOR UPDATE OF r",
+    )
+    .bind(run)
+    .bind(&login)
+    .bind(crate::api::wants_references(&headers))
+    .fetch_one(&mut *tx)
+    .await?;
+    if let Some((prior, state, original_unit)) = sqlx::query_as::<_, (String, String, Option<i32>)>(
+        "SELECT body,status,unit FROM run_inputs WHERE run_id=$1 AND id=$2",
+    )
+    .bind(run)
+    .bind(update.id)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        if prior != body {
+            return Err(conflict("Message ID already used."));
+        }
+        // A disconnected request can commit before it wakes the runner.
+        // A retry can wake it again without enqueuing a second message.
+        if open && state == "pending" {
+            app.input.notify_one();
+        }
+        return Ok(Json(receipt(update.id, &state, original_unit, titles)));
+    }
+    if update.unit != unit {
+        return Err(conflict(
+            "The active work unit changed. Review your draft before sending it again.",
+        ));
+    }
+    if (update.stage.is_some() && update.stage != stage)
+        || (update.round.is_some() && update.round != round)
+        || (multi && stage.as_deref() == Some("repair") && update.round.is_none())
+    {
+        return Err(conflict(
+            "The active delivery stage changed. Review your draft before sending it again.",
+        ));
+    }
+    if !open {
+        return Err(conflict(
+            "The agent has stopped accepting updates. Your draft is still here.",
+        ));
+    }
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM run_questions WHERE run_id=$1 AND closed_at IS NULL)",
+    )
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Err(conflict(
+            "Answer or skip the live question before steering.",
+        ));
+    }
+    let room=sqlx::query_scalar::<_,bool>(
+        "SELECT count(*)<64 AND coalesce(sum(octet_length(body)),0)+$2<=65536 FROM run_inputs WHERE run_id=$1")
+        .bind(run).bind(body.len() as i64).fetch_one(&mut *tx).await?;
+    if !room {
+        return Err(conflict(
+            "This turn has reached its live input limit. Keep the rest for the next turn.",
+        ));
+    }
+    sqlx::query(
+        "INSERT INTO run_inputs(id,run_id,body,stage,round,unit) VALUES($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(update.id)
+    .bind(run)
+    .bind(body)
+    .bind(stage)
+    .bind(round)
+    .bind(unit)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    app.input.notify_one();
+    app.private_changed(&login);
+    Ok(Json(receipt(update.id, "pending", unit, titles)))
+}
+
+fn receipt(id: Uuid, status: &str, unit: Option<i32>, titles: Option<Value>) -> Value {
+    let mut item = json!({"id":id,"status":status});
+    if let Some(unit) = unit {
+        item["unit"] = json!(unit);
+        // A retry may target an earlier unit than the active one.
+        if let Some(titles) = titles
+            && let Some(title) = titles[unit.to_string()].as_str()
+        {
+            item["unit_ref"] = json!({"number":unit,"title":title});
+        }
+    }
+    item
+}
+
+pub struct Inbox {
+    pub app: App,
+    pub run: Uuid,
+    pub login: String,
+    pub questions: Option<crate::questions::Grant>,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Input {
+    pub id: Uuid,
+    // The public retry key is unique only within this run. A resumed
+    // provider can deduplicate message UUIDs across the entire session.
+    pub native_id: Uuid,
+    pub body: String,
+}
+
+impl Inbox {
+    pub async fn open(&self) -> Result<()> {
+        sqlx::query("UPDATE runs SET input_open=true,input_invocation=gen_random_uuid(),progress='Working on your request' WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id")
+            .bind(self.run).fetch_one(&self.app.db).await?;
+        self.app.private_changed(&self.login);
+        Ok(())
+    }
+    pub async fn close(&self) -> Result<()> {
+        sqlx::query("UPDATE runs SET input_open=false WHERE id=$1 AND input_open")
+            .bind(self.run)
+            .execute(&self.app.db)
+            .await?;
+        self.app.private_changed(&self.login);
+        Ok(())
+    }
+    pub async fn take(&self) -> Result<Option<Input>> {
+        let mut input=sqlx::query_as::<_,Input>(
+            "UPDATE run_inputs SET status='sending' WHERE run_id=$1 AND id=(
+             SELECT i.id FROM run_inputs i JOIN runs r ON r.id=i.run_id
+             JOIN conversations c ON c.id=r.conversation_id JOIN members m ON m.login=c.owner_login AND m.project_id=c.project_id
+             WHERE r.id=$1 AND r.status='running' AND r.input_open AND NOT r.cancel_requested AND i.status='pending'
+             AND i.unit IS NOT DISTINCT FROM (r.delivery->>'active_unit')::int
+             AND i.stage IS NOT DISTINCT FROM (r.delivery->>'stage')
+             AND i.round IS NOT DISTINCT FROM (jsonb_array_length(r.delivery->'rounds')+1)
+             ORDER BY i.position LIMIT 1 FOR UPDATE OF i)
+             RETURNING id,body,gen_random_uuid() AS native_id").bind(self.run).fetch_optional(&self.app.db).await?;
+        if let Some(update) = input.as_mut() {
+            // The provider gets fresh reference material. The durable
+            // correction, deduplication key and delivery scope stay intact.
+            if let Some(guide) = crate::doc_context::requested(&update.body) {
+                update.body = format!("{}\nOperator correction\n{}", guide.text, update.body);
+            }
+            self.app.private_changed(&self.login);
+        }
+        Ok(input)
+    }
+    pub async fn settle(&self, id: Uuid, accepted: bool) -> Result<()> {
+        let update = sqlx::query_scalar::<_, String>(
+            "UPDATE run_inputs SET status=CASE WHEN $3 THEN 'accepted' ELSE 'missed' END,
+            accepted_at=CASE WHEN $3 THEN now() END WHERE run_id=$1 AND id=$2 AND status='sending'
+            RETURNING body",
+        )
+        .bind(self.run)
+        .bind(id)
+        .bind(accepted)
+        .fetch_optional(&self.app.db)
+        .await?;
+        if accepted && let Some(guide) = update.as_deref().and_then(crate::doc_context::requested) {
+            // Keep the most recent accepted selection for “continue”.
+            sqlx::query(
+                "UPDATE runs SET skills=array_append(array_remove(skills,'subfloor-docs'),'subfloor-docs'),
+                 context_stats=context_stats || jsonb_build_object('docs',$2::jsonb) WHERE id=$1",
+            )
+            .bind(self.run)
+            .bind(guide.receipt)
+            .execute(&self.app.db)
+            .await?;
+        }
+        self.app.input.notify_one();
+        self.app.private_changed(&self.login);
+        Ok(())
+    }
+}
+
+pub async fn notified(inbox: Option<&Inbox>) {
+    match inbox {
+        Some(box_) => box_.app.input.notified().await,
+        None => std::future::pending::<()>().await,
+    }
+}

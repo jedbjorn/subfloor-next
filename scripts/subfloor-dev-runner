@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""One-shot SSH command for a dedicated, trusted dev account on an isolated guest.
+
+Pair once on the target using --pair MACHINE_ID. SSH authenticates the server.
+One request arrives on stdin. The checkout and private setup are temporary.
+Never install this runner on a production host or a developer's personal account.
+"""
+import base64
+import contextlib
+import errno
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import quote
+import uuid
+
+PAIR = Path.home() / ".config" / "subfloor-next" / "dev-machine"
+SYSTEM = {"Linux": "linux", "Windows": "windows", "Darwin": "macos"}.get(platform.system())
+SHELL = (shutil.which("pwsh") or shutil.which("powershell")) if SYSTEM == "windows" else "/bin/sh"
+GIT = shutil.which("git")
+MAX_PACK = 64 * 1024 * 1024
+RUNNER_VERSION = "1.0.0"
+PACK_VERSIONS = {
+    "linux": {"linux": 1, "postgres": 1, "pm2": 1},
+    "macos": {"macos": 1, "postgres": 1, "pm2": 1},
+    "windows": {"windows": 1, "revit": 1},
+}
+
+
+def capabilities():
+    tools = []
+    revit = {}
+    if SYSTEM == "windows":
+        root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Autodesk"
+        for path in root.glob("Revit */Revit.exe"):
+            year = re.fullmatch(r"Revit (20[0-9]{2})", path.parent.name, re.I)
+            if year and path.is_file():
+                revit[year[1]] = path
+        if SHELL:
+            tools.append("windows")
+            if revit and shutil.which("dotnet"):
+                tools.append("revit")
+    if SYSTEM == "macos" and shutil.which("xcodebuild"):
+        tools.append("macos")
+    if SYSTEM == "linux" and GIT:
+        tools.append("linux")
+    if SYSTEM in ("linux", "macos"):
+        if all(map(shutil.which, ("initdb", "pg_ctl", "createdb", "psql"))):
+            tools.append("postgres")
+        if all(map(shutil.which, ("pm2", "node"))):
+            tools.append("pm2")
+    return tools, revit
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("Invalid request or unsupported dev target")
+
+
+@contextlib.contextmanager
+def runner_slot():
+    """Prevent overlapping checks if an SSH client disconnects mid-run."""
+    # A kernel lock is released on process exit. Never use the existence of
+    # the file itself as a lease or signal a PID left by a previous process.
+    with PAIR.with_name("runner.lock").open("a+b") as lock:
+        try:
+            if SYSTEM == "windows":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            yield False
+        else:
+            yield True
+
+
+def private_directory(info):
+    # Windows junctions can look like directories even to lstat.
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    if SYSTEM == "windows":
+        return not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700
+
+
+def recover_workspaces():
+    """Only the paired caller holding the slot may recover a lost checkout."""
+    # Keep the existing location so a new runner also cleans an interrupted
+    # Live drive from an older installation. Never search the system temp dir.
+    root = PAIR.with_name("drive-workspaces")
+    root.mkdir(mode=0o700, exist_ok=True)
+    require(private_directory(root.lstat()))
+    with os.scandir(root) as entries:
+        for entry in entries:
+            # TemporaryDirectory uses eight lowercase letters, digits or '_'.
+            if (re.fullmatch(r"candidate-[a-z0-9_]{8}", entry.name)
+                    and private_directory(entry.stat(follow_symlinks=False))):
+                shutil.rmtree(entry.path)
+    return root
+
+
+def windows_drive_job():
+    """Keep the one-shot runner and its children together, even on disconnect."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class ExtendedLimits(c.Structure):
+        _fields_ = [
+            ("process_time", c.c_longlong), ("job_time", c.c_longlong),
+            ("flags", w.DWORD), ("min_ws", c.c_size_t), ("max_ws", c.c_size_t),
+            ("processes", w.DWORD), ("affinity", c.c_size_t),
+            ("priority", w.DWORD), ("scheduling", w.DWORD),
+            ("io_counters", c.c_ulonglong * 6), ("memory", c.c_size_t * 4),
+        ]
+
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.restype = w.HANDLE
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.SetInformationJobObject.argtypes = [w.HANDLE, c.c_int, c.c_void_p, w.DWORD]
+    kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+    # Keep this non-inheritable handle open until the one-shot process exits.
+    # Assigning ourselves before launch also covers immediately-spawned apps.
+    job = kernel.CreateJobObjectW(None, None)
+    limits = ExtendedLimits()
+    limits.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    require(job and kernel.SetInformationJobObject(job, 9, c.byref(limits), c.sizeof(limits)))
+    require(kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()))
+
+
+def wait_for_check(child, timeout):
+    if SYSTEM == "windows":
+        return child.wait(timeout=timeout)
+    # SSH can close its output pipe without sending this process SIGHUP.
+    # Watch the pipe while waiting so the checkout and process group unwind.
+    import select
+    channel = select.poll()
+    channel.register(sys.stdout, select.POLLERR | select.POLLHUP)
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        require(not channel.poll(0))
+        with contextlib.suppress(sp.TimeoutExpired):
+            return child.wait(timeout=0.25)
+    raise TimeoutError("Dev check timed out")
+
+
+def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
+    """Bound logs and stop a timed-out check and its children."""
+    output = bytearray()
+
+    def drain(pipe):
+        with pipe:
+            while chunk := os.read(pipe.fileno(), 8192):
+                output.extend(chunk[:max(0, limit + 1 - len(output))])
+
+    with sp.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=sp.PIPE,
+                  stderr=sp.STDOUT, start_new_session=SYSTEM != "windows") as child:
+        reader = threading.Thread(target=drain, args=(child.stdout,), daemon=True)
+        reader.start()
+        try:
+            code = wait_for_check(child, timeout)
+        finally:
+            if SYSTEM != "windows":
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+            elif child.poll() is None:
+                try:
+                    sp.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], stdout=sp.DEVNULL,
+                           stderr=sp.DEVNULL, timeout=min(10, timeout / 8))
+                finally:
+                    child.kill()
+        reader.join(timeout=3)
+    text = output[:limit].decode("utf-8", "replace")
+    if len(output) > limit:
+        text += "\n[output truncated]"
+    return code, text
+
+
+def capture(folder):
+    """Only flat, regular media. The daemon checks format and capacity again."""
+    files = []
+    omitted = False
+    left = 8 * 1024 * 1024
+    if not stat.S_ISDIR(folder.lstat().st_mode):
+        return [], True
+    with os.scandir(folder) as entries:
+        for count, item in enumerate(entries):
+            if count >= 8:
+                omitted = True
+                break
+            try:
+                if (not item.is_file(follow_symlinks=False) or item.name.startswith(".")
+                        or len(item.name.encode()) > 160 or Path(item.name).suffix.lower()
+                        not in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".webm", ".mp4")):
+                    omitted = True
+                    continue
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                with os.fdopen(os.open(item.path, flags | getattr(os, "O_BINARY", 0)), "rb") as f:
+                    st = os.fstat(f.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or not 0 < st.st_size <= left:
+                        omitted = True
+                        continue
+                    payload = f.read(st.st_size + 1)
+                    if len(payload) != st.st_size:
+                        omitted = True
+                        continue
+                files.append([item.name, base64.b64encode(payload).decode("ascii")])
+                left -= len(payload)
+            except (OSError, UnicodeError):
+                omitted = True
+    return files, omitted
+
+
+def private_connections():
+    # Descriptive only. A CLI, for example, can be exercised without TCP.
+    if SYSTEM == "linux":
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            rows = [line.split() for line in Path("/proc/net/snmp").read_text().splitlines()
+                    if line.startswith("Tcp:")]
+            return int(rows[1][rows[0].index("PassiveOpens")])
+
+
+def observe(command, repo, env, root):
+    folder = root / "proof"
+    folder.mkdir(mode=0o700)
+    before = private_connections()
+    code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)))
+    after = private_connections()
+    files, omitted = capture(folder)
+    return dict(code=code, log=log, files=files, omitted=omitted,
+                tcp=after-before if before is not None and after is not None else None)
+
+
+def sandbox_observation():
+    # Used inside Bubblewrap by both the daemon and the paired Linux runner.
+    # Never include add-on preparation output as interaction evidence.
+    require(SYSTEM == "linux" and os.getcwd() == "/workspace")
+    request = json.load(sys.stdin)
+    start = "subfloor:scenario-start\n"
+    command = ["/bin/sh", "-ec", request["setup"] + '\n' +
+               'echo subfloor:scenario-start\n/bin/sh -ec "$1"', "drive", request["script"]]
+    result = observe(command, Path.cwd(), dict(os.environ, TMPDIR="/tmp"), Path("/tmp"))
+    setup, marker, log = result["log"].partition(start)
+    if not marker:
+        sys.exit("Live drive add-on setup failed. " + setup[:512])
+    result["log"] = log
+    print(json.dumps(result))
+
+
+def linux_sandbox(root, repo=None):
+    # Same private home, PID tree, filesystem and loopback as the local runner.
+    passwd = root / "passwd"
+    passwd.write_text(f"subfloor:x:{os.getuid()}:{os.getgid()}:Dev checks:/home/subfloor:/bin/sh\n")
+    command = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+               "--die-with-parent", "--new-session"]
+    for path in ("/usr", "/bin", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/hosts", "/etc/fonts"):
+        command += ["--ro-bind-try", path, path]
+    command += ["--ro-bind", str(passwd), "/etc/passwd", "--proc", "/proc", "--dev", "/dev",
+                "--size", "268435456", "--tmpfs", "/tmp", "--dir", "/home/subfloor"]
+    if repo is None:
+        command += ["--dir", "/workspace"]
+    else:
+        command += ["--bind", str(repo), "/workspace", "--tmpfs", "/workspace/.git",
+                    "--remount-ro", "/workspace/.git"]
+    command += ["--chdir", "/workspace", "--"]
+    env = dict(PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8", HOME="/home/subfloor", NO_COLOR="1")
+    return command, env
+
+
+def sandbox_drive(request, repo, root):
+    command, env = linux_sandbox(root, repo)
+    command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
+    with tempfile.TemporaryFile(dir=root) as data:
+        data.write(json.dumps(dict(script=request["script"], setup=request["setup"])).encode())
+        data.seek(0)
+        code, result = execute(command, root, env, stdin=data, limit=12*1024*1024)
+    require(code == 0)
+    return json.loads(result)
+
+
+def check_environment(root):
+    home = root / "home"
+    home.mkdir()
+    env = {k: os.environ[k] for k in ("PATH","SystemRoot","ComSpec","PATHEXT","ProgramFiles","ProgramFiles(x86)","LANG") if k in os.environ}
+    env.update(HOME=str(home), USERPROFILE=str(home), TMP=str(root), TEMP=str(root), TMPDIR=str(root),
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+    return env
+
+
+# The paired runner is deployed as one file. Keep these fixed checks in step
+# with src/runner/pack.rs. No script, checkout or connection data crosses SSH.
+LINUX_TESTS = {
+    "linux": r"""
+test "$(uname -s)" = Linux
+git -C /tmp init -q smoke
+test "$(git -C /tmp/smoke rev-parse --is-inside-work-tree)" = true
+git --version
+""",
+    "postgres": r"""
+export PGHOST=/tmp/postgres PGUSER=subfloor PGDATABASE=subfloor_test
+if command -v pg_config >/dev/null; then PATH="$(pg_config --bindir):$PATH"; export PATH; fi
+mkdir -m 700 "$PGHOST"
+initdb -D "$PGHOST/data" -U "$PGUSER" --auth-local=trust --auth-host=reject --encoding=UTF8 --locale=C --no-sync >/dev/null
+pg_ctl -D "$PGHOST/data" -l "$PGHOST/log" -w -t 8 -o "-k /tmp/postgres -h '' -c shared_buffers=12MB -c max_connections=12 -c jit=off" start >/dev/null
+stop_database() { pg_ctl -D "$PGHOST/data" -m fast -w -t 5 stop >/dev/null; }
+trap stop_database EXIT
+createdb "$PGDATABASE"
+test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'CREATE TEMP TABLE smoke(n int); INSERT INTO smoke VALUES (42); SELECT n FROM smoke')" = 42
+version=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SHOW server_version')
+stop_database
+trap - EXIT
+printf 'PostgreSQL %s\n' "${version%% *}"
+""",
+    "pm2": r"""
+export PM2_HOME=/tmp/pm2
+mkdir -m 700 "$PM2_HOME"
+trap 'pm2 kill >/dev/null' EXIT
+echo "require('fs').writeFileSync('/tmp/result',String(6*7))" > /tmp/smoke.js
+pm2 start /tmp/smoke.js --no-autorestart >/dev/null
+for i in 1 2 3 4 5; do
+    test -s /tmp/result && break
+    sleep 1
+done
+test "$(cat /tmp/result)" = 42
+version=$(pm2 --version)
+node=$(node --version)
+pm2 kill >/dev/null
+trap - EXIT
+printf 'PM2 %s / Node %s\n' "$version" "$node"
+""",
+}
+
+
+def check_manifest(root):
+    """Round-trip a sample command manifest in scratch, outside add-in discovery."""
+    import xml.etree.ElementTree as xml
+    fields = dict(Assembly=str(root / "Sample.dll"), AddInId=str(uuid.uuid4()),
+                  FullClassName="Sample.Command", Text="Sample", VendorId="SFLR")
+    doc = xml.Element("RevitAddIns")
+    command = xml.SubElement(doc, "AddIn", Type="Command")
+    for key, value in fields.items():
+        xml.SubElement(command, key).text = value
+    path = root / "Sample.addin"
+    xml.ElementTree(doc).write(path, encoding="utf-8", xml_declaration=True)
+    parsed = xml.parse(path).getroot()
+    item = parsed.find("./AddIn[@Type='Command']")
+    require(parsed.tag == "RevitAddIns" and item is not None
+            and all(item.findtext(k) == v for k, v in fields.items()))
+
+
+def test_setup(pack, revit, root):
+    """Accept only a small, well-formed version line. Never relay tool logs."""
+    number = r"[0-9]+(?:\.[0-9]+)+"
+    if SYSTEM == "linux":
+        # A fresh PID namespace ensures detached daemons and descendants die
+        # on every exit path, even if a cleanup command or SSH itself fails.
+        command, env = linux_sandbox(root)
+        command += ["/bin/sh", "-ec", LINUX_TESTS[pack]]
+        pattern = {"linux": f"git version {number}", "postgres": f"PostgreSQL {number}",
+                   "pm2": f"PM2 {number} / Node v{number}"}[pack]
+    elif SYSTEM == "macos":
+        env = check_environment(root)
+        command = [SHELL, "-ec", "xcode-select -p >/dev/null\nxcrun clang --version"]
+        pattern = rf"Apple clang version ({number})(?:\s.*)?"
+    else:
+        windows_drive_job()
+        env = check_environment(root)
+        env.update(POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off",
+                   DOTNET_CLI_HOME=env["HOME"], DOTNET_CLI_TELEMETRY_OPTOUT="1",
+                   DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE="1", DOTNET_NOLOGO="1",
+                   DOTNET_GENERATE_ASPNET_CERTIFICATE="false", DOTNET_ADD_GLOBAL_TOOLS_TO_PATH="false")
+        if pack == "revit":
+            check_manifest(root)
+            env["REVIT_EXE"] = str(revit)
+            script = """$v = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:REVIT_EXE)
+'{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart
+dotnet --version"""
+            pattern = rf"([1-9][0-9]*(?:\.[0-9]+){{3}})\r?\n({number})"
+        else:
+            script = "$PSVersionTable.PSVersion.ToString()\ngit --version"
+            pattern = rf"({number})\r?\ngit version ({number}(?:\.windows\.[0-9]+)?)"
+        command = [SHELL, "-NoProfile", "-NonInteractive", "-Command",
+                   "$ErrorActionPreference = 'Stop'\n" + script + "\nif ($LASTEXITCODE) { exit 1 }"]
+    code, output = execute(command, root, env, limit=4096, timeout=16)
+    version = output.strip()
+    match = re.fullmatch(pattern, version, re.S)
+    if code or not match or len(output) > 4096:
+        return ""
+    if pack == "macos":
+        version = f"Xcode tools / Apple clang {match[1]}"
+    if pack == "windows":
+        version = f"PowerShell {match[1]} / Git {match[2]}"
+    if pack == "revit":
+        version = f"Revit {revit.parent.name[-4:]} ({match[1]}) / .NET SDK {match[2]}"
+    return version if len(version) <= 160 else ""
+
+
+def verify(request, revit, root):
+    tree = request["tree"]
+    require(re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", tree))
+    require(str(uuid.UUID(request["run"])) == request["run"])
+    require(str(uuid.UUID(request["project"])) == request["project"])
+    require(0 < request["bytes"] <= MAX_PACK and 0 < len(request["script"].encode()) <= 8192)
+    data = sys.stdin.buffer.read(request["bytes"])
+    require(len(data) == request["bytes"])
+    repo = root / "workspace"
+    repo.mkdir()
+    env = check_environment(root)
+    def git(*args, payload=b""):
+        return sp.run([GIT, "-c", "core.autocrlf=false", "-c", "gc.auto=0", *args], input=payload,
+                      stdout=sp.PIPE, stderr=sp.DEVNULL, cwd=repo, env=env, check=True, timeout=60).stdout
+    git("init", "--quiet", "--template=", "--object-format=" + ("sha256" if len(tree)==64 else "sha1"))
+    git("unpack-objects", "-q", "--strict", payload=data)
+    del data
+    git("read-tree", tree)
+    require(not any(row.startswith(b"160000 ") for row in git("ls-files", "-s", "-z").split(b"\0")))
+    git("checkout-index", "-a")
+    require(git("write-tree").strip().decode()==tree)
+
+    drive = request["operation"] == "drive"
+    if drive and SYSTEM == "linux":
+        observation = sandbox_drive(request, repo, root)
+        git("add", "-A", "--", ".")
+        return dict(observation=observation, unchanged=git("write-tree").strip().decode() == tree)
+
+    with contextlib.ExitStack() as cleanup:
+        def tool(*cmd):
+            sp.run(cmd, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                   env=env, cwd=root, check=True, timeout=30)
+        if "revit" in request["packs"]:
+            env["REVIT_EXE"] = str(revit)
+        sockets = root
+        # A long home path can exceed the Unix socket limit. On Linux keep
+        # a short name for this same directory until the add-ons have stopped.
+        if SYSTEM == "linux" and {"pm2", "postgres"}.intersection(request["packs"]):
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            cleanup.callback(os.close, fd)
+            sockets = Path(f"/proc/{os.getpid()}/fd/{fd}")
+        if "pm2" in request["packs"]:
+            env["PM2_HOME"] = str(sockets/"pm2")
+            cleanup.callback(tool, "pm2", "kill")
+        if "postgres" in request["packs"]:
+            pg = root/"pg"
+            env.update(PGHOST=str(sockets), PGUSER="subfloor", PGDATABASE="subfloor_test",
+                       DATABASE_URL=f"postgresql:///subfloor_test?host={quote(str(sockets))}&user=subfloor")
+            tool("initdb", "-D", str(pg), "--auth-local=trust","--auth-host=reject","-U","subfloor","--locale=C","--no-sync")
+            tool("pg_ctl","-D", str(pg),"-l",str(root/"pg.log"),"-o",f"-k {shlex.quote(str(sockets))} -h ''","-w","start")
+            cleanup.callback(tool, "pg_ctl", "-D", str(pg), "-m", "fast", "-w", "stop")
+            tool("createdb","subfloor_test")
+            tool("psql","-X","-v","ON_ERROR_STOP=1","-c","SELECT 1")
+        if SYSTEM=="windows":
+            command_file = root/"check.ps1"
+            command_file.write_text("$ErrorActionPreference = 'Stop'\n" + request["script"] +
+                                    "\nif ($LASTEXITCODE) { exit $LASTEXITCODE }\n", encoding="utf-8-sig")
+            command = [SHELL, "-NoProfile", "-NonInteractive", "-File", str(command_file)]
+        else:
+            command = [SHELL, "-e", "-c", request["script"]]
+        if drive:
+            observation = observe(command, repo, env, root)
+        else:
+            code, log = execute(command, repo, env)
+        git("add", "-A", "--", ".")
+        unchanged = git("write-tree").strip().decode()==tree
+        if drive:
+            return dict(observation=observation, unchanged=unchanged)
+        if not unchanged:
+            log += "\nThe remote check changed the candidate. Verify a clean build."
+        return {"passed":code==0 and unchanged, "log":f"Check exit {code}\n{log}",
+                "code":code, "unchanged":unchanged}
+
+
+def main():
+    if sys.argv == ["-c", "--observe"]:
+        sandbox_observation()
+        return
+    if len(sys.argv)==3 and sys.argv[1]=="--pair":
+        machine=str(uuid.UUID(sys.argv[2]))
+        PAIR.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        try:
+            with PAIR.open("x") as pairing:
+                pairing.write(machine+"\n")
+        except FileExistsError:
+            if PAIR.read_text().strip()!=machine:
+                raise SystemExit("This dev account is already paired with another machine.")
+        print("Paired dev machine",machine)
+        return
+    require(len(sys.argv)==1 and PAIR.is_file())
+    header=sys.stdin.buffer.readline(65537)
+    require(len(header)<=65536 and header.endswith(b"\n"))
+    request=json.loads(header)
+    require(request["protocol"]==1 and request["machine"]==PAIR.read_text().strip())
+    require(request["operation"] in ("status", "verify", "drive", "test"))
+    tools,installs=capabilities()
+    versions = PACK_VERSIONS.get(SYSTEM, {})
+    # macOS verification still supports both services. Setup tests need a
+    # private process and network namespace before starting either daemon.
+    tests = ["macos"] if SYSTEM == "macos" else list(versions)
+    if SYSTEM == "linux" and not os.access("/usr/bin/bwrap", os.X_OK):
+        tests = []
+    year = request.get("revit_year", "")
+    if year != "":
+        packs = [request["pack"]] if request["operation"] == "test" else request.get("packs", [])
+        require(year in installs and "revit" in packs)
+    revit = installs.get(year or max(installs, default=""))
+    if request["operation"] == "test":
+        require(set(request) == {"protocol", "operation", "machine", "run", "pack", "version", "revit_year"})
+        require(type(request["protocol"]) is int and type(request["version"]) is int
+                and str(uuid.UUID(request["run"])) == request["run"]
+                and request["pack"] in tests and request["pack"] in tools
+                and request["version"] == versions[request["pack"]])
+        require(not sys.stdin.buffer.read(1))
+    with runner_slot() as free:
+        scratch = recover_workspaces() if free else None
+        ready=bool(free and SYSTEM and SHELL and GIT and shutil.disk_usage(scratch).free>256*1024*1024)
+        live = SYSTEM != "linux" or all(os.access(path, os.X_OK) for path in ("/usr/bin/bwrap", "/usr/bin/python3"))
+        result={"machine":request["machine"],"protocol":1,"platform":SYSTEM,"ready":ready,
+                "busy":not free,"tools":tools,"live_drive":int(live),
+                "runner_version":RUNNER_VERSION,"pack_versions":versions,"named_checks":1,
+                "test_packs":tests,"setup_test":bool(tests),"revit_years":sorted(installs)}
+        if request["operation"] == "test" and ready:
+            with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch) as tmp:
+                observed = test_setup(request["pack"], revit, Path(tmp))
+            result.update(run=request["run"], pack=request["pack"], version=request["version"],
+                          revit_year=year, passed=bool(observed), observed=observed)
+        if request["operation"] in ("verify", "drive"):
+            require(ready and set(request["packs"]).issubset(tools))
+            result.update(tree=request["tree"],run=request["run"])
+            if year:
+                result.update(revit_year=year)
+            if "check_id" in request:
+                require(request["operation"] == "verify" and str(uuid.UUID(request["check_id"])) == request["check_id"])
+                result.update(check_id=request["check_id"], project=request["project"])
+            if request["operation"] == "drive":
+                require(live and 1 <= request["round"] <= 3)
+                result.update(round=request["round"], project=request["project"])
+            if request["operation"] == "drive" or "check_id" in request:
+                if SYSTEM == "windows":
+                    windows_drive_job()
+                else:
+                    def abort(_signal, _frame):
+                        raise InterruptedError("Dev check stopped")
+                    signal.signal(signal.SIGHUP, abort)
+                    signal.signal(signal.SIGTERM, abort)
+            with tempfile.TemporaryDirectory(prefix="candidate-",dir=scratch) as tmp:
+                result.update(verify(request, revit, Path(tmp)))
+    print(json.dumps(result))
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception:
+        sys.exit("Dev runner failed. Check pairing, dependencies, storage and candidate size.")

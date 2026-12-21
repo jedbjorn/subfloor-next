@@ -1,0 +1,171 @@
+import { docsUrl, serveDocs, githubMarkdown } from './help.mjs'
+import { live } from './live.mjs'
+import { progress } from './progress.mjs'
+import { converter } from './converter.mjs'
+import { retries } from './retries.mjs'
+import { delivery } from './delivery.mjs'
+import { roleFlow, reportUI } from './role-flow.mjs'
+import { contextIntegrity } from './context-integrity.mjs'
+import { sharing } from './sharing.mjs'
+import { layout } from './layout.mjs'
+import { starters } from './starters.mjs'
+import { models } from './models.mjs'
+import { planning } from './planning.mjs'
+import { admin } from './admin.mjs'
+import { skills } from './skills.mjs'
+import { continuity } from './continuity.mjs'
+// Driven by tests/integration.py --browser against a private, disposable host.
+import { createRequire } from 'node:module'
+import { strict as assert } from 'node:assert'
+import { existsSync } from 'node:fs'
+const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
+const [port, path, verification] = process.argv.slice(2)
+const url = 'http://127.0.0.1:' + port
+const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
+const browser = await chromium.launch({executablePath, args:['--disable-dev-shm-usage','--disable-gpu']})
+const issues = []
+const page = await browser.newPage({viewport:{width:1366,height:850}})
+page.setDefaultTimeout(7500)
+page.on('pageerror', e => issues.push(e.stack || e.message))
+page.on('dialog', async d => {issues.push('Unexpected dialog');await d.dismiss()})
+const button = name => page.getByRole('button',{name, exact:true})
+const shot = async name => {
+  if(process.env.SF_SCREENSHOTS) await page.screenshot({path:process.env.SF_SCREENSHOTS+'/'+name+'.png'})
+}
+async function workspace() {
+  await page.goto(url)
+  await page.getByPlaceholder('/home/user/repos/my-project').fill(path)
+  await page.getByPlaceholder('npm test').fill(verification)
+  await shot('onboarding')
+  await button('Add project').click()
+  await page.getByText('What are we working on?').waitFor()
+  await shot('new')
+  await models(page,shot)
+  await button('Decisions').click()
+  await button('New decision').click()
+  await page.locator('dialog textarea').fill('Keep the arithmetic helper free of third-party dependencies.')
+  await button('Publish decision').click()
+  await button('Supersede').waitFor()
+  await button('Chats').click()
+  await button('Build').click()
+  await page.getByLabel('Message',{exact:true}).fill('Correct the addition bug and publish the verification notes.')
+  await button('Send message').click()
+  await button('Review changes').waitFor({timeout:20000})
+  await page.getByText(/^verified$/i).first().waitFor()
+  await shot('chat')
+  await button('Review changes').click()
+  await page.getByText('Download patch').waitFor()
+  assert.match(await page.locator('main').last().innerText(),/return a \+ b/)
+  await shot('review')
+  await button('Chat').click()
+  const artifact = name => page.locator('a[data-output]').filter({hasText:name}).last()
+  for (const name of ['notes.md','proof.png','clip.webm','slides.html']) {
+    await artifact(name).click()
+    await page.getByRole('dialog').waitFor()
+    if (name==='notes.md') {
+      await page.getByRole('heading',{name:'Calculation results'}).waitFor()
+      await shot('markdown')
+    } else if (name==='proof.png') {
+      await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===1)
+      await button('Zoom in').click()
+    } else if (name==='clip.webm') {
+      await page.locator('video').evaluate(async el => {el.muted=true;await el.play();el.currentTime=1.1})
+      await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=1.1)
+    } else {
+      const slide=page.frameLocator('dialog iframe')
+      await slide.getByRole('button',{name:'Next'}).click()
+      await slide.getByText('Slide two').waitFor()
+      assert.equal(await page.title().then(s=>s.includes('Chats')),true)
+    }
+    await button('Close').click()
+  }
+  await admin(page,shot)
+  await planning(page,shot)
+  await skills(page,shot)
+  await button('Settings').click()
+  // Check the canonical guide link and exercise the previews offline.
+  await serveDocs(page.context())
+  const guideLink = page.getByRole('link', {name:'Feature guide'})
+  const guideURL = docsUrl('guide/index.html')
+  assert.equal(await guideLink.getAttribute('href'), guideURL)
+  assert.equal(await guideLink.getAttribute('target'), '_blank')
+  assert.equal(await guideLink.getAttribute('rel'), 'noopener noreferrer')
+  const [guide] = await Promise.all([
+    page.context().waitForEvent('page', {timeout: 7500}),
+    guideLink.click()
+  ])
+  try {
+    guide.setDefaultTimeout(7500)
+    await guide.waitForURL(guideURL)
+    assert(await guide.evaluate(() => window.opener === null && !document.referrer))
+    if (githubMarkdown) {
+      await guide.locator('main h1').waitFor()
+      console.log('✓ Settings opened the GitHub documentation directory')
+    } else {
+      await guide.setViewportSize({width:390,height:844})
+      const first = guide.locator('#guide figure').first()
+      await first.scrollIntoViewIfNeeded()
+      const preview = first.locator('.shot img').first()
+      await guide.waitForFunction(() => document.querySelector('#guide figure .shot img')?.naturalWidth > 0)
+      await preview.evaluate(image => image.decode())
+      assert((await preview.evaluate(image => image.currentSrc)).startsWith(docsUrl('guide/')))
+      await first.locator('figcaption button').nth(1).press('Enter')
+      await guide.waitForFunction(() => document.querySelector('#guide figure')?.querySelectorAll('.shot img')[1]?.naturalWidth > 0)
+      console.log('✓ Settings opened the public guide and switched screenshots on a phone')
+    }
+  } finally { await guide.close() }
+  await button('Team').click()
+  await button('Save changes').click()
+  await page.getByText('Saved',{exact:true}).waitFor()
+  await button('Sprints').click()
+  await button('Start sprint').click()
+  await page.getByPlaceholder('What should change?').fill('Deliver the calculator correction')
+  await page.getByPlaceholder('How will you know it works?').fill('Two plus three returns five.')
+  await page.locator('dialog').getByRole('button',{name:'Start sprint'}).click()
+  await page.locator('.board article').getByText('Sprint #2 · Deliver the calculator correction',{exact:true}).waitFor()
+  const board = page.url()
+  await page.goto('about:blank')
+  await page.goto(board)
+  await page.locator('.board article').locator('.status').filter({ hasText: /sprint concluded/i }).waitFor({timeout:20000})
+  await shot('board')
+  await page.setViewportSize({width:390,height:844})
+  await button('Chats').click()
+  await page.getByLabel('Filter by role').waitFor()
+  await shot('phone-chats')
+  await page.getByRole('button').filter({ hasText: 'Deliver the calculator correction' }).first().click()
+  await button('Review changes').first().waitFor()
+  assert(await page.evaluate(()=>document.body.scrollWidth <= innerWidth))
+  await shot('phone')
+  await continuity(page,shot)
+  await layout(page,shot)
+  await live(page,browser,shot)
+  await delivery(page,browser,shot)
+  await roleFlow(page,browser,shot)
+  await sharing(page,browser,path,shot)
+  console.log('✓ Browser onboarding, live chat, review, four viewers, sprint reconnect and mobile layout')
+}
+try {
+  if (path === '--context') await contextIntegrity(browser, page, url, JSON.parse(verification))
+  else if (path === '--starters') await starters(page, url, JSON.parse(verification), shot)
+  else if (path === '--families-ui') await (await import('./families.mjs')).families(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--report-ui') await reportUI(page, url, JSON.parse(verification), shot)
+  else if (path === '--progress-ui') await progress(page, url, JSON.parse(verification), shot)
+  else if (path === '--sprint-go-ui') await (await import('./sprint_go.mjs')).sprintGo(page, url, JSON.parse(verification), shot)
+  else if (path === '--defaults-ui') await (await import('./defaults.mjs')).defaults(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
+  else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--select-model') await (await import('./select_model.mjs')).selectModel(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--ops-ui') await (await import('./ops.mjs')).operations(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--units-ui') await (await import('./units.mjs')).units(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--converter-ui') await converter(page, url, JSON.parse(verification), shot)
+  else if (path === '--retries') await retries(page, url, verification)
+  else await workspace()
+  assert.deepEqual(issues,[])
+} catch(error) {
+  console.error((await page.locator('body').innerText()).slice(0,1300))
+  console.error(issues)
+  await shot('failure')
+  throw error
+} finally {
+  await browser.close()
+}

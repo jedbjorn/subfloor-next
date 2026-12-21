@@ -1,0 +1,391 @@
+//! All work for one project is done under the project and owner locks used
+//! by planning, sharing and run submission. No database staging copies.
+use super::{Rows, Tx};
+use crate::{Api, ApiError, conflict, denied};
+use axum::http::StatusCode;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+pub(super) struct Target {
+    pub project: Value,
+    pub stamp: Vec<u8>,
+}
+
+// Query the dependent tables *after* obtaining the lock. A transaction which
+// committed while we waited must be visible to the eligibility checks.
+pub(super) async fn target(tx: &mut Tx<'_>, pid: Uuid) -> Api<Target> {
+    let (project, stamp) = sqlx::query_as::<_, (Value, Vec<u8>)>(
+        "SELECT jsonb_build_object('id',p.id,'name',p.name,'path',p.path),
+             sha256(convert_to(jsonb_build_array(p,p.xmin,m.xmin)::text,'UTF8'))
+         FROM projects p JOIN members m ON m.project_id=p.id
+         WHERE p.id=$1 AND m.login='local' AND m.role='admin'
+         FOR UPDATE OF p FOR SHARE OF m",
+    )
+    .bind(pid)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(denied)?;
+    Ok(Target { project, stamp })
+}
+
+pub(super) async fn personal(tx: &mut Tx<'_>, pid: Uuid) -> Api<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT FROM members WHERE project_id=$1 AND login<>'local')
+           AND NOT EXISTS(SELECT FROM project_invitations WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM project_skills WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM conversations WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM run_requests WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM background_jobs WHERE project_id=$1)",
+    )
+    .bind(pid)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+pub(super) async fn clean(tx: &mut Tx<'_>, pid: Uuid) -> Api<()> {
+    if !personal(tx, pid).await?
+        || !sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT FROM streams WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM features WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM documents WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM flags WHERE project_id=$1)
+           AND NOT EXISTS(SELECT FROM decisions WHERE project_id=$1)",
+        )
+        .bind(pid)
+        .fetch_one(&mut **tx)
+        .await?
+    {
+        return Err(conflict(
+            "Import needs an empty personal project without invitations, collaborators, chat, jobs, skills or planning records.",
+        ));
+    }
+    Ok(())
+}
+
+// The only identifiers used in generated SQL come from this fixed list.
+// Insertion order respects foreign keys. Undo uses the reverse order.
+struct Table<'a> {
+    name: &'static str,
+    fields: &'static str,
+    rows: &'a [Value],
+    key: &'static str,
+}
+impl Table<'_> {
+    fn link(&self) -> bool {
+        self.key != "id"
+    }
+    fn scope(&self) -> &'static str {
+        if self.link() {
+            "feature_id IN (SELECT id FROM features WHERE project_id=$1)"
+        } else {
+            "project_id=$1"
+        }
+    }
+}
+impl Rows {
+    fn tables(&self) -> [Table<'_>; 7] {
+        [
+            Table {
+                name: "streams",
+                fields: "id,name,purpose,parent_id",
+                rows: &self.streams,
+                key: "id",
+            },
+            Table {
+                name: "features",
+                fields: "id,stream_id,title,summary,criteria,status,revision",
+                rows: &self.features,
+                key: "id",
+            },
+            Table {
+                name: "decisions",
+                fields: "id,author,accepted_by,body,status,supersedes",
+                rows: &self.decisions,
+                key: "id",
+            },
+            Table {
+                name: "documents",
+                fields: "id,feature_id,title,body,kind,revision,retired,frozen",
+                rows: &self.documents,
+                key: "id",
+            },
+            Table {
+                name: "flags",
+                fields: "id,feature_id,title,body,resolved,revision",
+                rows: &self.flags,
+                key: "id",
+            },
+            Table {
+                name: "feature_blockers",
+                fields: "feature_id,blocker_id",
+                rows: &self.blockers,
+                key: "feature_id,blocker_id",
+            },
+            Table {
+                name: "feature_decisions",
+                fields: "feature_id,decision_id",
+                rows: &self.links,
+                key: "feature_id,decision_id",
+            },
+        ]
+    }
+}
+
+// PostgreSQL error detail can contain imported text. Return a fixed error.
+fn failed(_: sqlx::Error) -> ApiError {
+    ApiError(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Could not save all v1 records. No import changes were committed.".into(),
+    )
+}
+fn mismatch() -> ApiError {
+    conflict("Imported records or links failed verification. No changes were committed.")
+}
+
+pub(super) async fn bump(tx: &mut Tx<'_>, pid: Uuid) -> Api<()> {
+    sqlx::query("UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1")
+        .bind(pid)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+// Independently read every stored field and link. A row count alone cannot
+// catch an altered body or a swapped UUID. Record a digest, including xmin
+// and timestamps, for later undo without retaining a second copy of the data.
+async fn fingerprint(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    stamp: &[u8],
+    rows: &Rows,
+    verify: bool,
+) -> Api<Vec<u8>> {
+    let mut digest = Sha256::new();
+    digest.update(stamp);
+    serde_json::to_writer(&mut digest, &(&rows.summary, &rows.items)).unwrap();
+    for t in rows.tables() {
+        let sql = format!(
+            "SELECT to_jsonb(t),xmin::text FROM {} t WHERE {} ORDER BY {} FOR UPDATE",
+            t.name,
+            t.scope(),
+            t.key
+        );
+        let found = sqlx::query_as::<_, (Value, String)>(&sql)
+            .bind(pid)
+            .fetch_all(&mut **tx)
+            .await?;
+        digest.update(t.name);
+        serde_json::to_writer(&mut digest, &found).unwrap();
+        if verify {
+            let mut expected: HashSet<_> = t.rows.iter().collect();
+            for (mut row, _) in found {
+                let fields = row.as_object_mut().unwrap();
+                fields.remove("project_id");
+                fields.remove("updated_at");
+                fields.remove("created_at");
+                if !expected.remove(&row) {
+                    return Err(mismatch());
+                }
+            }
+            if !expected.is_empty() {
+                return Err(mismatch());
+            }
+        }
+    }
+    Ok(digest.finalize().to_vec())
+}
+
+pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -> Api<Value> {
+    for t in rows.tables() {
+        if t.rows.is_empty() {
+            continue;
+        }
+        let (column, param) = if t.link() {
+            ("", "")
+        } else {
+            ("project_id,", "$2,")
+        };
+        let sql = format!(
+            "INSERT INTO {name}({column}{fields})
+             SELECT {param}{fields} FROM jsonb_populate_recordset(NULL::{name},$1)",
+            name = t.name,
+            fields = t.fields
+        );
+        let mut query = sqlx::query(&sql).bind(sqlx::types::Json(t.rows));
+        if !t.link() {
+            query = query.bind(pid);
+        }
+        query.execute(&mut **tx).await.map_err(failed)?;
+    }
+    bump(tx, pid).await?;
+    let stamp = target(tx, pid).await?.stamp;
+    let signature = fingerprint(tx, pid, &stamp, rows, true).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO legacy_imports(project_id,token,summary,project_stamp,fingerprint)
+         VALUES($1,$2,$3,$4,$5) RETURNING id",
+    )
+    .bind(pid)
+    .bind(token)
+    .bind(&rows.summary)
+    .bind(stamp)
+    .bind(signature)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(failed)?;
+    sqlx::query(
+        "INSERT INTO legacy_items(import_id,kind,source_id,id,details)
+         SELECT $1,v->>'kind',(v->>'source_id')::bigint,(v->>'id')::uuid,v-'kind'-'source_id'-'id'
+         FROM jsonb_array_elements($2) v",
+    )
+    .bind(id)
+    .bind(sqlx::types::Json(&rows.items))
+    .execute(&mut **tx)
+    .await
+    .map_err(failed)?;
+    let numbered = sqlx::query(
+        "INSERT INTO legacy_numbers SELECT * FROM legacy_number_sources WHERE import_id=$1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map_err(failed)?;
+    if numbered.rows_affected() != rows.items.len() as u64 {
+        return Err(mismatch());
+    }
+    let saved = latest(tx, pid).await?.ok_or_else(mismatch)?;
+    if saved.id != id
+        || saved.token != token
+        || !saved.can_undo
+        || saved.rows.summary != rows.summary
+        || saved.rows.items != rows.items
+    {
+        return Err(mismatch());
+    }
+    Ok(saved.report())
+}
+
+pub(super) struct Receipt {
+    pub id: Uuid,
+    pub token: String,
+    pub rows: Rows,
+    pub undone: bool,
+    pub can_undo: bool,
+    times: Value,
+    labels: Vec<(Option<i32>, Option<String>)>,
+}
+impl Receipt {
+    pub fn report(mut self) -> Value {
+        // Keep the receipt fingerprint on the original v1 metadata. A live
+        // ruling's display name is read through the authorized project only,
+        // never copied to the ledger or retained once the import is undone.
+        for (item, (number, title)) in self.rows.items.iter_mut().zip(self.labels) {
+            if item["kind"] == "decision" {
+                item["title"] = json!(title.as_deref().unwrap_or("Name unavailable"));
+            }
+            if let Some(number) = number {
+                item["next"] = json!({"number":number,"title":title});
+                if item["kind"] == "document" || item["kind"] == "task" {
+                    // A v1 document and a generated task checklist both
+                    // start at revision 1, independently of source sequence.
+                    item["next"]["revision"] = json!(1);
+                }
+            }
+        }
+        let mut report = self.rows.summary;
+        report["id"] = Value::from(self.id.to_string());
+        report["state"] = Value::from(if self.undone { "undone" } else { "imported" });
+        report["imported_at"] = self.times["imported_at"].clone();
+        report["undone_at"] = self.times["undone_at"].clone();
+        report["can_undo"] = Value::from(self.can_undo);
+        report["items"] = Value::Array(self.rows.items);
+        report
+    }
+}
+
+pub(super) async fn latest(tx: &mut Tx<'_>, pid: Uuid) -> Api<Option<Receipt>> {
+    type Record = (Uuid, String, Value, Vec<u8>, Vec<u8>, bool, Value);
+    let Some((id,token,summary,stamp,signature,shared,times))=sqlx::query_as::<_,Record>(
+        "SELECT id,token,summary,project_stamp,fingerprint,shared,
+           jsonb_build_object('imported_at',imported_at,'undone_at',undone_at)
+         FROM legacy_imports WHERE project_id=$1 ORDER BY undone_at IS NULL DESC,imported_at DESC LIMIT 1 FOR UPDATE")
+        .bind(pid)
+        .fetch_optional(&mut **tx).await? else {return Ok(None)};
+    let undone = !times["undone_at"].is_null();
+    let (items, labels) = sqlx::query_as::<_, (Value, Option<i32>, Option<String>)>(
+        "SELECT l.details||jsonb_build_object('id',l.id,'kind',l.kind,'source_id',l.source_id),
+             n.number,CASE l.kind WHEN 'task' THEN n.checklist_title
+                 WHEN 'decision' THEN decision_title(d.body) ELSE l.details->>'title' END
+         FROM legacy_items l LEFT JOIN legacy_numbers n USING(import_id,kind,source_id)
+         LEFT JOIN decisions d ON NOT $3 AND l.kind='decision' AND d.project_id=$2 AND d.id=l.id
+         WHERE l.import_id=$1 ORDER BY l.kind COLLATE \"C\",l.source_id",
+    )
+    .bind(id)
+    .bind(pid)
+    .bind(undone)
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .map(|(item, number, title)| (item, (number, title)))
+    .unzip();
+    let rows = Rows {
+        summary,
+        items,
+        ..Default::default()
+    };
+    // Avoid loading a growing, edited project to rediscover that its plan
+    // revision or owner grant changed. The stamp alone never authorizes undo.
+    let can_undo = !undone
+        && !shared
+        && personal(tx, pid).await?
+        && target(tx, pid).await?.stamp == stamp
+        && fingerprint(tx, pid, &stamp, &rows, false).await? == signature;
+    Ok(Some(Receipt {
+        id,
+        token,
+        rows,
+        undone,
+        can_undo,
+        times,
+        labels,
+    }))
+}
+
+pub(super) async fn undo(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<(Value, bool)> {
+    let receipt = latest(tx, pid)
+        .await?
+        .filter(|r| r.id == id)
+        .ok_or_else(|| conflict("This import receipt is no longer current."))?;
+    if receipt.undone {
+        return Ok((receipt.report(), false));
+    }
+    if !receipt.can_undo {
+        return Err(conflict(
+            "This project changed after import. Undo would risk losing work or access changes.",
+        ));
+    }
+    // Project + imported rows are still locked and the complete project
+    // fingerprint matched. No project configuration is deleted or replaced.
+    for t in receipt.rows.tables().into_iter().rev() {
+        sqlx::query(&format!("DELETE FROM {} WHERE {}", t.name, t.scope()))
+            .bind(pid)
+            .execute(&mut **tx)
+            .await
+            .map_err(failed)?;
+    }
+    clean(tx, pid).await?;
+    bump(tx, pid).await?;
+    sqlx::query(
+        "UPDATE legacy_imports SET undone_at=clock_timestamp() WHERE id=$1 AND project_id=$2",
+    )
+    .bind(id)
+    .bind(pid)
+    .execute(&mut **tx)
+    .await?;
+    let undone = latest(tx, pid)
+        .await?
+        .filter(|r| r.id == id && r.undone)
+        .ok_or_else(mismatch)?;
+    Ok((undone.report(), true))
+}

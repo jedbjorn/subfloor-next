@@ -1,0 +1,317 @@
+//! All child processes share a cancellation boundary and a small environment.
+
+use anyhow::{Context, Result, ensure};
+use std::{
+    env,
+    future::Future,
+    path::Path,
+    process::{ExitStatus, Stdio},
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdout, Command},
+};
+
+// Both providers can emit very large tool events. Drain an oversized line
+// in bounded chunks and discard it. Never return partial JSON to an adapter.
+pub(super) struct Events<R> {
+    reader: BufReader<R>,
+    line: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> Events<R> {
+    pub fn new(pipe: R) -> Self {
+        Self {
+            reader: BufReader::new(pipe),
+            line: Vec::new(),
+        }
+    }
+
+    pub async fn next(&mut self) -> Result<Option<serde_json::Value>> {
+        const LIMIT: u64 = 512 * 1024;
+        loop {
+            self.line.clear();
+            let size = (&mut self.reader)
+                .take(LIMIT)
+                .read_until(b'\n', &mut self.line)
+                .await?;
+            if size == 0 {
+                return Ok(None);
+            }
+            if size as u64 == LIMIT && !self.line.ends_with(b"\n") {
+                while !self.line.ends_with(b"\n") {
+                    self.line.clear();
+                    if (&mut self.reader)
+                        .take(LIMIT)
+                        .read_until(b'\n', &mut self.line)
+                        .await?
+                        == 0
+                    {
+                        break;
+                    }
+                }
+                return Ok(Some(serde_json::Value::Null));
+            }
+            if !self.line.iter().all(u8::is_ascii_whitespace) {
+                return Ok(Some(
+                    serde_json::from_slice(&self.line)
+                        .context("Provider emitted an invalid JSON event")?,
+                ));
+            }
+        }
+    }
+}
+
+pub(crate) use super::scratch::create as scratch;
+
+// Providers use their existing CLI login. Never forward DB, API key, SSH
+// agent or deployment environment variables to either installation.
+pub(crate) fn provider(
+    executable: &Path,
+    cwd: &Path,
+    config_dir: &str,
+    profile: Option<&Path>,
+) -> Result<Command> {
+    let mut cmd = command(executable, cwd);
+    if let Some(home) = profile {
+        cmd.env("HOME", home)
+            .env("CODEX_HOME", home.join(".codex"))
+            .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_CACHE_HOME", home.join(".cache"))
+            .env("XDG_STATE_HOME", home.join(".local/state"));
+    } else {
+        for key in ["HOME", config_dir] {
+            if let Some(value) = env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+    }
+    if let Some(path) = env::var_os("PATH") {
+        let paths = env::split_paths(&path).filter(|p| p.is_absolute());
+        cmd.env("PATH", env::join_paths(paths)?);
+    }
+    Ok(cmd)
+}
+
+pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {
+    limited_command(executable, cwd, 256 * 1024 * 1024)
+}
+
+// Native releases can exceed the normal per-file worktree limit.
+pub(crate) fn harness_command(executable: &Path, cwd: &Path) -> Command {
+    limited_command(executable, cwd, 1024 * 1024 * 1024)
+}
+
+fn limited_command(executable: &Path, cwd: &Path, file_limit: libc::rlim_t) -> Command {
+    let mut cmd = Command::new(executable);
+    cmd.current_dir(cwd)
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("NO_COLOR", "1")
+        .process_group(0)
+        .kill_on_drop(true);
+    // SAFETY: the post-fork function uses only Linux syscalls, with no locks or allocations.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            limit(libc::RLIMIT_CORE, 0)?;
+            limit(libc::RLIMIT_FSIZE, file_limit)
+        });
+    }
+    cmd
+}
+
+// Only run in pre_exec. Never raise a stricter limit inherited from the host.
+fn limit(resource: libc::__rlimit_resource_t, maximum: libc::rlim_t) -> std::io::Result<()> {
+    let mut bounds = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both syscalls receive a pointer to a live local rlimit value.
+    unsafe {
+        if libc::getrlimit(resource, &mut bounds) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        bounds.rlim_max = bounds.rlim_max.min(maximum);
+        bounds.rlim_cur = bounds.rlim_cur.min(bounds.rlim_max);
+        if libc::setrlimit(resource, &bounds) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn inspection_limits(cmd: &mut Command) {
+    // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
+    unsafe {
+        cmd.pre_exec(|| {
+            limit(libc::RLIMIT_AS, 512 * 1024 * 1024)?;
+            limit(libc::RLIMIT_CPU, 8)
+        });
+    }
+}
+
+// kill_on_drop covers only the direct child. Close any remaining members of
+// its process group on cancellation, timeout, I/O failure and normal exit.
+pub(crate) struct ProcessGroup(pub(crate) i32);
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        // SAFETY: the child is started in its own group with PGID = child PID.
+        unsafe { libc::kill(-self.0, libc::SIGKILL) };
+    }
+}
+
+pub(super) struct Capture {
+    pub bytes: Vec<u8>,
+    pub truncated: bool,
+}
+
+impl Capture {
+    pub fn display(&self) -> String {
+        let mut text = String::from_utf8_lossy(&self.bytes).into_owned();
+        if self.truncated {
+            text.push_str("\n[output truncated]");
+        }
+        text
+    }
+}
+
+// Continue draining after the cap. A full pipe must never stall the child.
+pub(super) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Capture> {
+    let mut bytes = Vec::new();
+    let mut buf = vec![0; 8192];
+    let mut truncated = false;
+    loop {
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        let keep = n.min(limit - bytes.len());
+        bytes.extend_from_slice(&buf[..keep]);
+        truncated |= keep < n;
+    }
+    Ok(Capture { bytes, truncated })
+}
+
+pub(super) async fn execute<T, F: Future<Output = Result<T>>>(
+    cmd: &mut Command,
+    input: &[u8],
+    read: impl FnOnce(ChildStdout) -> F,
+) -> Result<(ExitStatus, T, Capture)> {
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let send = async move {
+        let result = stdin.write_all(input).await;
+        drop(stdin);
+        Ok::<_, anyhow::Error>(result)
+    };
+    let wait = async move {
+        let status = child.wait().await?;
+        drop(group);
+        Ok::<_, anyhow::Error>(status)
+    };
+    let (sent, out, err, status) =
+        tokio::try_join!(send, read(stdout), capture(stderr, 16 * 1024), wait,)?;
+    if status.success() {
+        sent.context("the command closed its input before receiving the assignment")?;
+    }
+    Ok((status, out, err))
+}
+
+/// Short machine-readable replies and patches have to be complete and lossless.
+pub(crate) async fn output(cmd: &mut Command, limit: usize) -> Result<String> {
+    let (status, out, _) = execute(cmd, &[], |pipe| capture(pipe, limit)).await?;
+    ensure!(status.success(), "process exited with {status}");
+    ensure!(!out.truncated, "output exceeds {limit} bytes");
+    String::from_utf8(out.bytes).context("output is not UTF-8")
+}
+
+/// A single model session with full-duplex JSONL. Read frames independently
+/// of the steering channel. Cancelling a select branch must never discard
+/// the first half of a provider event or leave its output pipe blocked.
+pub(super) struct Interactive {
+    child: tokio::process::Child,
+    _group: ProcessGroup,
+    input: Option<tokio::process::ChildStdin>,
+    frames: tokio::sync::mpsc::Receiver<Result<serde_json::Value>>,
+    reader: tokio::task::JoinHandle<()>,
+}
+impl Interactive {
+    pub fn spawn(cmd: &mut Command) -> Result<Self> {
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let group = ProcessGroup(child.id().context("missing provider PID")? as i32);
+        let input = child.stdin.take();
+        let pipe = child.stdout.take().context("missing provider output")?;
+        let (output, frames) = tokio::sync::mpsc::channel(16);
+        let reader = tokio::spawn(async move {
+            let mut reader = Events::new(pipe);
+            while let Some(event) = reader.next().await.transpose() {
+                let failed = event.is_err();
+                if output.send(event).await.is_err() || failed {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            _group: group,
+            input,
+            frames,
+            reader,
+        })
+    }
+    pub async fn send(&mut self, data: &serde_json::Value) -> Result<()> {
+        let mut bytes = serde_json::to_vec(data)?;
+        bytes.push(b'\n');
+        self.input
+            .as_mut()
+            .context("Provider input closed")?
+            .write_all(&bytes)
+            .await?;
+        Ok(())
+    }
+    pub async fn recv(&mut self) -> Result<serde_json::Value> {
+        self.frames
+            .recv()
+            .await
+            .context("The harness closed before completing the response")?
+    }
+    pub async fn finish(mut self) -> Result<()> {
+        self.input.take();
+        // Keep draining shutdown notifications in case the harness emits
+        // more than one channel's worth before flushing the transcript.
+        let stop = async {
+            loop {
+                tokio::select! {
+                    status=self.child.wait()=>return status,
+                    data=self.frames.recv()=>if data.is_none() {return self.child.wait().await},
+                }
+            }
+        };
+        let status = tokio::time::timeout(std::time::Duration::from_secs(8), stop)
+            .await
+            .context("Provider did not finish closing the session")??;
+        ensure!(status.success(), "The provider exited unsuccessfully");
+        Ok(())
+    }
+}
+impl Drop for Interactive {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}

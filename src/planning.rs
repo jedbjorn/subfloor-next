@@ -1,0 +1,574 @@
+//! Shared planning records. Owner-only run links are resolved independently.
+//! Serialize graph edits for one project so two simultaneous moves cannot
+//! bypass a split or create a cycle together.
+pub(crate) mod specs;
+pub(crate) mod splits;
+
+use crate::{Api, App, api::text, auth::Operator, bad, conflict};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Extension, Path, State},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::Value;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+type Tx<'a> = Transaction<'a, Postgres>;
+type Actor = Extension<Operator>;
+
+pub(crate) struct AskSource {
+    pub feature_id: Option<Uuid>,
+    pub chat_title: String,
+    pub prompt: String,
+}
+
+// On a clean handoff, the fixed review/split prompt alone cannot identify
+// a previous consultation. Never replay a private body or a stale proposal.
+pub(crate) async fn prior_reference(
+    app: &App,
+    project: Uuid,
+    chat: Uuid,
+    login: &str,
+) -> sqlx::Result<Option<Value>> {
+    sqlx::query_scalar(
+        "SELECT CASE WHEN c.role='REV' THEN jsonb_build_object(
+            'spec',jsonb_build_object('number',s.number,'title',s.title,'revision',s.revision),
+            'feature',coalesce(s.feature_ref,CASE WHEN r.feature_id IS NOT NULL
+                THEN jsonb_build_object('label','unavailable') END))
+         ELSE jsonb_build_object('stream',jsonb_build_object('number',p.number,'name',p.snapshot->>'name')) END
+         FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         JOIN runs r ON r.conversation_id=c.id
+         LEFT JOIN spec_reviews s ON s.run_id=r.id
+         LEFT JOIN stream_splits p ON p.run_id=r.id
+         WHERE c.project_id=$1 AND c.id=$2 AND c.owner_login=$3 AND r.status='complete'
+           AND ((c.role='REV' AND s.run_id IS NOT NULL) OR (c.role='PLN' AND p.run_id IS NOT NULL))
+         ORDER BY r.created_at,r.id LIMIT 1",
+    )
+    .bind(project)
+    .bind(chat)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await
+}
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .merge(specs::routes())
+        .route(
+            "/api/projects/{id}/stream-splits/{run}",
+            get(splits::preview),
+        )
+        .route("/api/projects/{id}/plan", get(index))
+        .route("/api/projects/{id}/docs/{doc}", get(document))
+        .route("/api/projects/{id}/docs/{doc}/history", get(history))
+        .route(
+            "/api/projects/{id}/docs/{doc}/history/{revision}",
+            get(revision),
+        )
+        .route(
+            "/api/projects/{id}/docs",
+            post(save_document).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
+        )
+        .route("/api/projects/{id}/features", post(save_feature))
+        .route("/api/projects/{id}/streams", post(create_stream))
+        .route("/api/projects/{id}/split", post(split))
+        .route("/api/projects/{id}/flags", post(save_flag))
+}
+
+async fn index(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+) -> Api {
+    let value = sqlx::query_scalar::<_, Value>(include_str!("plan.sql"))
+        .bind(pid)
+        .bind(login)
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(value))
+}
+async fn document(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path((pid, id)): Path<(Uuid, Uuid)>,
+) -> Api {
+    let doc = sqlx::query_scalar(
+        "SELECT to_jsonb(d)||jsonb_build_object('number',n.number,
+             'feature_ref',feature_reference(d.project_id,d.feature_id))
+        FROM documents d JOIN members m USING(project_id)
+        JOIN document_numbers n ON n.document_id=d.id
+        WHERE d.project_id=$1 AND d.id=$2 AND m.login=$3",
+    )
+    .bind(pid)
+    .bind(id)
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(doc))
+}
+
+async fn history(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path((pid, id)): Path<(Uuid, Uuid)>,
+) -> Api {
+    let rows = sqlx::query_scalar(
+        "SELECT jsonb_build_object('revision',d.revision,'number',n.number,'history',ARRAY(
+            SELECT to_jsonb(h) FROM (
+                SELECT document_id AS id,n.number,title,kind,feature_id,feature_ref,revision,updated_at,retired,false AS frozen
+                FROM document_revisions WHERE document_id=d.id ORDER BY revision DESC
+            ) h))
+         FROM documents d JOIN members m USING(project_id)
+         JOIN document_numbers n ON n.document_id=d.id
+         WHERE d.project_id=$1 AND d.id=$2 AND m.login=$3 AND NOT d.frozen",
+    )
+    .bind(pid)
+    .bind(id)
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+async fn revision(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path((pid, id, revision)): Path<(Uuid, Uuid, i32)>,
+) -> Api {
+    let doc = sqlx::query_scalar(
+        "SELECT (to_jsonb(h)-'document_id') || jsonb_build_object('id',d.id,'number',n.number,'frozen',false)
+         FROM documents d JOIN members m USING(project_id)
+         JOIN document_numbers n ON n.document_id=d.id
+         JOIN document_revisions h ON h.document_id=d.id
+         WHERE d.project_id=$1 AND d.id=$2 AND m.login=$3 AND NOT d.frozen AND h.revision=$4",
+    )
+    .bind(pid)
+    .bind(id)
+    .bind(login)
+    .bind(revision)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(doc))
+}
+
+async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static>> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
+        WHERE p.id=$1 AND m.login=$2 FOR UPDATE OF p FOR SHARE OF m",
+    )
+    .bind(pid)
+    .bind(login)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1")
+        .bind(pid)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+// Read the trigger-assigned number and canonical title under the edit lock.
+const STREAM_RECEIPT: &str = "SELECT jsonb_build_object('id',s.id,'number',n.number,'name',s.name)
+    FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.id=$1";
+const DOC_RECEIPT: &str = "SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title,
+      'kind',d.kind,'revision',d.revision,'feature_id',d.feature_id,
+      'feature_ref',feature_reference(d.project_id,d.feature_id))
+    FROM documents d JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1";
+
+async fn finish(app: &App, mut tx: Tx<'_>, id: Uuid, query: &'static str) -> Api {
+    let receipt = sqlx::query_scalar(query)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    app.changed();
+    Ok(Json(receipt))
+}
+
+fn validate(s: &str, limit: usize) -> Api<()> {
+    if s.len() > limit || s.contains('\0') {
+        return Err(bad("Text is invalid or too long."));
+    }
+    Ok(())
+}
+fn current(id: Option<Uuid>) -> Api<Uuid> {
+    id.ok_or_else(|| {
+        conflict("This item changed. Reopen it to see the latest version before saving.")
+    })
+}
+async fn check_feature(tx: &mut Tx<'_>, pid: Uuid, id: Option<Uuid>) -> Api<()> {
+    if let Some(id) = id {
+        sqlx::query("SELECT id FROM features WHERE project_id=$1 AND id=$2")
+            .bind(pid)
+            .bind(id)
+            .fetch_one(&mut **tx)
+            .await?;
+    }
+    Ok(())
+}
+#[derive(Deserialize)]
+struct Stream {
+    name: String,
+    #[serde(default)]
+    purpose: String,
+    #[serde(default)]
+    features: Vec<Uuid>,
+}
+async fn insert_stream(tx: &mut Tx<'_>, pid: Uuid, parent: Option<Uuid>, s: &Stream) -> Api<Uuid> {
+    validate(&s.purpose, 512)?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO streams(project_id,parent_id,name,purpose)
+        VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(pid)
+    .bind(parent)
+    .bind(text(&s.name, 90)?)
+    .bind(s.purpose.trim())
+    .fetch_optional(&mut **tx)
+    .await?;
+    id.ok_or_else(|| conflict("That stream name is already in use."))
+}
+async fn create_stream(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(s): Json<Stream>,
+) -> Api {
+    let mut tx = editing(&app, pid, &login).await?;
+    let id = insert_stream(&mut tx, pid, None, &s).await?;
+    finish(&app, tx, id, STREAM_RECEIPT).await
+}
+#[derive(Deserialize)]
+struct Split {
+    id: Uuid,
+    children: Vec<Stream>,
+    proposal_run_id: Option<Uuid>,
+}
+async fn split(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(s): Json<Split>,
+) -> Api {
+    let mut tx = editing(&app, pid, &login).await?;
+    if s.children.len() < 2 {
+        return Err(bad("Choose at least two substreams."));
+    }
+    check_destination(&mut tx, pid, s.id).await?;
+    if let Some(run) = s.proposal_run_id {
+        splits::check(&mut tx, pid, &login, run, s.id).await?;
+    }
+    for child in &s.children {
+        let id = insert_stream(&mut tx, pid, Some(s.id), child).await?;
+        // Bump revisions for stale editors, but keep the board's chronology.
+        // A bulk reclassification should not move every card to the front.
+        let moved = sqlx::query(
+            "UPDATE features SET stream_id=$1,revision=revision+1
+            WHERE project_id=$2 AND stream_id=$3 AND id=ANY($4)",
+        )
+        .bind(id)
+        .bind(pid)
+        .bind(s.id)
+        .bind(&child.features)
+        .execute(&mut *tx)
+        .await?;
+        if moved.rows_affected() != child.features.len() as u64 {
+            return Err(conflict(
+                "Cards changed or were assigned twice. Reopen Split stream.",
+            ));
+        }
+    }
+    if sqlx::query("SELECT id FROM features WHERE project_id=$1 AND stream_id=$2")
+        .bind(pid)
+        .bind(s.id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some()
+    {
+        return Err(conflict("Assign every card before splitting this stream."));
+    }
+    finish(&app, tx, s.id, STREAM_RECEIPT).await
+}
+async fn check_destination(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<()> {
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT NOT EXISTS(SELECT FROM streams WHERE project_id=$1 AND parent_id=$2)
+        FROM streams WHERE project_id=$1 AND id=$2",
+    )
+    .bind(pid)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?
+    {
+        return Err(conflict("This stream is a summary. Choose a substream."));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Feature {
+    id: Option<Uuid>,
+    revision: Option<i32>,
+    title: String,
+    stream_id: Option<Uuid>,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    criteria: String,
+    status: String,
+    #[serde(default)]
+    blockers: Vec<Uuid>,
+    #[serde(default)]
+    decisions: Vec<Uuid>,
+}
+async fn save_feature(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(f): Json<Feature>,
+) -> Api {
+    let mut tx = editing(&app, pid, &login).await?;
+    if let Some(id) = f.stream_id {
+        check_destination(&mut tx, pid, id).await?;
+    }
+    if !matches!(
+        f.status.as_str(),
+        "brainstorm" | "long_term" | "near_term" | "next" | "in_progress" | "shipped" | "retired"
+    ) {
+        return Err(bad("Unknown roadmap status."));
+    }
+    validate(&f.criteria, 16384)?;
+    validate(&f.summary, 16384)?;
+    let id=current(sqlx::query_scalar(if f.id.is_some(){
+        "UPDATE features SET stream_id=$1,title=$2,summary=$3,criteria=$4,status=$5,revision=revision+1,updated_at=now()
+         WHERE project_id=$6 AND id=$7 AND revision=$8 RETURNING id"
+    }else{
+        "INSERT INTO features(stream_id,title,summary,criteria,status,project_id)
+         SELECT $1,$2,$3,$4,$5,$6 WHERE $7::uuid IS NULL AND $8::int IS NULL RETURNING id"
+    }).bind(f.stream_id).bind(text(&f.title,240)?).bind(f.summary).bind(f.criteria).bind(f.status)
+        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut *tx).await?)?;
+    sqlx::query("DELETE FROM feature_blockers WHERE feature_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM feature_decisions WHERE feature_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if !f.blockers.is_empty() {
+        let cycle: bool = sqlx::query_scalar(
+            "WITH RECURSIVE deps(id) AS (
+            SELECT id FROM features WHERE project_id=$1 AND id=ANY($2)
+            UNION SELECT blocker_id FROM feature_blockers b JOIN deps d ON d.id=b.feature_id
+        ) SELECT EXISTS(SELECT FROM deps WHERE id=$3)",
+        )
+        .bind(pid)
+        .bind(&f.blockers)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if cycle {
+            return Err(bad("This dependency would create a cycle."));
+        }
+        let result=sqlx::query("INSERT INTO feature_blockers SELECT $1,id FROM features WHERE project_id=$2 AND id=ANY($3)")
+            .bind(id).bind(pid).bind(&f.blockers).execute(&mut *tx).await?;
+        if result.rows_affected() != f.blockers.len() as u64 {
+            return Err(bad("Invalid feature dependency."));
+        }
+    }
+    if !f.decisions.is_empty() {
+        let result=sqlx::query("INSERT INTO feature_decisions SELECT $1,id FROM decisions WHERE project_id=$2 AND id=ANY($3) AND status='active'")
+            .bind(id).bind(pid).bind(&f.decisions).execute(&mut *tx).await?;
+        if result.rows_affected() != f.decisions.len() as u64 {
+            return Err(bad("Choose active decisions from this project."));
+        }
+    }
+    finish(
+        &app,
+        tx,
+        id,
+        "SELECT feature_reference(project_id,id) FROM features WHERE id=$1",
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct Document {
+    id: Option<Uuid>,
+    revision: Option<i32>,
+    title: String,
+    body: String,
+    kind: String,
+    feature_id: Option<Uuid>,
+    #[serde(default)]
+    retired: bool,
+}
+async fn save_document(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(d): Json<Document>,
+) -> Api {
+    let mut tx = editing(&app, pid, &login).await?;
+    check_feature(&mut tx, pid, d.feature_id).await?;
+    if !matches!(d.kind.as_str(), "spec" | "doc") {
+        return Err(bad("Unknown document type."));
+    }
+    validate(&d.body, 1024 * 1024)?;
+    if d.body.trim().is_empty() {
+        return Err(bad("Enter some Markdown."));
+    }
+    let title = text(&d.title, 240)?;
+    let id = if let Some(id) = d.id {
+        let changed = sqlx::query_scalar::<_, bool>(include_str!("planning/save_document.sql"))
+            .bind(d.feature_id).bind(title).bind(d.body).bind(d.kind).bind(d.retired)
+            .bind(pid).bind(id).bind(d.revision).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| conflict("This document changed or is frozen. Reopen it to see the latest version or start a new draft."))?;
+        if !changed {
+            // Undo the optimistic plan revision bump in editing() too.
+            let receipt = sqlx::query_scalar(DOC_RECEIPT)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+            tx.rollback().await?;
+            return Ok(Json(receipt));
+        }
+        // Keep a contiguous window. Four full-size Markdown saves fit in
+        // the byte budget, and short edits never retain more than 20.
+        sqlx::query(
+            "WITH sizes AS (
+                SELECT revision,row_number() OVER w AS n,sum(octet_length(body)) OVER w AS bytes
+                FROM document_revisions WHERE document_id=$1 WINDOW w AS (ORDER BY revision DESC)
+             ) DELETE FROM document_revisions h USING sizes s
+             WHERE h.document_id=$1 AND h.revision=s.revision
+               AND (s.n>20 OR (s.n>1 AND s.bytes>4194304))",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        id
+    } else {
+        current(
+            sqlx::query_scalar(
+                "INSERT INTO documents(feature_id,title,body,kind,retired,project_id)
+             SELECT $1,$2,$3,$4,$5,$6 WHERE $7::int IS NULL RETURNING id",
+            )
+            .bind(d.feature_id)
+            .bind(title)
+            .bind(d.body)
+            .bind(d.kind)
+            .bind(d.retired)
+            .bind(pid)
+            .bind(d.revision)
+            .fetch_optional(&mut *tx)
+            .await?,
+        )?
+    };
+    finish(&app, tx, id, DOC_RECEIPT).await
+}
+#[derive(Deserialize)]
+struct Flag {
+    id: Option<Uuid>,
+    revision: Option<i32>,
+    title: String,
+    #[serde(default)]
+    body: String,
+    feature_id: Option<Uuid>,
+    #[serde(default)]
+    resolved: bool,
+}
+async fn save_flag(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(f): Json<Flag>,
+) -> Api {
+    let mut tx = editing(&app, pid, &login).await?;
+    check_feature(&mut tx, pid, f.feature_id).await?;
+    validate(&f.body, 16384)?;
+    let id=current(sqlx::query_scalar(if f.id.is_some(){
+        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,updated_at=now(),revision=revision+1
+         WHERE project_id=$5 AND id=$6 AND revision=$7 RETURNING id"
+    }else{
+        "INSERT INTO flags(feature_id,title,body,resolved,project_id)
+         SELECT $1,$2,$3,$4,$5 WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
+    }).bind(f.feature_id).bind(text(&f.title,240)?).bind(f.body).bind(f.resolved)
+        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut *tx).await?)?;
+    finish(
+        &app,
+        tx,
+        id,
+        "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
+        FROM flags f JOIN flag_numbers n ON n.flag_id=f.id WHERE f.id=$1",
+    )
+    .await
+}
+
+/// Keep the scope as it was when the operator queued this turn. Never attach
+/// retired documents, frozen sprint history or other operators' chat.
+pub async fn snapshot(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, include_specs: bool) -> Api<String> {
+    let (number, title, summary, criteria, stream) = sqlx::query_as::<
+        _,
+        (i32, String, String, String, Option<String>),
+    >(
+        "SELECT n.number,f.title,f.summary,f.criteria,'#'||sn.number||' · '||s.name FROM features f
+             JOIN feature_numbers n ON n.project_id=f.project_id AND n.feature_id=f.id
+             LEFT JOIN streams s ON s.id=f.stream_id AND s.project_id=f.project_id
+             LEFT JOIN stream_numbers sn ON sn.stream_id=s.id WHERE f.project_id=$1 AND f.id=$2",
+    )
+    .bind(pid)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    // Keep host-generated URLs together on one line, outside the human
+    // scope returned by turns.sql. No project prose goes into this header.
+    let mut links = format!("Project links (feature then specs) ?tab=roadmap&feature={id}");
+    let mut result = format!(
+        "Feature #{number} · {title}\nStream: {}\n{summary}\nAcceptance criteria:\n{criteria}\n",
+        stream.as_deref().unwrap_or("Unassigned")
+    );
+    let related = sqlx::query_scalar::<_, String>(
+        "SELECT 'Open flag: #'||n.number||' · '||t.title AS label FROM flags t
+        JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$2 AND feature_id=$1 AND NOT resolved
+        UNION ALL SELECT 'Dependency ('||f.status||'): #'||n.number||' · '||f.title FROM features f
+        JOIN feature_numbers n ON n.project_id=f.project_id AND n.feature_id=f.id
+        JOIN feature_blockers b ON b.blocker_id=f.id WHERE b.feature_id=$1 AND f.project_id=$2
+        ORDER BY label LIMIT 20",
+    )
+    .bind(id)
+    .bind(pid)
+    .fetch_all(&mut **tx)
+    .await?;
+    for note in related {
+        result.push_str(&format!("{note}\n"));
+    }
+    if !include_specs {
+        return Ok(format!("{links}\n{result}"));
+    }
+    let specs = sqlx::query_as::<_, (Uuid, i32, String, i32, String)>(
+        "SELECT d.id,n.number,d.title,d.revision,left(d.body,32769)
+         FROM documents d JOIN document_numbers n ON n.document_id=d.id
+         WHERE d.feature_id=$1 AND d.project_id=$2 AND NOT retired AND NOT frozen AND kind='spec'
+         ORDER BY updated_at DESC,d.id LIMIT 9",
+    )
+    .bind(id)
+    .bind(pid)
+    .fetch_all(&mut **tx)
+    .await?;
+    // Keep the advertised 32 KiB of Markdown. The eight labels are separately
+    // bounded by the title limit (240 bytes), two integers and a UUID link.
+    let mut remaining = 32768;
+    for (i, (document, document_number, title, revision, body)) in specs.into_iter().enumerate() {
+        if i >= 8 || body.len() > remaining {
+            result.push_str("Some linked specs exceed the context budget. State this limitation and identify missing requirements before relying on them.\n");
+            break;
+        }
+        remaining -= body.len();
+        links.push_str(&format!(" ?tab=docs&doc={document}"));
+        result.push_str(&format!(
+            "Linked spec: #{document_number} · {title} (revision {revision})\n{body}\n"
+        ));
+    }
+    Ok(format!("{links}\n{result}"))
+}

@@ -1,0 +1,114 @@
+//! OpenCode 2.6.3, one ACP process per assignment. Native session IDs
+//! are opaque. The database holds only random, private profile handles.
+mod acp;
+mod forms;
+mod profile;
+mod sandbox;
+
+use super::{Job, Progress, Reply, process};
+use crate::models::Telemetry;
+use anyhow::{Context, Result, ensure};
+pub(crate) use profile::{Launch, check, models, valid_model};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::Path,
+};
+use uuid::Uuid;
+
+fn resume(directory: &Path, scope: &Value) -> Result<String> {
+    let binding = directory.join("binding.json");
+    ensure!(
+        profile::private(directory)
+            && profile::private(&directory.join("data"))
+            && binding
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.len() <= 65536),
+        "The saved OpenCode session is missing. Restore it or switch leads."
+    );
+    let record: Value = serde_json::from_slice(&fs::read(binding)?)?;
+    ensure!(
+        record["scope"] == *scope,
+        "The saved OpenCode session scope changed. Restore it or switch leads."
+    );
+    Ok(record["session"]
+        .as_str()
+        .context("Missing OpenCode session ID")?
+        .to_owned())
+}
+
+pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    let launch = job
+        .opencode
+        .as_ref()
+        .context("Enable OpenCode on this server")?;
+    let model = job
+        .model
+        .as_deref()
+        .context("Choose an OpenCode provider/model")?;
+    let account = launch.checked(Some(model), cwd).await?;
+    let handle = job.session.unwrap_or_else(Uuid::new_v4);
+    let durable = launch.home.join(handle.to_string());
+    let scratch = process::scratch()?;
+    let fresh = scratch.path().join("session");
+    let ask = job.kind == "ask";
+    let scope = json!({
+        "model":model, "endpoint":account.base_url, "checkout":cwd,
+        "conversation":job.worktree, "readOnly":ask
+    });
+    let (data, saved) = if job.session.is_some() {
+        (durable.join("data"), Some(resume(&durable, &scope)?))
+    } else {
+        ensure!(
+            launch.home.metadata()?.dev() == scratch.path().metadata()?.dev(),
+            "Store the private OpenCode profile on the Subfloor state filesystem"
+        );
+        let data = fresh.join("data");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&data)?;
+        (data, None)
+    };
+    let mut command = launch.command(cwd, scratch.path(), &data, model, job, account)?;
+    let mut cli = process::Interactive::spawn(&mut command)
+        .context("Cannot start OpenCode. Check Bubblewrap and SF_OPENCODE")?;
+    let sid = acp::connect(
+        &mut cli,
+        saved.as_deref(),
+        model,
+        progress,
+        crate::questions::enabled(job),
+    )
+    .await?;
+    progress.note(if ask {
+        "OpenCode is investigating with read-only file tools"
+    } else {
+        "OpenCode is working in the conversation checkout"
+    });
+    let (answer, usage) = acp::prompt(&mut cli, &sid, model, job, progress).await?;
+    if let Some(inbox) = &job.inbox {
+        inbox.close().await?;
+    }
+    cli.finish().await?;
+    if job.session.is_none() {
+        // Publish the handle only after the CLI has closed its database.
+        fs::write(
+            fresh.join("binding.json"),
+            serde_json::to_vec(&json!({"scope":scope,"session":sid}))?,
+        )?;
+        ensure!(
+            !durable.try_exists()?,
+            "OpenCode session handle already exists"
+        );
+        fs::rename(fresh, durable).context("Could not save the private OpenCode session")?;
+    }
+    Ok(Reply {
+        answer,
+        review_read: false,
+        compacted: false,
+        session: handle,
+        telemetry: Telemetry::opencode(model, &usage),
+    })
+}

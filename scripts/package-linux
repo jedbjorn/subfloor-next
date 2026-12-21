@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Package the built host and client from this machine. No user data or toolchains.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/env
+dest="$PWD/dist"
+name="subfloor-next-${SF_VERSION}-linux-$(uname -m)"
+web="web/dist/$SF_VERSION"
+# Reassemble the standalone file from the served script and screenshots.
+python3 - "$web" <<'PY'
+from base64 import b64encode
+from pathlib import Path
+import re
+import sys
+
+guide = Path(sys.argv[1]) / 'guide'
+standalone = Path('docs/feature-guide.html').read_bytes()
+served = (guide / 'index.html').read_bytes()
+script = (guide / 'script.js').read_bytes()
+external = b'<script src="script.js"></script>'
+image_policy = b"img-src 'self' data:;"
+if served.count(external) != 1 or served.count(image_policy) != 1:
+    sys.exit('Missing guide script or image policy. Rebuild the web UI.')
+used = set()
+
+def screenshot(match):
+    name = match[1].decode('ascii')
+    used.add(name)
+    data = (guide / 'preview' / name).read_bytes()
+    if data != (Path('docs/preview') / name).read_bytes():
+        sys.exit(f'Guide screenshot {name} has changed. Rebuild both guide editions.')
+    return b'src="data:image/png;base64,' + b64encode(data) + b'"'
+
+served = re.sub(rb'data-src="preview/([\w-]+\.png)"', screenshot, served)
+served = served.replace(image_policy, b"img-src data:;", 1)
+if not used or used != {p.name for p in (guide / 'preview').iterdir()}:
+    sys.exit('Unexpected guide screenshots. Rebuild the web UI.')
+if standalone != served.replace(external, b'<script>' + script + b'</script>'):
+    sys.exit('Feature guide editions differ. Run node scripts/feature-guide.mjs and npm --prefix web run build.')
+PY
+stage=$(mktemp -d)
+trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$stage"' EXIT
+base="$stage/$name"
+mkdir -p "$dest" "$base"/{bin,scripts,desktop/icons,web}
+install -m 755 target/release/{subfloord,sf} desktop/target/release/subfloor-desktop "$base/bin/"
+install -m 755 scripts/{sc,subfloor,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
+ln -s scripts/sc "$base/sc"
+install -m 644 scripts/{env,install-stop,sc_media.py} "$base/scripts/"
+install -m 644 desktop/icons/128x128.png "$base/desktop/icons/"
+install -m 644 README.md "$base/"
+install -m 644 desktop/README.md "$base/desktop/"
+web_dest="$base/$web"
+mkdir -p "$web_dest"/{assets,help/preview,guide/preview,servers,licenses} "$base/web/public"
+install -m 644 "$web"/{index.html,mark.svg} "$web_dest/"
+install -m 644 "$web"/assets/*.{js,css,woff2} "$web_dest/assets/"
+install -m 644 "$web"/guide/{index.html,script.js} "$web_dest/guide/"
+install -m 644 "$web"/help/{admin,delivery,jobs,models,tailscale,workspace}.html "$web"/help/{style.css,script.js} "$web_dest/help/"
+install -m 644 "$web"/servers/{index.html,style.css,servers.js} "$web_dest/servers/"
+install -m 644 "$web"/licenses/{md-converter,inter,jetbrains-mono}.txt "$web_dest/licenses/"
+install -m 644 web/public/mark.svg "$base/web/public/"
+mkdir -p "$base/docs"/{preview,research}
+install -m 644 docs/site-url.txt docs/{API,README,admin,capabilities,delivery,interaction-posture,jobs,models,requirements,verification,tailscale,workflows,workspace}.md docs/{feature-guide,sprint-sample,thinking}.html "$base/docs/"
+install -m 644 docs/research/{v1-feature-parity,v1-transfer,role-posture}.md "$base/docs/research/"
+install -m 644 docs/preview/*.png "$base/docs/preview/"
+# The two paths share identical PNGs inside the archive only.
+for image in "$web"/guide/preview/*.png; do
+    ln "$base/docs/preview/${image##*/}" "$web_dest/guide/preview/"
+done
+for image in "$web"/help/preview/*.png; do
+    cmp "$image" "$base/docs/preview/${image##*/}"
+    ln "$base/docs/preview/${image##*/}" "$web_dest/help/preview/"
+done
+tar -C "$stage" -czf "$dest/$name.tar.gz" "$name"
+(cd "$dest" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+echo "$dest/$name.tar.gz"

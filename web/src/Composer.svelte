@@ -1,0 +1,613 @@
+<script lang="ts">
+  import { untrack, tick } from 'svelte'
+  import Send from '@lucide/svelte/icons/arrow-up'
+  import Pickaxe from '@lucide/svelte/icons/pickaxe'
+  import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
+  import Play from '@lucide/svelte/icons/play'
+  import Shield from '@lucide/svelte/icons/shield'
+  import Radio from '@lucide/svelte/icons/radio'
+  import { active, api, ApiError, message, type Run } from './api'
+  import { workspace as ws } from './workspace.svelte'
+  import { draftKey, hasDraft, setupDraft, setupPrompt } from './drafts'
+  import { activeUnit, canSteer, liveRound, outcome, turnLimit, unitLabel } from './delivery'
+  import BuildReview from './BuildReview.svelte'
+  import Deferred from './Deferred.svelte'
+  import DevSetup from './DevSetup.svelte'
+  import { devSetup } from './devSetup.svelte'
+  import { chatAssignment } from './chatAssignment'
+  import Stack from './Stack.svelte'
+  import Transcript from './Transcript.svelte'
+  import StartSprint from './StartSprint.svelte'
+  import SprintPreview from './SprintPreview.svelte'
+  import { sprintCommand } from './sprintGo'
+  import { sprintPreview } from './sprintPreview'
+  import { featureScope, type Feature } from './planning'
+  import RetrySubmission from './RetrySubmission.svelte'
+  import ModelPicker from './ModelPicker.svelte'
+  import PresetChoices from './PresetChoices.svelte'
+  import { compact, fitChat } from './viewport.svelte'
+  import { initialSelection, models, providers, type Selection, type Workload } from './models.svelte'
+  import JobWake from './JobWake.svelte'
+
+  let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
+  let reviewOptions = $state(!!devSetup.paused?.review)
+  let helperOptions = $state(false)
+  let picker = $state<ModelPicker>()
+  const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
+  ws.drafts[key] ??= {
+    kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '', wake: false,
+    setup: ws.project?.role === 'admin' && ws.role === 'ADM' && !!ws.runs.at(-1)?.setup,
+    selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
+  }
+  const draft = untrack(() => ws.drafts[key])
+  $effect(() => {
+    const last = ws.runs.at(-1)
+    if (last?.id !== draft.last) {
+      helperOptions = false
+      if (!draft.choseLead && !draft.prompt.trim() && !draft.busy && !draft.snapshot) {
+        draft.selection = initialSelection(ws.role, last)
+        if (last?.kind === 'ask') draft.kind = 'ask'
+      }
+      draft.last = last?.id
+    }
+  })
+  let busy = $derived(!!draft.busy)
+  let pending = $derived(ws.pending[key])
+  let original = $derived(pending?.sprint_go ? draft.retryText : pending?.prompt)
+  let input: HTMLTextAreaElement
+  let latest = $derived(ws.runs.at(-1))
+  let running = $derived(active(latest?.status))
+  let stage = $derived(latest?.delivery?.stage)
+  let live = $derived(latest && !ws.question && canSteer(latest) ? latest : undefined)
+  let repairing = $derived(running && stage === 'repair')
+  let round = $derived(latest?.delivery ? liveRound(latest.delivery) : undefined)
+  let unit = $derived(activeUnit(latest?.delivery))
+  let provider = $derived(unit?.developer?.provider ?? (repairing ? live?.delivery?.repairer?.provider : undefined) ?? live?.provider)
+  // Consecutive units share a stage, candidate round and sometimes a native session.
+  let target = $derived((running ? 'live/' : 'next/') + (latest?.id ?? '') +
+    (running && stage ? '/' + stage + '/' + round + '/' + (unit?.id ?? '') : ''))
+  let retarget = $derived(!!draft.prompt.trim() && draft.target !== undefined && draft.target !== target)
+  let preview = $derived(draft.sprint && !running && !pending && !retarget ? sprintPreview(draft.sprint.command, draft.selection) : undefined)
+  let changed = $derived(!!preview && draft.sprint?.snapshot !== preview.snapshot)
+  let build = $derived(!running && !preview && draft.kind === 'build')
+  let paused = $derived(build && !pending && ws.project!.dev_paused)
+  let assignment = $derived(chatAssignment(draft))
+  let review = $derived(build ? assignment.review : undefined)
+  let changedDraft = $derived(!running && !preview && !pending && !retarget && !!draft.snapshot && draft.snapshot !== assignment.snapshot)
+  let blocked = $derived(build && !pending && assignment.blocked)
+  let lead = $derived(models.resolve(ws.role, draft.selection))
+  let canWake = $derived(draft.kind === 'build' && lead.provider === 'codex')
+  let canBuild = $derived(ws.role === 'DEV')
+  let canManage = $derived(ws.role === 'ADM' && ws.project!.role === 'admin')
+  let setup = $derived(!!(pending ? pending.setup : draft.setup))
+  let lostAdmin = $derived(setup && !canManage)
+  let canChoose = $derived(canBuild && build && canWake && !draft.wake && !pending)
+  let mixed = $derived(build && !pending ? assignment.mixed : undefined)
+  let helpersChanged = $derived(mixed && (!canChoose || assignment.helpersChanged))
+  let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
+  let disabled = $derived(busy || ws.stale || lostAdmin || paused || retarget || !draft.prompt.trim() || !!blocked || changedDraft || wakeBlocked ||
+    !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
+      preview ? !preview.request || changed : !running && !!lead.issue))
+  let implement = $derived(canBuild && draft.kind === 'ask' && !draft.prompt.trim() && !pending && !busy)
+  let team = $derived(ws.project!.mode === 'team')
+  const prompts = {
+    DEV: 'How does this project work? Show me the main entry points and how to run it.',
+    ADM: 'How should this project be built and verified? Suggest a local verification command.',
+    REV: 'Review the latest commit for correctness and point out any missing tests.',
+    PLN: 'Help me plan the next change. Start by summarizing what the project does.',
+  }
+  const descriptions = {
+    DEV: 'Ask about the code or build a change.',
+    ADM: 'Ask how to verify the project.',
+    REV: 'Check code for risks.',
+    PLN: 'Plan an implementation and define acceptance criteria.',
+  }
+
+  function capture() {
+    draft.snapshot = assignment.snapshot
+    draft.error = ''
+  }
+
+  // Capture prefilled questions as well as operator-authored messages.
+  if (draft.prompt.trim() && !draft.snapshot) draft.snapshot = untrack(() => assignment.snapshot)
+
+  function change(update: () => void) {
+    const stale = changedDraft
+    update()
+    if (!stale) capture()
+  }
+
+  function select(selection: Selection) {
+    change(() => {
+      draft.selection = selection
+      draft.choseLead = true
+    })
+  }
+
+  function defaults() {
+    change(() => {
+      draft.review = draft.helpers = undefined
+      draft.wake = false
+    })
+  }
+
+  function resize() {
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = input.scrollHeight + 'px'
+  }
+
+  $effect(() => {
+    draft.prompt
+    if (!ws.question) void tick().then(resize)
+  })
+
+  fitChat()
+
+  // Keep the intended turn attached to the draft, even if it ends on
+  // another device before Enter. Never silently start a new assignment.
+  function edit(value: string, authored = false) {
+    if (!value.trim()) {
+      if (draft.prompt.trim()) draft.helpers = undefined
+      draft.target = draft.snapshot = undefined
+    } else {
+      if (draft.target === undefined) draft.target = target
+      if (!draft.snapshot && !running) capture()
+    }
+    if (draft.prompt.trim() !== value.trim()) draft.updateId = undefined
+    // Restored prompts, handoffs and late steering stay literal through edits
+    // until cleared. A live refresh can invalidate a command, never create one.
+    draft.literal = !!value.trim() && (draft.literal || !authored || running || !!draft.target?.startsWith('live/'))
+    const command = !draft.literal && !setup && sprintCommand(value)
+    if (!command) draft.sprint = undefined
+    else if (!draft.sprint || draft.prompt.trim() !== value.trim()) {
+      draft.sprint = { command, snapshot: sprintPreview(command, draft.selection).snapshot }
+    }
+    draft.prompt = value
+    draft.error = ''
+  }
+
+  function restore(body: string) {
+    if (ws.role === 'ADM') ask()
+    edit(body)
+    input.focus()
+  }
+
+  function moveDraft() {
+    if (ws.role === 'ADM') ask()
+    delete ws.pending[key]
+    if (running) {
+      draft.literal = true
+      draft.sprint = undefined
+    }
+    if (draft.selection.previous && draft.selection.previous.id !== latest?.id) {
+      draft.selection = initialSelection(ws.role, latest)
+    }
+    draft.target = target
+    capture()
+    draft.updateId = undefined
+    draft.error = ''
+    input.focus()
+  }
+
+  function finish() {
+    draft.busy = false
+    void tick().then(() => {
+      if (document.activeElement === document.body && !compact.current) input?.focus()
+    })
+  }
+
+  // If the POST response was lost but the receipt arrived over the live
+  // connection, the transcript is authoritative, even while the POST hangs.
+  $effect(() => {
+    const id = draft.updateId
+    if (id && ws.runs.some(run => run.inputs.some(item => item.id === id))) {
+      edit('')
+      if (busy) finish()
+    }
+  })
+
+  // A delayed receipt belongs to the submitted text, never to newer edits.
+  $effect(() => {
+    const request = pending
+    if (!busy && request && ws.receipt(request)) {
+      const unchanged = draft.prompt.trim() === original
+      delete ws.pending[key]
+      if (unchanged) {
+        draft.helpers = undefined
+        draft.wake = false
+        draft.review = undefined
+        edit('')
+      }
+    }
+  })
+
+  async function steer(run: Run, prompt: string) {
+    // Keep this ID across network retries. A late response must never
+    // overwrite a new draft typed after seeing the original receipt.
+    const id = draft.updateId ??= crypto.randomUUID()
+    try {
+      await api('/runs/' + run.id + '/steer', { id, body: prompt, stage: run.delivery?.stage,
+        round: run.delivery ? liveRound(run.delivery) : undefined, unit: activeUnit(run.delivery)?.id }, AbortSignal.timeout(15_000))
+      if (draft.updateId !== id) return
+      edit('')
+    } catch (e) {
+      if (draft.updateId !== id) return
+      draft.error = e instanceof ApiError && e.status < 500 ? message(e) :
+        'Couldn’t confirm delivery. Retry the same update to avoid sending it twice.'
+    }
+    finish()
+    void ws.refresh()
+  }
+
+  async function send() {
+    if (disabled || ws.question || (running && !live)) return
+    if (draft.sprint && !pending && !preview?.request) return
+    const prompt = draft.prompt.trim()
+    if (new TextEncoder().encode(prompt).length > (live ? 16384 : 32768)) {
+      draft.error = live ? 'Shorten this update to 16 KiB or less.' : 'Shorten this message to 32 KiB or less.'
+      return
+    }
+    draft.busy = true
+    draft.error = ''
+    if (live) return steer(live, prompt)
+    try {
+      const creating = !ws.thread
+      if (preview) draft.retryText = prompt
+      const submitted = draft.selection
+      const prior = latest?.id
+      await ws.send(key, pending ?? preview?.request ?? { ...assignment.fields, prompt })
+      if (submitted === draft.selection && !preview) {
+        draft.choseLead = false
+        if (!creating && latest?.id !== prior) draft.selection = initialSelection(ws.role, latest)
+      }
+      draft.wake = false
+      draft.helpers = undefined
+      draft.review = undefined
+      if (creating) delete ws.drafts[key]
+      edit('')
+    } catch (e) {
+      // Only the frozen retry may use an unconfirmed permission.
+      if (ws.pending[key]) draft.helpers = undefined
+      draft.error = message(e)
+    } finally { finish() }
+  }
+
+  function ask() {
+    draft.setup = false
+    draft.kind = 'ask'
+    draft.review = draft.helpers = undefined
+    draft.wake = false
+    capture()
+  }
+
+  function authorizeBuild() {
+    if (!canBuild || busy || pending || draft.kind === 'build') return
+    change(() => { draft.kind = 'build' })
+    input.focus()
+  }
+
+  function manage(example = false) {
+    if (!canManage || busy || pending) return
+    draft.setup = true
+    draft.sprint = undefined
+    capture()
+    if (example) edit(setupPrompt)
+    input.focus()
+  }
+
+  function example() {
+    ask()
+    restore(prompts[ws.role])
+  }
+
+  function choose(workload: Workload) {
+    const build = implement && workload !== 'question'
+    select({ workload })
+    if (build) authorizeBuild()
+    input.focus()
+  }
+</script>
+
+{#if ws.runs.length}
+  <Transcript {restore} canRestore={!busy && !ws.question && !draft.prompt.trim()}/>
+{:else}
+  <div class="start">
+    <div class="intro">
+      <div class="art"><Stack/></div>
+      {#if preview || pending?.sprint_go}
+        <h2>Start a sprint</h2>
+        <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
+      {:else}
+      <h2>What are we working on?</h2>
+      <p>{canManage ? 'Ask for advice or use Manage to set up dev.' : descriptions[ws.role]}</p>
+      {#if !compact.current || implement}
+        <PresetChoices selected={draft.selection.workload} role={ws.role} {choose} {implement} action={draft.kind === 'build' || setup}/>
+        <div class="preset-note row">
+          <span class="small dim">{implement ? 'Choose what to do' : 'Choose a model preset for ' + ws.role}</span>
+          <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
+        </div>
+      {/if}
+      {#if !compact.current || !draft.prompt.trim()}
+        <div class="examples row wrap">
+          <button class="btn" onclick={example} disabled={!!draft.prompt.trim()}>
+            <MessageCircleQuestionMark size={15} class="accent"/>
+            {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit', PLN: 'Plan a change' }[ws.role]}
+          </button>
+          {#if canBuild}
+            {#if ws.project!.role === 'admin' && !ws.project!.verify}
+              <button class="btn" onclick={() => setupDraft()}>
+                <Shield size={15} class="accent"/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev'}
+              </button>
+            {/if}
+          {:else if canManage}
+            <button class="btn" onclick={() => manage(true)} disabled={busy || !!pending || !!draft.prompt.trim()}>
+              <Shield size={15} class="accent"/> Set up dev
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<div class="composer" hidden={!!ws.question}>
+  <div class="inner">
+    {#if pending && !busy}
+      <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
+        retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>
+    {:else if draft.error}<p class="alert" role="alert">{draft.error}</p>{/if}
+    {#if lostAdmin}<p class="notice small" role="status">Manage requires project admin access. Switch to Ask for advice.</p>{/if}
+    {#if canManage && devSetup.current && !devSetup.paused}
+      <div class="row wrap small">
+        <button class="link" onclick={() => devSetup.back()}>Back to draft</button>
+        <button class="link" onclick={() => ws.navigate({tab: 'Admin', admin: 'Environments'})}>Environments</button>
+      </div>
+    {/if}
+    {#if changedDraft}
+      <div class="row wrap notice small" role="status">
+        <span class="grow">Settings changed. Check the latest choices.</span>
+        <button class="link" disabled={ws.stale} onclick={capture}>Use current settings</button>
+      </div>
+    {/if}
+    {#if blocked}
+      <div class="row wrap notice small">
+        <div class="grow"><DevSetup drive={review?.live_drive}/></div>
+        <button class="link" onclick={() => change(() => draft.review = null)}>Direct this time</button>
+      </div>
+    {/if}
+    {#if wakeBlocked}
+      <div class="row wrap notice small" role="status">
+        <span class="grow">Job wake needs a Direct Codex Build without mixed helpers.</span>
+        <button class="link" onclick={() => change(() => draft.wake = false)}>Turn off wake</button>
+      </div>
+    {/if}
+    {#if helpersChanged}
+      <div class="row wrap notice small" role="status">
+        <span class="grow">Models changed. {canChoose && !lead.alternate ? 'Check Mixed helpers before sending.' : 'Mixed helpers need a Codex lead without fallback.'}</span>
+        <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove helpers</button>
+      </div>
+    {/if}
+    {#if paused}<p class="notice small" role="status">{ws.project!.dev} is paused for maintenance. New builds can’t start. Ask is still available.</p>{/if}
+    {#if retarget && !busy}
+      <div class={['row wrap notice small', {moved: !!(live && unit)}]} role="status">
+        <span class="grow">{draft.target === 'access-changed' ? 'Your text is here.'
+          : repairing ? 'DEV is repairing the candidate. Your earlier draft is here.'
+          : running && stage && !live ? 'Live input closed. Your draft is here.'
+          : live && unit ? 'DEV moved to another unit.'
+          : running ? 'A different turn is active.' : draft.target?.startsWith('live/') ? 'The turn ended. Your draft is here.' : 'This chat has a newer reply.'}</span>
+        {#if !running || live}
+          <button class="link" disabled={ws.stale} onclick={moveDraft}>{repairing ? 'Use for repair' : live && unit ? 'Use for ' + unitLabel(unit.id, live.delivery?.units) : running ? 'Use for this turn' : 'Use as next message'}</button>
+        {/if}
+      </div>
+    {/if}
+    {#if latest?.question && !preview && !pending?.sprint_go}
+      <div class="reply-note row small">
+        <MessageCircleQuestionMark size={16} class="accent"/>
+        <span>Check the scope. Sending starts a new paid {setup ? 'Manage' : draft.kind === 'ask' ? 'Ask' : 'Build'} turn.
+          {#if latest.delivery}The previous review stays stopped.{/if}
+        </span>
+      </div>
+    {/if}
+    <div class={['box', {live: !!live || !!preview}]}>
+      {#if preview}
+        <SprintPreview {preview} {changed} {busy} refresh={() => {
+          draft.sprint!.snapshot = preview!.snapshot
+          draft.error = ''
+          input.focus()
+        }}/>
+      {/if}
+      <textarea bind:this={input} value={draft.prompt} oninput={e => edit(e.currentTarget.value, e.isTrusted)} rows="2" disabled={busy}
+        aria-describedby={preview ? 'sprint-preview' : undefined}
+        placeholder={running && stage && !live ? 'Draft a message for later…' : repairing ? 'Steer DEV during the repair…'
+          : running ? 'Steer ' + ws.role + ' while it works…' : latest?.question ? 'Reply to ' + ws.role + '…'
+          : setup ? 'Tell ADM what to set up or check…'
+          : draft.kind === 'ask' ? 'Ask ' + ws.role + ' about this project…' + (team ? ' Or type /sprint #42' : '') : 'Describe the change for DEV…'}
+        aria-label="Message" onkeydown={e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+            e.preventDefault()
+            if (!e.repeat && !pending) void send()
+          }
+        }}></textarea>
+      <div class="controls row">
+        {#if running}
+          <div class="grow row small live-status" role="status">
+            {#if live && provider}
+              <Radio size={16} class="accent"/>
+              <span class="accent">{ws.stale ? 'Last active' : 'Live'} · {providers[provider]}{repairing ? ' · DEV repair ' + (round! - 1) : unit ? ' · ' + unitLabel(unit.id, live.delivery?.units) : ''}</span>
+              {#if provider === 'claude' || provider === 'opencode'}
+                <span class="mode interrupt dim">Interrupt and continue in this session</span>
+              {:else}
+                <span class="mode dim">Update this turn</span>
+              {/if}
+            {:else}
+              <span class="dim">{latest?.status === 'queued' ? 'Waiting for an agent' : latest && stage ? outcome(latest).label + ' · Input closed' : 'Live input unavailable'}</span>
+            {/if}
+          </div>
+          <button class="btn primary steer" disabled={disabled || !live} onclick={send}
+            aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></button>
+        {:else if preview}
+          {#if preview.request || (preview.presetIssue && preview.presetIssue === preview.issue && preview.feature)}
+            <button class="link small" disabled={busy || changed || ws.stale}
+              onclick={() => sprint = { feature: preview!.feature, drive: preview!.drive, pin: preview!.pin }}>Customize</button>
+            <span class="mode dim">New DEV chat</span>
+          {/if}
+          <button class="btn primary launch" aria-label="Send message" title="Start sprint (Enter)"
+            {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</button>
+        {:else}
+        <div class="segments" role="group" aria-label="Chat mode">
+          <button aria-pressed={draft.kind === 'ask' && !setup} onclick={ask} disabled={(!canBuild && !canManage && !lostAdmin) || busy || !!pending}
+            title="Investigate without making changes"><MessageCircleQuestionMark size={14}/> Ask</button>
+          {#if canBuild}
+            <button aria-pressed={draft.kind === 'build'} onclick={authorizeBuild}
+              title="Edit an isolated worktree"><Pickaxe size={14}/> Build</button>
+          {:else if canManage}
+            <button aria-pressed={setup} disabled={busy || !!pending} onclick={() => manage()}
+              title="Allow ADM to change and verify dev settings"><Shield size={14}/> Manage</button>
+          {/if}
+        </div>
+        <small class="mode dim grow">{setup ? 'Can change dev settings' : draft.kind === 'ask' ? 'Read-only' : 'Separate worktree'}</small>
+        {#if canBuild && team}
+          <button class="btn compact" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
+            <Play size={12}/><span>Start sprint</span>
+          </button>
+        {/if}
+        <button class="btn primary send" aria-label="Send message" title="Send message (Enter)"
+          disabled={disabled || !!pending} onclick={send}>
+          <Send size={20} strokeWidth={2.2}/>
+        </button>
+        {/if}
+      </div>
+    </div>
+    {#if !preview && !pending?.sprint_go}
+    <div class={['meta row', { build }]} inert={busy}>
+      {#if running}<span class="dim">Next</span>{/if}
+      <ModelPicker bind:this={picker} role={ws.role} action={draft.kind === 'build' || setup} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
+      {#if build}
+        <div class="extras row wrap">
+          {#if assignment.custom && !pending}
+            <button class="link" title="Restore delivery defaults for this Build" onclick={defaults}>Use defaults</button>
+          {/if}
+          {#if canChoose}
+            <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
+              disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
+              Mixed helpers{mixed ? ' · ≤5 calls' : ''}
+            </button>
+          {/if}
+          <button class="link" aria-label="Review and Live drive" aria-pressed={!!review}
+            aria-describedby="delivery-choice"
+            disabled={busy || !!pending || (canWake && draft.wake)} onclick={() => reviewOptions = true}>
+            <span id="delivery-choice">
+              {#if review}
+                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · Up to {turnLimit(review.repairs, false)} turns
+              {:else}
+                Direct · Review &amp; Live drive
+              {/if}
+            </span>
+          </button>
+          {#if canWake && !review && !mixed}
+            <JobWake bind:checked={() => draft.wake, value => change(() => draft.wake = value)} disabled={busy || !!pending} compact={canChoose}/>
+            {#if draft.wake}<span class="dim">Turn off wake to review</span>{/if}
+          {/if}
+        </div>
+      {:else}
+        <span class="shortcut">{running ? 'Model changes apply to the next turn' : 'Enter to send · Shift + Enter for a new line'}</span>
+      {/if}
+    </div>
+    {/if}
+  </div>
+</div>
+
+{#if helperOptions && canChoose}
+  <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
+    {#snippet children(MixedHelpers)}
+      <MixedHelpers onChooseLead={() => { helperOptions = false; picker?.edit() }} lead={lead.expected} switching={!!lead.alternate} current={mixed}
+        close={() => helperOptions = false} apply={grant => { change(() => draft.helpers = grant ?? null); helperOptions = false }}/>
+    {/snippet}
+  </Deferred>
+{/if}
+
+{#if reviewOptions && build}
+  <BuildReview selection={draft.selection} current={review} mixed={!!mixed} linked={!!(ws.thread ? latest?.feature_id : ws.route.context)}
+    close={() => reviewOptions = false}
+    apply={choice => { change(() => { draft.review = choice ?? null; draft.wake = false }); reviewOptions = false }}/>
+{/if}
+
+{#if sprint}
+  <StartSprint conversation={sprint.feature ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
+    initialScope={sprint.feature ? featureScope(sprint.feature) : draft.prompt} initialLead={sprint.feature ? sprint.pin?.DEV
+      : ws.thread || draft.choseLead || !ws.data!.delivery_defaults?.sprint ? draft.selection : undefined}
+    initialReviewer={sprint.pin?.REV} initialPlanner={sprint.pin?.PLN}
+    initialDrive={sprint.drive} close={() => sprint = undefined}
+    submitted={() => { draft.review = undefined; draft.helpers = undefined; draft.wake = false; edit('') }}/>
+{/if}
+
+<style>
+  .start { flex: 1; display: flex; min-height: 0; padding: 12px var(--gutter); overflow-y: auto }
+  .intro { margin: auto; text-align: center; padding-bottom: 14px; width: min(100%, 920px); min-width: 0 }
+  .art { width: 180px; margin: 0 auto 6px }
+  .intro h2 { font-weight: 580; font-size: clamp(22px, 2vw, 26px) }
+  .intro p { color: var(--dim); margin: 10px 0 20px; font-size: 13.5px }
+  .preset-note { justify-content: space-between; margin: 8px 0 20px }
+  .examples { justify-content: center; gap: 10px }
+  .examples .btn { background: var(--panel); font-weight: 450; padding: 0 13px; height: 34px }
+  .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
+  .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }
+  .moved .grow { flex-basis: 100% }
+  .reply-note { color: var(--soft); margin: 0 3px 8px }
+  .alert, .notice { margin-bottom: 6px }
+  .notice { padding: 6px 4px; color: var(--amber); overflow-wrap: anywhere }
+  .box { border: 1px solid var(--edge); background: var(--panel); border-radius: 14px; padding: 12px; box-shadow: 0 6px 18px #0001 }
+  .box:focus-within { border-color: #537499; box-shadow: 0 0 0 3px #7cb2ff0c }
+  .box.live { border-color: var(--blue-edge) }
+  .steer { min-height: 34px; border-radius: 9px }
+  textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
+  .controls { gap: 12px; margin-top: 8px }
+  .send { width: 34px; min-height: 34px; padding: 0; border-radius: 10px; margin-left: auto }
+  .send:disabled { opacity: .6 }
+  .launch { margin-left: auto; min-height: 34px }
+  .meta { font-size: 11px; color: var(--muted); padding: 5px 2px 0; gap: 5px }
+  .meta.build { justify-content: space-between; flex-wrap: wrap }
+  .extras { column-gap: 14px; row-gap: 1px }
+  .extras .link { max-width: 100%; text-align: left; min-height: 28px; font-size: 12px; white-space: normal }
+  .helpers[aria-pressed=true] { border-radius: 6px; background: var(--selection); padding-inline: 8px }
+  .shortcut { flex: none; margin-left: auto }
+  .mode { font-size: 11.5px }
+  .segments button:disabled { opacity: 1 }
+  @media (max-height: 760px) {
+    .art { display: none }
+    .intro { padding: 8px 0 }
+  }
+  @media (max-width: 1000px) {
+    .mode, .shortcut { display: none }
+    .live-status { flex-wrap: wrap; row-gap: 2px }
+    .mode.interrupt { display: block; flex-basis: 100% }
+    .controls .btn.compact { margin-left: auto }
+    .btn.compact + .send { margin-left: 0 }
+  }
+  @media (max-width: 600px) {
+    textarea { font-size: 16px }
+    .controls .btn.compact { display: none }
+    .controls .btn.compact + .send { margin-left: auto }
+    .composer { padding-bottom: max(8px,env(safe-area-inset-bottom)) }
+    .box { padding: 9px }
+    .controls { gap: 7px }
+    .segments button { padding: 6px 8px }
+    .intro p { max-width: 290px; margin: 8px auto 16px }
+    .art { width: 125px }
+    .intro:has(.preset-note) .art { display: none }
+    .preset-note { margin: 4px 0 12px }
+    .meta { padding-top: 5px }
+    .extras { column-gap: 10px }
+    .notice > .grow:has(:global(.setup)) { display: contents }
+    .notice:has(:global(.setup)) { row-gap: 0 }
+    .notice :global(.setup) { display: contents }
+    .notice :global([role=tooltip]) { flex-basis: 100% }
+    .intro { padding: 4px 0 }
+  }
+  @media (max-width: 365px) {
+    .extras .link { font-size: 11px }
+    .controls .btn.compact :global(svg), .segments button :global(svg) { display: none }
+  }
+</style>

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Keep Node, Rust and GTK builds sequential on smaller machines.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/env
+if ! command -v cargo >/dev/null; then
+    echo "Install stable Rust with Cargo, then run scripts/build again." >&2
+    exit 1
+fi
+npm --prefix web ci --no-fund --no-audit
+npm --prefix web run check
+node scripts/feature-guide.mjs
+npm --prefix web run build
+cargo build --locked
+if [[ ${1:-} != --host-only ]]; then
+    cargo build --locked --manifest-path desktop/Cargo.toml --features custom-protocol
+fi

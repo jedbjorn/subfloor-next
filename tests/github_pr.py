@@ -1,0 +1,319 @@
+#!/usr/bin/python3 -I
+"""Deterministic gh fixture and host tests. Run via integration.py --github."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+
+REPO = "example/calculator"
+HEAD = "a" * 40
+TESTS = {"name": "Tests", "source": "check", "issuer": 15368}
+LINT = {"name": "Lint", "source": "status", "issuer": 24}
+
+
+def install(h):
+    executable = Path(h.env["SF_GH"])
+    assert executable == h.state.parent / "fixture-gh" and not executable.is_symlink()
+    if not executable.exists():
+        shutil.copyfile(__file__, executable)
+        executable.chmod(0o700)
+
+
+def scenario(h, approved, case="success"):
+    root = h.state.parent
+    (root / "second").unlink(missing_ok=True)
+    file = root / "github.json"
+    file.write_text(json.dumps({"base": approved["base"], "tree": approved["tree"], "case": case}))
+    return file
+
+
+def fixture():
+    root = Path(__file__).parent
+    assert Path.cwd() == Path("/") and Path(os.environ["HOME"]) == root
+    assert os.environ["GH_CONFIG_DIR"] == str(root / "gh")
+    assert not ({"GH_TOKEN", "GITHUB_TOKEN", "SF_STATE", "PATH_EXTRA", "GIT_DIR",
+                 "SF_DATABASE_URL", "SSH_AUTH_SOCK", "CODEX_HOME"} & os.environ.keys())
+    args = sys.argv[1:]
+    with (root / "github.log").open("a") as out:
+        print(args[-1], file=out)
+    if args == ["auth", "status", "--hostname", "github.com"]:
+        return
+    assert args[:-1] == [
+        "api", "--hostname", "github.com", "--method", "GET", "--include",
+        "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
+    ]
+    assert os.environ["GH_PROMPT_DISABLED"] == os.environ["GH_NO_UPDATE_NOTIFIER"] == "1"
+    prefix = f"/repos/{REPO}/"
+    assert args[-1].startswith(prefix)
+    path = args[-1][len(prefix):]
+    url = "https://api.github.com" + prefix
+    config = json.loads((root / "github.json").read_text())
+    case = config["case"]
+    if case == "unavailable":
+        print("PRIVATE_TOKEN", file=sys.stderr)
+        sys.exit(1)
+    if case == "sleep":
+        (root / "waiting").touch()
+        while not (root / "release").exists():
+            time.sleep(.01)
+    if case == "large":
+        print("x" * (4 * 1024 * 1024 + 1))
+        return
+    tree, base = config["tree"], config["base"]
+    wrong = "b" * 40
+    print("HTTP/2.0 200 OK\r\nX-Private: PRIVATE_HEADER")
+    if path.startswith("pulls/"):
+        number = int(path[6:])
+        second = root / "second"
+        if case == "vanished" and second.exists():
+            sys.exit(1)
+        head = wrong if case == "changed" and second.exists() else HEAD
+        if case == "bad_sha":
+            head = "../PRIVATE_TOKEN"
+        second.touch()
+        data = {
+            "id": 1234, "number": number + (case == "wrong_number"),
+            "title": "PRIVATE_TITLE", "body": "PRIVATE_PROMPT",
+            "state": "closed" if case in {"merged", "closed"} else "open",
+            "merged": case == "merged", "draft": case == "draft",
+            "head": {"sha": head, "ref": "fix", "repo": {"full_name": "fork/calculator" if case == "fork" else REPO}},
+            "base": {"sha": wrong if case == "moved" else base, "ref": "main",
+                     "repo": {"full_name": "wrong/calculator" if case == "wrong_repo" else REPO}},
+        }
+    elif path == f"commits/{HEAD}":
+        data = {"sha": wrong if case == "wrong_commit" else HEAD, "url": url + path,
+                "commit": {"message": "PRIVATE_MESSAGE", "tree": {"sha": wrong if case == "wrong_tree" else tree}},
+                "parents": [{"sha": wrong if case == "wrong_parent" else base}]}
+        if case == "merge":
+            data["parents"].append({"sha": wrong})
+    elif path == f"commits/{HEAD}/check-runs?filter=latest&per_page=100":
+        if case == "incomplete":
+            print('Link: <PRIVATE_URL>; rel="next"')
+        run = {"head_sha": wrong if case == "old" else HEAD,
+               "app": {"id": 11 if case == "different" else TESTS["issuer"]},
+               "id": 99, "name": TESTS["name"], "url": url + "check-runs/99",
+               "status": "in_progress" if case == "pending" else "completed",
+               "conclusion": {"pending": None, "failure": "failure", "skip": "skipped"}.get(case, "success"),
+               "output": {"title": "PRIVATE_TITLE"}, "details_url": "PRIVATE_LINK"}
+        if case == "foreign":
+            run["url"] = run["url"].replace(REPO, "other/repo")
+        rows = [] if case == "missing" else [run]
+        if case == "ambiguous":
+            rows.append({**run, "id": 100, "url": url + "check-runs/100", "conclusion": "failure"})
+        data = {"total_count": len(rows) + (case == "partial"), "check_runs": rows}
+    elif path == f"commits/{HEAD}/statuses?per_page=100":
+        item = {"id": 102, "state": "failure" if case == "lint" else "success",
+                "context": LINT["name"], "creator": {"id": LINT["issuer"], "login": "PRIVATE_LOGIN"},
+                "url": url + "statuses/" + (wrong if case == "stale_status" else HEAD)}
+        data = [item, {**item, "id": 101, "state": "pending"}]
+        if case == "collision":
+            data[1]["creator"] = {"id": 19}
+        if case == "full":
+            data *= 50
+    else:
+        raise AssertionError(path)
+    print()
+    print(json.dumps(data))
+
+
+if __name__ == "__main__":
+    fixture()
+
+
+def exercise(h, project, other):
+    request = h.request
+    root = h.state.parent
+    log = root / "github.log"
+    path = "projects/" + project["id"]
+    settings = path + "/github"
+    member = path + "/members"
+    empty = {"repository": "", "ci": "off", "required": [], "revision": 0}
+    default = {**empty, "can_edit": True, "can_bind": True}
+    assert request(settings) == request("projects/" + other["id"] + "/github") == default
+    request("projects/" + other["id"] + "/github", remote=h.USER, status=404)
+    binding = {**empty, "repository": REPO}
+    request(settings, binding, remote=h.USER, status=403)
+    request(settings, binding, remote=h.OWNER, status=403)
+    for invalid in ["http://x/y", "x/y/z", "/repo", "../project", "x/..", "x/y?x", "-flag/input",
+                    "owner./repo", "a" * 40 + "/repo", "a/b%2Fc", "a/b\n", "a/{owner}"]:
+        request(settings, {**binding, "repository": invalid}, status=400)
+    for invalid in [[], [TESTS] * 2, [{**TESTS, "issuer": 0}], [{**TESTS, "name": "\u202e"}]]:
+        request(settings, {**binding, "ci": "required", "required": invalid}, status=400)
+    editor = {"provider": "codex", "workload": "medium"}
+    reviewer = {"provider": "claude", "model": "sonnet", "workload": "medium"}
+    turn = {"prompt": "Correct addition", "kind": "build", "selection": editor, "reviewer": reviewer}
+    run = h.wait_for(request(path + "/runs", turn), "verified")
+    direct = h.wait_for(request(path + "/runs", {**turn, "reviewer": None}), "verified")
+    approved = run["delivery"]["rounds"][-1]
+    run_path = "runs/" + run["id"]
+    endpoint = run_path + "/github"
+    initial = request(endpoint)
+    assert initial == {"settings": default, "base": approved["base"], "tree": approved["tree"],
+                       "receipt": None, "previous": None}
+    request(endpoint, {"number": 42, "revision": 0}, status=400)
+    request(endpoint, remote=h.USER, status=404)
+    request("runs/" + direct["id"] + "/github", status=404)
+    config = request(settings, binding)
+    assert config == {**default, "repository": REPO, "revision": 1}
+    request(settings, binding, status=409)
+    request(endpoint, {"revision": 1, "number": 0}, status=400)
+    request(endpoint, {"revision": 1, "number": 42, "head": HEAD}, status=422, raw=True)
+    assert not log.exists()
+    print("✓ GitHub and CI start off. Access, settings, approval and input checks precede any CLI use.", flush=True)
+
+    def args(number=42, data=None):
+        data = data or request(endpoint)
+        return {"number": number, "revision": data["settings"]["revision"],
+                "expected": (data["receipt"] or {}).get("id")}
+
+    def check(case, result="match", ready=False, number=42):
+        scenario(h, approved, case)
+        data = request(endpoint, args(number))
+        assert request(endpoint) == data and "PRIVATE_" not in json.dumps(data)
+        receipt = data["receipt"]
+        assert receipt["result"] == result and receipt["ready"] is ready, (case, receipt)
+        assert not receipt["stale"] and receipt["checked_ms"] > 0
+        return receipt
+
+    def policy(mode, keys=None, remote=None):
+        return request(settings, {**request(settings), "ci": mode, "required": keys or []}, remote=remote)
+
+    match = check("success", ready=True)
+    assert (match["tree"], match["base"], match["head"]) == (approved["tree"], approved["base"], HEAD)
+    assert match["ci"] == "off" and not match["checks"]
+    assert log.read_text().splitlines() == [f"/repos/{REPO}/{path}" for path in
+                                            ["pulls/42", f"commits/{HEAD}", "pulls/42"]]
+    request(endpoint, {"number": 13, "revision": 1}, status=409)
+    check("unavailable", "unavailable", number=13)
+    previous = request(endpoint)["previous"]
+    assert previous["id"] == match["id"] and previous["stale"] and not previous["ready"]
+    for case in ["draft", "closed", "merged", "fork", "wrong_tree", "wrong_parent", "changed"]:
+        check(case, case)
+    check("merge", "wrong_parent")
+    check("moved", "base_moved")
+    for case in ["bad_sha", "wrong_commit", "wrong_number", "wrong_repo", "vanished", "large"]:
+        check(case, "unavailable")
+    assert "/check-runs" not in log.read_text() and "/statuses" not in log.read_text()
+    assert "PRIVATE_" not in log.read_text()
+    print("✓ Exact PR head, approved tree and single parent, state, drift, replacement and failure receipts.", flush=True)
+
+    request(member, {"role": "admin", "login": h.USER})
+    request(settings, {**config, "repository": "other/repo", "can_bind": True}, remote=h.USER, status=403)
+    assert not policy("advisory", remote=h.USER)["can_bind"]
+    check("failure", ready=True)
+    policy("required", [TESTS])
+    stale = request(endpoint)["receipt"]
+    assert stale["stale"] and not stale["ready"]
+    for case in ["pending", "failure", "missing", "ambiguous", "different", "old", "skip", "foreign", "incomplete", "partial"]:
+        row = check(case)
+        first = row["checks"][0]
+        expected = case if case in {"pending", "failure", "missing", "ambiguous"} else (
+            "missing" if case == "different" else "unknown")
+        assert first == {**TESTS, "state": expected, "required": True}, (case, row)
+    assert check("lint", ready=True)["checks"][1]["state"] == "failure"
+    policy("required", [TESTS, LINT])
+    for case in ["full", "lint", "collision", "stale_status"]:
+        check(case)
+    success = check("success", ready=True)
+    assert all(c["required"] and c["state"] == "success" for c in success["checks"])
+    assert "PRIVATE_" not in h.sql("SELECT * FROM github_receipts")
+    assert request(run_path + "/bundle", raw=True)[1].startswith(b"# v2 git bundle")
+    print("✓ Latest commit statuses and workflow checks pinned to the head, repository and issuer. Only selected CI blocks.", flush=True)
+
+    # Keep one read in flight during a replacement, policy change and revocation.
+    waiting, release = root / "waiting", root / "release"
+
+    def pause(pool, url=endpoint, remote=None, status=409):
+        waiting.unlink(missing_ok=True)
+        release.unlink(missing_ok=True)
+        scenario(h, approved, "sleep")
+        body = args(data=request(url, remote=remote))
+        task = pool.submit(request, url, body, remote=remote, status=status)
+        for _ in range(100):
+            if waiting.exists():
+                break
+            time.sleep(.015)
+        assert waiting.exists()
+        pending = request(url, remote=remote)["receipt"]
+        assert pending["result"] == "unconfirmed" and not pending["ready"]
+        request(url, body, remote=remote, status=409)
+        return task
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        older = pause(pool)
+        newer = check("failure", number=41)
+        release.touch()
+        older.result()
+        assert request(endpoint)["receipt"] == newer
+        pending = pause(pool)
+        policy("off")
+        release.touch()
+        pending.result()
+        assert request(endpoint)["receipt"]["stale"]
+
+        profile = Path(request("connections/profile", {"login": h.USER})["home"])
+        assert profile.parent == h.state / "profiles"
+        (profile / "connected").touch()
+        own = request(path + "/runs", turn, remote=h.USER)
+        url = "runs/" + own["id"] + "/github"
+        for _ in range(120):
+            row = request("state?review=" + own["id"], remote=h.USER)["runs"][-1]
+            if row["status"] not in ("running", "queued"):
+                break
+            time.sleep(.1)
+        assert row["git_handoff"], (row["status"], row["progress"])
+        scenario(h, row["delivery"]["rounds"][-1])
+        request(url, status=404)
+        assert request(url, args(data=request(url, remote=h.USER)), remote=h.USER)["receipt"]["ready"]
+        pending = pause(pool, url, h.USER, 404)
+        request(member, {"role": "remove", "login": h.USER})
+        pending.result()
+        assert not h.sql(f"SELECT run_id FROM github_receipts WHERE login='{h.USER}'")
+        request(member, {"role": "user", "login": h.USER})
+        invitation = request("state", remote=h.USER)["invitations"][0]
+        request("invitations/" + invitation["id"], {"action": "join"}, remote=h.USER)
+        assert not request(url, remote=h.USER)["receipt"]
+
+        pending = pause(pool)
+        cli = h.cli
+        assert cli("github", project["id"], "--disconnect")["repository"] == ""
+        release.touch()
+        pending.result()
+        assert not request(endpoint)["receipt"]
+    print("✓ Overlapping checks, project changes and revocation discard late reads. Rejoining gives no old receipt.", flush=True)
+
+    def github(*flags):
+        return h.cli("github", project["id"], *flags)
+
+    renewed = github("--repository", REPO, "--ci", "required", "--require", "check:15368:Tests")
+    assert github() == renewed and renewed["required"] == [TESTS]
+    assert request(endpoint)["receipt"] is None
+    scenario(h, approved)
+    verified = h.cli("pr", run["id"], "--check", "42")
+    assert verified["receipt"]["ready"]
+    request(path, {**project, "mode": "team"})
+    for planner in [None, reviewer]:
+        sprint = h.wait_for(request(path + "/runs", {**turn, "kind": "sprint", "planner": planner,
+                                                     "prompt": "Correct addition\nREV_REPAIR"}), "verified")
+        delivery = sprint["delivery"]
+        assert delivery["stage"] == ("concluded" if planner else "approved")
+        first, final = delivery["rounds"]
+        assert first["tree"] != final["tree"]
+        target = "runs/" + sprint["id"] + "/github"
+        scenario(h, first)
+        assert request(target, args(data=request(target)))["receipt"]["result"] == "wrong_tree"
+        scenario(h, final)
+        assert request(target, args(data=request(target)))["receipt"]["ready"]
+    print("✓ Reviewed and planned Team sprints both bind only the final approved tree.", flush=True)
+    before = log.read_text()
+    h.stop()
+    h.launch()
+    assert h.cli("pr", run["id"]) == verified and log.read_text() == before
+    h.sql(f"UPDATE runs SET diff=diff||'drift' WHERE id='{run['id']}'")
+    request(endpoint, status=404)
+    request(endpoint, args(data=verified), status=404)
+    assert log.read_text() == before
+    print("✓ CLI shares the API, receipts survive restart without polling, approval drift blocks all lookups.", flush=True)

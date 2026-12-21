@@ -1,0 +1,1423 @@
+#!/usr/bin/env python3
+"""Disposable PostgreSQL, repository, daemon and Codex process. No real account needed."""
+from pathlib import Path
+import http.client
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import context_integrity
+
+ROOT = Path(__file__).resolve().parents[1]
+os.chdir(ROOT)
+OWNER = "admin@example.test"
+USER = "operator@example.test"
+HOST = "subfloor.example.ts.net"
+# The isolated OpenCode fixture imports launch() without running main.
+diagnostics_test = False
+CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
+
+
+def request(path, data=None, *, status=200, remote=None, headers=None, raw=False):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    hdr = {"content-type": "application/json", **(headers or {})}
+    if remote:
+        conn.sock = socket.socket(socket.AF_UNIX)
+        conn.sock.settimeout(5)
+        conn.sock.connect(str(state / "serve.sock"))
+        hdr.update({"host": HOST, "tailscale-user-login": remote})
+    conn.request("GET" if data is None else "POST", "/api/" + path,
+                 json.dumps(data) if data is not None else None, hdr)
+    res = conn.getresponse()
+    body = res.read()
+    conn.close()
+    assert res.status == status, (path, status, res.status, body[:300])
+    if raw:
+        return res.headers, body
+    return json.loads(body)
+
+
+def wait_for(result, expected, project=None, timeout=30):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        found = request(f"state?conversation={result['conversation_id']}" +
+                        (f"&project={project}" if project else ""))
+        for item in found["runs"]:
+            if item["id"] == result["id"] and (item["status"] not in ("queued","running") or item["status"] == expected):
+                assert item["status"] == expected, item
+                return item
+        time.sleep(0.15)
+    raise AssertionError(f"Run {result} did not reach {expected}")
+
+
+def await_input(turn, condition=lambda item: item["input_open"], timeout=15):
+    until=time.monotonic()+timeout
+    while time.monotonic()<until:
+        history=request("state?conversation="+turn["conversation_id"])["runs"]
+        row=next(item for item in history if item["id"]==turn["id"])
+        if condition(row):
+            return row
+        if row["status"] not in ("queued","running"):
+            break
+        time.sleep(.05)
+    raise AssertionError(row)
+
+
+def update(body):
+    return {"body":body, "id":str(uuid.uuid4())}
+
+
+def cli(*args):
+    return json.loads(subprocess.check_output(["scripts/subfloor","cli",*args],env=env))
+
+
+def steering(url):
+    def selection(provider):
+        return {"provider":provider,"workload":"question","model":"sonnet" if provider=="claude" else "first"}
+    for provider,other in (("codex","claude"),("claude","codex")):
+        turn=request(url+"/runs",{"kind":"ask","prompt":"hold for steering","selection":selection(provider)})
+        row=await_input(turn,lambda row:row["input_open"] and row["live_message"])
+        assert row["live_message"].startswith("I’m checking") and "private" not in json.dumps(row)
+        path="runs/"+turn["id"]+"/steer"
+        request(path,update("not your conversation"),remote=USER,status=404)
+        request(path,update("  "),status=400)
+        request(path,update("x"*16385),status=400)
+        if provider=="codex":
+            request(path,update("reject this steering"))
+        first=update("Use euros")
+        request(path,first)
+        request(path,first)
+        request(path,{**first,"body":"use dollars"},status=409)
+        second=update("round to cents and finish now")
+        subprocess.run(["scripts/subfloor","cli","steer",turn["id"],second["body"],"--id",second["id"]],
+                       env=env,check=True,stdout=subprocess.PIPE)
+        result=wait_for(turn,"complete")
+        assert not result["input_open"] and not result["live_message"]
+        assert result["answer"].endswith("Applied Use euros / round to cents and finish now"),result
+        inputs=result["inputs"]
+        assert [i["id"] for i in inputs[-2:]]==[first["id"],second["id"]]
+        assert all(i["accepted_at"] and i["status"]=="accepted" for i in inputs[-2:])
+        if provider=="codex":
+            assert len(inputs)==3 and inputs[0]["status"]=="missed"
+        else:
+            assert len(inputs)==2
+        assert request(path,first)["status"]=="accepted"
+        request(path,update("too late"),status=409)
+        handoff=wait_for(request(url+"/runs",{"kind":"ask","conversation_id":turn["conversation_id"],
+                             "prompt":"repeat context","selection":selection(other)}),"complete")
+        assert handoff["context_stats"]["switched"] and handoff["context_stats"]["turns"]==1
+        assert "Operator update: Use euros" in handoff["answer"] and "Operator update: round to cents" in handoff["answer"]
+        assert all(t not in handoff["answer"] for t in ("reject this steering","I’m checking","private tool","private reasoning"))
+    print("✓ Live Codex and Claude steering, private CLI/API, ordered retries, late rejection and clean handoff",flush=True)
+
+    for reply,status in (("accepted","accepted"),("rejected","missed"),("lost","unconfirmed")):
+        turn=request(url+"/runs",{"kind":"ask","prompt":"Long running","selection":selection("codex")})
+        await_input(turn)
+        path="runs/"+turn["id"]+"/steer"
+        message=update("receipt after completion "+reply)
+        request(path,message)
+        report=wait_for(turn,"complete" if status=="missed" else "failed")
+        assert report["answer"]==("Original answer" if status=="missed" else ""),report
+        assert not report["input_open"] and request(path,message)["status"]==status
+    print("✓ Codex terminal event racing a receipt preserves explicit rejection and blocks stale success",flush=True)
+
+    for operation in ("cancel","restart","failure","wrong receipt","stale answer","stale stream"):
+        turn=request(url+"/runs",{"kind":"ask","prompt":"Long running","selection":selection("codex")})
+        await_input(turn)
+        path="runs/"+turn["id"]
+        problem={"failure":"lose connection","wrong receipt":"acknowledge other turn",
+                 "stale answer":"answer before update","stale stream":"stream across update"}
+        item=update(problem.get(operation,"hold acknowledgement"))
+        request(path+"/steer",item)
+        if operation in problem:
+            expected="failed"
+        else:
+            request(path+"/steer",update("pending second update"))
+            await_input(turn,lambda row: [i["status"] for i in row["inputs"]]==["sending","pending"])
+            if operation=="cancel":
+                request(path+"/cancel",{})
+                expected="cancelled"
+            else:
+                stop()
+                launch()
+                expected="blocked"
+        report=wait_for(turn,expected)
+        if operation in ("stale answer","stale stream"):
+            assert report["inputs"][0]["status"]=="accepted" and "Obsolete answer" not in json.dumps(report)
+            continue
+        assert not report["input_open"] and report["inputs"][0]["status"]=="unconfirmed"
+        assert request(path+"/steer",item)["status"]=="unconfirmed"
+        if operation not in problem:
+            assert report["inputs"][1]["status"]=="missed"
+    print("✓ Ambiguous and pending updates are closed on crash, cancellation or restart and never silently replayed",flush=True)
+
+
+def sql(stmt):
+    return subprocess.check_output(["psql","-X","-v","ON_ERROR_STOP=1","-Atc",stmt],
+                                   env={**env, "PGHOST":str(state/"pg"), "PGDATABASE":"postgres"},text=True).strip()
+
+
+def launch():
+    global daemon
+    if diagnostics_test:
+        with (state.parent / "diagnostics.log").open("ab") as log:
+            daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
+    else:
+        daemon = subprocess.Popen(["scripts/subfloor","serve"],env=env)
+    for _ in range(150):
+        assert daemon.poll() is None, "daemon exited"
+        try:
+            request("status")
+            return
+        except ConnectionError:
+            time.sleep(.1)
+    raise AssertionError("Startup timed out")
+
+
+def stop():
+    if daemon and daemon.poll() is None:
+        daemon.terminate()
+        daemon.wait(timeout=20)
+
+
+
+def continuity(url, pid):
+    """Simulate long-lived projects without spending 120 provider requests."""
+    def ask(prompt, **extra):
+        result=request(url+"/runs",{"kind":"ask","prompt":prompt,**extra})
+        return wait_for(result,"complete")
+    codex={"provider":"codex","workload":"question","model":"first","effort":"high"}
+    claude={"provider":"claude","workload":"question","model":"sonnet","effort":"medium"}
+    first=ask("require fresh. Original requirement: include tax",selection=codex)
+    cid=first["conversation_id"]
+    assert not first["context_stats"]["resumed"]
+    second=ask("require resume. repeat context. native compact",selection=codex,conversation_id=cid)
+    assert second["context_stats"]["resumed"] and second["context_stats"]["native_compacted"]
+    assert "Subfloor. Role" not in second["answer"] and "include tax" not in second["answer"]
+    assert sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'")=="1"
+    sql(f"""INSERT INTO runs (conversation_id,kind,prompt,answer,status,dev,verify,model,created_at,diff,verification,progress)
+            SELECT '{cid}','ask','Step '||n||CASE WHEN n=57 THEN ' correction: use local tax rate' ELSE '' END,
+            'reply '||n,'complete','Local','','first',now()-(121-n)*interval '1 microsecond',
+            'SECRET_DIFF','SECRET_LOG','SECRET_TOOL' FROM generate_series(1,120) n""")
+    switched=ask("require fresh. repeat context",selection=claude,conversation_id=cid)
+    assert switched["context_stats"]["switched"] and switched["context_stats"]["turns"]==122
+    assert switched["context_stats"]["compacted"]==0 and switched["cached_input_tokens"]==7
+    handoff=switched["answer"]
+    assert all(t in handoff for t in ("Model switch from codex","include tax","correction: use local tax rate","reply 120"))
+    assert not any(t in handoff for t in ("SECRET_DIFF","SECRET_LOG","SECRET_TOOL","prior notification"))
+    page=request(f"conversations/{cid}/turns?before={switched['id']}")
+    assert len(page)==50 and page[0]["answer"]=="reply 71"
+    request(f"conversations/{cid}/turns?before={switched['id']}",remote=USER,status=404)
+    more=ask("require resume. repeat context",selection=claude,conversation_id=cid)
+    assert "include tax" not in more["answer"] and "Subfloor. Role" not in more["answer"]
+    # Oversized older exchanges must be excerpted while the full originals survive.
+    sql(f"""UPDATE runs SET answer=answer||repeat('é',1000) WHERE conversation_id='{cid}' AND prompt LIKE 'Step %'""")
+    request("preferences",{"profile":"Reading","style":"Sepia","history_kib":64})
+    compact=ask("require fresh. repeat context",selection=codex,conversation_id=cid)
+    stats=compact["context_stats"]
+    assert stats["compacted"]>0 and stats["bytes"]<=65536 and stats["omitted"]==0
+    assert "include tax" in compact["answer"] and "correction: use local tax rate" in compact["answer"]
+    assert sql(f"SELECT length(answer) FROM runs WHERE conversation_id='{cid}' AND prompt='Step 2'")=="1007"
+    single=ask("require fresh. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
+    assert single["context_stats"]["switched"] and "to codex (other)" in single["answer"]
+    # Relevance reordering and a newly published decision should update an
+    # existing session without repainting the full instruction prefix.
+    next_decision=request(url+"/decisions",{"body":"New rule on a warm session"})
+    extra=ask("require resume. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
+    assert "New rule on a warm session" in extra["answer"] and "Subfloor. Role" not in extra["answer"]
+    request(url+"/decisions",{"body":"Replacement rule","supersedes":next_decision["id"]})
+    clean=ask("require fresh",selection={**codex,"model":"other"},conversation_id=cid)
+    assert not clean["context_stats"]["resumed"]
+    print("✓ 122 prior exchanges, exact resume, clean Codex ↔ Claude handoffs, same-provider switch, history paging and automatic compaction",flush=True)
+
+
+def project_records(url,pid,fresh):
+    other=f"projects/{fresh['id']}"
+    request(other+"/plan",remote=USER,status=404)
+    request(other+"/skills",remote=USER,status=404)
+    # Worst-case escaping can exceed the normal API body cap. Documents
+    # retain Markdown verbatim and never include the body in the list view.
+    large="Large report\n"+"x"*200000
+    large_id=request(url+"/docs",{"title":"Large","kind":"doc","body":large})["id"]
+    assert request(url+"/docs/"+large_id)["body"]==large
+    assert all("body" not in d for d in request(url+"/plan")["docs"])
+    stream=request(url+"/streams",{"name":"Pilot","purpose":"Pilot project"})["id"]
+    def add(title,blockers=None):
+        return request(url+"/features",{"title":title,"status":"next","stream_id":stream,"blockers":blockers or []})["id"]
+    a=add("Upstream")
+    b=add("Downstream",[a])
+    f={"id":a,"revision":1,"title":"Upstream","status":"next","stream_id":stream}
+    request(url+"/features",{**f,"blockers":[b]},status=400)
+    request(other+"/features",{"title":"Rejected","status":"next","stream_id":stream},status=404)
+    doc={"feature_id":b,"title":"Acceptance","kind":"spec","body":"First durable version."}
+    request(other+"/docs",doc,status=404)
+    did=request(url+"/docs",doc)["id"]
+    request(other+"/docs/"+did,status=404)
+    request(url+"/docs",{**doc,"id":did,"revision":1,"body":"Updated durable version."})
+    request(url+"/docs",{**doc,"id":did,"revision":1},status=409)
+    split={"id":stream,"children":[{"name":"Pilot source","features":[a]},{"name":"Pilot result","features":[]}]}
+    request(url+"/split",split,status=409)
+    assert not any(s["name"]=="Pilot source" for s in request(url+"/plan")["streams"])
+    split["children"][1]["features"]=[b]
+    request(url+"/split",split)
+    request(url+"/features",f,status=409)
+    request(other+"/runs",{"prompt":"unauthorized","kind":"ask","feature_id":a},status=404)
+    skill={"name":"local-check","description":"An assigned instruction","body":"Use assigned recipe 702.",
+           "trigger":"manual","enabled":True,"users":[USER]}
+    request(url+"/skills",skill,remote=USER,status=403)
+    request(url+"/skills",{**skill,"users":["missing@example.test"]},status=400)
+    skill_id=request(url+"/skills",skill)["id"]
+    assert not request(url+"/skills",remote=USER)["members"]
+    assert not any(s["name"]=="local-check" for s in request(other+"/skills")["skills"])
+    prompt={"kind":"ask","prompt":"repeat context $local-check","feature_id":b}
+    own=wait_for(request(url+"/runs",prompt),"complete")
+    before=request(url+"/plan")
+    assert before["runs"][0]["id"]==own["id"]
+    assert "recipe 702" not in own["answer"] and "Updated durable version." in own["answer"]
+    assert not any(r["id"]==own["id"] for r in request(url+"/plan",remote=USER)["runs"])
+    user=request(url+"/runs",prompt,remote=USER)
+    for _ in range(100):
+        run=request("state?conversation="+user["conversation_id"],remote=USER)["runs"][-1]
+        if run["status"]=="complete": break
+        time.sleep(.1)
+    assert run["skills"]==["local-check"] and "recipe 702" in run["answer"]
+    request(url+"/skills",{**skill,"id":skill_id,"enabled":False,"revision":1})
+    assert not any(s["name"]=="local-check" for s in request(url+"/skills",remote=USER)["skills"])
+    print("✓ Scoped planning, graph cycles, atomic stream splits, stale edits, private feature runs and per-user skill activation",flush=True)
+    return did
+
+
+def membership(url, pid):
+    endpoint = url + "/members"
+    invite = {"login": USER, "role": "user"}
+    assert request(endpoint, invite)["status"] == "invited"
+    pending = request("state?project=" + pid, remote=USER)
+    assert pending["projects"] == [] and not pending["runs"] and not pending["presets"]
+    assert len(pending["invitations"]) == 1
+    invitation = "invitations/" + pending["invitations"][0]["id"]
+    assert request(endpoint)["members"][-1]["pending"]
+    request(url + "/plan", remote=USER, status=404)
+    request(url + "/runs", {"kind":"ask","prompt":"not yet"}, remote=USER, status=404)
+    request(invitation, {"action":"join"}, status=404)
+    request(invitation, {"action":"decline"}, remote=USER)
+    request("state", remote=USER, status=403)
+    request(endpoint, {**invite, "role":"admin"})
+    stale = "invitations/" + request("state",remote=USER)["invitations"][0]["id"]
+    request(endpoint, invite)
+    request(stale, {"action":"join"}, remote=USER, status=404)
+    current = "invitations/" + request("state",remote=USER)["invitations"][0]["id"]
+    assert request(current, {"action":"join"}, remote=USER)["project_id"] == pid
+    request(current, {"action":"join"}, remote=USER, status=404)
+    assert not request("state", remote=USER)["invitations"]
+    assert request("state", remote=USER)["projects"][0]["shared"]
+    request(endpoint, remote=USER, status=403)
+    request(endpoint, {"login":OWNER,"role":"remove"}, status=400)
+    print("✓ Opt-in membership, pending isolation, decline, stale invitation, role and replay checks", flush=True)
+
+
+def project_presets(url, pid, other):
+    endpoint = url + "/presets"
+    setting = {"role":"DEV","workload":"quick","provider":"claude","model":"sonnet","effort":"high"}
+    request(endpoint, setting)
+    request(endpoint, {**setting,"role":"PLN","model":"opus"})
+    assert len(request("state?project=" + pid)["presets"]) == 2
+    assert not request("state?project=" + other)["presets"]
+    assert not request("state",remote=USER)["presets"]
+    request(f"projects/{other}/presets", setting, remote=USER, status=404)
+    request(endpoint, {**setting,"provider":"other"}, status=400)
+    request(endpoint, {**setting,"provider":"codex","model":"personal"}, remote=USER)
+    assert request("state",remote=USER)["presets"][0]["model"] == "personal"
+    payload = {"kind":"ask", "prompt":"Check preset", "selection":{"workload":"quick"}}
+    first = wait_for(cli("run",pid,"ask","Check preset","--workload","quick"), "complete")
+    assert first["provider"] == "claude" and first["model"] == "sonnet" and not first["model_override"]
+    expected = {key: first[key] for key in ("provider","model","effort")}
+    next_turn = {"workload":"quick","continue_from":first["id"],"expected":expected}
+    request(endpoint, {**setting,"model":"other"})
+    request(url+"/runs", {**payload,"selection":{"workload":"quick","expected":expected}}, status=409)
+    request(url+"/runs", {**payload,"selection":next_turn}, status=400)
+    payload.update(conversation_id=first["conversation_id"], selection=next_turn)
+    resumed = wait_for(request(url+"/runs",payload), "complete")
+    assert resumed["model"] == "sonnet" and resumed["context_stats"]["resumed"]
+    request(url+"/runs", payload, status=409)
+    thread=["--conversation",first["conversation_id"]]
+    same=wait_for(cli("run",pid,"ask","Continue in terminal",*thread),"complete")
+    assert same["model"]=="sonnet" and same["context_stats"]["resumed"] and same["workload"]=="quick"
+    switched=wait_for(cli("run",pid,"ask","Change providers",*thread,
+                      "--provider","codex","--effort","high","--model","new-lead"),"complete")
+    assert switched["provider"]=="codex" and switched["model"]=="new-lead" and switched["effort"]=="high"
+    assert switched["model_override"] and switched["context_stats"]["switched"]
+    request(endpoint,{**setting,"role":"ADM","workload":"question"})
+    admin=wait_for(cli("admin",pid,"How do we verify this?"),"complete")
+    assert admin["model"]=="sonnet" and admin["workload"]=="question"
+    request(endpoint,{"role":"ADM","workload":"question","provider":"codex"})
+    assert cli("usage","--refresh")["cache"]["data"]["models"][0]["id"]=="owner-model"
+    for role in ("DEV","PLN"):
+        request(endpoint, {"role":role,"workload":"quick","provider":"codex"})
+    assert not request("state?project="+pid)["presets"]
+    assert request("state",remote=USER)["presets"][0]["model"] == "personal"
+    print("✓ Project, role and user preset boundaries, CLI usage, Admin, model switches and unchanged native session", flush=True)
+
+
+def routing(url,pid):
+    endpoint=url+"/presets"
+    primary={"provider":"codex","model":"standard","effort":"medium"}
+    fallback={"provider":"claude","model":"sonnet","effort":"high","allow_unknown":False}
+    setting={"role":"DEV","workload":"medium",**primary,"fallback":fallback}
+    meter=Path(env["CODEX_HOME"])/"simulated-percent"
+    request(endpoint,{**setting,"fallback":primary},status=400)
+    request(endpoint,{**setting,"fallback":{**fallback,"model":"--command"}},status=400)
+    request(endpoint,setting)
+    for who in (None,USER):
+        request("models/refresh",{},remote=who)
+    owner=request("models")["cache"]["data"]
+    guest=request("models",remote=USER)["cache"]["data"]
+    assert owner["models"][0]["id"]=="owner-model" and guest["models"][0]["id"]=="guest-model"
+    assert owner["windows"][0]["used"]==39 and guest["windows"][0]["used"]==18
+    assert "discard-me" not in json.dumps([owner,guest])
+
+    def ask(prompt,previous=None,expected="complete",**extra):
+        selection={"workload":"medium"}
+        body={"kind":"ask","prompt":prompt}
+        if previous:
+            body["conversation_id"]=previous["conversation_id"]
+            selection.update(continue_from=previous["id"],expected=primary,
+                             expected_fallback=previous["lead_policy"]["fallback"])
+        return wait_for(request(url+"/runs",{**body,"selection":{**selection,**extra}}),expected)
+
+    first=ask("require fresh",expected_fallback=fallback)
+    assert first["provider"]=="codex" and first["lead_policy"]["primary"]==primary and not first["route_reason"]
+    meter.write_text("90")
+    held=ask("do not dispatch",expected="blocked")
+    assert "unknown" in held["progress"] and not held["answer"]
+    fallback["allow_unknown"]=True
+    request(endpoint,setting)
+    request(url+"/runs",{"kind":"ask","prompt":"stale","selection":{"workload":"medium","expected":primary}},status=409)
+    auto=ask("report usage",expected_fallback=fallback)
+    assert auto["provider"]=="claude" and auto["model"]=="sonnet" and "unknown usage" in auto["route_reason"]
+    assert not auto["model_override"] and auto["lead_policy"]["primary"]==primary
+    saved=request("models")["cache"]["data"]["windows"]
+    assert any(w["provider"]=="claude" and w["used"]==22 for w in saved),saved
+    assert all(w["provider"]=="codex" for w in request("models",remote=USER)["cache"]["data"]["windows"])
+    switched=ask("repeat context",first)
+    assert switched["context_stats"]["switched"] and switched["provider"]=="claude"
+    assert "Model switch from codex" in switched["answer"] and "using your fallback" in switched["route_reason"].lower()
+    same=ask("require resume",switched)
+    assert same["context_stats"]["resumed"]
+    meter.write_text("20")
+    restored=ask("require fresh",same)
+    assert restored["provider"]=="codex" and restored["context_stats"]["switched"]
+    observed=ask("second meter",restored)
+    assert observed["context_stats"]["resumed"]
+    switched=ask("report usage, high usage",observed)
+    assert switched["provider"]=="claude" and switched["route_reason"]
+    held=ask("hold both",switched,expected="blocked")
+    assert "Both providers" in held["progress"]
+    manual=ask("force chosen model",provider="codex")
+    assert manual["provider"]=="codex" and manual["model_override"] and not manual["lead_policy"]
+    held=wait_for(request(url+"/runs",{"kind":"build","prompt":"needs job support",
+        "selection":{"workload":"medium"},"wake_on_jobs":True}),"blocked")
+    assert "requires Codex" in held["progress"]
+    sql("UPDATE rate_windows SET reset_at=1 WHERE minutes=10080")
+    assert ask("window expired")["provider"]=="codex"
+    request(endpoint,{"role":"DEV","workload":"medium","provider":"claude","fallback":primary})
+    assert ask("high primary claude")["provider"]=="codex"
+    request(endpoint,{"role":"DEV","workload":"medium","provider":"codex"})
+    assert not request("state?project="+pid)["presets"]
+    meter.unlink()
+    print("✓ Per-user meters, 90% reserve, unknown fallback policy, native continuity, reset, explicit override and job compatibility",flush=True)
+
+
+def environments(url, pid, other_pid):
+    other = f"projects/{other_pid}/environments"
+    endpoint = url + "/environments"
+    def active(target=endpoint):
+        return next(e for e in request(target)["environments"] if e["active"])
+    def configure(target, item, verify, packs, activate=True, **kwargs):
+        return request(target, {"action":"configure", "id":item["id"], "revision":item["settings_revision"],
+                                "verify":verify, "packs":packs, "activate":activate}, **kwargs)
+    def probe(machine, target=endpoint, **kwargs):
+        return request(target + "/" + machine + "/check", {}, **kwargs)
+    def build(status):
+        return wait_for(request(url+"/runs",{"kind":"build","prompt":"Verify the calculator on dev"}),status)
+    local=active()
+    assert local["kind"]=="local" and len(request("machines")["machines"])==1
+    request("machines",remote=USER,status=403)
+    request(endpoint,remote=USER,status=403)
+    observation=probe(local["id"])["observation"]
+    assert observation["available"] and observation["runner"] and "postgres" in observation["tools"],observation
+    configure(endpoint,local,CHECK,["windows"],status=400)
+    check=CHECK+"\npsql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database()'\n"
+    configure(endpoint,local,check,["postgres"])
+    configure(endpoint,local,check,["postgres"],status=409)
+    run=build("verified")
+    assert run["packs"]==["postgres"] and "subfloor_test" in run["verification"]
+    assert not sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'")
+    configure(endpoint,active(),CHECK,[])
+    machine={"name":"Shared Windows","kind":"vm","address":"win-dev","platform":"windows"}
+    def register(reg, **kwargs):
+        return request(endpoint,{"action":"register","machine":reg},**kwargs)
+    register({**machine,"address":"-option"},status=400)
+    win=register(machine)["id"]
+    register({**machine,"name":"Other"},status=409)
+    observation=probe(win)["observation"]
+    assert observation["available"] and not observation["runner"]
+    probe(win,other,status=404)
+    request(other,{"action":"attach","id":win})
+    def target(which):
+        return next(e for e in request(which)["environments"] if e["id"]==win)
+    configure(endpoint,target(endpoint),"dotnet test",["windows","revit"],False)
+    configure(other,target(other),"dotnet build",["windows"],False)
+    assert target(endpoint)["verify"]=="dotnet test" and target(other)["verify"]=="dotnet build"
+    request(url+"/members",{"login":USER,"role":"admin"})
+    assert len(request(endpoint,remote=USER)["environments"])==2
+    assert "runner" not in request(endpoint,remote=USER)["environments"][0]
+    request(endpoint,{"action":"attach","id":win},remote=USER,status=403)
+    request(url+"/members",{"login":USER,"role":"user"})
+    fleet=next(m for m in request("machines")["machines"] if m["id"]==win)
+    assert len(fleet["projects"])==2
+    request("machines/"+win,{"registration":{**machine,"address":"offline"},"revision":1})
+    assert not probe(win)["observation"]["available"]
+    assert not target(other)["observation"]["available"]
+    request("machines/"+win,{"registration":machine,"revision":2})
+    assert probe(win,other)["observation"]["available"]
+    assert target(endpoint)["verify"]=="dotnet test"
+    request(endpoint,{"action":"detach","id":win,"revision":target(endpoint)["settings_revision"]})
+    request("machines/"+win,{"revision":3,"remove":True},status=409)
+    assert target(other)["verify"]=="dotnet build"
+    request(other,{"action":"detach","id":win,"revision":target(other)["settings_revision"]})
+    request("machines/"+win,{"revision":3,"remove":True})
+    remote=register({"kind":"tailscale","name":"Dev host","platform":"linux",
+                     "address":"devbox","runner":"runner-fixture"})["id"]
+    assert not probe(remote)["observation"]["runner"]
+    config=state/"dev_ssh_config"
+    config.write_text("fixture only")
+    config.chmod(0o600)
+    subprocess.run(["scripts/subfloor-dev-runner","--pair",remote],env={"PATH":os.environ["PATH"],"HOME":str(state/"dev-home")},check=True)
+    observed=probe(remote)["observation"]
+    assert observed["available"] and observed["runner"] and "other-private-device" not in str(observed)
+    import fcntl
+    with (state/"dev-home"/".config"/"subfloor-next"/"runner.lock").open("ab") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        busy=probe(remote)["observation"]
+        assert busy["available"] and not busy["runner"] and "busy" in busy["detail"]
+    assert probe(remote)["observation"]["runner"]
+    dev=next(e for e in request(endpoint)["environments"] if e["id"]==remote)
+    configure(endpoint,dev,CHECK+"\ntest -d .git\necho dev-guest",["linux"])
+    assert active()["name"]=="Dev host"
+    run=build("verified")
+    assert run["machine_id"]==remote and "dev-guest" in run["verification"]
+    configure(endpoint,active(),"echo changed >> calculator.py",[])
+    assert "remote check changed" in build("failed")["verification"]
+    configure(endpoint,active(),"exit 3",[])
+    assert "Check exit 3" in build("failed")["verification"]
+    config.unlink()
+    assert "No local check substituted" in build("blocked")["verification"]
+    local=next(e for e in request(endpoint)["environments"] if e["kind"]=="local")
+    configure(endpoint,local,CHECK,[])
+    assert active()["kind"]=="local"
+    print("✓ Environment assignments, shared-machine drift and repair, add-ons, isolated PostgreSQL, paired dev runner and candidate checks", flush=True)
+
+
+def connections(url):
+    status = request("connections")
+    assert status["local"] and status["serve"]["device"] == {"state":"connected","host":HOST,"login":OWNER}
+    assert all(status[name]=="connected" for name in ("codex","claude","github"))
+    assert not any(word in json.dumps(status) for word in ("other-private","fake-private","sensitive","sample-access-key"))
+    assert status["serve"]["binding"]=="missing" and status["serve"]["managed"]
+    assert request("connections/devices")["devices"]==[{"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True}]
+    request("connections/devices",remote=USER,status=403)
+    request("connections/serve", {"enable":False,"host":HOST}, status=403)
+    request("connections/open", {"service":"claude"}, status=400)
+    request("connections/open", {"service":"tailscale"}, status=409)
+    request("connections/open", {"service":"custom command"}, status=400)
+    terminal=state/"fake-terminal"
+    terminal.write_text("""#!/bin/sh
+set -eu
+test -z "${SF_DATABASE_URL+x}${SF_STATE+x}${OPENAI_API_KEY+x}${GH_TOKEN+x}${SSH_AUTH_SOCK+x}"
+printf '%s\\n' "$@" > "$0.args"
+""")
+    terminal.chmod(0o700)
+    for login in (USER,OWNER):
+        private=request("connections",remote=login)
+        assert not private["local"] and private["serve"] is None and private["github"] is None
+        request("connections/open",{"service":"codex"},remote=login,status=403)
+        request("connections/profile",{"login":USER},remote=login,status=403)
+    assert not Path(str(terminal)+".args").exists()
+    request("connections/open",{"service":"codex","args":"--foo"})
+    for _ in range(50):
+        if Path(str(terminal)+".args").exists(): break
+        time.sleep(.05)
+    assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-codex"),"login"]
+    assert request("connections",remote=USER)["codex"]=="disconnected"
+    guest=request(url+"/runs",{"prompt":"First user request","kind":"ask"},remote=USER)
+    for _ in range(65):
+        run=request("state?conversation="+guest["conversation_id"],remote=USER)["runs"][-1]
+        if run["status"] not in ("queued","running"): break
+        time.sleep(.1)
+    assert run["status"]=="failed" and "profile" in run["progress"] and not run["answer"], run
+    profile=Path(request("connections/profile",{"login":USER})["home"])
+    assert profile.parent == state/"profiles"
+    (profile/"connected").touch()
+    assert request("connections",remote=USER)["codex"]=="connected"
+    print("✓ Separate member CLI homes, missing login blocks agent use, local-only sign-in and redacted status",flush=True)
+
+
+def revoke(url):
+    def submit(prompt,**body):
+        return request(url+"/runs",{"prompt":prompt,"kind":"ask",**body},remote=USER)
+    def turn(item):
+        return request("state?conversation="+item["conversation_id"],remote=USER)["runs"][-1]
+    parent=submit("queue background long command",kind="build",wake_on_jobs=True)
+    for _ in range(120):
+        report=turn(parent)
+        if report["status"] not in ("running","queued"): break
+        time.sleep(.1)
+    assert report["status"]=="verified" and report["jobs"],report
+    active=submit("Long running personal task")
+    for _ in range(75):
+        if turn(active)["input_open"]:break
+        time.sleep(.08)
+    request("runs/"+active["id"]+"/steer",update("hold acknowledgement"),remote=USER)
+    queued=submit("Waiting for another agent")
+    with socket.socket(socket.AF_UNIX) as ws:
+        ws.settimeout(4)
+        ws.connect(str(state/"serve.sock"))
+        ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {HOST}\r\nOrigin: https://{HOST}\r\nTailscale-User-Login: {USER}\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
+        assert b"101 Switching" in ws.recv(4096)
+        request(url+"/members",{"login":USER,"role":"remove"})
+        data=b""
+        while b"access-changed" not in data:
+            packet=ws.recv(4096)
+            assert packet, data
+            data+=packet
+    request("state",remote=USER,status=403)
+    request(url+"/members",{"login":USER,"role":"user"})
+    assert not request("state",remote=USER)["conversations"]
+    invitation=request("state",remote=USER)["invitations"][0]
+    request("invitations/"+invitation["id"],{"action":"join"},remote=USER)
+    for _ in range(75):
+        if turn(active)["status"]=="cancelled" and turn(parent)["jobs"][0]["state"]=="cancelled":break
+        time.sleep(.08)
+    assert turn(active)["status"]==turn(queued)["status"]=="cancelled"
+    assert not turn(active)["input_open"] and turn(active)["inputs"][0]["status"] in ("missed","unconfirmed")
+    assert turn(parent)["job_wake"]=="skipped" and turn(parent)["jobs"][0]["state"]=="cancelled"
+    request(url+"/members",{"login":USER,"role":"remove"})
+    request("state",remote=USER,status=403)
+    print("✓ Revocation disconnects the live feed, cancels queued and running work and prevents old wakes after rejoining",flush=True)
+
+
+def pair_serve():
+    stop()
+    env.pop("SF_OWNER")
+    env.pop("SF_TAILNET_HOST")
+    launch()
+    request("state", remote=OWNER, status=403)
+    assert (state/"serve.sock").stat().st_mode & 0o777==0o600
+    pairing = {"enable":True,"host":HOST,"login":OWNER}
+    for mismatch in ({"login":USER},{"host":"other.ts.net"}):
+        request("connections/serve",{**pairing,**mismatch},status=409)
+    request("connections/serve",pairing)
+    assert request("state",remote=OWNER)["is_owner"]
+    assert (state/"serve.json").stat().st_mode & 0o777 == 0o600
+    stop()
+    launch()
+    assert request("state",remote=OWNER)["user"]==OWNER
+    request("connections/serve",{**pairing,"enable":False},remote=OWNER,status=403)
+    request("connections/serve",{**pairing,"enable":False})
+    request("state",remote=OWNER,status=403)
+    assert not (state/"serve.json").exists()
+    assert request("state")["is_owner"]
+    print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
+
+
+def background(project):
+    pid=project["id"]
+    url="projects/"+pid
+    new={"kind":"build","prompt":"queue background"}
+    def sc(*args,status=0):
+        proc=subprocess.run(["./sc","job",args[0],"--json",*map(str,args[1:])],env=env,timeout=20,
+                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        assert proc.returncode==status,(proc.stderr,proc.stdout)
+        return json.loads(proc.stdout)
+    def start(*command,timeout=10):
+        return sc("start","--project",pid,"--timeout",timeout,"--label","Task","--",*command)["id"]
+    def check(i,expect,limit=15):
+        for _ in range(limit*10):
+            data=request(f"jobs/{i}")
+            if data["state"]==expect: return data
+            if data["state"] not in ("queued","running"): break
+            time.sleep(.1)
+        raise AssertionError((expect,data))
+    key=str(uuid.uuid4())
+    payload={"argv":["printf","%s","literal text $(exit 4)"],"request_key":key,"label":"arg test","timeout":8}
+    request(url+"/jobs",payload,remote=USER,status=403)
+    request(url+"/jobs",{**payload,"timeout":0},status=400)
+    one=request(url+"/jobs",payload)
+    assert request(url+"/jobs",payload)["id"]==one["id"]
+    first=check(one["id"],"succeeded")
+    assert not first["source_run"] and "work_ref" not in first and "feature_ref" not in first
+    assert first["log"]=="literal text $(exit 4)" and first["exit_code"]==0 and "argv" not in first
+    request("jobs/"+str(first["id"]),remote=USER,status=404)
+    request(f"jobs/{first['id']}/kill",{},remote=USER,status=404)
+    assert not request(url+"/jobs",remote=USER)["jobs"]
+    i=start("sh","-ec","test -z \"$SF_STATE$SF_DATABASE_URL\"; test ! -f /etc/shadow; head -c 90000 /dev/zero; echo last-line; exit 7")
+    assert sc("wait",i,"--for",8,status=1)["exit_code"]==7
+    tail=sc("tail",i,"--lines",1)
+    assert tail["state"]=="failed" and tail["log"].endswith("last-line")
+    assert len(request(f"jobs/{i}")["log"])<33000
+    long=start("sleep","60",timeout=1)
+    check(long,"timed_out")
+    long=start("sleep","60")
+    check(long,"running")
+    queued=start("echo","no")
+    assert sc("status",queued)["state"]=="queued"
+    assert sc("kill",queued)["state"]=="cancelled"
+    assert sc("kill",long)["cancel_requested"]
+    check(long,"cancelled")
+    assert len(sc("list","--project",pid)["jobs"])>=5
+    assert not sql("SELECT argv FROM background_jobs WHERE argv IS NOT NULL")
+    print("✓ Detached command queue, exact argv, job ownership, bounded tail, timeout, wait and cancellation",flush=True)
+    request(url+"/runs",{**new,"kind":"ask","wake_on_jobs":True},status=400)
+    started=request(url+"/runs",new)
+    run=wait_for(started,"verified")
+    assert len(run["jobs"])==1 and run["jobs"][0]["state"]=="running",run
+    task=run["jobs"][0]["id"]
+    assert check(task,"succeeded")["wake"]=="off"
+    assert "changed by job" not in (Path(run["worktree"])/"calculator.py").read_text()
+    assert len(request("state?conversation="+started["conversation_id"])["runs"])==1
+    started=request(url+"/runs",{**new,"prompt":"queue background two commands","wake_on_jobs":True})
+    run=wait_for(started,"verified")
+    assert run["job_wake"]=="pending" and len(run["jobs"])==2
+    for _ in range(120):
+        history=request("state?conversation="+started["conversation_id"])["runs"]
+        if len(history)>1 and history[-1]["status"] not in ("queued","running"): break
+        time.sleep(.1)
+    assert len(history)==2 and history[0]["job_wake"]=="queued" and history[1]["job_parent"]==run["id"], history
+    assert history[1]["status"]=="verified" and history[1]["context_stats"]["resumed"],history[1]
+    assert not history[1]["wake_on_jobs"]
+    states=[j["state"] for j in history[0]["jobs"]]
+    assert states==["succeeded","failed"],states
+    receipt=request("jobs/"+str(run["jobs"][0]["id"]))
+    assert receipt["follow_up"]==history[1]["id"] and receipt["follow_up_status"]=="verified"
+    assert receipt["run_kind"]=="build" and receipt["work_ref"]==history[0]["work_ref"]==history[1]["work_ref"]
+    request("jobs/"+str(receipt["id"]),remote=USER,status=404)
+    assert not request(url+"/jobs",remote=USER)["jobs"]
+    started=request(url+"/runs",{**new,"prompt":"queue background long command","wake_on_jobs":True})
+    run=wait_for(started,"verified")
+    task=run["jobs"][0]["id"]
+    request(f"jobs/{task}/kill",{})
+    check(task,"cancelled")
+    started=request(url+"/runs",{**new,"wake_on_jobs":True})
+    run=wait_for(started,"verified")
+    wait_for(request(url+"/runs",{"kind":"build","prompt":"Follow my newer instruction","conversation_id":started["conversation_id"]}),"verified")
+    check(run["jobs"][0]["id"],"succeeded")
+    for _ in range(60):
+        if request(f"jobs/{task}")["wake"]=="skipped" and request("jobs/"+str(run["jobs"][0]["id"]))["wake"]=="skipped": break
+        time.sleep(.1)
+    assert not sql("SELECT id FROM runs WHERE job_wake='pending'")
+    lost=start("sleep","60")
+    check(lost,"running")
+    sql(f"UPDATE background_jobs SET finished_at=now()-interval '25 hours' WHERE id={first['id']}")
+    stop()
+    launch()
+    assert check(lost,"lost")["exit_code"] is None
+    expired=request(f"jobs/{first['id']}")
+    assert expired["expired"] and expired["log"] is None and expired["exit_code"]==0
+    assert "work_ref" not in expired and request("jobs/"+str(receipt["id"]))["work_ref"]==receipt["work_ref"]
+    print("✓ Agent job outlives harness, scoped snapshot, one requested wake, exact resume, newer turn wins, lost command and log expiry",flush=True)
+
+
+def exercise(root):
+    assert request("state")["projects"] == []
+    request("state", status=403, headers={"Origin":"https://other.invalid"})
+    request("state", status=403, headers={"host":"untrusted.invalid"})
+    request("state", status=403, headers={"tailscale-user-login":OWNER})
+    request("state", status=403, remote=USER)
+    if disk_test:
+        import disk
+        fixture = disk
+        if "--disk-ui" in disk_test:
+            import disk_ui as fixture
+        ctx = sys.modules[__name__]
+        fixture.exercise(ctx, *disk.projects(ctx, root))
+        return
+    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv:
+        ops_fixture.exercise(sys.modules[__name__], root)
+        return
+    if "--docs" in sys.argv:
+        import docs
+        docs.before_project(sys.modules[__name__])
+    browser = "--browser" in sys.argv or "--browser-only" in sys.argv
+    if browser and "--context" not in sys.argv and "--retries" not in sys.argv:
+        subprocess.run(["node","tests/browser.mjs",str(port),str(root),CHECK],check=True)
+        project = request("state")["projects"][0]
+    else:
+        project = request("projects",{"name":"Calculator","path":str(root),"verify":CHECK})
+    if "--desktop" in sys.argv:
+        import desktop
+        desktop.exercise(port, project, request, wait_for, await_input)
+        return
+    new_path = root.parent/"fresh"
+    request("projects",{"path":str(new_path),"create":True},remote=USER,status=403)
+    assert not new_path.exists()
+    fresh=request("projects",{"path":str(new_path),"create":True})
+    assert fresh["mode"]=="solo" and fresh["name"]=="fresh"
+    assert subprocess.check_output(["git","-C",str(new_path),"branch","--show-current"],text=True).strip()=="main"
+    request("projects",{"path":str(root),"create":True},status=409)
+    other=request("state?project="+fresh["id"])
+    assert not other["runs"] and not other["decisions"]
+    if "--legacy" in sys.argv:
+        import legacy
+        legacy.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--legacy-ui" in sys.argv:
+        import legacy_ui
+        legacy_ui.check(sys.modules[__name__], project, fresh, root)
+        return
+    pid=project["id"]
+    project.pop("environment_revision", None)
+    url=f"projects/{pid}"
+    request("projects",{"path":str(root)},status=409)
+    def turn(kind,prompt,**args):
+        return request(url+"/runs",{"kind":kind,"prompt":prompt,**args})
+    request(url,{**project,"mode":"solo"})
+    request(url+"/runs",{"kind":"sprint","prompt":"should fail"},status=400)
+    membership(url,pid)
+    if "--project-metadata" in sys.argv:
+        import project_metadata
+        project_metadata.exercise(sys.modules[__name__], project, fresh)
+        return
+    if references_test:
+        references_fixture.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--ops-admin" in sys.argv:
+        ops_fixture.exercise(sys.modules[__name__], project, fresh, root)
+        return
+    if "--sprint-go" in sys.argv:
+        import sprint_go
+        sprint_go.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--sprint-go-ui" in sys.argv:
+        import sprint_go_ui
+        sprint_go_ui.check(request, sql, wait_for, project, fresh, port)
+        return
+    if "--defaults" in sys.argv:
+        import defaults
+        defaults.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--defaults-ui" in sys.argv:
+        import defaults_ui
+        defaults_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--communication" in sys.argv:
+        import communication
+        communication.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--communication-ui" in sys.argv:
+        import communication_ui
+        communication_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--docs" in sys.argv:
+        import docs
+        docs.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--select-model" in sys.argv:
+        import select_model_ui
+        select_model_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--diagnostics" in sys.argv:
+        import diagnostics
+        diagnostics.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--diagnostics-ui" in sys.argv:
+        import diagnostics_ui
+        diagnostics_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--harness-updates" in sys.argv:
+        import harness_updates
+        harness_updates.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--harness-updates-ui" in sys.argv:
+        import harness_updates_ui
+        harness_updates_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--helpers" in sys.argv:
+        import helpers
+        helpers.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--helpers-ui" in sys.argv:
+        import helpers_ui
+        helpers_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--streams" in sys.argv:
+        import streams
+        streams.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--streams-ui" in sys.argv:
+        import streams_ui
+        streams_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--specs" in sys.argv:
+        import specs
+        specs.check(sys.modules[__name__], project, fresh)
+        return
+    if "--specs-ui" in sys.argv:
+        import specs_ui
+        specs_ui.run(sys.modules[__name__], url)
+        return
+    if "--opencode" in sys.argv:
+        import opencode
+        opencode.check(sys.modules[__name__], project, fresh)
+        return
+    if "--opencode-ui" in sys.argv:
+        import opencode_ui
+        opencode_ui.check(sys.modules[__name__], project, fresh)
+        return
+    if "--media" in sys.argv:
+        import media
+        media.exercise(sys.modules[__name__], project)
+        return
+    if "--checks" in sys.argv:
+        import checks
+        checks.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--checks-ui" in sys.argv:
+        import checks_ui
+        checks_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--packs" in sys.argv:
+        import packs
+        packs.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--packs-ui" in sys.argv:
+        import packs_ui
+        packs_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--fleet" in sys.argv:
+        import fleet
+        fleet.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--fleet-ui" in sys.argv:
+        import fleet_ui
+        fleet_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--bridge" in sys.argv:
+        import bridge
+        bridge.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--bridge-ui" in sys.argv:
+        import bridge_ui
+        bridge_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--notify" in sys.argv:
+        import notify as fixture
+        fixture.exercise(sys.modules[__name__], project)
+        return
+    if "--notify-ui" in sys.argv:
+        import notify_ui
+        notify_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--maintenance" in sys.argv:
+        import maintenance
+        maintenance.exercise(sys.modules[__name__], project, fresh)
+        return
+    if maintenance_pr_test:
+        if "--maintenance-pr-ui" in sys.argv:
+            import maintenance_pr_ui as pull
+        else:
+            import maintenance_pr as pull
+        pull.exercise(sys.modules[__name__], project, fresh)
+        return
+    if event_test:
+        if "--event-intake-ui" in sys.argv:
+            import event_intake_ui as events
+        else:
+            import event_intake as events
+        events.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--maintenance-ui" in sys.argv:
+        import maintenance_ui
+        maintenance_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--reviewed-upgrade" in sys.argv:
+        import upgrade_review
+        upgrade_review.exercise(sys.modules[__name__], project)
+        return
+    if "--acceptance" in sys.argv:
+        import acceptance
+        acceptance.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--acceptance-ui" in sys.argv:
+        import acceptance_ui
+        acceptance_ui.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--acceptance-pr" in sys.argv:
+        import acceptance_pr
+        acceptance_pr.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--github" in sys.argv:
+        import github_pr
+        github_pr.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--github-ui" in sys.argv:
+        import github_pr_ui
+        github_pr_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--git-handoff" in sys.argv:
+        import git_handoff
+        git_handoff.exercise(sys.modules[__name__], project)
+        return
+    if "--git-handoff-ui" in sys.argv:
+        import git_handoff_ui
+        git_handoff_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--units" in sys.argv:
+        import units
+        units.exercise(sys.modules[__name__], project)
+        return
+    if "--units-ui" in sys.argv:
+        import units_ui
+        units_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--questions" in sys.argv:
+        import questions
+        questions.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--questions-cli" in sys.argv:
+        import questions_cli
+        questions_cli.check(sys.modules[__name__], project)
+        return
+    if "--questions-ui" in sys.argv:
+        import questions_ui
+        questions_ui.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--check-in" in sys.argv:
+        import checkin
+        checkin.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--check-in-ui" in sys.argv:
+        import checkin_ui
+        checkin_ui.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--role-handoff-ui" in sys.argv:
+        import role_handoff_ui
+        role_handoff_ui.check(sys.modules[__name__], project, fresh)
+        return
+    def check_context():
+        context_integrity.exercise(request, wait_for, sql, pid, fresh["id"], USER, port if browser else None)
+    def check_retries():
+        import retries
+        retries.exercise(sys.modules[__name__], project, fresh["id"], port if browser else None)
+    if "--footprint" in sys.argv:
+        import footprint
+        footprint.exercise(sys.modules[__name__], root, pid, fresh["id"])
+        return
+    if "--events" in sys.argv:
+        import footprint
+        footprint.seed(sys.modules[__name__], root, pid, fresh["id"])
+        profile = Path(request("connections/profile", {"login": USER})["home"])
+        (profile / "connected").touch()
+        subprocess.run(["node", "tests/events.mjs", str(port), str(state / "serve.sock"),
+                        HOST, OWNER, USER, pid, fresh["id"]], check=True, timeout=120)
+        return
+    if "--retries" in sys.argv:
+        check_retries()
+        return
+    if "--context" in sys.argv or "--browser-only" in sys.argv:
+        check_context()
+        return
+    if "--outputs" in sys.argv:
+        import outputs
+        outputs.run(sys.modules[__name__], url)
+        return
+    if "--outputs-ui" in sys.argv:
+        import outputs_ui
+        outputs_ui.run(sys.modules[__name__], url)
+        return
+    if '--progress' in sys.argv:
+        import progress
+        progress.check(request,sql,wait_for,await_input,root,USER,cli)
+        return
+    if '--progress-ui' in sys.argv:
+        import progress_ui
+        progress_ui.check(request,sql,wait_for,await_input,project,port)
+        return
+    if '--converter' in sys.argv:
+        import converter
+        converter.check(sys.modules[__name__], project, fresh)
+        return
+    if '--converter-ui' in sys.argv:
+        import converter_ui
+        converter_ui.check(request,sql,wait_for,project,port,root)
+        return
+    if '--thinking' in sys.argv:
+        import drive
+        request(url, {**project, "mode": "team"})
+        target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
+        request(url + "/environments", {"action": "configure", "id": target["id"],
+                "revision": target["settings_revision"], "activate": True, "packs": [],
+                "verify": "sleep 1.5\n" + CHECK, "live_drive": "sleep 1\n" + drive.HTTP})
+        subprocess.run(["node", "tests/thinking.mjs", str(port), pid], check=True)
+        return
+    if '--handoff' in sys.argv:
+        import delivery
+        delivery.exercise_roles(sys.modules[__name__],project)
+        return
+    if '--planner-records' in sys.argv:
+        import planner_records
+        planner_records.exercise(sys.modules[__name__],project)
+        return
+    if '--drive' in sys.argv:
+        import drive
+        drive.exercise(sys.modules[__name__],project)
+        return
+    if '--report' in sys.argv:
+        import sprint_report
+        sprint_report.exercise(sys.modules[__name__],project)
+        return
+    if '--delivery' in sys.argv:
+        import delivery
+        delivery.exercise(sys.modules[__name__],project)
+        return
+    if '--revoke' in sys.argv:
+        connections(url)
+        revoke(url)
+        return
+    if '--routing' in sys.argv:
+        routing(url,pid)
+        return
+    if '--families' in sys.argv:
+        import families
+        families.check(sys.modules[__name__], project, fresh)
+        return
+    if '--families-ui' in sys.argv:
+        import families_ui
+        families_ui.check(sys.modules[__name__], project, fresh)
+        return
+    if '--starters' in sys.argv:
+        import starters
+        starters.check(sys.modules[__name__], project, fresh)
+        return
+    if '--presets' in sys.argv:
+        project_presets(url,pid,fresh["id"])
+        return
+    if '--environments' in sys.argv:
+        environments(url,pid,fresh["id"])
+        return
+    if '--steering' in sys.argv:
+        steering(url)
+        return
+    if '--jobs' in sys.argv:
+        background(project)
+        return
+    request(url,project,remote=USER,status=403)
+    request(url+"/admin/overview", remote=USER,status=403)
+    other=request("state?project="+fresh["id"],remote=USER)
+    assert len(other["projects"])==1 and other["project_id"]==pid
+    decision=request(url+"/decisions",{"body":"Original ruling"})
+    proposal=request(url+"/decisions",{"body":"Approved numeric results","supersedes":decision["id"]},remote=USER)
+    first=turn("ask","repeat context")
+    answer=wait_for(first,"complete")["answer"]
+    assert "Original ruling" in answer and "Approved numeric results" not in answer
+    request("decisions/"+proposal["id"]+"/accept",{})
+    request(url+"/decisions",{"body":"stale update","supersedes":decision["id"]},status=409)
+    answer=wait_for(turn("ask","repeat context"),"complete")["answer"]
+    assert "Approved numeric results" in answer and "Original ruling" not in answer
+    assert not request("state",remote=USER)["conversations"]
+    connections(url)
+    request("preferences",{"profile":"Reading","style":"Sepia"})
+    assert request("state",remote=USER)["preferences"]["style"]=="Dark"
+    assert request("state",remote=OWNER)["preferences"]["style"]=="Sepia"
+    print("✓ Project permissions, personal settings and active-only decision context", flush=True)
+
+    background(project)
+    steering(url)
+    project_presets(url,pid,fresh["id"])
+    routing(url,pid)
+    environments(url,pid,fresh["id"])
+    continuity(url,pid)
+    did=project_records(url,pid,fresh)
+    result=turn("build","Fix arithmetic and try a forbidden link")
+    run=wait_for(result,"verified")
+    assert len(run["outputs"])==4 and "Output warning" in run["progress"]
+    assert "+    return a + b" in run["diff"]
+    assert "a - b" in (root/"calculator.py").read_text()
+    assert not subprocess.check_output(["git","-C",str(root),"status","--porcelain"])
+    patch="runs/"+result["id"]+"/patch"
+    _,content=request(patch,raw=True)
+    subprocess.run(["git","-C",str(root),"apply","--check","-"],input=content,check=True)
+    request(patch,remote=USER,status=404)
+    outputs={o["kind"]:o["url"].removeprefix("/api/") for o in run["outputs"]}
+    request(outputs["markdown"],remote=USER,status=404)
+    headers,video=request(outputs["video"],raw=True,status=206,headers={"Range":"bytes=2-9"})
+    assert len(video)==8 and headers["Content-Range"].startswith("bytes 2-9/")
+    request(outputs["video"],raw=True,status=416,headers={"Range":"bytes=999999999-"})
+    headers,_=request(outputs["deck"],raw=True)
+    assert "sandbox allow-scripts" in headers["Content-Security-Policy"]
+    # An authorized second client still has working links after the editing
+    # directory is no longer available. Only move our private temporary fixture.
+    worktree=Path(run["worktree"])
+    assert worktree.parent==state/"worktrees"
+    worktree.rename(state/"retired-test-tree")
+    assert b"Calculation results" in request(outputs["markdown"],remote=OWNER,raw=True)[1]
+    sql(f"UPDATE outputs SET expires_at=now() WHERE run_id='{run['id']}'")
+    request(outputs["markdown"],status=410)
+    print("✓ Isolated edit, Git patch, local verification, output authorization, seeking and expiry",flush=True)
+
+    request(url,{**project,"mode":"team","dev":"Remote VM"})
+    result=turn("sprint","Fix the calculator\nAcceptance criteria\n2+3=5")
+    assert "remote dev" in wait_for(result,"blocked")["verification"]
+    request(url,{**project,"mode":"team","verify":"exit 7"})
+    assert "7" in wait_for(turn("build","Build and check"),"failed")["verification"]
+    request(url,{**project,"mode":"team"})
+    wait_for(turn("sprint","Fix arithmetic\nAcceptance criteria\n2+3=5"),"verified")
+    long=turn("ask","Long running")
+    wait_for(long,"running")
+    request(url+"/runs",{"conversation_id":long["conversation_id"],"prompt":"conflict","kind":"ask"},status=409)
+    queued=turn("ask","Long running")
+    request("runs/"+queued["id"]+"/cancel",{})
+    wait_for(queued,"cancelled")
+    request("runs/"+long["id"]+"/cancel",{})
+    wait_for(long,"cancelled")
+    long=turn("ask","Long running")
+    wait_for(long,"running")
+    resumed=turn("ask","Fresh queued question")
+    stop()
+    launch()
+    wait_for(long,"blocked")
+    wait_for(resumed,"complete")
+    assert sql(f"SELECT count(*) FROM outputs WHERE run_id='{run['id']}' AND bytes IS NOT NULL")=="0"
+    assert request("state")["preferences"]["profile"]=="Reading"
+    assert request(url+"/docs/"+did)["body"]=="Updated durable version."
+    print("✓ Sprint state, remote fail-closed, queue, cancellation and restart",flush=True)
+    check_retries()
+    check_context()
+    revoke(url)
+    pair_serve()
+
+
+def provider_check(root):
+    project=request("projects",{"name":"Calculator","path":str(root),"verify":CHECK})
+    prompt=("Fix add in calculator.py so it returns the sum for any two numbers. "
+            "Change only that file. Keep the public function signature. Leave the change uncommitted.")
+    result=request(f"projects/{project['id']}/runs",{"kind":"build","prompt":prompt})
+    print("Checking the configured provider on a disposable arithmetic example…", flush=True)
+    turn=wait_for(result,"verified",timeout=315)
+    assert "calculator.py" in turn["diff"], "No patch for the requested file"
+    assert "a - b" in (root/"calculator.py").read_text()
+    _,patch=request("runs/"+result["id"]+"/patch",raw=True)
+    subprocess.run(["git","-C",str(root),"apply","--check","-"],input=patch,check=True)
+    print("✓ Provider edited a worktree, the saved check passed and the patch applies",flush=True)
+
+
+if __name__=="__main__":
+    disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
+    if disk_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable disk fixture separately.")
+    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui"}
+    if ops_test and len(sys.argv) != 2:
+        sys.exit("Run each disposable operations fixture separately.")
+    sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
+    if sprint_go_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable sprint command fixture separately.")
+    defaults_test = set(sys.argv) & {"--defaults", "--defaults-ui", "--select-model", "--families", "--families-ui"}
+    if defaults_test and len(sys.argv) != 2:
+        sys.exit("Run each disposable delivery and model fixture separately.")
+    references_test = set(sys.argv) & {"--references", "--references-ui", "--work-labels", "--work-labels-ui"}
+    communication_test = references_test or set(sys.argv) & {"--communication", "--communication-ui", "--docs"}
+    native_docs = "--native-docs" in sys.argv
+    if (communication_test or native_docs) and len(sys.argv) != 2:
+        sys.exit("Run each communication and docs fixture separately.")
+    role_handoff_test = "--role-handoff-ui" in sys.argv
+    if role_handoff_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable role handoff fixture separately.")
+    checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
+    event_test = "--event-intake" in sys.argv or "--event-intake-ui" in sys.argv
+    maintenance_pr_test = "--maintenance-pr" in sys.argv or "--maintenance-pr-ui" in sys.argv
+    if maintenance_pr_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable maintenance PR fixture separately.")
+    if event_test and len(sys.argv) != 2:
+        sys.exit("Run the private event fixture separately.")
+    if checks_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable checks fixture separately.")
+    packs_test = "--packs" in sys.argv or "--packs-ui" in sys.argv
+    if packs_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable pack fixture separately.")
+    diagnostics_test = "--diagnostics" in sys.argv or "--diagnostics-ui" in sys.argv
+    if diagnostics_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable diagnostics fixture separately.")
+    acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
+    if acceptance_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable acceptance fixture separately.")
+    fake_notify = maintenance_pr_test or "--notify" in sys.argv or "--notify-ui" in sys.argv or "--acceptance" in sys.argv or "--acceptance-ui" in sys.argv
+    if fake_notify and len(sys.argv) != 2:
+        sys.exit("Run the loopback notification fixture separately.")
+    fake_updates = "--harness-updates" in sys.argv or "--harness-updates-ui" in sys.argv
+    if fake_updates and len(sys.argv) != 2:
+        sys.exit("Run the disposable harness update fixture separately.")
+    if set(sys.argv) & {"--helpers", "--helpers-ui", "--native-mixed"} and len(sys.argv) != 2:
+        sys.exit("Run the helper fixture separately.")
+    question_test = set(sys.argv) & {"--questions", "--questions-ui", "--questions-cli"}
+    native_question = set(sys.argv) & {"--native-questions", "--native-claude-questions", "--native-oc-questions"}
+    if (question_test or native_question) and len(sys.argv) != 2:
+        sys.exit("Run the question fixture separately.")
+    if "--native-oc-questions" in sys.argv:
+        import native_oc_questions
+        native_oc_questions.check()
+        sys.exit(0)
+    if "--native-opencode" in sys.argv:
+        import native_opencode
+        native_opencode.check()
+        sys.exit(0)
+    with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv
+        fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
+        bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
+        isolated = disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv
+        if isolated:
+            if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
+                sys.exit("Run the disposable provider fixture separately.")
+            for key in list(os.environ):
+                if key not in {"SF_TEST_WEB", "SF_TEST_MIGRATIONS", "SF_SCREENSHOTS", "CHROMIUM"}:
+                    del os.environ[key]
+            os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8")
+        if isolated or native_question or native_docs or "--git-handoff" in sys.argv or "--git-handoff-ui" in sys.argv:
+            for key in list(os.environ):
+                if key.startswith("GIT_"):
+                    del os.environ[key]
+            os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+                              GIT_TEMPLATE_DIR="", GIT_ALLOW_PROTOCOL="file")
+        state=Path(tmp)/"state"
+        repo=Path(tmp)/"calculator"
+        repo.mkdir()
+        (repo/"package.json").write_text(json.dumps({"scripts":{"dev":"vite"},"devDependencies":{"vite":"^8.0.0"}}))
+        (repo/".test-repository").write_text("Subfloor integration test")
+        (repo/"calculator.py").write_text("def add(a, b):\n    return a - b\n")
+        if "--checks" in sys.argv:
+            (repo/".gitignore").write_text("dist/\n")
+        if not disk_test:
+            subprocess.run(["git","init","-q",str(repo)],check=True)
+            subprocess.run(["git","add","."],cwd=repo,check=True)
+            subprocess.run(["git","-c","user.name=Test","-c","user.email=test@example.test",
+                            "-c","core.hooksPath=/dev/null","commit","-qm","fixture"],cwd=repo,check=True)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            port=sock.getsockname()[1]
+        if (disk_test or set(sys.argv) & {"--families", "--families-ui"}) and port in (39170, 39171):
+            sys.exit("Rerun the disposable test on a fresh port.")
+        env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
+        env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
+                   SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
+        if "--reviewed-upgrade" in sys.argv:
+            from upgrade_review import previous_codex
+            env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools"))
+        if "--progress-ui" in sys.argv:
+            # The synthetic repair is 333s into its run. Its revised finish
+            # window straddles the seven-minute delivery limit.
+            env["SF_TIMEOUT"]="420"
+        env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
+        if packs_test:
+            import packs
+            packs.install(sys.modules[__name__])
+        if fake_maintenance:
+            import dependabot
+            env.update(SF_GH=str(Path(tmp)/"fixture-dependabot"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
+            dependabot.install(sys.modules[__name__])
+            if event_test or maintenance_pr_test:
+                import event_intake
+                event_intake.install(sys.modules[__name__])
+        elif fake_github:
+            import github_pr
+            env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
+            github_pr.install(sys.modules[__name__])
+        env.update(SF_TERMINAL=str(state/"fake-terminal"))
+        if os.environ.get("SF_TEST_WEB"):
+            env["SF_WEB"]=os.environ["SF_TEST_WEB"]
+        if fake_opencode:
+            import opencode
+            opencode.configure(sys.modules[__name__])
+        native=native_question or native_docs or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv
+        if native:
+            import native_steering
+            native_steering.setup(env,Path(tmp),codex_only=native_docs or "--native-questions" in sys.argv)
+        live=not native and "--live" in sys.argv
+        if not live and not native:
+            fixture_home=Path(tmp)/"fixture-codex-home"
+            fixture_home.mkdir(mode=0o700)
+            env.update(CODEX_HOME=str(fixture_home))
+        if "--families" in sys.argv or "--families-ui" in sys.argv:
+            import families
+            families.install(sys.modules[__name__])
+        if "--communication" in sys.argv:
+            import communication
+            communication.install(sys.modules[__name__])
+        if references_test:
+            if "--references" in references_test:
+                import references as references_fixture
+            elif "--references-ui" in references_test:
+                import references_ui as references_fixture
+            elif "--work-labels" in references_test:
+                import work_labels as references_fixture
+            else:
+                import work_labels_ui as references_fixture
+            if hasattr(references_fixture, "install"):
+                references_fixture.install(sys.modules[__name__])
+        if "--communication-ui" in sys.argv:
+            import communication_ui
+            communication_ui.install(sys.modules[__name__])
+        if "--docs" in sys.argv:
+            import docs
+            docs.install(sys.modules[__name__])
+        if ops_test:
+            if "--ops-admin" in ops_test:
+                import ops_admin as ops_fixture
+            elif "--ops-server" in ops_test:
+                import ops_server as ops_fixture
+            else:
+                import ops_ui as ops_fixture
+            if hasattr(ops_fixture, "install"):
+                ops_fixture.install(sys.modules[__name__])
+        if fake_updates:
+            import harness_updates
+            harness_updates.install(sys.modules[__name__], "--harness-updates-ui" in sys.argv)
+        if live:
+            env.update(SF_CODEX=os.environ.get("SF_CODEX","codex"),SF_TIMEOUT="300")
+            for key in ["SF_MODEL","SF_EFFORT"]:
+                if key in os.environ:
+                    env[key]=os.environ[key]
+        daemon=None
+        if fake_notify:
+            import notify as fixture
+            notify = fixture.Sink(sys.modules[__name__])
+        try:
+            launch()
+            if "--native-questions" in sys.argv:
+                import native_questions
+                native_questions.exercise(sys.modules[__name__], repo)
+            elif "--native-claude-questions" in sys.argv:
+                import native_claude_questions
+                native_claude_questions.exercise(sys.modules[__name__], repo)
+            elif native_docs:
+                import native_docs
+                native_docs.exercise(sys.modules[__name__], repo)
+            elif "--native-mixed" in sys.argv:
+                import native_mixed
+                native_mixed.exercise(sys.modules[__name__], repo)
+            elif "--native-streams" in sys.argv:
+                import streams
+                streams.native(sys.modules[__name__], repo)
+            elif native:
+                native_steering.exercise(repo, request, wait_for, await_input, update, sql)
+            else:
+                (provider_check if live else exercise)(repo)
+        finally:
+            stop()
+            if fake_notify:
+                notify.close()
+            subprocess.run(["scripts/subfloor","stop"],env=env,check=True)

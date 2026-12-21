@@ -1,0 +1,81 @@
+# How Subfloor should feel
+
+Product decision agreed on 20 December 2026. This is the standard for building and reviewing workflows. See the [requirements checklist](requirements.md) for what ships today.
+
+## Tell the agent the goal once
+
+Aim for 95% of everyday chats to start with a request and Send, or one choice of workload followed by the request. That is a design target. We have no measured adoption rate yet.
+
+For someone who has chosen **Quality** for quick features, “Keep the last filter when I reopen the board” is a complete assignment. DEV already knows the project, the current decisions, how to check the work, when to involve REV and how to finish. A mini-sprint appears on the board. The operator can steer it in chat, walk away or inspect the evidence later.
+
+The routine path should require zero repeated setup fields, zero mandatory visits to Settings, zero duplicate confirmations and zero paid turns to interpret a direct shortcut. There is no need to write a feature card or a formal spec for a small fix.
+
+## Keep four decisions separate
+
+| Question | Where the answer lives | What the operator can change now |
+|---|---|---|
+| What does the project require? | Shared decisions, linked scope, current dev target, checks, packs and available resources | An authorized project or server change |
+| What work am I asking for? | The current request, role, conversation and any selected feature | Ask, implement, plan, run a sprint or manage a dev environment |
+| How do I usually want it delivered? | Personal defaults for this project and size of work | Review, Live drive with automatic repairs, delegation and sprint size for this assignment |
+| Who should do it? | My role and workload choices, including provider, model, effort and fallback | A compatible model or provider for this chat or assignment, even if it has no preset |
+
+Use the latest explicit instruction within the operator's authority. Apply the saved choices to everything left open. Fill routine gaps from established project practice and sensible product defaults. Keep the resolved choices close to Send and in the receipt. An exception changes only the scope we label. Saving a new default is deliberate.
+
+An existing chat keeps its working context and model across turns. A change to its model takes effect on the next send. Explain any history handoff and fallback change. A switch back to the preset should be as easy as the override. Changes to a preset on another client cannot silently rewrite a queued assignment or a visible draft.
+
+## Onboard through the agent and the docs
+
+Start with the person's goal. Inspect what the server and project already know. Consult the current feature docs before suggesting a step or a command. Do the work that belongs to the role and check the result. If another role controls it, point there directly with enough context to continue.
+
+Some steps really do need a person. Explain the next one and how to tell it worked. Link to the exact section of the guide. Never collect a login, key, token or production data in chat. After a person says they are ready, check the state again and pick up the original goal. Report a saved change only from a real receipt.
+
+## Let each role finish its work
+
+- **ADM** reads the project and its environment, uses an assigned target, sets up suitable checks and demonstrates the result. It asks DevOps for a missing shared resource through the existing request.
+- **DevOps** knows which projects use each machine. It guides the operator through the remaining human tasks, such as sign-in, identifying a dedicated dev account and verifying a host key. It uses that trust for registration, pairing, capacity checks and allocation. Keep trust tied to the machine when another project needs it.
+- **PLN** turns an objective into a feasible plan, checks that the proposed test is possible and owns the final documentation and report after approval.
+- **DEV** implements the request, delegates within its allowance and returns a candidate for the configured checks. A small change stays small.
+- **REV** judges against the request, spec and evidence. It can pass, fail or call a stall. It looks for services with overlapping responsibilities and explains where reuse or consolidation would help. Optional improvements stay low. A reproducible material defect warrants a bounded repair. A speculative concern can be recorded without starting a loop.
+
+Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.
+
+**Live drive includes fixing.** When a drive exposes a defect in the requested behavior, REV sends the actionable findings to DEV together. Run the checks and the scenario again on the repaired candidate. There is no separate repair switch or second permission prompt. REV can stall when a runner is down, essential proof is missing or another attempt has no credible path forward. A failed drive can never pass as a verified result.
+
+**Put the next step beside the blocker.** If the project needs a verification command or a scenario, explain what is missing where the operator requested Live drive. Show “Set up dev environment for Live drive” and an **Open Admin** action for an authorized person. Keep their work in place so they can come back to it. When an operator lacks access, point to the role that can help. Apply the same rule to a missing model, device, account or project setting.
+
+## Ask only when the answer changes the work
+
+If two features match, ask which one. If the chosen VM is unavailable, say what is missing and which work can continue. If a capability needs human authorization, explain the one action, keep credentials outside chat and resume from the recorded state. A missing required check, unsupported model or changed target needs a visible remedy. Silently dropping review, switching machines, expanding a budget or claiming an unverified pass would defeat the operator's choice.
+
+Questions remain read-only. Work starts on an explicit request to act. A suggestion in a document, an agent reply or a live correction cannot start another assignment. Server access, project membership, machine trust, isolation, verification and the human production boundary always apply. No agent deploys to production.
+
+For a real choice, use the [live question](delivery.md#answer-a-live-question) tool when available. Put useful alternatives in the chat and allow a typed answer when supported. Respect a skip. If the choice still blocks the task, stop with one clear question. An answer clarifies existing work and carries no extra authority.
+
+## Speak to the person doing the work
+
+Keep the reporting habits that made original Subfloor useful. Start with the answer, outcome or blocker. Match the depth to the request. A quick question can have a one-sentence answer. A release decision needs enough evidence for the operator to act.
+
+- **Identify the work.** Put the item’s number and display name together everywhere it is referenced. A spec should include its document number, exact title and revision alongside the linked feature’s number and title. Link to the exact record or result. Preserve the submitted label on historical evidence. When an identifier is missing, never guess it.
+- **Report what happened.** Distinguish a proposed action, an attempted action, an observed result and a judgment. Say which revision and dev environment the check covered when they matter. Link to evidence and describe the key observation in words so it survives expiry.
+- **Ask a useful question.** Say what is missing, what it blocks and the smallest step that would unblock it. Explain significant tradeoffs before asking someone to choose. Skip the question when the project already supplies the answer.
+- **Use readable Markdown.** Prefer short paragraphs, meaningful links and inline code for literal values. Use a small table to compare options, numbered steps for an ordered task and fenced blocks for commands. Save a longer walkthrough as a document. Keep setup secrets, raw production data and internal tool traces out of chat.
+
+An example after a failed drive might read “Feature #42, saved filters, now passes the reopen test on Builder. The first run lost the selected filter. DEV fixed the restore path and the second drive retained it. REV approved the repaired candidate. The integration check is still pending.” In the app, link the recorded proof and the relevant spec when available.
+
+## Keep controls short
+
+The dialog is for the choice. Give the user a clear action, any immediate consequence and a direct link to the relevant docs. Routine explanations have a three-line ceiling, including on a phone. Prefer one sentence. If a button and its label are enough, leave out the explanation.
+
+Open the feature's own docs section on GitHub in the browser. Keep the current selection, draft and position available in Subfloor. Do not pack a guide into the dialog, even behind a disclosure. Long values, user content, findings and proof should remain readable. Never hide a consequence or clip a message to make it fit.
+
+## Review a workflow by running it twice
+
+1. Use a new account or project. Record the steps only a person can complete. Check that the agent explains those steps and handles the rest.
+2. Repeat a real task on another client. Count required choices, repeated fields, confirmations, settings visits and model calls. Count from the user's starting screen through submission. Report the first run separately.
+3. Make a one-off exception, including a model absent from this role's presets. Open a new chat. The saved defaults should still be there.
+4. Change one fact that matters, such as a removed permission or a new dev target. Check for an actionable stop, preservation of the draft and no duplicate work after retry.
+5. Follow the actual run to its outcome. Confirm that work, checks, review, evidence, cleanup and remaining human tasks match what the operator saw at Send.
+
+Apply this test to chat, terminal and phone check-ins. A phone needs a quick way to steer, answer, inspect evidence and read a doc. Detailed administration can stay on a larger screen.
+
+The [verification record](verification.md) describes the historical interaction, live-question and agent-onboarding checks.

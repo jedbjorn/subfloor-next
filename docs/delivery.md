@@ -1,0 +1,438 @@
+# Deliver and review work
+
+Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's private work board for all your Build and Sprint assignments, including Solo projects. Closing the app leaves the server working. Use [the feature guide](https://github.com/jedbjorn/subfloor-next/blob/main/docs/README.md) for a visual tour.
+
+## Delivery defaults
+
+In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices.
+
+For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Build** for **Quick fix** or **Medium feature**, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
+
+| Choice | What happens |
+| --- | --- |
+| Direct | DEV implements. The host runs any saved check in a fresh copy of the candidate. This is the initial Build setting for each size. |
+| Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
+| Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
+| Mixed helpers | Lets a compatible Codex lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
+| Team sprint | PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to five DEV units. |
+
+**Ask** stays read-only. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
+
+You can save a preference before the project has its checks. If the required check or scenario is missing at launch, use **Open Admin** to [set it up with ADM](admin.md#give-adm-a-setup-goal). Return to your draft once the setup succeeds. If the target, model or settings changed while the draft was open, check the updated choices before sending.
+
+From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember the board filter' --workload quick`. Omit the workload for Medium. Use `--provider`, `--model` or `--effort` for one run. The older `cli run` interface continues to accept explicit options.
+
+## Choose the workflow
+
+- **Ask** investigates read-only and answers in chat.
+- **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears as a mini-sprint on the board.
+- **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
+- **Full Sprint** uses PLN, DEV, REV and PLN again on success. Team mode enables this path. Choose **Start sprint** from Sprints, a feature card, or the DEV composer. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
+
+Enter scope and acceptance criteria in the sprint dialog, review the target and saved check, and select the lead presets for the roles. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** are selected by default. Live drive is optional. Turning off planner or independent review permits the lighter Team workflow. The launch dialog shows the authorized model-turn ceiling and time limit. Ordinary direct Build remains the one-turn route. Opting into independent review excludes a separate background-job wake.
+
+## Start a sprint from chat
+
+When a Team feature is ready, send **sprint. feature 42. go** in an idle chat. Use the number on the Roadmap card for this project. The short form is **/sprint #42**. The browser also accepts an exact, unique feature title. Add **with live drive** or **without live drive** to override your saved sprint choice for this run. Sending the instruction starts the sprint. There is no separate confirmation or model call to interpret it.
+
+The composer shows the selected feature, target, role choices and allowance. Open **Scope and checks** for the details or **Customize** for one-off changes. Unless you customize the sprint, it uses your Something big models, one DEV unit and up to one repair. A new DEV chat follows the saved feature, acceptance criteria, decisions and active specs. Your previous conversation stays private. Use **Start sprint from plan** when you want a planner's reply to supply the scope.
+
+The number belongs to the project and stays with the feature when a stream changes. A duplicate title, unshipped dependency, missing acceptance criteria, paused machine or missing check needs attention first. While an agent is working, the composer still sends steering. A quoted example, an agent reply or a document cannot start a second assignment.
+
+On the server, use the same project ID with both commands. For a missed receipt, repeat the command with the original `--request-id` UUID.
+
+```sh
+./scripts/subfloor cli features PROJECT_ID
+./scripts/subfloor cli sprint PROJECT_ID 42
+```
+
+## Ask another role about a result
+
+Choose **Ask another role** under a completed answer or verified result. Select an available role in this project, type your question and review the excerpt. You can leave out the original request, the answer or both. The preview shows up to 400 characters of the request and 1,600 of the answer and identifies any truncation. Spaces after `$` keep quoted skill names inactive.
+
+**Draft for ADM**, for example, opens a new private Ask draft. Edit the text and choose the lead before sending. If ADM already has a draft, open that draft first. Nothing runs until you send. Choose **Open source result** to revisit the exact exchange, including older work in a long conversation. The link automatically checks up to two older pages. Use **Continue looking** to go further.
+
+The new role gets the text you chose to send and its usual project context. This action neither transfers an editing worktree nor grants approval. For a formal verdict, choose **Build → Review & Live drive**. For a plan you want to run, use **Start sprint from plan**.
+
+## Review a spec or recover an edit
+
+In **Docs**, open a saved, active spec in a Team project. Choose **Review spec**, select the REV model and choose **Send**. This starts one private read-only Ask. REV considers whether DEV could implement the scope, which details matter and how to verify the result. The request uses the exact current text, up to 32 KiB of Markdown, and linked feature information where available. If another member changed the document, reopen the saved version first.
+
+Use **History → My reviews** to inspect your last 50 requests for that document. Switch between the REV reply and the saved input. An earlier review stays tied to the earlier revision and becomes historical after an edit. You decide what to change and whether to ask again. No spec review is required to start work. Delivery review still judges the actual candidate and evidence.
+
+For any editable document, open **History** to read earlier saves. The project keeps up to 20 previous revisions with at most 4 MiB of earlier bodies per document. A project upgraded from an earlier release starts capturing history at upgrade. A review keeps its own private copy even after ordinary history rolls off.
+
+To restore a revision, open that version, choose **Restore** and inspect the draft. Check title, type, feature, retirement and body before saving. A save against a newer edit is rejected. Unchanged saves create no extra revision. A frozen sprint spec stays immutable. Start a new draft for later changes.
+
+## Keep roadmap streams specific
+
+Give each stream a purpose that tells someone which work belongs there. For example, a card about switching models at 90% usage is easier to find under **Model routing** than under **Core Platform**. While the card is unassigned, type its title to see up to two matches. Whole words in the title and first 512 summary characters are compared with stream names, purposes and up to two examples per stream. Use **Compare streams** for each purpose and examples. Choose a match or keep the card unassigned. This works without a model call.
+
+For a stream that now spans several independent capabilities, use **Roadmap → Split stream**. You can group cards yourself in Solo or Team. In Team you can also choose **Ask PLN to suggest a split**. The request starts one private planning conversation and uses the selected model. It includes a snapshot of the chosen stream, feature IDs, titles and short excerpts. The current limit is 2–80 features in a leaf stream and a 32 KiB snapshot.
+
+PLN can recommend keeping a coherent stream together. If it proposes a valid split, inspect the suggested groups and edit names, purposes and card assignments before saving. A suggestion never moves a card by itself. A change to the original stream or its cards can invalidate the draft. The manual path remains available.
+
+The original stream becomes a summary. Cards keep their ordering, IDs, history, status, blockers and links to documents and decisions. Use a child stream for new cards. To consolidate related work, edit the feature and select the more specific stream. Check the stream’s purpose and example features before moving the card.
+
+## How each role works
+
+1. **PLN** examines the relevant repository and safe readiness evidence. It defines a concise implementation spec and assesses whether the agreed work and proof are feasible on the selected dev environment. An infeasible plan stops before DEV, with a reason to address. PLN may estimate remaining AI wall-clock minutes to help you plan your next check-in. Existing linked active specs and decisions inform this work.
+2. **DEV** implements the agreed scope in its local conversation worktree. The host captures the exact candidate tree, patch and checks. DEV can delegate to supported native Codex helpers. A single Build can instead [consult other models](models.md#consult-other-models-during-a-build) chosen from the project’s DEV presets. If you have enabled independent review, DEV hands off the candidate without issuing the verdict.
+3. **REV** independently inspects the actual candidate, patch, spec, relevant active decisions, accepted steering updates and verification receipts. It gets fresh read-only inspection access without DEV's answer, tool history or private provider session. The host runs the saved check and, if selected, Live drive on the recorded dev target before REV judges the result.
+4. **PLN conclusion** follows REV approval on a full sprint. PLN examines the approved code and behavioral evidence, describes what was delivered, creates project documentation and freezes the exact governing spec. A failed or interrupted conclusion preserves the candidate and approval evidence for inspection. It does not repeat the build.
+
+The role instructions adapt the tuned original Subfloor posture, preserving the distinction between planning, implementation and independent judgment. See [the role posture](research/role-posture.md) for the reasoning and examples.
+
+### Split a larger build into work units
+
+In a full sprint, leave **DEV work units** at **Single unit** for the usual path. For a larger feature, choose a ceiling of two to five units. This lets PLN decide how much separation helps. A sprint might first investigate an import format, then implement the reader and finally update the interface. PLN can choose fewer units than you allowed.
+
+Each unit has a task and lists the units it needs first. The server runs one ready unit at a time in the same isolated candidate. You can close the app. A **report** investigates a read-only copy and hands findings to later work. A **build** edits the candidate. At least one unit must implement a change. For an investigation alone use **Ask**.
+
+Open the sprint to see each unit's execution order, dependencies, lead, time, tree and result. The unit number in the plan stays with it even if a prerequisite runs first. You can steer an editing DEV unit while it accepts input. If DEV has moved on, check the intended recipient before reusing a draft. An explicit question or interruption stops further handoffs. Earlier results and the partial candidate remain available for inspection.
+
+The host runs the saved check and any selected Live drive on the combined candidate. REV judges the result against the full scope. The same repair budget applies to the whole sprint. There is one final PLN closeout on approval. The runtime keeps one shared worktree for this sprint and avoids concurrent branch merges.
+
+### Repair, stall and failure
+
+REV looks for services that already do the work under review. It names the overlap and explains what reuse, consolidation or optimization would save. For example, two polling loops may be worth combining later. If they send the same customer two invoices, REV can request an immediate fix for that behavior.
+
+REV judges materiality and progress using its findings, code and actual proof. A high finding is a material spec failure, security risk or likely serious damage such as lost data. Medium covers concrete correctness or recovery issues that a user could plausibly encounter. Low covers modest polish or harmless hypothetical concerns. Very unlikely interaction patterns deserve proportionate attention. A rare but genuinely damaging defect can still warrant a fix.
+
+On a request for changes, the host groups actionable high and medium findings into one DEV repair and checks the new candidate independently. REV examines the original findings, changes since its last review, accepted operator updates and credible regressions introduced by the repair. Low findings become deduplicated project flags and can be handled later. The flags can contain explicitly shareable issue text, with the feature linkage when applicable. Chat history, raw logs and proof files stay private. Review Ask still works as a read-only conversation with recommendations.
+
+REV can approve, request grouped changes, reject the delivery or call a stall on the first or any later round. Judgment about likely progress, evidence and severity comes from the model. The host enforces authorization and evidence integrity. A broken runner, unavailable provider, uncertain assessment or exhausted budget is displayed as its own blocker. **REV stalled** records an actual reviewer judgment. **Changes requested** means REV found unresolved issues at the authorized limit. Open the saved candidate, findings and checks, correct the blocker or narrow the request, then deliberately launch the next assignment when ready.
+
+The repair allowance defaults to one. A reviewed assignment without Live drive can use zero, one or two grouped repairs. With Live drive, repairs are always included. A reviewed mini-sprint authorizes up to two, four or six model turns. A single-unit full sprint adds the initial and concluding PLN turns, for up to four, six or eight. For multiple units, allow one DEV turn per unit, two PLN turns, one REV turn and two more turns per authorized repair. Three units with one repair allow up to eight turns total.
+
+Every eligible turn may use a configured reserve fallback before dispatch. The total `SF_TIMEOUT` time limit applies to the assignment (default 60 minutes), including checks. A successful verdict can stop early. There is no minimum number of repairs. Legacy API/CLI paths without a planner preserve their lighter spending behavior, including old review-only check-first behavior.
+
+## Read the result of each dev check
+
+With [additional checks](admin.md#run-several-checks-on-one-candidate) configured, the host runs **Verification** followed by the named scripts in order. **Review → Verification results** shows what ran, when and how long it took. **Failed** records a check that ran and returned a problem. **Blocked** means the host could not establish a valid result. **Skipped** marks a later step that never started. A successful line in the combined log cannot override these outcomes.
+
+Each candidate has its own results. Open an earlier round to see the failure that led to a repair. In **Git handoff → Local branch**, compare the approved checks with **Integration** after the change has landed. The latter runs against the committed revision. There is no requirement to connect GitHub or enable CI for these local or paired checks.
+
+## Live drive on dev
+
+A saved check runs against a fresh copy of the candidate. Create any ignored build outputs you need in that check. Files left by an earlier check or present only in DEV’s worktree are unavailable. A command that changes source files invalidates its result. Live drive adds a configured interaction with the running candidate on that same dev target. Configure both under **Admin → Environments → Configure** as a project admin. Save a scenario that launches the dev app, exercises a real behavior, records the observed result and exits nonzero when the result is wrong. The host runs the scenario in a fresh disposable copy of the exact candidate with the selected environment's supported tools. See [Admin](admin.md#live-drive) for setup and a script example.
+
+A receipt identifies the round and tree, exit result, captured transcript, and available proof files. Local Linux receipts also report accepted private loopback TCP connections when available. REV judges behavioral evidence against the spec. Both the required saved check and requested Live drive must pass on the final candidate for approval. If a drive exposes a defect in the requested behavior, REV groups the findings for DEV. The host starts the repair, reruns the checks and Live drive on the new candidate, then returns the evidence to REV. No one needs to watch for the failure or authorize the fix again. REV can stall when a runner or essential proof is unavailable. Reaching the limit leaves an unresolved defect visible and blocks approval.
+
+## Check in across projects
+
+Open **Check in** from the app header or the Linux tray. The drawer covers the projects you can access on this server. For the server owner it includes DevOps, even before the first project exists. Each conversation contributes at most its latest turn. It shows only your own agents, even if you administer the server or share a project with other people.
+
+- **Questions for you** includes [live questions](#answer-a-live-question) and leads that have stopped. A live answer returns to the waiting assignment. For a stopped lead, choose **Reply in chat** to read the conversation. Sending starts a new paid request. Check any partial change in **Review** before choosing the next assignment.
+- **Active** opens a running or queued assignment. Use **Steer** while its lead is taking live input.
+- **Recent issues** shows blocked and failed turns from the last 24 hours. Open the chat or review to check the reason, evidence and next step. Background commands have their own **Jobs** view.
+
+The lead can stop by ending its final reply with a line beginning `Question for you:`. An ordinary question mark leaves the badge alone. Stopping preserves any partial candidate. The host skips further handoffs and records no successful timing outcome for the blocked turn. Once you queue another turn in that chat, the question leaves the drawer. **Set aside** hides one question while keeping the original answer in chat. Opening the drawer, setting a question aside or walking away starts no work.
+
+## Answer a live question
+
+If a lead needs your judgment while it works, a question can appear in the chat and under **Check in → Questions for you**. A live question has time left to answer. Pick an option, select several where allowed or type your own answer when offered. For a group of questions, complete each one, then choose **Answer** once.
+
+Answering continues the same assignment with its existing model, tools and worktree. Normal provider usage continues. **Skip** or **Skip all** returns the whole group unanswered. Your reply cannot grant access or approve an operation. Keep passwords, approval codes and tokens out of replies.
+
+You can reopen the chat on another connected device. The first submitted answer wins. A submitted receipt means the server has your reply. A sent receipt means it wrote the reply to the provider client. Check the subsequent response for the result. Resume ordinary steering after the question clears.
+
+A live question leaves your ordinary chat draft alone. If a question expires or closes while you’re typing, look for **Unsent draft · This tab**. Copy what you need before reloading or opening another question. Unsent replies stay in this tab’s memory. They never send automatically.
+
+A run can wait up to five minutes in total, shared across its questions. A provider deadline or the remaining run time can shorten this. If the time runs out, check the transcript. A stopped question stays in **Check in** until you follow up or set it aside. Answering a stopped question starts a new assignment.
+
+Codex offers one choice or a typed alternative per question. Claude Code and OpenCode can also offer checkboxes and combine selected options with a typed answer. Support depends on the installed CLI and the model using its native question tool.
+
+Codex and Claude Code can continue after a skip if the choice was optional. **OpenCode 2.6.3 stops after a skip or timeout.** Its first question stays in Check in. If DEV started an edit, inspect the partial patch before following up. No check or review runs on that unfinished attempt.
+
+Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls, ADM Manage and server DevOps. A question printed as ordinary text cannot create a live form.
+
+**From a terminal**, run `./scripts/subfloor cli questions` on your server. To reach the running trial from its own installation, use `./scripts/subfloor trial cli questions` and the same prefix for your reply. The list prints both IDs. Replace RUN and QUESTION with those IDs.
+
+```sh
+./scripts/subfloor trial cli answer RUN QUESTION 1
+```
+
+Give one argument per question, in order. The first choice is `1`. Use `1,3` for two choices in one field, or `1 -` for a first choice followed by a typed answer to a second field. Each `-` reads one line from standard input. Use `--skip` alone to decline the whole request. If the receipt is lost, check the chat before repeating the identical command and input with the printed `--request-id`.
+
+## Progress and private timing
+
+On **Sprints**, filter by **All**, **Mini-sprints** or **Sprints**. Cards show the active phase, completed steps, current role, repair round, elapsed time or queue position. Open a card to return to the exact run, then use its timeline and Review panel. The progress bar is completed durable steps divided by the recorded step count, with further phases added as needed. A long individual DEV step has unknown internal completion. The animated logo displays activity while a model is working, with a different indicator for checks, queues and job waits. It does not expose private reasoning.
+
+The clock starts at server dispatch and uses the server timestamp so a reconnect or a phone's clock difference cannot change a recorded duration. Queue wait is shown separately. **Ahead** includes earlier assignments and integrated dev checks sharing this server’s worker. You see the count without details of other people’s work. A job that outlives its initiating turn and a later opted-in continuation have their own timing. On failure, stall or cancellation, finished steps remain visible. Missing historical timestamps stay unavailable.
+
+When the agent [asks a live question](#answer-a-live-question), the estimate pauses. Answer time appears separately. The projected finish moves by that wait when the agent continues. The original prediction remains visible. The server still enforces the real time limit, so a long wait can leave less time for work.
+
+The estimate uses up to 30 of your recent successful comparable runs in the same project, workload, target, add-on versions, Revit year and verification setup. It prefers comparable model choices. With fewer than five matches, it can use other model routes if that provides five or more comparable examples, and labels that sample. With at least five durations, the range drops the bottom and top fifth (rounded down), then shows the remaining low and high. Sparse history shows the last observed duration or that it is still learning. Failed, stalled, cancelled, interrupted and untimed work, queue waits and separate job follow-ups are excluded.
+
+The starting estimate also matches the authorized unit limit. At dispatch, PLN has yet to choose how many to use. As units start, the timeline can refine the window for that position when at least five retained examples have the same sequence of reports and builds. Each unit shows its own duration. Gaps between handoffs count toward the sprint's elapsed AI time.
+
+PLN estimates remaining **AI wall-clock minutes** from the end of planning, including expected commands, verification, live interaction, handoffs, possible authorized repair and conclusion. This is a rough range of elapsed AI execution, counting parallel work once and excluding human staffing time, queue delay and deployment. The planner can use measured comparable history when available, or omit the estimate if evidence is too sparse. A later comparable stage may refine the forecast. Overruns stay visible with the original estimate preserved. For reviewed runs the timeline can show when a finish range would cross the whole-run budget. The budget limits execution. It does not shorten the prediction used in comparisons. The server defaults to one hour per assignment, including review and checks. The host operator can adjust `SF_TIMEOUT` in seconds. Check the actual budget at launch. Screenshots from the disposable projects often show a shorter test budget.
+
+Choose **Sprints → Timing** for the last 50 eligible successes of each kind. It compares original dispatch and PLN forecasts against actual durations from their respective start times. The report shows early, in-range and late totals, sample coverage and the typical miss (median absolute difference from the estimated midpoint). Runs without estimates stay visible in the list. All timing samples and reports belong to your login and project.
+
+Read each estimate from its own start. Suppose dispatch was at 09:00, planning finished at 09:03 and the work ended at 09:15. The initial estimate is compared with 15 minutes. PLN's remaining estimate is compared with 12. That 12-minute result falls inside a 10–16 minute PLN estimate and finishes one minute before its 13-minute midpoint. If two helpers ran at once during that interval, their concurrent time still counts once. If you spent two minutes answering a question during that work, the measured AI times would instead be 13 and 10 minutes.
+
+After five comparisons for a source, look for a typical finish earlier or later than the midpoint. This is the median signed difference. A pattern of early finishes means that source usually allowed more time than the agents needed. Typical miss counts the distance in either direction. A small signed difference with a large miss means the estimates vary widely on both sides. The median execution time also counts eligible runs that had no forecast.
+
+Use the [kind and workload filters](preview/progress-timing-filtered.png) together to see how quickly your agents handle, for example, medium features in full sprints. **Download CSV** or **Copy CSV** exports just those rows. Each row gives the run ID, kind, workload, UTC timestamps, AI execution seconds, both forecast ranges, their measured outcomes and seconds spent waiting for your answers. Missing predictions leave blank fields. Titles, prompts and account names stay out of the export.
+
+A concluded sprint carries both comparisons into its HTML report under **Execution**. You can see the original historical sample size, each estimate, elapsed AI time and whether it finished early, in range or late. Saving an offline copy keeps these figures. The comparison never includes a previous assignment’s text.
+
+## Inspect and close
+
+From the board or chat, open **Review changes** or **Review run**. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
+
+An ordinary mini-sprint may show **Check passed**. Independent review can end at **Review approved**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Original media expires exactly 24 hours after publication. The report retains the findings and receipt and indicates expired proof. Offline copies preserve captured media and belong to the operator. Keep them private. See [sample sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) for a completed synthetic scenario with real local interaction and Firefox captures.
+
+The report pairs the private sprint number with the frozen spec title. The feature keeps the number and name it had when you started the sprint. Related specs, docs and flags show the numbers and titles they had at publication. Renaming a card or editing the guide later leaves the original labels in the report. The offline copy excludes the original chat prompt and opens without a server.
+
+A stalled or failed delivery retains the round evidence in Review. Only a concluded full sprint has the final HTML report endpoint. A full sprint creates a read-only copy of its governing spec and a documentation record. Existing drafts and newer edits are preserved. In **Docs**, use the **Frozen docs and specs** filter to read the closed spec or choose **New draft** to continue from it. Future active context excludes frozen and retired specs. Documentation belongs to the project. Its content should be reviewed before sharing outside the project. Flags can be opened and resolved in the normal project planning view.
+
+Subfloor cleans up temporary check, live-drive and inspection resources and processes. It preserves conversation worktrees, saved history and patches so you can inspect or keep unapplied work. A candidate, check result, REV verdict and concluded record are separate evidence and judgment. Operator release authority stays with you. Apply approved changes via your own Git workflow after inspecting the saved patch and candidate. This release's authority ends at the dev environment.
+
+### Take an approved result into Git
+
+Choose **Review → Git handoff → Download bundle** for an approved independent review. A sprint with PLN also needs to have concluded. The server checks its approval record, reconstructs the recorded candidate from the saved patch and its base, checks the complete tree ID, and creates a single commit whose parent is that base. A newer edit in the conversation stays out of the bundle. You can still inspect an earlier round or download an ordinary patch separately.
+
+The Linux desktop saves bundles in `Downloads/Subfloor/`. If a download fails, try the host CLI with a new filename. Run `./scripts/subfloor cli bundle RUN_ID --output NEW_FILENAME` from the extracted release on the server.
+
+The bundle needs a local copy of the original base commit. It contains one ref named `refs/heads/subfloor-reviewed`. The generic `Subfloor Next` author and timestamp identify an export of the result. It is unsigned. Keep this file private like the repository itself. Downloading leaves the host’s source repository and worktree unchanged.
+
+The host needs the base objects in a regular project checkout. It never fetches missing data. A linked checkout as the project root, an external object store, an incomplete base or a large export can prevent reconstruction. The host allows two exports at once and up to 20 seconds per export, 16 MiB per bundle and 64 MiB of expanded changes across up to 16,384 introduced objects. The patch remains a separate option. Earlier builds without an approval record retain their existing patches.
+
+In a trusted local copy of the project, set `file` to the downloaded path and choose a **new** branch name. The following commands verify the bundle prerequisites and import its objects. They leave the working branch and your files in place.
+
+```sh
+file=./reviewed.bundle
+branch=subfloor-review
+git bundle verify "$file" &&
+  tip=$(git bundle unbundle "$file" refs/heads/subfloor-reviewed) &&
+  commit=${tip%% *} &&
+  test -n "$commit" &&
+  git rev-parse "$commit^{tree}" "$commit^" HEAD
+```
+
+Compare the last three IDs in order. The first must match **Approved tree** in Git handoff. The second must match **Parent commit**. The third is your current checkout. If your target branch has moved beyond the reviewed base, check the integrated result again on dev. Stop on any error or unexpected ID.
+
+Once satisfied, give the reviewed commit its own local branch and inspect its contents.
+
+```sh
+git branch --no-track "$branch" "$commit" &&
+  git show --stat "$branch"
+```
+
+If that branch name already exists, choose another. For an existing PR, compare the proposed commit's tree with the final candidate using `git rev-parse 'YOUR_REF^{tree}'` in a copy containing that ref. A matching tree tells you the tracked files and modes agree. It says nothing about the remote review, CI status, running environment or authorization to deploy. You retain control of the PR, merge and release.
+
+## Check a GitHub pull request
+
+CI starts **Off**. A project can plan, build, review, verify and export the candidate without connecting to GitHub. Connect only when you want Subfloor to compare an existing PR with that candidate. This is a read-only handoff. Creating the branch and PR, satisfying repository rules and merging remain with the operator and their existing tools.
+
+1. The server owner first reviews access with the project. At the server, open **Settings → GitHub** and enter the exact `owner/repository` on GitHub.com. The server uses its operator's GitHub CLI. Connecting lets project members check PR numbers for their own approved runs, including private repository metadata and enabled check names and results. The owner should grant this only to a team entitled to those details.
+2. In your approved run, open **Git handoff → GitHub PR**. Once you have a PR for that work, enter its number and choose **Check PR**. Opening the panel reads stored information. An explicit check uses the [GitHub CLI API](https://cli.github.com/manual/gh_api) to read the [pull request](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) and [head commit](https://docs.github.com/en/rest/commits/commits#get-a-commit). The host reads the PR again to detect changes during the check.
+3. Look at the time, the result and the base and tree IDs. A match needs an open, non-draft PR in the same repository. The current base and the head commit's sole parent must both match the approved base. The head's tree must match the reviewed tree. A multi-commit branch, moved base, fork or edited result needs a different handoff or a new verification.
+4. For CI, the project admin can switch from **Off** to **Advisory** or **Required**. Advisory reports available results without blocking an otherwise matching handoff. Required uses up to 16 selected checks and blocks readiness on a missing, pending, unsuccessful, ambiguous or unknown required result. The project still handles its own repository rules. To pick real names and identifiers, save **Advisory** first. After checking a PR, select **Edit project CI → Required**. Choose **Require** beside each intended check, then **Save project CI** and **Refresh PR**. Changing the settings invalidates older readings.
+5. Check again after any GitHub change. This is a snapshot, including when a PR has been merged. The status never authorizes or performs a merge, proves what a merge produced or confirms deployment.
+
+Saving a different CI policy invalidates previous PR results and queued or running maintenance assignments for this project. Check the integrated revision again under the new policy. Disconnecting the repository removes its saved PR snapshots and turns off PR checks, CI and maintenance.
+
+With CI enabled, Subfloor reads [check runs](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference) and [commit statuses](https://docs.github.com/en/rest/commits/statuses#list-commit-statuses-for-a-reference) for the exact head. Identify each required result by source, exact name and GitHub App ID for a check or creator ID for a status. This build handles up to 99 records per source in one page. A partial response or missing permission leaves that source incomplete. Off skips both CI reads.
+
+The local CLI uses the same saved connection and private run receipts. The IDs and names below are examples. Substitute the actual values for your project. Disconnecting clears the project's PR receipts.
+
+```sh
+./scripts/subfloor cli github PROJECT_ID
+./scripts/subfloor cli github PROJECT_ID --repository OWNER/REPO --ci advisory
+./scripts/subfloor cli pr RUN_ID --check 42
+./scripts/subfloor cli github PROJECT_ID --ci required --require check:15368:Tests --require status:24:Lint
+./scripts/subfloor cli pr RUN_ID --check 42
+./scripts/subfloor cli pr RUN_ID
+./scripts/subfloor cli github PROJECT_ID --disconnect
+```
+
+## Verify the integrated commit on dev
+
+Use this optional step when the reviewed change has landed. Integration stays in your normal Git workflow. The check runs the committed code from the project repository on the server. It ignores uncommitted changes.
+
+1. Open the approved Build or completed sprint and choose **Git handoff → Integration**. Confirm that the server checkout now points at the integrated commit. Its tree must match the one REV approved and its history must include the reviewed base. If other changes landed in the same commit, review the combined code first.
+2. Check the target, add-ons, verification command and any saved Live drive scenario. Correct the settings under **Admin → Environments** before starting. The server verifies an isolated snapshot of that commit. It never switches branches for you.
+3. For a local result, leave **Merged PR number** blank. With **Required** CI, supply the merged PR number. Choosing a PR asks the server to check it on GitHub before and after the dev run. It compares the [merged commit](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) with this checkout and checks the selected CI for that exact commit. An earlier green PR head cannot satisfy this check.
+4. Choose **Check integration on dev** and review its evidence. Other work can keep the dev target busy. Use **Cancel check** if needed. If HEAD or the target changes, take a fresh look at the current settings and run the check again. A successful command is evidence only for the behavior it exercised.
+5. On a current pass open **Operator record**. Choose **Needs my deployment**, **No deployment needed** or **Released externally**. Choose **Confirm record**. That is your record for this commit. You retain control of the production system. Subfloor has no production deployment credentials.
+
+A busy machine can reject the check. Wait for the active assignment and refresh. Once admitted, the check shares the server worker and times out after the shorter of `SF_TIMEOUT` or 15 minutes. Use a regular checkout with local Git objects and loose or packed refs. The snapshot allows 64 MiB packed, 256 MiB expanded and 131,072 paths. The view shows up to 20 recent checks per run.
+
+The original Git export and review stay available. The optional CLI path uses the same preview. Replace the sample names with the run ID, full commit ID and current revision from the preview. Add `--pr 42` to the check when verifying that merged PR.
+
+```sh
+./scripts/subfloor cli acceptance RUN_ID
+./scripts/subfloor cli acceptance RUN_ID check COMMIT --revision REVISION
+# To stop a queued or running check, use this command on its own
+# ./scripts/subfloor cli acceptance RUN_ID cancel CHECK_ID
+# After a current pass, record one choice if useful
+# ./scripts/subfloor cli acceptance RUN_ID decide CHECK_ID COMMIT needed --revision REVISION
+```
+
+Cancellation and recording a decision are separate actions. Refresh the preview after a check and use its new revision. For a lost reply repeat the check or decision with its original `--request-id UUID`.
+
+## Maintain dependencies across projects
+
+Set this up on the server as the owner. You need project admin access for each project you include. **Admin → Maintenance** shows the last scan. Opening it spends no model usage and reads no new GitHub data. Every project starts **Off**.
+
+1. Connect the correct repository under [Settings → GitHub](#check-a-github-pull-request). Review the checkout, which may have a different local HEAD. The server uses its GitHub CLI to read [open Dependabot alerts](https://docs.github.com/en/rest/dependabot/alerts#list-dependabot-alerts-for-a-repository) and [open pull requests](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests). Review this access before enabling it.
+2. Start with **Track only** and choose **Sync GitHub**. Check coverage for both sources separately. Missing permissions, an unexpected response or 100 or more open records on either source prevent a complete scan. PR coverage counts all open PRs before filtering by the [Dependabot bot account](https://api.github.com/users/dependabot%5Bbot%5D). A failed scan keeps older findings. A previously open item can disappear from a complete scan for several reasons, including dismissal.
+3. To authorize fixes, choose one Codex or Claude model and effort for DEV across participating projects. Review the project’s medium-workload REV preset. Save a verification command in **Admin → Environments**. Choose **Reviewed fixes** for reviewed fixes or **Fixes + Live drive** to include the saved scenario too. Changing the mode alone starts no work.
+4. Choose an alert with a known patched version. If there are open Dependabot PRs, inspect them on GitHub for overlap first. If one covers the change, [check that PR](#verify-a-dependabot-pr). **Prepare fix** checks GitHub again and starts a private, reviewed Build against the registered local commit. The provider receives limited dependency facts. It must check the actual manifest and lockfile. Watch progress or steer in the linked chat.
+5. For a passing candidate, choose **View evidence** and use [Git handoff](#check-a-github-pull-request). You still have to integrate it, [check the merged revision in dev](#verify-the-integrated-commit-on-dev) and decide whether to deploy. Subfloor never pushes, merges or deploys a maintenance change.
+
+Changing the shared lead invalidates pending fixes across participating projects. Changing a project's maintenance mode also invalidates pending fixes for that project. Revisit **GitHub events** after either change and check which subscriptions need to be enabled again.
+
+**Pick up one** chooses a new eligible alert by severity and authorizes one Build. The shared lead stays pinned for DEV and any repair. Each dispatch checks reported usage. At 90% or higher in an applicable current window, the fix stops for a manual retry. If usage is unknown, the pinned lead can still run. REV follows the project's preset and its own fallback policy.
+
+The server CLI can show saved results or request a single scan. Replace `PROJECT_ID` with the project UUID. If the reply is lost, repeat the same command with `--request-id` and the UUID printed before the scan.
+
+```sh
+./scripts/subfloor cli maintenance list
+./scripts/subfloor cli maintenance sync
+./scripts/subfloor cli maintenance sync PROJECT_ID
+./scripts/subfloor cli maintenance sync PROJECT_ID --pickup
+```
+
+Only `--pickup` authorizes model usage here. It selects at most one new, eligible alert in the named project, highest severity first. The worker rechecks GitHub at dispatch and stops if the alert or list of open Dependabot PRs has changed. It skips any previous attempt and stands down if a Dependabot PR is open or coverage is incomplete. A blocked fix needs a deliberate retry. One assignment per project and three per server can be active, subject to the normal queue limit. Each Build allows at most one repair. There is no recurring scan or webhook listener in this release.
+
+## Verify a Dependabot PR
+
+Use this when the bot already opened a pull request. The server checks the proposed tree against your local base and runs your saved dev check. It uses the installation's existing GitHub read access. The PR stays on GitHub.
+
+1. Choose the **Local** Linux dev target. Use a clean checkout with its own standard Git directory and SHA-1 object format at the PR’s base commit. Save a check that works with the tools available in the isolated runner. For **Fixes + Live drive**, save a scenario too.
+2. As the local owner, open **Admin → Maintenance**. Set a shared DEV lead and choose a reviewed mode for the project. Choose **Sync GitHub**, locate the bot PR by number and choose **Verify PR**. A confirmed request can use your provider accounts.
+3. Open the linked Build. The shared lead inspects the verified candidate. The project’s REV judges it against the update, dev results and any Live drive evidence. REV can request one grouped repair. If DEV changes the tree, treat the result as a separate local candidate. Its successful check applies to that repair alone. Use a separate PR for the repaired code.
+4. Use **Git handoff** to compare the PR again before integration. A reopened PR at the same revision needs a fresh comparison, which costs no model call. A changed head or base needs fresh verification. Required CI needs a passing result on the selected commit. After merging outside Subfloor, [check the integrated commit on dev](#verify-the-integrated-commit-on-dev).
+
+### Supported updates
+
+The first version handles an open, non-draft Dependabot PR from the same repository with one commit directly on the current base. It must update one direct public npm package in the root `dependencies` or `devDependencies`. The updated package must be a leaf, with no child dependencies or install script indicated in the lockfile. The limits are 64 KiB for `package.json` and 512 KiB for a version 3 `package-lock.json`.
+
+A stable `x.y.z` pin can increase. Simple [npm ranges](https://github.com/npm/node-semver#ranges) beginning with `^` or `~` can move forward with the same prefix. A lockfile-only bump can keep the current range if both locked versions fit. The receipt shows the locked versions. Other changes, including workspace links, a different registry, an extra file or a changed script, put verification on hold. Use the regular reviewed Build for those changes.
+
+The host reads the [Git tree](https://docs.github.com/en/rest/git/trees#get-a-tree) and [file contents](https://docs.github.com/en/rest/git/blobs#get-a-blob) and reconstructs the candidate against the local commit. The whole tree must match. No remote PR title, description or branch command is passed to the agent. The import does not fetch or install packages. A passing manifest check proves only what that check exercised. Use an appropriate dev check before relying on the dependency in production.
+
+Subfloor sets `npm_config_offline` and `npm_config_ignore_scripts` for the PR’s local checks, Live drive and integrated reruns. Review your own commands, which can explicitly run code or override package manager settings. The files require unambiguous JSON with unchanged key order and compatible metadata. Unsupported changes can require a regular Build even for a legitimate update.
+
+For this repair, Codex reads through an isolated file inspection tool and writes through its native patch tool. Use a lead with patch support. Claude Code uses restricted file tools. A blocked repair keeps the evidence for you to inspect.
+
+### Request a PR check in the terminal
+
+Run `./scripts/subfloor cli maintenance list` for the project and item UUIDs. Use the item UUID from the PR row. To start one reviewed assignment, run the following command.
+
+```sh
+./scripts/subfloor cli maintenance verify-pr PROJECT_ID ITEM_ID
+```
+
+If the reply is lost, retry with `--request-id` and the same UUID printed by the CLI. A regular sync never requests a model.
+
+## Respond to events from GitHub
+
+Keep using **Sync GitHub** if you have no existing webhook receiver. The optional event path connects a trusted receiver to the server's local CLI. Subfloor has no public webhook endpoint. A signed delivery prompts a new read of GitHub. It cannot supply an instruction to an agent or give it credentials.
+
+### Connect an existing receiver
+
+1. Use a GitHub App installation you administer. The receiver needs the original signed JSON bytes and the three [delivery headers](https://docs.github.com/en/webhooks/webhook-events-and-payloads). Keep access to the payload private and follow GitHub's [delivery guidance](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks).
+2. In a private directory outside the repositories, give the service account a regular JSON file containing only the numeric `installation_id` and the existing webhook `secret`. The latter must be 32–256 printable ASCII characters without spaces. Keep it out of commands, logs, project files and chat. The file must have mode `0600`, one link, protected parent directories and at most 4 KiB. Set `SF_GITHUB_EVENTS_CONFIG` to its absolute canonical path in the server's launch environment.
+3. On the local server, choose **Admin → Maintenance**. Set up the repository and a maintenance mode first. Open **GitHub events** for that project. Confirm the installation ID and enter the numeric repository ID. The owner can get that ID with `gh api --hostname github.com repos/OWNER/REPOSITORY --jq .id`. The server compares it with GitHub. One repository can send events to one project at a time.
+4. Set **On import**. Leave **Sync only** for tracking without model usage. For automatic work, first choose a shared maintenance model, enable fixes for this project and set the dev verification command. Review the scope and choose **Turn on events**. Reopen this section for **Turn off events**.
+
+| On import | What can start a reviewed Build |
+| --- | --- |
+| Sync only | Nothing. The server updates tracking. |
+| Reviewed fixes | An eligible alert with a known fix. PR events update tracking. |
+| Verify supported PRs | A [supported Dependabot PR](#verify-a-dependabot-pr) against your local base. Alert events update tracking. |
+| Fixes + PR verification | Either source. They share the limit of one new assignment per project per UTC day. |
+
+Existing alert-only settings stay alert-only after an upgrade. To allow both sources, select that choice explicitly.
+
+### Pass one signed delivery to the CLI
+
+Use `./scripts/subfloor cli maintenance import --raw` on the server. Pass a JSON header line on standard input, one LF byte and the unmodified request body, up to 256 KiB. The header uses `delivery` for `X-GitHub-Delivery`, `event` for `X-GitHub-Event` and `signature` for `X-Hub-Signature-256`. Keep the body byte-for-byte identical, including whitespace. Alternatively, omit `--raw` and send one JSON object with the three fields and `body_base64` holding the original bytes in padded Base64. See the [API definition](API.md#maintenance-events).
+
+Subfloor checks [GitHub's delivery signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries), installation, repository, original item, timestamp and current project settings. Duplicate events cannot authorize more work. For a new or reopened Dependabot alert, a reviewed fix needs the same open alert and update time on GitHub, a known fix and no overlapping open bot PR. A qualifying event must be newer than the project's opt-in and no more than ten minutes old. An opened, reopened or updated PR can start verification only in a scope that includes PRs. A new commit needs its own successful source check. Repeated hints for an already attempted update cannot start another automatic Build, even on a later day.
+
+At most one new event-driven assignment can start per project per UTC day. The count includes work that enters the queue and later blocks. It can include REV, one grouped repair and a further review, plus Live drive when enabled. A manual request is a separate choice. The CLI prints a status only. Check **Last import** for the reason or choose **Open review** for the affected run. Inspect a held result before retrying. Changing the project, model, target, credentials or pairing can require re-enabling events. Turning events off prevents new automatic work and invalidates queued event authority. To stop active work, use the linked chat. The operator controls integration and production.
+
+## Get a private ntfy alert
+
+This optional pilot is for the server owner. A new maintenance fix can send one short alert when it needs integration or when it blocks. After a successful [integrated dev check](#verify-the-integrated-commit-on-dev), confirming **Needs my deployment** can send a separate reminder for that maintenance run. Subfloor checks the viewer's access first. A blocked or integration alert opens the run’s private review. A deployment reminder goes straight to the integrated commit and operator record. Opening a link cannot merge, deploy or start another fix.
+
+1. [Pair the trusted owner with Tailscale](tailscale.md#pair-the-host-and-use-official-sign-in) and confirm that the phone can open the same server under that login. Review the [ntfy access controls](https://docs.ntfy.sh/config/#access-control) separately. Use a private HTTPS server that denies anonymous access. Limit publishing to a dedicated writer for one topic. Give the owner’s signed-in phone read access to that topic. Subfloor cannot verify those permissions.
+2. Keep the ntfy access token on the server in a private, regular file outside all repositories, worktrees, shared directories and synced storage. Use a private parent directory, no symlinks, and mode `0600` owned by the runtime user. An illustrative profile follows. Replace all five values locally. Keep credentials out of chat, URLs, version control and command-line arguments.
+
+```json
+{
+  "server": "https://notify.example.test",
+  "topic": "owner-maintenance",
+  "token": "REPLACE_IN_THE_PRIVATE_FILE",
+  "host": "build.example.ts.net",
+  "owner": "operator@example.test"
+}
+```
+
+3. Use an HTTPS origin for `server` with no path or trailing slash. The topic accepts 1–64 ASCII letters, digits, hyphens and underscores. Use a `tk_` access token of 16–256 characters with the same alphabet. Keep the whole JSON file within 4 KiB, with exactly those five fields and no other links to the file. Match `host` and `owner` to the current Subfloor pairing. Point `SF_NTFY_CONFIG` at the absolute file path in the server environment and restart the host when idle.
+4. On the host, open **Admin → Maintenance**. Set the project to **Reviewed fixes** or **Fixes + Live drive** and opt in to ntfy for that project. Only new runs qualify. A mode change turns the option off. If the pairing or destination changes, check the new details and explicitly turn it off and back on.
+
+The [tap action](https://docs.ntfy.sh/publish/#click-action) reveals your private server hostname and an opaque run ID to the ntfy server and subscribers. The short message also reveals the outcome category. It includes no project name, advisory, diff, account credentials or model text. The link carries no access token. Consider your phone's lock-screen settings too.
+
+**Accepted** records that ntfy acknowledged the request. Phone delivery can still fail. **Unconfirmed** means Subfloor did not verify an acknowledgement. It will not automatically retry. The maintenance record and evidence remain available in the app. Subfloor requests low priority, disables ntfy caching and asks ntfy to skip Firebase. Keep a live subscription open. A sleeping phone can miss the message.
+
+## Keep a finished output
+
+By default, published screenshots and videos last 24 hours. Markdown and standalone decks last seven days. The report keeps the result after proof expires. A downloaded offline report can preserve the proof it included at download time.
+
+Open **Docs → My outputs**. Review sizes and upcoming expiries, filter the list or open a file from its original conversation. Use **Keep** on a finished image, video, Markdown file or deck you want to retain. The existing private link continues to work for your login while you have project access. Live drive proofs always expire. Download any you want to keep. A packed deck includes its embedded files. A separate link in a Markdown document still follows the other file's own deadline.
+
+**Release** returns the file to its original deadline. After that deadline, release immediately removes the stored file, so download first and confirm only when ready. The transcript and report stay intact. Removing a member blocks access while preserving their kept files. Those files still count against the allowance. For a planned handoff, the member should download wanted copies and release unneeded files before leaving.
+
+The server allows 1 GiB of published data, with at most 256 MiB held by Keep across all projects. The host owner can [check disk usage](admin.md#check-disk-usage). This measures file payloads. PostgreSQL, local checkouts and provider sessions can take additional disk space. Cleanup releases expired bytes for reuse in the database. The size of database files on disk may remain unchanged.
+
+## Create a presentation or video
+
+In a standard local Codex **Build**, try “$make-presentation Give the team three slides showing the fee bug, the verified change and what still needs deploying. Include the approved clip.” For a short recording, ask “$make-video Use the supplied dev capture. Trim it to the failing interaction and the fix. Remove private data. Check playback and link the finished MP4.”
+
+The two skills load on request. Supply the brief, authorized local inputs and an editable source location. A simple presentation can be authored as standalone HTML. More involved work can use an operator-provided [ai-plugins checkout](https://github.com/jedbjorn/ai-plugins), with the [presentation](https://github.com/jedbjorn/ai-plugins/tree/main/plugins/arch-linux/presentation-pipeline) or [video](https://github.com/jedbjorn/ai-plugins/tree/main/plugins/arch-linux/video-pipeline) tools and dependencies available to the assignment. Check the actual environment before promising a format. Subfloor ships the instructions and a local packing helper. Installation, branding and authorization for the material remain with you.
+
+```sh
+# From the extracted release, inspect an explicitly selected local installation
+./sc media check --plugins /path/to/ai-plugins
+
+# Package a trusted, already built audience deck or stage a reviewed final cut
+mkdir -p /path/to/new-output
+./sc media pack-deck /path/to/deck/dist --output /path/to/new-output/slides.html
+./sc media video /path/to/final.mp4 --output /path/to/new-output/demo.mp4
+```
+
+These commands create local files. Inside a supported Build the agent uses `sc` and the assigned staging directory, then links the basenames in its reply. The host publishes the files to the operator’s private run. Other write-capable agents may create compatible files directly. Each turn allows 24 files, up to 32 MiB each and 64 MiB total. Markdown has a 1 MiB limit. Allow room for base64 expansion of embedded media.
+
+The deck packer reads a supported built folder with local assets. For fonts from the tested pipeline, the packer preserves recognized adjacent notices for embedded families in the HTML source. Look for `data-sc-font-notice`. A changed notice needs review. Verify notices for custom fonts and other assets yourself. Use a reviewed audience copy. The separate presenter window and network links are unavailable. Inspect the resulting HTML for confidential material and ensure you can redistribute every included asset. Play the packed deck in the sandboxed viewer, try the slide controls, check embedded clips and inspect legibility. The video helper checks type and size. Play the actual file and check the cut, audio, captions and redactions. Keep editable sources separately. Downloading an HTML file puts it outside the app’s viewer protections.
+
+## Local server CLI
+
+```sh
+./scripts/subfloor cli run PROJECT_ID build 'Repair the calculation' --workload quick
+./scripts/subfloor cli run PROJECT_ID build 'Repair the calculation' --review --repairs 1
+./scripts/subfloor cli run PROJECT_ID build 'Repair the calculation' --live-drive --repairs 1
+./scripts/subfloor cli run PROJECT_ID sprint 'Repair the calculation. Acceptance: the running form shows the sum.' --plan --live-drive --repairs 1
+./scripts/subfloor cli run PROJECT_ID sprint 'Investigate the format, build the importer and preview its totals.' --plan --max-units 3
+./scripts/subfloor cli show PROJECT_ID --conversation CONVERSATION_ID
+./scripts/subfloor cli steer RUN_ID 'Also handle refunded line items' --unit 3 --round 1 --id MESSAGE_UUID
+./scripts/subfloor cli steer RUN_ID 'Also handle the negative-input case' --round 2 --id MESSAGE_UUID
+./scripts/subfloor cli patch RUN_ID --round 1 > original.patch
+./scripts/subfloor cli patch RUN_ID > final.patch
+./scripts/subfloor cli bundle RUN_ID --output reviewed.bundle
+./scripts/subfloor cli report RUN_ID --output sprint-report.html
+./scripts/subfloor cli timing PROJECT_ID
+```
+
+A full sprint needs Team mode. `--plan` includes independent review and planner stages. `--live-drive` includes independent review. Use `--review-provider`, `--review-workload`, `--review-model`, `--review-effort` or the corresponding `--plan-*` options to choose those roles, and the ordinary lead options for DEV. `--feature FEATURE_ID` links a new conversation to its saved scope. `--round` for steering is the intended one-based DEV candidate round (2 is the first repair). It is required for repairs when two are authorized. The web client also binds the stage in its live update request. Review the current stage before sending a CLI update. Save reports to a new file, as the CLI refuses to overwrite an existing file.
+
+For a split build, pass `--unit` with the active unit's original plan number. During repair use the repair round alone. Each unit has its own live input window.
+
+If the reply to a launch is lost, use **Retry original request** in the open browser tab. On the server, `run` and `admin` print a request UUID to standard error before submitting. Repeat the same command with `--request-id UUID` to recover the original assignment. Keep the scope, settings, project and user unchanged. Changing the request ID can start a second paid assignment. A steering update uses its own separate message UUID. See [API](API.md) and [model controls](models.md) for further details.

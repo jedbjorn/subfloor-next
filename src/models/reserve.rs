@@ -1,0 +1,401 @@
+//! Model routing happens before each new assignment or authorized handoff. Only a selected
+//! preset can authorize a fallback. An in-flight turn is never restarted.
+use super::{Lead, Policy, presets::families, probe};
+use crate::{Api, App, bad, conflict};
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+// Store the few numerical fields providers advertise. Never persist an
+// account object, credentials, billing details or the raw event.
+async fn store(
+    tx: &mut Transaction<'_, Postgres>,
+    login: &str,
+    provider: &str,
+    windows: &Value,
+) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO rate_windows(login,provider,bucket,minutes,used,reset_at)
+        SELECT DISTINCT ON (w.bucket,coalesce(w.minutes,0))
+              $1,$2,w.bucket,coalesce(w.minutes,0),w.used,w.reset
+          FROM jsonb_to_recordset($3) AS w(bucket text,minutes int,used double precision,reset bigint)
+          WHERE w.used IS NOT NULL ORDER BY w.bucket,coalesce(w.minutes,0),w.used DESC
+        ON CONFLICT (login,provider,bucket,minutes) DO UPDATE SET used=excluded.used,
+              reset_at=excluded.reset_at,checked_at=excluded.checked_at")
+        .bind(login).bind(provider).bind(windows).execute(&mut **tx).await?;
+    Ok(())
+}
+
+// A provider can report many progress events between two readings. Keep
+// only the newest sanitized reading for each distinct window, independently
+// of the intentionally lossy channel used for comments and UI progress.
+#[derive(Default, Clone)]
+pub(crate) struct Readings(Arc<Mutex<Batch>>);
+
+#[derive(Default)]
+struct Batch {
+    windows: BTreeMap<(String, u64), Value>,
+    overflow: bool,
+}
+
+impl Readings {
+    pub fn update(&self, rows: Option<Value>) {
+        let Some(Value::Array(rows)) = rows else {
+            return;
+        };
+        let mut batch = self.0.lock().unwrap();
+        for row in rows {
+            let Some(name) = row["bucket"].as_str() else {
+                continue;
+            };
+            if !row["used"].is_number() {
+                continue;
+            }
+            let key = (name.to_owned(), row["minutes"].as_u64().unwrap_or_default());
+            if batch.windows.len() >= 256 && !batch.windows.contains_key(&key) {
+                batch.overflow = true;
+            } else {
+                batch.windows.insert(key, row);
+            }
+        }
+    }
+
+    pub async fn flush(&self, app: &App, login: &str, provider: &str) -> anyhow::Result<()> {
+        let batch = std::mem::take(&mut *self.0.lock().unwrap());
+        if !batch.windows.is_empty() {
+            let windows = Value::Array(batch.windows.into_values().collect());
+            let mut tx = app.db.begin().await?;
+            store(&mut tx, login, provider, &windows).await?;
+            tx.commit().await?;
+        }
+        anyhow::ensure!(!batch.overflow, "Provider reported too many usage windows");
+        Ok(())
+    }
+}
+
+pub fn codex(params: &Value) -> Option<Value> {
+    let rows = probe::windows(params);
+    (!rows.is_empty()).then_some(Value::Array(rows))
+}
+
+pub fn claude(frame: &Value) -> Option<Value> {
+    let info = &frame["rate_limit_info"];
+    let bucket = info["rateLimitType"].as_str().unwrap_or("claude");
+    let minutes = match bucket {
+        "five_hour" => 300,
+        "seven_day" | "seven_day_opus" | "seven_day_sonnet" => 10080,
+        "claude" => 0,
+        _ => return None,
+    };
+    let used = match info["status"].as_str()? {
+        "rejected" => 100.0,
+        "allowed" | "allowed_warning" => {
+            info["utilization"]
+                .as_f64()
+                .filter(|n| (0.0..=1.0).contains(n))?
+                * 100.0
+        }
+        _ => return None,
+    };
+    let reset = info["resetsAt"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n < 253402300800);
+    Some(json!([{"bucket":bucket,"minutes":minutes,"used":used,"reset":reset}]))
+}
+
+pub(super) async fn refresh(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    enrollment: Option<&families::Snapshot>,
+) -> Api<Value> {
+    let _cli = app
+        .harness
+        .try_read()
+        .map_err(|_| conflict("A CLI update is running. Retry after it finishes."))?;
+    if !crate::harness_updates::ready(app, "codex").await {
+        return Err(conflict(
+            "Check the Codex installation before refreshing models.",
+        ));
+    }
+    static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = PROBES
+        .try_acquire()
+        .map_err(|_| conflict("A Codex refresh is already running."))?;
+    let cache=probe::inspect(&app.cfg.codex,home).await.map_err(|_|bad(
+        "Couldn’t read Codex. Check your CLI login on this server. Previous readings are unchanged."))?;
+    let mut tx = app.db.begin().await?;
+    store(&mut tx, login, "codex", &cache["windows"]).await?;
+    // Reserve checks need only quota windows. Only an explicit refresh
+    // supplies a snapshot and may update the catalog and opted-in presets.
+    let receipt = if let Some(snapshot) = enrollment {
+        families::apply(&mut tx, login, snapshot, &cache["models"]).await?
+    } else {
+        Value::Null
+    };
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+#[derive(sqlx::FromRow)]
+struct Reading {
+    bucket: String,
+    used: f64,
+    recent: bool,
+    known_reset: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum Capacity {
+    Reserved,
+    Below,
+    Unknown,
+}
+
+fn capacity(lead: &Lead, readings: &[Reading]) -> Capacity {
+    let model = lead
+        .model
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut result = Capacity::Unknown;
+    for window in readings {
+        let applicable = match (lead.provider.as_str(), window.bucket.as_str()) {
+            ("codex", "codex") => true,
+            ("codex", bucket) => model.eq_ignore_ascii_case(bucket),
+            ("claude", "seven_day_opus") => model.is_empty() || model.contains("opus"),
+            ("claude", "seven_day_sonnet") => model.is_empty() || model.contains("sonnet"),
+            ("claude", _) => true,
+            _ => false,
+        };
+        if !applicable {
+            continue;
+        }
+        // Retain a known reserve to the end of its window. Do not spend on a
+        // stale low reading, or infer any headroom from a missing window.
+        if window.used >= 90.0 && (window.known_reset || window.recent) {
+            return Capacity::Reserved;
+        }
+        if window.recent && window.used < 90.0 {
+            result = Capacity::Below
+        }
+    }
+    result
+}
+
+async fn check(app: &App, login: &str, home: Option<&Path>, lead: &Lead) -> sqlx::Result<Capacity> {
+    if lead.provider == "codex" {
+        // A failed probe never erases a known active reserve.
+        let _ = refresh(app, login, home, None).await;
+    }
+    stored(app, login, lead).await
+}
+
+async fn stored(app: &App, login: &str, lead: &Lead) -> sqlx::Result<Capacity> {
+    let readings=sqlx::query_as::<_,Reading>(
+        "SELECT bucket,used,checked_at>=now()-interval '5 minutes' AS recent,
+          reset_at IS NOT NULL AS known_reset FROM rate_windows
+         WHERE login=$1 AND provider=$2 AND (reset_at IS NULL OR reset_at>extract(epoch FROM now()))")
+        .bind(login).bind(&lead.provider).fetch_all(&app.db).await?;
+    Ok(capacity(lead, &readings))
+}
+
+// The standing maintenance lead does not authorize a substitution. Keep
+// the normal primary behavior for unknown usage, but honor the reserve for
+// each DEV launch, including a repair after new readings from review.
+pub(crate) async fn maintenance_available(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    lead: &Lead,
+) -> sqlx::Result<bool> {
+    Ok(check(app, login, home, lead).await? != Capacity::Reserved)
+}
+
+pub async fn choose(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    policy: Policy,
+    needs_jobs: bool,
+) -> sqlx::Result<(Option<Lead>, &'static str)> {
+    let primary = policy.primary;
+    let fallback = policy.fallback;
+    Ok(match check(app, login, home, &primary).await? {
+        Capacity::Below => (Some(primary), ""),
+        Capacity::Unknown => (
+            Some(primary),
+            "Primary usage unavailable. Kept the chosen lead.",
+        ),
+        Capacity::Reserved if needs_jobs => (
+            None,
+            "Codex usage is at least 90%. The job follow-up requires Codex. Check usage and continue manually.",
+        ),
+        Capacity::Reserved => alternate(check(app, login, home, &fallback.lead).await?, fallback),
+    })
+}
+
+// An in-flight lead can report a reserve before a probe catches up.
+// Never let a probe erase that hold in the same consultation.
+async fn helper_check(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    lead: &Lead,
+) -> sqlx::Result<Capacity> {
+    let known = stored(app, login, lead).await?;
+    if known == Capacity::Reserved || lead.provider != "codex" {
+        return Ok(known);
+    }
+    check(app, login, home, lead).await
+}
+
+pub(crate) async fn helper(
+    app: &App,
+    login: &str,
+    home: Option<&Path>,
+    primary: Lead,
+    fallback: Option<super::Fallback>,
+) -> sqlx::Result<(Option<Lead>, &'static str)> {
+    Ok(match helper_check(app, login, home, &primary).await? {
+        Capacity::Below => (Some(primary), ""),
+        Capacity::Unknown => (
+            Some(primary),
+            "Primary usage unavailable. Kept the chosen helper.",
+        ),
+        Capacity::Reserved => match fallback {
+            Some(fallback) => alternate(
+                helper_check(app, login, home, &fallback.lead).await?,
+                fallback,
+            ),
+            None => (None, "The selected helper reached 90% usage."),
+        },
+    })
+}
+
+// A login check can take several seconds. The selected fallback still
+// needs a current applicable reading unless the operator waived it.
+pub(crate) async fn helper_hold(
+    app: &App,
+    login: &str,
+    lead: &Lead,
+    fallback: Option<&super::Fallback>,
+) -> sqlx::Result<Option<&'static str>> {
+    Ok(match stored(app, login, lead).await? {
+        Capacity::Reserved => Some("The selected helper reached 90% usage."),
+        Capacity::Unknown if fallback.is_some_and(|f| f.lead == *lead && !f.allow_unknown) => {
+            Some("The fallback no longer has a current usage reading.")
+        }
+        _ => None,
+    })
+}
+
+fn alternate(capacity: Capacity, fallback: super::Fallback) -> (Option<Lead>, &'static str) {
+    match capacity {
+        Capacity::Reserved => (
+            None,
+            "Both providers reached 90%. Wait for a reset or choose an explicit override.",
+        ),
+        Capacity::Unknown if !fallback.allow_unknown => (
+            None,
+            "Primary usage reached 90% and fallback usage is unknown. Refresh usage or choose a lead manually.",
+        ),
+        Capacity::Unknown => (
+            Some(fallback.lead),
+            "Primary usage reached 90%. Using your fallback with unknown usage, as configured.",
+        ),
+        Capacity::Below => (
+            Some(fallback.lead),
+            "Primary usage reached 90%. Using your fallback.",
+        ),
+    }
+}
+
+pub async fn route(
+    app: &App,
+    run: Uuid,
+    login: &str,
+    home: Option<&Path>,
+    policy: Policy,
+    needs_jobs: bool,
+) -> sqlx::Result<Option<Lead>> {
+    let (choice, reason) = choose(app, login, home, policy, needs_jobs).await?;
+    if reason.is_empty() {
+        return Ok(choice);
+    }
+    if let Some(lead) = &choice {
+        sqlx::query("UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1 AND NOT cancel_requested")
+            .bind(run).bind(&lead.provider).bind(&lead.model).bind(&lead.effort).bind(reason).execute(&app.db).await?;
+    } else {
+        sqlx::query("UPDATE runs SET route_reason=$2,progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
+             status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,finished_at=now()
+             WHERE id=$1 AND status='running'").bind(run).bind(reason).execute(&app.db).await?;
+    }
+    app.private_changed(login);
+    Ok(choice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn coalescing_preserves_the_latest_valid_reading_for_each_window() {
+        let readings = Readings::default();
+        for used in [9., 94.] {
+            readings.update(Some(
+                json!([{"bucket":"five_hour","minutes":300,"used":used}]),
+            ));
+        }
+        readings.update(Some(json!([
+            {"bucket":"seven_day","minutes":10080,"used":13.},
+            {"bucket":"five_hour","minutes":300,"used":null}
+        ])));
+        let batch = readings.0.lock().unwrap();
+        assert_eq!(batch.windows.len(), 2);
+        assert_eq!(batch.windows[&("five_hour".into(), 300)]["used"], 94.);
+        assert_eq!(batch.windows[&("seven_day".into(), 10080)]["used"], 13.);
+    }
+
+    #[test]
+    fn only_observed_fields_and_applicable_windows() {
+        let data = claude(
+            &json!({"rate_limit_info":{"status":"allowed_warning","utilization":0.92,
+            "rateLimitType":"seven_day_opus","resetsAt":1900000000,"secret":"omit"}}),
+        )
+        .unwrap();
+        assert_eq!(data[0]["used"], 92.0);
+        assert!(!data.to_string().contains("secret"));
+        assert!(claude(&json!({"rate_limit_info":{"status":"allowed"}})).is_none());
+        let lead = Lead {
+            provider: "claude".into(),
+            model: Some("sonnet".into()),
+            effort: None,
+        };
+        let row = |bucket: &str, used, recent, known_reset| Reading {
+            bucket: bucket.into(),
+            used,
+            recent,
+            known_reset,
+        };
+        assert_eq!(
+            capacity(&lead, &[row("seven_day_opus", 97., true, true)]),
+            Capacity::Unknown
+        );
+        assert_eq!(
+            capacity(&lead, &[row("five_hour", 89.9, true, true)]),
+            Capacity::Below
+        );
+        assert_eq!(
+            capacity(&lead, &[row("seven_day", 90., false, true)]),
+            Capacity::Reserved
+        );
+        assert_eq!(
+            capacity(&lead, &[row("seven_day", 80., false, true)]),
+            Capacity::Unknown
+        );
+    }
+}

@@ -1,0 +1,296 @@
+//! An optional, administrator-supplied interaction on a fresh copy. The host
+//! records what it observed. REV decides whether it exercises the agreed work.
+use super::{Job, Outcome, checks::Stop, confirm, git, process, sandbox};
+use crate::{App, outputs};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::path::Path;
+use tokio::fs;
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Receipt {
+    pub passed: bool,
+    pub log: String,
+    pub proofs: Vec<Proof>,
+    pub omitted: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Proof {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub sha256: String,
+}
+
+// The remote transport has the same limit as the local collector, including
+// room for base64 expansion, JSON escaping and the bounded transcript.
+pub(super) const MAX_REPLY: usize = 12 * 1024 * 1024;
+pub(crate) const MAX_MEDIA: usize = 8 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub(super) struct Observation {
+    code: i32,
+    log: String,
+    tcp: Option<u64>,
+    files: Vec<(String, String)>,
+    omitted: bool,
+}
+
+// The delivery transaction already holds the run and its grants. Lock the
+// exact captured files through the decision or publication. Expiry after
+// completion only affects playback, never the saved judgment.
+pub(crate) async fn confirm_proofs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    run: Uuid,
+) -> Result<()> {
+    let missing = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+           SELECT FROM runs r,
+             jsonb_array_elements(r.delivery->'rounds') WITH ORDINALITY AS attempt(item,n),
+             jsonb_array_elements(attempt.item#>'{drive,proofs}') AS proof
+           WHERE r.id=$1 AND NOT EXISTS (
+             SELECT FROM outputs o WHERE o.run_id=r.id AND o.drive_round=attempt.n
+               AND o.id=(proof->>'id')::uuid AND o.name=proof->>'name' AND o.kind=proof->>'kind'
+               AND o.expires_at>clock_timestamp() AND encode(sha256(o.bytes),'hex')=proof->>'sha256'
+             FOR SHARE OF o
+           )
+         )",
+    )
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?;
+    ensure!(
+        !missing,
+        "Live drive proof changed, expired or became unavailable. Verify again."
+    );
+    Ok(())
+}
+
+pub(crate) async fn copy_proofs(
+    app: &App,
+    run_id: Uuid,
+    round: usize,
+    receipt: &Receipt,
+    path: &Path,
+) -> Result<()> {
+    for proof in &receipt.proofs {
+        ensure!(
+            Path::new(&proof.name).file_name() == Some(proof.name.as_ref()),
+            "Invalid proof name"
+        );
+        let bytes = sqlx::query_scalar::<_, Vec<u8>>(
+            "SELECT bytes FROM outputs WHERE run_id=$1 AND id=$2 AND drive_round=$3 AND name=$4
+             AND kind=$5 AND expires_at>now() AND encode(sha256(bytes),'hex')=$6",
+        )
+        .bind(run_id)
+        .bind(proof.id)
+        .bind(i32::try_from(round)?)
+        .bind(&proof.name)
+        .bind(&proof.kind)
+        .bind(&proof.sha256)
+        .fetch_optional(&app.db)
+        .await?
+        .context("Live drive proof expired or unavailable")?;
+        let mut file = fs::File::create_new(path.join(&proof.name)).await?;
+        tokio::io::AsyncWriteExt::write_all(&mut file, &bytes).await?;
+        file.sync_all().await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn run(
+    app: &App,
+    run_id: Uuid,
+    job: &Job,
+    candidate: &Outcome,
+    script: &str,
+    round: usize,
+) -> Result<Receipt> {
+    ensure!(
+        !script.trim().is_empty() && script.len() <= 8192,
+        "Configure Live drive in Admin → Environments"
+    );
+    ensure!(
+        job.worktree.try_exists()?,
+        "The candidate worktree is missing"
+    );
+    let checkout = git::Checkout::prepare(job).await?;
+    confirm(&checkout, candidate).await?;
+    crate::delivery::current(app, run_id).await?;
+    let tree = &candidate.tree;
+    ensure!(
+        !job.bot_pr || job.remote.is_none(),
+        "Dependabot Live drive requires the local runner."
+    );
+    let script = super::local_script(script, job.bot_pr);
+    let observed = observe(
+        &checkout,
+        tree,
+        &script,
+        &job.packs,
+        round,
+        job.remote.as_ref(),
+        None,
+    )
+    .await?;
+    confirm(&checkout, candidate).await?;
+    crate::delivery::current(app, run_id).await?;
+    record(app, run_id, tree, observed, round, None).await
+}
+
+pub(super) enum Guard<'a> {
+    Acceptance(&'a sqlx::PgPool, Uuid),
+    Baseline(&'a super::baseline::Lease<'a>),
+}
+
+pub(super) async fn observe(
+    checkout: &git::Checkout,
+    tree: &str,
+    script: &str,
+    packs: &[String],
+    round: usize,
+    remote: Option<&super::dev::Remote>,
+    guard: Option<Guard<'_>>,
+) -> Result<Observation> {
+    let observed = if let Some(remote) = remote {
+        let lease = match guard {
+            Some(Guard::Baseline(lease)) => Some(lease),
+            _ => None,
+        };
+        remote
+            .drive(checkout, tree, script, packs, round, lease)
+            .await?
+    } else {
+        let scratch = super::scratch::drive()?;
+        let dir = scratch.path().join("checkout");
+        fs::create_dir(&dir).await?;
+        git::task_copy(&checkout.path, tree, &dir).await?;
+        if let Some(guard) = guard {
+            ensure!(checkout.copy_matches(&dir, tree).await?);
+            match guard {
+                Guard::Acceptance(db, id) => {
+                    crate::acceptance::authorized(db, id).await?;
+                }
+                Guard::Baseline(lease) => lease.authorized().await?,
+            }
+        }
+        let mut cmd = sandbox(&dir, &scratch)?;
+        cmd.args([
+            "--ro-bind-try",
+            "/etc/fonts",
+            "/etc/fonts",
+            "--",
+            "/usr/bin/python3",
+            "-I",
+            "-c",
+            include_str!("../../scripts/subfloor-dev-runner"),
+            "--observe",
+        ]);
+        let input =
+            serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs)}))?;
+        let (status, out, err) =
+            process::execute(&mut cmd, &input, |p| process::capture(p, MAX_REPLY)).await?;
+        ensure!(
+            status.success() && !out.truncated,
+            "Live drive could not run in the local sandbox. {}",
+            err.display()
+        );
+        if !checkout.copy_matches(&dir, tree).await? {
+            return Err(Stop::ChangedFiles
+                .error("Live drive changed project files. Use a clean build or write to /tmp."));
+        }
+        serde_json::from_slice(&out.bytes).context("Missing Live drive observation")?
+    };
+    Ok(observed)
+}
+
+fn media(observed: &Observation) -> Result<Vec<(String, Vec<u8>)>> {
+    ensure!(
+        !matches!(observed.code, 126 | 127),
+        "Live drive command unavailable. {}",
+        observed.log
+    );
+    ensure!(
+        observed.files.len() <= 8 && observed.log.len() <= 100_000,
+        "Live drive response exceeded capture limits"
+    );
+    let mut remaining = MAX_MEDIA;
+    let mut files = Vec::new();
+    for (name, data) in &observed.files {
+        let bytes = STANDARD.decode(data)?;
+        remaining = remaining
+            .checked_sub(bytes.len())
+            .context("Oversized Live drive media")?;
+        files.push((name.clone(), bytes));
+    }
+    Ok(files)
+}
+
+// Setup exercises a scenario without creating delivery or integration
+// records. The private chat retains only the outcome, never the transcript.
+pub(super) fn baseline(observed: Observation) -> Result<i32> {
+    if matches!(observed.code, 126 | 127) {
+        return Err(
+            Stop::Unavailable(observed.code.into()).error("Live drive command unavailable.")
+        );
+    }
+    let files = media(&observed)?;
+    if observed.log.trim().is_empty()
+        && !files
+            .iter()
+            .any(|(name, data)| outputs::proof_format(name, data).is_some())
+    {
+        return Err(Stop::MissingProof
+            .error("Log the observed response or capture a screenshot in SF_PROOF_DIR."));
+    }
+    Ok(observed.code)
+}
+
+pub(super) async fn record(
+    app: &App,
+    run_id: Uuid,
+    tree: &str,
+    observed: Observation,
+    round: usize,
+    acceptance: Option<Uuid>,
+) -> Result<Receipt> {
+    let files = media(&observed)?;
+    let (proofs, skipped) = outputs::proofs(app, run_id, round, files, acceptance).await?;
+    let omitted = observed.omitted || skipped;
+    let transcript = observed.log.replace('\0', "�");
+    ensure!(
+        !transcript.trim().is_empty() || !proofs.is_empty(),
+        "Live drive returned no transcript or media (exit {}). Log the observed response or capture a screenshot in SF_PROOF_DIR.",
+        observed.code
+    );
+    let mut log = match acceptance {
+        Some(_) => format!(
+            "Live drive · integrated tree {tree} · exit {}",
+            observed.code
+        ),
+        None => format!(
+            "Live drive · round {round} · candidate {tree} · exit {}",
+            observed.code
+        ),
+    };
+    if let Some(n) = observed.tcp {
+        log.push_str(&format!(
+            "\nPrivate loopback · {n} accepted TCP connections"
+        ));
+    }
+    if omitted {
+        log.push_str("\nSome proof files were unsupported or exceeded capture limits.");
+    }
+    log.push_str("\nScenario output\n");
+    log.push_str(&transcript);
+    Ok(Receipt {
+        passed: observed.code == 0,
+        log,
+        proofs,
+        omitted,
+    })
+}

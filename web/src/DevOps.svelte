@@ -1,0 +1,276 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from 'svelte'
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left'
+  import Send from '@lucide/svelte/icons/arrow-up'
+  import ChevronDown from '@lucide/svelte/icons/chevron-down'
+  import Plus from '@lucide/svelte/icons/plus'
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import Server from '@lucide/svelte/icons/server'
+  import { api, active, message, timestamp } from './api'
+  import { workspace as ws } from './workspace.svelte'
+  import { describeLead, providers } from './models.svelte'
+  import { fitChat } from './viewport.svelte'
+  import { ops } from './ops.svelte'
+  import Dialog from './Dialog.svelte'
+  import Deferred from './Deferred.svelte'
+  import DevOpsPicker from './DevOpsPicker.svelte'
+  import Status from './Status.svelte'
+  import Cancel from './Cancel.svelte'
+  import MachineSetup from './MachineSetup.svelte'
+  import OperationAnswer from './OperationAnswer.svelte'
+  import TurnDocs from './TurnDocs.svelte'
+  import Stack from './Stack.svelte'
+
+  let connections = $state(false)
+  let picker = $state(false)
+  let input = $state<HTMLTextAreaElement>()
+  let box = $state<HTMLDivElement>()
+  let nearEnd = true
+  let height = $state(0)
+  let paging = $state(false)
+  let exhausted = $state(false)
+  let accounts = $state<{ local: boolean; codex: string; claude: string }>()
+  let provider = $derived<'claude' | 'codex'>(ops.model?.provider === 'claude' ? 'claude' : 'codex')
+  let status = $derived(accounts?.[provider])
+  let login = $derived(status === 'missing' || status === 'disconnected')
+  let current = $derived(ops.last?.conversation_id ?? '')
+  let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
+    (!ops.draft?.retry && login))
+  let retry = $derived(ops.draft?.retry)
+  const example = 'Which dev machines are available and what do I need to do next?'
+
+  let check = 0
+  async function checkAccounts() {
+    const id = ++check
+    const result = await api<NonNullable<typeof accounts>>('/connections', undefined, AbortSignal.timeout(15_000)).catch(() => undefined)
+    if (check === id) accounts = result
+  }
+
+  onMount(() => {
+    void checkAccounts()
+    return ops.open()
+  })
+
+  fitChat()
+
+  // A stopped question can be answered or set aside on another device.
+  $effect(() => {
+    ws.receivedAt
+    untrack(() => { if ((ops.running || ops.last?.question) && !ops.loading) void ops.read() })
+  })
+  // A fast turn may finish while the first read is in flight.
+  $effect(() => {
+    if (!ops.running || ops.loading) return
+    const timer = setTimeout(() => { if (!document.hidden) void ops.read() }, 5000)
+    return () => clearTimeout(timer)
+  })
+  $effect(() => {
+    current
+    nearEnd = true
+    exhausted = false
+  })
+  $effect(() => {
+    ops.last
+    height
+    if (nearEnd) void tick().then(() => { if (box) box.scrollTop = box.scrollHeight })
+  })
+  $effect(() => {
+    ops.draft?.prompt
+    if (input) {
+      input.style.height = 'auto'
+      input.style.height = input.scrollHeight + 'px'
+    }
+  })
+
+  async function older() {
+    paging = true
+    const first = box?.querySelector<HTMLElement>('article')
+    const offset = first?.offsetTop ?? 0
+    try {
+      const count = await ops.earlier()
+      exhausted = count !== undefined && count < 50
+      await tick()
+      if (first?.isConnected && box) box.scrollTop += first.offsetTop - offset
+    } catch (e) { ops.error = message(e) }
+    finally { paging = false }
+  }
+</script>
+
+<main aria-label="DevOps">
+  <div class="pane-bar">
+    <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"
+      title={ws.project ? 'Back to ' + ws.project.name : 'Back to Welcome'}><ArrowLeft size={18}/></button>
+    <h1 class="grow row"><Server class="accent" size={18}/>DevOps</h1>
+    <MachineSetup/>
+    <button class="link" onclick={() => connections = true}>Connections</button>
+    <button class="icon" aria-label="Refresh DevOps" title="Refresh DevOps" disabled={ops.loading || ops.busy}
+      onclick={() => { void ops.read(); void checkAccounts() }}><RefreshCw size={15} class={ops.loading ? 'spin' : ''}/></button>
+  </div>
+  {#if ws.syncMessage}<div class="sync-notice small warn" role="status">{ws.syncMessage}</div>{/if}
+  {#if ops.error}<div class="alert" role="alert">{ops.error}</div>{/if}
+  {#if ops.page && ops.model && ops.draft}
+    {#if ops.page.conversations.length}
+      <div class="history row inner">
+        <select class="grow" aria-label="DevOps conversations" disabled={ops.busy || ops.loading}
+          value={current} onchange={event => ops.read(event.currentTarget.value)}>
+          {#if !current}<option value="">New chat</option>{/if}
+          {#each ops.page.conversations as chat (chat.id)}
+            <option value={chat.id}>{chat.title} · {timestamp(chat.updated_at)}</option>
+          {/each}
+        </select>
+        <button class="btn" disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</button>
+      </div>
+    {/if}
+    <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
+      onscroll={e => { nearEnd = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80 }}>
+      {#if ops.turns.length}
+        <div class="inner">
+          {#if ops.turns.length >= 50 && !exhausted}
+            <button class="btn" disabled={paging} onclick={older}>Load older turns</button>
+          {/if}
+          {#each ops.turns as turn (turn.id)}
+            <article>
+              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>You</div>
+              <div class="prompt">{turn.prompt}</div>
+              <div class="meta row wrap">
+                <strong class="accent">DevOps</strong><Status status={turn.status}/>
+                <span>{describeLead(turn)}</span>
+                {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
+              </div>
+              <div class="reply">
+                {#if turn.answer}<OperationAnswer text={turn.answer}/>{/if}
+                {#if active(turn.status)}
+                  <div class="row wrap">
+                    <span class="dim grow">{turn.progress || 'Waiting for an agent'}</span><Cancel run={turn}/>
+                  </div>
+                {:else if !turn.answer || turn.status === 'failed' || turn.status === 'blocked'}
+                  <p class={turn.status === 'failed' ? 'bad' : 'dim'}>{turn.progress}</p>
+                {/if}
+              </div>
+            </article>
+          {/each}
+        </div>
+      {:else}
+        <div class="empty">
+          <div class="art"><Stack/></div>
+          <h2>What does this server need?</h2>
+          <p>Set up and manage dev machines.</p>
+          {#if !ws.project}
+            <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
+          {/if}
+          <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
+            <Server class="accent" size={15}/> Check available machines
+          </button>
+        </div>
+      {/if}
+    </div>
+
+    <div class="composer inner">
+      {#if retry}
+        <div class="note warn row wrap" role="alert">
+          Delivery unconfirmed. Discarding won’t cancel queued work.
+          <button class="link" disabled={disabled} onclick={() => ops.send()}>Retry original request</button>
+          <button class="link" disabled={ops.busy} onclick={() => ops.draft.retry = undefined}>Discard retry</button>
+        </div>
+      {:else if ops.drift}
+        <div class="note warn row wrap" role="status">
+          The model choice changed elsewhere.
+          <button class="link" onclick={() => { ops.choose(); ops.error = '' }}>Use {describeLead(ops.current!)}</button>
+        </div>
+      {:else if login || status === 'unavailable'}
+        <div class="note row wrap" role="status">
+          <span class="grow">{status === 'missing' ? 'Install ' + providers[provider] + ' on the server.'
+            : status === 'unavailable' ? 'Couldn’t confirm the ' + providers[provider] + ' connection.'
+            : accounts?.local && provider === 'codex' ? 'Sign in to Codex through Connections.'
+            : 'Sign in to ' + providers[provider] + ' on the server.'} Keep credentials out of chat.</span>
+          <button class="btn" onclick={() => connections = true}>Check connections</button>
+        </div>
+      {:else if ops.last?.question}
+        <div class="note">Sending starts a new paid DevOps turn.</div>
+      {/if}
+      <div class="box">
+        <textarea bind:this={input} value={ops.draft.prompt} rows="2" aria-label="Message DevOps"
+          disabled={ops.busy || !!retry} placeholder={ops.running ? 'Draft a message for later…'
+            : ops.last?.question ? 'Reply to DevOps…' : 'Tell DevOps what you need…'}
+          oninput={event => ops.edit(event.currentTarget.value)}
+          onkeydown={e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+              e.preventDefault()
+              if (!e.repeat && !disabled && !retry) void ops.send()
+            }
+          }}></textarea>
+        <div class="row">
+          <span class="small dim grow">Server owner · Can change dev machines</span>
+          <button class="btn primary send" aria-label="Send message" title="Send message (Enter)"
+            disabled={disabled || !!retry} onclick={() => ops.send()}><Send size={20}/></button>
+        </div>
+      </div>
+      <button class="model" aria-label="Choose DevOps model" disabled={ops.busy || ops.loading || !!retry}
+        title={describeLead(ops.model)} onclick={() => picker = true}>
+        <span class="truncate">{describeLead(ops.model)}</span><ChevronDown size={14}/>
+        {#if ops.draft.saving}<strong class="accent">Save on send</strong>{/if}
+      </button>
+    </div>
+    {#if picker}
+      <DevOpsPicker current={ops.model} saved={ops.page.choice} saving={!!ops.draft.saving}
+        close={() => picker = false} apply={(choice, save) => { ops.choose(choice, save); picker = false; ops.error = '' }}/>
+    {/if}
+  {:else if ops.loading}
+    <p class="empty" role="status">Loading DevOps…</p>
+  {/if}
+</main>
+{#if connections}
+  <Dialog title="Connections" close={() => { connections = false; void checkAccounts() }}>
+    <Deferred label="connections" inline load={() => import('./Connections.svelte')}>
+      {#snippet children(Connections)}<Connections/>{/snippet}
+    </Deferred>
+  </Dialog>
+{/if}
+
+<style>
+  main, .scroll, article { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+  main, .scroll { flex: 1 }
+  h1 { font-size: 19px }
+  .pane-bar { gap: 18px }
+  .scroll { overflow-y: auto; overflow-anchor: none; padding-block: 14px }
+  .inner { margin-inline: auto; width: min(100%, 945px); padding-inline: var(--gutter) }
+  .history { margin-top: 12px; margin-bottom: 5px }
+  select { min-width: 0; text-overflow: ellipsis; height: 34px; background: var(--bg) }
+  .art { width: 178px; margin: auto }
+  .empty h2 { font-size: clamp(22px, 2vw, 26px) }
+  .empty p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
+  .meta { margin: 18px 0 7px; color: var(--dim); font-size: 11.5px; overflow-wrap: anywhere }
+  .meta strong { font: 600 12.5px var(--mono) }
+  .user { align-self: flex-end; margin-top: 8px }
+  .prompt, .reply { max-width: 94%; border-radius: 4px 12px 12px; padding: 12px 16px; overflow-wrap: anywhere }
+  .prompt { align-self: flex-end; white-space: pre-wrap; background: var(--selection); border: 1px solid var(--blue-edge); border-radius: 12px 4px 12px 12px }
+  .reply { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
+  .reply .row { min-width: min(45vw, 360px) }
+  .composer { padding-block: 8px max(8px,env(safe-area-inset-bottom)) }
+  .box { border: 1px solid var(--edge); background: var(--panel); border-radius: 14px; padding: 12px }
+  .box:focus-within { border-color: #537499; box-shadow: 0 0 0 3px #7cb2ff0c }
+  textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
+  .send { width: 34px; min-height: 34px; padding: 0; border-radius: 10px }
+  .model { font-size: 12px; min-height: 32px; color: var(--dim); max-width: 100%; padding-inline: 5px }
+  .model:hover { color: var(--ink) }
+  .model strong { white-space: nowrap }
+  .note { font-size: 13px; margin-bottom: 10px; padding: 8px; background: var(--selection); border-radius: 8px }
+  .note .link { white-space: normal; max-width: 100%; overflow-wrap: anywhere }
+  @media (max-width: 600px) {
+    h1 { font-size: 15px }
+    h1 :global(svg) { display: none }
+    .pane-bar { padding-inline: 5px; gap: 10px }
+    .prompt, .reply { max-width: 100%; padding: 10px 12px }
+    .box { padding: 9px }
+    .note .grow { flex-basis: 100% }
+    textarea { font-size: 16px }
+    .empty { padding: 12px var(--gutter) }
+  }
+  @media (max-width: 380px) {
+    .pane-bar { gap: 6px }
+    .pane-bar :global(.link) { font-size: 11px }
+    .pane-bar :global(.link svg) { display: none }
+    h1 { font-size: 14px }
+  }
+  @media (max-height: 720px) { .art { display: none } }
+</style>

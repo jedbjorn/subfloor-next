@@ -1,0 +1,305 @@
+//! Keep the actual connections, grants and saved scripts on the host. A
+//! handle is meaningful only in the particular inventory sent this turn.
+use super::*;
+use sqlx::FromRow;
+
+#[derive(FromRow)]
+struct Inventory {
+    #[sqlx(flatten)]
+    registration: Registered,
+    observation: Option<Value>,
+    fresh: bool,
+    work: Value,
+    settings: Option<sqlx::types::Json<Settings>>,
+}
+
+#[derive(FromRow)]
+pub(super) struct Registered {
+    #[sqlx(flatten)]
+    pub machine: Machine,
+    pub pause_revision: i64,
+    pub paused: bool,
+}
+
+pub(super) struct Choice {
+    pub handle: String,
+    pub trust: Option<Target>,
+    pub registered: Option<Registered>,
+    pub settings: Option<Settings>,
+}
+
+impl Choice {
+    pub fn registration(&self) -> Api<&Registered> {
+        self.registered
+            .as_ref()
+            .ok_or_else(|| bad("Enroll this approved dev device first."))
+    }
+    pub fn kind(&self) -> &str {
+        self.registered
+            .as_ref()
+            .map(|m| m.machine.kind.as_str())
+            .unwrap_or_else(|| &self.trust.as_ref().unwrap().kind)
+    }
+    pub fn platform(&self) -> &str {
+        self.registered
+            .as_ref()
+            .map(|m| m.machine.platform.as_str())
+            .unwrap_or_else(|| &self.trust.as_ref().unwrap().platform)
+    }
+    pub fn label(&self) -> &str {
+        if self.handle == "local" {
+            "Local"
+        } else {
+            self.trust
+                .as_ref()
+                .and_then(|t| t.name.as_deref())
+                .unwrap_or(&self.handle)
+        }
+    }
+
+    fn describe(&self, active: Option<Uuid>, owner: bool) -> Value {
+        let mut data = json!({"target":self.handle,"label":self.label(),"kind":self.kind(),"platform":self.platform(),
+            "registered":self.registered.is_some(),"trusted":self.trust.is_some()||self.handle=="local"});
+        if owner {
+            data["automatic_pairing"] = json!(self.trust.as_ref().is_some_and(|t| t.install));
+        }
+        if let Some(m) = &self.registered {
+            data["paused"] = json!(m.paused);
+            if active.is_some() {
+                data["active"] = json!(Some(m.machine.id) == active);
+                data["assigned"] = json!(self.settings.is_some());
+            }
+        }
+        if let Some(s) = &self.settings {
+            data["packs"] = json!(s.packs);
+            data["verification_saved"] = json!(!s.verify.trim().is_empty());
+            data["live_drive_saved"] = json!(!s.live_drive.trim().is_empty());
+            data["named_checks"] =
+                json!(runner::checks::labels(&s.verify, &s.named_checks).unwrap_or_default());
+            if !s.revit_year.is_empty() {
+                data["revit_year"] = json!(s.revit_year);
+            }
+        }
+        data
+    }
+}
+
+#[derive(FromRow)]
+pub(super) struct Request {
+    pub project: Uuid,
+    pub revision: i64,
+    pub kind: String,
+    pub platform: String,
+    pub packs: Vec<String>,
+    pub name: String,
+}
+
+pub(super) struct Project {
+    pub id: Uuid,
+    pub grant: Uuid,
+    pub path: String,
+    pub active: Uuid,
+    pub plan_revision: i64,
+    pub environment_revision: i64,
+    pub request_revision: i64,
+    pub head: Option<baseline::Head>,
+}
+
+pub(crate) struct Context {
+    pub(super) run: Uuid,
+    pub(super) login: String,
+    pub(super) project: Option<Project>,
+    pub(super) turn: String,
+    pub(super) inventory: Vec<Choice>,
+    pub(super) requests: Vec<(String, Request)>,
+    prompt: String,
+}
+impl Context {
+    pub(crate) fn prompt(&self) -> &str {
+        &self.prompt
+    }
+}
+
+pub(crate) async fn snapshot(app: &App, run: Uuid) -> anyhow::Result<Context> {
+    load(app, run).await.map_err(|e| anyhow::Error::msg(e.1))
+}
+
+async fn load(app: &App, run: Uuid) -> Api<Context> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let (login,pid,grant)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>)>(
+        "SELECT c.owner_login,c.project_id,r.setup_grant FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
+           AND NOT r.setup_taken AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
+           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
+             OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$2))"
+    ).bind(run).bind(LOCAL).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
+    let owner = login == LOCAL;
+    let mut project = None;
+    let mut request = requests::Summary::default();
+    if let (Some(id), Some(grant)) = (pid, grant) {
+        let (path,active,plan_revision,environment_revision)=sqlx::query_as::<_,(String,Uuid,i64,i64)>(
+            "SELECT p.path,p.machine_id,p.plan_revision,p.environment_revision
+             FROM projects p JOIN members m ON m.project_id=p.id
+             JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision
+             WHERE p.id=$1 AND m.login=$2 AND m.grant_id=$3 AND m.role='admin'"
+        ).bind(id).bind(&login).bind(grant).bind(run).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+        request = requests::summary(&mut tx, id, &login).await?;
+        project = Some(Project {
+            id,
+            grant,
+            path,
+            active,
+            plan_revision,
+            environment_revision,
+            request_revision: request.revision,
+            head: None,
+        });
+    }
+    let requests=sqlx::query_as::<_,Request>(
+        "SELECT q.project_id AS project,q.revision,q.kind,q.platform,q.packs,left(p.name,100) AS name
+         FROM machine_requests q JOIN projects p ON p.id=q.project_id
+         WHERE q.status='pending' AND ($1::uuid IS NULL OR p.id=$1)
+         ORDER BY q.requested_at,q.project_id LIMIT 24"
+    ).bind(pid).fetch_all(&mut *tx).await?;
+    let mut pending = Vec::new();
+    let mut request_data = Vec::new();
+    for (i, q) in requests.into_iter().enumerate() {
+        let key = format!("r{}", i + 1);
+        request_data.push(json!({"request":key,"project":q.name,"kind":q.kind,"platform":q.platform,"packs":q.packs}));
+        pending.push((key, q));
+    }
+    let active = project.as_ref().map(|p| p.active);
+    let machines=sqlx::query_as::<_,Inventory>(
+        "SELECT d.*,s.paused,s.pause_revision,coalesce(i.fresh,false) AS fresh,to_jsonb(e) AS settings,
+         CASE WHEN $2 THEN dev_work_counts(d.id) ELSE '{}'::jsonb END AS work
+         FROM dev_machines d JOIN machine_maintenance s ON s.machine_id=d.id
+         JOIN setup_inventory i ON i.id=d.id LEFT JOIN project_environments e ON e.machine_id=d.id AND e.project_id=$1
+         WHERE $2 OR e.machine_id IS NOT NULL
+         ORDER BY (d.id=$3) DESC,(d.id=$4) DESC,e.machine_id IS NULL,d.kind<>'local',d.id LIMIT 48"
+    ).bind(pid).bind(owner).bind(active).bind(request.offered).fetch_all(&mut *tx).await?;
+    // The owner can assess a shared change before acting. Include accepted
+    // work even after a project switches away, and prioritize busy targets
+    // within the bounded sample. No job labels, prompts, paths or logins.
+    let affected = if owner && pid.is_none() {
+        sqlx::query_as::<_, (Uuid, Value)>(
+            "WITH work AS (
+                SELECT machine_id,project_id,status FROM machine_work
+                UNION ALL
+                SELECT $1,project_id,'background' FROM background_jobs WHERE state IN ('queued','running')
+             ), usage AS (
+                SELECT machine_id,project_id,array_agg(DISTINCT status ORDER BY status) AS states
+                FROM work GROUP BY machine_id,project_id
+             )
+             SELECT a.machine_id,jsonb_build_object('name',left(p.name,64),'active',p.machine_id=a.machine_id,
+                    'work',coalesce(u.states,'{}'))
+             FROM (SELECT machine_id,project_id FROM project_environments
+                   UNION SELECT machine_id,project_id FROM usage) a
+             LEFT JOIN usage u USING(machine_id,project_id)
+             JOIN projects p ON p.id=a.project_id
+             ORDER BY u.states IS NULL,(p.machine_id=a.machine_id) DESC,p.name,p.id,a.machine_id LIMIT 48",
+        )
+        .bind(HERE)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        vec![]
+    };
+    let trusted = dev::trusted_targets(&app.cfg.state);
+    let config_problem = trusted.is_err();
+    let mut trusted = trusted.unwrap_or_default();
+    let mut inventory = Vec::new();
+    let mut targets = Vec::new();
+    for (i, row) in machines.into_iter().enumerate() {
+        let machine = &row.registration.machine;
+        let offered = request.offered == Some(machine.id);
+        let trust = trusted
+            .iter()
+            .position(|t| t.matches(machine))
+            .map(|k| trusted.remove(k));
+        let handle = if machine.id == HERE {
+            "local".into()
+        } else if let Some(t) = &trust {
+            t.choice.clone()
+        } else {
+            format!("m{}", i + 1)
+        };
+        let settings = row.settings.map(|e| e.0);
+        let choice = Choice {
+            handle,
+            trust,
+            registered: Some(row.registration),
+            settings,
+        };
+        let mut data = choice.describe(active, owner);
+        if offered {
+            data["offered"] = json!(true);
+        }
+        if owner {
+            data["work"] = row.work;
+            if pid.is_none() {
+                let id = choice.registration()?.machine.id;
+                let projects: Vec<_> = affected
+                    .iter()
+                    .filter(|(machine, _)| *machine == id)
+                    .map(|(_, project)| project)
+                    .collect();
+                data["work"]["projects"] = json!(projects);
+            }
+        }
+        if let Some(probe) = row.observation {
+            data["last_check"] = json!({"fresh":row.fresh,"available":probe["available"],"runner":probe["runner"],"tools":probe["tools"],
+                "live_drive":probe["live_drive"],"revit_years":probe["revit_years"]});
+        }
+        inventory.push(choice);
+        targets.push(data);
+    }
+    tx.commit().await?;
+    if owner {
+        for target in trusted.into_iter().take(24) {
+            let choice = Choice {
+                handle: target.choice.clone(),
+                trust: Some(target),
+                registered: None,
+                settings: None,
+            };
+            targets.push(choice.describe(active, owner));
+            inventory.push(choice);
+        }
+    }
+    if let Some(p) = &mut project {
+        p.head = baseline::head(&p.path).await.ok();
+    }
+    let turn = Uuid::new_v4().to_string();
+    let mut data = json!({"role":if pid.is_some(){"ADM"}else{"OPS"},"server_owner":owner,
+        "targets":targets,"pending":request_data,"packs":dev::catalog()});
+    if let Some(p) = &project {
+        data["committed_head"] = json!(p.head.as_ref().map(|h| &h.commit));
+        data["request_status"] = request.data["status"].clone();
+        data["machine_request"] = request.data;
+    }
+    if owner && config_problem {
+        data["trust_problem"] =
+            json!("Check the owner-approved entries and permissions of dev_ssh_config.");
+    }
+    let prompt = format!(
+        "{}\nCurrent inventory\n{data}",
+        reply::instructions(pid.is_some(), owner, &turn)
+    );
+    if prompt.len() > 64 * 1024 {
+        return Err(conflict(
+            "The machine inventory is too large for this setup turn.",
+        ));
+    }
+    Ok(Context {
+        run,
+        login,
+        project,
+        turn,
+        inventory,
+        requests: pending,
+        prompt,
+    })
+}

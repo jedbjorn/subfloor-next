@@ -1,0 +1,150 @@
+# Work with Subfloor
+
+## Start the server and connect an account
+
+**Joining an existing server?** Open its address and accept your [project invitation](tailscale.md#invite-collaborators). Ask its owner about [your provider account](tailscale.md#connect-a-members-provider-account). You can also [switch servers](tailscale.md#switch-between-shared-servers).
+
+**Starting your own server?** Use a trusted Linux dev machine. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. To keep an existing installation running, [start a separate trial](#try-next-on-two-small-projects). To replace it, follow the upgrade and backup steps in the release README first.
+
+1. Extract the Linux package to a permanent directory. Run `./scripts/subfloor install` and open **Subfloor Next** from your applications. For browser access on the server, run `./scripts/subfloor start` and open `http://127.0.0.1:39170`. Local access acts as server owner.
+2. On Welcome, the **Setup guide** opens the documentation on GitHub in a browser. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Keep passwords, tokens and login codes out of chat.
+3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared dev machine, you can start in **DevOps** even before adding a project. Try “Help me connect a Linux dev VM and tell me what you need from me.”
+
+Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is blue for the regular app and has a mint top for the trial. An amber dot means **Action needed**. Open the menu for counts or a connection warning. Choose **Check in** for waiting questions across your projects. Choose **Answer in chat** to reply. A waiting lead counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands. Check the host with `./scripts/subfloor status` in the installation directory.
+
+## Try Next on two small projects
+
+Run `./scripts/subfloor trial desktop` from the extracted Linux package. Use `./scripts/subfloor trial install` to add **Subfloor Next Trial** to Applications. Closing hides the trial window. Choosing it in Applications restores it.
+
+For browser access, run `./scripts/subfloor trial` and open the address it prints. The default is `http://127.0.0.1:39171`. The trial has its own tray, browser profile for the desktop client and database. Your existing app launcher, tray window and ordinary CLI still point to their configured server. Use `./scripts/subfloor trial status` to check the trial. Use `./scripts/subfloor trial cli` in place of `./scripts/subfloor cli` for commands against that running trial. Quit the trial tray to close that client. When work is idle, `./scripts/subfloor trial stop` stops it and keeps its data.
+
+Start with one real change that you know how to verify. Use another project to check what the shared server should remember and what must stay separate. Your files and provider accounts are real. Use a separate clone or pause the old runtime for this project. A task can spend provider usage.
+
+1. For the first project, start on Local and ask [ADM](admin.md#give-adm-a-setup-goal) to find and prove a check on the current commit. Set [Quality](delivery.md#delivery-defaults) for quick and medium work. Ask DEV for a small fix. Check the actual result, open the proof and send a follow-up.
+2. On the other project, choose the actual dev environment. If it needs a machine, start with [DevOps](admin.md#give-devops-a-server-goal). Ask ADM to verify the target and required [add-ons](admin.md#test-a-shared-setup). Confirm a passing project check before relying on the machine.
+3. Switch projects while DEV works. Check that project decisions, target and presets stay with their project. On a server you’ve already connected to your phone, open **Check in** there. On a loopback trial, use another browser tab. Try steering a running assignment or answering a question. Your MD Converter style should follow you.
+4. For a larger test, use Team and [launch one ready feature from chat](delivery.md#start-a-sprint-from-chat). Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.
+
+If a task feels harder than it did before, keep the prompt, the result you expected and the actual receipt. A screenshot or a short example helps. Keep credentials and raw logs private.
+
+To continue using those projects, restart the trial from the same directory. To keep the trial data as your regular installation, use **Keep using a trial project** in the release README. It keeps the database at the same path. There is no automatic merge with another server.
+
+## Switch an existing project
+
+**From original Subfloor.** Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. [Preview and transfer selected knowledge](admin.md#transfer-v1-project-knowledge) before starting chats, jobs or sharing. Review the counts and sample a decision, spec and parent feature. Undo is available only while the project remains pristine.
+
+Set the dev target, account and presets in Next. Recreate any local workflows you still need, including trusted runner setup and useful project skills. Old sessions, background jobs and hooks need separate attention. Only one runtime should direct an active checkout. Move the next project when the checks and review process are satisfactory.
+
+To return to v1, let active Next work finish or stop it deliberately. Preserve candidate changes, proof and any new decisions you need. Check the repository and worktrees before restarting the original runtime. New work in Next does not sync back automatically.
+
+**From an earlier Next release.** Save drafts and let work finish. From the new directory, run `./scripts/subfloor install` for the regular app or `./scripts/subfloor trial install` for a trial. Install closes the matching tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the release README for the backup and rollback steps. Never point an old binary at a migrated database.
+
+## Switch projects
+
+Select the **Subfloor logo** at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.
+
+The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.
+
+| Indicator | What it means |
+| --- | --- |
+| Yellow exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
+| Blue activity | Work is running or queued. You can switch projects and let it continue. |
+| Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
+| No badge | No current work or recent result to show. |
+
+Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
+
+Choose **Global settings** in the drawer to change your theme, Markdown defaults, [chat history budget](models.md#history-and-provider-changes) or connections across projects on this server. Use the project's **Settings** tab for model presets, members and skills.
+
+## Find the right conversation
+
+In **Chats**, choose a role and select **New chat**. Each chat keeps its own history. Use **Jobs** beside the title for background work. Open the **Status** gauge for your connection and model usage. The server keeps working if you close the app. **Check in** shows active work and questions across your projects. Choose [Answer in chat](delivery.md#answer-a-live-question) for a waiting lead or **Reply in chat** if it already stopped.
+
+| What you need | Where to start |
+| --- | --- |
+| An explanation or investigation | **Ask** in the relevant role |
+| A small change | DEV, then [your usual delivery preset](delivery.md#delivery-defaults) |
+| A planned feature | Discuss it with PLN in Team, then [launch the sprint](delivery.md#start-a-sprint-from-chat) |
+| A second opinion | REV in Team, or [review a spec](delivery.md#review-a-spec-or-recover-an-edit) |
+| A working dev target | [ADM → Manage](admin.md#give-adm-a-setup-goal) as a project admin |
+| A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner |
+
+Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference. These choices belong to your account in this project.
+
+## Find an item by number and name
+
+Open **Roadmap** and search for the full number, such as **#2**, or a name. If titles match, compare the numbers. A number stays with the record when its name or stream changes. A revision identifies one save. **Spec #1 · Team filter defaults · revision 2** links to **Feature #2 · Filters / client & region (EU)**.
+
+An agent can link a saved document or feature in a Markdown reply. Links copied from the address bar can include a chat, draft or stream selection. Opening a supported record link from the reply takes you to the item without carrying that context. Links to files in the reply use the private output viewer.
+
+Each project numbers its own features, documents, flags, streams and decisions. Specs and docs share one sequence. Keep the project and record type in mind when sharing a number. During [v1 transfer](admin.md#transfer-v1-project-knowledge), use the Next number from the receipt after import.
+
+Builds and sprints share a private sequence within your project. A job continuation keeps the original assignment number. For a common reference with another member, use the shared feature or spec. Agents receive the number and display name together. If an earlier record lacks its original name, check its history before relying on a newer one.
+
+## Add a project
+
+The server owner can add a project. Choose **Existing repo** and enter its path on the server. For **New project**, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.
+
+Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
+
+**Solo** includes DEV, ADM, direct work and independent Build review. **Team** adds PLN and REV chats and full sprints, even for one person. As a project admin, choose **Settings → General → Project mode → Team → Save changes**. On desktop, select **Solo** at the bottom of the role list to open project settings.
+
+Choose **Local** to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
+
+## Share a project
+
+A project is personal until you add another member. A project admin can invite a specific account in **Settings → Members**. The invited person joins through **Project invitations**. Follow the [connection steps](tailscale.md#2-connect-people-to-the-server) if they cannot reach the server.
+
+Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
+
+## Decisions and documents
+
+Use **Decisions** for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
+
+Use **Save to Docs** to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can [review a spec](delivery.md#review-a-spec-or-recover-an-edit) before committing to the work.
+
+## Ask an agent to use the docs
+
+Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” For a supported setup action, use **Manage** and say what to configure. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.
+
+For a specific lookup, put `$subfloor-docs` and a topic or section on a line of their own. You can add the goal on the next line.
+
+```text
+$subfloor-docs admin#live-drive
+Check what this project still needs before I can drive the checkout flow.
+```
+
+All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section in the Subfloor Next repository on GitHub. This works from a shared server as well as a local installation. To read those links, sign in to GitHub with an account that has access to the repository. The app supplies only the manual destination, without project records or account information. Project **Docs** holds your own specs and records separately. Looking up instructions grants no new access.
+
+In new Codex sessions, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. With Claude Code, OpenCode or an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
+
+From the Linux installation directory you can read the manual without signing in, starting the server, accessing the internet or spending model usage.
+
+```sh
+./scripts/subfloor cli docs
+./scripts/subfloor cli docs "mixed helpers"
+./scripts/subfloor cli docs admin#live-drive
+./scripts/subfloor cli docs --list
+```
+
+## Skills
+
+Type `$skill-name` in a request to apply an available procedure. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
+
+Project admins can create a skill for everyone or selected members. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
+
+Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.
+
+## Appearance and motion
+
+For light mode, choose **Settings → General → Appearance → App theme → Light**, then **Save preferences**. Choose **Dark** or **System** the same way. The setting follows your account across projects on this server.
+
+The thinking animation follows the active role. The label tells you whether work is running, waiting or finished. Turn on reduced motion in the operating system to keep the indicator still. Use the sprint board for measured progress and timing.
+
+## MD Converter
+
+Choose **Settings → General → Appearance → MD Converter**. Use **Document** for reading and **Deck** for slides. Choose a style and select **Save preferences**. The same account uses these choices across projects on this server.
+
+Enable **Open Markdown files from chat directly in MD Converter** if you usually want that view. Otherwise you can open a file normally and choose the converter when you need it. **Quick preview** has separate reading preferences. Opening or styling a Markdown file leaves the original content intact.
+
+Project documents remain in **Docs**. Run attachments have their own [retention rules](delivery.md#keep-a-finished-output).

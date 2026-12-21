@@ -1,0 +1,228 @@
+//! A single private server-owner profile. Only an opaque opt-in is durable.
+//! A publish can fail, time out or lose its receipt without affecting work.
+use super::{Actor, Api, App, Connection, Json, Path, Project, State, Uuid, dashboard, owner};
+use crate::{auth::LOCAL, bad, conflict, connections};
+use axum::extract::rejection::JsonRejection;
+use serde::Deserialize;
+use serde_json::json;
+use std::{path::PathBuf, time::Duration};
+use tokio::sync::Semaphore;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Profile {
+    server: String,
+    topic: String,
+    token: String,
+    host: String,
+    owner: String,
+    #[serde(skip)]
+    pub(super) pin: Vec<u8>,
+}
+
+fn identifier(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl Profile {
+    fn open(app: &App, path: PathBuf) -> Option<Self> {
+        let pairing = app
+            .cfg
+            .tailnet_host
+            .is_none()
+            .then(|| app.cfg.state.join("serve.json"));
+        let (mut p, pin) = super::private_file::read::<Self>(&path, pairing.as_deref())?;
+        let url = reqwest::Url::parse(&p.server).ok()?;
+        if url.scheme() != "https"
+            || url.origin().ascii_serialization() != p.server
+            || !(1..=64).contains(&p.topic.len())
+            || !identifier(&p.topic)
+            || !(16..=256).contains(&p.token.len())
+            || !p.token.starts_with("tk_")
+            || !identifier(&p.token)
+            || !connections::valid_host(&p.host)
+            || !connections::valid_login(&p.owner)
+        {
+            return None;
+        }
+        p.pin = pin;
+        Some(p)
+    }
+}
+
+pub(super) fn profile(app: &App) -> Result<Profile, &'static str> {
+    let path = std::env::var_os("SF_NTFY_CONFIG").ok_or("unconfigured")?;
+    let access = app.access();
+    let host = access.host.ok_or("unpaired")?;
+    Profile::open(app, path.into())
+        .filter(|p| p.host == host && p.owner == access.owner)
+        .ok_or("invalid")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Setting {
+    revision: String,
+    enabled: bool,
+}
+
+pub(super) async fn change(
+    State(app): State<App>,
+    actor: Actor,
+    connection: Connection,
+    Path(id): Path<Uuid>,
+    request: Result<Json<Setting>, JsonRejection>,
+) -> Api {
+    owner(actor, connection)?;
+    let Json(setting) = request.map_err(|_| bad("Check the notification setting."))?;
+    let mut tx = app.db.begin().await?;
+    let p = Project::lock(&mut tx, id).await?;
+    let stale = || conflict("Notification settings or access changed. Reload Maintenance.");
+    let pin = if setting.enabled {
+        Some(profile(&app).map_err(|_| stale())?.pin)
+    } else {
+        None
+    };
+    sqlx::query(
+        "UPDATE maintenance_projects s SET notify_pin=$2,notify_revision=gen_random_uuid()
+        WHERE project_id=$1 AND notify_revision(s,$2)=$3 AND (notify_pin IS NULL)=$4
+        AND (NOT $4 OR mode IN ('prepare','drive')) RETURNING project_id",
+    )
+    .bind(p.id)
+    .bind(pin)
+    .bind(setting.revision)
+    .bind(setting.enabled)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(stale)?;
+    tx.commit().await?;
+    app.private_changed(LOCAL);
+    dashboard(&app).await
+}
+
+// A former owner or destination must never resume on a later re-pairing.
+pub(crate) async fn recover(app: &App) -> sqlx::Result<()> {
+    let pin = profile(app).ok().map(|p| p.pin);
+    sqlx::query(
+        "UPDATE maintenance_projects SET notify_pin=''::bytea
+        WHERE octet_length(notify_pin)>0 AND notify_pin IS DISTINCT FROM $1",
+    )
+    .bind(&pin)
+    .execute(&app.db)
+    .await?;
+    let Some(pin) = pin else { return Ok(()) };
+    // Only bridge a crash between completion and claim, never replay a
+    // claimed attempt. The host admits at most three active assignments.
+    let runs = sqlx::query_scalar(
+        "SELECT a.run_id FROM maintenance_attempts a JOIN runs r ON r.id=a.run_id
+        JOIN maintenance_projects s ON s.project_id=a.project_id AND s.notify_revision=a.notify_revision
+        WHERE s.notify_pin=$1 AND NOT r.interrupted AND r.status IN ('verified','failed','blocked')
+        AND NOT EXISTS (
+            SELECT FROM maintenance_notifications n WHERE n.event_id=a.run_id)
+        AND r.finished_at>now()-interval '90 seconds' ORDER BY r.finished_at DESC LIMIT 3",
+    )
+    .bind(pin).fetch_all(&app.db)
+    .await?;
+    for run in runs {
+        finished(app, run, None);
+    }
+    Ok(())
+}
+
+pub(crate) fn finished(app: &App, run: Uuid, decision: Option<Uuid>) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        static PUBLISHES: Semaphore = Semaphore::const_new(3);
+        let permit = tokio::time::timeout(Duration::from_secs(4), PUBLISHES.acquire()).await;
+        let Ok(destination) = profile(&app) else {
+            return;
+        };
+        // One atomic check and claim after the review transaction committed.
+        // No connection or project lock is held during the HTTPS request.
+        let Ok(Some(kind)) = sqlx::query_scalar::<_, String>(include_str!("notify.sql"))
+            .bind(run)
+            .bind(&destination.pin)
+            .bind(decision)
+            .fetch_optional(&app.db)
+            .await
+        else {
+            return;
+        };
+        if let Ok(Ok(_permit)) = permit
+            && profile(&app).is_ok_and(|p| p.pin == destination.pin)
+            && destination.publish(run, &kind).await.is_some()
+        {
+            let _ =
+                sqlx::query("UPDATE maintenance_notifications SET accepted=true WHERE event_id=$1")
+                    .bind(decision.unwrap_or(run))
+                    .execute(&app.db)
+                    .await;
+        }
+        app.private_changed(LOCAL);
+    });
+}
+
+#[derive(Deserialize)]
+struct Receipt {
+    id: String,
+    time: u64,
+    event: String,
+    topic: String,
+    message: String,
+    click: String,
+}
+
+impl Profile {
+    async fn publish(&self, run: Uuid, kind: &str) -> Option<()> {
+        let message = match kind {
+            "blocked" => "Maintenance blocked",
+            "integration" => "Maintenance needs integration",
+            "deployment" => "Maintenance needs my deployment",
+            _ => return None,
+        };
+        let mut click = format!("https://{}/?review={run}", self.host);
+        if kind == "deployment" {
+            click.push_str("&integration=1");
+        }
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .referer(false)
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(4))
+            .build()
+            .ok()?;
+        let mut response = client
+            .post(&self.server)
+            .bearer_auth(&self.token)
+            .header("X-Cache", "no")
+            .header("X-Firebase", "no")
+            .json(&json!({"topic":self.topic, "priority":2, "message":message, "click":click}))
+            .send()
+            .await
+            .ok()?;
+        if response.status() != reqwest::StatusCode::OK {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 4096 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
+        (receipt.event == "message"
+            && (1..=64).contains(&receipt.id.len())
+            && identifier(&receipt.id)
+            && receipt.time > 0
+            && receipt.topic == self.topic
+            && receipt.message == message
+            && receipt.click == click)
+            .then_some(())
+    }
+}

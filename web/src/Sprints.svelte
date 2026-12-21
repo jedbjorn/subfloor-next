@@ -1,0 +1,249 @@
+<script lang="ts">
+  import Play from '@lucide/svelte/icons/play'
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
+  import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column'
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import MessagesSquare from '@lucide/svelte/icons/messages-square'
+  import { active, timestamp, type Run, type Status as RunStatus } from './api'
+  import { activeUnit, canSteer, outcome, changedDev, checkLabel, concluded, prerequisites, matchesWork, workLabel, unitLabel } from './delivery'
+  import { featureLabel } from './references'
+  import { describeLead } from './models.svelte'
+  import { workspace as ws } from './workspace.svelte'
+  import WorkspacePage from './WorkspacePage.svelte'
+  import { sprintStatus, wakeLabel } from './jobs'
+  import { phase, runLimit } from './timing'
+  import StartSprint from './StartSprint.svelte'
+  import Status from './Status.svelte'
+  import Cancel from './Cancel.svelte'
+  import Progress from './Progress.svelte'
+  import Dialog from './Dialog.svelte'
+
+  let start = $state(false)
+  let report = $state(false)
+  let timing = $state<{ refresh: () => void }>()
+  let query = $state('')
+  let filter = $state('')
+  const filters = [['', 'All'], ['build', 'Mini-sprints'], ['sprint', 'Sprints']]
+
+  function result(item: Run) {
+    const latest = item.job_followup ?? item
+    const status = sprintStatus(item)
+    const step = latest.timing?.steps.find(s => s.state === 'active')
+    if (status === 'running') {
+      if (latest.cancel_requested) return { status, label: 'Stopping…' }
+      if (step?.stage === 'jobs' || !active(latest.status)) return { status, label: 'Waiting for jobs' }
+      if (step && !item.delivery) return { status, label: phase(step) }
+    }
+    return outcome({ status, kind: item.kind, delivery: item.delivery }, changedDev(item, ws.project!))
+  }
+
+  let assignments = $derived([...ws.data!.sprints, ...ws.data!.mini_sprints]
+    .sort((a,b) => Date.parse(b.created_at) - Date.parse(a.created_at)))
+  let sprints = $derived(assignments.filter(s => (!filter || filter === s.kind) &&
+    matchesWork(query, s, s.prompt, s.progress, s.workload ?? '', sprintStatus(s), s.dev, result(s).label,
+      s.delivery?.rounds.at(-1)?.gaps, s.delivery?.rounds.at(-1)?.evidence,
+      s.job_followup?.progress, s.live_message, s.job_followup?.live_message, s.question,
+      s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '))))
+  const columns: { title: string; statuses: RunStatus[]; color: string }[] = [
+    { title: 'Queued', statuses: ['queued'], color: 'var(--dim)' },
+    { title: 'Running', statuses: ['running'], color: 'var(--accent)' },
+    { title: 'Needs attention', statuses: ['failed', 'blocked', 'cancelled'], color: 'var(--amber)' },
+    { title: 'Finished', statuses: ['complete', 'verified'], color: 'var(--green)' },
+  ]
+
+  function column(statuses: RunStatus[]) {
+    const list = sprints.filter(s => statuses.includes(result(s).status))
+    return statuses.includes('queued') ? list.sort((a,b) =>
+      ((a.job_followup ?? a).timing?.ahead ?? 0) - ((b.job_followup ?? b).timing?.ahead ?? 0)) : list
+  }
+</script>
+
+<WorkspacePage title="Sprints" search="Search sprints" bind:query>
+  {#snippet actions()}
+    <button class="btn" onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</button>
+    {#if ws.project!.mode === 'team'}
+      <button class="btn primary" onclick={() => start = true}><Play size={14}/> Start sprint</button>
+    {:else}
+      <button class="btn primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</button>
+    {/if}
+  {/snippet}
+  {#if ws.syncMessage}
+    <div class="sync-notice row small warn" role="status">
+      {ws.syncMessage}<button class="link" onclick={() => ws.refresh()}>Refresh</button>
+    </div>
+  {/if}
+  <div class="page-tools">
+    <div class="segments" role="group" aria-label="Filter assignments">
+      {#each filters as [kind, label]}
+        <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
+      {/each}
+    </div>
+    {#if sprints.length}<p class="small dim">Builds appear as mini-sprints.</p>{/if}
+  </div>
+  {#if !sprints.length}
+    <div class="empty" role="status">
+      {#if query.trim()}
+        No matching sprints.
+      {:else}
+        <h3>{filter === 'sprint' ? 'No sprints yet' : 'No builds yet'}</h3>
+        Choose Build in DEV chat for a mini-sprint.
+        {#if ws.project!.mode === 'solo'}
+          Team mode adds full sprints.
+          {#if ws.project!.role === 'admin'}<button class="link" onclick={() => ws.navigate({ tab: 'Settings' })}>Project settings</button>{/if}
+        {/if}
+      {/if}
+    </div>
+  {:else}
+    <div class="board">
+      {#each columns as col}
+        {const items = $derived(column(col.statuses))}
+        <section class={{vacantColumn: !items.length, running: col.title === 'Running'}}>
+          <h3 class="row"><i style:background={col.color}></i>{col.title} <span class="dim mono">{items.length}</span></h3>
+          {#each items as item (item.id)}
+            {const latest = $derived(item.job_followup ?? item)}
+            {const delivery = $derived(item.delivery)}
+            {const unit = $derived(activeUnit(delivery))}
+            {const round = $derived(delivery?.rounds.at(-1))}
+            {const summary = $derived(item.question || latest.input_open && latest.live_message ||
+              (latest.status === 'verified' && round?.evidence) ||
+              (delivery && ['changes_requested', 'stalled', 'failed'].includes(delivery.stage) && round?.gaps) ||
+              latest.progress)}
+            {const pending = $derived(item.jobs.filter(j => active(j.state)).length)}
+            {const state = $derived(result(item))}
+            {const waiting = $derived(ws.questionRun === latest.id)}
+            <article class={['surface', {live: state.status === 'running'}]}>
+              <button class="card" onclick={() => ws.openThread(item.conversation_id, latest.id)}>
+                <div class="row wrap">
+                  <strong class="grow">{workLabel(item)}</strong>
+                  <ArrowUpRight size={15} class="dim"/>
+                </div>
+                {#if item.feature_ref || item.feature_id}<span class="scope">{featureLabel(item.feature_ref)}</span>{/if}
+                <div class="row wrap">
+                  <Status run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label}/>
+                  {#if item.workload}<small class="workload">{item.workload}</small>{/if}
+                  {#if delivery?.units?.length}<small>· {delivery.units.length} units</small>{/if}
+                  {#if item.job_followup}<small>Job follow-up</small>{/if}
+                </div>
+                {#if latest.timing}
+                  <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
+                    stopping={latest.cancel_requested} limit={runLimit(item, ws.data!.timeout_seconds)}/>
+                {/if}
+                {#if unit}
+                  <div class="unit">
+                    <p>{unitLabel(unit.id, delivery?.units)}{unit.kind === 'report' ? ' · Read-only report' : ''}</p>
+                    <small>Order {unit.order} of {delivery?.units?.length} · {prerequisites(unit, delivery?.units)}</small>
+                  </div>
+                {/if}
+                {#if summary && summary.toLowerCase() !== latest.status && summary !== state.label}
+                  <p class="summary">{#if item.question}<b class="warn">Question for you</b> · {/if}{summary}</p>
+                {/if}
+                {#if delivery}
+                  {const pln = $derived(delivery.conclusion?.planner ?? delivery.plan?.planner ?? delivery.planner)}
+                  {const dev = $derived(describeLead(unit?.developer ?? delivery.repairer ?? round?.developer ?? item))}
+                  {const rev = $derived(describeLead(round?.reviewer ?? delivery.reviewer))}
+                  <div class="participants">
+                    {#if pln}
+                      <small class="row"><b class="mono">PLN</b><span class="truncate" title={describeLead(pln)}>{describeLead(pln)}</span></small>
+                    {/if}
+                    <small class="row"><b class="mono">DEV</b><span class="truncate" title={dev}>{dev}</span></small>
+                    <small class="row"><b class="mono">REV</b><span class="truncate" title={rev}>{rev}</span></small>
+                  </div>
+                  {#if round && delivery.stage !== 'repair'}
+                    <small>Round {delivery.rounds.length} · {checkLabel(round.check, active(item.status))}
+                      {#if round.tree} · <span class="mono" title={round.tree}>{round.tree.slice(0,8)}</span>{/if}
+                    </small>
+                  {/if}
+                {/if}
+                {#if pending}<small class="accent">{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
+                {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
+                {#if changedDev(item, ws.project!)}<small class="warn">Dev changed since this run</small>{/if}
+                {#if item.worktree_may_be_newer}<small class="warn">Later edits may have changed the worktree</small>{/if}
+                <small class="row">
+                  {#if !delivery}<span>DEV only</span>{/if}
+                  <span class="truncate grow">{item.dev}</span>
+                  <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
+                </small>
+              </button>
+              <footer class="row wrap">
+                <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
+                {#if waiting}
+                  <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
+                {:else if canSteer(latest)}
+                  <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>
+                {:else if item.question}
+                  <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Reply in chat</button>
+                {:else if pending || item.job_wake === 'pending'}
+                  <button class="link" onclick={() => ws.openThread(item.conversation_id)}>View jobs</button>
+                {:else if concluded(item)}
+                  <a class="link" href={'/api/runs/' + item.id + '/report'} target="_blank" rel="noreferrer">Open report</a>
+                {:else}
+                  <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Chat</button>
+                {/if}
+                {#if active(latest.status)}<span class="grow"></span><Cancel run={latest}/>{/if}
+              </footer>
+            </article>
+          {:else}
+            <div class="vacant">No sprints</div>
+          {/each}
+        </section>
+      {/each}
+    </div>
+    {#if ws.data!.sprints.length >= 50 || ws.data!.mini_sprints.length >= 50}
+      <small class="dim">Up to 50 per kind · Active and blocked work first</small>
+    {/if}
+  {/if}
+</WorkspacePage>
+
+{#if start}
+  <StartSprint close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
+{/if}
+{#if report}
+  <Dialog title="Timing" close={() => report = false} large>
+    {#snippet actions()}
+      {#if timing}
+        <button class="link" onclick={timing.refresh}><RefreshCw size={14}/> Refresh</button>
+      {/if}
+    {/snippet}
+    {#await import('./TimingReport.svelte')}
+      <p class="empty" role="status">Opening timing…</p>
+    {:then panel}
+      <panel.default bind:this={timing} initial={filter}/>
+    {:catch}
+      <p class="empty" role="alert">Couldn’t open timing. Reload the page to try again.</p>
+    {/await}
+  </Dialog>
+{/if}
+
+<style>
+  .page-tools { margin-bottom: 10px }
+  .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
+  section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
+  section h3 span { margin-left: auto; font-size: 12px }
+  i { width: 8px; height: 8px; border-radius: 50% }
+  article { margin-bottom: 12px; border-radius: 10px }
+  article.live { border-color: var(--blue-edge) }
+  article:hover { border-color: var(--accent) }
+  .card { padding: 14px; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; overflow-wrap: anywhere }
+  .scope { font-size: 12.5px; color: var(--soft) }
+  .workload { text-transform: capitalize }
+  .summary { display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+  .card strong { font-size: 14px; line-height: 1.4 }
+  .card p, small { color: var(--dim); font-size: 12px }
+  .unit { border-left: 2px solid var(--blue-edge); padding-left: 9px }
+  .unit p { color: var(--ink); font-weight: 500 }
+  small { font-size: 11.5px }
+  .participants { display: grid; gap: 3px }
+  .participants b { font-size: 11px; color: var(--soft) }
+  footer .link { min-height: 28px; display: inline-flex; align-items: center }
+  footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
+  .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); font-size: 12px }
+  @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+  @media (max-width: 600px) {
+    .board { grid-template-columns: minmax(0,1fr) }
+    .vacantColumn, .page-tools p { display: none }
+    .segments { width: 100% }
+    .segments button { flex: 1 1 auto; min-height: 32px }
+    .running { order: -1 }
+    footer .link { min-height: 36px }
+  }
+</style>

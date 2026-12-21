@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Servers · Subfloor</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="servers.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Servers</h1>
+    <button id="add" type="button" class="primary">＋ Add server</button>
+  </header>
+  <main>
+    <p id="description">Choose a trusted server. Projects and jobs stay on their original server.</p>
+    <form hidden>
+      <label>Name <input name="name" required maxlength="64" placeholder="Design team" autocomplete="off"></label>
+      <label>Server address <input name="url" required type="url" maxlength="512" placeholder="https://subfloor.example.ts.net" autocomplete="off" spellcheck="false"></label>
+      <p>Use HTTPS or localhost HTTP. Omit paths and credentials.</p>
+      <footer><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">Save server</button></footer>
+    </form>
+    <p id="error" role="alert" hidden></p>
+    <ul aria-label="Saved servers"></ul>
+    <p id="note">Saved in this browser for this site.</p>
+    <details>
+      <summary>Connecting over Tailscale</summary>
+      <p id="sign-in-note">Sign in on this device with your invited login.</p>
+      <a id="sign-in" href="tailscale" hidden>Connect this device</a>
+    </details>
+  </main>
+</body>
+</html>

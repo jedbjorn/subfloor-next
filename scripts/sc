@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Subfloor Next local tools. Agents receive a chat-local copy from their host."""
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import uuid
+
+# Codex workspace-write can use a private temporary directory with no network
+# access. The host binds this queue to a single turn. No login or API key is
+# ever handed to the command. The source copy is the local operator client.
+HERE = Path(__file__).resolve().parent
+AGENT = HERE.name == ".subfloor-jobs"
+QUEUE = (HERE / "queue").resolve()
+
+
+def agent(action, body):
+    key = str(uuid.uuid4())
+    tmp = QUEUE / (key + ".tmp")
+    result = QUEUE / (key + ".reply")
+    with tmp.open("x", encoding="utf-8") as f:
+        json.dump({"action":action, **body}, f)
+    tmp.rename(QUEUE / (key + ".request"))
+    until = time.monotonic() + 40
+    while time.monotonic() < until:
+        if result.is_file():
+            data = json.loads(result.read_text())
+            result.unlink()
+            return data
+        time.sleep(0.06)
+    raise SystemExit("Job service did not reply. Check sc job list before retrying.")
+
+
+def operator(action, body, project):
+    if action in ("list", "start"):
+        endpoint = "/projects/" + str(project) + "/jobs"
+    else:
+        endpoint = "/jobs/" + str(body["id"]) + ("/kill" if action=="kill" else "")
+    payload = json.dumps(body) if action in ("kill","start") else None
+    conn = http.client.HTTPConnection("127.0.0.1", int(os.getenv("SF_PORT","39170")), timeout=40)
+    lock = None
+    try:
+        # A long wait can outlive the trial. Check the process the launcher
+        # verified before each request and release the lock between polls.
+        if "SF_TRIAL_CLI" in os.environ:
+            import fcntl
+            lock = os.open(os.environ["SF_STATE"], os.O_RDONLY)
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            if not os.path.isfile("/proc/self/fd/8/exe"):
+                raise SystemExit("The trial stopped. Check trial status before retrying.")
+        conn.request("POST" if payload else "GET", "/api" + endpoint, payload, {"Content-Type":"application/json"})
+        response = conn.getresponse()
+        data = json.loads(response.read())
+        if response.status != 200:
+            raise SystemExit(data.get("error", "Job service error"))
+        if action == "status":
+            data.pop("log", None)
+        return data
+    finally:
+        conn.close()
+        if lock is not None:
+            os.close(lock)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="sc", description="Subfloor Next local tools")
+    tools = parser.add_subparsers(dest="tool", required=True)
+    media = tools.add_parser("media", help="prepare a standalone deck or video locally")
+    actions = media.add_subparsers(dest="action", required=True)
+    probe = actions.add_parser("check", help="list optional tools without running them")
+    probe.add_argument("--plugins", type=Path, help="ai-plugins checkout or its plugins/arch-linux")
+    for action, help_text in (
+        ("pack-deck", "pack a trusted dist/ with index.html, deck.js, CSS and assets/"),
+        ("video", "stage a finished MP4 or WebM, checking signature and size only"),
+    ):
+        command = actions.add_parser(action, help=help_text, description=help_text)
+        command.add_argument("source", type=Path)
+        command.add_argument("--output", type=Path, required=True, help="new file in an existing directory")
+    root = tools.add_parser("job", help="inspect and run isolated background checks")
+    commands = root.add_subparsers(required=True, dest="action")
+    for action in ("start","list","status","tail","wait","kill"):
+        p = commands.add_parser(action)
+        p.add_argument("--json", action="store_true", help="machine-readable output")
+        if action in ("start","list"):
+            if not AGENT:
+                p.add_argument("--project", required=True, type=uuid.UUID)
+        else:
+            p.add_argument("id", type=int)
+        if action=="start":
+            p.add_argument("--label", required=True)
+            p.add_argument("--timeout", type=int, default=3600, help="command timeout in seconds")
+            p.add_argument("argv", nargs=argparse.REMAINDER)
+        if action=="wait":
+            p.add_argument("--for", type=int, default=30, dest="seconds", help="maximum wait in seconds")
+        if action=="tail":
+            p.add_argument("--lines", "-n", type=int, default=60)
+    args = parser.parse_args()
+    if args.tool == "media":
+        sys.dont_write_bytecode = True
+        import sc_media
+        try:
+            return sc_media.run(args)
+        except (ValueError, OSError) as exc:
+            media.error(str(exc))
+    action = args.action
+    if action=="start":
+        if args.argv[:1] == ["--"]:
+            args.argv = args.argv[1:]
+        if not args.argv:
+            parser.error("supply -- COMMAND [ARG ...]")
+        body = {"label":args.label,"argv":args.argv,"timeout":args.timeout,"request_key":str(uuid.uuid4())}
+    else:
+        body = {} if action=="list" else {"id":args.id}
+    if action=="wait" and not 1<=args.seconds<=3600:
+        parser.error("--for must be 1–3600 seconds")
+    if action=="tail" and not 1<=args.lines<=1000:
+        parser.error("--lines must be 1–1000")
+    until = time.monotonic() + getattr(args,"seconds",0)
+    while True:
+        verb = "status" if action=="wait" else action
+        result = agent(verb,body) if AGENT else operator(verb,body,getattr(args,"project",None))
+        if "error" in result:
+            raise SystemExit(result["error"])
+        live = result.get("state") in ("queued","running")
+        if action!="wait" or not live or time.monotonic()>=until:
+            break
+        time.sleep(min(0.5,max(0,until-time.monotonic())))
+    if action=="tail":
+        result["log"] = "\n".join((result["log"] or "").splitlines()[-args.lines:])
+    if args.json:
+        print(json.dumps(result,ensure_ascii=False))
+    elif action=="tail":
+        # Terminal escapes from project-controlled logs aren't commands.
+        print("[log expired]" if result["expired"] else "".join(c for c in result["log"] if c.isprintable() or c in "\n\t"))
+    else:
+        for j in result.get("jobs",[result]):
+            detail = "" if j["exit_code"] is None else " (exit " + str(j["exit_code"]) + ")"
+            print(f'#{j["id"]}  {j["state"]}{detail}  {j["label"]}  tree {j["tree"][:12]}  wake {j["wake"]}')
+    if action=="wait":
+        return 124 if live else 0 if result["state"]=="succeeded" else 1
+    return 0
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except (OSError,ValueError,http.client.HTTPException):
+        sys.exit("Job service unavailable. Check the host and use sc job list before retrying.")

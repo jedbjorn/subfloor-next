@@ -1,0 +1,515 @@
+//! Flat, per-run staging. Serve database snapshots by capability-checked ID,
+//! independent of worktree lifetime. No arbitrary path or HTML gets app authority.
+mod disk;
+
+use crate::runner::drive::Proof;
+use crate::{
+    Api, ApiError, App,
+    auth::{LOCAL, Operator},
+    bad, conflict, denied,
+};
+use axum::{
+    Json, Router,
+    extract::{Extension, Path, Query, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use std::{
+    io,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path as FsPath, PathBuf},
+};
+use tokio::{fs, io::AsyncReadExt};
+use uuid::Uuid;
+
+const MIB: u64 = 1024 * 1024;
+const MAX_TURN: u64 = 64 * MIB;
+const MAX_FILE: u64 = 32 * MIB;
+const MAX_STORE: i64 = 1024 * 1024 * 1024;
+const MAX_KEPT: i64 = 256 * 1024 * 1024;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/projects/{id}/outputs", get(list))
+        .route("/api/outputs/usage", get(usage))
+        .route("/api/outputs/disk", post(disk::report))
+        .route("/api/outputs/{id}", get(open))
+        .route("/api/outputs/{id}/keep", post(keep))
+}
+
+// Count stored bytes, including any awaiting the existing expiry sweep.
+// The two sums match the partial indexes and octet_length doesn't fetch
+// external TOAST data.
+async fn totals(db: &mut PgConnection) -> sqlx::Result<(i64, i64)> {
+    let (temporary, kept) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT (SELECT coalesce(sum(octet_length(bytes)),0) FROM outputs
+                   WHERE bytes IS NOT NULL AND kept_at IS NULL),
+                (SELECT coalesce(sum(octet_length(bytes)),0) FROM outputs
+                   WHERE kept_at IS NOT NULL)",
+    )
+    .fetch_one(db)
+    .await?;
+    Ok((temporary + kept, kept))
+}
+
+// All growing writes take the same transaction lock before measuring. Use a
+// separate statement for a fresh snapshot after a concurrent writer commits.
+async fn budget(tx: &mut PgConnection) -> sqlx::Result<(i64, i64)> {
+    sqlx::query("SELECT pg_advisory_xact_lock(1820103372)")
+        .execute(&mut *tx)
+        .await?;
+    let (used, kept) = totals(tx).await?;
+    Ok((MAX_STORE - used, MAX_KEPT - kept))
+}
+
+async fn usage(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    let mut db = app.db.acquire().await?;
+    let (bytes, kept_bytes) = totals(&mut db).await?;
+    Ok(Json(json!({
+        "bytes":bytes, "limit":MAX_STORE, "kept_bytes":kept_bytes, "kept_limit":MAX_KEPT
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Filters {
+    kind: Option<String>,
+    status: Option<String>,
+    sort: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+}
+
+async fn list(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(project): Path<Uuid>,
+    Query(q): Query<Filters>,
+) -> Api {
+    let limit = q.limit.unwrap_or(40);
+    if !(1..=50).contains(&limit)
+        || !matches!(
+            q.kind.as_deref(),
+            None | Some("image" | "video" | "deck" | "markdown")
+        )
+        || !matches!(
+            q.status.as_deref(),
+            None | Some("kept" | "expiring" | "day")
+        )
+        || !matches!(
+            q.sort.as_deref(),
+            None | Some("recent" | "expires" | "size")
+        )
+    {
+        return Err(bad(
+            "Choose a supported filter, order and page size from 1 to 50.",
+        ));
+    }
+    let page = sqlx::query_scalar(include_str!("outputs.sql"))
+        .bind(project)
+        .bind(login)
+        .bind(q.kind)
+        .bind(q.status)
+        .bind(q.sort)
+        .bind(i64::from(limit))
+        .bind(i64::from(q.offset.unwrap_or_default()))
+        .fetch_one(&app.db)
+        .await?;
+    Ok(Json(page))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Retention {
+    keep: bool,
+    kept_at: Option<String>,
+    #[serde(default)]
+    confirm_expired: bool,
+}
+
+async fn keep(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<Retention>,
+) -> Api {
+    if request.keep == request.kept_at.is_some() || (request.keep && request.confirm_expired) {
+        return Err(bad(
+            "Release requires the current Keep date. Refresh the output.",
+        ));
+    }
+    let mut tx = app.db.begin().await?;
+    let current = sqlx::query_scalar::<_, Value>(
+        "SELECT output_info(o.id,o.name,o.kind,o.expires_at,o.kept_at,o.drive_round,
+                octet_length(o.bytes),r.status NOT IN ('queued','running'))
+         FROM outputs o JOIN runs r ON r.id=o.run_id
+         JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE o.id=$1 AND c.owner_login=$2 FOR UPDATE OF o FOR SHARE OF m",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !current["drive_round"].is_null() {
+        return Err(conflict(
+            "Live drive proof expires after 24 hours. Download it to keep a copy.",
+        ));
+    }
+    let held = current["kept_at"].as_str();
+    if held.is_some() == request.keep {
+        // A retry can observe its own successful write, even after expiry.
+        return Ok(Json(current));
+    }
+    if request.keep {
+        if current["expired"] == true {
+            return Err(gone());
+        }
+        if current["can_keep"] != true {
+            return Err(conflict(
+                "Wait for this run to finish before keeping the file.",
+            ));
+        }
+        let (space, allowance) = budget(&mut tx).await?;
+        if space < 0 {
+            return Err(conflict(
+                "The server is over its 1 GiB output limit. Download this file or try again after routine proof expires.",
+            ));
+        }
+        if current["size"].as_i64().unwrap() > allowance {
+            return Err(conflict(
+                "Keeping this file would exceed the 256 MiB server limit for kept outputs. Download it or release another kept file.",
+            ));
+        }
+    } else if held != request.kept_at.as_deref() {
+        return Err(conflict(
+            "This file was kept again. Refresh before releasing it.",
+        ));
+    }
+
+    // Recheck the clock *after* waiting for the row, membership and quota.
+    // A crossing during Release cannot silently turn a return to the original
+    // deadline into immediate loss. Use one timestamp for both decisions.
+    let result = sqlx::query_scalar::<_, Value>(
+        "UPDATE outputs SET kept_at=CASE WHEN $2 THEN statement_timestamp() END,
+            bytes=CASE WHEN expires_at>statement_timestamp() THEN bytes END
+         WHERE id=$1 AND (expires_at>statement_timestamp() OR $3)
+         RETURNING output_info(id,name,kind,expires_at,kept_at,drive_round,octet_length(bytes),true)",
+    )
+    .bind(id)
+    .bind(request.keep)
+    .bind(request.confirm_expired)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| if request.keep { gone() } else {
+        conflict("The original expiry has passed. Refresh and confirm to remove this file immediately.")
+    })?;
+    tx.commit().await?;
+    if result["expired"] == true {
+        app.markdown.release_output(id);
+    }
+    app.private_changed(&login);
+    Ok(Json(result))
+}
+
+fn format(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(
+        match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+            "png" => ("image", "image/png"),
+            "webp" => ("image", "image/webp"),
+            "jpg" | "jpeg" => ("image", "image/jpeg"),
+            "gif" => ("image", "image/gif"),
+            "mp4" => ("video", "video/mp4"),
+            "webm" => ("video", "video/webm"),
+            "md" | "markdown" => ("markdown", "text/plain; charset=utf-8"),
+            "html" | "htm" => ("deck", "text/html; charset=utf-8"),
+            _ => return None,
+        },
+    )
+}
+
+fn directory(path: &FsPath) -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+fn at(file: &std::fs::File) -> PathBuf {
+    use std::os::fd::AsRawFd;
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+// Keep proof files distinct from ordinary developer attachments. Validate
+// again on the server, including replies from a paired runner. No active
+// document types or paths from the dev machine are accepted here.
+pub(crate) fn proof_format(name: &str, data: &[u8]) -> Option<(&'static str, &'static str)> {
+    if name.is_empty()
+        || name.len() > 180
+        || name.starts_with('.')
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':'))
+    {
+        return None;
+    }
+    let (kind, mime) = format(name)?;
+    let supported = match mime {
+        "image/png" => data.starts_with(b"\x89PNG\r\n\x1a\n") && data.get(12..16) == Some(b"IHDR"),
+        "image/jpeg" => data.starts_with(b"\xff\xd8\xff"),
+        "image/gif" => data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a"),
+        "image/webp" => data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP"),
+        "video/webm" => data.starts_with(b"\x1a\x45\xdf\xa3"),
+        "video/mp4" => data.get(4..8) == Some(b"ftyp"),
+        _ => false,
+    };
+    supported.then_some((kind, mime))
+}
+
+pub(crate) async fn proofs(
+    app: &App,
+    run: Uuid,
+    round: usize,
+    files: Vec<(String, Vec<u8>)>,
+    acceptance: Option<Uuid>,
+) -> anyhow::Result<(Vec<Proof>, bool)> {
+    let mut tx = app.db.begin().await?;
+    let mut skipped = false;
+    let mut saved = Vec::new();
+    let (mut remaining, _) = budget(&mut tx).await?;
+    for (name, data) in files {
+        let Some((kind, mime)) = proof_format(&name, &data) else {
+            skipped = true;
+            continue;
+        };
+        let size = data.len() as i64;
+        if size > remaining {
+            skipped = true;
+            continue;
+        }
+        let name = match acceptance {
+            Some(id) => format!("integration-{id}-{name}"),
+            None => format!("drive-{round}-{name}"),
+        };
+        let (id, sha256) = sqlx::query_as::<_, (Uuid, String)>(
+            "INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,drive_round,acceptance_id)
+            VALUES($1,$2,$3,$4,$5,statement_timestamp()+interval '24 hours',$6,$7) RETURNING id,encode(sha256(bytes),'hex')",
+        )
+        .bind(run)
+        .bind(&name)
+        .bind(kind)
+        .bind(mime)
+        .bind(data)
+        .bind(i32::try_from(round)?)
+        .bind(acceptance)
+        .fetch_one(&mut *tx)
+        .await?;
+        remaining -= size;
+        saved.push(Proof {
+            id,
+            name,
+            kind: kind.into(),
+            sha256,
+        });
+    }
+    tx.commit().await?;
+    Ok((saved, skipped))
+}
+
+pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> {
+    let root = directory(tree)?;
+    let parent = match directory(&at(&root).join(".subfloor-outputs")) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let folder = match directory(&at(&parent).join(rid.to_string())) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut list = fs::read_dir(at(&folder)).await?;
+    let mut left = MAX_TURN;
+    let mut count = 0;
+    let mut skipped = false;
+    while let Some(entry) = list.next_entry().await? {
+        count += 1;
+        if count > 24 {
+            skipped = true;
+            break;
+        }
+        let Ok(name) = entry.file_name().into_string() else {
+            skipped = true;
+            continue;
+        };
+        let Some((kind, mime)) = format(&name) else {
+            skipped = true;
+            continue;
+        };
+        if name.starts_with('.')
+            || name.chars().any(|c| c.is_control())
+            || !entry.file_type().await?.is_file()
+        {
+            skipped = true;
+            continue;
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(entry.path())
+            .await?;
+        let meta = file.metadata().await?;
+        let max = left.min(if kind == "markdown" { MIB } else { MAX_FILE });
+        if meta.nlink() != 1 || !meta.is_file() || meta.len() == 0 || meta.len() > max {
+            skipped = true;
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        file.take(max + 1).read_to_end(&mut bytes).await?;
+        if bytes.len() as u64 != meta.len() {
+            skipped = true;
+            continue;
+        }
+        // Never hold the host budget while reading untrusted worktree files.
+        // Remove a staging file only after its individual commit succeeds.
+        let mut tx = app.db.begin().await?;
+        let (remaining, _) = budget(&mut tx).await?;
+        left = left.min(remaining.max(0) as u64);
+        if meta.len() > left {
+            skipped = true;
+            continue;
+        }
+        sqlx::query("INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
+            VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '24 hours' ELSE interval '7 days' END)")
+            .bind(rid).bind(&name).bind(kind).bind(mime).bind(bytes).execute(&mut *tx).await?;
+        tx.commit().await?;
+        left -= meta.len();
+        fs::remove_file(entry.path()).await?;
+    }
+    let _ = fs::remove_dir(at(&parent).join(rid.to_string())).await;
+    anyhow::ensure!(
+        !skipped,
+        "Some files exceeded publishing limits or were unsupported and remain in the worktree"
+    );
+    Ok(())
+}
+
+pub async fn expire(app: &App) -> Result<(), sqlx::Error> {
+    let owners = sqlx::query_scalar::<_, String>(
+        "WITH expired AS (
+            UPDATE outputs SET bytes=NULL WHERE kept_at IS NULL AND expires_at<=now()
+                AND bytes IS NOT NULL RETURNING run_id)
+         SELECT DISTINCT c.owner_login FROM expired e JOIN runs r ON r.id=e.run_id
+         JOIN conversations c ON c.id=r.conversation_id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for login in owners {
+        app.private_changed(&login);
+    }
+    Ok(())
+}
+
+fn byte_range(raw: &str, n: usize) -> Option<(usize, usize)> {
+    let (a, b) = raw.strip_prefix("bytes=")?.split_once('-')?;
+    let start = if a.is_empty() {
+        n.saturating_sub(b.parse().ok()?)
+    } else {
+        a.parse().ok()?
+    };
+    let end = if b.is_empty() || a.is_empty() {
+        n.checked_sub(1)?
+    } else {
+        b.parse::<usize>().ok()?.min(n.checked_sub(1)?)
+    };
+    (start <= end).then_some((start, end))
+}
+
+fn gone() -> ApiError {
+    ApiError(
+        StatusCode::GONE,
+        "This output has expired. The run summary is still available.".into(),
+    )
+}
+
+async fn open(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    method: Method,
+    h: HeaderMap,
+) -> Api<Response> {
+    let (kind,mime,size)=sqlx::query_as::<_,(String,String,Option<i32>)>("SELECT o.kind,o.mime,
+        CASE WHEN o.kept_at IS NOT NULL OR o.expires_at>now() THEN octet_length(o.bytes) END FROM outputs o JOIN runs r ON r.id=o.run_id
+        JOIN conversations c ON r.conversation_id=c.id JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+        WHERE o.id=$1 AND c.owner_login=$2").bind(id).bind(&login).fetch_one(&app.db).await?;
+    let size = size.ok_or_else(gone)? as usize;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, mime.parse().unwrap());
+    headers.insert(header::ACCEPT_RANGES, "bytes".parse().unwrap());
+    headers.insert(header::CONTENT_SECURITY_POLICY,if kind=="deck"{
+        "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    }else{"sandbox; default-src 'none'; frame-ancestors 'self'"}.parse().unwrap());
+    let (code, start, len) = if let Some(range) = h.get(header::RANGE).filter(|_| kind == "video") {
+        let Some((start, end)) = range.to_str().ok().and_then(|r| byte_range(r, size)) else {
+            headers.insert(
+                header::CONTENT_RANGE,
+                format!("bytes */{size}").parse().unwrap(),
+            );
+            return Ok((StatusCode::RANGE_NOT_SATISFIABLE, headers).into_response());
+        };
+        headers.insert(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{size}").parse().unwrap(),
+        );
+        (StatusCode::PARTIAL_CONTENT, start, end - start + 1)
+    } else {
+        (StatusCode::OK, 0, size)
+    };
+    if method == Method::HEAD {
+        headers.insert(header::CONTENT_LENGTH, len.to_string().parse().unwrap());
+        return Ok((code, headers).into_response());
+    }
+    let bytes = sqlx::query_scalar::<_, Vec<u8>>(
+        "SELECT substring(o.bytes FROM $2 FOR $3) FROM outputs o JOIN runs r ON r.id=o.run_id
+         JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE o.id=$1 AND c.owner_login=$4 AND (o.kept_at IS NOT NULL OR o.expires_at>now())
+            AND o.bytes IS NOT NULL",
+    )
+    .bind(id)
+    .bind(start as i32 + 1)
+    .bind(len as i32)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(gone)?;
+    Ok((code, headers, bytes).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounds() {
+        assert_eq!(byte_range("bytes=2-22", 8), Some((2, 7)));
+        assert_eq!(byte_range("bytes=-3", 8), Some((5, 7)));
+        assert_eq!(byte_range("bytes=0-", 8), Some((0, 7)));
+        for range in [
+            "bytes=8-",
+            "bytes=5-3",
+            "bytes=-0",
+            "bytes=-",
+            "bytes=1-2,3-4",
+            "garbage",
+        ] {
+            assert!(byte_range(range, 8).is_none());
+        }
+    }
+}

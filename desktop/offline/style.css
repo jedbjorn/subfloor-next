@@ -1,0 +1,37 @@
+:root {
+  color-scheme: dark;
+  font: 15px/1.6 system-ui, sans-serif;
+  color: #ebebf0;
+  background: #141417;
+}
+body {
+  margin: 0;
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+}
+main {
+  padding: 2rem;
+  max-width: 24rem;
+  text-align: center;
+}
+h1 {
+  margin: 1rem 0 0;
+  font-weight: 600;
+  font-size: 1.4rem;
+  letter-spacing: -0.02em;
+}
+div { animation: reveal 0s 1.5s backwards; }
+@keyframes reveal { from { visibility: hidden; } }
+p { color: #c1c1cc; }
+code { color: #ebebf0; }
+a {
+  display: inline-block;
+  padding: .5rem 1rem;
+  border-radius: 6px;
+  background: #7cb2ff;
+  color: #101013;
+  font-weight: 600;
+  text-decoration: none;
+}
+a:hover { background: #a2caff; }

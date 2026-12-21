@@ -1,0 +1,1276 @@
+pub(crate) mod defaults;
+pub(crate) mod repository;
+mod sprint;
+
+use crate::{
+    Api, ApiError, App,
+    auth::{LOCAL, Operator},
+    bad, conflict, denied,
+};
+use axum::{
+    Json,
+    extract::{Extension, Path, Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+type Actor = Extension<Operator>;
+fn ok() -> Api {
+    Ok(Json(json!({"ok":true})))
+}
+pub(crate) fn text(s: &str, limit: usize) -> Result<&str, ApiError> {
+    let s = s.trim();
+    if s.is_empty() || s.len() > limit || s.contains('\0') {
+        Err(bad("Value is empty, invalid or too long."))
+    } else {
+        Ok(s)
+    }
+}
+pub(crate) async fn access(app: &App, id: Uuid, login: &str, admin: bool) -> Api<()> {
+    let role = sqlx::query_scalar::<_, String>(
+        "SELECT role FROM members WHERE project_id=$1 AND login=$2",
+    )
+    .bind(id)
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    if admin && role != "admin" {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+pub async fn status(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
+    let result=sqlx::query_scalar::<_,Value>("
+        WITH commands AS (
+            SELECT count(*) FILTER(WHERE j.state IN ('queued','running')) AS working,
+                   count(*) FILTER(WHERE j.state IN ('failed','timed_out','lost')
+                        AND coalesce(r.job_wake,'off') IN ('off','skipped')) AS attention
+            FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
+            LEFT JOIN runs r ON r.id=j.source_run
+            WHERE j.owner_login=$1 AND (j.finished_at IS NULL OR j.finished_at>now()-interval '24 hours')),
+        private_status AS (
+            SELECT i.status FROM check_in i WHERE i.owner_login=$1
+            UNION ALL SELECT 'blocked' FROM pending_questions WHERE owner_login=$1)
+        SELECT jsonb_build_object(
+            'running',count(*) FILTER(WHERE status IN ('queued','running'))+(SELECT working FROM commands)
+                +(SELECT count(*) FROM acceptance_checks a JOIN members m ON m.project_id=a.project_id
+                    AND m.login=a.login WHERE a.login=$1 AND a.status IN ('queued','running')),
+            'action_needed',count(*) FILTER(WHERE status IN ('failed','blocked'))+(SELECT attention FROM commands))
+        FROM private_status")
+        .bind(login).fetch_one(&app.db).await?;
+    Ok(Json(result))
+}
+
+// Personal project badges use Check in's latest-turn and dismissal rules.
+// Only the drawer requests these summaries, independently of state polling.
+pub async fn project_badges(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
+    let result = sqlx::query_scalar::<_, Value>(
+        "WITH signals AS (
+            SELECT project_id,CASE WHEN question IS NOT NULL OR status IN ('failed','blocked')
+                THEN 3 ELSE 2 END AS priority
+            FROM check_in WHERE owner_login=$1 AND project_id IS NOT NULL
+            UNION ALL
+            SELECT project_id,3 FROM pending_questions WHERE owner_login=$1
+            UNION ALL
+            SELECT j.project_id,CASE WHEN j.state IN ('queued','running') THEN 2
+                WHEN j.state='succeeded' THEN 1 ELSE 3 END
+            FROM background_jobs j JOIN members m ON m.project_id=j.project_id AND m.login=j.owner_login
+            LEFT JOIN runs r ON r.id=j.source_run
+            WHERE j.owner_login=$1 AND (
+                j.state IN ('queued','running')
+                OR (j.finished_at>now()-interval '24 hours' AND
+                    (j.state='succeeded' OR (j.state IN ('failed','timed_out','lost')
+                        AND coalesce(r.job_wake,'off') IN ('off','skipped')))))
+            UNION ALL
+            SELECT a.project_id,CASE WHEN a.status IN ('queued','running') THEN 2
+                WHEN a.status='passed' THEN 1 ELSE 3 END
+            FROM acceptance_checks a
+            JOIN members m ON m.project_id=a.project_id AND m.login=a.login
+            JOIN runs r ON r.id=a.run_id
+            JOIN conversations c ON c.id=r.conversation_id AND c.project_id=a.project_id
+                AND c.owner_login=a.login
+            WHERE a.login=$1 AND (
+                a.status IN ('queued','running')
+                OR (a.status IN ('failed','blocked','passed') AND NOT a.cancel_requested
+                    AND a.finished_at>now()-interval '24 hours'))
+            AND NOT EXISTS (SELECT FROM acceptance_checks newer WHERE newer.run_id=a.run_id
+                AND newer.login=a.login AND (newer.created_at,newer.id)>(a.created_at,a.id))
+            UNION ALL
+            SELECT c.project_id,1 FROM conversations c
+            JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+            JOIN LATERAL (
+                SELECT status,finished_at FROM runs WHERE conversation_id=c.id
+                ORDER BY created_at DESC,id DESC LIMIT 1
+            ) r ON r.status IN ('complete','verified') AND r.finished_at>now()-interval '24 hours'
+            WHERE c.owner_login=$1
+        ), priorities AS (
+            SELECT project_id,max(priority) AS priority FROM signals GROUP BY project_id
+        )
+        SELECT coalesce(jsonb_object_agg(m.project_id,CASE s.priority
+            WHEN 3 THEN 'attention' WHEN 2 THEN 'running' WHEN 1 THEN 'finished' ELSE 'idle' END),'{}')
+        FROM members m LEFT JOIN priorities s ON s.project_id=m.project_id WHERE m.login=$1",
+    )
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+pub struct Selection {
+    project: Option<Uuid>,
+    conversation: Option<Uuid>,
+    review: Option<Uuid>,
+    output: Option<Uuid>,
+}
+
+fn unavailable_link() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "This chat, review or output is unavailable. Check the link and your project access."
+            .into(),
+    )
+}
+
+pub async fn state(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Extension(crate::auth::LocalConnection(local)): Extension<crate::auth::LocalConnection>,
+    Query(sel): Query<Selection>,
+) -> Api {
+    let db = &app.db;
+    let rows = sqlx::query_as::<_, (Uuid, Value)>(
+        "SELECT p.id,to_jsonb(p)||jsonb_build_object('role',m.role,'dev_paused',s.paused,
+          'check_labels',jsonb_path_query_array(e.named_checks,'$[*].label'),
+          'active_jobs',(SELECT count(*) FROM background_jobs j WHERE j.project_id=p.id
+              AND j.owner_login=m.login AND j.state IN ('queued','running')),
+          'shared',EXISTS(SELECT FROM members a WHERE a.project_id=p.id AND a.login<>'local'))
+        FROM projects p JOIN members m ON m.project_id=p.id
+        JOIN machine_maintenance s ON s.machine_id=p.machine_id
+        JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
+        WHERE m.login=$1 ORDER BY p.created_at",
+    )
+    .bind(&login)
+    .fetch_all(db)
+    .await?;
+    // Explicit links must resolve to their own chat, even if it is outside
+    // the recent list. Missing and unauthorized IDs look the same.
+    let (pid, selected, target) =
+        if sel.conversation.is_some() || sel.review.is_some() || sel.output.is_some() {
+            if sel.review.is_some() && sel.output.is_some() {
+                return Err(bad("Open one review or output at a time."));
+            }
+            let (pid, cid, target) = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>)>(
+                "WITH linked AS (
+                SELECT id,conversation_id FROM runs
+                WHERE id=coalesce($3::uuid,(SELECT run_id FROM outputs WHERE id=$4))
+                AND ($3 IS NULL OR kind<>'ask'))
+             SELECT c.project_id,c.id,l.id FROM conversations c
+             JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+             LEFT JOIN linked l ON l.conversation_id=c.id
+             WHERE c.owner_login=$1 AND c.id=coalesce($2::uuid,(SELECT conversation_id FROM linked))
+             AND ($5::uuid IS NULL OR c.project_id=$5)
+             AND (($3 IS NULL AND $4 IS NULL) OR l.id IS NOT NULL)",
+            )
+            .bind(&login)
+            .bind(sel.conversation)
+            .bind(sel.review)
+            .bind(sel.output)
+            .bind(sel.project)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(unavailable_link)?;
+            (Some(pid), Some(cid), target)
+        } else {
+            let pid = sel
+                .project
+                .filter(|id| rows.iter().any(|r| r.0 == *id))
+                .or_else(|| rows.first().map(|r| r.0));
+            (pid, None, None)
+        };
+    let invitations = crate::sharing::inbox(&app, &login).await?;
+    let projects: Vec<_> = rows.into_iter().map(|r| r.1).collect();
+    let delivery_defaults = match pid {
+        Some(id) => Some(defaults::current(db, id, &login).await?),
+        None => None,
+    };
+    let prefs = sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,'history_kib',history_kib,
+           'converter_profile',converter_profile,'converter_style',converter_style,
+           'converter_direct',converter_direct) FROM operators WHERE login=$1",
+    )
+    .bind(&login)
+    .fetch_one(db)
+    .await?;
+    let presets = sqlx::query_scalar::<_, Value>(
+        "SELECT to_jsonb(p)-'login'-'project_id'-'follow_revision'
+             || CASE WHEN follow_revision IS NULL THEN '{}'::jsonb
+                     ELSE '{\"follow_latest\":true}'::jsonb END FROM model_presets p
+         WHERE project_id=$1 AND login=$2 ORDER BY role, workload",
+    )
+    .bind(pid)
+    .bind(&login)
+    .fetch_all(db)
+    .await?;
+    // Reserve a slot for the selected chat without sorting every thread.
+    // Pick its latest turn before looking up the label. Keep the unique run
+    // lookup separate from the scope checks even without label statistics.
+    let rows=sqlx::query_as::<_,(Uuid,Value)>("WITH threads AS (
+        (SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id IS DISTINCT FROM $3
+         ORDER BY updated_at DESC LIMIT (CASE WHEN $3::uuid IS NULL THEN 500 ELSE 499 END))
+        UNION ALL
+        SELECT * FROM conversations WHERE owner_login=$1 AND project_id=$2 AND id=$3)
+        SELECT c.id,(to_jsonb(c)-'owner_login')||jsonb_strip_nulls(to_jsonb(last_turn)) FROM threads c
+        JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+        JOIN LATERAL (SELECT status,kind,w.work_ref,w.feature_ref,setup,CASE WHEN status='running' THEN id END AS running_id,
+            CASE WHEN NOT question_set_aside THEN question END AS question,
+            CASE WHEN input_open THEN (SELECT q.id FROM pending_questions q WHERE q.run_id=r.id) END AS live_question_id,
+            CASE WHEN input_open AND live_message<>'' THEN left(live_message,240)
+                 WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
+                 WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
+                 ELSE answer END AS preview
+            FROM (SELECT id,job_parent,status,kind,setup_grant IS NOT NULL AS setup,
+                         question_set_aside,question,input_open,live_message,progress,answer
+                  FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
+            LEFT JOIN LATERAL (
+                SELECT * FROM work_references WHERE run_id=coalesce(r.job_parent,r.id) LIMIT 1
+            ) w ON w.conversation_id=c.id AND w.project_id=c.project_id AND w.owner_login=c.owner_login
+        ) last_turn ON true
+        ORDER BY c.updated_at DESC")
+        .bind(&login).bind(pid).bind(selected).fetch_all(db).await?;
+    if let Some(cid) = selected
+        && !rows.iter().any(|r| r.0 == cid)
+    {
+        return Err(unavailable_link());
+    }
+    let cid = selected.or_else(|| rows.first().map(|r| r.0));
+    let threads: Vec<_> = rows.into_iter().map(|r| r.1).collect();
+    let decisions = sqlx::query_scalar::<_, Value>(
+        "SELECT to_jsonb(d)||jsonb_build_object('number',n.number,'title',decision_title(d.body),
+             'previous',(SELECT jsonb_build_object('id',p.id,'number',pn.number,'title',decision_title(p.body))
+                 FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
+                 WHERE p.id=d.supersedes AND p.project_id=d.project_id))
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+         JOIN members m ON m.project_id=d.project_id AND m.login=$2
+         WHERE d.project_id=$1 AND d.status IN ('active','proposed')
+         ORDER BY d.created_at DESC,d.id LIMIT 500",
+    )
+    .bind(pid)
+    .bind(&login)
+    .fetch_all(db)
+    .await?;
+    let runs = turns(db, cid, pid, &login, None, None, None).await?;
+    // Keep an isolated historical turn out of the contiguous paging window.
+    let linked_run = if let Some(id) = target
+        && !runs.iter().any(|r| r["id"] == id.to_string())
+    {
+        Some(
+            turns(db, cid, pid, &login, None, None, Some(id))
+                .await?
+                .pop()
+                .ok_or_else(unavailable_link)?,
+        )
+    } else {
+        None
+    };
+    let sprints = turns(db, cid, pid, &login, Some("sprint"), None, None).await?;
+    let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
+    let (now, questions) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
+         FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
+    )
+    .bind(&login)
+    .fetch_one(db)
+    .await?;
+    let opencode = crate::connections::opencode(&app, &login).await;
+    Ok(Json(
+        json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
+        "decisions":decisions,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"can_maintain":login==LOCAL && local,
+        "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
+        "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
+        "runs":runs,"linked_run":linked_run,"sprints":sprints,
+        "mini_sprints":minis,"server_ms":now,"questions":questions}),
+    ))
+}
+
+async fn turns(
+    db: &sqlx::PgPool,
+    cid: Option<Uuid>,
+    pid: Option<Uuid>,
+    login: &str,
+    board: Option<&str>,
+    before: Option<Uuid>,
+    target: Option<Uuid>,
+) -> Api<Vec<Value>> {
+    Ok(sqlx::query_scalar::<_, Value>(include_str!("turns.sql"))
+        .bind(cid)
+        .bind(pid)
+        .bind(login)
+        .bind(board)
+        .bind(before)
+        .bind(target)
+        .fetch_all(db)
+        .await?
+        .into_iter()
+        .map(crate::progress::project)
+        .collect())
+}
+
+#[derive(Deserialize)]
+pub struct Project {
+    #[serde(default)]
+    create: bool,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    dev: String,
+    #[serde(default)]
+    verify: String,
+    target_id: Option<Uuid>,
+    registration: Option<crate::environments::Registration>,
+    environment_revision: Option<i64>,
+}
+impl Project {
+    fn validate(&mut self) -> Api<()> {
+        if self.mode.is_empty() {
+            self.mode = "solo".into()
+        }
+        if !matches!(self.mode.as_str(), "solo" | "team") {
+            return Err(bad("Choose Solo or Team."));
+        }
+        self.name = text(&self.name, 120)?.into();
+        if let Some(registration) = &self.registration {
+            registration.validate()?;
+        }
+        self.dev = if self.dev.trim().is_empty() {
+            "Local"
+        } else {
+            text(&self.dev, 200)?
+        }
+        .into();
+        if self.verify.contains('\0') || self.verify.len() > 8192 {
+            return Err(bad("Verification command is too long or invalid."));
+        }
+        self.verify = self.verify.trim().into();
+        Ok(())
+    }
+}
+
+pub async fn add_project(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Json(mut p): Json<Project>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    let path = std::path::Path::new(text(&p.path, 4096)?);
+    if !path.is_absolute() {
+        return Err(bad("Use an absolute path on the Subfloor host."));
+    }
+    let root = if p.create {
+        let parent = path.parent().ok_or_else(|| bad("Choose a new folder."))?;
+        let leaf = path
+            .file_name()
+            .ok_or_else(|| bad("Choose a new folder."))?;
+        tokio::fs::canonicalize(parent)
+            .await
+            .map_err(|_| bad("Create the parent folder first."))?
+            .join(leaf)
+    } else {
+        tokio::fs::canonicalize(path)
+            .await
+            .map_err(|_| bad("Directory unavailable on this host."))?
+    };
+    if root.starts_with(&app.cfg.state) || app.cfg.state.starts_with(&root) {
+        return Err(bad(
+            "Choose a folder outside Subfloor’s private state directory.",
+        ));
+    }
+    if p.name.trim().is_empty() {
+        p.name = root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+    }
+    p.validate()?;
+    // Reserve the project and its first machine before creating a new checkout.
+    // A conflicting connection or folder should leave no new files behind.
+    let mut tx = app.db.begin().await?;
+    let id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO projects (name,path,mode,dev,verify)
+        VALUES ($1,$2,$3,$4,$5) RETURNING id",
+    )
+    .bind(&p.name)
+    .bind(root.to_str().ok_or_else(|| bad("Path must be UTF-8"))?)
+    .bind(&p.mode)
+    .bind(&p.dev)
+    .bind(&p.verify)
+    .fetch_one(&mut *tx)
+    .await?;
+    crate::environments::initialize(&mut tx, id).await?;
+    crate::environments::project_target(
+        &mut tx,
+        id,
+        true,
+        &p.dev,
+        &p.verify,
+        p.target_id,
+        p.registration.as_ref(),
+    )
+    .await?;
+    if p.create {
+        tokio::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .await
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    conflict(
+                        "Folder already exists. Open the existing repository or choose a new path.",
+                    )
+                } else {
+                    bad("Unable to create that folder on the host.")
+                }
+            })?;
+        crate::runner::init_repo(&root).await.map_err(|_|bad("Created the folder, but Git initialization failed. Check the directory on the host."))?;
+    }
+    if !root.join(".git").exists() {
+        return Err(bad("Choose the root of a Git repository."));
+    }
+    crate::runner::validate_repo(&root)
+        .await
+        .map_err(|_| bad("Choose a Git repository with at least one commit."))?;
+    let mut value =
+        sqlx::query_scalar::<_, Value>("SELECT to_jsonb(p) FROM projects p WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("INSERT INTO members(project_id,login,role) VALUES($1,$2,'admin')")
+        .bind(id)
+        .bind(login)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    value["role"] = json!("admin");
+    app.changed();
+    Ok(Json(value))
+}
+
+pub async fn edit_project(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+    Json(mut p): Json<Project>,
+) -> Api {
+    access(&app, id, &login, true).await?;
+    p.validate()?;
+    let mut tx = app.db.begin().await?;
+    let rev = sqlx::query_scalar::<_, i64>(
+        "SELECT p.environment_revision FROM projects p JOIN members m ON m.project_id=p.id
+        WHERE p.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p, m",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    if p.environment_revision
+        .is_some_and(|expected| expected != rev)
+    {
+        return Err(conflict(
+            "The environment changed. Check the current target in Admin before editing.",
+        ));
+    }
+    crate::environments::project_target(
+        &mut tx,
+        id,
+        login == LOCAL,
+        &p.dev,
+        &p.verify,
+        p.target_id,
+        p.registration.as_ref(),
+    )
+    .await?;
+    let mut value = sqlx::query_scalar::<_, Value>(
+        "UPDATE projects SET name=$2,mode=$3 WHERE id=$1 RETURNING to_jsonb(projects)",
+    )
+    .bind(id)
+    .bind(&p.name)
+    .bind(&p.mode)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    value["role"] = json!("admin");
+    app.changed();
+    Ok(Json(value))
+}
+#[derive(Deserialize, serde::Serialize)]
+pub struct Turn {
+    request_id: Option<Uuid>,
+    // Omit false to preserve existing request hashes for advisory turns.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    setup: bool,
+    // Only the authenticated maintenance admission path may set this.
+    #[serde(skip)]
+    maintenance_base: Option<String>,
+    #[serde(skip)]
+    bot_pr: Option<crate::github::bot_pr::Source>,
+    #[serde(default)]
+    wake_on_jobs: bool,
+    conversation_id: Option<Uuid>,
+    prompt: String,
+    kind: String,
+    role: Option<String>,
+    selection: Option<crate::models::Selection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mixed_helpers: Option<Vec<crate::helpers::Choice>>,
+    reviewer: Option<crate::models::Selection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planner: Option<crate::models::Selection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repairs: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_units: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    live_drive: bool,
+    expected_environment_revision: Option<i64>,
+    expected_plan_revision: Option<i64>,
+    feature_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spec_review: Option<crate::planning::specs::Request>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_split: Option<crate::planning::splits::Request>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sprint_go: Option<sprint::Command>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    launch: Option<defaults::Launch>,
+}
+
+// The unique insert waits for a concurrent submit to commit or roll back.
+// On conflict use a new statement so the winning run is visible. Compare the
+// submitted choices before resolving mutable presets and project revisions.
+async fn reserve_run(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    turn: &Turn,
+    run: Uuid,
+) -> Api<Option<Json<Value>>> {
+    let Some(key) = turn.request_id else {
+        return Ok(None);
+    };
+    let payload = serde_json::to_vec(turn).expect("serializable run request");
+    let inserted = sqlx::query(
+        "INSERT INTO run_requests(project_id,login,request_id,payload_hash,run_id,sprint_go)
+         VALUES($1,$2,$3,sha256($4),$5,$6) ON CONFLICT (project_id,login,request_id) DO NOTHING",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(key)
+    .bind(&payload)
+    .bind(run)
+    .bind(turn.sprint_go.is_some())
+    .execute(&mut **tx)
+    .await?;
+    if inserted.rows_affected() > 0 {
+        return Ok(None);
+    }
+    let receipt = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',r.id,'conversation_id',c.id)
+         FROM run_requests q JOIN runs r ON r.id=q.run_id
+         JOIN conversations c ON c.id=r.conversation_id AND c.project_id=q.project_id AND c.owner_login=q.login
+         WHERE q.project_id=$1 AND q.login=$2 AND q.request_id=$3 AND q.payload_hash=sha256($4)",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(key)
+    .bind(payload)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| conflict("This request ID was already used for a different assignment."))?;
+    Ok(Some(Json(receipt)))
+}
+
+pub(crate) fn wants_references(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-subfloor-references")
+        .is_some_and(|v| v == "1")
+}
+
+pub async fn submit(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Extension(crate::auth::LocalConnection(local)): Extension<crate::auth::LocalConnection>,
+    Path(id): Path<Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(t): Json<Turn>,
+) -> Api {
+    if !local
+        && (matches!(t.sprint_go, Some(sprint::Command::Cli { .. }))
+            || matches!(t.launch, Some(defaults::Launch::Cli { .. })))
+    {
+        return Err(denied());
+    }
+    let mut tx = app.db.begin().await?;
+    let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
+    // Keep the original two-field receipt by default. A caller can request
+    // the same private labels on the first submit and any exact retry.
+    if wants_references(&headers) {
+        receipt.0 = sqlx::query_scalar(
+            "SELECT $1::jsonb||coalesce((
+                SELECT jsonb_strip_nulls(jsonb_build_object('work_ref',work_ref,'feature_ref',feature_ref))
+                FROM work_references WHERE project_id=$2 AND owner_login=$3
+                    AND run_id=($1->>'id')::uuid AND conversation_id=($1->>'conversation_id')::uuid
+             ),'{}'::jsonb)",
+        )
+        .bind(&receipt.0)
+        .bind(id)
+        .bind(&login)
+        .fetch_one(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    // Queue membership affects the visible position of other operators' turns.
+    app.changed();
+    Ok(receipt)
+}
+
+impl Turn {
+    pub(crate) fn maintenance(
+        prompt: String,
+        lead: crate::models::Lead,
+        base: String,
+        drive: bool,
+        bot_pr: Option<crate::github::bot_pr::Source>,
+    ) -> Self {
+        Self {
+            request_id: None,
+            setup: false,
+            maintenance_base: Some(base),
+            bot_pr,
+            mixed_helpers: None,
+            wake_on_jobs: false,
+            conversation_id: None,
+            prompt,
+            kind: "build".into(),
+            role: None,
+            selection: Some(crate::models::Selection::medium(Some(lead))),
+            reviewer: Some(crate::models::Selection::medium(None)),
+            planner: None,
+            repairs: Some(1),
+            max_units: None,
+            live_drive: drive,
+            expected_environment_revision: None,
+            expected_plan_revision: None,
+            feature_id: None,
+            spec_review: None,
+            stream_split: None,
+            sprint_go: None,
+            launch: None,
+        }
+    }
+}
+
+// Commit the run, its private conversation and any maintenance authorization
+// together. Both entry points share every membership, target and role check.
+pub(crate) async fn enqueue(
+    app: &App,
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    login: &str,
+    mut t: Turn,
+    rid: Uuid,
+) -> Api {
+    let (mode, dev, verify, environment, plan, admin_grant) =
+        sqlx::query_as::<_, (String, String, String, i64, i64, Option<Uuid>)>(
+            "SELECT p.mode,p.dev,p.verify,p.environment_revision,p.plan_revision,
+                    CASE WHEN m.role='admin' THEN m.grant_id END FROM projects p
+        JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2 FOR SHARE",
+        )
+        .bind(id)
+        .bind(login)
+        .fetch_one(&mut **tx)
+        .await?;
+    let setup_grant = if t.setup {
+        let grant = admin_grant.ok_or_else(denied)?;
+        if t.request_id.is_none_or(|key| key.is_nil())
+            || t.kind != "ask"
+            || t.role.as_deref().is_some_and(|role| role != "ADM")
+            || t.sprint_go.is_some()
+            || t.spec_review.is_some()
+            || t.stream_split.is_some()
+            || t.wake_on_jobs
+        {
+            return Err(bad("Send Manage from ADM with a request ID."));
+        }
+        Some(grant)
+    } else {
+        None
+    };
+    if let Some(receipt) = reserve_run(tx, id, login, &t, rid).await? {
+        return Ok(receipt);
+    }
+    let command = t.sprint_go.is_some();
+    let cli = matches!(t.launch, Some(defaults::Launch::Cli { .. }));
+    if cli && t.kind == "sprint" && !command {
+        return Err(bad("Use sf sprint with a project and a feature number."));
+    }
+    if let Some(go) = t.sprint_go.take() {
+        if mode != "team" {
+            return Err(bad("Sprints require Team mode."));
+        }
+        go.prepare(app, tx, id, login, &mut t).await?;
+    }
+    let launch = t.launch.take();
+    if let Some(launch) = &launch {
+        launch.prepare(app, tx, id, login, &mut t).await?;
+    }
+    let new_ask = mode == "team"
+        && t.kind == "ask"
+        && t.request_id.is_some()
+        && t.conversation_id.is_none()
+        && t.feature_id.is_none()
+        && t.prompt.is_empty()
+        && !t.wake_on_jobs
+        && t.max_units.is_none();
+    let source = if let Some(review) = &t.spec_review {
+        if !new_ask || t.role.as_deref() != Some("REV") || t.stream_split.is_some() {
+            return Err(bad("Send a spec review from Docs as a new Team REV Ask."));
+        }
+        Some(review.source(tx, id).await?)
+    } else if let Some(split) = &t.stream_split {
+        if !new_ask || t.role.as_deref() != Some("PLN") || t.expected_plan_revision.is_none() {
+            return Err(bad("Ask PLN for a split from the Team roadmap."));
+        }
+        Some(split.source(tx, id, login, rid).await?)
+    } else {
+        None
+    };
+    let prompt = match &source {
+        Some(source) => &*source.prompt,
+        None => text(&t.prompt, 32768)?,
+    };
+    if !matches!(t.kind.as_str(), "ask" | "build" | "sprint") {
+        return Err(bad("Select Ask, Build or Sprint."));
+    }
+    // The project lock pins the selected machine. Serialize new assignments
+    // with maintenance after honoring retries and before touching the chat.
+    if t.kind != "ask"
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT s.paused OR s.setup_until>statement_timestamp() FROM projects p JOIN machine_maintenance s ON s.machine_id=p.machine_id
+             WHERE p.id=$1 FOR SHARE OF s",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?
+    {
+        return Err(conflict(
+            "New Builds and Sprints are paused for maintenance or a setup test on this dev machine. Use Ask or contact your project admin.",
+        ));
+    }
+    if t.expected_environment_revision
+        .is_some_and(|seen| seen != environment)
+        || t.expected_plan_revision.is_some_and(|seen| seen != plan)
+    {
+        return Err(conflict(
+            "The plan or dev target changed. Review the current scope and check before launching.",
+        ));
+    }
+    let (cid, role) = if let Some(cid) = t.conversation_id {
+        sqlx::query_as::<_, (Uuid, String)>(
+            "UPDATE conversations SET updated_at=now() WHERE id=$1 AND project_id=$2
+            AND owner_login=$3 RETURNING id,role",
+        )
+        .bind(cid)
+        .bind(id)
+        .bind(login)
+        .fetch_one(&mut **tx)
+        .await?
+    } else {
+        let role = t.role.as_deref().unwrap_or("DEV");
+        if !matches!(role, "ADM" | "DEV") && !(mode == "team" && matches!(role, "REV" | "PLN")) {
+            return Err(bad("Role unavailable for this mode."));
+        }
+        // Generated review and split titles are already bounded by their
+        // source records. Preserve the full label, including the parent.
+        let title = source.as_ref().map_or_else(
+            || {
+                prompt
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .chars()
+                    .take(78)
+                    .collect::<String>()
+            },
+            |s| s.chat_title.clone(),
+        );
+        sqlx::query_as::<_,(Uuid,String)>("INSERT INTO conversations (project_id,owner_login,title,role) VALUES ($1,$2,$3,$4) RETURNING id,role")
+            .bind(id).bind(login).bind(title)
+            .bind(role).fetch_one(&mut **tx).await?
+    };
+    if (t.setup || t.role.as_deref() == Some("ADM")) && role != "ADM" {
+        return Err(bad("Choose an ADM conversation for this request."));
+    }
+    if launch.is_some()
+        && (t.role.as_ref() != Some(&role)
+            || (mode != "team" && matches!(role.as_str(), "PLN" | "REV")))
+    {
+        return Err(conflict(
+            "The chat role changed. Check the current conversation and project mode.",
+        ));
+    }
+    if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && mode != "team") {
+        return Err(bad("Build with DEV. Sprints require Team mode."));
+    }
+    let feature_id = if t.conversation_id.is_some() {
+        let (linked, last, active) = sqlx::query_as::<_, (Option<Uuid>, Uuid, bool)>(
+            "SELECT feature_id,id,status IN ('running','queued') FROM runs
+             WHERE conversation_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1",
+        )
+        .bind(cid)
+        .fetch_one(&mut **tx)
+        .await?;
+        if let Some(defaults::Launch::Preview(view)) = &launch
+            && (view.from_run != Some(last) || active)
+        {
+            return Err(conflict(
+                "This chat changed or is busy. Review the latest turn before sending.",
+            ));
+        }
+        if t.feature_id.is_some() && t.feature_id != linked {
+            return Err(bad("Start a separate chat for a different feature."));
+        }
+        linked
+    } else {
+        source.as_ref().map_or(t.feature_id, |s| s.feature_id)
+    };
+    let mut scope = None;
+    if let Some(feature) = feature_id {
+        if matches!(launch, Some(defaults::Launch::Preview(_)))
+            && t.kind != "ask"
+            && t.expected_plan_revision.is_none()
+        {
+            return Err(bad("Review the linked feature before launching."));
+        }
+        if t.kind == "sprint" {
+            sprint::reserve(tx, id, feature, command).await?;
+        }
+        scope = Some(crate::planning::snapshot(tx, id, feature, source.is_none()).await?);
+    }
+    let max_units = t.max_units.unwrap_or(1);
+    if !(1..=5).contains(&max_units) || (max_units > 1 && t.planner.is_none()) {
+        return Err(bad(
+            "Choose one to five work units. Multiple units require a planned Team sprint.",
+        ));
+    }
+    let mut delivery = None;
+    if let Some(reviewer) = t.reviewer.as_ref() {
+        if t.kind == "ask" || t.wake_on_jobs {
+            return Err(bad(
+                "Choose Build or Sprint without a separate job follow-up for independent review.",
+            ));
+        }
+        if verify.trim().is_empty() {
+            return Err(bad("Save a dev check before launching independent review."));
+        }
+        if t.planner.is_some() && t.kind != "sprint" {
+            return Err(bad("The planner handoff requires a Team sprint."));
+        }
+        let options = crate::delivery::Options {
+            reviewer,
+            planner: t.planner.as_ref(),
+            repairs: t.repairs,
+            max_units,
+            drive: t.live_drive,
+            quick: t.kind == "build",
+        };
+        let mut plan =
+            crate::delivery::plan(app, tx, id, login, feature_id, prompt, options).await?;
+        plan.maintenance_base = t.maintenance_base.clone();
+        plan.bot_pr = t.bot_pr.take();
+        delivery = Some(sqlx::types::Json(plan));
+    } else if t.live_drive || t.planner.is_some() || t.repairs.is_some() {
+        return Err(bad(
+            "Select an independent reviewer to authorize this handoff.",
+        ));
+    }
+    let decisions = delivery
+        .as_ref()
+        .and_then(|plan| plan.decision_ids.as_deref())
+        .unwrap_or_default();
+    sqlx::query("INSERT INTO runs
+        (conversation_id,prompt,kind,dev,verify,feature_id,feature_context,machine_id,environment_revision,packs,pack_versions,revit_year,delivery,id,session_decisions,named_checks,setup_grant)
+        SELECT $1,$2,$3,$4,$5,$6,$7,p.machine_id,p.environment_revision,e.packs,e.pack_versions,e.revit_year,$9,$10,$11,
+               CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12
+        FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
+        WHERE p.id=$8 RETURNING id")
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant)
+        .fetch_one(&mut **tx).await?;
+    if let Some(review) = &t.spec_review {
+        review.bind(tx, id, rid).await?;
+    }
+    let (lead, has_fallback) =
+        crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
+    if let Some(choices) = &t.mixed_helpers {
+        if t.request_id.is_none_or(|key| key.is_nil())
+            || t.kind != "build"
+            || role != "DEV"
+            || t.maintenance_base.is_some()
+            || t.wake_on_jobs
+            || lead.provider != "codex"
+            || has_fallback
+            || (!cli && !t.selection.as_ref().is_some_and(|s| s.has_preview()))
+        {
+            return Err(bad(
+                "Mixed helpers require a DEV Build with a confirmed Codex lead, no lead fallback and no job follow-up.",
+            ));
+        }
+        crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
+    }
+    if max_units > 1 && lead.provider == "opencode" {
+        return Err(bad("OpenCode requires a single work unit."));
+    }
+    if t.wake_on_jobs {
+        if t.kind == "ask" {
+            return Err(bad("Use Build or Sprint to request a job follow-up."));
+        }
+        sqlx::query(
+            "UPDATE runs SET wake_on_jobs=true WHERE id=$1 AND provider='codex' RETURNING id",
+        )
+        .bind(rid)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| bad("Job follow-ups require the Codex command tools."))?;
+    }
+    Ok(Json(json!({"id":rid,"conversation_id":cid})))
+}
+
+// Only the two transient text fields can be applied without reloading state.
+// An input boundary, cancellation or missing grant requires a full refresh.
+pub async fn activity(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('id',r.id,'conversation_id',c.id,'input_open',r.input_open,
+             'active_unit',r.delivery->'active_unit','progress',r.progress,'live_message',r.live_message)
+         FROM runs r JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='running' AND NOT r.cancel_requested",
+    )
+    .bind(id)
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok(Json(value))
+}
+
+pub async fn cancel(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let changed=sqlx::query("UPDATE runs SET cancel_requested=true,
+        progress=CASE status WHEN 'queued' THEN 'Cancelled' ELSE 'Stopping…' END,
+        finished_at=CASE status WHEN 'queued' THEN now() END,
+        status=CASE status WHEN 'queued' THEN 'cancelled' ELSE 'running' END
+        FROM conversations c
+        WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2 AND status IN ('queued','running')
+          AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
+               OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))")
+        .bind(login).bind(id).bind(LOCAL).execute(&app.db).await?;
+    if changed.rows_affected() == 0 {
+        return Err(conflict("No active run to cancel."));
+    }
+    app.changed();
+    ok()
+}
+
+#[derive(Deserialize)]
+pub struct Patch {
+    round: Option<i32>,
+}
+
+pub async fn patch(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+    Query(query): Query<Patch>,
+) -> Api<Response> {
+    let diff = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT CASE WHEN $3::int IS NULL OR jsonb_array_length(r.delivery->'rounds')=$3
+            THEN nullif(r.diff,'') ELSE d.diff END
+         FROM runs r JOIN conversations c ON r.conversation_id=c.id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         LEFT JOIN delivery_patches d ON d.run_id=r.id AND d.round=$3
+         WHERE r.id=$1 AND c.owner_login=$2 AND
+            ($3 IS NULL OR $3 BETWEEN 1 AND jsonb_array_length(r.delivery->'rounds'))",
+    )
+    .bind(id)
+    .bind(login)
+    .bind(query.round)
+    .fetch_one(&app.db)
+    .await?
+    .ok_or_else(crate::missing)?;
+    let suffix = query
+        .round
+        .map(|n| format!("-round-{n}"))
+        .unwrap_or_default();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"subfloor-{id}{suffix}.patch\""),
+            ),
+        ],
+        diff,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Decision {
+    body: String,
+    supersedes: Option<Uuid>,
+}
+
+// The caller holds the same project lock as feature editors. Publish first
+// so only competing proposals become obsolete. All changes commit together.
+async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login: &str) -> Api<()> {
+    let parent = sqlx::query_scalar::<_, Option<Uuid>>(
+        "UPDATE decisions SET status='active',accepted_by=$3
+         WHERE id=$1 AND project_id=$2 AND status='proposed' RETURNING supersedes",
+    )
+    .bind(id)
+    .bind(pid)
+    .bind(login)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| conflict("This proposal is no longer pending."))?;
+    let Some(parent) = parent else {
+        crate::legacy::link_accepted(tx, pid, id).await?;
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE decisions SET status='superseded'
+         WHERE id=$1 AND project_id=$2 AND status='active' RETURNING id",
+    )
+    .bind(parent)
+    .bind(pid)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| conflict("The original decision is no longer active."))?;
+    sqlx::query(
+        "UPDATE decisions SET status='obsolete'
+         WHERE supersedes=$1 AND project_id=$2 AND status='proposed'",
+    )
+    .bind(parent)
+    .bind(pid)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "WITH removed AS (
+            DELETE FROM feature_decisions fd USING features f
+            WHERE fd.feature_id=f.id AND f.project_id=$1 AND fd.decision_id=$2
+            RETURNING fd.feature_id
+         ), linked AS (
+            INSERT INTO feature_decisions(feature_id,decision_id)
+            SELECT feature_id,$3 FROM removed ON CONFLICT DO NOTHING
+         ), changed AS (
+            UPDATE features SET revision=revision+1,updated_at=now()
+            WHERE id IN (SELECT feature_id FROM removed) RETURNING id
+         )
+         UPDATE projects SET plan_revision=plan_revision+1
+         WHERE id=$1 AND EXISTS(SELECT FROM changed)",
+    )
+    .bind(pid)
+    .bind(parent)
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub async fn decide(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(d): Json<Decision>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let admin = sqlx::query_scalar::<_, bool>(
+        "SELECT m.role='admin' FROM projects p JOIN members m ON m.project_id=p.id
+         WHERE p.id=$1 AND m.login=$2 FOR UPDATE OF p FOR SHARE OF m",
+    )
+    .bind(pid)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    let id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO decisions(project_id,author,body,status,supersedes)
+         SELECT $1,$2,$3,'proposed',$4 WHERE $4::uuid IS NULL OR EXISTS(
+             SELECT FROM decisions WHERE project_id=$1 AND id=$4 AND status='active')
+         RETURNING id",
+    )
+    .bind(pid)
+    .bind(&login)
+    .bind(text(&d.body, 4096)?)
+    .bind(d.supersedes)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| conflict("The original decision is no longer active."))?;
+    if admin {
+        publish(&mut tx, pid, id, &login).await?;
+    }
+    decision_receipt(&app, tx, id).await
+}
+
+async fn decision_receipt(app: &App, mut tx: Transaction<'_, Postgres>, id: Uuid) -> Api {
+    let receipt = sqlx::query_scalar(
+        "SELECT jsonb_build_object('ok',true,'id',d.id,'number',n.number,'title',decision_title(d.body))
+         FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    app.changed();
+    Ok(Json(receipt))
+}
+
+pub async fn accept(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let pid = sqlx::query_scalar::<_, Uuid>(
+        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
+         JOIN decisions d ON d.project_id=p.id
+         WHERE d.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p FOR SHARE OF m",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    publish(&mut tx, pid, id, &login).await?;
+    decision_receipt(&app, tx, id).await
+}
+
+#[derive(Deserialize)]
+pub struct Prefs {
+    profile: Option<String>,
+    style: Option<String>,
+    theme: Option<String>,
+    history_kib: Option<i32>,
+    converter_profile: Option<String>,
+    converter_style: Option<String>,
+    converter_direct: Option<bool>,
+}
+pub async fn preferences(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Json(p): Json<Prefs>,
+) -> Api {
+    const CONVERTER_STYLES: &[&str] = &[
+        "editorial",
+        "bauhaus",
+        "terminal",
+        "atelier",
+        "dossier",
+        "risograph",
+        "almanac",
+        "neongrid",
+        "manuscript",
+        "expose",
+        "drafting",
+        "canopy",
+        "sorbet",
+        "riviera",
+    ];
+    if !matches!(
+        p.profile.as_deref(),
+        None | Some("Default" | "Compact" | "Reading")
+    ) || !matches!(p.style.as_deref(), None | Some("Dark" | "Light" | "Sepia"))
+    {
+        return Err(bad("Unknown Markdown preview profile or style."));
+    }
+    if !matches!(p.converter_profile.as_deref(), None | Some("doc" | "deck"))
+        || p.converter_style
+            .as_deref()
+            .is_some_and(|style| !CONVERTER_STYLES.contains(&style))
+    {
+        return Err(bad("Unknown MD Converter profile or style."));
+    }
+    if let Some(theme) = &p.theme
+        && !matches!(theme.as_str(), "Light" | "Dark" | "System")
+    {
+        return Err(bad("Unknown theme."));
+    }
+    if let Some(size) = p.history_kib
+        && !matches!(size, 64 | 128 | 256 | 512)
+    {
+        return Err(bad("Unknown history budget."));
+    }
+    sqlx::query("UPDATE operators SET profile=coalesce($2,profile),style=coalesce($3,style),
+        theme=coalesce($4,theme),history_kib=coalesce($5,history_kib),
+        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style),
+        converter_direct=coalesce($8,converter_direct) WHERE login=$1")
+        .bind(&login)
+        .bind(p.profile)
+        .bind(p.style)
+        .bind(p.theme)
+        .bind(p.history_kib)
+        .bind(p.converter_profile)
+        .bind(p.converter_style)
+        .bind(p.converter_direct)
+        .execute(&app.db)
+        .await?;
+    app.private_changed(&login);
+    ok()
+}
+
+#[derive(Deserialize)]
+pub struct Cursor {
+    before: Uuid,
+}
+
+pub async fn older(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(cid): Path<Uuid>,
+    Query(cursor): Query<Cursor>,
+) -> Api {
+    let pid = sqlx::query_scalar::<_, Uuid>(
+        "SELECT c.project_id FROM conversations c JOIN members m ON m.project_id=c.project_id
+        WHERE c.id=$1 AND c.owner_login=$2 AND m.login=$2",
+    )
+    .bind(cid)
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    let turns = turns(
+        &app.db,
+        Some(cid),
+        Some(pid),
+        &login,
+        None,
+        Some(cursor.before),
+        None,
+    )
+    .await?;
+    Ok(Json(json!(turns)))
+}

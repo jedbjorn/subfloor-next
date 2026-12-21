@@ -1,0 +1,400 @@
+import type { ItemRef } from './references'
+import type { BotSource, Receipt } from './github'
+import type { Preset, Fallback, Lead } from './models.svelte'
+import type { DeliveryDefaults } from './deliveryDefaults'
+import type { Timing } from './timing'
+import type { HelperReceipt } from './mixed'
+import type { Options } from './converter/options'
+
+export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
+export type Kind = 'ask' | 'build' | 'sprint'
+export type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
+export type ProjectBadge = 'attention' | 'running' | 'finished' | 'idle'
+
+export interface Project {
+  active_jobs: number
+  plan_revision: number
+  id: string
+  name: string
+  path: string
+  mode: 'solo' | 'team'
+  dev: string
+  dev_paused: boolean
+  machine_id: string
+  environment_revision: number
+  verify: string
+  check_labels?: string[]
+  live_drive: string
+  role: 'admin' | 'user'
+  shared: boolean
+}
+
+export interface Invitation { id: string; name: string; role: Project['role']; invited_by: string }
+
+export interface WorkRefs {
+  work_ref?: ItemRef | null
+  feature_ref?: ItemRef | null
+}
+
+export interface Thread extends WorkRefs {
+  setup?: boolean
+  id: string
+  running_id?: string
+  live_question_id?: string
+  question?: string
+  title: string
+  updated_at: string
+  role: Role
+  status: Status
+  kind: Kind
+  preview: string
+}
+
+interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 'status' | 'updated_at' | 'question' | 'live_question_id'> {
+  expires_ms?: number
+  id: string
+  conversation_id: string
+  progress: string
+  cancel_requested: boolean
+}
+
+export type CheckItem = CheckTurn & (
+  { role: Role; project_id: string; project_name: string } | { role: 'OPS'; kind: 'ask' }
+)
+
+export type CheckGroup = 'questions' | 'active' | 'recent'
+export type CheckIn = Record<CheckGroup, CheckItem[]> & { totals: Record<CheckGroup, number> }
+
+export interface Output {
+  id: string
+  name: string
+  kind: 'image' | 'video' | 'markdown' | 'deck'
+  url: string
+  expires_at: string
+  expired: boolean
+  size: number
+  kept_at: string | null
+  drive_round: number | null
+  can_keep: boolean
+  deadline_passed: boolean
+}
+
+export interface LiveInput {
+  id: string
+  stage?: 'development' | 'repair' | null
+  round?: number | null
+  unit?: number | null
+  provider?: Lead['provider'] | null
+  body: string
+  status: 'pending' | 'sending' | 'accepted' | 'missed' | 'unconfirmed'
+  created_at: string
+  accepted_at: string | null
+}
+
+export interface QuestionField {
+  header: string
+  question: string
+  options: { label: string; description: string }[]
+  multiple: boolean
+  custom: boolean
+  min: number
+  max: number
+}
+
+export interface QuestionAnswer { choices: number[]; text: string }
+
+export interface LiveQuestion extends Pick<LiveInput, 'id' | 'stage' | 'unit' | 'round'> {
+  run_id: string
+  role: Role
+  provider: Lead['provider']
+  fields: QuestionField[]
+  answers: QuestionAnswer[] | null
+  status: 'pending' | 'submitted' | 'sent' | 'skipped' | 'expired' | 'interrupted'
+  created_ms: number
+  expires_ms: number
+  submitted_ms: number | null
+  sent_ms: number | null
+}
+
+export interface JobSummary {
+  id: number
+  label: string
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'lost'
+  exit_code: number | null
+  cancel_requested: boolean
+}
+
+export interface Job extends JobSummary, WorkRefs {
+  run_kind?: Kind
+  project_id: string
+  conversation_id: string | null
+  source_run: string | null
+  tree: string
+  timeout_seconds: number
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+  expired: boolean
+  log?: string | null
+  wake: Run['job_wake']
+  follow_up: string | null
+  follow_up_status: Status | null
+}
+
+export type RepairLimit = 0 | 1 | 2
+export type UnitLimit = 1 | 2 | 3 | 4 | 5
+
+export interface WorkUnit {
+  id: number
+  order: number
+  kind: 'build' | 'report'
+  title: string
+  task?: string
+  requires: number[]
+  state: 'pending' | 'active' | 'done' | 'stopped'
+  developer?: Lead | null
+  route_reason?: string | null
+  before?: string | null
+  after?: string | null
+  summary?: string | null
+  resumed?: boolean
+  started_ms?: number | null
+  ended_ms?: number | null
+}
+
+export interface DriveReceipt {
+  passed: boolean
+  log?: string
+  omitted: boolean
+  proofs: { id: string; name: string; kind: string; sha256: string }[]
+}
+
+export interface CheckReceipt {
+  label: string
+  status: 'passed' | 'failed' | 'blocked' | 'skipped'
+  checked_ms: number
+  duration_ms: number | null
+  tree: string
+}
+
+export interface Finding {
+  severity: 'low' | 'medium' | 'high'
+  title: string
+  body: string
+}
+
+export interface DeliveryRound {
+  developer?: Lead
+  dev_route_reason?: string | null
+  base: string
+  tree: string
+  has_patch?: boolean
+  binary_omitted?: boolean
+  check: 'pending' | 'passed' | 'failed' | 'blocked'
+  checks?: CheckReceipt[]
+  verification?: string
+  drive?: DriveReceipt | null
+  reviewer?: Lead | null
+  route_reason?: string | null
+  verdict?: 'approved' | 'changes_requested' | 'inconclusive' | 'stalled' | 'failed'
+  findings?: Finding[]
+  flags?: string[]
+  evidence?: string
+  gaps?: string
+}
+
+export interface Delivery {
+  bot_pr?: BotSource
+  bot_receipt?: Receipt
+  stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
+    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded'
+  repairs?: RepairLimit
+  max_units?: UnitLimit
+  units?: WorkUnit[]
+  active_unit?: number | null
+  timeout_seconds?: number
+  live_drive?: string | null
+  legacy?: boolean
+  planner?: Lead | null
+  planner_fallback?: Fallback | null
+  plan?: {
+    planner: Lead; route_reason?: string | null; tree: string; feasible: boolean
+    spec?: string; reason: string; estimate_minutes?: [number, number]
+  } | null
+  conclusion?: {
+    planner: Lead; route_reason?: string | null; summary?: string; spec_id: string; doc_id: string
+  } | null
+  reviewer: Lead
+  fallback: Fallback | null
+  repairer: Lead | null
+  repair_route_reason: string | null
+  rounds: DeliveryRound[]
+  scope?: string
+}
+
+interface HistoryStats {
+  turns: number
+  compacted: number
+  omitted: number
+  bytes: number
+  budget: number
+  switched: boolean
+  resumed: boolean
+  native_compacted: boolean
+}
+interface GuideReceipt {
+  section: string | null
+  source: string
+  bytes: number
+}
+
+// A preflight may carry a guide receipt before any history was sent.
+export function historyStats(stats?: Run['context_stats']) {
+  return stats && 'bytes' in stats ? stats : undefined
+}
+
+type PublishedRecord = Omit<ItemRef, 'title'> & { title: string | null }
+
+export interface Run extends WorkRefs {
+  delivery_documents?: { spec: PublishedRecord & { revision: number }; doc: PublishedRecord } | null
+  delivery_flags?: PublishedRecord[] | null
+  setup?: boolean
+  mixed_helpers?: HelperReceipt | null
+  spec_review?: {
+    document_id: string; revision: number; number?: number; title?: string
+    feature_id?: string; feature_ref?: ItemRef
+  }
+  stream_split?: { stream_id: string; number?: number; name: string; proposed: boolean }
+  git_handoff?: boolean
+  question?: string
+  request_id: string | null
+  delivery: Delivery | null
+  lead_policy: { primary: Lead; fallback: Fallback } | null
+  route_reason: string | null
+  input_open: boolean
+  live_message: string
+  inputs: LiveInput[]
+  questions?: LiveQuestion[]
+  jobs: JobSummary[]
+  wake_on_jobs: boolean
+  job_wake: 'off' | 'pending' | 'queued' | 'skipped'
+  job_parent: string | null
+  job_followup: Pick<Run, 'id' | 'status' | 'progress' | 'input_open' | 'live_message' | 'timing' | 'cancel_requested'> | null
+  timing?: Timing | null
+  cancel_requested: boolean
+  cached_input_tokens: number | null
+  skills: string[]
+  feature_id: string | null
+  workload: string | null
+  model: string | null
+  effort: string | null
+  provider: 'codex' | 'claude' | 'opencode'
+  model_override: boolean
+  context_stats: (HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt } | null
+  id: string
+  conversation_id: string
+  kind: Kind
+  prompt: string
+  status: Status
+  created_at: string
+  finished_at: string | null
+  progress: string
+  answer: string
+  diff: string
+  diff_truncated: boolean
+  dev: string
+  machine_id: string
+  environment_revision: number
+  verify: string
+  verification: string
+  checks?: CheckReceipt[]
+  packs: string[]
+  worktree: string
+  worktree_may_be_newer: boolean
+  outputs: Output[]
+}
+
+export interface Decision extends ItemRef {
+  previous: ItemRef | null
+  body: string
+  created_at: string
+  author: string
+  supersedes: string | null
+  status: 'active' | 'proposed'
+}
+
+export type OpenCodeProfile = { status: 'configured' | 'unavailable'; models: string[] }
+
+export interface State {
+  server_ms: number
+  questions: number
+  mini_sprints: Run[]
+  timeout_seconds: number
+  projects: Project[]
+  invitations: Invitation[]
+  project_id: string | null
+  conversations: Thread[]
+  presets: Preset[]
+  delivery_defaults: DeliveryDefaults | null
+  opencode?: OpenCodeProfile | null
+  conversation_id: string | null
+  runs: Run[]
+  linked_run: Run | null
+  sprints: Run[]
+  decisions: Decision[]
+  user: string
+  is_owner: boolean
+  can_maintain?: boolean
+  model: string
+  effort: string
+  preferences: {
+    profile: string; style: string; theme: string; history_kib: number
+    converter_profile: Options['profile']; converter_style: Options['style']; converter_direct: boolean
+  }
+}
+
+export function active(status?: Status | JobSummary['state']) {
+  return status === 'running' || status === 'queued'
+}
+
+export function roles(mode?: Project['mode']): Role[] {
+  return mode === 'team' ? ['DEV', 'PLN', 'REV', 'ADM'] : ['DEV', 'ADM']
+}
+
+export function message(e: unknown): string {
+  return e instanceof Error ? e.message : 'Something went wrong. Please try again.'
+}
+
+// A rejected request and a lost response require different retry advice.
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function timestamp(date: string, full = false) {
+  const d = new Date(date)
+  if (full) return d.toLocaleString()
+  if (d.toDateString() === new Date().toDateString()) {
+    return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  }
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+}
+
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch('/api' + path, {
+    signal,
+    ...(body === undefined ? { cache: 'no-store' } : {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    throw new ApiError(response.status, data?.error ?? ('Subfloor returned ' + response.status + '. Please try again.'))
+  }
+  return response.json()
+}

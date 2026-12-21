@@ -1,0 +1,715 @@
+//! One Claude Code invocation per assignment. Restricted mode confines
+//! file tools to the working directory. No shell, browser or delegation tools.
+
+use super::{Job, Progress, Reply, process, session_id};
+use crate::{models::Telemetry, questions, steering};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{collections::HashSet, path::Path};
+
+use uuid::Uuid;
+
+pub(crate) const REQUIRED: &[&str] = &[
+    "--restricted",
+    "--safe-mode",
+    "--resume",
+    "--verbose",
+    "--input-format",
+    "--replay-user-messages",
+    "stream-json",
+    "--disable-slash-commands",
+    "--strict-mcp-config",
+    "--tools",
+    "--permission-prompts",
+    "--permission-mode",
+    "--settings",
+];
+
+pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    let runtime = process::scratch()?;
+    let scratch = process::scratch()?;
+    let cli = || {
+        let mut cmd = process::provider(
+            &job.claude,
+            cwd,
+            "CLAUDE_CONFIG_DIR",
+            job.profile.as_deref(),
+        )?;
+        cmd.env("XDG_RUNTIME_DIR", runtime.path())
+            .env("TMPDIR", scratch.path())
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        Ok::<_, anyhow::Error>(cmd)
+    };
+    let help = process::output(cli()?.arg("--help"), 65536)
+        .await
+        .context("Cannot start Claude Code. Check the installation and SF_CLAUDE")?;
+    for option in REQUIRED {
+        ensure!(
+            help.contains(option),
+            "Update Claude Code to a version with {option} support"
+        );
+    }
+
+    // dontAsk refuses even AskUserQuestion before the host can respond.
+    // Only interactive leads get the SDK callback. Their file tools stay
+    // identical, and the callback refuses every other prompt.
+    let interactive = questions::enabled(job) && help.contains("--permission-prompt-tool");
+    let (tools, mode) = if job.snapshot() {
+        progress.note("Claude Code is reading the snapshot without tools");
+        ("", "dontAsk")
+    } else if matches!(job.kind.as_str(), "ask" | "review") {
+        progress.note("Claude Code is investigating with read-only file tools");
+        if interactive {
+            ("Read,Glob,Grep,AskUserQuestion", "manual")
+        } else {
+            ("Read,Glob,Grep", "dontAsk")
+        }
+    } else {
+        progress.note("Claude Code is working with file tools in the conversation checkout");
+        let tools = if interactive {
+            "Read,Glob,Grep,Edit,Write,AskUserQuestion"
+        } else {
+            "Read,Glob,Grep,Edit,Write"
+        };
+        (tools, "acceptEdits")
+    };
+    let mut cmd = cli()?;
+    cmd.args(["--print", "--verbose", "--output-format", "stream-json"])
+        .args(["--input-format", "stream-json", "--replay-user-messages"])
+        .args(["--restricted", "--safe-mode"])
+        .args([
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+            "--no-chrome",
+        ])
+        .args([
+            "--settings",
+            r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#,
+        ])
+        .args(["--tools", tools, "--permission-mode", mode]);
+    if interactive {
+        cmd.args([
+            "--permission-prompts",
+            "host",
+            "--permission-prompt-tool",
+            "stdio",
+        ]);
+    } else {
+        cmd.args(["--permission-prompts", "none"]);
+    }
+    if matches!(job.kind.as_str(), "consultation" | "ops") {
+        ensure!(
+            help.contains("--no-session-persistence"),
+            "Update Claude Code for ephemeral sessions"
+        );
+        cmd.args(["--no-session-persistence", "--max-turns", "1"]);
+    }
+    if let Some(model) = &job.model {
+        cmd.arg(format!("--model={model}"));
+    }
+    if let Some(effort) = &job.effort {
+        cmd.arg(format!("--effort={effort}"));
+    }
+    if let Some(id) = job.session {
+        cmd.arg("--resume").arg(id.to_string());
+    }
+    let mut session = process::Interactive::spawn(&mut cmd)?;
+    let (event, compacted, review_read) =
+        stream(&mut session, job, cwd, progress, tools, mode).await?;
+    if let Some(inbox) = &job.inbox {
+        inbox.close().await?;
+    }
+    session.finish().await?;
+    // Error text, usage metadata and permission failures may include prompt
+    // or tool data. Expose only fixed messages and allowlisted metric fields.
+    if event["type"] != "result" || event["subtype"] != "success" || event["is_error"] != false {
+        bail!(
+            "Claude Code did not complete the request. Check the selected model, effort and the runtime account's claude auth login."
+        );
+    }
+    if event["permission_denials"]
+        .as_array()
+        .is_some_and(|denials| {
+            denials
+                .iter()
+                .any(|d| matches!(d["tool_name"].as_str(), Some("Edit" | "Write")))
+        })
+    {
+        bail!(
+            "Claude Code could not apply an edit within the permitted workspace. Inspect the worktree and retry."
+        );
+    }
+    let answer = event["result"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .context("Claude Code completed without a final answer")?;
+    ensure!(
+        answer.len() <= 128 * 1024,
+        "Claude Code answer exceeds 128 KiB"
+    );
+    let mut telemetry = Telemetry::default();
+    telemetry.observe_claude(&event);
+    Ok(Reply {
+        review_read,
+        answer: answer.to_owned(),
+        telemetry,
+        session: session_id(&event["session_id"], job.session)?,
+        compacted,
+    })
+}
+
+async fn user(session: &mut process::Interactive, id: Uuid, body: &str) -> Result<()> {
+    session
+        .send(
+            &json!({"type":"user","uuid":id,"session_id":"","parent_tool_use_id":null,
+        "message":{"role":"user","content":body}}),
+        )
+        .await
+}
+
+async fn stream(
+    server: &mut process::Interactive,
+    job: &Job,
+    cwd: &Path,
+    progress: &Progress,
+    tools: &str,
+    mode: &str,
+) -> Result<(Value, bool, bool)> {
+    let mut seen = job.session;
+    let mut compacted = false;
+    let mut review_read = false;
+    let mut open = false;
+    let mut interrupt: Option<steering::Input> = None;
+    let mut awaiting = None;
+    let inbox = job.inbox.as_ref();
+    let initial = Uuid::new_v4();
+    let mut current = initial.to_string();
+    let interactive = tools.ends_with(",AskUserQuestion");
+    let mut requests = Requests::default();
+    let mut question: Option<Waiting<'_>> = None;
+    user(server, initial, &job.prompt).await?;
+    loop {
+        let event = tokio::select! {
+            frame=server.recv()=>frame?,
+            reply=async { (&mut question.as_mut().unwrap().reply).await }, if question.is_some()=>{
+                question.take().unwrap().send(job, server, reply?).await?;
+                continue;
+            }
+            _=steering::notified(inbox),if open && interrupt.is_none() && awaiting.is_none() && question.is_none()=>{
+                if let Some(update)=inbox.unwrap().take().await? {
+                    requests.offer = None;
+                    // Streaming another prompt alone queues it behind a full
+                    // response. Interrupt first, then redirect this session.
+                    server.send(&json!({"type":"control_request","request_id":update.native_id,
+                        "request":{"subtype":"interrupt"}})).await?;
+                    interrupt=Some(update);
+                }
+                continue;
+            }
+        };
+        // The SDK control envelope has no session or user-message tag.
+        // Answer only a matching tool use observed in this active message.
+        // Always respond to other permission requests, including child calls.
+        if event["type"] == "control_request" {
+            let id = &event["request_id"];
+            ensure!(
+                question.as_ref().is_none_or(|q| q.id != *id),
+                "Claude reused a pending request ID"
+            );
+            if requests.matches(&event)?
+                && question.is_none()
+                && interrupt.is_none()
+                && awaiting.is_none()
+                && let Some(session) = seen
+                && let Some(waiting) = Waiting::open(job, session, &event).await?
+            {
+                question = Some(waiting);
+            } else {
+                let response = if event["request"]["subtype"] == "can_use_tool" {
+                    deny(id)
+                } else {
+                    json!({"type":"control_response","response":{"request_id":id,
+                        "subtype":"error","error":"Unsupported control request."}})
+                };
+                server.send(&response).await?;
+            }
+            continue;
+        }
+        if event["type"] == "control_cancel_request" {
+            if question
+                .as_ref()
+                .is_some_and(|q| q.id == event["request_id"])
+            {
+                drop(question.take());
+                questions::withdraw(job).await?;
+            }
+            continue;
+        }
+        // A resumed CLI can emit prior results. Only the current top-level
+        // message can confirm an update, interrupt the lead or finish a run.
+        if !event["parent_tool_use_id"].is_null() {
+            continue;
+        }
+        let tagged = event["user_message_uuids"].as_array();
+        if tagged.is_some_and(|ids| !ids.iter().any(|id| id == &current)) {
+            continue;
+        }
+        if let Some(id) = event
+            .get("session_id")
+            .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            seen = Some(session_id(id, seen)?);
+        }
+        if (question.is_some() || requests.offer.is_some())
+            && event["type"] == "user"
+            && event["isReplay"] != true
+            && let Some(parts) = event["message"]["content"].as_array()
+        {
+            for part in parts.iter().filter(|p| p["type"] == "tool_result") {
+                if requests
+                    .offer
+                    .as_ref()
+                    .is_some_and(|t| t["id"] == part["tool_use_id"])
+                {
+                    requests.offer = None;
+                }
+                if question
+                    .as_ref()
+                    .is_some_and(|q| q.tool == part["tool_use_id"])
+                {
+                    drop(question.take());
+                    questions::withdraw(job).await?;
+                }
+            }
+        }
+        if let Some(id) = awaiting
+            && (tagged.is_some()
+                || (event["type"] == "user"
+                    && event["isReplay"] == true
+                    && event["uuid"] == current))
+        {
+            inbox.unwrap().settle(id, true).await?;
+            progress.note("Claude accepted your update");
+            awaiting = None;
+        }
+        match event["type"].as_str() {
+            Some("rate_limit_event") => progress.limits(crate::models::reserve::claude(&event)),
+            Some("system") if event["subtype"] == "init" => {
+                ensure!(seen.is_some(), "Claude did not identify this session");
+                if job.isolated() || interactive {
+                    let allowed: Vec<_> = tools.split_terminator(',').collect();
+                    ensure!(
+                        event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)
+                            && event["permissionMode"]
+                                == if mode == "manual" { "default" } else { mode }
+                            && event["additional_directories"] == json!([])
+                            && event["mcp_servers"] == json!([])
+                            && event["tools"].as_array().is_some_and(|tools| {
+                                tools.len() == allowed.len()
+                                    && allowed.iter().all(|tool| tools.iter().any(|v| v == tool))
+                            }),
+                        "Claude did not confirm the requested directory and tool permissions."
+                    );
+                }
+                if !open && let Some(input) = inbox {
+                    input.open().await?;
+                }
+                open = true;
+            }
+            Some("system") if event["subtype"] == "compact_boundary" => compacted = true,
+            Some("user") if job.kind == "review" && open => {
+                review_read |= read_patch(&event, cwd);
+            }
+            Some("assistant") if event["error"].is_null() => {
+                let lead = interactive
+                    && open
+                    && question.is_none()
+                    && interrupt.is_none()
+                    && awaiting.is_none()
+                    && requests.current(&event, &current, seen);
+                if let Some(parts) = event["message"]["content"].as_array() {
+                    for part in parts {
+                        match part["type"].as_str() {
+                            Some("text") if !job.isolated() => {
+                                progress.message(part["text"].as_str().unwrap_or_default())
+                            }
+                            Some("tool_use") => {
+                                if part["name"] == "AskUserQuestion" {
+                                    if lead {
+                                        requests.record(part)?;
+                                    }
+                                } else {
+                                    progress.note("Claude Code is working with project files")
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Some("control_response") => {
+                let response = &event["response"];
+                if let Some(input) = &interrupt
+                    && response["request_id"] == input.native_id.to_string()
+                    && response["subtype"] != "success"
+                {
+                    inbox.unwrap().settle(input.id, false).await?;
+                    interrupt = None;
+                }
+            }
+            Some("result") => {
+                if job.session.is_some()
+                    && event["num_turns"] == 0
+                    && event["stop_reason"].is_null()
+                    && event["is_error"] == false
+                    && event["subtype"] == "success"
+                {
+                    continue;
+                }
+                ensure!(
+                    (!job.isolated() && !interactive) || open,
+                    "Claude did not confirm its permissions"
+                );
+                if let Some(update) = interrupt.take() {
+                    // A normal result can win the race with interrupt. In
+                    // either case send the correction exactly once in this
+                    // same session, before verification or another turn.
+                    ensure!(
+                        event["subtype"] == "error_during_execution"
+                            || event["subtype"] == "success",
+                        "Claude stopped before the update could be delivered"
+                    );
+                    user(server, update.native_id, &update.body).await?;
+                    requests.active_message = false;
+                    current = update.native_id.to_string();
+                    awaiting = Some(update.id);
+                    continue;
+                }
+                ensure!(
+                    awaiting.is_none(),
+                    "Claude did not acknowledge the live update. Inspect the conversation before retrying."
+                );
+                return Ok((event, compacted, review_read));
+            }
+            _ => {}
+        }
+    }
+}
+
+// Only the current top-level assistant message can offer a question. SDK
+// controls are separate frames and the CLI may normalize or strip extra
+// fields. Require exact agreement so hidden fields cannot become a prompt.
+#[derive(Default)]
+struct Requests {
+    active_message: bool,
+    ids: HashSet<Uuid>,
+    tools: HashSet<String>,
+    offer: Option<Value>,
+}
+
+impl Requests {
+    // Claude tags only the first assistant frame of a command. Later
+    // tool continuations belong to that same, uninterrupted session.
+    fn current(&mut self, event: &Value, message: &str, session: Option<Uuid>) -> bool {
+        if !session.is_some_and(|id| event["session_id"] == id.to_string())
+            || event.get("parent_tool_use_id") != Some(&Value::Null)
+            || event.get("agent_id").is_some()
+            || event["message"]["role"] != "assistant"
+            || event["isReplay"] == true
+        {
+            return false;
+        }
+        if event["user_message_uuid"] == message && event["user_message_uuids"] == json!([message])
+        {
+            self.active_message = true;
+            return true;
+        }
+        self.active_message
+            && event.get("user_message_uuid").is_none()
+            && event.get("user_message_uuids").is_none()
+    }
+
+    fn record(&mut self, part: &Value) -> Result<()> {
+        self.offer = None;
+        if let Some(id) = part["id"].as_str()
+            && !id.is_empty()
+            && id.len() <= 128
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            && self.tools.insert(id.to_owned())
+        {
+            ensure!(self.tools.len() <= 32, "Too many Claude question requests");
+            self.offer = Some(part.clone());
+        }
+        Ok(())
+    }
+
+    fn matches(&mut self, event: &Value) -> Result<bool> {
+        let Some(id) = event["request_id"]
+            .as_str()
+            .and_then(|id| id.parse::<Uuid>().ok())
+        else {
+            return Ok(false);
+        };
+        let fresh = self.ids.insert(id);
+        ensure!(self.ids.len() <= 128, "Too many Claude control requests");
+        let request = &event["request"];
+        if self
+            .offer
+            .as_ref()
+            .is_none_or(|part| part["id"] != request["tool_use_id"])
+        {
+            return Ok(false);
+        }
+        let part = self.offer.take().unwrap();
+        Ok(fresh
+            && !id.is_nil()
+            && event["request_id"] == id.to_string()
+            && event.as_object().is_some_and(|obj| obj.len() == 3)
+            && request.as_object().is_some_and(|obj| obj.len() == 6)
+            && request["subtype"] == "can_use_tool"
+            && request["tool_name"] == "AskUserQuestion"
+            && request["display_name"] == "AskUserQuestion"
+            && request["requires_user_interaction"] == true
+            && request["input"] == part["input"])
+    }
+}
+
+fn fields(input: &Value) -> Option<Vec<questions::Field>> {
+    let rows = input["questions"].as_array()?;
+    if input.as_object()?.len() != 1 || !(1..=4).contains(&rows.len()) {
+        return None;
+    }
+    let mut fields = Vec::new();
+    for row in rows {
+        let multiple = row["multiSelect"].as_bool()?;
+        let choices = row["options"].as_array()?;
+        if row.as_object()?.len() != 4 || !(2..=4).contains(&choices.len()) {
+            return None;
+        }
+        let mut options = Vec::new();
+        for choice in choices {
+            if choice.as_object()?.len() != 2 {
+                return None;
+            }
+            options.push(questions::Choice {
+                label: choice["label"].as_str()?.to_owned(),
+                description: choice["description"].as_str()?.to_owned(),
+            });
+        }
+        fields.push(questions::Field {
+            header: row["header"].as_str()?.to_owned(),
+            question: row["question"].as_str()?.to_owned(),
+            options,
+            multiple,
+            custom: true,
+            min: 1,
+            max: if multiple { choices.len() + 1 } else { 1 },
+        });
+    }
+    Some(fields)
+}
+
+fn deny(id: &Value) -> Value {
+    json!({"type":"control_response","response":{"request_id":id,"subtype":"success",
+        "response":{"behavior":"deny","message":"No answer or permission was provided."}}})
+}
+
+struct Waiting<'a> {
+    id: Value,
+    tool: Value,
+    input: Value,
+    fields: Vec<questions::Field>,
+    reply: questions::Pending<'a>,
+}
+
+impl<'a> Waiting<'a> {
+    async fn open(job: &'a Job, session: Uuid, event: &Value) -> Result<Option<Self>> {
+        let input = &event["request"]["input"];
+        let Some(fields) = fields(input) else {
+            return Ok(None);
+        };
+        let id = &event["request_id"];
+        let reply = questions::open(
+            job,
+            &session.to_string(),
+            id.as_str().context("Missing Claude request ID")?,
+            fields.clone(),
+            None,
+        )
+        .await?;
+        Ok(reply.map(|reply| Waiting {
+            id: id.clone(),
+            tool: event["request"]["tool_use_id"].clone(),
+            input: input.clone(),
+            fields,
+            reply,
+        }))
+    }
+
+    async fn send(
+        mut self,
+        job: &Job,
+        server: &mut process::Interactive,
+        reply: questions::Reply,
+    ) -> Result<()> {
+        let response = if let Some(values) = &reply.answers {
+            ensure!(
+                values.len() == self.fields.len(),
+                "Unexpected Claude answer count"
+            );
+            let mut answers = serde_json::Map::new();
+            for (field, value) in self.fields.into_iter().zip(values) {
+                let mut selected = Vec::new();
+                for index in &value.choices {
+                    selected.push(
+                        field
+                            .options
+                            .get(*index)
+                            .context("Unknown Claude option")?
+                            .label
+                            .as_str(),
+                    );
+                }
+                if !value.text.is_empty() {
+                    selected.push(&value.text);
+                }
+                answers.insert(field.question, json!(selected.join(", ")));
+            }
+            self.input["answers"] = Value::Object(answers);
+            json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
+                  "response":{"behavior":"allow","updatedInput":self.input}}})
+        } else {
+            deny(&self.id)
+        };
+        server.send(&response).await?;
+        reply.sent(job).await
+    }
+}
+
+// Use the CLI's actual text read and matching, successful tool result. A
+// requested path, a denial, or an assistant message is not a read receipt.
+fn read_patch(event: &Value, cwd: &Path) -> bool {
+    let result = &event["tool_use_result"];
+    let file = &result["file"];
+    event["isReplay"] != true
+        && result["type"] == "text"
+        && file["filePath"].as_str().is_some_and(|path| {
+            let patch = cwd.join("changes.patch");
+            let path = cwd.join(path);
+            if !std::fs::metadata(&patch).is_ok_and(|m| m.len() == 0) {
+                return path == patch;
+            }
+            // With no changes, only a real text file under the isolated
+            // source directory can demonstrate implementation access.
+            path.canonicalize()
+                .is_ok_and(|file| file.starts_with(cwd.join("candidate")) && file.is_file())
+        })
+        && file["content"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        && event["message"]["content"].as_array().is_some_and(|parts| {
+            parts.iter().any(|part| {
+                part["type"] == "tool_result"
+                    && part["is_error"] != true
+                    && part["content"].as_str().is_some_and(|s| !s.is_empty())
+            })
+        })
+}
+
+#[test]
+fn questions_require_the_active_command_and_an_exact_tool_callback() {
+    let mut requests = Requests::default();
+    let session = Uuid::new_v4();
+    let current = Uuid::new_v4().to_string();
+    let follow = json!({"session_id":session,"parent_tool_use_id":null,
+                        "message":{"role":"assistant"}});
+    assert!(!requests.current(&follow, &current, Some(session)));
+    let mut first = follow.clone();
+    first["user_message_uuid"] = json!(current);
+    first["user_message_uuids"] = json!([current]);
+    assert!(!requests.current(&first, "old", Some(session)));
+    assert!(!requests.current(&first, &current, Some(Uuid::new_v4())));
+    assert!(requests.current(&first, &current, Some(session)));
+    assert!(requests.current(&follow, &current, Some(session)));
+    for (field, value) in [
+        ("parent_tool_use_id", json!("child")),
+        ("agent_id", json!("helper")),
+        ("isReplay", json!(true)),
+        ("user_message_uuid", json!("old")),
+    ] {
+        let mut stale = follow.clone();
+        stale[field] = value;
+        assert!(!requests.current(&stale, &current, Some(session)));
+    }
+
+    let input = json!({"questions":[{"header":"Team","question":"Which team?",
+        "options":[{"label":"Red","description":"Warm"},{"label":"Blue","description":"Cool"}],
+        "multiSelect":false}]});
+    assert_eq!(fields(&input).unwrap()[0].max, 1);
+    for path in ["/questions/0", "/questions/0/options/0", ""] {
+        let mut hidden = input.clone();
+        hidden.pointer_mut(path).unwrap()["isSecret"] = json!(true);
+        assert!(fields(&hidden).is_none());
+    }
+
+    let tool = json!({"id":"toolu_once","input":input});
+    let event = json!({"type":"control_request","request_id":Uuid::new_v4(),
+        "request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",
+        "display_name":"AskUserQuestion","tool_use_id":tool["id"],
+        "input":input,"requires_user_interaction":true}});
+    for (name, value) in [
+        ("agent_id", json!("child")),
+        ("tool_name", json!("Read")),
+        ("tool_use_id", json!("toolu_unknown")),
+        ("input", json!({"questions":[]})),
+        ("requires_user_interaction", json!(false)),
+        ("permission_suggestions", json!([])),
+    ] {
+        let mut state = Requests::default();
+        state.record(&tool).unwrap();
+        let mut other = event.clone();
+        other["request"][name] = value;
+        assert!(!state.matches(&other).unwrap());
+    }
+    requests.record(&tool).unwrap();
+    assert!(requests.matches(&event).unwrap());
+    assert!(!requests.matches(&event).unwrap());
+    requests.record(&tool).unwrap();
+    assert!(requests.offer.is_none());
+    let mut next = tool;
+    next["id"] = json!("toolu_next");
+    requests.record(&next).unwrap();
+    let mut repeated = event;
+    repeated["request"]["tool_use_id"] = next["id"].clone();
+    assert!(!requests.matches(&repeated).unwrap());
+}
+
+#[test]
+fn patch_receipt_requires_cli_content_and_a_successful_tool_result() {
+    let cwd = Path::new("/workspace");
+    let event = json!({
+        "message":{"content":[{"type":"tool_result","content":"1\t+line"}]},
+        "tool_use_result":{"type":"text","file":{"filePath":"/workspace/changes.patch","content":"+line"}}
+    });
+    assert!(read_patch(&event, cwd));
+    let scratch = process::scratch().unwrap();
+    let root = scratch.path();
+    std::fs::create_dir(root.join("candidate")).unwrap();
+    std::fs::write(root.join("candidate/calculator.py"), "a+b").unwrap();
+    std::fs::write(root.join("changes.patch"), "").unwrap();
+    let mut unchanged = event.clone();
+    unchanged["tool_use_result"]["file"]["filePath"] = json!(root.join("candidate/calculator.py"));
+    assert!(read_patch(&unchanged, root));
+    unchanged["tool_use_result"]["file"]["filePath"] = json!("changes.patch");
+    assert!(!read_patch(&unchanged, root));
+    let mut denied = event.clone();
+    denied["message"]["content"][0]["is_error"] = json!(true);
+    assert!(!read_patch(&denied, cwd));
+    for (field, value) in [("filePath", "candidate/changes.patch"), ("content", "")] {
+        let mut unrelated = event.clone();
+        unrelated["tool_use_result"]["file"][field] = json!(value);
+        assert!(!read_patch(&unrelated, cwd));
+    }
+}

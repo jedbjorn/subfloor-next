@@ -1,0 +1,264 @@
+//! Product procedures ship with the binary. Project instructions and their
+//! assignments live in the host DB, never in global CLI configuration.
+use crate::{
+    Api, App,
+    api::{access, text},
+    auth::Operator,
+    bad, conflict,
+};
+use axum::{
+    Json, Router,
+    extract::{Extension, Path, State},
+    routing::get,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub fn routes() -> Router<App> {
+    Router::new().route("/api/projects/{id}/skills", get(list).post(save))
+}
+
+const BUILTINS: &[&str] = &[
+    crate::doc_context::SKILL,
+    include_str!("../skills/plan-feature/SKILL.md"),
+    include_str!("../skills/deliver-sprint/SKILL.md"),
+    include_str!("../skills/review-change/SKILL.md"),
+    include_str!("../skills/configure-dev/SKILL.md"),
+    include_str!("../skills/delegate-work/SKILL.md"),
+    include_str!("../skills/write-project-doc/SKILL.md"),
+    include_str!("../skills/inspect-candidate/SKILL.md"),
+    include_str!("../skills/triage-issue/SKILL.md"),
+    include_str!("../skills/make-presentation/SKILL.md"),
+    include_str!("../skills/make-video/SKILL.md"),
+];
+
+fn builtin(source: &str) -> (&str, &str, &str) {
+    let (meta, body) = source
+        .trim_start_matches("---\n")
+        .split_once("\n---\n")
+        .unwrap();
+    let (name, description) = meta.split_once("\ndescription: ").unwrap();
+    (
+        name.strip_prefix("name: ").unwrap(),
+        description,
+        body.trim(),
+    )
+}
+
+async fn list(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(pid): Path<Uuid>,
+) -> Api {
+    let admin = sqlx::query_scalar::<_, bool>(
+        "SELECT role='admin' FROM members WHERE project_id=$1 AND login=$2",
+    )
+    .bind(pid)
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?;
+    let members = if admin {
+        sqlx::query_scalar::<_, String>(
+            "SELECT login FROM members WHERE project_id=$1 ORDER BY login",
+        )
+        .bind(pid)
+        .fetch_all(&app.db)
+        .await?
+    } else {
+        vec![]
+    };
+    let mut skills = sqlx::query_scalar::<_, Value>(
+        "SELECT to_jsonb(s)-'project_id'||jsonb_build_object('builtin',false,'users',
+        ARRAY(SELECT login FROM skill_assignments WHERE skill_id=s.id AND $3 ORDER BY login))
+        FROM project_skills s WHERE project_id=$1 AND ($3 OR (enabled AND name<>'subfloor-docs' AND (everyone
+        OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2)))) ORDER BY name",
+    )
+    .bind(pid)
+    .bind(login)
+    .bind(admin)
+    .fetch_all(&app.db)
+    .await?;
+    // Older projects could use this name. Keep the record editable by its
+    // admin, but never confuse it with the host's public reference skill.
+    for skill in &mut skills {
+        if skill["name"] == "subfloor-docs" {
+            skill["enabled"] = json!(false);
+        }
+    }
+    for src in BUILTINS {
+        let (name, description, body) = builtin(src);
+        skills.push(
+            json!({"id":name,"name":name,"description":description,"body":body,
+            "builtin":true,"everyone":true,"enabled":true,"revision":2,"users":[],
+            "trigger":if name=="deliver-sprint"{"sprint"}else{"manual"}}),
+        );
+    }
+    Ok(Json(json!({"members":members,"skills":skills})))
+}
+
+#[derive(Deserialize)]
+struct Skill {
+    id: Option<Uuid>,
+    revision: Option<i32>,
+    name: String,
+    description: String,
+    body: String,
+    trigger: String,
+    enabled: bool,
+    users: Vec<String>,
+    everyone: Option<bool>,
+}
+
+async fn save(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(pid): Path<Uuid>,
+    Json(s): Json<Skill>,
+) -> Api {
+    access(&app, pid, &login, true).await?;
+    let name = text(&s.name, 63)?;
+    if name == "subfloor-docs" {
+        return Err(bad(
+            "That name belongs to a built-in skill. Rename the project skill to use it.",
+        ));
+    }
+    if !name.as_bytes()[0].is_ascii_lowercase()
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        || BUILTINS.iter().any(|source| builtin(source).0 == name)
+    {
+        return Err(bad(
+            "Choose a unique, lowercase skill name with letters, digits and hyphens.",
+        ));
+    }
+    if !matches!(
+        s.trigger.as_str(),
+        "ask" | "build" | "sprint" | "always" | "manual"
+    ) {
+        return Err(bad("Unknown skill trigger."));
+    }
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "SELECT login FROM members WHERE project_id=$1 AND login=$2 AND role='admin' FOR SHARE",
+    )
+    .bind(pid)
+    .bind(login)
+    .fetch_one(&mut *tx)
+    .await?;
+    let id=sqlx::query_scalar::<_,Uuid>(if s.id.is_some(){
+        "UPDATE project_skills SET name=$1,description=$2,body=$3,trigger=$4,enabled=$5,everyone=$6,revision=revision+1
+         WHERE project_id=$7 AND id=$8 AND revision=$9 RETURNING id"
+    }else{
+        "INSERT INTO project_skills(name,description,body,trigger,enabled,everyone,project_id)
+         SELECT $1,$2,$3,$4,$5,$6,$7 WHERE $8::uuid IS NULL AND $9::int IS NULL RETURNING id"
+    }).bind(name).bind(text(&s.description,240)?).bind(text(&s.body,8192)?)
+        .bind(s.trigger).bind(s.enabled).bind(s.users.is_empty() && s.everyone.unwrap_or(true)).bind(pid).bind(s.id).bind(s.revision)
+        .fetch_optional(&mut *tx).await?.ok_or_else(||conflict("This skill changed. Refresh before editing."))?;
+    sqlx::query("DELETE FROM skill_assignments WHERE skill_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let grants = sqlx::query(
+        "INSERT INTO skill_assignments(project_id,skill_id,login)
+        SELECT project_id,$1,login FROM members WHERE project_id=$2 AND login=ANY($3)",
+    )
+    .bind(id)
+    .bind(pid)
+    .bind(&s.users)
+    .execute(&mut *tx)
+    .await?;
+    if grants.rows_affected() != s.users.len() as u64 {
+        return Err(bad("Choose current members of this project."));
+    }
+    tx.commit().await?;
+    app.changed();
+    Ok(Json(json!({"id":id})))
+}
+
+fn mentioned(prompt: &str, name: &str) -> bool {
+    prompt.split('$').skip(1).any(|s| {
+        s.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+            .next()
+            == Some(name)
+    })
+}
+#[derive(Clone, Copy)]
+pub enum Purpose {
+    Ordinary,
+    SpecReview,
+    Manage,
+}
+
+pub async fn context(
+    app: &App,
+    pid: Uuid,
+    login: &str,
+    role: &str,
+    kind: &str,
+    prompt: &str,
+    purpose: Purpose,
+) -> anyhow::Result<(Vec<String>, String, String)> {
+    let mut selected = Vec::new();
+    let mut body = String::new();
+    for src in BUILTINS {
+        let (name, _, instructions) = builtin(src);
+        // The docs skill is always part of the role guidance. Its excerpts
+        // are selected independently of the 32 KiB project procedure budget.
+        if name == "subfloor-docs"
+            || (name == "configure-dev" && !matches!(purpose, Purpose::Manage))
+        {
+            continue;
+        }
+        if matches!(
+            (name, role, kind, purpose),
+            ("plan-feature", "PLN", _, _)
+                | ("deliver-sprint", _, "sprint", _)
+                | ("review-change", "REV", _, Purpose::Ordinary)
+                | ("configure-dev", "ADM", "ask", Purpose::Manage)
+        ) || mentioned(prompt, name)
+        {
+            selected.push(name.to_string());
+            body.push_str(&format!("\n{name}\n{instructions}\n"));
+        }
+    }
+    let local = sqlx::query_as::<_, (String, String)>(
+        "SELECT name,body FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
+        AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))
+        AND (trigger IN ('always',$3) OR name=ANY($4)) ORDER BY name",
+    )
+    .bind(pid)
+    .bind(login)
+    .bind(kind)
+    .bind(
+        prompt
+            .split('$')
+            .skip(1)
+            .filter_map(|s| {
+                s.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+                    .next()
+            })
+            .collect::<Vec<_>>(),
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (name, instructions) in local {
+        selected.push(name.clone());
+        body.push_str(&format!("\n{name}\n{instructions}\n"));
+    }
+    anyhow::ensure!(
+        body.len() <= 32768,
+        "Selected skills exceed 32 KiB. Narrow the automatic assignments in Settings."
+    );
+    let grants = sqlx::query_scalar::<_, String>(
+        "SELECT coalesce(string_agg(s.id::text || ':' || s.revision,',' ORDER BY s.id),'')
+        FROM project_skills s WHERE project_id=$1 AND enabled AND (everyone
+        OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))",
+    )
+    .bind(pid)
+    .bind(login)
+    .fetch_one(&app.db)
+    .await?;
+    Ok((selected, body, grants))
+}

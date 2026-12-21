@@ -1,0 +1,89 @@
+import type { ItemRef } from './references'
+import type { Status, Kind, WorkRefs, Decision } from './api'
+
+export type FeatureStatus = 'brainstorm' | 'long_term' | 'near_term' | 'next' | 'in_progress' | 'shipped' | 'retired'
+export interface Stream {
+  id: string
+  number: number
+  name: string
+  purpose: string
+  parent_id: string | null
+}
+interface Entry extends ItemRef {
+  updated_at: string
+  revision: number
+}
+export interface Feature extends Entry {
+  summary: string
+  criteria: string
+  status: FeatureStatus
+  stream_id: string | null
+  blockers: string[]
+  decisions: string[]
+  decision_refs: ItemRef[]
+}
+export function featureScope(feature: Feature) {
+  return [feature.title, feature.summary].filter(Boolean).join('\n')
+}
+export interface SplitProposal {
+  run: string
+  cards: Feature[]
+  children: { name: string; purpose: string; features: string[] }[]
+}
+export interface PlanDoc extends Entry {
+  kind: 'spec' | 'doc'
+  feature_id: string | null
+  feature_ref?: ItemRef | null
+  retired: boolean
+  frozen: boolean
+}
+export type SavedDoc = PlanDoc & { body: string }
+export interface SpecReview {
+  id: string
+  conversation_id: string
+  document_id: string
+  number: number | null
+  feature_id: string | null
+  feature_ref: ItemRef | null
+  revision: number
+  title: string
+  created_at: string
+  status: Status
+  answered: boolean
+}
+export function reviewStatus({ status, answered }: SpecReview) {
+  if (status === 'complete') return answered ? 'Reply received' : 'No reply'
+  return status[0].toUpperCase() + status.slice(1)
+}
+export const activeDocument = (doc: PlanDoc) => !doc.retired && !doc.frozen
+export const frozenLabel = (doc: PlanDoc) => doc.kind === 'spec' ? 'Frozen spec' : 'Frozen document'
+export interface Flag extends Entry {
+  body: string
+  feature_id: string | null
+  resolved: boolean
+}
+export interface FeatureRun extends WorkRefs {
+  id: string
+  conversation_id: string
+  feature_id: string
+  kind: Kind
+  status: Status
+  created_at: string
+}
+export interface Plan {
+  streams: Stream[]
+  features: Feature[]
+  docs: PlanDoc[]
+  flags: Flag[]
+  runs: FeatureRun[]
+}
+export const emptyPlan: Plan = { streams: [], features: [], docs: [], flags: [], runs: [] }
+
+// The first line is already visible in the numbered heading. Leave
+// formatted Markdown intact, including links on a single-line ruling.
+export function rulingText({ title, body }: Decision) {
+  if (!/^[\p{L}\p{N} ,.!?'’…-]+$/u.test(title)) return body
+  if (body === title) return ''
+  const heading = /^#{1,6} +([^\r\n]+)\r?\n/.exec(body)
+  return heading?.[1] === title ? body.slice(heading[0].length) : body
+}
