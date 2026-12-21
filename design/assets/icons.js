@@ -39,6 +39,8 @@
     'link-off': '<path d="M9 7H8a5 5 0 0 0-1.5 9.8M15 17h1a5 5 0 0 0 1.5-9.8"/><path d="M5 20L19 4"/>',
     // a warning with no drawing of its own: "with an asterisk". Six arms, no outline, no "!"
     asterisk: '<path d="M12 4.5v15M5.5 8.25l13 7.5M18.5 8.25l-13 7.5"/>',
+    // send, on the round pill
+    'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
     // overlay controls
     'chevron-left': '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
     'chevron-right': '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',

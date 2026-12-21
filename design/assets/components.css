@@ -67,6 +67,9 @@
 .seg { margin-left: auto; display: inline-flex; padding: 3px; border-radius: 999px; background: var(--well); border: 1px solid var(--line); }
 .seg span { height: 24px; padding: 0 13px; display: grid; place-items: center; border-radius: 999px; font: 600 12px/1 var(--sans); color: var(--dim); }
 .seg span.on { background: var(--blue); color: var(--on-blue); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+/* across a dialog or a form: the choices share the full width and stand 32 high */
+.seg--fill { display: flex; margin-left: 0; width: 100%; }
+.seg--fill span { flex: 1 1 auto; height: 32px; }
 .thread { padding: 24px 22px 8px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
 .event { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--faint); }
 .event::before, .event::after { content: ""; height: 1px; background: var(--line); flex: 1; }
