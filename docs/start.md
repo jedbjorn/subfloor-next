@@ -22,68 +22,11 @@ Use a trusted Linux development server under a dedicated account. From a fresh c
 ./scripts/subfloor setup
 ```
 
-Setup takes the machine from clean to the address to open, in one run: it installs what's missing (Tailscale included), builds, adds **Subfloor Next** to Applications when there's a display, starts the host and pairs it with your tailnet, asking the questions of `./scripts/subfloor cli tailnet`. Everything that needs root is asked for once, with one sudo password. Every machine is on the tailnet: if this one isn't connected yet, setup leaves the server running and its last line says to run `sudo tailscale up`, then setup again. The last line is always the address or `Issue: …`. Run it again after pulling new code: it rebuilds, restarts an older running build after asking and keeps the pairing and port. It never stops a service it can't identify as this checkout's own. Arch-based systems are tested; Debian, Ubuntu and Fedora package names are included. Flags, exit codes, port changes and removal are in [INSTALL.md](https://github.com/jedbjorn/subfloor-next/blob/main/INSTALL.md); tags and the access policy in [Tailscale](tailscale.md).
+Setup takes the machine from clean to the address to open, in one run: it installs what's missing (Tailscale included), builds, adds **Subfloor Next** to Applications when there's a display, starts the host and pairs it with your tailnet, asking the questions of `./scripts/subfloor cli tailnet`. Everything that needs root is asked for once, with one sudo password. Every machine is on the tailnet: if this one isn't connected yet, setup leaves the server running and its last line says to run `sudo tailscale up`, then setup again. The last line is always the address or `Issue: …`. Run it again after pulling new code: it rebuilds, restarts an older running build after asking and keeps the pairing and port. It never stops a service it can't identify as this checkout's own. One install per computer: setup refuses a second one and names where the first one is. Arch-based systems are tested; Debian, Ubuntu and Fedora package names are included. Flags, exit codes, port changes and removal are in [INSTALL.md](https://github.com/jedbjorn/subfloor-next/blob/main/INSTALL.md); tags and the access policy in [Tailscale](tailscale.md).
 
 Setup doesn't install provider CLIs. Install a current CLI for each provider you intend to use, then sign in from **Settings → Connections**. The tray needs an AppIndicator-compatible desktop.
 
 To use a release, download the [Linux archive and its checksum](https://jedbjorn.github.io/subfloor-next/#download). From the download directory, run `sha256sum -c subfloor-next-*.tar.gz.sha256`, extract the verified archive to a permanent directory and run setup there. To build without setup, use `scripts/build`, or `scripts/build --host-only` for a browser and CLI host.
-
-### Try it alongside another installation
-
-```sh
-./scripts/subfloor trial desktop
-```
-
-For a separate application menu entry, run `./scripts/subfloor trial install` once. Open **Subfloor Next Trial** from Applications. It starts the trial host if needed and restores the trial window on repeat launch. The [trial tray](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-trial.png) has a mint top tile. The [regular tray](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) is blue. Both can run together. An amber dot means **Action needed**. Choose **Check in** in the tray to [see waiting questions](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-check-in.png). Quit closes that client. The host keeps running until you stop it.
-
-You can also use the trial in a browser and check its status from a terminal.
-
-```sh
-./scripts/subfloor trial
-./scripts/subfloor trial status
-./scripts/subfloor trial cli questions
-# When your trial work is idle
-./scripts/subfloor trial stop
-```
-
-Use the printed loopback address, normally `http://127.0.0.1:39171`. The trial keeps its own managed database and app state in `${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial`. Starting the trial again keeps your work. If the port is occupied, set `SF_TRIAL_PORT` to an unused port from 1024 through 65535 on each trial command, including install. Keep 39170 and your regular server’s port free for the regular installation. The separate trial launcher remembers the port and state location.
-
-This is a second local server. Tasks still use your files and provider accounts. Use a separate clone or a project idle in the original runtime. Only give the trial access to a dev environment you want to use. Ordinary CLI and desktop commands still target their configured server. Run `./scripts/subfloor trial cli COMMAND` from the same build for [live replies](https://jedbjorn.github.io/subfloor-next/help/delivery.html#answer-a-live-question), jobs and other trial work. It checks the running trial first.
-
-### Update an existing trial
-
-Save drafts and let trial work finish. From the **new** directory, keep the same `XDG_STATE_HOME` and any `SF_TRIAL_PORT` setting. Install closes the trial tray, stops its idle host and private database, and updates the trial launcher. Your regular server keeps running.
-
-```sh
-./scripts/subfloor trial install &&
-  backup_dir="$HOME/subfloor-trial-backup-$(date +%Y%m%d-%H%M%S)" &&
-  mkdir -m 700 "$backup_dir" &&
-  cp -a -- "${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial" "$backup_dir/state"
-```
-
-Check the copy before continuing. Keep your repositories and provider configuration at the original paths. Open **Subfloor Next Trial** from Applications or run `./scripts/subfloor trial desktop`. The first launch upgrades the managed database. Reload any old browser tabs. To roll back, first stop the newer trial, preserve its state elsewhere and restore the whole cold backup at the original path before opening the earlier build.
-
-### Keep using a trial project
-
-Run the trial command again for the same projects. To make this state your regular Next server instead, wait for the trial queue and jobs to finish and quit the trial tray app. Use the same installation, state location and port. Back up the stopped trial first.
-
-```sh
-./scripts/subfloor trial stop
-export SF_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial"
-export SF_PORT="${SF_TRIAL_PORT:-39171}"
-unset SF_DATABASE_URL SF_WEB SF_TAILNET_HOST SF_OWNER SUBFLOOR_URL
-unset SF_ALLOW_HARNESS_UPDATES SF_STARTUP_HARNESS_UPDATES SF_GITHUB_EVENTS_CONFIG SF_NTFY_CONFIG
-backup_dir="$HOME/subfloor-trial-backup-$(date +%Y%m%d-%H%M%S)"
-mkdir -m 700 "$backup_dir" && cp -a -- "$SF_STATE" "$backup_dir/state"
-```
-
-Confirm the stop and copy both succeeded and the backup contains the expected projects and managed database. From the same shell, run
-
-```sh
-./scripts/subfloor start
-```
-
-A successful regular start retires trial mode for that directory. Regular server settings take effect again, including integrations you configure. Keep the chosen `SF_STATE` and `SF_PORT` in the environment of the server, CLI and desktop launcher for this installation. A desktop started from an app menu can have a different environment from a terminal. Confirm its server address. The two servers’ projects stay separate. Use the regular stop and backup instructions from now on. To run a fresh trial later, choose another absolute `XDG_STATE_HOME`. [Remove the **Subfloor Next Trial** entry](https://jedbjorn.github.io/subfloor-next/help/desktop.html#update-or-remove-an-applications-entry) when you finish the switch.
 
 ### Install the regular launcher
 
@@ -101,7 +44,7 @@ For browser use, run `./scripts/subfloor start` and open the printed address, no
 
 From this version on, run `./scripts/subfloor update` in the install, or choose **Update** in **Admin → Server**. It keeps the server running while it prepares the new version, then backs up the database, restarts on the same ports and pairing and undoes the update if the new version does not answer. Add `--when-idle` to wait for running work. The steps below are for an install that predates the update command, or a separate `SF_DATABASE_URL`.
 
-Keep the original host account, state, port, database settings and repository paths. Keep each independent local server on its own `SF_STATE` and `SF_PORT`.
+Keep the original host account, state, port, database settings and repository paths.
 
 1. Save drafts and let work finish across all logins. Extract the new archive to a permanent directory and run `./scripts/subfloor install` there. It checks for the running app, stops the matching idle services and updates Applications. If work is pending, wait and retry. If the installer can’t verify the instance, follow its instructions. For a foreground `serve` process or a separate database, stop the host yourself when idle. Install leaves external databases alone.
 2. Back up the entire `SF_STATE` directory while stopped, including its managed database, outputs and worktrees. Preserve the project repositories and the runtime account's provider configuration and session files. Keep the backup private and retain the same PostgreSQL major version for the managed database. For example, from the original server account, with the original `SF_STATE` exported if you customized it
@@ -214,7 +157,7 @@ Use this Linux MVP with trusted collaborators and dev-only targets. The [verific
 
 The docs command works offline. Other server commands use the loopback operator API. In chat, use [the shared docs skill](https://jedbjorn.github.io/subfloor-next/help/workspace.html#ask-an-agent-to-use-the-docs) for an exact section or setup advice. See [delivery commands](https://jedbjorn.github.io/subfloor-next/help/delivery.html#local-server-cli), [job subcommands](https://jedbjorn.github.io/subfloor-next/help/jobs.html) and [the client contract](https://jedbjorn.github.io/subfloor-next/help/api.html).
 
-From the source checkout, use `source scripts/env` to pick up a checkout-local Rust toolchain if present. Run `cargo test --locked`, `npm --prefix web test` and `cargo test --locked --manifest-path desktop/Cargo.toml --features custom-protocol`. The `tests/cli-continuity.py` and `tests/claude-continuity.py` scripts exercise installed CLIs against loopback-only fake providers. After building, `python3 tests/integration.py --browser` runs database, process, API and Chromium tests on disposable data using deterministic Codex and Claude fixtures. It needs FFmpeg, Python 3 and Chromium. Set `CHROMIUM` to its executable as needed. `python3 tests/integration.py --native-steering` exercises native adapters against local fake endpoints. These checks use no paid model calls. The separate `tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]` exercises data migration with a disposable copy of a previous archive.
+From the source checkout, use `source scripts/env` to pick up a checkout-local Rust toolchain if present. Run `cargo test --locked`, `npm --prefix web test` and `cargo test --locked --manifest-path desktop/Cargo.toml --features custom-protocol`. The `tests/cli-continuity.py` and `tests/claude-continuity.py` scripts exercise installed CLIs against loopback-only fake providers. After building, `python3 tests/integration.py --browser` runs database, process, API and Chromium tests on disposable data using deterministic Codex and Claude fixtures. It needs FFmpeg, Python 3 and Chromium. Set `CHROMIUM` to its executable as needed. `python3 tests/integration.py --native-steering` exercises native adapters against local fake endpoints. These checks use no paid model calls. The separate `tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]` exercises data migration with a disposable copy of a previous archive. For development only, `./scripts/subfloor trial [start|stop|status|cli|desktop]` runs a scratch server with its own state beside the real one; it is not a second install.
 
 See [desktop packaging](https://jedbjorn.github.io/subfloor-next/help/desktop.html#build-and-package). To make the Linux bundle, build the release host with `cargo build --release --locked`, build the release client with the custom protocol enabled, build the web UI, run `node scripts/feature-guide.mjs`, then run `scripts/package-linux`.
 
