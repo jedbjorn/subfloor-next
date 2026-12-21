@@ -4,13 +4,25 @@
 
 From an empty DEV chat, pick **Quick fix**, **Medium feature** or **Something big** on a card marked **Build** to prepare an implementation. The card shows the [delivery default](delivery.md#delivery-defaults) for that workload. **Ask a question** stays read-only. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.
 
-Select the model beside the composer. **Search models** can find a provider, model ID, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, local Codex catalog entries, Claude Code aliases and compatible [OpenCode choices](#configure-opencode). For Codex and Claude Code, you can also enter a model ID manually. Your installed harness and account determine which choices work.
+Select the model beside the composer. **Search models** can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code [list for your account](#where-model-lists-come-from) and compatible [OpenCode choices](#configure-opencode). Below the search, **Model** offers the same harness models by name, with the ID each one saves. **Other…** accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.
 
 Select the effort where supported. **Apply to chat** pins the explicit model for subsequent sends and disables automatic fallback for this choice. **Follow preset** restores the latest saved route. **Apply to sprint** changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.
 
 Open **Settings → Model presets**, pick a workload, then choose **Edit** beside DEV, ADM, REV or PLN. Select the lead and effort, and **Save preset**. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. **Use host defaults** resets the selected role and workload to Codex host settings.
 
 The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. `SF_MODEL` and `SF_EFFORT` apply to Codex. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.
+
+## Where model lists come from
+
+The **Model** field in presets, chat leads, DevOps and the maintenance lead lists what each installed harness reports for your login on this server. Reading a list starts no model turn and spends no tokens.
+
+- Claude Code answers the stream-json `initialize` control request with its selectable models, display names, descriptions and effort levels. The host sends only that request to `claude -p`, with the cleared environment and restricted flags of a tool-less turn and no session persistence, then closes input before any message. The CLI's own default entry becomes **Claude Code default**.
+- Codex answers app-server `model/list`. The host keeps visible entries with their display names, descriptions and the effort levels a lead accepts, and notes which one is the CLI default. A separate `account/read` only tells whether a login exists. The list goes into your private Codex cache, the same one **Refresh Codex** updates.
+- OpenCode choices still come from your [OpenCode profile](#configure-opencode).
+
+Lists are cached per login and provider. The host reads one again after six hours, after the CLI binary changes, or when you choose **Refresh** under the field. A failed or signed-out reading is tried again after a minute. Members read their own profile. The line under the field names the source and age, says **Sign in under Connections to list models** when the CLI has no login, or that built-in names are shown when the CLI gave no list. A failed refresh keeps the last good list and says so.
+
+Effort choices follow the levels the harness reports for the selected model, or for its default. Codex can also report levels such as `max` and `ultra`. Subfloor leads do not accept those yet, so they are left out. A saved ID that is no longer listed stays selected under **Other…** and saving keeps it. **Claude Code default** and **Codex default** save no ID, so the CLI or `SF_MODEL` decides.
 
 Local CLI assignments use `--workload question|quick|medium|big` and accept `--provider codex|claude|opencode`, `--model` and `--effort`. With a conversation ID and no new lead options, the CLI continues the previous selection.
 
@@ -67,9 +79,9 @@ The server uses a dedicated OpenCode session profile and [restricted file tools]
 
 ## Set up the four workloads
 
-1. If you use Codex, open **Status → Refresh Codex** first to get the model list for your account. The suggestions use the latest cached list and make no provider requests on their own.
+1. If you use Codex, check that your Codex list is current: choose **Refresh** under a Codex model field or **Status → Refresh Codex**. The suggestions use the saved list.
 2. Open **Settings → Model presets → Suggested presets** in the project. The action appears while any choices are missing. Choose **Codex**, **Claude Code** or **Both · 90% reserve**. Check your login and the project name. [See the preview](preview/suggested-presets.png).
-3. Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. With Claude Code, the Opus, Sonnet and Fable aliases are filled in for you. Check that your account supports them or supply an exact ID. A blank field inherits that provider’s default. The installed harness checks support at launch.
+3. Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. Each field suggests the IDs your harness lists. With Claude Code, the Opus, Sonnet and Fable aliases are filled in for you. Check that your account lists them or supply an exact ID. A blank field inherits that provider’s default. The installed harness checks support at launch.
 4. Review the primary, effort and optional alternate in each cell. For **Something big** with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. Codex effort can change to match reported support. Check the preview before saving.
 5. Choose **Fill missing presets**. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked **Kept** stay intact. If another tab changed a choice, review the updated preview first.
 
@@ -79,7 +91,7 @@ The setup leaves Solo or Team mode as it was. It starts no work and never change
 
 Open **Settings → Model presets** in the project. Edit a role and workload, then choose a numbered Codex model and an explicit effort. You can follow a compatible release for the primary or the Codex alternate. The option starts off. Saving keeps today's ID until you request a refresh.
 
-Choose **Refresh Codex** in **Status** or in an empty model catalog. From the server CLI, `./scripts/subfloor cli usage --refresh` does the same. Refresh checks your enrolled presets across projects on this server. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.
+Choose **Refresh Codex** in **Status** or in an empty model catalog. From the server CLI, `./scripts/subfloor cli usage --refresh` does the same. Refresh checks your enrolled presets across projects on this server. Reading the list for a model field updates the saved list but never moves a preset. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.
 
 Only a newer numbered Astra, Sol or Luna in the same family qualifies. The account's returned model list must include your chosen effort. If the CLI returns only quota windows, the last model list keeps its original timestamp. Missing lists, older versions, unrelated models and releases with a different supported effort leave the choice in place. If an upgrade would interrupt automatic maintenance, the preset stays put. Check **Admin → Maintenance** before changing the reviewer.
 

@@ -14,21 +14,26 @@
   } = $props()
   let query = $state('')
   let refreshed = $state.raw<RefreshReceipt>()
-  let needsCatalog = $derived(!!models.error || !!models.data && !models.data.cache?.data?.models.length)
+  let needsCatalog = $derived(!!models.error || !!models.data && !models.data.cache?.data?.models.length
+    && !models.list('codex')?.models.length && !models.listing.codex)
   let search: HTMLInputElement
   let list: HTMLDivElement
   let options = $derived(leadChoices(role, workload, chat))
   let results = $derived.by(() => {
     const terms = query.toLowerCase().trim().split(/\s+/)
     return options.filter(option => {
-      const text = [providers[option.provider], option.model, option.effort, ...option.sources].join(' ').toLowerCase()
+      const text = [providers[option.provider], option.model, option.label, option.effort, ...option.sources].join(' ').toLowerCase()
       return terms.every(term => text.includes(term))
     })
   })
 
   // The project header normally has the cache already. OPS can open before
-  // the first project exists. Only read the host's records, never probe a CLI.
-  onMount(() => { if (!models.data || models.error) void models.read() })
+  // the first project exists. The host reads a CLI's list only when its
+  // cached copy is old.
+  onMount(() => {
+    if (!models.data || models.error) void models.read()
+    void models.loadAvailable()
+  })
 
   function navigate(event: KeyboardEvent, index: number) {
     if (event.isComposing) return
@@ -59,7 +64,7 @@
         onkeydown={e => navigate(e, i)} onclick={() => choose(option.provider, option.model, option.effort)}>
         <span class="grow">
           <strong>{option.model}</strong>
-          <small>{option.sources.join(' · ')}</small>
+          <small>{[option.label, ...option.sources].filter(Boolean).join(' · ')}</small>
         </span>
         <span class="provider">{providers[option.provider]}
           {#if option.effort}<small>{option.effort} effort</small>{/if}

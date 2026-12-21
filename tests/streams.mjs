@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
@@ -127,7 +128,7 @@ try {
   await field(page, 'PLN workload').selectOption('medium')
   assert.match(await button(page, 'Choose PLN model').innerText(), /planning-fixture/)
   await submit('Choose PLN model')
-  await field(page, 'Model ID').fill('split-test')
+  await pickModel(page, 'split-test')
   assert(await button(page, 'Send').isDisabled())
   await submit('Apply to chat')
   await shot(page, 'stream-ask')

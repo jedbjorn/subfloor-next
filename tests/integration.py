@@ -858,6 +858,10 @@ def exercise(root):
         import select_model_ui
         select_model_ui.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--model-list" in sys.argv:
+        import model_list_ui
+        model_list_ui.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--diagnostics" in sys.argv:
         import diagnostics
         diagnostics.exercise(sys.modules[__name__], project, fresh)
@@ -1265,7 +1269,7 @@ if __name__=="__main__":
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
     if sprint_go_test and len(sys.argv) != 2:
         sys.exit("Run the disposable sprint command fixture separately.")
-    defaults_test = set(sys.argv) & {"--defaults", "--defaults-ui", "--select-model", "--families", "--families-ui"}
+    defaults_test = set(sys.argv) & {"--defaults", "--defaults-ui", "--select-model", "--model-list", "--families", "--families-ui"}
     if defaults_test and len(sys.argv) != 2:
         sys.exit("Run each disposable delivery and model fixture separately.")
     references_test = set(sys.argv) & {"--references", "--references-ui", "--work-labels", "--work-labels-ui"}

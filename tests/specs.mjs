@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
@@ -176,7 +177,7 @@ try {
   await field(page, 'REV workload').selectOption('medium')
   assert.match(await button(page, 'Choose REV model').innerText(), /standard/)
   await click(page, 'Choose REV model')
-  await field(page, 'Model ID').fill('independent')
+  await pickModel(page, 'independent')
   assert(await button(page, 'Send').isDisabled())
   await click(page, 'Apply to chat')
   assert.equal(posts.length, 0)

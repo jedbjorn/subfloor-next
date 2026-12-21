@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
 import { helpUrl } from './help.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
@@ -115,7 +116,7 @@ try {
   assert.equal(await message.inputValue(), originalDraft)
   await button('Choose lead model').click()
   await page.getByLabel('Provider', {exact:true}).selectOption('claude')
-  await page.getByLabel('Model ID', {exact:true}).fill('sonnet')
+  await pickModel(page, 'sonnet')
   await button('Apply to chat').click()
   assert.equal(await message.inputValue(), originalDraft)
   const edited = originalDraft.replace('test?', 'test? Use $review-change.').replace('the line amounts', 'all lines')

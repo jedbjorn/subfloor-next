@@ -59,8 +59,37 @@ assert json.loads(option("--settings"))["disableAllHooks"]
 assert not set(os.environ).intersection({
     "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
 assert option("--input-format") == "stream-json" and "--replay-user-messages" in args
+first = sys.stdin.readline()
+if json.loads(first or "{}").get("type") == "control_request":
+    # Model listing, as Claude Code 2.1.353 answers it: an initialize control
+    # request before any message. A signed-out profile still lists models but
+    # reports tokenSource none. fixture-models.json replaces the list.
+    request = json.loads(first)
+    assert request["request"] == {"subtype": "initialize"} and snapshot
+    assert "--no-session-persistence" in args and option("--max-turns") == "1"
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    def entry(value, name, resolved, description, efforts=levels):
+        return {"value": value, "resolvedModel": resolved, "displayName": name, "description": description,
+                "supportsEffort": bool(efforts), "supportedEffortLevels": efforts}
+    listed = [entry("default", "Default (recommended)", "claude-fixture-large", "Fixture Large · Everyday work"),
+              entry("opus", "Opus", "claude-fixture-large", "Fixture Large · Everyday work"),
+              entry("sonnet", "Sonnet", "claude-fixture-medium", "Fixture Medium · Simpler tasks", ["low", "medium", "high"]),
+              entry("haiku", "Haiku", "claude-fixture-small", "Fixture Small · Quick answers", ["low"])]
+    if (config / "fixture-models.json").is_file():
+        listed = [entry(**m) for m in json.loads((config / "fixture-models.json").read_text())]
+    signed_out = (config / "fixture-signed-out").exists()
+    account = {"tokenSource": "none", "apiProvider": "firstParty"} if signed_out else {
+        "email": "sensitive@example.test", "organization": "discard-me", "apiProvider": "firstParty"}
+    print(json.dumps({"type": "system", "subtype": "ui_invalidate", "session_id": "discard-me"}), flush=True)
+    print(json.dumps({"type": "control_response", "response": {
+        "subtype": "success", "request_id": request["request_id"], "pending_permission_requests": [],
+        "response": {"models": listed, "account": account, "claude_code_version": "2.1.353", "pid": 1}}}), flush=True)
+    assert sys.stdin.readline() == "", "listing must not send a message"
+    sys.exit(0)
+pending = [first]
 def receive_user():
-    data = json.loads(sys.stdin.readline())
+    data = json.loads(pending.pop() if pending else sys.stdin.readline())
     assert data["type"] == "user" and data["message"]["role"] == "user"
     return str(uuid.UUID(data["uuid"])),data["message"]["content"]
 

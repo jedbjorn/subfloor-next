@@ -1,6 +1,7 @@
 import type { Role } from './api'
 import { models, supportsOpenCode, workloads, type Lead, type Preset, type Provider, type Workload } from './models.svelte'
 import { workspace as ws } from './workspace.svelte'
+import { effortChoices } from './modelList'
 
 export const codexEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
@@ -11,11 +12,15 @@ export function codexFamily(id: string) {
   return family && family[0].toUpperCase() + family.slice(1)
 }
 
+export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max']
+
+// Levels the harness reports for this model, else the provider's full set.
+// An empty or default ID uses what the harness reports for its default.
 export function efforts(provider: Provider, id: string) {
   if (provider === 'opencode') return []
-  if (provider === 'claude') return ['low', 'medium', 'high', 'xhigh', 'max']
-  const cached = models.data?.cache?.data?.models.find(m => m.id === id)?.efforts
-  return cached?.length ? cached : codexEfforts
+  const reported = models.listed(provider, id)?.efforts
+  if (provider === 'claude') return effortChoices(reported, undefined, claudeEfforts)
+  return effortChoices(reported, models.data?.cache?.data?.models.find(m => m.id === id)?.efforts, codexEfforts)
 }
 
 export function choiceIssue(provider: Provider, model: string, effort: string, inherited: { model: string; effort: string }) {
@@ -27,7 +32,7 @@ export function choiceIssue(provider: Provider, model: string, effort: string, i
   }
 }
 
-type Choice = { provider: Provider; model: string; effort: string; sources: string[] }
+type Choice = { provider: Provider; model: string; effort: string; sources: string[]; label?: string }
 
 // Use only the open project's personal presets and the selected chat.
 // Usage.recent can include other projects, even projects with identical names.
@@ -61,8 +66,21 @@ export function leadChoices(role: Role | 'OPS', workload?: Workload, chat = fals
   }
   const host = models.host('codex')
   if (host.model !== 'Codex default') offer('codex', host.model, 'Host')
-  for (const { id } of models.data?.cache?.data?.models ?? []) offer('codex', id, 'Cached')
-  for (const model of ['opus', 'sonnet', 'fable']) offer('claude', model, 'Alias')
+  // Each harness's own list. Before it arrives, the saved Codex catalog
+  // and the documented Claude Code aliases.
+  const codex = models.list('codex')
+  for (const { id } of codex?.models.length ? codex.models : models.data?.cache?.data?.models ?? []) {
+    offer('codex', id, codex?.status === 'live' ? 'Listed' : 'Cached')
+  }
+  const claude = models.list('claude')
+  const listed = claude?.status === 'live' || claude?.status === 'cached'
+  for (const model of listed ? claude.models.map(m => m.id) : ['opus', 'sonnet', 'fable']) {
+    offer('claude', model, listed ? 'Listed' : 'Alias')
+  }
   for (const model of manual) offer('opencode', model, 'Profile')
+  for (const option of options.values()) {
+    const label = models.listed(option.provider, option.model)?.label
+    if (label && label !== option.model) option.label = label
+  }
   return [...options.values()]
 }

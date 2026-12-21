@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -247,7 +248,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await page.goto(fresh())
   await button(quick).click()
   await lead.click()
-  await field('Model ID').fill('pinned-model')
+  await pickModel(page, 'pinned-model')
   await button('Apply to chat').click()
   await prompt.fill('Keep this pin')
   const current = await state()
@@ -288,7 +289,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await size(1366, 850)
   await page.goto(fresh(project, 'PLN'))
   await lead.click()
-  await field('Model ID').fill('my-planner')
+  await pickModel(page, 'my-planner')
   await button('Apply to chat').click()
   await prompt.fill('/sprint #1 without live drive')
   const preview = page.locator('#sprint-preview')

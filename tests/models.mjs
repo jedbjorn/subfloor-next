@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { pickModel, modelValue } from './model_field.mjs'
 
 // Start after Solo onboarding. This test edits preferences without running a CLI.
 export async function models(page, shot) {
@@ -96,7 +97,7 @@ export async function models(page, shot) {
     await provider.selectOption('claude')
     await effort.selectOption('high')
     await page.getByLabel('Switch to Codex at 90% usage').check()
-    await page.getByLabel('Fallback model ID').fill('owner-model')
+    await pickModel(page, 'owner-model', { fallback: true })
     await page.getByLabel('Fallback effort').selectOption('medium')
     assert(!await page.getByLabel('Allow fallback with unknown usage').isChecked())
     await shot('preset-fallback')
@@ -125,7 +126,7 @@ export async function models(page, shot) {
     await button('Edit DEV preset').click()
     assert.equal(await provider.inputValue(), 'claude')
     assert(await page.getByLabel('Switch to Codex at 90% usage').isChecked())
-    assert.equal(await page.getByLabel('Fallback model ID').inputValue(), 'owner-model')
+    assert.equal(await modelValue(page, { fallback: true }), 'owner-model')
     await button('Use host defaults').click()
     await page.getByText('Saved', { exact: true }).waitFor()
     await button('Chats').click()
