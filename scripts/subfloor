@@ -7,6 +7,7 @@ source scripts/env
 unset SF_TRIAL_CLI
 if [[ ${1:-} == cli && ${2:-} == job ]]; then shift; exec scripts/sc "$@"; fi
 if [[ ${1:-} == cli ]]; then shift; cd "$caller"; exec "$SF_CLI" "$@"; fi
+if [[ ${1:-} == setup ]]; then shift; exec scripts/setup "$@"; fi
 if [[ ${1:-} == desktop ]]; then
     [[ -x "$SF_CLIENT" ]] || { echo "Build the desktop client first." >&2; exit 1; }
     # Connecting to a different server needs no local database or daemon.
@@ -21,9 +22,6 @@ fi
 umask 077
 # Applications launched from the desktop may not inherit a login shell's PATH.
 export PATH="$PATH:$HOME/.local/bin"
-if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
-    export PATH="$(pg_config --bindir):$PATH"
-fi
 # Never target another project's generic connection string or PostgreSQL service.
 unset DATABASE_URL PGSERVICE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD
 
@@ -321,5 +319,5 @@ case "$action" in
         fi
         stop_daemon
         stop_db ;;
-    *) echo 'Usage: scripts/subfloor [start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac

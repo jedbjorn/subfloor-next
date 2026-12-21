@@ -16,9 +16,17 @@ For an illustrated overview of these and other workflows, open the [feature guid
 
 ## Run the app
 
-Use a trusted Linux development server under a dedicated account. The host needs Git, PostgreSQL tools (`initdb`, `pg_ctl`, `pg_isready`, `psql`), curl, Python 3.9+, Bubblewrap with user namespaces and a current CLI for each provider you intend to use. The Linux client needs GTK 3, WebKitGTK 4.1 and an AppIndicator-compatible desktop for the tray.
+Use a trusted Linux development server under a dedicated account. From a fresh clone, or an extracted release, run
 
-Download the [Linux archive and its checksum](https://jedbjorn.github.io/subfloor-next/#download). From the download directory, run `sha256sum -c subfloor-next-*.tar.gz.sha256`, then extract the verified archive to a permanent directory. You can also build from the source checkout using stable Rust, Node 22.13+ and npm with `scripts/build` for the whole application or `scripts/build --host-only` for a browser and CLI host.
+```sh
+./scripts/subfloor setup
+```
+
+Setup lists what's missing and installs it with one confirmation: system packages through `sudo`, and Rust for this checkout if your distribution's is too old. Then it builds, adds **Subfloor Next** to Applications when there's a display and starts the host. It ends with the address to open. Arch-based systems are tested. Debian, Ubuntu and Fedora package names are included. On other distributions it lists what to install. Add `--yes` to skip the confirmation, `--host-only` or `--desktop` to choose the client, or `--dry-run` to only list what's missing. Run it again at any time. A working installation stays as it is.
+
+Setup doesn't install provider CLIs. Install a current CLI for each provider you intend to use, then sign in from **Settings → Connections**. The tray needs an AppIndicator-compatible desktop.
+
+To use a release, download the [Linux archive and its checksum](https://jedbjorn.github.io/subfloor-next/#download). From the download directory, run `sha256sum -c subfloor-next-*.tar.gz.sha256`, extract the verified archive to a permanent directory and run setup there. To build without setup, use `scripts/build`, or `scripts/build --host-only` for a browser and CLI host.
 
 ### Try it alongside another installation
 
