@@ -179,6 +179,38 @@ pub async fn exec(
     limit: usize,
     wait: Duration,
 ) -> Result<Ran> {
+    run_on(target, remote, Input::Bytes(input), limit, wait).await
+}
+
+/// The same, with a file from the server's cache streamed on its input.
+pub async fn exec_file(
+    target: &Target,
+    remote: &str,
+    file: &Path,
+    size: u64,
+    limit: usize,
+    wait: Duration,
+) -> Result<Ran> {
+    let source = tokio::fs::File::open(file).await?;
+    ensure!(
+        source.metadata().await?.len() == size,
+        "the file changed size"
+    );
+    run_on(target, remote, Input::File(source, size), limit, wait).await
+}
+
+enum Input {
+    Bytes(Vec<u8>),
+    File(tokio::fs::File, u64),
+}
+
+async fn run_on(
+    target: &Target,
+    remote: &str,
+    input: Input,
+    limit: usize,
+    wait: Duration,
+) -> Result<Ran> {
     ensure!(
         valid_account(&target.account) && valid_address(&target.address),
         "invalid test box target"
@@ -198,7 +230,15 @@ pub async fn exec(
     let stdout = child.stdout.take().context("no stdout")?;
     let stderr = child.stderr.take().context("no stderr")?;
     let send = async move {
-        let _ = stdin.write_all(&input).await;
+        match input {
+            Input::Bytes(bytes) => {
+                let _ = stdin.write_all(&bytes).await;
+            }
+            Input::File(file, size) => {
+                let mut body = tokio::io::AsyncReadExt::take(file, size);
+                let _ = tokio::io::copy(&mut body, &mut stdin).await;
+            }
+        }
         drop(stdin);
         Ok::<_, std::io::Error>(())
     };
@@ -485,9 +525,14 @@ const HOME_CHURN: &[&str] = &[
     ".cache",
 ];
 
+/// What the host itself installs and keeps on a box: the add-on components
+/// under /opt/subfloor. Never a leftover of the agent that held the box.
+const HOST_OWNED: &[&str] = &["/opt/subfloor"];
+
 fn churn(category: &str, key: &str, home: Option<&str>) -> bool {
     category == "path"
         && (CHURN.contains(&key)
+            || HOST_OWNED.contains(&key)
             || home.is_some_and(|home| {
                 key.strip_prefix(home)
                     .and_then(|rest| rest.strip_prefix('/'))
@@ -616,6 +661,7 @@ mod tests {
             "path\t/home/sf-test/.bash_history 1 9 9",
             "path\t/home/sf-test/.lesshst 1 9 9",
             "path\t/home/sf-test/project 1 9 9",
+            "path\t/opt/subfloor 812 401000000 9",
         ]);
         assert_eq!(
             diff(&before, &after),

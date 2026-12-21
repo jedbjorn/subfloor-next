@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     App,
-    runner::boxes::{self as transport, Fingerprint, Target},
+    runner::boxes::{self as transport, Fingerprint, Outcome, Target},
 };
 use serde_json::{Value, json};
 use std::{
@@ -371,6 +371,9 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
     if let Err(message) = checked {
         return Ok(refuse(app, machine, &w, message).await?);
     }
+    // The pack layer goes on before the reference is taken; what it puts
+    // under /opt/subfloor is the host's, never the holder's leftover.
+    pack_layer(app, &w).await?;
     let Ok(fingerprint) = transport::fingerprint(&w.target).await else {
         return Ok(refuse(app, machine, &w, NO_ANSWER).await?);
     };
@@ -445,6 +448,8 @@ async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<
         .await;
         return Ok(refuse(app, machine, w, NEEDS_LOOK).await?);
     }
+    // No Ready image yet: a Fresh box gets the pack layer at every take.
+    pack_layer(app, w).await?;
     sqlx::query(
         "UPDATE box_leases SET phase='held',until=now()+(until-taken_at),taken_at=now(),
             heartbeat_until=now()+make_interval(secs=>$2) WHERE id=$1 AND phase='preparing'",
@@ -463,6 +468,105 @@ async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<
     )
     .await;
     app.changed();
+    Ok(())
+}
+
+/// The holder's add-on components on the box: the browsers when its project
+/// uses the Browser add-on here. The server sends a verified tarball; the
+/// box checks its SHA-256 and Chrome's libraries. Any failure leaves the box
+/// usable without the add-on, and the agent reads one fixed line.
+async fn pack_layer(app: &App, w: &Work) -> sqlx::Result<()> {
+    use crate::components::browser;
+    let Some(project) = w.project else {
+        return Ok(());
+    };
+    let packs = sqlx::query_scalar::<_, Vec<String>>(
+        "SELECT e.packs FROM project_environments e JOIN box_leases l
+           ON l.machine_id=e.machine_id AND e.project_id=$2 WHERE l.id=$1",
+    )
+    .bind(w.lease)
+    .bind(project)
+    .fetch_optional(&app.db)
+    .await?
+    .unwrap_or_default();
+    if !packs.iter().any(|p| p == browser::PACK) {
+        return Ok(());
+    }
+    let pins = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT component,version,sha256 FROM component_pins WHERE state='current' AND platform='linux'",
+    )
+    .fetch_all(&app.db)
+    .await?
+    .into_iter()
+    .filter_map(|(id, version, sha)| {
+        let pack = crate::components::catalog::find(&id)?.pack.clone();
+        Some((id, pack, version, sha))
+    })
+    .collect::<Vec<_>>();
+    let hash = browser::packs_hash(&packs, &pins);
+    let pin = pins.iter().find(|p| p.0 == browser::ID);
+    let mut layer = json!({"hash": hash, "browser": null, "chrome": null, "note": null});
+    let usable = browser::component()
+        .zip(pin)
+        .is_some_and(|(c, p)| !browser::unavailable(c, &p.3));
+    let prepared = if usable {
+        crate::components::browsers_for_box(app).await
+    } else {
+        None
+    };
+    match prepared {
+        None if !usable => layer["note"] = json!(browser::NOT_IN_BUILD),
+        None => layer["note"] = json!(browser::BOX_FAILED),
+        Some((p, path, sha, size)) => {
+            let wait = Duration::from_secs(900);
+            let present = transport::exec(
+                &w.target,
+                &browser::box_present(p.version, &p.sha256),
+                vec![],
+                4096,
+                Duration::from_secs(60),
+            )
+            .await
+            .is_ok_and(|r| {
+                r.outcome == Outcome::Exited(0) && r.stdout.lines().any(|l| l == "present")
+            });
+            let ran = if present {
+                transport::exec(
+                    &w.target,
+                    &browser::box_check(p.version, &p.chrome),
+                    vec![],
+                    4096,
+                    wait,
+                )
+                .await
+            } else {
+                transport::exec_file(
+                    &w.target,
+                    &browser::box_install(p.version, &sha, &p.chrome),
+                    &path,
+                    size,
+                    4096,
+                    wait,
+                )
+                .await
+            };
+            match ran {
+                Ok(r) if r.outcome == Outcome::Exited(0) && r.stdout.lines().any(|l| l == "ok") => {
+                    layer["browser"] = json!(p.version.to_string());
+                    layer["chrome"] = json!(p.chrome);
+                    if r.stdout.lines().any(|l| l == "missing") {
+                        layer["note"] = json!(browser::LIBRARIES);
+                    }
+                }
+                _ => layer["note"] = json!(browser::BOX_FAILED),
+            }
+        }
+    }
+    sqlx::query("UPDATE box_leases SET pack_layer=$2 WHERE id=$1")
+        .bind(w.lease)
+        .bind(layer)
+        .execute(&app.db)
+        .await?;
     Ok(())
 }
 
