@@ -49,7 +49,9 @@ fn problem_message(code: &str) -> &'static str {
     match code {
         "invalid" => "The release list could not be read. The installed version keeps working.",
         "platform" => "A newer release has no download for this platform.",
-        "branch" => "This checkout is not on a branch that tracks an upstream, so it cannot update itself.",
+        "branch" => {
+            "This checkout is not on a branch that tracks an upstream, so it cannot update itself."
+        }
         "diverged" => "This checkout has commits its upstream lacks, so it cannot update itself.",
         _ => "Updates could not be checked. The installed version keeps working.",
     }
@@ -60,22 +62,55 @@ const OUTCOMES: [(&str, &str); 16] = [
     ("updated", ""),
     ("current", "Already up to date. Nothing changed."),
     ("cancelled", "The update was cancelled. Nothing changed."),
-    ("busy", "Work was running, so the update did not start. Nothing changed."),
-    ("dirty", "The checkout has local changes, so it was not updated. Nothing changed."),
-    ("diverged", "The checkout has commits its upstream lacks, so it was not updated. Nothing changed."),
-    ("branch", "The checkout is not on a branch that tracks an upstream. Nothing changed."),
-    ("checksum", "The download did not match its checksum. Nothing changed."),
-    ("invalid", "The release could not be verified. Nothing changed."),
-    ("unreachable", "The release could not be downloaded. Nothing changed."),
+    (
+        "busy",
+        "Work was running, so the update did not start. Nothing changed.",
+    ),
+    (
+        "dirty",
+        "The checkout has local changes, so it was not updated. Nothing changed.",
+    ),
+    (
+        "diverged",
+        "The checkout has commits its upstream lacks, so it was not updated. Nothing changed.",
+    ),
+    (
+        "branch",
+        "The checkout is not on a branch that tracks an upstream. Nothing changed.",
+    ),
+    (
+        "checksum",
+        "The download did not match its checksum. Nothing changed.",
+    ),
+    (
+        "invalid",
+        "The release could not be verified. Nothing changed.",
+    ),
+    (
+        "unreachable",
+        "The release could not be downloaded. Nothing changed.",
+    ),
     ("platform", "No release for this platform. Nothing changed."),
-    ("database", "The database could not be backed up, so the update did not start. Nothing changed."),
-    ("build", "The new version did not build. The previous version keeps running."),
-    ("undone", "The new version did not start, so the update was undone. The previous version is running."),
+    (
+        "database",
+        "The database could not be backed up, so the update did not start. Nothing changed.",
+    ),
+    (
+        "build",
+        "The new version did not build. The previous version keeps running.",
+    ),
+    (
+        "undone",
+        "The new version did not start, so the update was undone. The previous version is running.",
+    ),
     (
         "other",
         "Another Subfloor install is on this computer, so this one was not updated. Nothing changed.",
     ),
-    ("failed", "The update stopped. The previous version is running."),
+    (
+        "failed",
+        "The update stopped. The previous version is running.",
+    ),
 ];
 
 fn outcome_code(code: &str) -> &'static str {
@@ -322,10 +357,14 @@ async fn snapshot(app: &App) -> Api {
         Kind::Clone => json!({"revision": row.available.as_deref().map(|r| &r[..r.len().min(7)]),
                               "commits": row.commits}),
     });
-    let outcome = row.outcome.as_deref().filter(|_| !row.outcome_shown).map(|code| {
-        json!({"ok": matches!(code, "updated" | "current"),
+    let outcome = row
+        .outcome
+        .as_deref()
+        .filter(|_| !row.outcome_shown)
+        .map(|code| {
+            json!({"ok": matches!(code, "updated" | "current"),
                "message": outcome_message(code, &install.map(label).unwrap_or_default())})
-    });
+        });
     let problem = if usable.is_none() {
         Some(UNSUPPORTED)
     } else {
@@ -388,8 +427,7 @@ async fn act(
             if in_flight != Some("waiting") {
                 return Err(conflict(NOT_WAITING));
             }
-            std::fs::write(folder(&app).join("cancel"), b"")
-                .map_err(|_| conflict(NOT_WAITING))?;
+            std::fs::write(folder(&app).join("cancel"), b"").map_err(|_| conflict(NOT_WAITING))?;
         }
         "update" | "update-when-idle" => {
             let Some(install) = supported(&app) else {
@@ -414,7 +452,11 @@ async fn act(
                 .await?;
             app.private_changed(LOCAL);
         }
-        _ => return Err(bad("Choose check, update, update-when-idle, cancel or seen.")),
+        _ => {
+            return Err(bad(
+                "Choose check, update, update-when-idle, cancel or seen.",
+            ));
+        }
     }
     snapshot(&app).await
 }
@@ -492,7 +534,11 @@ fn start(app: &App, install: &Install, when_idle: bool) -> std::io::Result<()> {
         .mode(0o600)
         .open(dir.join("status.json"))
     {
-        let _ = file.write_all(json!({"state": "preparing", "pid": pid}).to_string().as_bytes());
+        let _ = file.write_all(
+            json!({"state": "preparing", "pid": pid})
+                .to_string()
+                .as_bytes(),
+        );
     }
     // Reap it if it ends while this server still runs.
     std::thread::spawn(move || {

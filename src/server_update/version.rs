@@ -41,7 +41,8 @@ impl Release {
         let mut list = Vec::new();
         if let Some(pre) = pre {
             for word in pre.split('.') {
-                if word.is_empty() || !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                if word.is_empty() || !word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                {
                     return None;
                 }
                 if word.bytes().all(|b| b.is_ascii_digit()) {
@@ -179,7 +180,10 @@ mod tests {
             assert_eq!(Release::parse(bad), None, "{bad:?}");
         }
         assert_eq!(Release::parse(&format!("0.4.0-{}", "a".repeat(60))), None);
-        assert_eq!(Release::from_tag("v0.4.0-alpha.1"), Some(v("0.4.0-alpha.1")));
+        assert_eq!(
+            Release::from_tag("v0.4.0-alpha.1"),
+            Some(v("0.4.0-alpha.1"))
+        );
         assert_eq!(Release::from_tag("0.4.0"), None);
         assert_eq!(Release::from_tag("nightly"), None);
         assert_eq!(v("0.4.0-alpha.1").tag(), "v0.4.0-alpha.1");

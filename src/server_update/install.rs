@@ -133,7 +133,13 @@ fn git_env() -> Vec<(&'static str, String)> {
         ("GIT_TERMINAL_PROMPT", "0".to_owned()),
         ("GIT_OPTIONAL_LOCKS", "0".to_owned()),
     ];
-    for key in ["HOME", "PATH", "SSH_AUTH_SOCK", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"] {
+    for key in [
+        "HOME",
+        "PATH",
+        "SSH_AUTH_SOCK",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
+    ] {
         if let Ok(value) = std::env::var(key) {
             env.push((key, value));
         }
@@ -163,9 +169,19 @@ pub async fn clone_check(root: &Path) -> Result<(String, u32), CloneProblem> {
     let git = |args: &[&str]| {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(root);
-        cmd.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+        cmd.args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+        ]);
         if testing() {
-            cmd.args(["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"]);
+            cmd.args([
+                "-c",
+                "protocol.allow=never",
+                "-c",
+                "protocol.file.allow=always",
+            ]);
         }
         cmd.args(args)
             .env_clear()
@@ -189,15 +205,30 @@ pub async fn clone_check(root: &Path) -> Result<(String, u32), CloneProblem> {
     run(git(&["symbolic-ref", "-q", "HEAD"]))
         .await
         .ok_or(CloneProblem::Branch)?;
-    run(git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]))
-        .await
-        .ok_or(CloneProblem::Branch)?;
-    run(git(&["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"]))
-        .await
-        .ok_or(CloneProblem::Unreachable)?;
-    let counts = run(git(&["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]))
-        .await
-        .ok_or(CloneProblem::Branch)?;
+    run(git(&[
+        "rev-parse",
+        "--abbrev-ref",
+        "--symbolic-full-name",
+        "@{upstream}",
+    ]))
+    .await
+    .ok_or(CloneProblem::Branch)?;
+    run(git(&[
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+    ]))
+    .await
+    .ok_or(CloneProblem::Unreachable)?;
+    let counts = run(git(&[
+        "rev-list",
+        "--left-right",
+        "--count",
+        "HEAD...@{upstream}",
+    ]))
+    .await
+    .ok_or(CloneProblem::Branch)?;
     let (ahead, behind) = counts.split_once('\t').ok_or(CloneProblem::Branch)?;
     let (ahead, behind): (u32, u32) = (
         ahead.parse().map_err(|_| CloneProblem::Branch)?,

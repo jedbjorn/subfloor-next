@@ -94,7 +94,11 @@ pub fn pick(releases: &[(Release, bool)], current: &Release, to: Option<&Release
         };
     }
     let newer = releases.iter().filter(|(v, _)| v > current);
-    if let Some((v, _)) = newer.clone().filter(|(_, ok)| *ok).max_by(|a, b| a.0.cmp(&b.0)) {
+    if let Some((v, _)) = newer
+        .clone()
+        .filter(|(_, ok)| *ok)
+        .max_by(|a, b| a.0.cmp(&b.0))
+    {
         return Pick::Newer(v.clone());
     }
     match newer.max_by(|a, b| a.0.cmp(&b.0)) {
@@ -106,7 +110,10 @@ pub fn pick(releases: &[(Release, bool)], current: &Release, to: Option<&Release
 /// The live release list (the 30 newest), read for `arch`.
 pub async fn releases(upstream: &Upstream, arch: &str) -> Result<Vec<(Release, bool)>, Problem> {
     let repo = repository().ok_or(Problem::Invalid)?;
-    let url = upstream.url("api.github.com", &format!("/repos/{repo}/releases?per_page=30"));
+    let url = upstream.url(
+        "api.github.com",
+        &format!("/repos/{repo}/releases?per_page=30"),
+    );
     listed(&upstream.bytes(url, MAX_JSON, GITHUB).await?, arch)
 }
 
@@ -123,7 +130,10 @@ pub async fn download(
     let file = archive(version, arch);
     let record = upstream
         .bytes(
-            upstream.url("api.github.com", &format!("/repos/{repo}/releases/tags/{tag}")),
+            upstream.url(
+                "api.github.com",
+                &format!("/repos/{repo}/releases/tags/{tag}"),
+            ),
             MAX_JSON,
             GITHUB,
         )
@@ -144,7 +154,10 @@ pub async fn download(
         .await?;
     let listed = listed_sum(&sums, &file)?;
     let partial = folder.join(format!(".partial-{}", uuid::Uuid::new_v4()));
-    let url = upstream.url("github.com", &format!("/{repo}/releases/download/{tag}/{file}"));
+    let url = upstream.url(
+        "github.com",
+        &format!("/{repo}/releases/download/{tag}/{file}"),
+    );
     let checked = upstream
         .save(url, MAX_ARCHIVE, &partial, GITHUB)
         .await
@@ -227,7 +240,9 @@ fn private_folder(folder: &str) -> bool {
     let path = Path::new(folder);
     path.is_absolute()
         && std::fs::symlink_metadata(path).is_ok_and(|m| {
-            m.is_dir() && m.uid() == unsafe { libc::getuid() } && m.permissions().mode() & 0o077 == 0
+            m.is_dir()
+                && m.uid() == unsafe { libc::getuid() }
+                && m.permissions().mode() & 0o077 == 0
         })
 }
 
@@ -301,7 +316,11 @@ mod tests {
             listed(body.as_bytes(), "aarch64").unwrap()[2],
             (v("0.4.2"), true)
         );
-        for bad in [&b"{\"message\":\"rate limited\"}"[..], b"", b"[{\"draft\":false}]"] {
+        for bad in [
+            &b"{\"message\":\"rate limited\"}"[..],
+            b"",
+            b"[{\"draft\":false}]",
+        ] {
             assert_eq!(listed(bad, x), Err(Problem::Invalid));
         }
     }
