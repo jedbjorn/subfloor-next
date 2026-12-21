@@ -119,12 +119,22 @@ if sys.argv[1:] == ["app-server","--listen","stdio://"]:
         assert home.name=="fixture-codex-home"
     reply(receive("initialize"))
     receive("initialized")
-    reply(receive("model/list"),data=[{"model":"guest-model" if guest else "owner-model","secret":"discard-me"}])
+    # Shaped like codex-cli 0.178.0 model/list. fixture-models.json replaces the list.
+    listed=[{"model":"guest-model" if guest else "owner-model","displayName":"Guest Model" if guest else "Owner Model",
+             "description":"Fixture model for this account","isDefault":True,"secret":"discard-me",
+             "supportedReasoningEfforts":[{"reasoningEffort":e} for e in ("low","medium","high")]}]
+    if (home/"fixture-models.json").is_file():
+        listed=json.loads((home/"fixture-models.json").read_text())
+    reply(receive("model/list"),data=listed,nextCursor=None)
     meter=home/"simulated-percent"
     percent=int(meter.read_text()) if meter.exists() else 18 if guest else 39
     reply(receive("account/rateLimits/read"),rateLimits={
           "limitId":"codex","primary":{"windowDurationMins":300,"resetsAt":int(time.time())+600,"usedPercent":percent},
           "account":"discard-me","credits":{"balance":"discard-me"}})
+    # A signed-out CLI still lists built-in models but reports no account.
+    signed_in=not (home/"fixture-signed-out").exists()
+    reply(receive("account/read"),account={"type":"chatgpt","email":"discard-me"} if signed_in else None,
+          userId="discard-me",requiresOpenaiAuth=True)
     sys.exit(0)
 isolated = "features.shell_tool=false" in sys.argv
 mixed = not isolated and "features.multi_agent_v2=false" in sys.argv

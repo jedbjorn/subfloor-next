@@ -130,6 +130,27 @@ pub(super) async fn refresh(
     home: Option<&Path>,
     enrollment: Option<&families::Snapshot>,
 ) -> Api<Value> {
+    let (cache, mut tx) = inspect(app, login, home, false).await?;
+    // Reserve checks need only quota windows. Only an explicit refresh
+    // supplies a snapshot and may update the catalog and opted-in presets.
+    let receipt = if let Some(snapshot) = enrollment {
+        families::apply(&mut tx, login, snapshot, &cache["models"]).await?
+    } else {
+        Value::Null
+    };
+    tx.commit().await?;
+    Ok(receipt)
+}
+
+/// One bounded Codex probe under the harness permit. Quota windows are
+/// stored in the returned transaction. A model list waits for a running
+/// probe instead of failing, since it serves a form rather than a dispatch.
+pub(super) async fn inspect<'a>(
+    app: &'a App,
+    login: &str,
+    home: Option<&Path>,
+    wait: bool,
+) -> Api<(Value, Transaction<'a, Postgres>)> {
     let _cli = app
         .harness
         .try_read()
@@ -140,22 +161,20 @@ pub(super) async fn refresh(
         ));
     }
     static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = PROBES
-        .try_acquire()
-        .map_err(|_| conflict("A Codex refresh is already running."))?;
+    let _permit = if wait {
+        tokio::time::timeout(std::time::Duration::from_secs(12), PROBES.acquire())
+            .await
+            .ok()
+            .and_then(Result::ok)
+    } else {
+        PROBES.try_acquire().ok()
+    }
+    .ok_or_else(|| conflict("A Codex refresh is already running."))?;
     let cache=probe::inspect(&app.cfg.codex,home).await.map_err(|_|bad(
         "Couldn’t read Codex. Check your CLI login on this server. Previous readings are unchanged."))?;
     let mut tx = app.db.begin().await?;
     store(&mut tx, login, "codex", &cache["windows"]).await?;
-    // Reserve checks need only quota windows. Only an explicit refresh
-    // supplies a snapshot and may update the catalog and opted-in presets.
-    let receipt = if let Some(snapshot) = enrollment {
-        families::apply(&mut tx, login, snapshot, &cache["models"]).await?
-    } else {
-        Value::Null
-    };
-    tx.commit().await?;
-    Ok(receipt)
+    Ok((cache, tx))
 }
 
 #[derive(sqlx::FromRow)]

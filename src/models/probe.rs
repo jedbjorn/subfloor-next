@@ -1,6 +1,7 @@
 //! An operator-triggered, read-only exchange with the local Codex app-server.
 //! Don't open a thread, inspect its history, or request account credentials.
-use super::{effort_level, model_id};
+//! Of the account reply keep only whether one is signed in.
+use super::{catalog::text, effort_level, model_id};
 use crate::runner::process;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -33,7 +34,7 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
         r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"subfloor","title":"Subfloor","version":"0.1.0"}}}"#, "\n"
     ).as_bytes()).await?;
     let mut initialized = false;
-    let (mut models, mut limits) = (None, None);
+    let (mut models, mut limits, mut account) = (None, None, None);
     while let Some(line) = lines.next_line().await? {
         let reply: Value = serde_json::from_str(&line)?;
         match reply["id"].as_u64() {
@@ -43,14 +44,17 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
                 input.write_all(concat!(
                     r#"{"method":"initialized"}"#,"\n",
                     r#"{"id":2,"method":"model/list","params":{"limit":100,"includeHidden":false}}"#,"\n",
-                    r#"{"id":3,"method":"account/rateLimits/read"}"#,"\n"
+                    r#"{"id":3,"method":"account/rateLimits/read"}"#,"\n",
+                    r#"{"id":4,"method":"account/read","params":{}}"#,"\n"
                 ).as_bytes()).await?;
             }
             Some(2) if initialized => models = Some(model_list(&reply["result"])),
             Some(3) if initialized => limits = Some(windows(&reply["result"])),
+            // An older CLI answers with an error. Then sign-in stays unknown.
+            Some(4) if initialized => account = Some(signed_in(&reply["result"])),
             _ => continue,
         }
-        if models.is_some() && limits.is_some() {
+        if models.is_some() && limits.is_some() && account.is_some() {
             break;
         }
     }
@@ -59,7 +63,18 @@ async fn read(cli: &Path, home: Option<&Path>) -> Result<Value> {
     let models = models.unwrap_or_default();
     let limits = limits.unwrap_or_default();
     ensure!(!models.is_empty() || !limits.is_empty(), "No readings");
-    Ok(json!({"models":models,"windows":limits}))
+    Ok(json!({"models":models,"windows":limits,"signed_in":account.flatten()}))
+}
+
+// Only the presence of an account object. Never its email, plan or workspace.
+fn signed_in(result: &Value) -> Option<bool> {
+    if result["account"].is_object() {
+        Some(true)
+    } else if result["account"].is_null() && result["requiresOpenaiAuth"] == true {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn model_list(result: &Value) -> Vec<Value> {
@@ -80,7 +95,19 @@ fn model_list(result: &Value) -> Vec<Value> {
                 .filter_map(|e| e["reasoningEffort"].as_str().filter(|s| effort_level(s)))
                 .take(10)
                 .collect();
-            Some(json!({"id":id,"efforts":efforts}))
+            // Labels and descriptions are display text from the CLI. Keep
+            // them only when short and plain. The ID stays the stored value.
+            let mut row = json!({"id":id,"efforts":efforts});
+            if let Some(label) = text(&m["displayName"], 64) {
+                row["label"] = label.into();
+            }
+            if let Some(description) = text(&m["description"], 160) {
+                row["description"] = description.into();
+            }
+            if m["isDefault"] == true {
+                row["default"] = true.into();
+            }
+            Some(row)
         })
         .collect()
 }
@@ -137,16 +164,22 @@ echo '{"id":1,"result":{}}'
 read -r ready
 read -r models
 read -r limits
-case "$ready $models $limits" in
-  *initialized*model/list*account/rateLimits/read*) ;;
+read -r account
+case "$ready $models $limits $account" in
+  *initialized*model/list*account/rateLimits/read*account/read*) ;;
   *) exit 1 ;;
 esac
 echo '{"id":3,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":79,"windowDurationMins":300,"resetsAt":1900000000},"secondary":{"usedPercent":101}}},"extra":"discard"}}'
-echo '{"id":2,"result":{"data":[{"model":"sample","supportedReasoningEfforts":[{"reasoningEffort":"high"}]},{"model":"discard","hidden":true}]}}'
+echo '{"id":2,"result":{"data":[{"model":"sample","displayName":"Sample 1","description":"Fast <b>","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"ultra"}]},{"model":"discard","hidden":true}]}}'
+echo '{"id":4,"result":{"account":null,"userId":"discard","requiresOpenaiAuth":true}}'
 "#).unwrap();
         fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
         let cache = inspect(&cli, None).await.unwrap();
-        assert_eq!(cache["models"], json!([{"id":"sample","efforts":["high"]}]));
+        assert_eq!(
+            cache["models"],
+            json!([{"id":"sample","label":"Sample 1","default":true,"efforts":["high"]}])
+        );
+        assert_eq!(cache["signed_in"], false);
         assert_eq!(cache["windows"][0]["used"], 79.0);
         assert!(cache["windows"][1]["used"].is_null());
         assert!(!cache.to_string().contains("discard"));
