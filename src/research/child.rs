@@ -2,10 +2,14 @@
 //! which web the agent may use and what the host observed it doing.
 //!
 //! Native: the harness's own web tools. The host counts their events and
-//! stops the run past the budget. Client: only the daemon's `web_search`
-//! and `web_fetch`, answered through `web::call` with the client's key,
-//! which also enforces the budget.
+//! stops the run past the budget; a harness that asks permission for each
+//! web call (Claude Code) is denied past the budget instead, so it can
+//! still write its report. Sandboxed harnesses reach the web only through
+//! the run's egress lease, revoked when the run ends. Client: only the
+//! daemon's `web_search` and `web_fetch`, answered through `web::call` with
+//! the client's key, which also enforces the budget.
 use super::{
+    egress::{Hit, Lease},
     report::Seen,
     web::{self, Limits},
 };
@@ -13,6 +17,7 @@ use crate::vault::scrub;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use zeroize::Zeroizing;
 
 /// Stopped: the agent went past the run's search or page budget.
 #[derive(Debug)]
@@ -53,8 +58,28 @@ pub(crate) struct Call {
 struct Observed {
     searches: u32,
     opens: u32,
+    /// Permission requests refused for the budget.
+    over: u32,
     calls: Vec<Call>,
     seen: Vec<Seen>,
+}
+
+/// The host's answer to one native web permission request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Allowed; the index of its audit entry, if recorded.
+    Allow(Option<usize>),
+    /// Refused with this fixed sentence for the model.
+    Deny(&'static str),
+}
+
+/// The egress lease while the run lasts, then its audit.
+#[derive(Default)]
+enum Egress {
+    #[default]
+    None,
+    Open(Lease),
+    Closed(Vec<Hit>, u64),
 }
 
 /// Counts, audit and observed URLs at the end of a run.
@@ -65,16 +90,24 @@ pub(crate) struct Summary {
     pub text_bytes: usize,
     pub calls: Vec<Call>,
     pub seen: Vec<Seen>,
+    /// Egress destinations (host, port, bytes) and total bytes, when the
+    /// run had a lease.
+    pub egress: Vec<Hit>,
+    pub egress_bytes: u64,
 }
 
 pub(crate) struct Child {
     web: Option<web::Run>,
     limits: Limits,
     observed: Mutex<Observed>,
+    egress: Mutex<Egress>,
 }
 
 const MAX_TARGET: usize = 512;
 const MAX_SEEN: usize = 400;
+const MAX_CALLS: usize = 256;
+/// Budget refusals after which a harness that keeps asking is stopped.
+const MAX_OVER: u32 = 10;
 
 fn clip(s: &str) -> String {
     let s = s.trim();
@@ -101,6 +134,122 @@ impl Child {
             web,
             limits,
             observed: Mutex::default(),
+            egress: Mutex::default(),
+        }
+    }
+
+    /// Give the run its egress lease (native mode in a research sandbox).
+    pub(crate) fn with_egress(self, lease: Lease) -> Self {
+        *self.egress.lock().expect("research egress") = Egress::Open(lease);
+        self
+    }
+
+    /// The lease token while the run lasts.
+    pub(crate) fn egress_token(&self) -> Option<Zeroizing<String>> {
+        match &*self.egress.lock().expect("research egress") {
+            Egress::Open(lease) => Some(Zeroizing::new(lease.token().to_owned())),
+            _ => None,
+        }
+    }
+
+    /// Revoke the lease (closing its tunnels) and keep its audit.
+    pub(crate) fn close_egress(&self) {
+        let mut egress = self.egress.lock().expect("research egress");
+        if let Egress::Open(lease) = &*egress {
+            let closed = Egress::Closed(lease.audit(), lease.bytes());
+            *egress = closed;
+        }
+    }
+
+    /// Answer one MCP message for the daemon tools. Client mode only.
+    pub(crate) async fn mcp(&self, message: Value) -> Option<Value> {
+        match &self.web {
+            Some(run) => super::mcp::handle(run, message).await,
+            None => None,
+        }
+    }
+
+    /// One native web permission request: a search (`read` false) for
+    /// `target` as its query, or a page read with `target` as its URL. A
+    /// request holding a vault value or past the budget is refused with a
+    /// fixed sentence; an allowed one is counted. Err once the harness has
+    /// kept asking well past its budget.
+    /// `extra` is the rest of the request (for example WebFetch's prompt),
+    /// checked for vault values too.
+    pub(crate) fn permit(
+        &self,
+        tool: &str,
+        target: &str,
+        read: bool,
+        extra: &str,
+    ) -> Result<Verdict, Budget> {
+        self.permit_with(tool, target, read, extra, scrub::contains_secret)
+    }
+
+    fn permit_with(
+        &self,
+        tool: &str,
+        target: &str,
+        read: bool,
+        extra: &str,
+        secret: impl Fn(&str) -> bool,
+    ) -> Result<Verdict, Budget> {
+        let mut s = self.state();
+        let withheld = secret(target) || secret(extra);
+        let (verdict, status) = if withheld {
+            (Verdict::Deny(web::SECRET), "secret")
+        } else if (read && s.opens >= self.limits.fetches)
+            || (!read && s.searches >= self.limits.searches)
+        {
+            s.over += 1;
+            (Verdict::Deny(web::BUDGET), "budget")
+        } else {
+            if read {
+                s.opens += 1;
+            } else {
+                s.searches += 1;
+            }
+            (Verdict::Allow(None), "ok")
+        };
+        if s.over > MAX_OVER {
+            return Err(Budget);
+        }
+        let verdict = match verdict {
+            Verdict::Allow(_) if s.calls.len() < MAX_CALLS => Verdict::Allow(Some(s.calls.len())),
+            v => v,
+        };
+        if s.calls.len() < MAX_CALLS {
+            s.calls.push(Call {
+                tool: tool.to_owned(),
+                target: if withheld {
+                    web::WITHHELD.to_owned()
+                } else {
+                    clip(target)
+                },
+                status: status.to_owned(),
+                results: None,
+                bytes: None,
+            });
+        }
+        Ok(verdict)
+    }
+
+    /// What an allowed native call returned: search results (title, URL)
+    /// or the page that was read.
+    pub(crate) fn returned(&self, call: Option<usize>, results: &[(String, String)], read: bool) {
+        let mut s = self.state();
+        if !read && let Some(c) = call.and_then(|i| s.calls.get_mut(i)) {
+            c.results = Some(results.len());
+        }
+        for (title, url) in results {
+            if s.seen.len() >= MAX_SEEN {
+                break;
+            }
+            s.seen.push(Seen {
+                url: clip(url),
+                title: clip(title),
+                read,
+            });
         }
     }
 
@@ -266,8 +415,14 @@ impl Child {
                 text_bytes,
                 calls,
                 seen,
+                ..Summary::default()
             };
         }
+        let (egress, egress_bytes) = match &*self.egress.lock().expect("research egress") {
+            Egress::None => (Vec::new(), 0),
+            Egress::Open(lease) => (lease.audit(), lease.bytes()),
+            Egress::Closed(hits, bytes) => (hits.clone(), *bytes),
+        };
         let s = self.state();
         Summary {
             searches: s.searches,
@@ -275,6 +430,8 @@ impl Child {
             text_bytes: 0,
             calls: s.calls.clone(),
             seen: s.seen.clone(),
+            egress,
+            egress_bytes,
         }
     }
 }
@@ -357,6 +514,78 @@ mod tests {
                 .web_search_item(&item(json!({"type":"find"}), json!([])))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn permission_requests_are_counted_and_refused_past_the_budget() {
+        let child = Child::native_with(Limits {
+            searches: 2,
+            fetches: 1,
+            ..Limits::default()
+        });
+        let secret = |s: &str| s.contains("sk-vault-value");
+        let ask = |tool, target, read| child.permit_with(tool, target, read, "", secret).unwrap();
+        assert_eq!(
+            ask("WebSearch", "rust release", false),
+            Verdict::Allow(Some(0))
+        );
+        assert_eq!(
+            ask("WebSearch", "find sk-vault-value-1", false),
+            Verdict::Deny(web::SECRET)
+        );
+        assert_eq!(
+            ask("WebSearch", "rust 1.100", false),
+            Verdict::Allow(Some(2))
+        );
+        assert_eq!(ask("WebSearch", "third", false), Verdict::Deny(web::BUDGET));
+        assert_eq!(
+            ask("WebFetch", "https://blog.rust-lang.org/", true),
+            Verdict::Allow(Some(4))
+        );
+        assert_eq!(
+            ask("WebFetch", "https://a.example/", true),
+            Verdict::Deny(web::BUDGET)
+        );
+        child.returned(
+            Some(0),
+            &[("Rust".into(), "https://blog.rust-lang.org/".into())],
+            false,
+        );
+        child.returned(
+            Some(4),
+            &[(String::new(), "https://blog.rust-lang.org/".into())],
+            true,
+        );
+        let s = child.summary();
+        assert_eq!((s.searches, s.fetches), (2, 1));
+        let statuses: Vec<_> = s.calls.iter().map(|c| c.status.as_str()).collect();
+        assert_eq!(statuses, ["ok", "secret", "ok", "budget", "ok", "budget"]);
+        assert_eq!(s.calls[1].target, web::WITHHELD);
+        assert_eq!(s.calls[0].results, Some(1));
+        assert_eq!(s.seen.len(), 2);
+        assert!(s.seen[1].read && !s.seen[0].read);
+        assert!(s.egress.is_empty() && s.egress_bytes == 0);
+        // A harness that keeps asking past its budget is stopped.
+        for _ in 0..8 {
+            ask("WebFetch", "https://a.example/", true);
+        }
+        assert!(
+            child
+                .permit_with("WebFetch", "https://a.example/", true, "", secret)
+                .is_err()
+        );
+        // A vault value elsewhere in the request is refused too.
+        let fresh = Child::native();
+        let verdict = fresh
+            .permit_with(
+                "WebFetch",
+                "https://a.example/",
+                true,
+                "sk-vault-value-2",
+                secret,
+            )
+            .unwrap();
+        assert_eq!(verdict, Verdict::Deny(web::SECRET));
     }
 
     #[test]

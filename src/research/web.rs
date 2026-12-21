@@ -63,7 +63,7 @@ pub(crate) const SEARCH_FAILED: &str = "The search provider did not answer usefu
 pub(crate) const SEARCH_TIMEOUT: &str = "The search provider did not answer in time.";
 pub(crate) const NO_RESULTS: &str = "No results.";
 /// What the call log shows instead of a query or URL holding a vault value.
-const WITHHELD: &str = "[withheld: contained a vault value]";
+pub(crate) const WITHHELD: &str = "[withheld: contained a vault value]";
 
 const AGENT: &str = concat!("Subfloor/", env!("CARGO_PKG_VERSION"), " (research)");
 const ACCEPT: &str = "text/html,application/xhtml+xml,text/plain;q=0.9,text/markdown;q=0.9,\

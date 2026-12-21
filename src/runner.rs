@@ -246,10 +246,10 @@ pub async fn run(
         (job.kind == "research") == job.research.is_some(),
         "Invalid research permissions"
     );
-    // Codex is the only harness with a research posture so far.
+    // Codex and Claude Code have a research posture; OpenCode not yet.
     ensure!(
-        job.research.is_none() || job.provider == "codex",
-        "Research runs on Codex only in this version"
+        job.research.is_none() || matches!(job.provider.as_str(), "codex" | "claude"),
+        "Research runs on Codex or Claude Code only in this version"
     );
     if job.provider == "opencode" {
         ensure!(

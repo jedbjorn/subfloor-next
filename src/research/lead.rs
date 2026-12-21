@@ -6,8 +6,9 @@
 //! pick one lead instead; a pick is used alone and never replaced.
 //!
 //! Members research with their own Codex only: the OpenCode lead uses the
-//! owner's vault keys, and Claude research needs a sandbox lease members
-//! cannot get yet.
+//! owner's vault keys, and Claude research needs an egress lease (native)
+//! or the owner's client key, which members cannot get yet. Native Claude
+//! research also needs the research sandbox on this host.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -27,7 +28,6 @@ pub(crate) const NO_LEAD: &str =
     "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.";
 const MEMBER: &str = "Members research with their own Codex for now.";
 const LATER_OPENCODE: &str = "Research on OpenCode arrives in a later update.";
-const LATER_CLAUDE: &str = "Research on Claude Code arrives in a later update.";
 const OPENCODE_OFF: &str = "OpenCode is not enabled on this server.";
 const NO_AI_KEY: &str = "Add a DeepSeek or Ollama Cloud key in the Vault.";
 const AI_KEY_REJECTED: &str = "The provider rejected the DeepSeek or Ollama Cloud key.";
@@ -39,6 +39,7 @@ const NO_SONNET: &str = "Claude Code lists no Sonnet model.";
 const MODEL_GONE: &str = "The chosen model is no longer listed.";
 const EFFORT_GONE: &str = "The chosen model does not offer that effort.";
 const RESERVED: &str = "Usage is at 90% or more.";
+const NO_SANDBOX: &str = super::sandbox::UNAVAILABLE;
 const FIELDS: &str = "Choose flash, sol or sonnet, with an optional listed model and effort.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,16 +71,15 @@ impl Pick {
     }
 
     /// Whether this build can run research on the lead's harness. The
-    /// OpenCode and Claude slices switch theirs on here.
+    /// OpenCode slice switches its own on here.
     pub(crate) fn runnable(self) -> bool {
-        matches!(self, Pick::Sol)
+        matches!(self, Pick::Sol | Pick::Sonnet)
     }
 
     fn later(self) -> &'static str {
         match self {
             Pick::Flash => LATER_OPENCODE,
-            Pick::Sonnet => LATER_CLAUDE,
-            Pick::Sol => "",
+            Pick::Sol | Pick::Sonnet => "",
         }
     }
 }
@@ -140,6 +140,10 @@ pub(crate) enum FlashKey {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
     pub owner: bool,
+    /// The web setting is Native: sandboxed harnesses need the sandbox.
+    pub native: bool,
+    /// The research sandbox works on this host.
+    pub sandbox: bool,
     pub opencode: bool,
     pub flash: FlashKey,
     pub codex: Harness,
@@ -301,6 +305,9 @@ pub(crate) fn resolve(
             if effort.as_ref().is_some_and(|e| !row.efforts.contains(e)) {
                 return Err(EFFORT_GONE);
             }
+            if facts.native && !facts.sandbox {
+                return Err(NO_SANDBOX);
+            }
             Ok(lead(
                 &wanted,
                 Some(wanted.clone()),
@@ -453,22 +460,22 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
         }
     };
     let claude = async {
-        if owner && wants(Pick::Sonnet) && Pick::Sonnet.runnable() {
+        if owner && wants(Pick::Sonnet) {
             harness(app, login, "claude").await
-        } else if owner && wants(Pick::Sonnet) {
-            // Not runnable yet: report availability without a CLI probe.
-            let listing = models::available(app, login, "claude").await;
-            Harness {
-                connected: listing.usable(),
-                models: rows(&listing),
-            }
         } else {
             Harness::default()
         }
     };
-    let (flash, codex, claude) = tokio::join!(flash, codex, claude);
+    let native = super::settings::current(&app.db).await? == super::settings::Backend::Native;
+    let sandbox = async {
+        // Probed only when native Claude research could run.
+        owner && native && wants(Pick::Sonnet) && super::sandbox::available().await
+    };
+    let (flash, codex, claude, sandbox) = tokio::join!(flash, codex, claude, sandbox);
     Ok(Facts {
         owner,
+        native,
+        sandbox,
         opencode: app.cfg.opencode.is_some(),
         flash: flash?,
         codex,
@@ -680,7 +687,6 @@ pub(crate) const MESSAGES: &[&str] = &[
     NO_LEAD,
     MEMBER,
     LATER_OPENCODE,
-    LATER_CLAUDE,
     OPENCODE_OFF,
     NO_AI_KEY,
     AI_KEY_REJECTED,
@@ -692,6 +698,7 @@ pub(crate) const MESSAGES: &[&str] = &[
     MODEL_GONE,
     EFFORT_GONE,
     RESERVED,
+    NO_SANDBOX,
     FIELDS,
 ];
 

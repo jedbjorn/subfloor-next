@@ -3,7 +3,8 @@
 //! with its fixed message and never falls back to native web tools.
 use super::{
     Failure,
-    child::{Budget, Child, Posture},
+    child::{Budget, Call, Child, Posture},
+    egress::{self, Hit},
     lead, report,
     settings::{self, Backend},
     web,
@@ -24,6 +25,9 @@ use uuid::Uuid;
 
 /// A follow-up carries at most this much of the earlier report.
 const SEED_REPORT: usize = 16 * 1024;
+/// An egress lease outlives the run's wall clock by this much at most; the
+/// run revokes it as soon as it ends.
+const LEASE_MARGIN: std::time::Duration = std::time::Duration::from_secs(60);
 const SEED_SOURCES: usize = 30;
 
 #[derive(sqlx::FromRow)]
@@ -62,6 +66,42 @@ fn classify(error: &anyhow::Error) -> Failure {
     } else {
         Failure::Harness
     }
+}
+
+/// A destination as the egress audit names it: `host` on 443 or 80,
+/// `host:port` otherwise.
+fn label(hit: &Hit) -> String {
+    match hit.port {
+        443 | 80 => hit.host.clone(),
+        port => format!("{}:{port}", hit.host),
+    }
+}
+
+/// The run's hosts: with an egress lease, every destination the proxy
+/// carried (it saw no URLs); otherwise the distinct hosts of read pages.
+fn audited_hosts(seen: &[report::Seen], egress: &[Hit]) -> Vec<String> {
+    if egress.is_empty() {
+        return hosts(seen);
+    }
+    let mut out: Vec<String> = Vec::new();
+    for hit in egress {
+        let name = label(hit);
+        if !out.contains(&name) && out.len() < 100 {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// Egress destinations as audit rows beside the tool calls.
+fn egress_calls(egress: &[Hit]) -> impl Iterator<Item = Call> + '_ {
+    egress.iter().take(100).map(|hit| Call {
+        tool: "egress".to_owned(),
+        target: format!("{}:{}", hit.host, hit.port),
+        status: "ok".to_owned(),
+        results: None,
+        bytes: usize::try_from(hit.bytes).ok(),
+    })
 }
 
 /// The distinct hosts whose pages were read, in first-read order.
@@ -130,7 +170,7 @@ async fn prompt(app: &App, a: &Assignment, child: &Child) -> Result<String> {
         .await?;
     let limits = child.limits();
     let tools = if child.native_mode() {
-        "Your built-in web search, which can also open pages."
+        "Your built-in web tools: search, and opening pages."
     } else {
         "Only web_search and web_fetch. Nothing else reaches the web."
     };
@@ -218,7 +258,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .execute(&app.db)
         .await?;
     app.private_changed(&a.login);
-    let child = if native {
+    let mut child = if native {
         Child::native()
     } else {
         match client(status.backend).await {
@@ -226,8 +266,16 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             Err(failure) => return Ok(fail(app, id, failure).await?),
         }
     };
-    let prompt = prompt(app, &a, &child).await?;
     let wall = child.limits().wall;
+    // A sandboxed native harness reaches the web only through this run's
+    // egress lease, revoked when the run ends.
+    if native && lead.provider == "claude" {
+        match egress::lease(&a.login, wall + LEASE_MARGIN) {
+            Some(lease) => child = child.with_egress(lease),
+            None => return Ok(fail(app, id, Failure::Harness).await?),
+        }
+    }
+    let prompt = prompt(app, &a, &child).await?;
     let child = Arc::new(child);
     let job = Job {
         bot_pr: false,
@@ -286,10 +334,20 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             }
         }
     };
+    child.close_egress();
     let _ = readings.flush(app, &a.login, &lead.provider).await;
     let summary = child.summary();
+    let mut lead = lead;
     let (status, failure, built, tokens) = match result {
         Ok(out) => {
+            // Record the model an alias stood for, as the harness reported it.
+            if let Some(model) = out
+                .telemetry
+                .model()
+                .filter(|m| Some(*m) != lead.model.as_deref())
+            {
+                lead.resolved = Some(model.to_owned());
+            }
             let built = report::build(&out.answer, &summary.seen);
             let tokens = out.telemetry.token_counts();
             if out.answer.trim().is_empty() {
@@ -298,10 +356,17 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
                 ("complete", None, Some(built), tokens)
             }
         }
-        Err(e) => ("failed", Some(classify(&e)), None, (None, None)),
+        Err(e) => {
+            // Runner errors are fixed sentences; scrub anyway before logging.
+            let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
+            eprintln!("Research run {id} failed: {reason}");
+            ("failed", Some(classify(&e)), None, (None, None))
+        }
     };
-    let calls = DbJson(&summary.calls);
-    let hosts = DbJson(hosts(&summary.seen));
+    let mut calls = summary.calls.clone();
+    calls.extend(egress_calls(&summary.egress));
+    let calls = DbJson(&calls);
+    let hosts = DbJson(audited_hosts(&summary.seen, &summary.egress));
     let sources = built
         .as_ref()
         .map(|b| json!(b.sources))
@@ -313,7 +378,8 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             report=CASE WHEN cancel_requested THEN NULL ELSE $4 END,
             sources=CASE WHEN cancel_requested THEN '[]'::jsonb ELSE $5 END,
             calls=$6, searches=$7, fetches=$8, text_bytes=$9,
-            input_tokens=$10, output_tokens=$11, hosts=$12, finished_at=now()
+            input_tokens=$10, output_tokens=$11, hosts=$12, egress_bytes=$13, lead=$14,
+            finished_at=now()
          WHERE id=$1 AND status='running'",
     )
     .bind(id)
@@ -328,6 +394,8 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     .bind(tokens.0)
     .bind(tokens.1)
     .bind(hosts)
+    .bind(i64::try_from(summary.egress_bytes).unwrap_or(i64::MAX))
+    .bind(DbJson(&lead))
     .execute(&app.db)
     .await?;
     Ok(())
@@ -352,6 +420,35 @@ mod tests {
             seen("not a url", true),
         ];
         assert_eq!(hosts(&list), ["blog.rust-lang.org", "127.0.0.1:8080"]);
+    }
+
+    #[test]
+    fn egress_audit_names_every_destination() {
+        let hit = |host: &str, port, bytes| Hit {
+            host: host.into(),
+            port,
+            bytes,
+        };
+        let egress = [
+            hit("api.anthropic.com", 443, 9000),
+            hit("example.com", 443, 600),
+            hit("127.0.0.1", 41234, 300),
+            hit("example.com", 80, 10),
+        ];
+        assert_eq!(
+            audited_hosts(&[], &egress),
+            ["api.anthropic.com", "example.com", "127.0.0.1:41234"]
+        );
+        let rows: Vec<Call> = egress_calls(&egress).collect();
+        assert_eq!(rows[2].target, "127.0.0.1:41234");
+        assert_eq!(rows[0].bytes, Some(9000));
+        assert!(rows.iter().all(|c| c.tool == "egress" && c.status == "ok"));
+        let seen = [report::Seen {
+            url: "https://blog.rust-lang.org/a".into(),
+            title: String::new(),
+            read: true,
+        }];
+        assert_eq!(audited_hosts(&seen, &[]), ["blog.rust-lang.org"]);
     }
 
     #[test]

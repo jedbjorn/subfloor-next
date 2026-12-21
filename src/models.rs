@@ -429,6 +429,11 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    /// The model the harness reported for the turn.
+    pub(crate) fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
     pub(crate) fn token_counts(&self) -> (Option<i64>, Option<i64>) {
         (self.input, self.output)
     }

@@ -1,8 +1,10 @@
 """Only run via integration.py --research, with its disposable host and database.
-Research runs end to end on the Codex fixture: native web items, the daemon's
-client tools against loopback fake search and page servers, and the run
-lifecycle. Nothing leaves loopback."""
+Research runs end to end on the Codex and Claude Code fixtures: native web
+items, the daemon's client tools against loopback fake search and page servers,
+and the run lifecycle. Native Claude research runs in the real research sandbox
+behind the real forwarder and egress proxy. Nothing leaves loopback."""
 import json
+from pathlib import Path
 import subprocess
 import threading
 import time
@@ -22,6 +24,7 @@ INTERRUPTED = "The server restarted before this research finished."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
+INVENTED = "https://invented.example/rust"
 
 
 class Fakes:
@@ -114,6 +117,9 @@ def statuses(api):
     return {r["id"]: r["status"] for r in api("research")["runs"]}
 
 
+statuses_of = statuses
+
+
 def until(condition, timeout=20):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -137,10 +143,11 @@ def exercise(h, api, home, fakes, project, fresh):
     assert leads["selected"] == "sol" and leads["automatic"] == "sol" and leads["choice"] is None
     assert not by["flash"]["available"] and by["flash"]["reason"] == OPENCODE_OFF
     assert by["sol"]["available"] and by["sol"]["model"] == "gpt-6.2-sol" and by["sol"]["effort"] == "medium"
-    assert not by["sonnet"]["available"] and by["sonnet"]["reason"]
     assert by["sol"]["models"] == [{"id": "gpt-6.2-sol", "efforts": ["low", "medium", "high"]},
                                    {"id": "gpt-6.1-sol", "efforts": ["low", "medium", "high"]}], by["sol"]
     assert by["flash"]["models"] == []
+    # Sonnet waits for Claude Code's model list (read in the Claude section).
+    assert by["sonnet"]["reason"] in (None, "Claude Code lists no Sonnet model."), by["sonnet"]
     assert api("research/leads", {"choice": {"lead": "flash"}}, method="PUT", status=400)["error"] == OPENCODE_OFF
     api("research/leads", {"choice": {"lead": "sol", "model": "gpt-9-sol"}}, method="PUT", status=400)
     api("research/leads", {"choice": {"lead": "sol", "extra": 1}}, method="PUT", status=400)
@@ -328,6 +335,8 @@ def exercise(h, api, home, fakes, project, fresh):
     h.launch()
     print("✓ Delete removes a run; no vault value in reports, rows or the daemon log", flush=True)
 
+    claude(h, api, fakes, project)
+
 
 def lead_tools(h, api, home, project):
     """research and research_result on the Codex fixture, in an Ask and a Build."""
@@ -414,3 +423,92 @@ def lead_tools(h, api, home, project):
     [run] = mine(started["id"])
     assert finish(api, run, "cancelled")["message"] == "Research cancelled."
     print("✓ Cancelling the conversation cancels its research", flush=True)
+
+
+def claude(h, api, fakes, project):
+    config = Path(h.env["CLAUDE_CONFIG_DIR"])
+    api("models/available", {"provider": "claude"})
+    by = {lead["id"]: lead for lead in api("research/leads")["leads"]}
+    assert by["sonnet"]["available"] and by["sonnet"]["model"] == "sonnet", by["sonnet"]
+    assert by["sonnet"]["resolved"] == "claude-fixture-medium" and by["sonnet"]["reason"] is None
+    picked = api("research/leads", {"choice": {"lead": "sonnet", "effort": "low"}}, method="PUT")
+    assert picked["selected"] == "sonnet", picked
+
+    # An ordinary Claude run still gets no web tool, MCP server or proxy
+    # (the fixture asserts its flags and environment).
+    selection = {"provider": "claude", "workload": "question", "model": "sonnet", "effort": "low"}
+    ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
+                                                "selection": selection})
+    assert h.wait_for(ask, "complete")["status"] == "complete"
+    print("✓ Sonnet is a research lead once Claude Code lists it; ordinary Claude runs stay offline", flush=True)
+
+    # ---- native, in the research sandbox ----
+    (config / "research-probe.json").write_text(json.dumps({"daemon": h.port, "page": fakes.page_port}))
+    pages = len(fakes.pages)
+    native = finish(api, start(api, f"PROBE What does {fakes.page} say about Rust?"), "complete")
+    assert native["mode"] == "native" and native["backend"] == "native"
+    assert native["lead"] == {"id": "sonnet", "provider": "claude", "requested": "sonnet", "model": "sonnet",
+                              "resolved": "claude-fixture-medium", "effort": "low"}, native["lead"]
+    probes = json.loads((config / "research-probe-result.json").read_text())
+    assert probes == {"direct daemon": "refused", "direct page": "refused", "direct key proxy": "refused",
+                      "daemon": "403", "host loopback": "403", "localhost": "403", "loopback v6": "403",
+                      "lan": "403", "cgnat": "403", "tailnet name": "403", "no token": "407",
+                      "bad token": "407", "hooked": "200 page"}, probes
+    assert len(fakes.pages) == pages + 2, fakes.pages
+    assert native["counts"]["searches"] == 1 and native["counts"]["fetches"] == 1
+    assert native["counts"]["egress_bytes"] > 0 and native["counts"]["text_bytes"] == 0
+    assert native["hosts"] == [f"127.0.0.1:{fakes.page_port}"], native["hosts"]
+    calls = [(c["tool"], c["status"], c["target"]) for c in native["calls"]]
+    assert calls == [("WebSearch", "ok", "latest stable rust release"), ("WebFetch", "ok", fakes.page),
+                     ("egress", "ok", f"127.0.0.1:{fakes.page_port}")], calls
+    assert native["calls"][2]["bytes"] == native["counts"]["egress_bytes"]
+    sources = [(s["n"], s["url"], s["observed"], s["read"]) for s in native["sources"]]
+    assert sources == [(1, fakes.page, True, True), (2, BLOG, True, False), (3, INVENTED, False, False)], sources
+    assert native["tokens"] == {"input": 900, "output": 80}
+    prompt = (config / "research-prompt").read_text()
+    assert prompt.startswith("Subfloor. Research agent.") and "Calculator" not in prompt
+    print("✓ Native Claude research: sandbox reaches only the egress proxy; daemon, loopback, LAN, "
+          "tailnet and unauthenticated requests refused; hooked page read; egress audited", flush=True)
+
+    over = finish(api, start(api, "BUDGET how many searches?"), "complete")
+    statuses = [c["status"] for c in over["calls"] if c["tool"] == "WebSearch"]
+    assert over["counts"]["searches"] == 20 and statuses == ["ok"] * 20 + ["budget"] * 2, statuses
+    assert over["report"] and over["failure"] is None
+    (config / "vault-echo").write_text(BRAVE)
+    vault = finish(api, start(api, "VAULT_QUERY What is new in Rust?"), "complete")
+    assert [(c["tool"], c["status"]) for c in vault["calls"]][:2] == [("WebSearch", "secret"), ("WebSearch", "ok")]
+    assert BRAVE not in json.dumps(vault) and vault["counts"]["searches"] == 1
+    early = finish(api, start(api, "POSTURE_TOOL check"), "failed")
+    assert early["failure"] == "posture" and early["message"] == POSTURE
+    held = start(api, "HOLD Claude research")
+    until(lambda: statuses_of(api)[held["id"]] == "running")
+    time.sleep(1)
+    api(f"research/{held['id']}/cancel", {})
+    assert finish(api, held, "cancelled")["message"] == "Research cancelled."
+    print("✓ Budget denied through the permission channel with a report still written; a vault value in a "
+          "query refused; early tool use stops the run; cancel stops the sandbox", flush=True)
+
+    # ---- client mode ----
+    settings = api("research/settings")
+    api("research/settings", {"revision": settings["revision"], "backend": "brave"}, method="PUT")
+    queries, pages = len(fakes.queries), len(fakes.pages)
+    client = finish(api, start(api, f"ECHO_KEY Summarise {fakes.page} for me."), "complete")
+    assert client["mode"] == "client" and client["backend"] == "brave" and client["lead"]["id"] == "sonnet"
+    assert fakes.queries[queries:] == ["latest stable rust release"] and len(fakes.pages) == pages + 1
+    assert client["counts"]["searches"] == 1 and client["counts"]["fetches"] == 1
+    assert client["counts"]["egress_bytes"] == 0 and client["counts"]["text_bytes"] > 0
+    assert [(c["tool"], c["status"]) for c in client["calls"]] == [("web_search", "ok"), ("web_fetch", "ok")]
+    assert client["hosts"] == [f"127.0.0.1:{fakes.page_port}"], client["hosts"]
+    assert BRAVE not in json.dumps(client) and "Key [redacted secret]" in client["report"]
+    sources = [(s["n"], s["observed"], s["read"]) for s in client["sources"]]
+    assert sources == [(1, True, True), (2, True, False), (3, False, False)], client["sources"]
+    h.sql("UPDATE vault_entries SET check_status='rejected' WHERE kind='brave'")
+    before = (config / "research-prompt").read_text()
+    paused = finish(api, start(api, "Will Claude fall back to native?"), "failed")
+    assert paused["failure"] == "key_rejected" and (config / "research-prompt").read_text() == before
+    h.sql("UPDATE vault_entries SET check_status=NULL WHERE kind='brave'")
+    settings = api("research/settings")
+    api("research/settings", {"revision": settings["revision"], "backend": "native"}, method="PUT")
+    api("research/leads", {"choice": None}, method="PUT")
+    print("✓ Client-mode Claude research: only the daemon's tools over SDK MCP with a fake Brave key; "
+          "a client that is not ready never falls back", flush=True)

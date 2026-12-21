@@ -166,9 +166,10 @@ class Trial:
             shutil.rmtree(self.dir, ignore_errors=True)
 
     # -- HTTP -----------------------------------------------------------------------
-    def request(self, path, data=None, raw=False, timeout=20):
+    def request(self, path, data=None, raw=False, timeout=20, method=None):
         body = None if data is None else json.dumps(data).encode()
-        req = urllib.request.Request(self.base + path, data=body, headers={"content-type": "application/json"})
+        req = urllib.request.Request(self.base + path, data=body, headers={"content-type": "application/json"},
+                                     method=method)
         try:
             with self.opener.open(req, timeout=timeout) as res:
                 payload = res.read()
