@@ -7,6 +7,7 @@ source scripts/env
 unset SF_TRIAL_CLI
 if [[ ${1:-} == cli && ${2:-} == job ]]; then shift; exec scripts/sc "$@"; fi
 if [[ ${1:-} == cli ]]; then shift; cd "$caller"; exec "$SF_CLI" "$@"; fi
+if [[ ${1:-} == setup ]]; then shift; exec scripts/setup "$@"; fi
 if [[ ${1:-} == desktop ]]; then
     [[ -x "$SF_CLIENT" ]] || { echo "Build the desktop client first." >&2; exit 1; }
     # Connecting to a different server needs no local database or daemon.
@@ -318,5 +319,5 @@ case "$action" in
         fi
         stop_daemon
         stop_db ;;
-    *) echo 'Usage: scripts/subfloor [start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac

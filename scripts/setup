@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# First run on a clean Linux box: system packages, Rust, build, launcher and a
+# running host. Run through scripts/subfloor setup. Safe to run again.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# Tests point this at a fake filesystem root (os-release, Bubblewrap).
+root=${SF_SETUP_ROOT:-}
+usage='Usage: scripts/subfloor setup [--yes] [--host-only|--desktop] [--dry-run]'
+yes=false dry=false desktop=auto
+for arg; do
+    case $arg in
+        -y|--yes) yes=true ;;
+        --dry-run) dry=true ;;
+        --host-only) desktop=false ;;
+        --desktop) desktop=true ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
+done
+say() { printf '%s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# True when version $1 >= $2.
+at_least() { [[ -n $1 && $(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1) == "$2" ]]; }
+
+(( EUID != 0 )) || fail "Run setup as your normal user, not root. It asks for sudo when needed."
+user_jobs=${CARGO_BUILD_JOBS:-}
+source scripts/env
+# Applications and provider CLIs often install here; scripts/subfloor adds it too.
+export PATH="$PATH:$HOME/.local/bin"
+log="$PWD/.local/setup.log"
+log_open=false
+logged() {
+    if ! "$log_open"; then mkdir -p .local; : > "$log"; log_open=true; fi
+    "$@" >>"$log" 2>&1
+}
+
+source_tree=false
+if [[ -f Cargo.toml && ! -x bin/subfloord ]]; then source_tree=true; fi
+node_min=22.13.0
+pin() { sed -n 's/^rust-version *= *"\(.*\)"/\1/p' "$1" | head -n1; }
+rust_min=
+if "$source_tree"; then rust_min=$(pin Cargo.toml); fi
+
+family=unknown
+if [[ -r $root/etc/os-release ]]; then
+    ids=$(. "$root/etc/os-release"; echo " ${ID:-} ${ID_LIKE:-} ")
+    case $ids in
+        *" arch "*) have pacman && family=arch ;;
+        *" debian "*|*" ubuntu "*) have apt-get && family=debian ;;
+        *" fedora "*) have dnf && family=fedora ;;
+    esac
+fi
+
+# Package names per item. Arch is the tested path.
+packages_for() {
+    case $family:$1 in
+        *:git) echo git ;;
+        *:curl) echo curl ;;
+        arch:python) echo python ;;
+        *:python) echo python3 ;;
+        fedora:postgres) echo postgresql-server postgresql ;;
+        *:postgres) echo postgresql ;;
+        *:bwrap) echo bubblewrap ;;
+        arch:cc) echo base-devel ;;
+        debian:cc) echo build-essential pkg-config ;;
+        fedora:cc) echo gcc pkgconf-pkg-config ;;
+        *:node) echo nodejs npm ;;
+        arch:rust) echo rust ;;
+        debian:rust) echo rustc cargo ;;
+        fedora:rust) echo rust cargo ;;
+        arch:desktop) echo webkit2gtk-4.1 gtk3 libayatana-appindicator ;;
+        debian:desktop) echo libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev ;;
+        fedora:desktop) echo webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel ;;
+    esac
+}
+# Newest Rust the distribution offers, without installing it.
+rust_candidate() {
+    case $family in
+        arch) pacman -Si rust 2>/dev/null | sed -n 's/^Version *: *\([0-9]*:\)\{0,1\}\([0-9.]*\).*/\2/p' | head -n1 ;;
+        debian) apt-cache policy rustc 2>/dev/null | sed -n 's/^ *Candidate: *\([0-9]*:\)\{0,1\}\([0-9.]*\).*/\2/p' | head -n1 ;;
+        fedora) dnf -q --cacheonly repoquery --latest-limit=1 --qf '%{version}\n' rust 2>/dev/null | head -n1 ;;
+    esac
+}
+
+desktop_libs() {
+    if "$source_tree"; then
+        have pkg-config && pkg-config --exists webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 javascriptcoregtk-4.1 &&
+            { pkg-config --exists ayatana-appindicator3-0.1 || pkg-config --exists appindicator3-0.1; }
+    else
+        [[ -x bin/subfloor-desktop ]] && have ldd && ! ldd bin/subfloor-desktop 2>/dev/null | grep -q 'not found'
+    fi
+}
+display=false
+if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then display=true; fi
+headless=false
+if [[ $desktop == auto ]]; then
+    if "$display" || desktop_libs; then
+        desktop=true
+    else
+        desktop=false headless=true
+    fi
+fi
+if "$desktop" && "$source_tree"; then
+    desktop_min=$(pin desktop/Cargo.toml)
+    if ! at_least "$rust_min" "$desktop_min"; then rust_min=$desktop_min; fi
+fi
+
+missing=() packages=() rustup=false
+need() {
+    missing+=("$2")
+    local names
+    names=$(packages_for "$1")
+    if [[ -n $names && $family != unknown ]]; then packages+=($names); else unpackaged=true; fi
+}
+rust_version() { rustc --version 2>/dev/null | sed -n 's/^rustc \([0-9.]*\).*/\1/p'; }
+detect() {
+    missing=() packages=() rustup=false unpackaged=false
+    have git || need git Git
+    have curl || need curl curl
+    have python3 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null ||
+        need python "Python 3.9+"
+    have initdb && have pg_ctl && have pg_isready && have psql || need postgres "PostgreSQL server tools"
+    # The host runs Bubblewrap from this fixed path.
+    [[ -x $root/usr/bin/bwrap ]] || need bwrap Bubblewrap
+    if "$source_tree"; then
+        have cc && { have pkg-config || have pkgconf; } || need cc "C compiler and pkg-config"
+        have node && have npm && at_least "$(node -p process.versions.node 2>/dev/null)" "$node_min" ||
+            need node "Node ${node_min%.0}+ and npm"
+        if ! { have cargo && at_least "$(rust_version)" "$rust_min"; }; then
+            # A system rustup or an old distribution package: install per user.
+            if ! have rustup && at_least "$(rust_candidate)" "$rust_min"; then
+                need rust "Rust $rust_min+"
+            else
+                missing+=("Rust $rust_min+") rustup=true
+            fi
+        fi
+    fi
+    if "$desktop"; then desktop_libs || need desktop "Desktop libraries (GTK, WebKitGTK, AppIndicator)"; fi
+}
+package_command() {
+    local list=($(printf '%s\n' "${packages[@]}" | awk '!seen[$0]++'))
+    case $family in
+        arch) echo "sudo pacman -S --needed --noconfirm ${list[*]}" ;;
+        debian) echo "sudo apt-get update && sudo apt-get install -y ${list[*]}" ;;
+        fedora) echo "sudo dnf install -y ${list[*]}" ;;
+    esac
+}
+list() {
+    local out=$1 item
+    shift
+    for item; do out+=", $item"; done
+    printf '%s' "$out"
+}
+
+detect
+if "$headless"; then say "No display found: setting up the browser host only (--desktop to change)."; fi
+if (( ${#missing[@]} )); then
+    say "Missing: $(list "${missing[@]}")"
+    if "$unpackaged"; then
+        fail "Install these with your package manager, then run setup again."
+    fi
+    if (( ${#packages[@]} )); then say "Will run: $(package_command)"; fi
+    if "$rustup"; then say "Will install Rust for this checkout with rustup (no sudo)."; fi
+    if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+    if ! "$yes"; then
+        [[ -t 0 ]] || fail "No terminal to confirm. Run again with --yes, or run the command above yourself."
+        read -r -p "Continue? [y/N] " reply
+        [[ $reply == [yY]* ]] || fail "Stopped. Nothing changed."
+    fi
+    if (( ${#packages[@]} )); then
+        have sudo || fail "sudo not found. Ask an administrator to run the command above, then run setup again."
+        sudo=(sudo)
+        if [[ ! -t 0 ]]; then sudo=(sudo -n); fi
+        names=($(printf '%s\n' "${packages[@]}" | awk '!seen[$0]++'))
+        say "Installing packages…"
+        case $family in
+            arch) logged "${sudo[@]}" pacman -S --needed --noconfirm "${names[@]}" ;;
+            debian) logged "${sudo[@]}" apt-get update && logged "${sudo[@]}" apt-get install -y "${names[@]}" ;;
+            fedora) logged "${sudo[@]}" dnf install -y "${names[@]}" ;;
+        esac || fail "Package install failed (log: .local/setup.log). Run the command above yourself, then run setup again."
+        hash -r
+        source scripts/env
+    fi
+    if "$rustup"; then
+        say "Installing Rust…"
+        export CARGO_HOME="$PWD/.local/cargo" RUSTUP_HOME="$PWD/.local/rustup"
+        logged bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable" ||
+            fail "Rust install failed (log: .local/setup.log). Check the network, then run setup again."
+        source scripts/env
+    fi
+    detect
+    if (( ${#missing[@]} )); then
+        fail "Still missing: $(list "${missing[@]}"). Install it yourself, then run setup again."
+    fi
+    changed=true
+elif "$dry"; then
+    say "Nothing to install."
+fi
+changed=${changed:-false}
+
+# The host sandboxes checks and helpers with these flags.
+"$root/usr/bin/bwrap" --unshare-all --unshare-user --disable-userns --die-with-parent \
+    --ro-bind / / --proc /proc --dev /dev true >/dev/null 2>&1 ||
+    fail "Bubblewrap can't create user namespaces. Enable unprivileged user namespaces, then run setup again."
+if "$dry"; then exit 0; fi
+
+running() { scripts/subfloor status >/dev/null 2>&1; }
+if "$source_tree"; then
+    fingerprint=$( { git rev-parse HEAD && git status --porcelain && git diff HEAD; } 2>/dev/null | sha256sum | cut -d' ' -f1) ||
+        fingerprint=
+    stamp=.local/setup-build
+    built=
+    if [[ -r $stamp ]]; then built=$(<"$stamp"); fi
+    if [[ -z ${fingerprint:-} || ! -x $SF_HOST || ! -s $SF_WEB/index.html || $built != "$fingerprint"* ]] ||
+       { "$desktop" && [[ $built != *" desktop" || ! -x $SF_CLIENT ]]; }; then
+        running && fail "Subfloor is running an older build. Stop it when idle (./scripts/subfloor stop), then run setup again."
+        if [[ -z $user_jobs ]]; then
+            # About 1 GiB per compile job keeps small machines out of swap.
+            free_mib=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+            jobs=$(( free_mib / 1024 ))
+            (( jobs <= $(nproc) )) || jobs=$(nproc)
+            (( jobs >= 1 )) || jobs=1
+            export CARGO_BUILD_JOBS=$jobs
+        fi
+        what="the host and desktop app"
+        build=(scripts/build)
+        if ! "$desktop"; then what="the host"; build+=(--host-only); fi
+        say "Building $what (log: .local/setup.log)…"
+        started=$SECONDS
+        if ! logged "${build[@]}"; then
+            if grep -q 'SIGKILL' "$log"; then
+                fail "Build ran out of memory. Run again with CARGO_BUILD_JOBS=1 or add swap."
+            fi
+            reason=$(grep -m1 -E '^(error|npm (ERR!|error))' "$log" || true)
+            fail "Build failed${reason:+: $reason}. See .local/setup.log, fix it, then run setup again."
+        fi
+        mode=host
+        if "$desktop"; then mode=desktop; fi
+        echo "$fingerprint $mode" > "$stamp"
+        say "Built in $(( (SECONDS - started) / 60 ))m $(( (SECONDS - started) % 60 ))s."
+        changed=true
+    fi
+fi
+
+if "$desktop"; then
+    entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/dev.subfloor.next.local.desktop"
+    if ! [[ -f $entry ]] || ! grep -qxF "Exec=\"$PWD/scripts/subfloor\" desktop" "$entry"; then
+        logged scripts/subfloor install || fail "Launcher install failed (log: .local/setup.log)."
+        say "Added Subfloor Next to Applications."
+        changed=true
+    fi
+fi
+
+if ! running; then
+    logged scripts/subfloor start ||
+        fail "Start failed (log: .local/setup.log). Check $SF_STATE/daemon.log, then run setup again."
+    changed=true
+fi
+
+"$changed" || say "Already set up. Nothing changed."
+address="http://127.0.0.1:$SF_PORT"
+if ! "$display"; then
+    say "Subfloor is running at $address (from another computer: ssh -L $SF_PORT:127.0.0.1:$SF_PORT $(uname -n))"
+else
+    say "Subfloor is running at $address"
+fi
+cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }
+found=() absent=()
+cli codex "${SF_CODEX:-}" && found+=(Codex) || absent+=(Codex)
+cli claude "${SF_CLAUDE:-}" && found+=("Claude Code") || absent+=("Claude Code")
+if [[ -n ${SF_OPENCODE:-} && -x ${SF_OPENCODE:-} ]]; then found+=(OpenCode)
+elif have opencode; then absent+=("OpenCode (set SF_OPENCODE to use it)")
+else absent+=(OpenCode); fi
+if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
+if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
+if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then
+    say "Next: open the app and ask the DevOps or admin chat to walk you through setup."
+else
+    say "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."
+fi

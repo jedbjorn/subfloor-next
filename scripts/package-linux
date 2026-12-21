@@ -43,7 +43,7 @@ trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$stage"' EXIT
 base="$stage/$name"
 mkdir -p "$dest" "$base"/{bin,scripts,desktop/icons,web}
 install -m 755 target/release/{subfloord,sf} desktop/target/release/subfloor-desktop "$base/bin/"
-install -m 755 scripts/{sc,subfloor,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
+install -m 755 scripts/{sc,subfloor,setup,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
 ln -s scripts/sc "$base/sc"
 install -m 644 scripts/{env,install-stop,sc_media.py} "$base/scripts/"
 install -m 644 desktop/icons/128x128.png "$base/desktop/icons/"
