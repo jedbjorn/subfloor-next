@@ -15,6 +15,8 @@ neutral public question. It costs one short Sonnet research turn of your Claude 
 --dir       XDG_STATE_HOME for the trial (default: a fresh short temporary directory).
 --keep      leave the trial running (and its state) and print how to stop it.
 Prints the report's first 25 lines, the sources, the egress host audit and the counts.
+Fails unless the run counted at least one page read and at least one source was observed
+by the host (not only reported by the model).
 Exit status: 0 all steps passed, 1 a step failed.
 """
 import argparse
@@ -26,7 +28,10 @@ from pathlib import Path
 import live_support as ls
 from live_support import Abort, Fail
 
-QUESTION = "What changed in the latest stable Rust release? Answer briefly."
+# www.postgresql.org is on Claude Code's built-in WebFetch list: without the research
+# run's ask rule its pages are read with no permission request, uncounted.
+QUESTION = ("What is the current stable version of PostgreSQL and when was it released? "
+            "Read www.postgresql.org to confirm. Answer briefly.")
 
 
 def main(args):
@@ -95,12 +100,26 @@ def main(args):
                 raise Fail(f"local destinations in the egress audit: {bad}")
             return f"{len(hosts)} egress hosts, {run['counts']['egress_bytes']} bytes"
 
+        def counted():
+            run = S["run"]
+            sources = run.get("sources", [])
+            if run["counts"]["fetches"] < 1:
+                raise Fail(f"no page read was counted: {run['counts']}")
+            if not any(s["read"] or s["observed"] for s in sources):
+                raise Fail("every source is only reported by the model")
+            reads = sum(1 for c in run.get("calls", []) if c["tool"] == "WebFetch")
+            unasked = sum(1 for c in run.get("calls", []) if c["status"] == "unasked")
+            return (f"{run['counts']['fetches']} page reads counted ({reads} WebFetch calls, {unasked} without "
+                    f"a permission request); {sum(1 for s in sources if s['read'] or s['observed'])} of "
+                    f"{len(sources)} sources observed by the host")
+
         rep.step("1 start trial", start)
         rep.step("2 connections", connected)
         rep.step("3 Sonnet as the research lead", lead)
         rep.step("4 native research run", research)
         if "run" in S:
             rep.step("5 egress audit", audit)
+            rep.step("6 web calls counted", counted)
             run = S["run"]
             print("\n--- report (first 25 lines) ---")
             print("\n".join((run.get("report") or "").splitlines()[:25]))

@@ -12,6 +12,13 @@
 //! its report. WebFetch is never enabled outside the sandbox: unsandboxed it
 //! can reach loopback.
 //!
+//! Claude Code 2.1.353 runs WebFetch on its built-in list of documentation
+//! hosts (www.postgresql.org, docs.python.org, doc.rust-lang.org, …) without
+//! a permission request, even in manual mode. A tool-wide `ask` rule in
+//! `--settings` restores the request for every call. Should a native web
+//! call still arrive without one, its stream `tool_use` and result are
+//! counted, checked and recorded instead (`Calls`), once.
+//!
 //! Client: `--tools ""` and the daemon's `web_search`/`web_fetch` as an SDK
 //! MCP server named `research`, answered over the same control channel by
 //! `mcp::handle` with the client's key. The CLI has no web tool of its own,
@@ -33,7 +40,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -48,6 +55,9 @@ const OPTIONS: &[&str] = &[
 /// Model turns per research run: room for the whole budget and the report.
 const MAX_TURNS: &str = "60";
 const SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
+/// Native: an `ask` rule for both web tools, so pre-approved hosts still
+/// raise a permission request.
+const NATIVE_SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"ask":["WebSearch","WebFetch"]}}"#;
 const NATIVE_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 const CLIENT_TOOLS: [&str; 2] = ["mcp__research__web_search", "mcp__research__web_fetch"];
 /// The daemon's tools as an SDK MCP server: no process, no network.
@@ -70,7 +80,7 @@ pub(super) fn arguments(native: bool, model: Option<&str>, effort: Option<&str>)
         "--strict-mcp-config",
         "--no-chrome",
         "--settings",
-        SETTINGS,
+        if native { NATIVE_SETTINGS } else { SETTINGS },
         "--tools",
     ]
     .map(String::from)
@@ -131,6 +141,107 @@ struct Pending {
     read: bool,
     call: Option<usize>,
     target: String,
+}
+
+/// A native web tool use the stream showed, until its result.
+#[derive(Debug)]
+struct Use {
+    tool: String,
+    input: Value,
+}
+
+/// Native web calls between their `tool_use` and their result: those
+/// allowed through a permission request, the ids that had a request, and
+/// every web tool use the stream showed. A result for a use that had no
+/// request is counted from the stream instead, so each call counts once.
+#[derive(Debug, Default)]
+struct Calls {
+    pending: HashMap<String, Pending>,
+    asked: HashSet<String>,
+    used: HashMap<String, Use>,
+}
+
+impl Calls {
+    /// A web `tool_use` block of an assistant frame.
+    fn used(&mut self, part: &Value) -> Result<()> {
+        let (Some(id), Some(tool)) = (part["id"].as_str(), part["name"].as_str()) else {
+            return Ok(());
+        };
+        ensure!(
+            self.used.len() < MAX_PENDING,
+            "Too many research tool requests"
+        );
+        let input = part["input"].clone();
+        self.used.insert(
+            id.to_owned(),
+            Use {
+                tool: tool.to_owned(),
+                input,
+            },
+        );
+        Ok(())
+    }
+
+    /// A permission request: the id of the tool use it is for. Without
+    /// `tool_use_id`, an unasked use with the same tool and input.
+    fn asked(&mut self, request: &Value) -> Result<Option<String>> {
+        let id = match request["tool_use_id"].as_str() {
+            Some(id) => Some(id.to_owned()),
+            None => self
+                .used
+                .iter()
+                .find(|(id, u)| {
+                    !self.asked.contains(*id)
+                        && request["tool_name"] == u.tool.as_str()
+                        && request["input"] == u.input
+                })
+                .map(|(id, _)| id.clone()),
+        };
+        if let Some(id) = &id {
+            ensure!(
+                self.asked.len() < MAX_PENDING,
+                "Too many research tool requests"
+            );
+            self.asked.insert(id.clone());
+        }
+        Ok(id)
+    }
+
+    /// The tool results of a user frame: what allowed calls returned, and
+    /// calls made without a request, counted and checked now.
+    fn results(&mut self, child: &Child, event: &Value) -> Result<()> {
+        let result = &event["tool_use_result"];
+        for part in event["message"]["content"].as_array().into_iter().flatten() {
+            let Some(id) = part["tool_use_id"].as_str() else {
+                continue;
+            };
+            let used = self.used.remove(id);
+            let asked = self.asked.remove(id);
+            let ok = part["is_error"] != true;
+            if let Some(watch) = self.pending.remove(id) {
+                if ok {
+                    let found = returned(result, watch.read, &watch.target);
+                    child.returned(watch.call, &found, watch.read);
+                }
+                continue;
+            }
+            // Denied, or not a native web call.
+            let Some(call) = used.filter(|_| !asked) else {
+                continue;
+            };
+            let read = call.tool == NATIVE_TOOLS[1];
+            let target = call.input[if read { "url" } else { "query" }]
+                .as_str()
+                .unwrap_or_default();
+            let results = if ok {
+                returned(result, read, target)
+            } else {
+                Vec::new()
+            };
+            child.unasked(&call.tool, target, read, &call.input.to_string(), &results)?;
+        }
+        Ok(())
+    }
 }
 
 /// The host's answer to one `can_use_tool` request, and what to watch for.
@@ -203,6 +314,17 @@ fn fetched(result: &Value, requested: &str) -> Option<String> {
     })
 }
 
+/// What a successful call returned: the page read, or the search hits.
+fn returned(result: &Value, read: bool, target: &str) -> Vec<(String, String)> {
+    if read {
+        fetched(result, target)
+            .map(|url| vec![(String::new(), url)])
+            .unwrap_or_default()
+    } else {
+        search_hits(result)
+    }
+}
+
 /// The executable as a canonical path, looked up on PATH like the daemon's
 /// ordinary Claude runs.
 fn locate(program: &Path) -> Option<PathBuf> {
@@ -273,6 +395,21 @@ fn unsupported(id: &Value) -> Value {
         "error":"Unsupported control request."}})
 }
 
+/// The answer to one `can_use_tool` request, noting the tool use it is for
+/// and, when allowed, its result to watch for.
+fn permission(child: &Child, native: bool, calls: &mut Calls, request: &Value) -> Result<Value> {
+    let (body, watch) = decide(child, native, request)?;
+    let tool_use = if native { calls.asked(request)? } else { None };
+    if let (Some(watch), Some(tool_use)) = (watch, tool_use) {
+        ensure!(
+            calls.pending.len() < MAX_PENDING,
+            "Too many research tool requests"
+        );
+        calls.pending.insert(tool_use, watch);
+    }
+    Ok(body)
+}
+
 /// Answer one control request from the CLI.
 async fn control(
     server: &mut process::Interactive,
@@ -280,7 +417,7 @@ async fn control(
     native: bool,
     confirmed: bool,
     event: &Value,
-    pending: &mut HashMap<String, Pending>,
+    calls: &mut Calls,
     progress: &Progress,
 ) -> Result<()> {
     let id = &event["request_id"];
@@ -289,22 +426,15 @@ async fn control(
         Some("can_use_tool") => {
             // No tool before the CLI has confirmed the posture.
             ensure!(confirmed, Posture);
-            let (body, watch) = decide(child, native, request)?;
+            let body = permission(child, native, calls, request)?;
             if body["behavior"] == "allow" {
-                let read = watch.as_ref().is_some_and(|w| w.read)
-                    || request["tool_name"] == CLIENT_TOOLS[1];
+                let tool = request["tool_name"].as_str();
+                let read = matches!(tool, Some("WebFetch" | "mcp__research__web_fetch"));
                 progress.note(if read {
                     "Reading a web page"
                 } else {
                     "Searching the web"
                 });
-            }
-            if let (Some(watch), Some(tool)) = (watch, request["tool_use_id"].as_str()) {
-                ensure!(
-                    pending.len() < MAX_PENDING,
-                    "Too many research tool requests"
-                );
-                pending.insert(tool.to_owned(), watch);
             }
             respond(id, body)
         }
@@ -400,7 +530,7 @@ pub(super) async fn invoke(
     });
     let mut server =
         process::Interactive::spawn(&mut cmd).context("Cannot start Claude Code for research")?;
-    let mut pending = HashMap::new();
+    let mut calls = Calls::default();
     let initialize = format!("init-{}", Uuid::new_v4());
     let mut request = json!({"subtype":"initialize","hooks":null});
     if !native {
@@ -420,7 +550,7 @@ pub(super) async fn invoke(
                     native,
                     false,
                     &event,
-                    &mut pending,
+                    &mut calls,
                     progress,
                 )
                 .await?
@@ -453,7 +583,7 @@ pub(super) async fn invoke(
                     native,
                     confirmed,
                     &event,
-                    &mut pending,
+                    &mut calls,
                     progress,
                 )
                 .await?;
@@ -475,31 +605,14 @@ pub(super) async fn invoke(
                     if part["type"] == "tool_use" {
                         let name = part["name"].as_str().unwrap_or_default();
                         ensure!(allowed.contains(&name), Posture);
+                        if native {
+                            calls.used(part)?;
+                        }
                     }
                 }
             }
             Some("assistant") => fault = fault_fields(&event),
-            Some("user") if event["isReplay"] != true => {
-                let result = &event["tool_use_result"];
-                for part in event["message"]["content"].as_array().into_iter().flatten() {
-                    let Some(watch) = part["tool_use_id"]
-                        .as_str()
-                        .and_then(|id| pending.remove(id))
-                    else {
-                        continue;
-                    };
-                    if part["is_error"] == true {
-                        continue;
-                    }
-                    if watch.read {
-                        if let Some(url) = fetched(result, &watch.target) {
-                            child.returned(watch.call, &[(String::new(), url)], true);
-                        }
-                    } else {
-                        child.returned(watch.call, &search_hits(result), false);
-                    }
-                }
-            }
+            Some("user") if event["isReplay"] != true => calls.results(child, &event)?,
             Some("result") => {
                 ensure!(session.is_some(), Posture);
                 if event["subtype"] != "success" || event["is_error"] != false {
@@ -679,6 +792,176 @@ mod tests {
             other["mcp_server"]["name"] = json!(server);
             assert!(decide(&client, false, &other).is_err());
         }
+    }
+
+    #[test]
+    fn native_settings_ask_for_every_web_call() {
+        let settings = |native| {
+            let args = arguments(native, None, None);
+            let at = args.iter().position(|a| a == "--settings").unwrap();
+            serde_json::from_str::<Value>(&args[at + 1]).unwrap()
+        };
+        let native = settings(true);
+        assert_eq!(
+            native["permissions"],
+            json!({"ask":["WebSearch","WebFetch"]})
+        );
+        assert_eq!(native["disableAllHooks"], true);
+        assert!(settings(false)["permissions"].is_null());
+    }
+
+    /// One web call as the stream shows it: the assistant's `tool_use`,
+    /// optionally a permission request (answered by the host), then the
+    /// tool result. Returns the host's answer, if asked.
+    fn call(
+        child: &Child,
+        calls: &mut Calls,
+        id: &str,
+        tool: &str,
+        input: Value,
+        ask: bool,
+        output: Value,
+    ) -> Result<Option<Value>> {
+        let part = json!({"type":"tool_use","id":id,"name":tool,"input":input});
+        calls.used(&part)?;
+        let answer = if ask {
+            let request = json!({"subtype":"can_use_tool","tool_name":tool,"input":input,
+                "tool_use_id":id});
+            Some(permission(child, true, calls, &request)?)
+        } else {
+            None
+        };
+        let denied = answer.as_ref().is_some_and(|a| a["behavior"] == "deny");
+        let mut result = json!({"type":"tool_result","tool_use_id":id,"content":"…"});
+        if denied {
+            result["is_error"] = json!(true);
+        }
+        let output = if denied {
+            json!("Error: denied")
+        } else {
+            output
+        };
+        let event = json!({"type":"user","message":{"role":"user","content":[result]},
+            "tool_use_result":output});
+        calls.results(child, &event)?;
+        Ok(answer)
+    }
+
+    #[test]
+    fn every_web_call_counts_once_asked_or_not() {
+        let child = Child::native_with(Limits {
+            searches: 1,
+            fetches: 3,
+            ..Limits::default()
+        });
+        let mut calls = Calls::default();
+        let page =
+            |url: &str| json!({"bytes":16892,"code":200,"codeText":"OK","result":"…","url":url});
+        let rust = "https://www.rust-lang.org/";
+        let pg = "https://www.postgresql.org/about/";
+        // Asked and allowed.
+        let fetch = json!({"url":rust,"prompt":"Title?"});
+        let answer = call(
+            &child,
+            &mut calls,
+            "toolu_1",
+            "WebFetch",
+            fetch,
+            true,
+            page(rust),
+        );
+        assert_eq!(answer.unwrap().unwrap()["behavior"], "allow");
+        // A pre-approved host fetched without a request (Claude Code 2.1.353).
+        let fetch = json!({"url":pg,"prompt":"Title?"});
+        let answer = call(
+            &child,
+            &mut calls,
+            "toolu_2",
+            "WebFetch",
+            fetch,
+            false,
+            page(pg),
+        );
+        assert!(answer.unwrap().is_none());
+        // A search without a request.
+        let hits = json!({"query":"postgres","results":[{"tool_use_id":"srvtoolu_1",
+            "content":[{"title":"PostgreSQL","url":"https://www.postgresql.org/"}]},"Summary."]});
+        let search = json!({"query":"postgres"});
+        call(
+            &child,
+            &mut calls,
+            "toolu_3",
+            "WebSearch",
+            search,
+            false,
+            hits,
+        )
+        .unwrap();
+        // A request without tool_use_id matches the unasked use by input.
+        let fetch = json!({"url":"https://example.com/","prompt":"Title?"});
+        let part = json!({"type":"tool_use","id":"toolu_4","name":"WebFetch","input":fetch});
+        calls.used(&part).unwrap();
+        let request = json!({"subtype":"can_use_tool","tool_name":"WebFetch","input":fetch});
+        assert_eq!(
+            permission(&child, true, &mut calls, &request).unwrap()["behavior"],
+            "allow"
+        );
+        let event = json!({"type":"user","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"toolu_4","content":"…"}]},
+            "tool_use_result":page("https://example.com/")});
+        calls.results(&child, &event).unwrap();
+        // Asked past the budget: denied, recorded once, not counted.
+        let fetch = json!({"url":"https://a.example/","prompt":"Title?"});
+        let answer = call(
+            &child,
+            &mut calls,
+            "toolu_5",
+            "WebFetch",
+            fetch,
+            true,
+            json!(null),
+        );
+        assert_eq!(answer.unwrap().unwrap()["message"], web::BUDGET);
+        let s = child.summary();
+        assert_eq!((s.searches, s.fetches), (1, 3));
+        let audit: Vec<_> = s
+            .calls
+            .iter()
+            .map(|c| (c.tool.as_str(), c.status.as_str()))
+            .collect();
+        assert_eq!(
+            audit,
+            [
+                ("WebFetch", "ok"),
+                ("WebFetch", "unasked"),
+                ("WebSearch", "unasked"),
+                ("WebFetch", "ok"),
+                ("WebFetch", "budget")
+            ]
+        );
+        let seen: Vec<_> = s.seen.iter().map(|x| (x.url.as_str(), x.read)).collect();
+        assert_eq!(
+            seen,
+            [
+                (rust, true),
+                (pg, true),
+                ("https://www.postgresql.org/", false),
+                ("https://example.com/", true)
+            ]
+        );
+        assert!(calls.used.is_empty() && calls.asked.is_empty() && calls.pending.is_empty());
+        // An unasked call past the budget stops the run.
+        let fetch = json!({"url":"https://b.example/","prompt":"Title?"});
+        let over = call(
+            &child,
+            &mut calls,
+            "toolu_6",
+            "WebFetch",
+            fetch,
+            false,
+            page("https://b.example/"),
+        );
+        assert!(over.unwrap_err().is::<crate::research::child::Budget>());
     }
 
     #[test]

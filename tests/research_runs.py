@@ -25,6 +25,7 @@ BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
+PREAPPROVED = "https://www.postgresql.org/about/"
 
 
 class Fakes:
@@ -478,6 +479,25 @@ def claude(h, api, fakes, project):
     vault = finish(api, start(api, "VAULT_QUERY What is new in Rust?"), "complete")
     assert [(c["tool"], c["status"]) for c in vault["calls"]][:2] == [("WebSearch", "secret"), ("WebSearch", "ok")]
     assert BRAVE not in json.dumps(vault) and vault["counts"]["searches"] == 1
+    # Calls the CLI makes without a permission request (its pre-approved
+    # documentation hosts) are counted, audited and observed from the stream.
+    silent = finish(api, start(api, "SILENT_FETCH Which PostgreSQL is current?"), "complete")
+    assert silent["counts"]["searches"] == 1 and silent["counts"]["fetches"] == 1, silent["counts"]
+    calls = [(c["tool"], c["status"], c["target"]) for c in silent["calls"] if c["tool"] != "egress"]
+    assert calls == [("WebSearch", "ok", "latest stable rust release"), ("WebFetch", "unasked", PREAPPROVED)], calls
+    sources = [(s["url"], s["observed"], s["read"]) for s in silent["sources"]]
+    assert sources[0] == (PREAPPROVED, True, True), sources
+    over = finish(api, start(api, "SILENT_BUDGET read everything"), "failed")
+    assert over["failure"] == "budget" and over["message"] == BUDGET, over
+    statuses = [c["status"] for c in over["calls"] if c["tool"] == "WebFetch"]
+    assert over["counts"]["fetches"] == 41 and statuses == ["unasked"] * 41, (over["counts"], statuses)
+    leaked = finish(api, start(api, "SILENT_VAULT fetch it"), "failed")
+    assert leaked["failure"] == "posture" and leaked["message"] == POSTURE, leaked
+    assert [(c["tool"], c["status"], c["target"]) for c in leaked["calls"] if c["tool"] != "egress"] == [
+        ("WebFetch", "secret", "[withheld: contained a vault value]")], leaked["calls"]
+    assert BRAVE not in json.dumps(leaked) and leaked["counts"]["fetches"] == 1
+    print("✓ Native Claude web calls made without a permission request are counted, observed, held to the "
+          "budget and checked for vault values", flush=True)
     early = finish(api, start(api, "POSTURE_TOOL check"), "failed")
     assert early["failure"] == "posture" and early["message"] == POSTURE
     held = start(api, "HOLD Claude research")
