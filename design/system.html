@@ -86,7 +86,7 @@
   <div class="sec-h"><span class="code">03</span><h2>Icons</h2><p>The status set. A 24 px grid, a 2 px round stroke, round joins, live area 3 to 21: the same construction as Lucide, which the app uses for everything else.</p></div>
   <div class="names" id="names"></div>
   <div class="sub">
-    <div class="label">Sizes<small>A sign is drawn 2 px larger than a glyph in the same row, and a triangle a little larger again, so the three weigh the same.</small></div>
+    <div class="label">Sizes<small>A sign is drawn 2 px larger than a glyph in the same row. Inside the same box the triangle is drawn wider than the stop sign, so the two weigh the same.</small></div>
     <table class="mt">
       <tr><th>Where</th><th>Glyph</th><th>Sign</th><th>Class</th></tr>
       <tr><td>Dense rows, the drawer foot</td><td class="m">14</td><td class="m">14 to 16</td><td class="m">.st--14 · .sig--14 · .sig--16</td></tr>
@@ -98,8 +98,8 @@
   <div class="sub">
     <div class="label">In both themes</div>
     <div class="theme-pair">
-      <div data-theme="dark"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="l"></i><i data-st="blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
-      <div data-theme="light"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="l"></i><i data-st="blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+      <div data-theme="dark"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+      <div data-theme="light"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
     </div>
     <p class="note" style="grid-column:2;margin-top:14px">On light, the amber sign keeps its yellow and takes a darker rim, because yellow alone does not hold against white. Amber as a line or as text turns dark.</p>
   </div>
@@ -111,16 +111,16 @@
   <table class="mt">
     <tr><th>Level</th><th>Form</th><th>Statuses</th><th>Colour</th><th>Words</th></tr>
     <tr><td>Settled</td><td>Grey glyph, no container</td><td><i data-st="done"></i>&ensp;<i data-st="locked"></i>&ensp;<i data-st="connected"></i></td><td>Grey only</td><td>Tooltip</td></tr>
-    <tr><td>In motion</td><td>Plain glyph, no container</td><td><i data-st="working"></i>&ensp;<i data-st="review"></i>&ensp;<i data-st="waiting"></i>&ensp;<i data-st="returned"></i>&ensp;<i data-st="failed"></i>&ensp;<i data-st="offline"></i></td><td>Blue moving, amber off, red failed, grey waiting</td><td>Tooltip</td></tr>
-    <tr><td>Wants a person</td><td>Solid sign, mark cut out</td><td><i data-st="you" data-dir="r"></i>&ensp;<i data-st="warning" data-dir="r"></i>&ensp;<i data-st="blocked" data-dir="r"></i></td><td>Amber soon, red stopped</td><td>Label slides out</td></tr>
+    <tr><td>In motion</td><td>Plain glyph, no container</td><td><i data-st="working"></i>&ensp;<i data-st="review"></i>&ensp;<i data-st="waiting"></i>&ensp;<i data-st="returned"></i>&ensp;<i data-st="failed"></i>&ensp;<i data-st="offline"></i>&ensp;<i data-st="warning"></i></td><td>Blue moving, amber a warning, red failed, grey waiting</td><td>Tooltip</td></tr>
+    <tr><td>Wants a person</td><td>Solid sign, mark cut out</td><td><i data-st="you" data-dir="r"></i>&ensp;<i data-st="blocked" data-dir="r"></i></td><td>Amber soon, red stopped</td><td>Label slides out</td></tr>
   </table>
   <div class="sub">
-    <div class="label">Shapes</div>
+    <div class="label">Signs and warnings</div>
     <table class="mt">
-      <tr><th>Shape</th><th>Means</th><th>Examples</th><th>In the header count</th></tr>
-      <tr><td><i data-st="you" data-dir="r"></i>&ensp;Circle</td><td>It is waiting on you</td><td>An agent asked a question. A plan or a merge wants approval.</td><td>Yes</td></tr>
-      <tr><td><i data-st="warning" data-dir="r"></i>&ensp;Triangle</td><td>Something is off, work goes on</td><td>A test machine is offline. A vault key expires soon.</td><td>No: it sits where the thing is</td></tr>
-      <tr><td><i data-st="blocked" data-dir="r"></i>&ensp;Stop</td><td>Work has stopped</td><td>No machine to verify on. A key is missing. A check fails after every retry.</td><td>Yes, first</td></tr>
+      <tr><th>Form</th><th>Means</th><th>Examples</th><th>In the header count</th></tr>
+      <tr><td><i data-st="blocked" data-dir="r"></i>&ensp;Stop sign</td><td>Work has stopped</td><td>No machine to verify on. A key is missing. A check fails after every retry.</td><td>Yes, first</td></tr>
+      <tr><td><i data-st="you" data-dir="r"></i>&ensp;Triangle</td><td>It is waiting on you</td><td>An agent asked a question. A plan or a merge wants approval.</td><td>Yes</td></tr>
+      <tr><td><i data-st="offline"></i>&ensp;<i data-st="warning"></i>&ensp;Amber glyph</td><td>A warning: something is off, work goes on</td><td>A test machine is offline: the offline glyph. A vault key expires soon: the asterisk, for a warning with no glyph of its own.</td><td>No: it sits where the thing is</td></tr>
     </table>
   </div>
   <div class="sub">
@@ -128,14 +128,14 @@
     <ol class="rulebook">
       <li><b>Shape and colour, not words.</b> A status is never a tinted word in a pill.</li>
       <li><b>Three levels, by form.</b> Grey glyph: settled. Plain glyph: in motion. Solid sign: wants a person.</li>
-      <li><b>The shape is the kind.</b> Circle, waiting on you. Triangle, a warning. Stop, blocked.</li>
+      <li><b>The shape is the kind.</b> Triangle, waiting on you. Stop sign, blocked. There is no third sign.</li>
       <li><b>Colour is how serious.</b> Grey, nothing. Blue, moving. Amber, soon. Red, stopped. Sunset is never a status.</li>
-      <li><b>A sign is earned.</b> Only when a person has to act or would want to know. A failed check that a developer is already fixing is a plain red cross.</li>
+      <li><b>A sign is earned.</b> Only when a person has to act. A warning, or a failed check that a developer is already fixing, is a plain glyph.</li>
       <li><b>Done is quiet.</b> The grey check and dimmer text. It does not ask for your eye.</li>
       <li><b>Words are for hover.</b> A sign slides its label out. A glyph has an ordinary tooltip.</li>
       <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
       <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
-      <li><b>Offline is amber.</b> It turns red only as "blocked", when work has stopped because of it.</li>
+      <li><b>A warning is an amber glyph,</b> where the thing is: its own drawing if it has one, else the asterisk. Offline turns red only as "blocked", when work has stopped because of it.</li>
     </ol>
   </div>
 </section>
@@ -153,16 +153,16 @@
     <div class="spec"><b>.seg</b> two or three choices<br>the chosen one is blue</div></div>
 
   <div class="comp"><span class="label">Status glyph</span>
-    <div class="ex"><i data-st="done"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
-    <div class="spec"><b>.st .st--settled | --info | --warn | --stop</b><br><b>.fact</b> glyph, then data. Never the status word</div></div>
+    <div class="ex"><i data-st="done"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning" data-label="Vault key expires Friday"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
+    <div class="spec"><b>.st .st--settled | --info | --warn | --stop</b><br>a warning is <b>.st--warn</b>: a glyph and a tooltip<br><b>.fact</b> glyph, then data. Never the status word</div></div>
 
   <div class="comp"><span class="label">Sign<small style="display:block;margin-top:8px;font:420 12.5px/1.45 var(--sans);letter-spacing:0;text-transform:none;color:var(--faint)">Point at one.</small></span>
-    <div class="ex" data-panel style="gap:26px"><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="r" data-label="TEST1 offline"></i><i data-st="blocked" data-dir="r" data-label="Blocked · TEST1 offline"></i></div>
-    <div class="spec"><b>.sig .sig--warn | --stop</b><br><b>.sig--circle | --triangle | --stop</b><br>a button; label ≤ 26 characters</div></div>
+    <div class="ex" data-panel style="gap:26px"><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="r" data-label="Blocked · TEST1 offline"></i></div>
+    <div class="spec"><b>.sig .sig--triangle .sig--warn</b> needs you<br><b>.sig .sig--stop</b> blocked<br>a button; label ≤ 26 characters</div></div>
 
   <div class="comp"><span class="label">Count</span>
     <div class="ex" data-panel style="gap:16px"><i data-st="you" data-count="2" data-label="2 need you" data-dir="r" class="sig--22"></i><span style="width:120px"></span><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="r" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="r" class="sig--22"></i></div>
-    <div class="spec"><b>.sig--count .sig--22</b><br>one per kind present, stop first<br>warnings are not counted</div></div>
+    <div class="spec"><b>.sig--count .sig--22</b><br>one per kind present, stop first<br>the number replaces the mark<br>warnings are not counted</div></div>
 
   <div class="comp"><span class="label">Slide-out</span>
     <div class="ex" data-panel style="gap:150px;padding-left:4px"><i data-st="you" data-dir="r" class="is-open"></i><i data-st="blocked" data-dir="r" data-label="Blocked · TEST1 offline" class="is-open"></i></div>
