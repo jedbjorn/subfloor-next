@@ -2,7 +2,7 @@
 
 The daemon serves versioned assets and a same-origin HTTP API under `/api`. Use JSON POSTs unless indicated. IDs are UUID strings except numeric background job IDs and numeric legacy source IDs. Ordinary timestamps are ISO UTC strings, while `*_ms` values in timing records are integer Unix epoch milliseconds. Errors use `{"error":"message"}`. Changes can return 409 for stale revisions or conflicting requests.
 
-The local loopback API is the server owner. Remote clients use the private Tailscale Serve socket with the authenticated login. Current project membership governs access. Private runs, outputs, timing, jobs and reports require the originating operator as well. See [Tailscale](tailscale.md) and [delivery](delivery.md). The API and project IDs belong to one selected server.
+The local loopback API is the server owner. Remote clients reach the server through Tailscale Serve, which routes to a loopback proxy port, with the authenticated login. Current project membership governs access. Private runs, outputs, timing, jobs and reports require the originating operator as well. See [Tailscale](tailscale.md) and [delivery](delivery.md). The API and project IDs belong to one selected server.
 
 ## Stable item references
 
