@@ -17,6 +17,7 @@ SKILL = "subfloor-docs"
 MARKER = "$subfloor-docs · Public reference only"
 VM = docs_url("help/tailscale.html#let-devops-enroll-a-trusted-dev-machine")
 LIVE = docs_url("help/admin.html#live-drive")
+FIRST_RUN = docs_url("help/workspace.html#start-the-server-and-connect-an-account")
 
 
 def install(h):
@@ -114,7 +115,14 @@ def before_project(h):
         assert "Current inventory" in text and "one whole JSON object" in text
     assert first["answer"] in follow and not h.request("state")["projects"]
     assert not list((h.state / "worktrees").iterdir())
-    print("✓ First DevOps request and tool-free Claude continuation use fresh public instructions", flush=True)
+    print("✓ First DevOps request and Claude continuation use fresh public instructions", flush=True)
+
+    # A Claude DevOps chat looks the manual up itself with subfloor_docs.
+    walk = ops("Walk me through setup. $subfloor-docs first run",
+               choice={"provider": "claude", "model": "sonnet", "effort": "high"})
+    assert walk["provider"] == "claude"
+    assert walk["answer"].endswith(FIRST_RUN), walk["answer"]
+    print("✓ A Claude DevOps chat answers setup from the subfloor_docs tool", flush=True)
 
 
 def exercise(h, project, fresh):
@@ -235,3 +243,14 @@ def exercise(h, project, fresh):
     assert not (h.repo / "docs").exists() and "a - b" in (h.repo / "calculator.py").read_text()
     assert "jobs.md" not in full["diff"] and "subfloor-docs" not in full["diff"]
     print("✓ Ordinary build stays lean and all four controlled delivery turns get the requested guide", flush=True)
+
+    # Claude Code leads call the same subfloor_docs tool over SDK MCP.
+    claude = {"provider": "claude", "model": "sonnet", "workload": "question"}
+    walk = turn("Walk me through setup. DOCS_TOOL ASK first run", role="ADM", selection=claude)
+    assert walk["answer"].endswith(" Guide: " + FIRST_RUN), walk["answer"]
+    reviewer = turn("DOCS_TOOL live drive", role="REV", selection=claude)
+    assert reviewer["answer"].endswith(" Guide: " + LIVE), reviewer["answer"]
+    bounds = turn("DOCS_BOUNDS", role="DEV", selection=claude)
+    assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
+    print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs: six per turn, "
+          "duplicates and bad queries refused", flush=True)

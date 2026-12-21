@@ -319,7 +319,8 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .await?;
     app.private_changed(LOCAL);
     // Keep DevOps isolated from projects, native sessions, delegation and
-    // steering. Only Codex can request a public guide or research from the host.
+    // steering. Codex and Claude Code can request a public guide or research
+    // from the host.
     let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
         research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
     });

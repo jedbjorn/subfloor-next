@@ -72,7 +72,7 @@ fn ready(answer: Answer) -> Reply {
 
 #[tokio::test]
 async fn each_job_gets_exactly_its_tools_on_every_harness() {
-    for provider in ["codex"] {
+    for provider in ["codex", "claude"] {
         for kind in ["ask", "build", "sprint", "ops"] {
             let tools = LeadTools::new(&job(kind, provider, true));
             assert_eq!(
@@ -97,14 +97,12 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
             assert!(!none.handles("subfloor_docs"));
         }
     }
-    // Other harnesses have no research transport yet, whatever the grant.
-    for provider in ["claude", "opencode"] {
-        assert_eq!(
-            LeadTools::new(&job("ask", provider, true)).names(),
-            ["subfloor_docs"]
-        );
-    }
-    let specs = LeadTools::new(&job("ask", "codex", true)).specs();
+    // OpenCode has no transport yet: no research, whatever the grant.
+    assert_eq!(
+        LeadTools::new(&job("ask", "opencode", true)).names(),
+        ["subfloor_docs"]
+    );
+    let specs = LeadTools::new(&job("ask", "claude", true)).specs();
     assert_eq!(
         specs[0].description,
         "Read Subfloor guides by topic or page#section. Cite the returned help link. Up to 6 calls per turn. No secrets."
@@ -160,7 +158,7 @@ fn guide_lookups_are_limited_and_never_replayed() {
 #[tokio::test]
 async fn research_calls_replay_refuse_while_busy_and_run_alone() {
     let progress = Progress::quiet();
-    let mut tools = LeadTools::new(&job("build", "codex", true));
+    let mut tools = LeadTools::new(&job("build", "claude", true));
     let args = serde_json::json!({"question":"Q"});
     // A replayed id with no first answer yet is refused, never started.
     let replay = ready(

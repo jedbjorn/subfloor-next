@@ -78,14 +78,17 @@ fn offered_to_planners_builders_admins_and_ops_never_reviewers() {
     for kind in ["ask", "build", "sprint", "review", "ops"] {
         assert!(!eligible("REV", kind, "codex"), "REV {kind}");
     }
-    // Claude and OpenCode leads get the tools with their transports.
-    for provider in ["claude", "opencode"] {
-        assert!(!eligible("DEV", "build", provider));
-        assert!(!eligible("OPS", "ops", provider));
-    }
+    // Claude Code leads get the same tools over SDK MCP; OpenCode leads get
+    // them with their transport.
+    assert!(eligible("DEV", "build", "claude") && eligible("OPS", "ops", "claude"));
+    assert!(!eligible("REV", "ask", "claude") && !eligible("DEV", "review", "claude"));
+    assert!(!eligible("DEV", "build", "opencode"));
+    assert!(!eligible("OPS", "ops", "opencode"));
     assert_eq!(guidance("PLN", "ask", "codex"), GUIDANCE);
     assert_eq!(guidance("REV", "ask", "codex"), "");
-    assert_eq!(guidance("DEV", "ask", "claude"), "");
+    assert_eq!(guidance("DEV", "ask", "claude"), GUIDANCE);
+    assert_eq!(guidance("REV", "ask", "claude"), "");
+    assert_eq!(guidance("DEV", "ask", "opencode"), "");
 }
 
 #[tokio::test]
@@ -100,6 +103,7 @@ async fn offered_only_on_the_grants_harness_in_a_tool_loop() {
             "{kind}"
         );
     }
+    assert!(offered(&job("ask", "claude", Some(grant("claude")))).is_some());
     // Rerouted to a harness the guidance was not written for.
     assert!(offered(&job("build", "claude", Some(grant("codex")))).is_none());
     assert!(offered(&job("build", "codex", Some(grant("claude")))).is_none());
@@ -112,8 +116,10 @@ fn guidance_changes_the_session_fingerprint() {
     // chat started before the tools existed hands off once to a fresh
     // native session that offers them.
     let before = "Subfloor. Role PLN. Task type ask.\n".to_owned();
-    let after = format!("{before}{}", guidance("PLN", "ask", "codex"));
-    assert_ne!(before, after);
+    for provider in ["codex", "claude"] {
+        let after = format!("{before}{}", guidance("PLN", "ask", provider));
+        assert_ne!(before, after, "{provider}");
+    }
     assert!(GUIDANCE.ends_with('\n') && GUIDANCE.lines().count() == 1);
     // Tool definitions carry no run data, so resumed sessions match.
     let names: Vec<_> = specs().iter().map(|s| s.name).collect();

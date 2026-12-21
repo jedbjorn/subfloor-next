@@ -326,7 +326,11 @@ def research_turn():
     sys.exit(0)
 
 
-if "--tools" in args and (option("--tools") == "WebSearch,WebFetch" or "--mcp-config" in args):
+def servers():
+    return json.loads(option("--mcp-config"))["mcpServers"] if "--mcp-config" in args else {}
+
+
+if "--tools" in args and (option("--tools") == "WebSearch,WebFetch" or "research" in servers()):
     research_turn()
 
 
@@ -354,7 +358,11 @@ else:
     assert not (snapshot or reviewing)
 files = "" if snapshot else ("Read,Glob,Grep" if readonly else "Read,Glob,Grep,Edit,Write")
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
-assert "--mcp-config" not in args and not {"WebSearch", "WebFetch"} & set(option("--tools").split(","))
+# The daemon's lead tools come as one SDK MCP server, or none at all.
+LEAD = "subfloor"
+lead_server = servers()
+assert lead_server in ({}, {LEAD: {"type": "sdk", "name": LEAD}}), lead_server
+assert not {"WebSearch", "WebFetch"} & set(option("--tools").split(","))
 assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
 assert option("--output-format") == "stream-json"
 assert json.loads(option("--settings"))["disableAllHooks"]
@@ -362,6 +370,91 @@ assert not set(os.environ).intersection({
     "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
 assert option("--input-format") == "stream-json" and "--replay-user-messages" in args
 first = sys.stdin.readline()
+# Lines the CLI read while it waited for one control response.
+held = []
+daemon_tools = []
+
+
+def lead_ask(request):
+    """One control request to the host; the CLI echoes every response."""
+    rid = str(uuid.uuid4())
+    print(json.dumps({"type": "control_request", "request_id": rid, "request": request}), flush=True)
+    while True:
+        frame = json.loads(sys.stdin.readline())
+        if frame.get("type") == "control_response" and frame["response"]["request_id"] == rid:
+            print(json.dumps(frame), flush=True)
+            return frame["response"]
+        held.append(frame)
+
+
+lead_ids = iter(range(10**6))
+
+
+def lead_mcp(method, params=None, notify=False):
+    message = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        message["params"] = params
+    if not notify:
+        message["id"] = next(lead_ids)
+    answer = lead_ask({"subtype": "mcp_message", "server_name": LEAD, "message": message})
+    assert answer["subtype"] == "success", answer
+    return answer["response"]["mcp_response"]
+
+
+def lead_call(tool, arguments, tool_use=None, ask=False, wait=True):
+    """A daemon tool call as Claude Code 2.1.353 makes one: its tool_use, a
+    permission request only without an allow rule (`ask`), the tools/call
+    over mcp_message, then its result. Returns (ok, text)."""
+    tool_use = tool_use or "toolu_" + uuid.uuid4().hex[:20]
+    name = f"mcp__{LEAD}__{tool}"
+    emit("assistant", message={"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_use, "name": name, "input": arguments}]}, parent_tool_use_id=None)
+    if ask:
+        decision = lead_ask({"subtype": "can_use_tool", "tool_name": name, "display_name": tool,
+                             "input": arguments, "tool_use_id": tool_use,
+                             "mcp_server": {"name": LEAD, "source": "sdk"}})
+        assert decision["response"] == {"behavior": "allow", "updatedInput": arguments}, decision
+    params = {"name": tool, "arguments": arguments,
+              "_meta": {"claudecode/toolUseId": tool_use, "progressToken": 1}}
+    if not wait:
+        message = {"jsonrpc": "2.0", "id": next(lead_ids), "method": "tools/call", "params": params}
+        print(json.dumps({"type": "control_request", "request_id": str(uuid.uuid4()), "request": {
+            "subtype": "mcp_message", "server_name": LEAD, "message": message}}), flush=True)
+        return None
+    result = lead_mcp("tools/call", params)["result"]
+    part = {"type": "tool_result", "tool_use_id": tool_use, "content": result["content"]}
+    if result["isError"]:
+        part["is_error"] = True
+    emit("user", message={"role": "user", "content": [part]}, parent_tool_use_id=None)
+    return not result["isError"], result["content"][0]["text"]
+
+
+
+if lead_server:
+    # Claude Code 2.1.353 order: initialize, the MCP handshake, then the
+    # answer to initialize; init follows the first message.
+    hello = json.loads(first)
+    assert hello["type"] == "control_request" and hello["request"] == {
+        "subtype": "initialize", "hooks": None, "sdkMcpServers": [LEAD]}, hello
+    started = lead_mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                      "clientInfo": {"name": "claude-code", "version": "2.1.353"}})
+    assert started["result"]["serverInfo"]["name"] == LEAD, started
+    lead_mcp("notifications/initialized", notify=True)
+    listed = lead_mcp("tools/list")["result"]["tools"]
+    for tool in listed:
+        assert set(tool) == {"name", "description", "inputSchema"}, tool
+        assert tool["inputSchema"]["additionalProperties"] is False
+    daemon_tools = [t["name"] for t in listed]
+    assert daemon_tools, "a server without tools"
+    settings = json.loads(option("--settings"))
+    assert settings["permissions"] == {"allow": [f"mcp__{LEAD}__{t}" for t in daemon_tools]}, settings
+    print(json.dumps({"type": "control_response", "response": {"subtype": "success",
+          "request_id": hello["request_id"], "response": {"commands": [], "agents": [], "models": []}}}),
+          flush=True)
+    first = held.pop(0) if held else sys.stdin.readline()
+    first = first if isinstance(first, str) else json.dumps(first)
+else:
+    assert "permissions" not in json.loads(option("--settings"))
 if json.loads(first or "{}").get("type") == "control_request":
     # Model listing, as Claude Code 2.1.353 answers it: an initialize control
     # request before any message. A signed-out profile still lists models but
@@ -401,6 +494,18 @@ def emit(kind, **kwargs):
 
 
 key,prompt = receive_user()
+# Exactly the tools the job is entitled to: the manual in tool loops, research
+# exactly with its guidance. A resumed session got the guidance on its first
+# turn (it is part of the session fingerprint) and the tools on every turn.
+guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
+if "--resume" in args:
+    assert daemon_tools[:1] == ["subfloor_docs"] and daemon_tools[1:] in ([], ["research", "research_result"])
+else:
+    researching = "Use research when the user asks" in prompt
+    assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []), \
+        (daemon_tools, prompt[:80])
+lead_names = [f"mcp__{LEAD}__{t}" for t in daemon_tools]
+lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
 advice = prompt.startswith("Subfloor. DEV helper.")
 assert ("--no-session-persistence" in args) is advice
 if advice:
@@ -427,8 +532,9 @@ if "require resume" in request:
 if "require fresh" in request:
     assert not resumed
 session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
-permissions = dict(cwd=str(Path.cwd()), tools=[] if snapshot else option("--tools").split(","),
-                   permissionMode="default" if mode == "manual" else mode, mcp_servers=[], additional_directories=[])
+permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--tools").split(",")) + lead_names,
+                   permissionMode="default" if mode == "manual" else mode, mcp_servers=lead_listed,
+                   additional_directories=[])
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
 if request.startswith("PROVIDER_FAULT"):
     # Mirror Claude Code 2.1.353: a synthetic assistant frame carries the error
@@ -478,6 +584,31 @@ if "Choose report sections" in request:
             questions=fields, answers={fields[0]["question"]:answer}))
     else:
         assert decision["behavior"] == "deny" and "updatedInput" not in decision
+
+
+lead_extra = ""
+if "DOCS_TOOL" in request:
+    query = request.split("DOCS_TOOL", 1)[1].replace("ASK", "").strip() or "first run"
+    ok, text = lead_call("subfloor_docs", {"query": query}, ask="ASK" in request)
+    assert ok and len(text.encode()) <= 4096, text
+    link = __import__("re").search(r"\((https?://[^)\s]+/help/[a-z]+\.html#[a-z0-9-]+)\)", text).group(1)
+    lead_extra = " Guide: " + link
+if "DOCS_BOUNDS" in request:
+    LIMITED = "Guide lookup limit reached for this turn."
+    DUPLICATE = "Duplicate or simultaneous tool request refused."
+    assert lead_call("subfloor_docs", {"query": "jobs"}, "toolu_docs_1")[0]
+    assert lead_call("subfloor_docs", {"query": "jobs"}, "toolu_docs_1") == (False, DUPLICATE)
+    assert lead_call("subfloor_docs", {"query": "jobs", "path": "/etc"}) == (False, "Pass only a short query string.")
+    assert not lead_call("subfloor_docs", {"query": "é" * 200})[0]
+    assert lead_call("subfloor_docs", {"query": "live drive"})[0]
+    assert lead_call("subfloor_docs", {"query": "share a project"})[0]
+    assert lead_call("subfloor_docs", {"query": "jobs"}) == (False, LIMITED)
+    lead_extra = " Guide bounds held."
+if "RESEARCH_" in request:
+    sys.dont_write_bytecode = True
+    import fixture_research
+    lead_extra = fixture_research.claude_lead(
+        request, prompt, lead_call, lambda tool, arguments: lead_call(tool, arguments, wait=False))
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
          "rateLimitType":"five_hour","resetsAt":int(time.time())+3600,"utilization":.94 if "high usage" in request else .22})
@@ -573,6 +704,7 @@ else:
 
 if updates:
     answer += " Applied " + " / ".join(updates)
+answer += lead_extra
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)

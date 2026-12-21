@@ -23,6 +23,7 @@ MEMBER = "Members can research only while the web setting is Native."
 INTERRUPTED = "The server restarted before this research finished."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
+UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
 PREAPPROVED = "https://www.postgresql.org/about/"
@@ -233,6 +234,7 @@ def exercise(h, api, home, fakes, project, fresh):
     print("✓ A follow-up is seeded from the earlier report and sources", flush=True)
 
     lead_tools(h, api, home, project)
+    claude_lead_tools(h, api, home, project)
 
     # ---- budget, posture, failures ----
     over = finish(api, start(api, "BUDGET how many searches?"), "failed")
@@ -426,6 +428,90 @@ def lead_tools(h, api, home, project):
     print("✓ Cancelling the conversation cancels its research", flush=True)
 
 
+def claude_lead_tools(h, api, home, project):
+    """The same research tools for a Claude Code lead, over the SDK MCP server
+    `subfloor`. Research itself runs on the owner's lead (Sol, the Codex
+    fixture); only the chats are Claude."""
+    runs = f"projects/{project['id']}/runs"
+    release = home / "research-release"
+    chat = {"provider": "claude", "model": "sonnet", "workload": "question"}
+
+    def turn(prompt, kind="ask", status="complete", selection=chat, **extra):
+        started = api(runs, {"kind": kind, "prompt": prompt, "selection": selection, **extra})
+        return started, h.wait_for(started, status, timeout=90)
+
+    def mine(run_id):
+        return [r for r in api("research")["runs"] if r["parent_run_id"] == run_id]
+
+    # An Ask: research (after a permission request), then research_result.
+    started, row = turn("RESEARCH_LEAD Is our Rust toolchain current?")
+    assert row["provider"] == "claude", row["provider"]
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    assert run["status"] == "complete" and run["conversation_id"] == started["conversation_id"]
+    assert run["project_id"] == project["id"] and run["context"] == "Calculator project upgrade"
+    key = h.sql(f"SELECT request_key FROM research_runs WHERE id='{run['id']}'")
+    assert key == f"tool:{started['id']}:toolu_lead_71", key
+    [receipt] = row["research"]
+    assert receipt["lead"]["id"] == "sol" and receipt["number"] == run["number"], receipt
+    # A later turn resumes the session; a chat from before the tools hands
+    # off once to a fresh session with its history replayed.
+    cid = started["conversation_id"]
+    _, again = turn("require resume", conversation_id=cid)
+    assert again["context_stats"]["resumed"] and "research" not in again
+    h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
+    _, handoff = turn("require fresh", conversation_id=cid)
+    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, after = turn("require resume", conversation_id=cid)
+    assert after["context_stats"]["resumed"]
+    print("✓ A Claude Ask calls research then research_result over SDK MCP: wrapped report with sources, "
+          "receipt on the turn, one clean session handoff", flush=True)
+
+    build = {"provider": "claude", "model": "sonnet", "workload": "medium"}
+    started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified",
+                        selection=build)
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    print("✓ A Claude Build uses the research tools and is still verified", flush=True)
+
+    started, row = turn("RESEARCH_LIMIT three at most")
+    runs_started = mine(started["id"])
+    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
+    assert row["answer"].endswith("Three researched.")
+    print("✓ A Claude lead starts at most three research runs per turn; a replayed tool use gets its first "
+          "answer", flush=True)
+
+    # REV gets the manual only; a research call from it stops the run.
+    path = f"projects/{project['id']}"
+    api(path, {**project, "mode": "team"})
+    try:
+        started, row = turn("RESEARCH_REFUSED", role="REV", status="failed")
+    finally:
+        api(path, {**project, "mode": "solo"})
+    assert UNOFFERED in row["progress"] and not mine(started["id"]), row["progress"]
+    print("✓ A Claude REV has no research tool and a forged call stops its turn", flush=True)
+
+    assert not release.exists()
+    started, row = turn("RESEARCH_DETACH")
+    [run] = mine(started["id"])
+    assert run["status"] == "running" and row["research"][0]["status"] == "running"
+    release.touch()
+    try:
+        finish(api, run, "complete")
+    finally:
+        release.unlink()
+    print("✓ Research a Claude lead started keeps running after its turn ends", flush=True)
+
+    started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD", "selection": chat})
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    api(f"runs/{started['id']}/cancel", {})
+    h.wait_for(started, "cancelled", timeout=30)
+    [run] = mine(started["id"])
+    assert finish(api, run, "cancelled")["message"] == "Research cancelled."
+    print("✓ Cancelling a Claude chat cancels the research it started", flush=True)
+
+
 def claude(h, api, fakes, project):
     config = Path(h.env["CLAUDE_CONFIG_DIR"])
     api("models/available", {"provider": "claude"})
@@ -435,8 +521,8 @@ def claude(h, api, fakes, project):
     picked = api("research/leads", {"choice": {"lead": "sonnet", "effort": "low"}}, method="PUT")
     assert picked["selected"] == "sonnet", picked
 
-    # An ordinary Claude run still gets no web tool, MCP server or proxy
-    # (the fixture asserts its flags and environment).
+    # An ordinary Claude run still gets no web tool, research server or proxy;
+    # only the daemon's lead tools (the fixture asserts its flags and environment).
     selection = {"provider": "claude", "workload": "question", "model": "sonnet", "effort": "low"}
     ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
                                                 "selection": selection})

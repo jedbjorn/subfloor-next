@@ -11,13 +11,21 @@ import ops_admin
 CLAUDE = r'''
 if prompt.startswith("Subfloor. Role OPS."):
     import re
-    assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "1"
+    # DevOps has the manual and research as daemon tools, and turns to use them.
+    assert daemon_tools == ["subfloor_docs", "research", "research_result"], daemon_tools
+    assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "40"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
     handle, = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)
     session = str(uuid.uuid4())
-    emit("system", subtype="init", cwd=str(Path.cwd()), tools=[], permissionMode="dontAsk",
-         additional_directories=[], mcp_servers=[])
+    emit("system", subtype="init", cwd=str(Path.cwd()), tools=[f"mcp__{LEAD}__{t}" for t in daemon_tools],
+         permissionMode="dontAsk", additional_directories=[],
+         mcp_servers=[{"name": LEAD, "status": "connected", "source": "sdk"}])
     answer = json.dumps(dict(version=1, turn=handle, operation={"action":"check","target":"local"}))
+    if "$subfloor-docs first run" in prompt.split("Current operator request:\n")[-1]:
+        ok, text = lead_call("subfloor_docs", {"query": "first run"})
+        assert ok, text
+        link = __import__("re").search(r"\((https?://[^)\s]+/help/[a-z]+\.html#[a-z0-9-]+)\)", text).group(1)
+        answer = "Start with the first run guide: " + link
     emit("result", subtype="success", is_error=False, result=answer)
     sys.exit(0)
 '''
