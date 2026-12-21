@@ -43,11 +43,17 @@ trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$stage"' EXIT
 base="$stage/$name"
 mkdir -p "$dest" "$base"/{bin,scripts,desktop/icons,web}
 install -m 755 target/release/{subfloord,sf} desktop/target/release/subfloor-desktop "$base/bin/"
-install -m 755 scripts/{sc,subfloor,setup,update,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
+# Panic locations keep the paths rustc saw, the Cargo registry's included.
+home=$(realpath -m "$HOME")
+if [[ $home != / ]] && grep -qaF -- "$home/" "$base"/bin/*; then
+    echo "Issue: The binaries contain this machine's home path: rebuild them with RUSTFLAGS=--remap-path-prefix=$home=/build." >&2
+    exit 1
+fi
+install -m 755 scripts/{sc,subfloor,setup,update,uninstall,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
 # The release's version: what the server reports and update compares.
 echo "$SF_VERSION" > "$base/VERSION"
 ln -s scripts/sc "$base/sc"
-install -m 644 scripts/{env,install-stop,sc_media.py} "$base/scripts/"
+install -m 644 scripts/{env,one-install,install-stop,sc_media.py} "$base/scripts/"
 install -m 644 desktop/icons/128x128.png "$base/desktop/icons/"
 install -m 644 README.md INSTALL.md LICENSE NOTICE THIRD_PARTY_NOTICES.txt "$base/"
 install -m 644 desktop/README.md "$base/desktop/"

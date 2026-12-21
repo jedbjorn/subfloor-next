@@ -4,21 +4,15 @@ The first release targets Linux. Native macOS and Windows clients are planned fo
 
 Subfloor's Tauri window displays the same Svelte workspace the host serves to browsers. The client includes a connection page, a server chooser and tray controls. The Linux host owns the daemon, database, worktrees, jobs and web assets.
 
-## Try the Linux app
+## Read the tray
 
-From the extracted package, run `./scripts/subfloor trial desktop` for a dedicated tray window. To add **Subfloor Next Trial** to Applications, run `./scripts/subfloor trial install` once from a permanent directory. It saves the selected port and state root in its own launcher entry. The [trial menu](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-tray.png) is separate from the [regular menu](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-tray.png). Both can stay open.
-
-Closing either window hides only that app. Open the same application again to restore its window. **Quit Subfloor Next Trial** leaves work running. Check `./scripts/subfloor trial status` and use `./scripts/subfloor trial stop` when idle. See the [pilot instructions](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app) for changing ports, keeping your data and removing the trial launcher.
-
-### Read the tray
-
-The [regular app](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) uses the blue stack. The [trial](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-trial.png) has a mint top tile. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
+The [tray icon](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) is a blue stack. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
 
 The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.
 
 ## Launch
 
-On a Linux host with the repository or prebuilt archive ready, run `scripts/subfloor install` once and `scripts/subfloor desktop` from the installation directory. Open **Subfloor Next** from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with `scripts/subfloor start`.
+On a Linux host with the repository or prebuilt archive ready, run `scripts/subfloor setup` once from the installation directory; on a machine with a display it adds **Subfloor Next** to Applications. Subfloor allows one install per computer, so there is one entry. Open **Subfloor Next** from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with `scripts/subfloor start`.
 
 The default address is `http://127.0.0.1:39170/`. Set `SUBFLOOR_URL` when launching a standalone client to choose a different loopback port or trusted HTTPS server. Use the root origin without credentials, paths, query strings or fragments. Plain HTTP is restricted to loopback. Quit an existing client before using a new environment value.
 
@@ -30,16 +24,15 @@ Closing the window hides it. Launching again or selecting **Show Subfloor** in t
 
 ## Update or remove an Applications entry
 
-Save drafts and run the matching install command from the new folder. It closes that tray, stops the idle local host and its managed database, and updates the entry in `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`. If work is pending, wait and retry. When upgrading, [back up the stopped server](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app) before launching.
+Save drafts and run `./scripts/subfloor install` from the new folder, or update in place with `./scripts/subfloor update`. Install closes the tray, stops the idle local host and its managed database, and updates the entry in `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`. If work is pending, wait and retry. When upgrading, [back up the stopped server](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app) before launching.
 
 | Application | Install command | Current file | Older file |
 | --- | --- | --- | --- |
 | Subfloor Next | `./scripts/subfloor install` | `dev.subfloor.next.local.desktop` | `dev.subfloor.next-local.desktop` |
-| Subfloor Next Trial | `./scripts/subfloor trial install` | `dev.subfloor.next.trial.desktop` | `dev.subfloor.next-trial.desktop` |
 
-If the installer finds an older entry it created, it updates the file and hides it from Applications so existing pins keep working. If an old pin triggers a GTK warning, unpin it and pin the visible entry again. The installer leaves customized or linked files alone. Move those aside first if you want to replace them.
+If the installer finds an older entry it created, it updates the file and hides it from Applications so existing pins keep working. It removes the **Subfloor Next Trial** entry older builds made; `./scripts/subfloor uninstall` does too. If an old pin triggers a GTK warning, unpin it and pin the visible entry again. The installer leaves customized or linked files alone. Move those aside first if you want to replace them.
 
-To remove a launcher, unpin it and delete that row’s current file and any hidden older copy. This leaves the running app and server alone. **Quit** in the tray closes the app. To stop the host once work is idle, run `./scripts/subfloor trial stop` for the trial or `./scripts/subfloor stop` for the regular server.
+To remove a launcher, unpin it and delete that row’s current file and any hidden older copy. This leaves the running app and server alone. **Quit** in the tray closes the app. To stop the host once work is idle, run `./scripts/subfloor stop`.
 
 ## Save files on Linux
 
@@ -61,7 +54,7 @@ The browser version also offers a server chooser from the header, with **Open** 
 
 - At launch the client waits for a successful `GET /api/status` with integer `running` and `action_needed` counts. It retries every five seconds while unavailable. **Retry now** requests an immediate check.
 - When the server returns HTTP 403 while connecting, **Project access needed** explains how to connect using an untagged Tailscale device with your own login and request an invitation from a project admin. The client continues checking and opens the server as soon as access is granted. Use **Switch server** to select another origin.
-- The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. **Reload Subfloor** reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose **Check in** in the regular or trial menu to open [your questions](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-check-in.png). The app restores the window without reloading. Finish an open dialog or leave DevOps first.
+- The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. **Reload Subfloor** reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose **Check in** in the tray menu to open [your questions](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-check-in.png). The app restores the window without reloading. Finish an open dialog or leave DevOps first.
 - Status requests use a four-second timeout, ignore proxy settings, follow no redirects and accept at most 4 KiB. They use the system trust roots.
 - The webview has no native command permissions. The main window stays on the chosen daemon origin or the bundled connection page. New-window HTTP and HTTPS links without credentials open in the system browser, except for requests to open the server chooser.
 

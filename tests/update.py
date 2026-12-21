@@ -39,6 +39,20 @@ HOST = "subfloor.example.ts.net"
 VERSION = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.M)[1]
 REPO = re.search(r'^repository = "https://github.com/([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
 ARCH = os.uname().machine
+
+
+def successors():
+    """Four releases after this one, in order: two pre-releases, the release, a later one.
+    From 0.4.0-alpha.1: 0.4.0-alpha.2, 0.4.0-alpha.3, 0.4.0, 0.4.1."""
+    core, _, pre = VERSION.partition("-")
+    x, y, z = map(int, core.split("."))
+    if pre:
+        word, _, number = pre.rpartition(".")
+        return f"{core}-{word}.{int(number) + 1}", f"{core}-{word}.{int(number) + 2}", core, f"{x}.{y}.{z + 1}"
+    return f"{x}.{y}.{z + 1}-alpha.1", f"{x}.{y}.{z + 1}-alpha.2", f"{x}.{y}.{z + 1}", f"{x}.{y}.{z + 2}"
+
+
+PRE, PRE2, FINAL, LATER = successors()
 GIT = ["git", "-c", "user.name=Update Test", "-c", "user.email=update@example.test", "-c", "core.hooksPath=/dev/null"]
 
 CHECKSUM = "The download did not match its checksum. Nothing changed."
@@ -185,7 +199,8 @@ def clone_install(scratch, port):
     pusher = scratch / "pusher"
     subprocess.run([*GIT, "clone", "--quiet", str(upstream), str(pusher)], check=True)
     # This checkout's outputs, newer than every source: setup adopts them.
-    subprocess.run(["cp", "-a", "--reflink=auto", str(ROOT / "target"), str(tree / "target")], check=True)
+    # The folder itself, also when target links to a build cache: the clone's builds stay its own.
+    subprocess.run(["cp", "-a", "--reflink=auto", str((ROOT / "target").resolve()), str(tree / "target")], check=True)
     (tree / "web/dist").mkdir(parents=True)
     shutil.copytree(ROOT / "web/dist" / VERSION, tree / "web/dist" / VERSION)
     later = time.time() + 5
@@ -337,7 +352,7 @@ def release_tree(dest, version, server, web):
     (dest / "bin").mkdir(parents=True)
     (dest / "scripts").mkdir()
     shutil.copy2(server, dest / "bin/subfloord")
-    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher"):
+    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher", "one-install"):
         shutil.copy2(ROOT / "scripts" / name, dest / "scripts" / name)
     env = dest / "scripts/env"
     env.write_text(env.read_text().replace(f"SF_VERSION={VERSION}\n", f"SF_VERSION={version}\n"))
@@ -431,7 +446,8 @@ def release(scratch, version, server, *, arch=ARCH):
 
 
 def browser(install, phase, project):
-    subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project], cwd=ROOT, check=True, timeout=400)
+    subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project, PRE], cwd=ROOT, check=True,
+                   timeout=400)
 
 
 def archive_suite(scratch, port, upstream_port, new_server):
@@ -456,15 +472,15 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert install.request("server-update", {"action": "check"})["available"] is None
 
         # A bad checksum and a release for another platform: refused, nothing changed.
-        upstream.publish("0.3.6", release(scratch, "0.3.6", new_server), sums="0" * 64)
-        upstream.publish("0.3.7", release(scratch, "0.3.7", new_server, arch="riscv64"), arch="riscv64")
-        assert install.request("server-update", {"action": "check"})["available"] == {"version": "0.3.6"}
+        upstream.publish(FINAL, release(scratch, FINAL, new_server), sums="0" * 64)
+        upstream.publish(LATER, release(scratch, LATER, new_server, arch="riscv64"), arch="riscv64")
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": FINAL}
         server = install.pid()
         code, lines = install.run("update", "--yes")
         assert code == 1 and last(lines) == "Issue: " + CHECKSUM, lines
         outcome_once(install, CHECKSUM)
-        code, lines = install.run("update", "--yes", "--to", "0.3.7")
-        assert code == 1 and last(lines) == f"Issue: Release 0.3.7 has no download for linux-{ARCH}. Nothing changed.", lines
+        code, lines = install.run("update", "--yes", "--to", LATER)
+        assert code == 1 and last(lines) == f"Issue: Release {LATER} has no download for linux-{ARCH}. Nothing changed.", lines
         code, lines = install.run("update", "--yes", "--to", VERSION)
         assert code == 1 and last(lines) == f"Issue: {VERSION} is not newer than the running {VERSION}. Nothing changed.", lines
         code, lines = install.run("update", "--to", "latest")
@@ -477,8 +493,8 @@ def archive_suite(scratch, port, upstream_port, new_server):
         # Only the owner, and only the action words.
         install.request("server-update", remote=USER, status=403)
         install.request("server-update", {"action": "update"}, remote=USER, status=403)
-        for body in ({"action": "update", "version": "0.3.6"}, {"action": "update", "command": "id"},
-                     {"action": "update", "path": "/tmp"}, {"version": "0.3.6"}):
+        for body in ({"action": "update", "version": FINAL}, {"action": "update", "command": "id"},
+                     {"action": "update", "path": "/tmp"}, {"version": FINAL}):
             install.request("server-update", body, status=422)
         install.request("server-update", {"action": "update; id"}, status=400)
         state = install.update_state()
@@ -489,18 +505,23 @@ def archive_suite(scratch, port, upstream_port, new_server):
         entries = Path(install.env["HOME"]) / ".local/share/applications"
         entries.mkdir(parents=True)
         entry = entries / "dev.subfloor.next.local.desktop"
-        entry.write_text('[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="/srv/other/scripts/subfloor" desktop\n')
+        other = scratch / "other install"
+        (other / "scripts").mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts/subfloor", other / "scripts/subfloor")
+        entry.write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="{other}/scripts/subfloor" desktop\n')
         for args in (("--check",), ("--yes",)):
             code, lines = install.run("update", *args)
-            assert code == 1 and last(lines) == "Issue: Another Subfloor install at /srv/other is on this computer: keep one install, then update that one.", lines
+            assert code == 1 and last(lines) == f"Issue: Another Subfloor install at {other} is on this computer: keep one install, then update that one.", lines
         outcome_once(install, "Another Subfloor install is on this computer, so this one was not updated. Nothing changed.")
         entry.write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="{root}/scripts/subfloor" desktop\n')
         assert install.run("update", "--check")[0] == 0
         print("✓ Release: a second install on this computer stops the update", flush=True)
 
         # A new build that changes the database and does not start: everything is restored.
-        upstream.publish("0.3.5", release(scratch, "0.3.5", crash))
-        code, lines = install.run("update", "--yes", "--to", "0.3.5", timeout=300)
+        upstream.publish(PRE2, release(scratch, PRE2, crash))
+        # Pre-releases order as SemVer does: the release outranks every pre-release before it.
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": FINAL}
+        code, lines = install.run("update", "--yes", "--to", PRE2, timeout=300)
         assert code == 7 and last(lines) == f"Issue: The new version did not start, so the update was undone: {VERSION} is running again.", lines
         assert install.update_state()["running"]["version"] == VERSION and install.run("status")[0] == 0
         assert install.sql("SELECT to_regclass('update_damage') IS NULL") == "t" and migrations(install) == 63
@@ -511,11 +532,11 @@ def archive_suite(scratch, port, upstream_port, new_server):
         server = install.pid()
         print("✓ Release: a build that does not start is undone, its database changes too, and the old server answers", flush=True)
 
-        # The real release, a pre-release; the drawer says so once.
-        for version in ("0.3.5", "0.3.6"):
+        # The real release, a later pre-release than the running one; the drawer says so once.
+        for version in (PRE2, FINAL):
             del upstream.items[version]
-        upstream.publish("0.3.4", release(scratch, "0.3.4", new_server), prerelease=True)
-        assert install.request("server-update", {"action": "check"})["available"] == {"version": "0.3.4"}
+        upstream.publish(PRE, release(scratch, PRE, new_server), prerelease=True)
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": PRE}
         assert ("server", "server-update", "amber") in install.attention()
         browser(install, "available", project)
         assert ("server", "server-update", "amber") not in install.attention()
@@ -539,12 +560,12 @@ def archive_suite(scratch, port, upstream_port, new_server):
         proxy = (install.state / "proxy-port").read_text()
         browser(install, "update", project)
         after = install.update_state()
-        assert after["running"]["version"] == "0.3.4" and after["outcome"] is None, after
+        assert after["running"]["version"] == PRE and after["outcome"] is None, after
         assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
         assert migrations(install) == 64 and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
         install.intact(project, decision)
         paired(install)
-        assert (root / "VERSION").read_text() == "0.3.4\n"
+        assert (root / "VERSION").read_text() == PRE + "\n"
         # Replaced in place; the previous install is a stored copy, not a second install.
         assert [p.name for p in apps.iterdir()] == [root.name]
         with tarfile.open(install.state / "update/previous.tar") as kept:

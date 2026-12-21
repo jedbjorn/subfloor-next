@@ -1,4 +1,4 @@
-"""Exercise background launch, side-by-side trial and upgrade with a private Linux HOME.
+"""Exercise background launch, a side-by-side scratch trial and upgrade with a private Linux HOME.
 
 Usage: python3 tests/launcher.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]
 Without CANDIDATE, use the built debug host and the checkout's launcher.
@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import select
-import shlex
 import shutil
 import socket
 import subprocess
@@ -67,16 +66,14 @@ def launch(tree, action, env, error=None, *, timeout=45):
     return proc
 
 
-def install_running(tree, env, state, *, trial=False):
+def install_running(tree, env, state):
     pidfiles = [state / "subfloord.pid", state / "postgres/postmaster.pid"]
     processes = [Path("/proc", path.read_text().splitlines()[0], "exe") for path in pidfiles]
     assert all(process.exists() for process in processes)
-    launch(tree, "trial install" if trial else "install", env)
+    launch(tree, "install", env)
     assert not any(path.exists() for path in pidfiles + processes)
-    if trial:
-        assert (state / ".subfloor-trial").read_text().strip() == env["SF_TRIAL_PORT"]
     apps = Path(env.get("XDG_DATA_HOME", Path(env["HOME"]) / ".local/share")) / "applications"
-    entry = apps / f"dev.subfloor.next.{'trial' if trial else 'local'}.desktop"
+    entry = apps / "dev.subfloor.next.local.desktop"
     assert f'"{tree}/scripts/subfloor"' in entry.read_text()
 
 
@@ -189,28 +186,35 @@ Categories=Development;
 StartupNotify=true
 """
     pilot.write_text(original)
+    trial.write_text(original + "# Keep existing Subfloor pins without a second Applications entry.\nNoDisplay=true\n")
+    custom = apps / "custom-trial.desktop"
+    custom.write_text(original.replace("Exec=env", "Exec=nice env"))
     assert f'Exec="{previous}/scripts/subfloor" desktop' in old.read_text()
-    launch(candidate, "install", env)
-    assert pilot.read_text() == original and not trial.exists()
-    for action, current, legacy in (("install", regular, old), ("trial install", trial, pilot)):
-        for _ in range(2):
-            launch(candidate, action, env)
-            entry = current.read_text()
-            assert f'"{candidate}/scripts/subfloor"' in entry and "NoDisplay" not in entry
-            assert legacy.read_text().startswith(entry) and legacy.read_text().endswith("NoDisplay=true\n")
-    assert f'SF_TRIAL_PORT={env["SF_TRIAL_PORT"]} "XDG_STATE_HOME={state}"' in trial.read_text()
-    assert set(apps.glob("*.desktop")) == {regular, trial, old, pilot}
-    assert not list((state / "subfloor-next-trial").iterdir())
+    # One install, one client: the trial entries of older builds go; a customized one stays.
+    launch(candidate, "trial install", env, "trial [start|desktop|status|stop]")
+    assert pilot.exists() and trial.exists()
+    for _ in range(2):
+        launch(candidate, "install", env)
+        entry = regular.read_text()
+        assert f'"{candidate}/scripts/subfloor"' in entry and "NoDisplay" not in entry
+        assert old.read_text().startswith(entry) and old.read_text().endswith("NoDisplay=true\n")
+    assert set(apps.glob("*.desktop")) == {regular, old, custom}
+    assert not (state / "subfloor-next-trial").exists()
 
     # Either ID can be customized. Reject both before replacing any file.
-    pilot.write_text(original + "NoDisplay=true\n")
     regular.rename(data / "pin")
     regular.symlink_to(data / "pin")
     before = {path: path.read_bytes() for path in apps.iterdir()}
-    for action in ("install", "trial install"):
-        launch(candidate, action, env, "customized or linked")
-        assert regular.is_symlink() and {path: path.read_bytes() for path in apps.iterdir()} == before
-    print("✓ Updated regular and trial menu entries, kept old pins hidden and preserved customized launchers.")
+    launch(candidate, "install", env, "customized or linked")
+    assert regular.is_symlink() and {path: path.read_bytes() for path in apps.iterdir()} == before
+    old.write_text(old.read_text() + "Hidden=false\n")
+    regular.unlink()
+    (data / "pin").rename(regular)
+    before = {path: path.read_bytes() for path in apps.iterdir()}
+    launch(candidate, "install", env, "customized or linked")
+    assert {path: path.read_bytes() for path in apps.iterdir()} == before
+    print("✓ Updated the menu entry, kept old pins hidden, removed older trial entries and preserved "
+          "customized launchers.")
 
 
 def trial(candidate, home, first, old_pid, opener):
@@ -256,8 +260,8 @@ def trial(candidate, home, first, old_pid, opener):
 
     for bad in ("", "1023", "65536", "00123", "1234/path", "1+2000"):
         launch(candidate, "trial", dict(env, SF_TRIAL_PORT=bad), "numeric SF_TRIAL_PORT")
-    for action in ("serve", "db", "start extra", "desktop extra", "install extra"):
-        launch(candidate, "trial " + action, env, "trial [start|desktop|install|status|stop]")
+    for action in ("serve", "db", "install", "start extra", "desktop extra"):
+        launch(candidate, "trial " + action, env, "trial [start|desktop|status|stop]")
     launch(candidate, "trial cli", env, "trial cli COMMAND")
     launch(candidate, "trial cli projects", env, "No trial")
     launch(candidate, "trial cli job list", env, "No trial")
@@ -270,14 +274,12 @@ def trial(candidate, home, first, old_pid, opener):
     launch(candidate, "trial", env, "overlaps")
     launch(candidate, "trial cli projects", env, "overlaps")
     state.unlink()
-    launch(candidate, "trial install", dict(env, XDG_STATE_HOME=str(home / "bad%F")), "simple absolute")
     launch(candidate, "trial", dict(env, SF_PORT=number), "different from the ordinary")
     with socket.socket() as foreign:
         foreign.bind(("127.0.0.1", int(number)))
         foreign.listen()
         launch(candidate, "trial", env, "already uses port")
         launch(candidate, "trial desktop", env, "already uses port")
-        launch(candidate, "trial install", env, "already uses port")
         launch(candidate, "trial status", env, "not running")
         launch(candidate, "trial cli projects", env, "not running")
         assert not trial_entry.exists() and not (home / "client").exists()
@@ -306,7 +308,7 @@ def trial(candidate, home, first, old_pid, opener):
             assert path.stat().st_mode & 0o777 == 0o700
         postgres = database.read_text().splitlines()
         assert postgres[1] == str(database.parent) and postgres[4] == str(state / "pg")
-        assert json.loads(launch(candidate, "trial status", env).stdout)["running"] == 0
+        assert json.loads(launch(candidate, "trial status --json", env).stdout)["running"] == 0
         # Relative paths resolve from the caller. Inherited SF_PORT points at
         # a second disposable server, which must stay completely empty.
         project = json.loads(subprocess.check_output(
@@ -337,22 +339,21 @@ def trial(candidate, home, first, old_pid, opener):
         finally:
             config.unlink()
             config.mkdir(mode=0o700)
-        install_running(candidate, env, state, trial=True)
-        assert "Name=Subfloor Next Trial" in trial_entry.read_text()
-        assert set(launcher.parent.glob("*.desktop")) == {launcher, trial_entry}
+        launch(candidate, "trial stop", env)
+        assert not pidfile.exists() and not database.exists()
+        assert set(launcher.parent.glob("*.desktop")) == {launcher}
         assert launcher.read_text() == original_entry and not api("state", host=ordinary)["projects"]
         launch(candidate, "trial", env)
         pid = pidfile.read_text()
         assert api("state")["projects"][0]["id"] == project
 
-        for action in ("trial", "trial desktop", "trial install", "trial status", "trial stop", job, "trial cli status"):
+        for action in ("trial", "trial desktop", "trial status", "trial stop", job, "trial cli status"):
             launch(candidate, action, dict(env, SF_TRIAL_PORT=first["SF_PORT"]), "same SF_TRIAL_PORT")
         launch(candidate, "trial cli projects", dict(env, SF_PORT=number), "different from the ordinary")
         launch(candidate, "start", keep, "Stop the trial first")
         try:
             pidfile.write_text(old_pid)
             launch(candidate, "trial stop", env, "SF_STATE and SF_PORT")
-            launch(candidate, "trial install", env, "SF_STATE and SF_PORT")
             launch(candidate, job, env, "SF_STATE and SF_PORT")
             pidfile.write_text("99999999")
             launch(candidate, "trial cli projects", env, "not running")
@@ -382,7 +383,6 @@ def trial(candidate, home, first, old_pid, opener):
         try:
             shutil.copyfile(Path(first["SF_STATE"]) / "postgres/postmaster.pid", database)
             launch(candidate, "trial stop", env, "PostgreSQL PID")
-            launch(candidate, "trial install", env, "PostgreSQL PID")
         finally:
             database.unlink(missing_ok=True)
         launch(candidate, "trial start", env)
@@ -418,13 +418,11 @@ def trial(candidate, home, first, old_pid, opener):
                      SF_TRIAL_PORT=number, SF_CODEX="/bin/false", SF_CLAUDE="/bin/false")
         try:
             fresh_state = home / "new trial/subfloor-next-trial"
-            launch(candidate, "trial install", fresh)
-            assert not (fresh_state / "postgres").exists()
-            line = next(s[5:] for s in trial_entry.read_text().splitlines() if s.startswith("Exec="))
-            args = shlex.split(line)
-            assert args == ["env", f"SF_TRIAL_PORT={number}", f"XDG_STATE_HOME={home / 'new trial'}",
-                            str(candidate / "scripts/subfloor"), "trial", "desktop"]
-            # A menu launch can inherit a different environment from a terminal.
+            launch(candidate, "trial install", fresh, "trial [start|desktop|status|stop]")
+            assert not fresh_state.exists() and not trial_entry.exists()
+            # The scratch trial's client has its own profile; the menu entry stays the regular one.
+            args = ["env", f"SF_TRIAL_PORT={number}", f"XDG_STATE_HOME={home / 'new trial'}",
+                    str(candidate / "scripts/subfloor"), "trial", "desktop"]
             subprocess.run(args, cwd=home, env=dict(env, SF_TRIAL_PORT=first["SF_PORT"]),
                            capture_output=True, check=True, timeout=45)
             check_desktop(fresh_state)
@@ -434,8 +432,8 @@ def trial(candidate, home, first, old_pid, opener):
             assert str(fresh_state) in result.stdout
             assert "XDG_STATE_HOME=" in result.stdout and not api("state")["projects"]
             assert not (base / "subfloor-next").exists()
-            print("✓ Separate desktop entries kept their own targets. The trial menu started its host "
-                  "with the installed port and state path, and isolated only the client profile.")
+            print("✓ trial install is gone. The scratch trial's desktop started its host with the given port "
+                  "and state path, and isolated only the client profile.")
         finally:
             launch(candidate, "trial stop", fresh)
     finally:
@@ -532,7 +530,7 @@ env -0 > "$HOME/client-env"''')
         if pidfile.exists() or database.exists():
             launch(previous, "stop", first)
         reap()
-    print("✓ Only install stopped the previous host and database. Trial install left both running.")
+    print("✓ Only install stopped the previous host and database. The scratch trial left both running.")
     replaced_checkout(previous, candidate, first)
 
     try:

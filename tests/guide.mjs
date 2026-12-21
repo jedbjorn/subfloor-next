@@ -324,7 +324,7 @@ try {
     await page.goto(server + 'index.html#use-the-linux-tray')
     const tray = at('#use-the-linux-tray figure')
     const current = tray.locator('.shot:not([hidden])')
-    for (const name of ['Regular app on KDE', 'Trial needs attention', 'Waiting for an answer']) {
+    for (const name of ['Regular app on KDE', 'Tray needs attention', 'Waiting for an answer']) {
       await tray.getByRole('button', {name, exact:true}).click()
       await current.locator('img').evaluate(image => image.decode())
       assert(await current.evaluate(button => {

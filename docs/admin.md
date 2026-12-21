@@ -60,7 +60,7 @@ An explicit `--provider codex` or `--provider claude` selection, with optional `
 
 ## Check disk usage
 
-On the server, open **Admin → Server → Output storage**. Choose **Check disk usage** for a fresh reading. Use **Show bytes** for exact figures. Only the local server owner can run this check. To use the terminal, run `./scripts/subfloor cli disk` or `./scripts/subfloor trial cli disk`. Add a project ID to include your largest conversation worktrees there.
+On the server, open **Admin → Server → Output storage**. Choose **Check disk usage** for a fresh reading. Use **Show bytes** for exact figures. Only the local server owner can run this check. To use the terminal, run `./scripts/subfloor cli disk`. Add a project ID to include your largest conversation worktrees there.
 
 - **Available space** measures the filesystem holding the server state. Another service, a backup or a provider cache on the same filesystem can use that space.
 - **Database** includes stored outputs and space PostgreSQL can reuse. After proof expires, the output allowance recovers on cleanup. The database files may stay the same size. Adding these two readings would count data twice.

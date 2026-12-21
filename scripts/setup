@@ -68,6 +68,15 @@ logged() {
     "$@" >>"$log" 2>&1
 }
 
+# One install per computer: never a second one beside it. A rerun here is fine.
+source scripts/one-install
+if ! "$build_only" && other_install; then
+    if [[ $other == "another account" ]]; then
+        fail "Subfloor runs on this computer from another account: keep one install."
+    fi
+    fail "Another Subfloor install at $other is on this computer: keep that one, or run ./scripts/subfloor install here to move to this one."
+fi
+
 source_tree=false
 if [[ -f Cargo.toml && ! -x bin/subfloord ]]; then source_tree=true; fi
 node_min=22.13.0
@@ -423,6 +432,11 @@ if "$desktop"; then
         fi
     fi
 fi
+# One client too: an older build's separate trial entry goes.
+if ! "$dry" && retire_trial_entries; then
+    say "Removed Subfloor Next Trial from Applications."
+    changed=true
+fi
 
 if "$dry"; then
     running || say "Will start Subfloor."
@@ -434,7 +448,7 @@ fi
 # A first start stores another port when 39170 was taken.
 sf_port
 if ! "$dry"; then
-    if [[ $SF_PORT != 39170 && $SF_PORT_DEFAULT == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
+    if [[ $SF_PORT != 39170 && ${SF_PORT_DEFAULT:-} == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
     if "$changed"; then
         if "$adopted"; then say "Using the existing build."; fi
     else

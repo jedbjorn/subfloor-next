@@ -117,29 +117,13 @@ if ! "$check" && ! "$dry"; then
 fi
 
 # ---------- One install per computer ----------
-real=$(pwd -P)
-other=
-pidfile=$SF_STATE/subfloord.pid
-if [[ -s $pidfile ]] && exe=$(readlink "/proc/$(<"$pidfile")/exe" 2>/dev/null); then
-    exe=${exe% (deleted)}
-    if [[ ${exe##*/} == subfloord && $exe != "$real"/* && $exe != "$root"/* ]]; then
-        other=${exe%/*}
-        other=${other%/bin}
-        other=${other%/target/*}
+source scripts/one-install
+if other_install; then
+    if [[ $other == "another account" ]]; then
+        finish other 1 "Subfloor runs on this computer from another account: keep one install."
     fi
-fi
-apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
-for entry in "$apps/dev.subfloor.next.local.desktop" "$apps/dev.subfloor.next-local.desktop"; do
-    [[ -z $other && -f $entry ]] || continue
-    if [[ $(sed -n 's/^Exec=//p' -- "$entry") =~ ^\"(/[^\"]*)/scripts/subfloor\"\ desktop$ ]]; then
-        found=${BASH_REMATCH[1]}
-        if [[ $found != "$root" && $found != "$real" && $(cd "$found" 2>/dev/null && pwd -P) != "$real" ]]; then
-            other=$found
-        fi
-    fi
-done
-[[ -z $other ]] ||
     finish other 1 "Another Subfloor install at $other is on this computer: keep one install, then update that one."
+fi
 
 # ---------- What runs and what is newer ----------
 if [[ $kind == clone ]]; then
