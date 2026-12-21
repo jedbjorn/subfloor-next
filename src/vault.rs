@@ -71,13 +71,11 @@ impl Lock {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Lock::Missing => {
-                "vault.key is missing. Restore it from your backup and restart, or reset the vault key and re-enter values."
+                "vault.key is missing. Restore it and restart, or reset the vault key."
             }
-            Lock::NotPrivate => {
-                "vault.key is not private. Run chmod 600 on it, make sure your user owns it and it has no other links, then restart."
-            }
+            Lock::NotPrivate => "vault.key is not private. Run chmod 600 on it and restart.",
             Lock::DifferentKey => {
-                "vault.key does not match this database. Restore the matching key file and restart, or reset the vault key and re-enter values."
+                "vault.key does not match this database. Restore the right file and restart, or reset the vault key."
             }
         }
     }

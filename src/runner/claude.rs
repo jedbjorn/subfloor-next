@@ -159,14 +159,18 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     })
 }
 
-pub(super) const SIGNED_OUT: &str = "Claude Code is not signed in for this account on the server. Use Sign in under Settings → Connections on the server, or run claude auth login as the runtime account or member profile.";
-pub(super) const LIMITED: &str = "Claude Code reached a rate or usage limit for this account. Wait for the limit to reset, or choose another model or account.";
-pub(super) const BILLING: &str = "The Claude account has a billing problem or no remaining credits. Check its plan or credit balance, then retry.";
+pub(super) const SIGNED_OUT: &str =
+    "Claude Code is signed out. Sign in under Settings → Connections.";
+pub(super) const LIMITED: &str =
+    "Claude Code hit a usage limit. Wait for it to reset, or pick another model.";
+pub(super) const BILLING: &str = "The Claude account has a billing problem or no credits left.";
 pub(super) const OVERLOADED: &str = "Anthropic's API is overloaded. Retry in a few minutes.";
-pub(super) const DENIED: &str = "The Claude account is not permitted to make this request. Check its organization access and the selected model.";
+pub(super) const DENIED: &str =
+    "The Claude account isn't allowed to make this request. Check the model.";
 pub(super) const UNAVAILABLE: &str =
     "Anthropic's API reported a server error. Retry in a few minutes.";
-pub(super) const INCOMPLETE: &str = "Claude Code did not complete the request. Check the selected model, effort and the runtime account's claude auth login.";
+pub(super) const INCOMPLETE: &str =
+    "Claude Code did not finish. Check the model, effort and sign-in.";
 
 // Keep only the machine-readable codes of an API error frame. Never its text.
 fn fault_fields(event: &Value) -> Value {
@@ -202,9 +206,7 @@ fn failure(fault: &Value, result: &Value, model: Option<&str>) -> String {
                     })
             })
             .map_or("the default model".into(), |m| format!("the model {m}"));
-        format!(
-            "Claude Code cannot use {name}. It may not exist or this account may lack access. Choose another model in the preset or conversation settings."
-        )
+        format!("Claude Code cannot use {name}. Pick another model.")
     } else if code == "billing_error" || status == 402 {
         BILLING.into()
     } else if status == 529 || kind == "overloaded_error" {

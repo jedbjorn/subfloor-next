@@ -11,12 +11,10 @@ import vault_redaction
 from vault_redaction import VALUES as REDACTION
 from vault_upstream import PROVIDER_TEXT, Upstream, route
 
-MISSING = ("vault.key is missing. Restore it from your backup and restart, "
-           "or reset the vault key and re-enter values.")
-NOT_PRIVATE = ("vault.key is not private. Run chmod 600 on it, make sure your user owns it "
-               "and it has no other links, then restart.")
-DIFFERENT = ("vault.key does not match this database. Restore the matching key file and restart, "
-             "or reset the vault key and re-enter values.")
+MISSING = "vault.key is missing. Restore it and restart, or reset the vault key."
+NOT_PRIVATE = "vault.key is not private. Run chmod 600 on it and restart."
+DIFFERENT = ("vault.key does not match this database. Restore the right file and restart, "
+             "or reset the vault key.")
 NO_VALUE = "This entry needs a value. Paste it again with Rotate."
 # Obviously fake values. None may appear anywhere but the reveal route.
 STASH = "sk-test-stash-7f3a9c1e5d"
