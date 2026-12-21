@@ -16,8 +16,10 @@ mod claude;
 pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
 mod codex;
 pub(crate) mod dev;
+mod documentation;
 pub(crate) mod drive;
 mod git;
+mod lead_tools;
 pub(crate) mod opencode;
 mod pack;
 pub(crate) mod process;
@@ -171,6 +173,16 @@ struct Progress {
 }
 
 impl Progress {
+    /// Progress nobody reads, for unit tests.
+    #[cfg(test)]
+    fn quiet() -> Self {
+        Self {
+            channel: mpsc::channel(256).0,
+            readings: Default::default(),
+            count: AtomicUsize::new(0),
+        }
+    }
+
     fn limits(&self, windows: Option<serde_json::Value>) {
         self.readings.update(windows);
     }
