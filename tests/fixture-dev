@@ -6,18 +6,36 @@ from pathlib import Path
 import sys
 
 args=sys.argv[1:]
+# Other tailnet nodes the tests add, by address, in the JSON file FIXTURE_NODES names:
+# {"100.64.0.7": {"name": "laptop", "tags": [...], "online": true, "tailnet": "example.ts.net"}}.
+# {"fail": true} makes every lookup fail.
+nodes_file=Path(os.environ.get("FIXTURE_NODES","/nonexistent"))
+nodes=json.loads(nodes_file.read_text()) if nodes_file.exists() else {}
 if args==["status","--json"]:
-    # A tagged server has no user login. The tests name the switch in FIXTURE_TAGGED.
-    tagged=Path(os.environ.get("FIXTURE_TAGGED","/nonexistent")).exists()
+    # A tagged server has no user login. The tests name the switch in FIXTURE_TAGGED,
+    # a file listing this device's tags (none listed: one unrelated tag).
+    tagged=Path(os.environ.get("FIXTURE_TAGGED","/nonexistent"))
+    tags=(tagged.read_text().split() or ["tag:example"]) if tagged.exists() else []
     print(json.dumps({"BackendState":"Running",
-        "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":["tag:sf-operator"]} if tagged else {})},
+        "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":tags} if tags else {})},
         "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"}},
         "Peer":{
         "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-dev"],"Online":True},
         "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-dev"],"Online":True},
         "other":{"HostName":"other-private-device","Online":True},
         "off":{"HostName":"asleep","Online":False},
+        **{ip:{"HostName":n["name"],"DNSName":f"{n['name']}.{n.get('tailnet','example.ts.net')}.",
+               "OS":"linux","TailscaleIPs":[ip],"Online":n.get("online",True),**({"Tags":n["tags"]} if n.get("tags") else {})}
+           for ip,n in nodes.items() if ip!="fail"},
     }}))
+elif args[:2]==["whois","--json"] and len(args)==3:
+    node=nodes.get(args[2])
+    if nodes.get("fail") or not node:
+        sys.exit("peer not found")
+    print(json.dumps({"Node":{"Name":f"{node['name']}.{node.get('tailnet','example.ts.net')}.",
+        "Addresses":[args[2]+("/128" if ":" in args[2] else "/32")],
+        **({"Tags":node["tags"]} if node.get("tags") else {}),**({"Sharer":node["sharer"]} if "sharer" in node else {})},
+        "UserProfile":{"LoginName":"tagged-devices" if node.get("tags") else "tester@example.com"}}))
 elif args[:1]==["serve"]:
     # Tailscale Serve's own config, kept per port in the file FIXTURE_SERVE names.
     # A later route on a port replaces the earlier one, as Serve does.
