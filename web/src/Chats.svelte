@@ -232,7 +232,8 @@
   .role[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
   /* A role with work in hand: the lit edge. */
   .role.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
-  .role :global(.st), .role :global(.sig) { margin-left: auto }
+  /* The rail is narrow: its one status is the small size and sits a little into the row. */
+  .role :global(.st), .role :global(.sig) { margin-left: auto; position: relative; left: -4px; --st: 14px; --sg: 14px; --pad: 3px }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
   .mode:hover { color: var(--blue-text) }
   .history { flex: 1; background: var(--bg) }
