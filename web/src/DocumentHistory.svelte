@@ -147,7 +147,7 @@
 
 <style>
   .fields, .metadata { overflow-wrap: anywhere }
-  .fields > :global(.segments button) { min-height: 0 }
+  .fields > :global(.segments button) { min-height: 24px }
   .current, .metadata, .grow { display: grid; gap: 3px }
   .current { margin-top: 8px }
   .entry { width: 100%; padding: 14px 8px; border-top: 1px solid var(--line); text-align: left; font-size: 13px }

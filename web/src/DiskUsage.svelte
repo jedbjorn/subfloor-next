@@ -185,6 +185,7 @@
   .row { justify-content: space-between }
   .size { text-align: right }
   .row .size { flex: none; max-width: 52% }
+  .row .size:has(:global(.st-written)) { max-width: 62% }
   .chat { display: block; color: var(--dim); font-size: 12px }
   .row small, th small { margin-left: 5px; font-weight: 400 }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }

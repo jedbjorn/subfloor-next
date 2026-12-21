@@ -166,7 +166,7 @@
 </form>
 
 <style>
-  .fields :global(.source button) { padding: 6px 3px; min-height: 0 }
+  .fields :global(.source button) { padding: 6px 3px; min-height: 24px }
   .mode { font-size: 13px; font-weight: 500 }
   textarea { min-height: 3em }
 </style>
