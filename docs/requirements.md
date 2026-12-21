@@ -26,6 +26,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | S08 | Available | Separate shared project knowledge from personal activity. | Docs, Roadmap, Decisions, Chats | Members share records. Chats, run outputs, usage, presets and display preferences follow the authenticated user. Save to Docs publishes a copy explicitly. |
 | S09 | Available | End member access promptly. | Settings → Members → Manage | Removal ends access to the project, cancels queued and running assignments and stops pending wakes. Access to other projects can remain. Rejoining does not revive cancelled work. |
 | S10 | Retired | Keep a second local data store and sync it to a shared server on demand. | Architecture decision | The selected server owns the project from creation. Run a separate server for a separate boundary. |
+| S11 | Partial | Keep provider and project tokens in the app, sealed and easy to rotate. | Global settings → Vault, project Settings → Tokens, sf vault | Add a stash token, rotate it and reveal it on the server. A database dump holds no value bytes and a missing vault.key locks the vault. OpenCode and GitHub do not read the integrated keys yet. |
 
 ## Client and navigation
 
