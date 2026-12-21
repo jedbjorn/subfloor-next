@@ -229,6 +229,49 @@ pub(super) async fn execute<T, F: Future<Output = Result<T>>>(
     Ok((status, out, err))
 }
 
+/// A header line, then exactly `size` bytes of a file, on the command's
+/// input. Reports whether all of it was accepted: a runner that answers
+/// busy closes its input without reading the file.
+pub(super) async fn stream(
+    cmd: &mut Command,
+    header: Vec<u8>,
+    file: &std::path::Path,
+    size: u64,
+    limit: usize,
+) -> Result<(ExitStatus, Capture, bool)> {
+    let source = tokio::fs::File::open(file).await?;
+    ensure!(source.metadata().await?.len() == size, "the file changed size");
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let send = async move {
+        let mut body = tokio::io::AsyncReadExt::take(source, size);
+        let sent = async {
+            stdin.write_all(&header).await?;
+            let copied = tokio::io::copy(&mut body, &mut stdin).await?;
+            stdin.shutdown().await?;
+            Ok::<_, std::io::Error>(copied == size)
+        }
+        .await;
+        drop(stdin);
+        Ok::<_, anyhow::Error>(sent.unwrap_or(false))
+    };
+    let wait = async move {
+        let status = child.wait().await?;
+        drop(group);
+        Ok::<_, anyhow::Error>(status)
+    };
+    let (sent, out, _, status) =
+        tokio::try_join!(send, capture(stdout, limit), capture(stderr, 16 * 1024), wait)?;
+    Ok((status, out, sent))
+}
+
 /// Short machine-readable replies and patches have to be complete and lossless.
 pub(crate) async fn output(cmd: &mut Command, limit: usize) -> Result<String> {
     let (status, out, _) = execute(cmd, &[], |pipe| capture(pipe, limit)).await?;

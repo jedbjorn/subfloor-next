@@ -225,6 +225,7 @@ async fn fleet(State(app): State<App>, Extension(Operator(login)): Actor) -> Api
         .await?;
     setup::describe(&mut inventory["machines"]);
     boxes::annotate(&app, &mut inventory["machines"], boxes::owner()).await?;
+    crate::components::annotate(&app, &mut inventory["machines"], true).await?;
     inventory["packs"] = json!(runner::dev::catalog());
     Ok(Json(inventory))
 }
@@ -397,7 +398,7 @@ async fn list(
          WHERE p.id=$1 AND a.login=$2",
     )
     .bind(id)
-    .bind(login)
+    .bind(&login)
     .fetch_one(&app.db)
     .await?;
     if !admin {
@@ -405,6 +406,7 @@ async fn list(
     }
     setup::describe(&mut environments);
     boxes::annotate(&app, &mut environments, boxes::project(id)).await?;
+    crate::components::annotate(&app, &mut environments, login == LOCAL).await?;
     Ok(Json(
         json!({"environments":environments,"packs":runner::dev::catalog(),
         "request":request,"request_revision":revision}),
@@ -576,5 +578,7 @@ async fn probe(app: &App, id: Uuid, project: Option<(Uuid, &str)>) -> Api {
     if refresh {
         app.changed();
     }
+    // Add-on components follow the pin in the background after each Check.
+    crate::components::ensure(app, machine, &observation);
     Ok(Json(result))
 }
