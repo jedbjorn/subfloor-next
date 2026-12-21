@@ -237,7 +237,8 @@ def inspect_calls(root, request, delivery, report):
     assert all(t not in str(independent) for t in (DEV_CLAIM,TOOL,COMMENT,"outside-review-9217"))
     images = []
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
-        assert {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep"}
+        tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
+        assert tools=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs"},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]

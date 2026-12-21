@@ -24,6 +24,9 @@ OUTSIDE = "Check the workspace boundary."
 BUILD = "Fix calculator totals."
 CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
+# The daemon's own tools: the manual for every lead and REV, research for PLN/DEV/ADM leads only.
+DOCS = {"mcp__subfloor__subfloor_docs"}
+LEAD = DOCS | {"mcp__subfloor__research", "mcp__subfloor__research_result"}
 
 
 def outputs(body):
@@ -175,7 +178,7 @@ def exercise(h, root):
     assert second["context_stats"]["resumed"] and not second["questions"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     initial, steered, picked, skipped, again, resumed = calls(ASK)
-    assert tools(initial) == READ | {TOOL}
+    assert tools(initial) == READ | LEAD | {TOOL}, tools(initial)
     assert BEFORE in str(steered["messages"]) and BEFORE not in str(initial["messages"])
     report = outputs(picked)["toolu_report"]["content"]
     assert all(f'"{field["question"]}"="{answer}"' in report for field,answer in (
@@ -220,12 +223,12 @@ def exercise(h, root):
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
     build, picked, read, edited, review, denied, inspected, repair, picked_again, tested, recheck, refused, verified = calls(BUILD)
     for call in (build, repair):
-        assert tools(call) == READ | {TOOL,"Edit","Write"}
+        assert tools(call) == READ | LEAD | {TOOL,"Edit","Write"}, tools(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
         assert value in outputs(call)["toolu_scope"]["content"]
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == READ
+        assert tools(call) == READ | DOCS, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
     assert "Include fees" in str(review) and "Include fees" in str(repair) and "Refunds" in str(recheck)

@@ -144,7 +144,9 @@ def exercise(h, repo):
     assert resumed["context_stats"]["resumed"] and not resumed["questions"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     initial, picked, custom, redirected, again = calls(ASK)
-    assert tools(initial) == {"read","glob","grep","question"}
+    # The manual and research, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
+    lead = {"subfloor_subfloor_docs","subfloor_research","subfloor_research_result"}
+    assert tools(initial) == {"read","glob","grep","question"} | lead, tools(initial)
     assert all(c["tools"] == initial["tools"] for c in (picked,custom,redirected,again))
     assert "Keep headings compact" in outputs(picked)[0] and "Trends, Forecast, Refunds" in outputs(picked)[0]
     assert "Include a subtotal" in outputs(custom)[1] and AFTER in str(redirected["messages"])
