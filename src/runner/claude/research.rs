@@ -28,7 +28,7 @@
 //! check comes after the prompt is sent; any tool request before it, or any
 //! tool outside the posture, stops the run. The CLI echoes every
 //! `control_response` the host sends; those echoes are ignored.
-use super::{super::process, REQUIRED, failure, fault_fields};
+use super::{super::process, REQUIRED, failure, fault_fields, sdk};
 use crate::{
     models::Telemetry,
     research::{
@@ -60,8 +60,8 @@ const SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
 const NATIVE_SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"ask":["WebSearch","WebFetch"]}}"#;
 const NATIVE_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 const CLIENT_TOOLS: [&str; 2] = ["mcp__research__web_search", "mcp__research__web_fetch"];
-/// The daemon's tools as an SDK MCP server: no process, no network.
-const SDK_SERVER: &str = r#"{"mcpServers":{"research":{"type":"sdk","name":"research"}}}"#;
+/// The daemon's tools as an SDK MCP server (`sdk`).
+const SDK_SERVER: &str = "research";
 const MAX_PENDING: usize = 256;
 
 /// The CLI arguments of a research run, after the executable.
@@ -88,7 +88,11 @@ pub(super) fn arguments(native: bool, model: Option<&str>, effort: Option<&str>)
     if native {
         args.push(NATIVE_TOOLS.join(","));
     } else {
-        args.extend([String::new(), "--mcp-config".into(), SDK_SERVER.into()]);
+        args.extend([
+            String::new(),
+            "--mcp-config".into(),
+            sdk::config(SDK_SERVER),
+        ]);
     }
     args.extend(
         [
@@ -121,10 +125,7 @@ pub(super) fn confirm_init(event: &Value, native: bool, cwd: &str) -> bool {
     let (tools, servers) = if native {
         (NATIVE_TOOLS, json!([]))
     } else {
-        (
-            CLIENT_TOOLS,
-            json!([{"name":"research","status":"connected","source":"sdk"}]),
-        )
+        (CLIENT_TOOLS, sdk::listed(SDK_SERVER))
     };
     event["cwd"] == cwd
         && event["permissionMode"] == "default"
@@ -386,14 +387,7 @@ fn sign_in(profile: Option<&Path>) -> Option<(String, Vec<sandbox::Bind>, Option
     Some((home.to_str()?.to_owned(), binds, None))
 }
 
-fn respond(id: &Value, body: Value) -> Value {
-    json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":body}})
-}
-
-fn unsupported(id: &Value) -> Value {
-    json!({"type":"control_response","response":{"subtype":"error","request_id":id,
-        "error":"Unsupported control request."}})
-}
+use sdk::{respond, unsupported};
 
 /// The answer to one `can_use_tool` request, noting the tool use it is for
 /// and, when allowed, its result to watch for.
@@ -438,16 +432,32 @@ async fn control(
             }
             respond(id, body)
         }
-        Some("mcp_message") if !native && request["server_name"] == "research" => {
-            let answer = child.mcp(request["message"].clone()).await;
-            // A notification has no JSON-RPC answer; the CLI still waits
-            // for a control response.
-            let answer = answer.unwrap_or_else(|| json!({"jsonrpc":"2.0","result":{},"id":0}));
-            respond(id, json!({"mcp_response": answer}))
+        Some("mcp_message") if !native && request["server_name"] == SDK_SERVER => {
+            sdk::mcp_reply(id, child.mcp(request["message"].clone()).await)
         }
         _ => unsupported(id),
     };
     server.send(&reply).await
+}
+
+/// Control requests before the posture is confirmed.
+struct Handshake<'a> {
+    child: &'a Child,
+    native: bool,
+    calls: &'a mut Calls,
+    progress: &'a Progress,
+}
+
+impl sdk::Controls for Handshake<'_> {
+    async fn control(&mut self, server: &mut process::Interactive, event: &Value) -> Result<()> {
+        let Self {
+            child,
+            native,
+            calls,
+            progress,
+        } = self;
+        control(server, child, *native, false, event, calls, progress).await
+    }
 }
 
 pub(super) async fn invoke(
@@ -531,37 +541,15 @@ pub(super) async fn invoke(
     let mut server =
         process::Interactive::spawn(&mut cmd).context("Cannot start Claude Code for research")?;
     let mut calls = Calls::default();
-    let initialize = format!("init-{}", Uuid::new_v4());
-    let mut request = json!({"subtype":"initialize","hooks":null});
-    if !native {
-        request["sdkMcpServers"] = json!(["research"]);
-    }
-    server
-        .send(&json!({"type":"control_request","request_id":initialize,"request":request}))
-        .await?;
     // Client mode connects the SDK server before initialize is answered.
-    loop {
-        let event = server.recv().await?;
-        match event["type"].as_str() {
-            Some("control_request") => {
-                control(
-                    &mut server,
-                    child,
-                    native,
-                    false,
-                    &event,
-                    &mut calls,
-                    progress,
-                )
-                .await?
-            }
-            Some("control_response") if event["response"]["request_id"] == initialize => {
-                ensure!(event["response"]["subtype"] == "success", Posture);
-                break;
-            }
-            _ => {}
-        }
-    }
+    let mut early = Handshake {
+        child,
+        native,
+        calls: &mut calls,
+        progress,
+    };
+    let named = (!native).then_some(SDK_SERVER);
+    sdk::initialize(&mut server, named, &mut early, || Posture.into()).await?;
     let message = Uuid::new_v4();
     server
         .send(

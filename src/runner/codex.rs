@@ -2,6 +2,7 @@
 //! accept input only for its current turn, and ignore all background threads.
 use super::{
     Job, Progress, Reply,
+    lead_tools::{Answer, LeadTools},
     process::{self, Interactive},
     session_id,
 };
@@ -15,7 +16,6 @@ use std::{
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
-mod documentation;
 mod input;
 mod inspection;
 mod research;
@@ -345,12 +345,7 @@ async fn run(
         if let Some(grant) = helpers {
             tools.push(grant.tool());
         }
-        if documentation::enabled(job) {
-            tools.push(documentation::tool());
-        }
-        if crate::research::tool::offered(job).is_some() {
-            tools.extend(research_tools());
-        }
+        tools.extend(daemon_tools(&LeadTools::new(job)));
         params["dynamicTools"] = Value::Array(tools);
         params["ephemeral"] = json!(restricted || helpers.is_some());
         "thread/start"
@@ -397,9 +392,10 @@ async fn run(
     listen(server, job, cwd, progress, start, turn, telemetry).await
 }
 
-/// The research tools as Codex dynamic tools.
-fn research_tools() -> Vec<Value> {
-    crate::research::tool::specs()
+/// The daemon's lead tools as Codex dynamic tools.
+fn daemon_tools(tools: &LeadTools) -> Vec<Value> {
+    tools
+        .specs()
         .into_iter()
         .map(|spec| {
             json!({"name":spec.name,"type":"function","deferLoading":false,
@@ -457,10 +453,8 @@ async fn listen(
     let mut seen_calls = std::collections::HashSet::new();
     let mut seen_ids = std::collections::HashSet::new();
     let mut helper_requests = 0;
-    let mut docs_requests = 0;
     // A started research run outlives this turn; only the wait is dropped.
-    let research = crate::research::tool::offered(job).map(crate::research::tool::Turn::new);
-    let mut research_requests = 0;
+    let mut daemon = LeadTools::new(job);
     loop {
         let (received, frame) = if let Some(first) = early.take() {
             first
@@ -522,11 +516,8 @@ async fn listen(
             }
         }
         let grant = job.helpers().filter(|_| params["tool"] == "consult_helper");
-        let docs = documentation::enabled(job) && params["tool"] == documentation::NAME;
-        let researching = research
-            .as_ref()
-            .filter(|_| crate::research::tool::Turn::handles(&params["tool"]));
-        if (docs || grant.is_some() || researching.is_some())
+        let tool = params["tool"].as_str().filter(|t| daemon.handles(t));
+        if (tool.is_some() || grant.is_some())
             && frame["method"] == "item/tool/call"
             && params["threadId"] == thread
             && params["turnId"] == turn
@@ -536,63 +527,35 @@ async fn listen(
         {
             // Share replay protection across tools, never the consultation
             // allowance. Bound rejected requests as well as successful calls.
-            if docs {
-                docs_requests += 1;
-                ensure!(docs_requests <= 32, "Too many guide requests");
-            } else if researching.is_some() {
-                research_requests += 1;
-                ensure!(research_requests <= 32, "Too many research tool requests");
-            } else {
-                helper_requests += 1;
-                ensure!(helper_requests <= 32, "Too many helper tool requests");
-            }
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
-            if let Some(turn) = researching {
-                // A replayed call gets its first answer; one tool call at a time.
-                let reply = if !fresh {
-                    turn.replay(key)
-                } else if pending.is_some() {
-                    crate::research::tool::Reply {
-                        ok: false,
-                        text: "Duplicate or simultaneous tool request refused.".into(),
+            if let Some(tool) = tool {
+                let args = params["arguments"].clone();
+                match daemon.call(tool, key, args, fresh, pending.is_some(), progress)? {
+                    Answer::Ready(reply) => {
+                        server
+                            .send(&json!({"id":id,"result":tool_reply(reply.ok, &reply.text)}))
+                            .await?;
                     }
-                } else {
-                    let call = turn.call(
-                        params["tool"].as_str().unwrap_or_default(),
-                        key,
-                        params["arguments"].clone(),
-                    );
-                    pending_id = id.clone();
-                    pending = Some(Box::pin(async move {
-                        let reply = call.await;
-                        tool_reply(reply.ok, &reply.text)
-                    }));
-                    progress.note("Researching on the web");
-                    continue;
-                };
-                server
-                    .send(&json!({"id":id,"result":tool_reply(reply.ok, &reply.text)}))
-                    .await?;
+                    Answer::Pending(call) => {
+                        pending_id = id.clone();
+                        pending = Some(Box::pin(async move {
+                            let reply = call.await;
+                            tool_reply(reply.ok, &reply.text)
+                        }));
+                    }
+                }
                 continue;
             }
-            let result = if !fresh || pending.is_some() {
-                Err("Duplicate or simultaneous tool request refused.")
+            helper_requests += 1;
+            ensure!(helper_requests <= 32, "Too many helper tool requests");
+            if !fresh || pending.is_some() {
+                server
+                    .send(&json!({"id":id,"result":tool_reply(false, super::lead_tools::REFUSED)}))
+                    .await?;
             } else if let Some(grant) = grant {
                 pending_id = id.clone();
                 pending = Some(grant.consult(job, &progress.readings, params["arguments"].clone()));
-                continue;
-            } else if docs_requests > documentation::LIMIT {
-                Err("Guide lookup limit reached for this turn.")
-            } else {
-                documentation::lookup(&params["arguments"])
-            };
-            if result.is_ok() {
-                progress.note("Reading the Subfloor guides");
             }
-            server.send(&json!({"id":id,"result":{
-                "success":result.is_ok(),
-                "contentItems":[{"type":"inputText","text":result.as_deref().unwrap_or_else(|e| e)}]
-            }})).await?;
             continue;
         }
         let repair = job.bot_pr && job.kind == "build";

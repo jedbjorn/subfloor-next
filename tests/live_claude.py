@@ -15,11 +15,25 @@ usage. It never touches the ordinary installation or its port.
            (b) no Claude rate/limit reading was recorded. Default mode reports both.
 --keep     leave the trial running (and its state) and print how to stop it.
 --listed   only read the model lists and run one Ask with the listed model (one Haiku turn).
+--lead-tools  instead check the daemon's lead tools on Claude Code: (a) a DevOps chat asked
+           "Walk me through setup. $subfloor-docs first run" answers from the manual (the host
+           supplies that excerpt; the tool call is reported), and asked "Walk me through setup."
+           calls subfloor_docs; (b) an Ask asked to research a neutral public fact calls research
+           and cites its report. Four Claude sessions: three lead turns on --model at low effort
+           and one Sonnet research run at low effort. --devops-only stops after (a). For (a) the trial's
+           Claude Code is a wrapper that copies the CLI's stream to the trial directory, which is
+           removed afterwards; (b) restarts the trial on the real CLI because the research sandbox
+           runs the CLI binary itself.
 Exit status: 0 all steps passed, 1 a step failed.
 """
 import argparse
+import json
+import os
+import re
+import shutil
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import live_support as ls
@@ -29,7 +43,175 @@ GENERIC = "exited unsuccessfully"
 EFFORT = "low"
 
 
+# The DevOps welcome prompt. The host already supplies the first-run excerpt for
+# $subfloor-docs, so the lead may answer from it or look up more.
+SETUP = "Walk me through setup. $subfloor-docs first run"
+# Without the convention nothing is supplied: the manual is only in the tool.
+BARE = "Walk me through setup."
+RESEARCH = ("Please research this and cite the report: what is the latest stable release of the "
+            "Python programming language? Answer in two sentences.")
+FIRST_RUN = "workspace.html#start-the-server-and-connect-an-account"
+
+
+def wrapper(directory, real, log):
+    """A Claude Code stand-in that runs the real CLI and copies the stream of runs with the
+    daemon's tools to `log`."""
+    script = directory / "claude-capture"
+    script.write_text(f"""#!/bin/bash
+case " $* " in *" --mcp-config "*) ;; *) exec {real!r} "$@" ;; esac
+set -o pipefail
+{real!r} "$@" | tee -a {str(log)!r}
+""")
+    script.chmod(0o700)
+    return script
+
+
+def stream_summary(log, mark=0):
+    """Daemon tool names init listed and the tool uses the lead made, from the captured stream
+    after byte `mark`."""
+    listed, used = [], []
+    text = log.read_bytes()[mark:].decode("utf-8", "replace") if log.exists() else ""
+    for line in text.splitlines():
+        try:
+            frame = json.loads(line)
+        except ValueError:
+            continue
+        if frame.get("type") == "system" and frame.get("subtype") == "init":
+            listed = [t for t in frame.get("tools", []) if t.startswith("mcp__")]
+        if frame.get("type") == "assistant":
+            used += [p["name"] for p in frame["message"].get("content", [])
+                     if isinstance(p, dict) and p.get("type") == "tool_use"]
+    return listed, used
+
+
+def lead_tools(args):
+    root = Path(args.root).resolve()
+    rep = ls.Report()
+    directory = ls.short_tempdir()
+    port = args.port or ls.free_port()
+    real = shutil.which(os.environ.get("SF_CLAUDE", "claude"))
+    if not real:
+        print("Install Claude Code or set SF_CLAUDE", flush=True)
+        return 1
+    real = str(Path(real).resolve())
+    log = directory / "claude-stream.jsonl"
+    capture = wrapper(directory, real, log)
+    trial = ls.Trial(root, port, directory, extra_env={"SF_CLAUDE": str(capture)}, keep=False,
+                     timeout=args.timeout)
+    lead = {"provider": "claude", "model": args.model, "effort": EFFORT}
+    S = {}
+    began = time.monotonic()
+    print(f"Live Claude lead tools check. Checkout {root}, trial port {port}, lead {args.model} at {EFFORT}",
+          flush=True)
+    try:
+        def start():
+            trial.start()
+            return f"trial running on 127.0.0.1:{port} with the capturing wrapper"
+
+        def connections():
+            status = trial.api("connections").get("claude")
+            if status != "connected":
+                raise Abort(f"Claude is '{status}'. Sign in with `claude auth login` and run this again.")
+            claude = trial.api("models/available", {"provider": "claude"}, timeout=120)["claude"]
+            ids = [m["id"] for m in claude["models"]]
+            if args.model not in ids:
+                raise Abort(f"{args.model!r} is not listed; Claude Code lists {ids}")
+            return f"claude == connected; lists {ids}"
+
+        def devops(prompt):
+            mark = log.stat().st_size if log.exists() else 0
+            receipt = trial.api("ops/runs", {"prompt": prompt, "request_id": str(uuid.uuid4()), "choice": lead})
+            deadline = time.monotonic() + args.timeout
+            while time.monotonic() < deadline:
+                chat = trial.api("ops?conversation_id=" + receipt["conversation_id"])
+                turn = next(t for t in chat["turns"] if t["id"] == receipt["id"])
+                if turn["status"] not in ("queued", "running"):
+                    break
+                time.sleep(1)
+            else:
+                raise Fail("the DevOps turn did not finish")
+            listed, used = stream_summary(log, mark)
+            S.setdefault("devops", []).append((prompt, turn, listed, used))
+            if turn["status"] != "complete":
+                raise Fail(f"status {turn['status']}: {ls.failure_message(turn)!r}")
+            if "mcp__subfloor__subfloor_docs" not in listed:
+                raise Fail(f"init did not list subfloor_docs: {listed}")
+            return turn, listed, used
+
+        def supplied():
+            turn, listed, used = devops(SETUP)
+            if FIRST_RUN not in turn["answer"] and "mcp__subfloor__subfloor_docs" not in used:
+                raise Fail(f"neither the supplied guide link nor a lookup: {ls.short(turn['answer'])!r}")
+            return f"init listed {listed}; tool uses {used or 'none (answered from the supplied excerpt)'}"
+
+        def bare():
+            turn, listed, used = devops(BARE)
+            if "mcp__subfloor__subfloor_docs" not in used:
+                raise Fail(f"no subfloor_docs call; tool uses {used}")
+            return f"tool uses {used}"
+
+        def restart():
+            # The research sandbox runs the CLI binary itself, so (b) needs the real CLI.
+            result = trial.command("stop", timeout=240)
+            if result.returncode:
+                raise Abort("trial stop failed: " + result.stdout[-300:])
+            trial.env["SF_CLAUDE"] = real
+            trial.start()
+            leads = {x["id"]: x for x in trial.api("research/leads")["leads"]}
+            if not leads["sonnet"]["available"]:
+                raise Abort(f"Sonnet cannot research here: {leads['sonnet']['reason']!r}")
+            picked = trial.api("research/leads", {"choice": {"lead": "sonnet", "effort": EFFORT}}, method="PUT")
+            if picked.get("selected") != "sonnet":
+                raise Abort("the Sonnet research lead was not accepted")
+            return f"trial restarted on {real}; research lead Sonnet at {EFFORT}"
+
+        def research():
+            repo = directory / "notes-repo"
+            ls.git_repo(repo, {"README.md": "Notes.\n"})
+            pid = trial.api("projects", {"path": str(repo), "verify": "true"})["id"]
+            run = trial.run(pid, "ask", RESEARCH, {**lead, "workload": "question"})
+            S["research"] = run
+            if run["status"] != "complete":
+                raise Fail(f"status {run['status']}: {ls.failure_message(run)!r}")
+            started = run.get("research") or []
+            if not started:
+                raise Fail(f"the lead started no research: {ls.short(run['answer'])!r}")
+            key = trial.sql(f"SELECT request_key FROM research_runs WHERE parent_run_id='{run['id']}' LIMIT 1")
+            numbers = [f"#{r['number']}" for r in started]
+            cited = any(n in run["answer"] for n in numbers) or bool(re.search(r"\[\d+\]|https?://", run["answer"]))
+            if not cited:
+                raise Fail(f"the answer cites neither the run nor its sources: {ls.short(run['answer'])!r}")
+            return (f"research {[(r['number'], r['status'], r['searches'], r['fetches']) for r in started]}; "
+                    f"started by tool call {key or '(psql unavailable)'}")
+
+        rep.step("1 start trial", start)
+        rep.step("2 connections and model list", connections)
+        rep.step("3a (a) DevOps: Walk me through setup. $subfloor-docs first run", supplied)
+        rep.step("3b (a) DevOps: Walk me through setup. (manual only in the tool)", bare)
+        if not args.devops_only:
+            rep.step("4 restart on the real CLI, Sonnet research lead", restart)
+            rep.step("5 (b) Ask researches and cites its report", research)
+    except Abort:
+        pass
+    finally:
+        trial.close(rep)
+    print("\n--- transcript summary ---")
+    for prompt, turn, listed, used in S.get("devops", []):
+        print(f"(a) DevOps {prompt!r} [{turn['status']}] tools listed {listed}; tool uses {used}")
+        print("    " + "\n    ".join(line for line in turn["answer"].splitlines()[:8] if line.strip()))
+    if "research" in S:
+        run = S["research"]
+        print(f"(b) Ask [{run['status']}] research {[(r['number'], r['status']) for r in run.get('research') or []]}")
+        print("    " + "\n    ".join(run["answer"].splitlines()[:4]))
+    verdict = "FAILED" if rep.failed else "passed"
+    print(f"{'✗' if rep.failed else '✓'} live Claude lead tools check {verdict} "
+          f"({rep.failed} failing step{'s' * (rep.failed != 1)}, {round(time.monotonic() - began)}s)", flush=True)
+    return rep.failed
+
+
 def main(args):
+    if args.lead_tools:
+        return lead_tools(args)
     root = Path(args.root).resolve()
     rep = ls.Report()
     directory = ls.short_tempdir()
@@ -189,4 +371,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", default="haiku")
     parser.add_argument("--timeout", type=int, default=240, help="seconds to wait for each run")
     parser.add_argument("--listed", action="store_true", help="only the model lists and one Ask")
+    parser.add_argument("--lead-tools", action="store_true",
+                        help="only the daemon lead tools: a DevOps docs lookup and an Ask that researches")
+    parser.add_argument("--devops-only", action="store_true", help="with --lead-tools, stop after the DevOps turns")
     sys.exit(ls.run_script(main, parser.parse_args()))

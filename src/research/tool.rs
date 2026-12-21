@@ -44,10 +44,11 @@ const WRAP_OPEN: &str = "<untrusted-research-output>";
 const WRAP_CLOSE: &str = "</untrusted-research-output>";
 const SHORTENED: &str = "\n[Report shortened to fit 16 KiB. The full report is in Subfloor.]";
 
-/// The harnesses with a research transport. The Claude and OpenCode
-/// lead-tool slices add theirs here.
+/// The harnesses with a research transport: Codex dynamic tools and the
+/// Claude Code SDK MCP server (`runner::lead_tools`). The OpenCode
+/// lead-tool slice adds its own here.
 fn transport(provider: &str) -> bool {
-    provider == "codex"
+    matches!(provider, "codex" | "claude")
 }
 
 /// Whether a lead in `role` gets the tools for `kind` on `provider`: PLN,

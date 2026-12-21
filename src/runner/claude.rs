@@ -25,7 +25,13 @@ pub(crate) const REQUIRED: &[&str] = &[
     "--settings",
 ];
 
+mod lead;
 mod research;
+mod sdk;
+
+/// `init` did not show the requested posture, or a tool ran before it.
+pub(super) const POSTURE: &str =
+    "Claude did not confirm the requested directory and tool permissions.";
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
     if let Some(child) = &job.research {
@@ -78,6 +84,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         };
         (tools, "acceptEdits")
     };
+    // The daemon's own tools, exactly as this job is entitled to them.
+    let mut daemon = lead::Daemon::new(job);
     let mut cmd = cli()?;
     cmd.args(["--print", "--verbose", "--output-format", "stream-json"])
         .args(["--input-format", "stream-json", "--replay-user-messages"])
@@ -87,11 +95,15 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "--strict-mcp-config",
             "--no-chrome",
         ])
-        .args([
-            "--settings",
-            r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#,
-        ])
+        .args(["--settings", &daemon.settings()])
         .args(["--tools", tools, "--permission-mode", mode]);
+    if daemon.offered() {
+        ensure!(
+            help.contains("--mcp-config"),
+            "Update Claude Code to a version with --mcp-config support"
+        );
+        cmd.args(["--mcp-config", &sdk::config(lead::SERVER)]);
+    }
     if interactive {
         cmd.args([
             "--permission-prompts",
@@ -107,7 +119,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             help.contains("--no-session-persistence"),
             "Update Claude Code for ephemeral sessions"
         );
-        cmd.args(["--no-session-persistence", "--max-turns", "1"]);
+        let turns = if daemon.offered() {
+            lead::TOOL_TURNS
+        } else {
+            "1"
+        };
+        cmd.args(["--no-session-persistence", "--max-turns", turns]);
     }
     if let Some(model) = &job.model {
         cmd.arg(format!("--model={model}"));
@@ -119,8 +136,20 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.arg("--resume").arg(id.to_string());
     }
     let mut session = process::Interactive::spawn(&mut cmd)?;
+    if daemon.offered() {
+        // The CLI connects the server before it answers initialize.
+        let mut early = lead::Early {
+            daemon: &mut daemon,
+            progress,
+        };
+        let server = Some(lead::SERVER);
+        sdk::initialize(&mut session, server, &mut early, || {
+            anyhow::anyhow!(lead::UNCONNECTED)
+        })
+        .await?;
+    }
     let (event, compacted, review_read, fault) =
-        stream(&mut session, job, cwd, progress, tools, mode).await?;
+        stream(&mut session, job, cwd, progress, tools, mode, &mut daemon).await?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
@@ -243,6 +272,7 @@ async fn stream(
     progress: &Progress,
     tools: &str,
     mode: &str,
+    daemon: &mut lead::Daemon,
 ) -> Result<(Value, bool, bool, Value)> {
     let mut seen = job.session;
     let mut fault = Value::Null;
@@ -265,6 +295,10 @@ async fn stream(
                 question.take().unwrap().send(job, server, reply?).await?;
                 continue;
             }
+            answer=daemon.finished(), if daemon.busy()=>{
+                server.send(&answer).await?;
+                continue;
+            }
             _=steering::notified(inbox),if open && interrupt.is_none() && awaiting.is_none() && question.is_none()=>{
                 if let Some(update)=inbox.unwrap().take().await? {
                     requests.offer = None;
@@ -283,9 +317,12 @@ async fn stream(
         if event["type"] == "control_request" {
             let id = &event["request_id"];
             ensure!(
-                question.as_ref().is_none_or(|q| q.id != *id),
+                question.as_ref().is_none_or(|q| q.id != *id) && daemon.open_id() != Some(id),
                 "Claude reused a pending request ID"
             );
+            if daemon.control(server, &event, open, progress).await? {
+                continue;
+            }
             if requests.matches(&event)?
                 && question.is_none()
                 && interrupt.is_none()
@@ -306,6 +343,7 @@ async fn stream(
             continue;
         }
         if event["type"] == "control_cancel_request" {
+            daemon.cancel(&event["request_id"]);
             if question
                 .as_ref()
                 .is_some_and(|q| q.id == event["request_id"])
@@ -367,19 +405,24 @@ async fn stream(
             Some("system") if event["subtype"] == "init" => {
                 ensure!(seen.is_some(), "Claude did not identify this session");
                 if job.isolated() || interactive {
-                    let allowed: Vec<_> = tools.split_terminator(',').collect();
+                    let mut allowed: Vec<_> = tools.split_terminator(',').collect();
+                    allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
                         event["cwd"].as_str().is_some_and(|s| Path::new(s) == cwd)
                             && event["permissionMode"]
                                 == if mode == "manual" { "default" } else { mode }
                             && event["additional_directories"] == json!([])
-                            && event["mcp_servers"] == json!([])
+                            && event["mcp_servers"] == daemon.servers()
                             && event["tools"].as_array().is_some_and(|tools| {
                                 tools.len() == allowed.len()
                                     && allowed.iter().all(|tool| tools.iter().any(|v| v == tool))
                             }),
-                        "Claude did not confirm the requested directory and tool permissions."
+                        POSTURE
                     );
+                } else if daemon.offered() {
+                    // Exactly the daemon's server and tools, beside the
+                    // file tools this mode has always had.
+                    ensure!(daemon.listed(&event), POSTURE);
                 }
                 if !open && let Some(input) = inbox {
                     input.open().await?;
@@ -410,6 +453,8 @@ async fn stream(
                                     if lead {
                                         requests.record(part)?;
                                     }
+                                } else if daemon.names().iter().any(|n| part["name"] == **n) {
+                                    // Noted when the host answers the call.
                                 } else {
                                     progress.note("Claude Code is working with project files")
                                 }
@@ -452,6 +497,9 @@ async fn stream(
                             || event["subtype"] == "success",
                         "Claude stopped before the update could be delivered"
                     );
+                    // A research call of the interrupted message is over
+                    // for the CLI; its run keeps going.
+                    daemon.abandon();
                     user(server, update.native_id, &update.body).await?;
                     fault = Value::Null;
                     requests.active_message = false;
