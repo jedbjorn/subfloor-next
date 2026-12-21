@@ -1350,9 +1350,9 @@ mod batch_tests {
         assert!(batch_ids(vec![]).is_err());
         assert_eq!(
             batch_ids((0..500).map(|_| Uuid::new_v4()).collect())
-                .unwrap()
-                .len(),
-            500
+                .ok()
+                .map(|ids| ids.len()),
+            Some(500)
         );
         assert!(batch_ids((0..501).map(|_| Uuid::new_v4()).collect()).is_err());
     }
@@ -1360,7 +1360,7 @@ mod batch_tests {
     #[test]
     fn repeated_ids_count_once_and_keep_order() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-        assert_eq!(batch_ids(vec![b, a, b, a]).unwrap(), vec![b, a]);
+        assert_eq!(batch_ids(vec![b, a, b, a]).ok(), Some(vec![b, a]));
     }
 
     #[test]
