@@ -141,6 +141,26 @@ def command_response(body, cmd):
     return item
 
 
+REPAIR = "*** Begin Patch\n*** Update File: app.txt\n@@\n-initial\n+repaired\n*** End Patch\n"
+
+
+def code_mode_repair(handler, data, inputs):
+    """A code_mode_only model reaches the host shell and apply_patch only from exec."""
+    shapes = runpy.run_path(str(Path(__file__).with_name("native_docs.py")))
+    tools = shapes["tools"](data)
+    assert {"exec", "shell", "apply_patch"} <= tools, tools
+    assert not tools & (shapes["CLOSED"] | {"exec_command", "shell_command", "write_stdin"}), tools
+    done = shapes["outputs"](data).get("call_repair")
+    if done is None:
+        script = ("text(await tools.shell({command: ['sh', '-c', 'test ! -w . && test ! -s .git && cat app.txt']}));\n"
+                  f"await tools.apply_patch({json.dumps(REPAIR)});")
+        return delivery["codex_reply"](handler, {"type":"custom_tool_call", "name":"exec", "id":"ctc_repair",
+            "status":"completed", "call_id":"call_repair", "input":script})
+    assert done == "initial\n", done
+    return delivery["codex_reply"](handler, {"type":"message", "id":"msg_done", "role":"assistant",
+        "status":"completed", "phase":"final_answer", "content":[{"type":"output_text","text":"Updated app.txt."}]})
+
+
 def wrapper(provider, executable, home, *args):
     if socket.if_nameindex()!=[(1,"lo")]:
         sys.exit("Expected a loopback-only test network")
@@ -190,6 +210,9 @@ def wrapper(provider, executable, home, *args):
             inputs=data["messages" if claude else "input"]
             with log_lock, (home/"calls").open("ab") as out:
                 out.write(raw+b"\n")
+            if (home/"native-bot-repair").exists() and (home/"native-code-mode").exists():
+                assert not claude and "Authorization" not in self.headers
+                return code_mode_repair(self, data, inputs)
             if (home/"native-bot-repair").exists():
                 assert not claude and "Authorization" not in self.headers
                 tools = {tool.get("name") for tool in data["tools"]}
@@ -270,6 +293,14 @@ def wrapper(provider, executable, home, *args):
                 'model_providers.local_test.requires_openai_auth=false','model_providers.local_test.request_max_retries=0',
                 'model_providers.local_test.stream_max_retries=0'):
                 command+=["-c",setting]
+            code_mode=home/"native-code-mode"
+            if docs or code_mode.exists():
+                # Shape these local models like the account catalog: code mode only.
+                shapes=docs or runpy.run_path(str(base/"native_docs.py"))
+                slugs=code_mode.read_text().split() if code_mode.exists() else shapes["CODE_MODE"]
+                catalog=home/"catalog.json"
+                catalog.write_text(json.dumps(shapes["catalog"](slugs)))
+                command+=["-c",f"model_catalog_json={json.dumps(str(catalog))}"]
         return subprocess.call(command,env=env)
 
 

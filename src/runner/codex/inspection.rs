@@ -17,12 +17,14 @@ use std::{
 use tokio::{fs, io::AsyncReadExt, process::Command, time::timeout};
 use uuid::Uuid;
 
+// Keep the code-mode host on (see codex::settings). Its nested tools use the
+// same router and permission profile. Without an environment, apply_patch
+// cannot write a read-only copy.
 pub(super) fn restrict(cmd: &mut Command) {
     for setting in [
         "features.shell_tool=false",
         "features.unified_exec=false",
         "features.code_mode=false",
-        "features.code_mode_host=false",
         "features.view_image=false",
         "features.image_generation=false",
         "features.computer_use=false",

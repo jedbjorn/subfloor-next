@@ -155,6 +155,17 @@ if mixed or isolated:
     assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
 else:
     assert sys.argv[sys.argv.index("--enable")+1] == "multi_agent_v2"
+def launched(key, default):
+    """The merged value config/read reports for a -c override, as codex-cli 0.178.0 does."""
+    values = [arg.split("=", 1)[1] for arg in sys.argv if arg.startswith(key + "=")]
+    return json.loads(values[-1]) if values else default
+if not previous:
+    # Catalog models are code_mode_only: every tool call needs the host, and
+    # only agents.enabled withholds collaboration tools from them.
+    assert launched("features.code_mode_host", False) is True
+    assert launched("agents.enabled", True) is not (mixed or isolated)
+    assert launched("tools.experimental_request_user_input.enabled", True) is launched(
+        "features.default_mode_request_user_input", False)
 if isolated:
     if previous:
         assert "features.default_mode_request_user_input=true" not in sys.argv
@@ -173,7 +184,9 @@ if isolated or not previous:
     assert initial["params"]["capabilities"]["experimentalApi"] is True
 reply(initial)
 receive("initialized")
-reply(receive("config/read"), config={"mcp_servers":{"untrusted":{"command":"ignored"}}})
+reply(receive("config/read"), config={"mcp_servers":{"untrusted":{"command":"ignored"}},
+      "features":{"code_mode_host":launched("features.code_mode_host", True)},
+      "agents":{"enabled":launched("agents.enabled", True)}})
 if isolated:
     reply(receive("skills/list"), data=[{"skills":[{"path":"/private/skill"}]}])
 frame = json.loads(sys.stdin.readline())
