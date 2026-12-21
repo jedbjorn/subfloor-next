@@ -42,23 +42,26 @@
     word.setAttribute('transform', `translate(${60 - 5 * (1 - named)} 15)`)
   }
 
+  let gone = 0
   function leave() {
     if (leaving) return
     leaving = true
+    // The fade ends it. Should the fade not run, it still ends.
+    gone = window.setTimeout(done, 600)
   }
 
   onMount(() => {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches
-    let raf = 0, rest = 0, start = 0
+    let raf = 0, rest = 0, last = 0, t = 0
     if (still) {
       frame(TOTAL)
       rest = window.setTimeout(leave, 900)
     } else {
       frame(0)
       const tick = (now: number) => {
-        start ||= now
-        // A hidden tab stops the clock, so the slabs never jump on return.
-        const t = (now - start) / 1000
+        // A hidden tab or a long task stops the clock, so the slabs never jump.
+        if (last) t += Math.min(now - last, 80) / 1000
+        last = now
         if (t >= TOTAL) { frame(TOTAL); rest = window.setTimeout(leave, 260); return }
         frame(t)
         raf = requestAnimationFrame(tick)
@@ -71,6 +74,7 @@
     return () => {
       cancelAnimationFrame(raf)
       clearTimeout(rest)
+      clearTimeout(gone)
       window.removeEventListener('keydown', skip, true)
       window.removeEventListener('pointerdown', skip, true)
     }

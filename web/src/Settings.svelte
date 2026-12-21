@@ -192,7 +192,7 @@
               {#if error}<p class="alert" role="alert">{error}</p>{/if}
               <div class="actions">
                 {#if saved && !changes.length}<span class="good small row" role="status"><Check size={15}/> Saved</span>{/if}
-                <button type="submit" class="btn" disabled={busy || !changes.length}>Save preferences</button>
+                <Button type="submit" disabled={busy || !changes.length}>Save preferences</Button>
               </div>
             </form>
           </section>

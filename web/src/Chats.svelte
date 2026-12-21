@@ -21,7 +21,7 @@
   import Status from './Status.svelte'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
-  import { Button, SectionLabel, Working } from './lib/ui'
+  import { Button, RoleCode, SectionLabel, Working } from './lib/ui'
 
   let jobs = $state(false)
 
@@ -119,7 +119,7 @@
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
-                  {#if inbox}<b class="mono accent">{t.role}</b>{/if}
+                  {#if inbox}<RoleCode live code={t.role}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
                   <Status status={t.status} label={t.live_question_id ? 'Live question' : undefined}/>
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
@@ -144,7 +144,7 @@
             {#if compact.current}
               <button class="icon" aria-label="Back to chats" onclick={() => ws.showInbox()}><ArrowLeft size={18}/></button>
             {/if}
-            <span class="mono accent">{ws.role}</span>
+            <RoleCode live code={ws.role}/>
             <span class="sep">/</span>
             <h3 class="grow">{title}</h3>
             {#if reviewable.length}
@@ -272,7 +272,6 @@
     .threads { padding: 0 }
     .item, .item[aria-current] { padding: 14px var(--gutter); margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; gap: 6px; font-size: 14px; font-weight: 560; box-shadow: none }
     .item small { order: -1 }
-    .item .mono { font-size: 11.5px }
   }
   @media (max-width: 600px) {
     .segments span, .feature small { display: none }
