@@ -4,6 +4,7 @@ version = "0.3.3"
 license = "Apache-2.0"
 repository = "https://github.com/jedbjorn/subfloor-next"
 description = "Subfloor desktop client"
+rust-version = "1.92"
 edition = "2021"
 publish = false
 
