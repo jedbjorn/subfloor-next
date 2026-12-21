@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import { healthState } from './statusMap'
   import { onDestroy } from 'svelte'
   import Activity from '@lucide/svelte/icons/activity'
@@ -136,9 +136,9 @@
           <h3>{ws.project!.name} · Private, read-only chat</h3>
           <p>Send only redacted text. Model fees may apply. Sent text stays in private chat.</p>
         </div>
-        <label class="field">Message to ADM
+        <Field label="Message to ADM">
           <textarea rows="18" bind:value={draft.prompt} disabled={!!pending} spellcheck="false" autocomplete="off"></textarea>
-        </label>
+        </Field>
         {#if pending}
           <RetrySubmission request={pending} disabled={busy} changed={false} retry={() => load('send')}
             discard={() => { delete ws.pending[key]; error = '' }}/>

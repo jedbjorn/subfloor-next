@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import CheckSequence from './CheckSequence.svelte'
   import HelpLink from './HelpLink.svelte'
   import { describeLead } from './models.svelte'
@@ -67,10 +67,10 @@
       <p>GitHub App installation <strong>{events.installation_id}</strong> · <strong>{project.repository}</strong>
         <HelpLink page="delivery" section="connect-an-existing-receiver" label="How to set up the relay"/></p>
       <div class="options row wrap">
-        <label class="field">Repository ID
+        <Field label="Repository ID">
           <input inputmode="numeric" autocomplete="off" bind:value={repository} placeholder="Numeric ID" aria-invalid={!!repository && !valid}/>
-        </label>
-        <label class="field">On import
+        </Field>
+        <Field label="On import">
           <select bind:value={action}>
             <option value="sync">{actions.sync}</option>
             <option value="prepare" disabled={!canFix}>{actions.prepare}</option>
@@ -79,7 +79,7 @@
               <option value="prepare_and_verify">{actions.prepare_and_verify}</option>
             {/if}
           </select>
-        </label>
+        </Field>
       </div>
       {#if repository && !valid}<p class="warn" role="alert">Enter the positive numeric ID without spaces or leading zeros.</p>{/if}
       {#if action !== 'sync' && allowed && lead}
@@ -131,7 +131,7 @@
   .usage { margin-inline-start: 16px }
   .fields { gap: 10px; margin-top: 10px }
   .options { gap: 10px 16px }
-  .field { flex: 0 1 218px; min-width: 0; gap: 4px }
+  .options :global(.field) { flex: 0 1 218px; min-width: 0 }
   .scope { background: var(--canvas); border-radius: 8px; padding: 12px }
   .scope p + p { margin-top: 5px }
   .receipt { border-left: 2px solid var(--edge); padding-left: 10px }
@@ -139,6 +139,6 @@
   @media (max-width: 760px) {
     summary { padding-block: 8px; margin-block: -8px }
     .usage { display: block; margin: 4px 0 0 12px }
-    .field { flex: 1 1 144px }
+    .options :global(.field) { flex: 1 1 144px }
   }
 </style>

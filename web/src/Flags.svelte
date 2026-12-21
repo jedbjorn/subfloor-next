@@ -11,7 +11,7 @@
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
   import type { Flag } from './planning'
-  import { Button, Segmented } from './lib/ui'
+  import { Button, Field, Segmented } from './lib/ui'
 
   let { items }: { items: Flag[] } = $props()
   let flagId = $derived(ws.route.flag)
@@ -99,14 +99,14 @@
   <Dialog title={draft ? 'Edit flag' : 'Raise flag'} {close}>
     <form class="fields" onsubmit={e => { e.preventDefault(); void save() }}>
       {#if draft}<h3>{reference(draft, 'Flag')}</h3>{/if}
-      <label class="field">Flag title<input data-focus required maxlength="240" bind:value={title}/></label>
-      <label class="field">Details<textarea rows="5" bind:value={body} placeholder="What needs attention?"></textarea></label>
-      <label class="field">Linked feature
+      <Field label="Flag title"><input data-focus required maxlength="240" bind:value={title}/></Field>
+      <Field label="Details"><textarea rows="5" bind:value={body} placeholder="What needs attention?"></textarea></Field>
+      <Field label="Linked feature">
         <RecordPicker label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'Project-wide'}>
           <option value="">Project-wide</option>
           {#each ws.plan.features as f}<option value={f.id}>{featureLabel(f)}</option>{/each}
         </RecordPicker>
-      </label>
+      </Field>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         <Button type="button" onclick={close}>Cancel</Button>

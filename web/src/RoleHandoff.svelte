@@ -7,7 +7,7 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button, Checkbox } from './lib/ui'
+  import { Button, Checkbox, Field } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -68,10 +68,9 @@
     {:else if occupied}
       <p class="small" role="status">{role} already has a draft or unconfirmed request. Open it or choose another role.</p>
     {:else}
-      <label class="field">
-        Your question for {role}
+      <Field label={`Your question for ${role}`}>
         <textarea bind:value={question} placeholder="What should {role} look into?" rows="2" autocomplete="off"></textarea>
-      </label>
+      </Field>
       <div class="field">
         <div class="row wrap">
           <h3 class="grow">From {ws.role}</h3>

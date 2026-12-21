@@ -8,7 +8,7 @@
   import { childStreams, stages } from './planView'
   import { featureLabel, streamLabel } from './references'
   import type { SplitProposal, Stream } from './planning'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   let { parent, proposal, close }: { parent?: Stream; proposal?: SplitProposal; close: () => void } = $props()
   let moved = $state<Record<string, string>>({})
@@ -72,11 +72,10 @@
     {#each rows as row, i (row.id)}
       <div class="group">
         <div class="row">
-          <label class="field grow">
-            {parent ? 'Child stream ' + (i + 1) : 'Stream name'}
+          <Field label={parent ? 'Child stream ' + (i + 1) : 'Stream name'} class="grow">
             <input data-focus={!proposal && i === 0 ? true : undefined} required maxlength="90" bind:value={row.name} placeholder="Stream name"
               onkeydown={e => { if (proposal && e.key === 'Enter') e.preventDefault() }}/>
-          </label>
+          </Field>
           {#if rows.length > 2}
             <button type="button" class="icon" aria-label={'Remove stream ' + (i + 1)} onclick={() => remove(row.id)}><X size={15}/></button>
           {/if}

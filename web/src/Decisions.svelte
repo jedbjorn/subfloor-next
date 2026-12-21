@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Checkbox, Field, Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -189,10 +189,10 @@
         {const text = $derived(rulingText(accepting))}
         {#if text}<Markdown {text}/>{/if}
       {:else}
-        <label class="field">Decision
+        <Field label="Decision">
           <textarea data-focus required rows="6" placeholder="What did you decide and why?" bind:value={body}></textarea>
           <small>Markdown supported</small>
-        </label>
+        </Field>
       {/if}
       {#if outdated}<p class="alert" role="alert">This proposal is no longer pending.</p>
       {:else if error}<p class="alert" role="alert">{error}</p>{/if}

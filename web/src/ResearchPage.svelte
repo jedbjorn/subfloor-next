@@ -9,7 +9,7 @@
   import ResearchReport from './ResearchReport.svelte'
   import RunStatus from './RunStatus.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   let runs = $state.raw<ResearchRun[]>()
   let error = $state('')
@@ -68,14 +68,14 @@
   {/snippet}
   <p class="page-note">Ask a question and get a report with numbered web sources.</p>
   <form class="surface ask" aria-label="New research" onsubmit={start}>
-    <label class="field">Question
+    <Field label="Question">
       <textarea class="control" rows="2" maxlength="1024" required bind:value={question}
         placeholder="What do you want to know?"></textarea>
-    </label>
-    <label class="field">Context
+    </Field>
+    <Field label="Context">
       <textarea class="control" rows="2" maxlength="4096" bind:value={context}
         placeholder="Optional. Only what you would put in a public search."></textarea>
-    </label>
+    </Field>
     <div class="row submit">
       {#if failure}<p class="alert grow" role="alert">{failure}</p>{/if}
       <Button type="submit" variant="primary" disabled={!!busy || !question.trim()}>

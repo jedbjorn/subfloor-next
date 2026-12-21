@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, message } from './api'
@@ -149,9 +149,9 @@
         <p>Compare a PR with this result. The snapshot stays private.</p>
       {/if}
       <form class="row wrap" onsubmit={event => { event.preventDefault(); if (valid) void check(Number(number)) }}>
-        <label class="field grow">PR number
+        <Field label="PR number" class="grow">
           <input bind:value={number} inputmode="numeric" placeholder={source ? 'Separate PR' : '42'} autocomplete="off"/>
-        </label>
+        </Field>
         {#if replacing}
           <button type="button" class="btn" onclick={() => { replacing = false; number = '' }}>Cancel</button>
         {/if}
@@ -227,7 +227,7 @@
   time { display: inline-block }
   .snapshot { padding: 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--canvas) }
   form { align-items: end }
-  label { min-width: 100px }
+  form :global(.field) { min-width: 100px }
   .btn { height: 38px }
   .link { min-height: 28px }
   dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 14px; margin: 0; font-size: 12px }

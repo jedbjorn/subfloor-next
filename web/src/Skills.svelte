@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Checkbox, Field, Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -183,28 +183,28 @@
 {#if draft && data && admin}
   <Dialog title={draft.id ? 'Edit skill' : 'New skill'} close={() => draft = undefined}>
     <form class="fields" onsubmit={save}>
-      <label class="field">Skill name
+      <Field label="Skill name">
         <input data-focus required class="mono" aria-label="Skill name" bind:value={draft.name} maxlength="63"
           pattern="[a-z][a-z0-9\-]*" title="Start with a–z. Use a–z, 0–9 and hyphens."
           placeholder="check-release" autocapitalize="off" spellcheck="false"/>
         <small>Start with a–z. Use a–z, 0–9 and hyphens.</small>
-      </label>
-      <label class="field">Description
+      </Field>
+      <Field label="Description">
         <input required bind:value={draft.description} maxlength="240" placeholder="When should this skill be used?"/>
         {#if bytes(draft.description) > 240}<small><span class="warn">Limit the description to 240 bytes.</span></small>{/if}
-      </label>
-      <label class="field">Instructions
+      </Field>
+      <Field label="Instructions">
         <textarea required aria-label="Instructions" rows="5" bind:value={draft.body} placeholder="Write the steps in Markdown…"></textarea>
         {#if bytes(draft.body) > 8192}<small><span class="warn">Limit instructions to 8,192 bytes.</span></small>{/if}
-      </label>
+      </Field>
       <div class="row">
-        <label class="field grow">Apply automatically
+        <Field label="Apply automatically" class="grow">
           <select aria-label="Apply automatically" bind:value={draft.trigger}>
             {#each Object.entries(triggers) as [key, value]}
               <option value={key}>{key === 'manual' ? 'Never · manual only' : value}</option>
             {/each}
           </select>
-        </label>
+        </Field>
         <Checkbox bind:checked={draft.enabled} class="enabled">Enabled</Checkbox>
       </div>
       <div class="field">

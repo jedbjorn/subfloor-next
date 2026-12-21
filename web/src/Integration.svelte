@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import { integrationState } from './statusMap'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, ApiError, timestamp } from './api'
@@ -164,9 +164,9 @@
       <IntegrationTarget source={data}/>
       {#if github.repository && !data.blocked}
         <div class="row wrap">
-          <label class="field grow">Merged PR number
+          <Field label="Merged PR number" class="grow">
             <input bind:value={number} placeholder={github.ci === 'required' ? 'Required' : 'Optional'} inputmode="numeric" autocomplete="off"/>
-          </label>
+          </Field>
           <div class="grow">
             <strong>{github.repository}</strong>
             <p class="dim">CI · {modes[github.ci]}</p>
@@ -230,7 +230,7 @@
   h3:not(.good,.warn,.bad,.accent), strong { color: var(--ink) }
   .btn { height: 38px }
   .link { min-height: 28px }
-  label { min-width: 130px }
+  .row :global(.field) { min-width: 130px }
   summary { cursor: pointer; color: var(--accent) }
   .earlier { border-top: 1px solid var(--line); padding-top: 9px }
   .earlier, .earlier .block { margin-top: 10px }

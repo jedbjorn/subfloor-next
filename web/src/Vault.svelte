@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -257,35 +257,35 @@
   <Dialog title={dialog.mode === 'add' ? 'Add token' : dialog.mode === 'reset' ? 'Reset vault key' : (dialog.mode === 'rotate' ? 'Rotate ' : 'Delete ') + dialog.entry.name} {close}>
     <form class="fields" onsubmit={submit}>
       {#if dialog.mode === 'add'}
-        <label class="field">Kind
+        <Field label="Kind">
           <select bind:value={form.kind} data-focus>
             {#each kinds as kind}<option value={kind.kind}>{kind.label}</option>{/each}
           </select>
-        </label>
-        <label class="field">Name <input bind:value={form.name} maxlength="80" placeholder={chosen?.label}/></label>
+        </Field>
+        <Field label="Name"><input bind:value={form.name} maxlength="80" placeholder={chosen?.label}/></Field>
         {#if form.kind === 'openai-compatible'}
           <div class="pair">
-            <label class="field">Provider id <input bind:value={form.alias} required placeholder="my-llm"/></label>
-            <label class="field">Base URL <input bind:value={form.base_url} required type="url" placeholder="https://…/v1"/></label>
+            <Field label="Provider id"><input bind:value={form.alias} required placeholder="my-llm"/></Field>
+            <Field label="Base URL"><input bind:value={form.base_url} required type="url" placeholder="https://…/v1"/></Field>
           </div>
         {/if}
-        <label class="field">Value <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false"/></label>
+        <Field label="Value"><input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false"/></Field>
         {#if chosen?.ai && !project}
-          <label class="field">Models <input bind:value={form.models} placeholder="Optional, comma separated"/></label>
+          <Field label="Models"><input bind:value={form.models} placeholder="Optional, comma separated"/></Field>
         {/if}
         <div class="pair">
-          <label class="field">Note <input bind:value={form.note} maxlength="2000"/></label>
-          <label class="field">Expires <input bind:value={form.expires} type="date"/></label>
+          <Field label="Note"><input bind:value={form.note} maxlength="2000"/></Field>
+          <Field label="Expires"><input bind:value={form.expires} type="date"/></Field>
         </div>
       {:else if dialog.mode === 'rotate'}
-        <label class="field">New value
+        <Field label="New value">
           <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false" data-focus/>
-        </label>
+        </Field>
       {:else if dialog.mode === 'delete'}
         <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
       {:else}
         <p>Start a new key and drop every stored value. Names and notes stay; paste each value again with Rotate. The current key file is kept beside the new one.</p>
-        <label class="field">Type reset to confirm <input bind:value={form.confirm} autocomplete="off" data-focus/></label>
+        <Field label="Type reset to confirm"><input bind:value={form.confirm} autocomplete="off" data-focus/></Field>
       {/if}
       {#if formError}<p role="alert" class="alert">{formError}</p>{/if}
       <div class="actions">

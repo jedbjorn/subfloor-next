@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import { onMount, type Snippet } from 'svelte'
   import UserPlus from '@lucide/svelte/icons/user-plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -115,16 +115,16 @@
         <p>{editing?.pending ? 'Revoke the invitation to' : 'Remove access to'} <strong>{ws.project!.name}</strong> for <strong>{login}</strong>?
           {#if !editing?.pending}Their active and queued work here will stop.{/if}</p>
       {:else}
-        <label class="field">Tailscale login
+        <Field label="Tailscale login">
           <input data-focus required maxlength="255" bind:value={login} type="email" placeholder="name@example.com" disabled={!!editing}/>
-        </label>
-        <label class="field">Project role
+        </Field>
+        <Field label="Project role">
           <select bind:value={role}>
             <option value="user">User</option>
             <option value="admin">Admin</option>
           </select>
           <small>{role === 'admin' ? 'Manage settings, decisions and members.' : 'Run tasks and propose decisions.'}</small>
-        </label>
+        </Field>
         {#if !editing}
           <p class="dim small">Invite trusted people to run tools here. They join in Subfloor. No email is sent.
             <HelpLink page="tailscale" section="invite-collaborators" label="How invitations work"/></p>

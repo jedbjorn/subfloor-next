@@ -7,7 +7,7 @@
   import { registration, kinds, platforms, supportsTest, toolStatus, type ServerMachine, type Environment, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   type Action =
     | { action: 'add'; platform?: Registration['platform'] }
@@ -129,14 +129,14 @@ grep -Fo 'Expected text' "$TMPDIR/page"
       <p>Forget {source?.name} on this server? The machine stays intact.</p>
     {:else if current.action === 'add'}
       {#if compatible.length}
-        <label class="field">Machine
+        <Field label="Machine">
           <select bind:value={selected}>
             {#each compatible as m}
               <option value={m.id}>{m.name} · {kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
             {/each}
             <option value="">Register a new machine</option>
           </select>
-        </label>
+        </Field>
       {/if}
       {#if selected}
         <p class="dim small">Reuse the connection with separate project checks. Active target unchanged.</p>
@@ -156,10 +156,10 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           <p>Allow new builds and sprints again? This clears the maintenance note.</p>
         {:else}
           <p>Pause new builds and sprints for all projects here. Accepted work can still run.</p>
-          <label class="field">Maintenance note
+          <Field label="Maintenance note">
             <input data-focus bind:value={note} maxlength="200" placeholder="Updating the SDK" disabled={busy}/>
             <small>Optional · Visible to project admins.</small>
-          </label>
+          </Field>
         {/if}
       {:else}
         <p class="small dim">Affects {attached} attached {attached === 1 ? 'project' : 'projects'}.</p>
@@ -187,12 +187,12 @@ grep -Fo 'Expected text' "$TMPDIR/page"
             {/if}
           </div>
           {#if selectYear}
-            <label class="field">Revit year
+            <Field label="Revit year">
               <input aria-label="Revit year" inputmode="numeric" pattern={'20[0-9]{2}'} title="Enter a year from 2000 to 2099"
                 maxlength="4" placeholder="Newest installed" list="revit-years" bind:value={year}/>
               <datalist id="revit-years">{#each years as value}<option value={value}></option>{/each}</datalist>
               <small>{years.length ? 'Detected · ' + years.join(', ') : 'No years reported.'}</small>
-            </label>
+            </Field>
             {#if year && year.length === 4 && !years.includes(year)}
               <small class="warn">Verification needs Revit {year} on this runner.</small>
             {/if}
@@ -207,12 +207,12 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         {#if current.action === 'activate'}
           <p>Use this target and its checks for future builds and sprints?</p>
         {/if}
-        <label class="field">Verification command
+        <Field label="Verification command">
           <textarea data-focus class="mono" rows="4" maxlength="8192" bind:value={verify}
             placeholder={target.platform === 'windows' ? 'dotnet test' : 'npm test'}></textarea>
           <small>{target.kind === 'local' ? 'Runs in a clean copy on the server.' :
             'Runs in a temporary checkout on the dev machine.'}</small>
-        </label>
+        </Field>
         {#if !verify.trim()}
           <small class="warn">{checks.length ? 'Enter a command to run additional checks.' : 'Sprints need a saved check for verification.'}</small>
         {/if}

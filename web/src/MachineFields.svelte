@@ -2,7 +2,7 @@
   import { platforms, type Registration } from './environments'
   import { api, message } from './api'
   import HelpLink from './HelpLink.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   // Every machine is a tailnet device: tag:sf-test means the server may work
   // there. Production devices are listed but never selectable.
@@ -46,28 +46,26 @@
   {:else if devices}<small>No tagged devices are visible to the server.</small>{/if}
 </div>
 <div class="pair">
-  <label class="field">Machine name
+  <Field label="Machine name">
     <input required maxlength="120" placeholder="Build machine" bind:value={machine.name}/>
-  </label>
-  <label class="field">Operating system
+  </Field>
+  <Field label="Operating system">
     <select bind:value={machine.platform} disabled={existing}>
       {#each Object.entries(platforms).filter(([id]) => id !== 'unknown') as [key, name]}
         <option value={key}>{name}</option>
       {/each}
     </select>
-  </label>
+  </Field>
 </div>
-<label class="field">Tailscale device
+<Field label="Tailscale device">
   <input class="mono" required maxlength="200" placeholder="devbox.example.ts.net"
     bind:value={machine.address} spellcheck="false" autocapitalize="off"/>
   <small>Device name, DNS name or tailnet IP. VMs join the tailnet too.</small>
-</label>
-<div class="field">
-  <label class="field">Dev runner SSH alias (optional)
-    <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
-  </label>
+</Field>
+<Field label="Dev runner SSH alias (optional)">
+  <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
   <small>Dev machines only. Use an alias from <code>dev_ssh_config</code>.</small>
-</div>
+</Field>
 
 <style>
   .pair { display: grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); gap: 12px }

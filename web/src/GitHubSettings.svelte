@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -59,10 +59,10 @@
       {#if settings.repository}
         <code>https://github.com/{settings.repository}</code>
       {:else if settings.can_bind}
-        <label class="field">GitHub.com repository
+        <Field label="GitHub.com repository">
           <input bind:value={repository} placeholder="owner/repository"
             autocomplete="off" spellcheck="false" disabled={busy}/>
-        </label>
+        </Field>
         {#if valid}
           <code>https://github.com/{repository}</code>
         {:else if repository}

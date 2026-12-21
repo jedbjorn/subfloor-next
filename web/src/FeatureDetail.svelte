@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Checkbox, Field, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Pencil from '@lucide/svelte/icons/pencil'
   import Plus from '@lucide/svelte/icons/plus'
@@ -103,23 +103,23 @@
     {#if editing}
       <form class="fields" onsubmit={submit}>
         {#if feature}<h3>{featureLabel(feature)}</h3>{/if}
-        <label class="field">Feature title<input data-focus required maxlength="240" bind:value={title} placeholder="What are we building?"/></label>
+        <Field label="Feature title"><input data-focus required maxlength="240" bind:value={title} placeholder="What are we building?"/></Field>
         <div class="row fields-row">
-          <label class="field grow">Status
+          <Field label="Status" class="grow">
             <select aria-label="Status" bind:value={status}>
               {#each statuses as value}<option {value}>{stages[value]}</option>{/each}
             </select>
-          </label>
-          <label class="field grow">Stream
+          </Field>
+          <Field label="Stream" class="grow">
             <RecordPicker label="Stream" bind:picker bind:value={stream} selected={destination ? streamLabel(destination) : 'Unassigned'}>
               <option value="">Unassigned</option>
               {#each destinations() as s}<option value={s.id}>{streamLabel(s)}</option>{/each}
             </RecordPicker>
-          </label>
+          </Field>
         </div>
         <StreamHints {stream} {title} {summary} editing={feature?.id} choose={id => { stream = id; picker?.focus() }}/>
-        <label class="field">Summary<textarea rows="3" bind:value={summary} placeholder="Scope and motivation"></textarea></label>
-        <label class="field">Acceptance criteria<textarea rows="3" bind:value={criteria} placeholder="What should work when this is done?"></textarea></label>
+        <Field label="Summary"><textarea rows="3" bind:value={summary} placeholder="Scope and motivation"></textarea></Field>
+        <Field label="Acceptance criteria"><textarea rows="3" bind:value={criteria} placeholder="What should work when this is done?"></textarea></Field>
         <details>
           <summary>Blockers · {blockers.length}</summary>
           <div class="choices">

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Field, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -93,21 +93,15 @@
       </button>
     </div>
   {/if}
-  <div class="field">
-    <label for={pathId}>{create ? 'New folder path' : 'Repository path'}</label>
+  <Field label={create ? 'New folder path' : 'Repository path'} for={pathId}
+    hint={create ? 'Enter a new absolute path on the server. Subfloor initializes Git.' : !project ? 'Absolute path on the server. Builds use committed files.' : undefined}>
     <input id={pathId} data-focus class="mono" placeholder="/home/user/repos/my-project" required
       disabled={!!project} bind:value={path} autocapitalize="off" spellcheck="false"/>
-    {#if create}
-      <small>Enter a new absolute path on the server. Subfloor initializes Git.</small>
-    {:else if !project}
-      <small>Absolute path on the server. Builds use committed files.</small>
-    {/if}
-  </div>
-  <label class="field">
-    Project name
+  </Field>
+  <Field label="Project name">
     <input placeholder={project ? 'Project name' : path.trim().split('/').filter(Boolean).at(-1) || 'Use folder name'}
       required={!!project} disabled={readonly} bind:value={name}/>
-  </label>
+  </Field>
   <div class="field">
     <div class="row wrap">
       <span class="grow mode">Project mode</span>
@@ -137,8 +131,7 @@
       {/if}
     </div>
   {:else}
-    <label class="field">
-      Where do we test this project?
+    <Field label="Where do we test this project?">
       <select aria-label="Where do we test this project?" bind:value={target}>
         <option value="">Local · this server{fleet.some(m => m.kind === 'local' && m.paused) ? ' · paused' : ''}</option>
         {#each fleet.filter(m => m.kind !== 'local') as m}
@@ -146,17 +139,17 @@
         {/each}
         <option value="tailscale">New Tailscale device</option>
       </select>
-    </label>
+    </Field>
     {#if registering}
       <MachineFields bind:machine/>
     {/if}
   {/if}
-  <label class="field">
-    <span>Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}</span>
+  {#snippet verifyLabel()}Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
+  <Field label={verifyLabel}>
     <textarea disabled={readonly} aria-label="Verification command" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
     <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server.'}</small>
     <CheckSequence labels={project?.check_labels}/>
-  </label>
+  </Field>
   {#if needsCommand}<p class="small warn">Remove additional checks in Admin → Environments first.</p>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if readonly}

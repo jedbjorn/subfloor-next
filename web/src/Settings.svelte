@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Checkbox, Field, Status } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -146,42 +146,42 @@
           <section class="surface">
             <h2 class="row"><BookOpen size={18} class="accent"/> Appearance</h2>
             <form class="fields" onsubmit={save}>
-              <label class="field">App theme
+              <Field label="App theme">
                 <select bind:value={theme}>
                   <option>Dark</option><option>Light</option><option>System</option>
                 </select>
-              </label>
+              </Field>
               <div>
                 <h3>MD Converter</h3>
                 <p class="dim small">Your defaults across projects.</p>
               </div>
               <div class="pair">
-                <label class="field">Preset profile
+                <Field label="Preset profile">
                   <select bind:value={converter_profile}>
                     {#each profiles as item}<option value={item.id}>{item.label}</option>{/each}
                   </select>
-                </label>
-                <label class="field">Converter style
+                </Field>
+                <Field label="Converter style">
                   <select bind:value={converter_style}>
                     {#each styles as item}<option value={item.id}>{item.label}</option>{/each}
                   </select>
-                </label>
+                </Field>
               </div>
               <Checkbox bind:checked={converter_direct} class="direct">Open Markdown files from chat directly in MD Converter</Checkbox>
               <h3>Quick preview</h3>
               <div class="pair">
-                <label class="field">Profile
+                <Field label="Profile">
                   <select bind:value={profile}>
                     {#if !previewProfiles.includes(profile)}<option disabled>{profile}</option>{/if}
                     {#each previewProfiles as item}<option>{item}</option>{/each}
                   </select>
-                </label>
-                <label class="field">Style
+                </Field>
+                <Field label="Style">
                   <select bind:value={style}>
                     {#if !previewStyles.includes(style)}<option disabled>{style}</option>{/if}
                     {#each previewStyles as item}<option>{item}</option>{/each}
                   </select>
-                </label>
+                </Field>
               </div>
               {#if !valid}
                 <p class="alert" role="alert">Your previous preview settings are unavailable. Choose a supported profile and style.</p>

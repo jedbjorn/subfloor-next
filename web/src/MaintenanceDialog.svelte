@@ -8,7 +8,7 @@
   import { modes as ciModes } from './github'
   import { describeLead, type Provider } from './models.svelte'
   import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
-  import { Button, Checkbox } from './lib/ui'
+  import { Button, Checkbox, Field } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled }: {
     choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
@@ -87,13 +87,13 @@
         <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
       {/if}
     {:else if choice.kind === 'mode' && project}
-      <label class="field">Maintenance mode
+      <Field label="Maintenance mode">
         <select bind:value={mode}>
           {#each Object.entries(modes) as [key, name]}
             <option value={key} disabled={(key === 'prepare' && !canFix) || (key === 'drive' && !canDrive)}>{name}</option>
           {/each}
         </select>
-      </label>
+      </Field>
       <p>
         {#if mode === 'off'}Stop syncing and hide items.
         {:else if mode === 'track'}Reads GitHub. No model calls.
