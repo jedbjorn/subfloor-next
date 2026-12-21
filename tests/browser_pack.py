@@ -322,6 +322,18 @@ def exercise(h, project, fresh):
     print("✓ A Linux dev runner gets the verified archives from the server's cache and passes its setup test",
           flush=True)
 
+    # A check on the dev runner gets a short TMPDIR: Chrome's singleton socket
+    # lives under it, and a long home path exceeds the Unix socket limit.
+    runner_check = ('test -n "$TMPDIR" && test "${#TMPDIR}" -le 40 && test -w "$TMPDIR"\n'
+                    'test "$SF_CHROME" = "$PLAYWRIGHT_BROWSERS_PATH/chromium-1190/chrome-linux64/chrome"\n'
+                    '"$SF_CHROME"\n')
+    assert len(str(remote)) > 60, "the fixture home is long enough to matter"
+    configure(linux, ["linux", "browser"], verify=runner_check + h.CHECK, activate=True)
+    checked = h.wait_for(call(url + "/runs", {"kind": "build", "prompt": "Correct addition"}), "verified",
+                         timeout=120)
+    assert "Check exit 0" in checked["verification"], checked["verification"]
+    print("✓ A check on the dev runner gets a TMPDIR short enough for Chrome's socket", flush=True)
+
     # ---- Checks and Live drive see the variables and the browser; proof lands.
     env_check = ('test "$PLAYWRIGHT_BROWSERS_PATH" = /opt/subfloor/browser/1.58.0\n'
                  'test "$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD" = 1 && test "$SF_PLAYWRIGHT_VERSION" = 1.58.0\n'
