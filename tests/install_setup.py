@@ -192,12 +192,14 @@ def builds(commands):
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
         *tail])
     tagged = tailscale(Tags=["tag:server"])
-    lines = run("--yes", commands=tagged, prepare=checkout(100))[1]
-    assert lines[2:5] == [
-        "Subfloor is running on this server only.",
-        "This device is tagged, so the app can't pair it. Give your login and restart:",
-        "  ./scripts/subfloor stop && SF_OWNER=YOUR_LOGIN SF_TAILNET_HOST=box.tail0000.ts.net ./scripts/subfloor start"], lines
-    assert lines[5].startswith("  sudo tailscale serve --bg unix:/") and lines[5].endswith("/serve.sock"), lines
+    expect(run("--yes", commands=tagged, prepare=checkout(100)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running on this server only.",
+        "This device is tagged. To open it from your tailnet, run with your Tailscale login:",
+        "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN", *tail])
+    # A tagged server paired from the terminal keeps its pairing in serve.json.
+    expect(run("--yes", commands=tagged, prepare=checkout(100, paired)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
+        *tail])
     # Tailscale that is installed but signed out is the same as none: the tunnel line.
     out = {**commands, "tailscale": "echo '{\"BackendState\": \"NeedsLogin\"}'"}
     expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])

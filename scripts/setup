@@ -364,13 +364,12 @@ else:
                 say "  ./scripts/subfloor cli tailnet"
             fi ;;
         tagged\ *)
-            say "Subfloor is running on this server only."
             if [[ -n $paired ]]; then
-                say "From your tailnet: https://$paired"
+                say "Subfloor is running. From your tailnet: https://$paired"
             else
-                say "This device is tagged, so the app can't pair it. Give your login and restart:"
-                say "  ./scripts/subfloor stop && SF_OWNER=YOUR_LOGIN SF_TAILNET_HOST=${tailnet#tagged } ./scripts/subfloor start"
-                say "  sudo tailscale serve --bg unix:$SF_STATE/serve.sock"
+                say "Subfloor is running on this server only."
+                say "This device is tagged. To open it from your tailnet, run with your Tailscale login:"
+                say "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN"
             fi ;;
         *)
             say "Subfloor is running on this server only."

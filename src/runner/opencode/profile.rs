@@ -152,13 +152,68 @@ fn binary(cfg: &Config) -> Result<PathBuf> {
     }
 }
 
-/// This daemon's own executable, the sandbox entrypoint (`opencode-forward`),
-/// while it is still the trusted file it was started from.
+/// The pinned copy of this daemon's executable and the file it must still be.
+struct Pinned {
+    path: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+static PINNED: std::sync::OnceLock<Pinned> = std::sync::OnceLock::new();
+
+/// Copies the running executable (`/proc/self/exe`, which stays readable after
+/// a rebuild replaces the file on disk) into private state, so sandboxes keep
+/// binding the very binary that runs even when the checkout is rebuilt.
+pub(crate) fn pin(state: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = state.join("forward");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    ensure!(private(&dir), "Keep {} private (mode 0700)", dir.display());
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    std::io::copy(&mut std::fs::File::open("/proc/self/exe")?, &mut temp)?;
+    temp.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o500))?;
+    temp.as_file().sync_all()?;
+    let path = dir.join("subfloord");
+    temp.persist(&path)?;
+    let meta = path.symlink_metadata()?;
+    ensure!(trusted(&path) && owned(&path), "Untrusted executable copy");
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        if entry.file_name() != "subfloord" {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = PINNED.set(Pinned {
+        path,
+        dev: meta.dev(),
+        ino: meta.ino(),
+    });
+    Ok(())
+}
+
+/// This daemon's own executable, the sandbox entrypoint (`opencode-forward`):
+/// the private copy made at startup while it is still that exact file, owned
+/// here and writable by no one else. Without a copy (tests), the executable
+/// itself while it is still the trusted file it was started from.
 pub(crate) fn forwarder() -> Option<PathBuf> {
-    std::env::current_exe()
-        .and_then(|p| p.canonicalize())
+    let Some(pinned) = PINNED.get() else {
+        return std::env::current_exe()
+            .and_then(|p| p.canonicalize())
+            .ok()
+            .filter(|p| trusted(p));
+    };
+    pinned
+        .path
+        .canonicalize()
         .ok()
-        .filter(|p| trusted(p))
+        .filter(|p| *p == pinned.path && trusted(p) && owned(p))
+        .filter(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.dev() == pinned.dev && m.ino() == pinned.ino)
+        })
 }
 
 fn trusted(path: &Path) -> bool {

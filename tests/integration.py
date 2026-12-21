@@ -531,7 +531,7 @@ def environments(url, pid, other_pid):
 
 def connections(url):
     status = request("connections")
-    assert status["local"] and status["serve"]["device"] == {"state":"connected","host":HOST,"login":OWNER}
+    assert status["local"] and status["serve"]["device"] == {"state":"connected","host":HOST,"login":OWNER,"tagged":False}
     assert all(status[name]=="connected" for name in ("codex","claude","github"))
     assert not any(word in json.dumps(status) for word in ("other-private","fake-private","sensitive","sample-access-key"))
     assert status["serve"]["binding"]=="missing" and status["serve"]["managed"]
@@ -642,7 +642,8 @@ def pair_serve():
     env.pop("SF_TAILNET_HOST")
     # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
     wrapper=state/"tailscale"
-    wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
+    wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
+                       f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
     wrapper.chmod(0o700)
     env["SF_TAILSCALE"]=str(wrapper)
     launch()
@@ -678,6 +679,86 @@ def pair_serve():
     assert not (state/"serve.json").exists()
     assert request("state")["is_owner"]
     print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
+    pair_tagged()
+    tunnel_ports()
+
+
+def tailnet(*args):
+    return subprocess.run(["scripts/subfloor","cli","tailnet",*args],env=env,text=True,
+                          stdin=subprocess.DEVNULL,capture_output=True)
+
+
+def visit():
+    """A tailnet visit from a tagged device: Serve sends no login header."""
+    conn=http.client.HTTPConnection("localhost",timeout=5)
+    conn.sock=socket.socket(socket.AF_UNIX)
+    conn.sock.settimeout(5)
+    conn.sock.connect(str(state/"serve.sock"))
+    conn.request("GET","/",headers={"host":"localhost","x-forwarded-host":HOST,"x-forwarded-proto":"https"})
+    res=conn.getresponse()
+    body=res.read()
+    conn.close()
+    return res.status,res.getheader("content-type") or "",body
+
+
+def pair_tagged():
+    # A tagged server has no login of its own: only the local terminal names the owner.
+    (state/"fixture-tagged").touch()
+    try:
+        device=request("connections")["serve"]["device"]
+        assert device=={"state":"connected","host":HOST,"login":None,"tagged":True},device
+        refused=tailnet()
+        assert refused.returncode!=0 and refused.stderr.strip().splitlines()[-1]==(
+            "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."),refused
+        bad=tailnet("--owner","not a login","--yes")
+        assert bad.returncode!=0 and "Use your Tailscale login" in bad.stderr,bad
+        unconfirmed=tailnet("--owner",OWNER)
+        assert unconfirmed.returncode!=0 and f"--yes to give {OWNER} full owner access through {HOST}" in unconfirmed.stderr
+        pairing={"enable":True,"host":HOST}
+        for login in ("local","","no-at-sign","two@at@signs"," "+OWNER):
+            request("connections/serve",{**pairing,"login":login},status=409)
+        request("connections/serve",{**pairing,"login":OWNER},remote=OWNER,status=403)
+        assert visit()[0]==403 and "json" in visit()[1] and not (state/"serve.json").exists()
+        (state/"fixture-serve").unlink(missing_ok=True)
+        paired=tailnet("--owner",OWNER,"--yes")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}",
+            "The first visit can take a minute while Tailscale gets a certificate."],paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST}
+        status,kind,body=visit()
+        assert status==403 and kind.startswith("text/html") and b"<html" in body.lower(),(status,kind)
+        assert request("state",remote=OWNER)["is_owner"]
+        stop()
+        launch()
+        # The stored pairing and route survive a restart; rerunning needs no login.
+        serve=request("connections")["serve"]
+        assert serve["access"]=={"owner":OWNER,"host":HOST} and serve["binding"]=="connected" and not serve["managed"],serve
+        assert request("state",remote=OWNER)["user"]==OWNER
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}"]
+        assert tailnet("--owner",OWNER).stdout.splitlines()==[f"Open https://{HOST}"]
+        other=tailnet("--owner","other@example.test","--yes")
+        assert other.returncode!=0 and f"Already paired: {OWNER} through {HOST}. Run with --off first" in other.stderr,other
+        assert visit()[0]==403
+        off=tailnet("--off")
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off."],off
+        assert tailnet("--off").stdout.splitlines()==["Remote access is already off."]
+        request("state",remote=OWNER,status=403)
+        assert not (state/"serve.json").exists() and request("state")["is_owner"]
+    finally:
+        (state/"fixture-tagged").unlink(missing_ok=True)
+        (state/"fixture-serve").unlink(missing_ok=True)
+    print("✓ Tagged server pairs from its terminal with a named owner, survives restart, refuses tagged visitors and turns off",flush=True)
+
+
+def tunnel_ports():
+    # Any local port forwarded with ssh -L reaches the owner; Origin must still match that exact Host.
+    for host in ("127.0.0.1:8080","localhost:8080","127.0.0.1",f"localhost:{port}"):
+        assert request("state",headers={"host":host,"origin":"http://"+host})["is_owner"]
+        assert request("state",headers={"host":host})["is_owner"]
+    for host,origin in (("127.0.0.1:8080",f"http://127.0.0.1:{port}"),(f"127.0.0.1:{port}","http://127.0.0.1:8080"),
+                        ("evil.example:8080","http://evil.example:8080"),(f"evil.example:{port}",None),
+                        ("127.0.0.2:8080",None),("localhost:0",None),("localhost:99999",None),("127.0.0.1:",None)):
+        request("state",headers={"host":host,**({"origin":origin} if origin else {})},status=403)
+    print("✓ Loopback accepts any tunnel port and still pins Origin to the exact Host",flush=True)
 
 
 def background(project):
