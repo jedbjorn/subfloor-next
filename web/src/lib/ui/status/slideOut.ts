@@ -18,10 +18,11 @@ function panel(node: Element) {
 /** Open away from the panel edge: left only when the label does not fit on the right. */
 export function side(node: Element) {
   if (node.getAttribute('data-dir') !== 'auto') return
-  const label = node.querySelector<HTMLElement>('.sig-l')
-  if (!label) return
+  // Shut, the label is as wide as its sign: its words say how far it will reach.
+  const words = node.querySelector<HTMLElement>('.sig-l > span')
+  if (!words) return
   const box = panel(node), sign = node.getBoundingClientRect()
-  const reach = label.offsetWidth - sign.width
+  const reach = words.offsetWidth + 20
   const right = box.right - sign.right, left = sign.left - box.left
   node.classList.toggle('sig--l', right < reach && left > right)
 }

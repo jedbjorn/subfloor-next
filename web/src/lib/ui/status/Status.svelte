@@ -39,17 +39,18 @@
 </script>
 
 {#if written}
-  <span class={['st-written', extra]} data-status={state} data-level={definition.level}>
-    {#if definition.shape}
-      <span class={['sig', 'sig--' + (definition.tone === 'stop' ? 'stop' : 'warn'), 'sig--' + definition.shape, size === 'dense' ? 'sig--16' : size === 'heading' && 'sig--20']}
-        aria-hidden="true"><Sign shape={definition.shape}/></span>
-    {:else}
-      <span class={['st', 'st--' + definition.tone, size === 'dense' && 'st--14', size === 'heading' && 'st--20']} aria-hidden="true">
-        <StatusIcon name={definition.glyph} {live}/>
-      </span>
-    {/if}
-    <span class="st-words">{text}</span>
-  </span>
+  <!-- No white space between the mark and the words: the gap is the mark's margin. -->
+  <span class={['st-written', extra]} data-status={state} data-level={definition.level}
+    >{#if definition.shape}<span class={['sig', 'sig--' + (definition.tone === 'stop' ? 'stop' : 'warn'), 'sig--' + definition.shape,
+      size === 'dense' ? 'sig--16' : size === 'heading' && 'sig--20']} aria-hidden="true"><Sign shape={definition.shape}/></span
+    >{:else}<span class={['st', 'st--' + definition.tone, size === 'dense' && 'st--14', size === 'heading' && 'st--20']}
+      aria-hidden="true"><StatusIcon name={definition.glyph} {live}/></span
+    >{/if}<span class="st-words">{text}</span></span>
+{:else if definition.shape && decorative}
+  <!-- Beside the same words: the sign alone, with no label to slide out. -->
+  <span class={['sig', 'sig--' + (definition.tone === 'stop' ? 'stop' : 'warn'), 'sig--' + definition.shape,
+    size === 'dense' ? 'sig--16' : size === 'heading' && 'sig--20', extra]} aria-hidden="true"
+    data-status={state} data-level={definition.level}><Sign shape={definition.shape}/></span>
 {:else if definition.shape}
   <SlideOut label={text} name={full} tone={definition.tone === 'stop' ? 'stop' : 'warn'} shape={definition.shape}
     size={size === 'dense' ? 16 : size === 'heading' ? 20 : 18} {dir} {embedded} {open} {onclick}
