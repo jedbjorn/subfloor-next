@@ -6,7 +6,7 @@
 //! browser builds have their own path in `browser.rs` over the same GET.
 //! Nothing fetched here is ever shown to an operator: problems are fixed
 //! codes.
-use super::catalog::{Component, PLAYWRIGHT_HOSTS, Source, Version, sha256_hex};
+use super::catalog::{Component, PLAYWRIGHT_ARCHIVE_HOST, Source, Version, sha256_hex};
 use reqwest::{StatusCode, Url, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -17,26 +17,46 @@ use std::{
 use tokio::io::AsyncWriteExt;
 
 /// Where a source's requests may start and where they may be redirected.
+/// A redirect rule is `(from host, to host, path prefix)`: one hop from the
+/// first host to a path under the prefix on the second.
 #[derive(Clone, Copy)]
 pub struct Hosts {
     start: &'static [&'static str],
-    redirect: &'static [&'static str],
+    redirect: &'static [(&'static str, &'static str, &'static str)],
 }
 
 /// GitHub: API and release pages, redirected only to its two asset hosts.
 pub const GITHUB: Hosts = Hosts {
     start: &["api.github.com", "github.com"],
     redirect: &[
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
+        ("api.github.com", "objects.githubusercontent.com", "/"),
+        (
+            "api.github.com",
+            "release-assets.githubusercontent.com",
+            "/",
+        ),
+        ("github.com", "objects.githubusercontent.com", "/"),
+        ("github.com", "release-assets.githubusercontent.com", "/"),
     ],
 };
 
-/// Playwright: npm's registry and the browser build hosts, each a start and
-/// a redirect target, nothing else.
+/// Playwright: npm's registry (no redirect) and the archive host, which
+/// sends Chrome for Testing to Google's public bucket for it and ffmpeg to
+/// Playwright's Microsoft host. Nothing else.
 pub const PLAYWRIGHT: Hosts = Hosts {
-    start: &PLAYWRIGHT_HOSTS,
-    redirect: &PLAYWRIGHT_HOSTS,
+    start: &["registry.npmjs.org", PLAYWRIGHT_ARCHIVE_HOST],
+    redirect: &[
+        (
+            PLAYWRIGHT_ARCHIVE_HOST,
+            "storage.googleapis.com",
+            "/chrome-for-testing-public/",
+        ),
+        (
+            PLAYWRIGHT_ARCHIVE_HOST,
+            "playwright.download.prss.microsoft.com",
+            "/",
+        ),
+    ],
 };
 const MAX_JSON: u64 = 1 << 20;
 const MAX_SUMS: u64 = 16 * 1024;
@@ -65,23 +85,32 @@ impl Problem {
 /// Production: exact HTTPS hosts. Tests: one loopback origin stands in for
 /// every host (SF_COMPONENTS_UPSTREAM=http://127.0.0.1:<port>).
 fn start_allowed(url: &Url, origin: Option<&str>, hosts: Hosts) -> bool {
-    on_list(url, origin, hosts.start)
-}
-
-fn redirect_allowed(url: &Url, origin: Option<&str>, hosts: Hosts) -> bool {
-    on_list(url, origin, hosts.redirect)
-}
-
-fn on_list(url: &Url, origin: Option<&str>, list: &[&str]) -> bool {
     plain(url)
         && match origin {
             Some(o) => url.origin().ascii_serialization() == o,
-            None => {
-                url.scheme() == "https"
-                    && url.port().is_none()
-                    && url.host_str().is_some_and(|h| list.contains(&h))
-            }
+            None => https(url).is_some_and(|h| hosts.start.contains(&h)),
         }
+}
+
+/// One hop from `from` (already allowed) to `to`.
+fn redirect_allowed(from: &Url, to: &Url, origin: Option<&str>, hosts: Hosts) -> bool {
+    plain(to)
+        && match origin {
+            Some(o) => to.origin().ascii_serialization() == o,
+            None => https(from).zip(https(to)).is_some_and(|(from, host)| {
+                hosts
+                    .redirect
+                    .iter()
+                    .any(|&(f, t, prefix)| f == from && t == host && to.path().starts_with(prefix))
+            }),
+        }
+}
+
+/// The host of a plain HTTPS URL on the default port.
+fn https(url: &Url) -> Option<&str> {
+    (url.scheme() == "https" && url.port().is_none())
+        .then(|| url.host_str())
+        .flatten()
 }
 
 fn plain(url: &Url) -> bool {
@@ -262,7 +291,7 @@ impl Upstream {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or(Problem::Invalid)?;
-                if !redirect_allowed(&next, origin, hosts) {
+                if !redirect_allowed(&url, &next, origin, hosts) {
                     return Err(Problem::Invalid);
                 }
                 url = next;
@@ -502,7 +531,8 @@ mod tests {
     #[test]
     fn requests_start_and_redirect_only_on_the_list() {
         let start_allowed = |u: &Url, o| start_allowed(u, o, GITHUB);
-        let redirect_allowed = |u: &Url, o| redirect_allowed(u, o, GITHUB);
+        let release = url("https://github.com/a/b/releases/download/v1.0.0/x");
+        let redirect_allowed = |u: &Url, o| redirect_allowed(&release, u, o, GITHUB);
         assert!(start_allowed(
             &url("https://api.github.com/repos/a/b/releases"),
             None
@@ -548,14 +578,16 @@ mod tests {
 
     #[test]
     fn playwright_downloads_stay_on_their_own_hosts() {
+        let chrome =
+            "https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-linux64.zip";
+        let ffmpeg = "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip";
         for good in [
             "https://registry.npmjs.org/-/package/playwright-core/dist-tags",
-            "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux.zip",
-            "https://playwright.download.prss.microsoft.com/dbazure/x.zip",
-            "https://storage.googleapis.com/x.zip",
+            "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.1.tgz",
+            chrome,
+            ffmpeg,
         ] {
             assert!(start_allowed(&url(good), None, PLAYWRIGHT), "{good}");
-            assert!(redirect_allowed(&url(good), None, PLAYWRIGHT), "{good}");
             assert!(!start_allowed(&url(good), None, GITHUB), "{good}");
         }
         for bad in [
@@ -564,9 +596,78 @@ mod tests {
             "https://cdn.playwright.dev.evil.example/x.zip",
             "https://objects.githubusercontent.com/x",
             "https://registry.npmjs.org.evil.example/x",
+            // The redirect targets are never a first request.
+            "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-linux64.zip",
+            "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip",
         ] {
-            assert!(!redirect_allowed(&url(bad), None, PLAYWRIGHT), "{bad}");
+            assert!(!start_allowed(&url(bad), None, PLAYWRIGHT), "{bad}");
         }
+        // The two real hops, and only from the archive host.
+        let hop = |from: &str, to: &str| redirect_allowed(&url(from), &url(to), None, PLAYWRIGHT);
+        let google = "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-linux64.zip";
+        let microsoft = "https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip";
+        assert!(hop(chrome, google));
+        assert!(hop(ffmpeg, microsoft));
+        for (from, to) in [
+            // Another bucket on Google's host, or a path that climbs out of it.
+            (
+                chrome,
+                "https://storage.googleapis.com/other-bucket/chrome-linux64.zip",
+            ),
+            (
+                chrome,
+                "https://storage.googleapis.com/chrome-for-testing-public/../other/x.zip",
+            ),
+            (
+                chrome,
+                "https://storage.googleapis.com/chrome-for-testing-publicity/x.zip",
+            ),
+            (
+                chrome,
+                "http://storage.googleapis.com/chrome-for-testing-public/x.zip",
+            ),
+            (
+                chrome,
+                "https://storage.googleapis.com:8443/chrome-for-testing-public/x.zip",
+            ),
+            // npm never redirects, and a target never redirects onward.
+            ("https://registry.npmjs.org/playwright-core/1.66.1", google),
+            (
+                "https://registry.npmjs.org/playwright-core/1.66.1",
+                microsoft,
+            ),
+            (google, microsoft),
+            (microsoft, google),
+            (
+                microsoft,
+                "https://playwright.download.prss.microsoft.com/x.zip",
+            ),
+            // Back to a start host, or anywhere else.
+            (chrome, "https://cdn.playwright.dev/builds/cft/x.zip"),
+            (chrome, "https://registry.npmjs.org/x"),
+            (chrome, "https://objects.githubusercontent.com/x"),
+            (
+                chrome,
+                "https://storage.googleapis.com.evil.example/chrome-for-testing-public/x",
+            ),
+            (
+                chrome,
+                "https://user@storage.googleapis.com/chrome-for-testing-public/x",
+            ),
+        ] {
+            assert!(!hop(from, to), "{from} -> {to}");
+        }
+        // Tests: one loopback origin stands in for every host and hop.
+        let o = Some("http://127.0.0.1:4000");
+        let fake = url("http://127.0.0.1:4000/builds/cft/1/linux64/chrome-linux64.zip");
+        assert!(start_allowed(&fake, o, PLAYWRIGHT));
+        assert!(redirect_allowed(
+            &fake,
+            &url("http://127.0.0.1:4000/chrome-for-testing-public/1/x.zip"),
+            o,
+            PLAYWRIGHT
+        ));
+        assert!(!redirect_allowed(&fake, &url(google), o, PLAYWRIGHT));
     }
 
     #[test]

@@ -267,10 +267,10 @@ Revit also enables its required Windows pack. Removing an add-on changes the sel
 
 ### Browser testing
 
-Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once, checks every archive's SHA-256 against the pin and prepares them on Local, on Linux dev machines and on Linux test boxes where a project uses the add-on. The line reads, for example, `Chrome for Testing · Playwright 1.57.0 · Ready`.
+Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once from `cdn.playwright.dev`, which redirects Chrome for Testing to Google's `chrome-for-testing-public` bucket and ffmpeg to `playwright.download.prss.microsoft.com`; no other host is followed. It checks every archive's SHA-256 against the pin and prepares them on Local, on Linux dev machines and on Linux test boxes where a project uses the add-on. The line reads, for example, `Chrome for Testing · Playwright 1.66.1 · Ready`.
 
 - The project's lockfile must name the pinned Playwright. If it names another version, checks stop with one sentence; ask ADM to propose the update.
-- Playwright publishes no checksums for its browsers. A newer version the owner **Use**s is hashed on its first download and pinned from then on.
+- Playwright publishes no checksums for its browsers and there is no independent mirror to compare with. A release records the hashes of one download; a newer version the owner **Use**s is hashed on its first download and pinned from then on.
 - The setup test reads Chrome's libraries with `ldd`. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.
 - On a test box the browsers live in `/opt/subfloor/browser`. They are the host's: the cleanup check never counts them as the agent's leftovers.
 

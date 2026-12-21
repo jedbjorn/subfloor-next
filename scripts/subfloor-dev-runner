@@ -789,10 +789,13 @@ def verify(request, revit, root):
         sockets = root
         # A long home path can exceed the Unix socket limit. On Linux keep
         # a short name for this same directory until the add-ons have stopped.
-        if SYSTEM == "linux" and {"pm2", "postgres"}.intersection(request["packs"]):
+        if SYSTEM == "linux" and {"pm2", "postgres", "browser"}.intersection(request["packs"]):
             fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             cleanup.callback(os.close, fd)
             sockets = Path(f"/proc/{os.getpid()}/fd/{fd}")
+        if SYSTEM == "linux" and "browser" in request["packs"]:
+            # Chrome puts its singleton socket in a folder under TMPDIR.
+            env["TMPDIR"] = str(sockets)
         if "pm2" in request["packs"]:
             env["PM2_HOME"] = str(sockets/"pm2")
             cleanup.callback(tool, "pm2", "kill")

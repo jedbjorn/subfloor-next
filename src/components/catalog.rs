@@ -1,5 +1,6 @@
 //! The bundled pin list, release versions and the update rule. Pure data and
-//! functions: nothing here reads the network, the database or the disk.
+//! functions: nothing here reads the network or the database. The disk is
+//! read only for a suite's test pin list (see `test_pins`).
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, sync::LazyLock};
@@ -9,13 +10,9 @@ use std::{fmt, sync::LazyLock};
 /// use a pin that still holds one.
 pub const PLACEHOLDER: &str = "placeholder";
 
-/// The exact hosts Playwright's package and browser builds come from.
-pub const PLAYWRIGHT_HOSTS: [&str; 4] = [
-    "registry.npmjs.org",
-    "cdn.playwright.dev",
-    "playwright.download.prss.microsoft.com",
-    "storage.googleapis.com",
-];
+/// The one host a Playwright browser archive is requested from. It answers
+/// with a redirect (see `fetch::PLAYWRIGHT`).
+pub const PLAYWRIGHT_ARCHIVE_HOST: &str = "cdn.playwright.dev";
 
 /// A full release version, `major.minor.patch`. Pre-release and build
 /// suffixes are never versions here, so they are never offered.
@@ -173,7 +170,7 @@ impl Manifest {
                     && (a.browser_version.is_empty()
                         || a.browser_version == PLACEHOLDER
                         || dotted(&a.browser_version))
-                    && PLAYWRIGHT_HOSTS.contains(&a.host.as_str())
+                    && a.host == PLAYWRIGHT_ARCHIVE_HOST
                     && url_path(&a.path)
                     && name(&a.dir, 80, b"-_.")
                     && if a.sha256 == PLACEHOLDER {
@@ -409,8 +406,32 @@ pub fn parse(text: &str) -> Result<Vec<Component>, &'static str> {
     Ok(bundle.components)
 }
 
-static BUNDLED: LazyLock<Vec<Component>> = LazyLock::new(|| {
-    parse(include_str!("../runner/components.json")).expect("bundled components.json is valid")
+/// Suites only: a pin list file in place of the bundled one. Honoured only
+/// while `SF_COMPONENTS_UPSTREAM` is a loopback origin, the same guard that
+/// sends every add-on download to a loopback fake; any other setup ignores
+/// `SF_COMPONENTS_PINS`, so a production server's pins never come from the
+/// environment, and a test list can never reach a real download host.
+fn test_pins() -> Option<String> {
+    let path = test_pins_path(
+        std::env::var("SF_COMPONENTS_UPSTREAM").ok().as_deref(),
+        std::env::var_os("SF_COMPONENTS_PINS"),
+    )?;
+    Some(std::fs::read_to_string(path).expect("the test pin list is readable"))
+}
+
+fn test_pins_path(
+    upstream: Option<&str>,
+    pins: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    crate::vault::providers::loopback_origin(upstream?)?;
+    pins.filter(|p| !p.is_empty())
+}
+
+static BUNDLED: LazyLock<Vec<Component>> = LazyLock::new(|| match test_pins() {
+    Some(text) => parse(&text).expect("the test pin list is valid"),
+    None => {
+        parse(include_str!("../runner/components.json")).expect("bundled components.json is valid")
+    }
 });
 
 pub fn all() -> &'static [Component] {
@@ -444,7 +465,7 @@ pub fn plan(current: Version, releases: &[Version]) -> Plan {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -548,11 +569,29 @@ mod tests {
         assert_eq!(dos.program(), "dos-win-mcp");
     }
 
-    /// The bundled browsers pin as a maintainer leaves it after a real
-    /// download: every placeholder replaced.
-    fn filled(text: &str) -> String {
+    /// A browsers pin with every value still to be recorded, laid out like
+    /// the bundled one. Tests never depend on the pin a build ships.
+    pub(crate) const PLACEHOLDER_PINS: &str = r#"{"components": [{
+        "id": "playwright-browsers", "name": "Chrome for Testing", "program": "Playwright",
+        "pack": "browser", "platform": "linux", "version": "1.57.0", "max_size": 1073741824,
+        "source": {"kind": "playwright", "package": "playwright-core", "integrity": "placeholder",
+          "chrome": "chrome-linux64/chrome", "archives": [
+          {"name": "chromium", "revision": "placeholder", "browser_version": "placeholder",
+           "host": "cdn.playwright.dev", "path": "/builds/cft/{browser_version}/linux64/chrome-linux64.zip",
+           "dir": "chromium-{revision}", "size": 0, "sha256": "placeholder"},
+          {"name": "chromium-headless-shell", "revision": "placeholder", "browser_version": "placeholder",
+           "host": "cdn.playwright.dev",
+           "path": "/builds/cft/{browser_version}/linux64/chrome-headless-shell-linux64.zip",
+           "dir": "chromium_headless_shell-{revision}", "size": 0, "sha256": "placeholder"},
+          {"name": "ffmpeg", "revision": "placeholder", "host": "cdn.playwright.dev",
+           "path": "/dbazure/download/playwright/builds/ffmpeg/{revision}/ffmpeg-linux.zip",
+           "dir": "ffmpeg-{revision}", "size": 0, "sha256": "placeholder"}]}}]}"#;
+
+    /// The placeholder pin as a maintainer leaves it after a real download:
+    /// every placeholder replaced.
+    pub(crate) fn filled(text: &str) -> String {
         let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
-        let source = &mut v["components"][1]["source"];
+        let source = &mut v["components"][0]["source"];
         source["integrity"] = format!("sha512-{}==", "A".repeat(86)).into();
         for (n, a) in source["archives"]
             .as_array_mut()
@@ -571,11 +610,83 @@ mod tests {
     }
 
     #[test]
+    fn the_test_pin_list_needs_a_loopback_upstream() {
+        let pins = || Some(std::ffi::OsString::from("/fixture/pins.json"));
+        assert_eq!(
+            test_pins_path(Some("http://127.0.0.1:4000"), pins()),
+            pins()
+        );
+        assert_eq!(
+            test_pins_path(Some("http://127.0.0.1:4000/"), pins()),
+            pins()
+        );
+        for upstream in [
+            None,
+            Some(""),
+            Some("https://registry.npmjs.org"),
+            Some("http://localhost:4000"),
+            Some("http://127.0.0.2:4000"),
+            Some("http://127.0.0.1"),
+            Some("http://127.0.0.1:4000@evil.example"),
+            Some("http://[::1]:4000"),
+        ] {
+            assert_eq!(test_pins_path(upstream, pins()), None, "{upstream:?}");
+        }
+        assert_eq!(test_pins_path(Some("http://127.0.0.1:4000"), None), None);
+        assert_eq!(
+            test_pins_path(Some("http://127.0.0.1:4000"), Some("".into())),
+            None
+        );
+    }
+
+    #[test]
+    fn the_bundled_browsers_pin_is_complete_or_refused() {
+        // Whatever this build ships: a valid manifest, either fully
+        // recorded or refused as a placeholder, from the archive host.
+        let c = find("playwright-browsers").unwrap();
+        let m = c.manifest().unwrap();
+        assert!(m.valid(c.max_size));
+        assert_eq!(
+            (c.sha256.as_str(), c.file.as_str()),
+            (m.hash().as_str(), "manifest.json")
+        );
+        let recorded = m
+            .archives
+            .iter()
+            .all(|a| sha256_hex(&a.sha256) && a.size > 0 && digits(&a.revision));
+        assert!(recorded != m.placeholder(), "all recorded or a placeholder");
+        assert!(m.archives.iter().all(|a| a.host == PLAYWRIGHT_ARCHIVE_HOST));
+        // The fixture below is laid out from the same templates.
+        let layout = |c: &Component| {
+            let Source::Playwright {
+                chrome, archives, ..
+            } = &c.source
+            else {
+                panic!("a Playwright source");
+            };
+            let archives: Vec<_> = archives
+                .iter()
+                .map(|a| {
+                    (
+                        a.name.clone(),
+                        a.host.clone(),
+                        a.path.clone(),
+                        a.dir.clone(),
+                    )
+                })
+                .collect();
+            (chrome.clone(), archives)
+        };
+        let fixture = parse(PLACEHOLDER_PINS).unwrap().remove(0);
+        assert_eq!(layout(c), layout(&fixture));
+    }
+
+    #[test]
     fn browser_pins_are_manifests_and_placeholders_are_refused() {
-        let good = include_str!("../runner/components.json");
-        let bundled = parse(good).unwrap().remove(1);
+        let good = PLACEHOLDER_PINS;
+        let bundled = parse(good).unwrap().remove(0);
         let m = bundled.manifest().unwrap();
-        assert!(m.placeholder(), "this build ships placeholders");
+        assert!(m.placeholder(), "the fixture holds placeholders");
         assert_eq!(bundled.file, "manifest.json");
         assert_eq!(
             (bundled.sha256.as_str(), bundled.size),
@@ -584,7 +695,7 @@ mod tests {
         assert!(m.valid(bundled.max_size));
 
         let real = filled(good);
-        let c = parse(&real).unwrap().remove(1);
+        let c = parse(&real).unwrap().remove(0);
         let m = c.manifest().unwrap();
         assert!(!m.placeholder() && m.valid(c.max_size));
         assert_ne!(
@@ -595,15 +706,29 @@ mod tests {
         assert_eq!(m.chrome_version(), "143.0.7499.4");
         assert_eq!(
             m.archives[0].path,
-            "/dbazure/download/playwright/builds/cft/143.0.7499.4/linux64/chrome-linux64.zip"
+            "/builds/cft/143.0.7499.4/linux64/chrome-linux64.zip"
+        );
+        assert_eq!(
+            m.archives[2].path,
+            "/dbazure/download/playwright/builds/ffmpeg/1200/ffmpeg-linux.zip"
         );
         assert_eq!(m.archives[2].dir, "ffmpeg-1200");
         assert_eq!(m.total(), 1000 + 1001 + 1002);
 
         let edit = |from: &str, to: &str| parse(&real.replacen(from, to, 1));
-        // Hosts are an exact list; paths and folders stay plain.
+        // Archives come from the one archive host; paths and folders stay plain.
         assert!(edit("cdn.playwright.dev", "cdn.playwright.dev.evil.example").is_err());
         assert!(edit("cdn.playwright.dev", "objects.githubusercontent.com").is_err());
+        // The redirect targets and the registry are never an archive's host.
+        assert!(edit("cdn.playwright.dev", "storage.googleapis.com").is_err());
+        assert!(
+            edit(
+                "cdn.playwright.dev",
+                "playwright.download.prss.microsoft.com"
+            )
+            .is_err()
+        );
+        assert!(edit("cdn.playwright.dev", "registry.npmjs.org").is_err());
         assert!(edit("/linux64/chrome-linux64.zip", "/../chrome-linux64.zip").is_err());
         assert!(edit("chromium-{revision}", "../chromium-{revision}").is_err());
         assert!(edit("chromium-{revision}", "chromium-{other}").is_err());
@@ -623,7 +748,7 @@ mod tests {
         assert!(edit(r#""max_size":1073741824"#, r#""max_size":3000"#).is_err());
         // A placeholder hash has no size.
         let mut half: serde_json::Value = serde_json::from_str(good).unwrap();
-        half["components"][1]["source"]["archives"][0]["size"] = 5.into();
+        half["components"][0]["source"]["archives"][0]["size"] = 5.into();
         assert!(parse(&half.to_string()).is_err());
     }
 

@@ -5,10 +5,12 @@ Maintainers only, on a machine with internet access:
 
     scripts/pin-playwright-browsers 1.57.0
 
-Playwright publishes no checksums for its browser builds, so this script
-downloads every archive from two independent mirrors and records it only
-when both copies agree. The package's own npm integrity (sha512) is checked
-before its browsers.json is read. It rewrites the playwright-browsers entry
+Playwright publishes no checksums for its browser builds, and there is no
+independent mirror to compare against: its CDN serves Chrome for Testing
+straight from Google's bucket and ffmpeg from one Microsoft host. So this
+script records what the publisher serves today, and the server refuses any
+later download that differs. The package's own npm integrity (sha512) is
+checked before its browsers.json is read. It rewrites the playwright-browsers entry
 in src/runner/components.json in place and prints what it recorded. Review
 the diff, run `cargo test --locked --offline catalog` and commit it.
 
@@ -28,8 +30,6 @@ from pathlib import Path
 
 PINS = Path(__file__).resolve().parent.parent / "src" / "runner" / "components.json"
 REGISTRY = "https://registry.npmjs.org"
-# The same builds on two mirrors run by different operators.
-MIRRORS = ("cdn.playwright.dev", "playwright.download.prss.microsoft.com")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 MAX_ARCHIVE = 1 << 30
 
@@ -76,13 +76,8 @@ def main():
             revision = build["revision"]
             browser_version = build.get("browserVersion", "")
             path = archive["path"].replace("{revision}", revision).replace("{browser_version}", browser_version)
-            copies = []
-            for n, host in enumerate(MIRRORS):
-                with open(Path(tmp) / f"{archive['name']}-{n}.zip", "wb") as sink:
-                    copies.append(get(f"https://{host}{path}", MAX_ARCHIVE, sink))
-            if len(set(copies)) != 1:
-                raise SystemExit(f"The mirrors disagree on {archive['name']}; record nothing.")
-            sha256, size = copies[0]
+            with open(Path(tmp) / f"{archive['name']}.zip", "wb") as sink:
+                sha256, size = get(f"https://{archive['host']}{path}", MAX_ARCHIVE, sink)
             archive["revision"] = revision
             if "browser_version" in archive:
                 archive["browser_version"] = browser_version
