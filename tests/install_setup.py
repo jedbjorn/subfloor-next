@@ -21,6 +21,8 @@ BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum",
 HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 USER = pwd.getpwuid(os.getuid()).pw_name
+VERSION = next(line.split("=", 1)[1] for line in (ROOT / "scripts/env").read_text().splitlines()
+               if line.startswith("SF_VERSION="))
 SUDO_ONCE = "These need sudo once, now; tailnet pairing and updates then need none."
 DRY = ["Will build the web app and host.", "Will start Subfloor.",
        "Will then pair this server with your tailnet (the questions of cli tailnet).", "Dry run: nothing changed."]
@@ -140,7 +142,7 @@ def checkout(age, serve=None, flags=(), pid=False, tailnet=None):
         (tree / ".gitignore").write_text(".local/\ntarget/\nweb/dist/\nbuilt\n")
         subprocess.run([*git, "add", "."], check=True)
         subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
-        for name in ("target/debug/subfloord", "web/dist/0.3.3/index.html"):
+        for name in ("target/debug/subfloord", f"web/dist/{VERSION}/index.html"):
             out = tree / name
             out.parent.mkdir(parents=True, exist_ok=True)
             stub(out, "exit 0")
