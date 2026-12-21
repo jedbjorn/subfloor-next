@@ -205,6 +205,10 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - Each run gets 15 minutes, 20 searches and 40 page reads. Sources the harness did not actually see are marked "reported by the model". A server restart stops a run; start it again.
 - Members research with their own Codex while the web setting is **Native**.
 
+Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
+
+PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version only Codex leads can. A lead starts at most 3 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. After this update, an open Codex chat starts one fresh session on its next turn, with the chat history replayed.
+
 ## Appearance and motion
 
 For light mode, choose **Settings → General → Appearance → App theme → Light**, then **Save preferences**. Choose **Dark** or **System** the same way. The setting follows your account across projects on this server.
