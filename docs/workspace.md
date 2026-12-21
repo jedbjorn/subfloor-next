@@ -141,12 +141,20 @@ The server owner keeps provider keys and other secrets in one place: **Global se
 
 - **Add token** stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible) and a project's GitHub token are *integrated*: write-only, shown only by their last four characters. Cloudflare and **Other** values are *stash*: you can **Reveal** or **Copy** them on the server itself. A revealed value hides again after 30 seconds.
 - **Rotate** is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.
-- From a terminal: `printf %s "$VALUE" | ./scripts/subfloor cli vault add "Deploy token" --kind custom`, then `sf vault list`, `sf vault rotate NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments.
+- From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
 - Over Tailscale the owner can add, rotate and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
 
-Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. If the key file goes missing the vault shows as locked: restore the file, or choose **Reset vault key** and paste each value again with Rotate. Names and notes survive a reset.
+Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its project, provider id and base URL, so a database edit cannot move a key to another project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
 
-The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. In this release nothing reads the integrated keys yet: OpenCode and the GitHub integration start using them in a later update.
+- **vault.key is missing:** restore the file and restart, or choose **Reset vault key** and paste each value again with Rotate.
+- **vault.key is not private:** the file is fine but its permissions, owner or links are not. Run `chmod 600` on it and restart. Reset is not offered for this case.
+- **vault.key does not match this database:** restore the matching key file and restart, or reset.
+
+A reset never deletes the old key file: it is kept beside the new one as `vault.key.<time>.old`, so you can still restore it. Names and notes survive a reset.
+
+The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
+
+In this release nothing reads the integrated keys yet: OpenCode and the GitHub integration start using them in a later update.
 
 ## Appearance and motion
 

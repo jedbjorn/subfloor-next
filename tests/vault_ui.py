@@ -11,6 +11,17 @@ def check(h, project, fresh):
     fixture = dict(project=project["id"], socket=str(h.state / "serve.sock"), host=h.HOST,
                    owner=h.OWNER, member=h.USER, secrets=SECRETS)
     subprocess.run(["node", "tests/vault.mjs", str(h.port), json.dumps(fixture)], check=True, timeout=240)
+    # A loose but correct key file locks the vault with the chmod remedy only.
+    key = h.state / "vault.key"
+    h.stop()
+    key.chmod(0o644)
+    h.launch()
+    subprocess.run(["node", "tests/vault.mjs", str(h.port), json.dumps({**fixture, "mode": "locked"})],
+                   check=True, timeout=120)
+    h.stop()
+    key.chmod(0o600)
+    h.launch()
+    assert h.request("vault")["state"] == "ready"
     dump = h.sql("SELECT row_to_json(e)::text FROM vault_entries e")
     assert "OpenAI" in dump
     h.stop()
