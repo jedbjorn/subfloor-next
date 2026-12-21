@@ -57,7 +57,9 @@ Connections reads status from the official tools. Keep authorization codes and c
 
 For remote access, sign in to Tailscale on the server, verify the displayed device name and owner, then select **Pair Tailscale** and confirm. This assigns full server owner access to that human login. It maps to the existing local owner, including their projects, private records and provider setup.
 
-Run the exact Serve command shown by Subfloor in a terminal on that host. It routes HTTPS to a private Unix socket (`unix:$SF_STATE/serve.sock`). Some installations require administrator privileges for a Unix socket. Check `tailscale serve status` before making changes and preserve existing routes. Keep the loopback operator port private and use private Serve with Funnel disabled.
+On a server without a screen, run `./scripts/subfloor cli tailnet` instead. It shows the device and login, asks before pairing, then runs the Serve command and prints the address to open. Add `--yes` to skip the question. A tagged device can't pair this way: use the environment settings below.
+
+Otherwise run the exact Serve command shown by Subfloor in a terminal on that host. It routes HTTPS to a private Unix socket (`unix:$SF_STATE/serve.sock`). Some installations require administrator privileges for a Unix socket. Check `tailscale serve status` before making changes and preserve existing routes. Keep the loopback operator port private and use private Serve with Funnel disabled.
 
 For a dedicated tagged server, set `SF_TAILNET_HOST` to its full DNS name without a scheme, port or trailing dot, and set `SF_OWNER` to the human owner's login before starting the host. Pairing from the UI uses a user-owned server. Both methods use the same private socket. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.
 
