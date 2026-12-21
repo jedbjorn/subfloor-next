@@ -231,7 +231,7 @@
   {const dev = $derived(forDev(m))}
   <div class="health">
     <div class="row wrap">
-      <strong class={available ? 'good' : available === false ? 'bad' : 'dim'}>
+      <strong class={available ? 'good' : available === false ? 'warn' : 'dim'}>
         {checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown'}
       </strong>
       {#if state && dev}
