@@ -135,7 +135,7 @@ def contents(tree):
         if path.parent == tree / "bin":
             source = ROOT / ("desktop" if path.name == "subfloor-desktop" else "") / "target/release" / path.name
         assert path.read_bytes() == source.read_bytes(), relative
-    assert (tree / "scripts/install-stop").is_file()
+    assert (tree / "scripts/install-stop").is_file() and (tree / "scripts/one-install").is_file()
     assert (tree / "docs/site-url.txt").is_file()
     assert (tree / "docs/start.md").is_file()
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
@@ -144,7 +144,7 @@ def contents(tree):
         "v1-feature-parity.md", "v1-transfer.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
         assert (web / "licenses" / (notice + ".txt")).is_file()
-    for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
+    for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/uninstall", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
                  "bin/sf", "bin/subfloord", "bin/subfloor-desktop"):
         assert os.access(tree / name, os.X_OK), name
     assert (tree / "sc").is_symlink() and (tree / "sc").resolve() == tree / "scripts/sc"

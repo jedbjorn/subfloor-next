@@ -337,7 +337,7 @@ def release_tree(dest, version, server, web):
     (dest / "bin").mkdir(parents=True)
     (dest / "scripts").mkdir()
     shutil.copy2(server, dest / "bin/subfloord")
-    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher"):
+    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher", "one-install"):
         shutil.copy2(ROOT / "scripts" / name, dest / "scripts" / name)
     env = dest / "scripts/env"
     env.write_text(env.read_text().replace(f"SF_VERSION={VERSION}\n", f"SF_VERSION={version}\n"))
@@ -489,10 +489,13 @@ def archive_suite(scratch, port, upstream_port, new_server):
         entries = Path(install.env["HOME"]) / ".local/share/applications"
         entries.mkdir(parents=True)
         entry = entries / "dev.subfloor.next.local.desktop"
-        entry.write_text('[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="/srv/other/scripts/subfloor" desktop\n')
+        other = scratch / "other install"
+        (other / "scripts").mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts/subfloor", other / "scripts/subfloor")
+        entry.write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="{other}/scripts/subfloor" desktop\n')
         for args in (("--check",), ("--yes",)):
             code, lines = install.run("update", *args)
-            assert code == 1 and last(lines) == "Issue: Another Subfloor install at /srv/other is on this computer: keep one install, then update that one.", lines
+            assert code == 1 and last(lines) == f"Issue: Another Subfloor install at {other} is on this computer: keep one install, then update that one.", lines
         outcome_once(install, "Another Subfloor install is on this computer, so this one was not updated. Nothing changed.")
         entry.write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="{root}/scripts/subfloor" desktop\n')
         assert install.run("update", "--check")[0] == 0

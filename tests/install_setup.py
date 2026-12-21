@@ -16,7 +16,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
-        "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat", "id", "touch", "sleep"]
+        "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat", "id", "touch", "sleep",
+        "readlink", "realpath"]
 HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 USER = pwd.getpwuid(os.getuid()).pw_name
@@ -41,6 +42,8 @@ esac"""
 
 
 def stub(path, body):
+    # Never write through a linked base tool.
+    path.unlink(missing_ok=True)
     path.write_text("#!/bin/bash\n" + body + "\n")
     path.chmod(0o755)
 
@@ -59,13 +62,13 @@ def tools(**over):
 
 
 def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0", prepare=None,
-        files=(), repeat=1, script="scripts/setup", extra_env=None, check=None):
+        files=(), repeat=1, script="scripts/setup", extra_env=None, check=None, scratch=True, wrap=()):
     with tempfile.TemporaryDirectory(prefix="subfloor-setup-") as tmp:
         tmp = Path(tmp)
         tree, bin_dir, root, home = tmp / "tree", tmp / "bin", tmp / "root", tmp / "home"
         for path in (tree / "scripts", tree / "desktop", bin_dir, root / "etc", root / "usr/bin", home):
             path.mkdir(parents=True)
-        for name in ("scripts/setup", "scripts/env", "scripts/uninstall"):
+        for name in ("scripts/setup", "scripts/env", "scripts/uninstall", "scripts/one-install"):
             shutil.copy2(ROOT / name, tree / name)
         if release:
             (tree / "bin").mkdir()
@@ -81,13 +84,16 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
         if bwrap is not None:
             stub(root / "usr/bin/bwrap", bwrap)
         env = {"PATH": str(bin_dir), "HOME": str(home), "SF_SETUP_ROOT": str(root), "LC_ALL": "C"}
+        if scratch:
+            # Beside any real server on this computer: the fake state is not the account's default.
+            env["SF_SCRATCH_SERVER"] = "1"
         env.update({k: v.replace("__HOME__", str(home)) for k, v in (extra_env or {}).items()})
         if display:
             env["WAYLAND_DISPLAY"] = "wayland-0"
         if prepare:
             prepare(tree, home)
         for _ in range(repeat):
-            result = subprocess.run(["bash", script, *args], cwd=tree, env=env, text=True,
+            result = subprocess.run([*wrap, "bash", script, *args], cwd=tree, env=env, text=True,
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
         sudo = (tmp / "sudo.log").read_text() if (tmp / "sudo.log").exists() else ""
         seen = {name: (tree / name).read_text().splitlines() if (tree / name).exists() else [] for name in files}
@@ -357,6 +363,142 @@ def uninstalls(commands):
     assert absent[0] == 0 and absent[1][-1].startswith("Subfloor Next is not installed here"), absent
 
 
+ANOTHER = ("Issue: Another Subfloor install at {} is on this computer: keep that one, "
+           "or run ./scripts/subfloor install here to move to this one.")
+TRIAL_ENTRY = """[Desktop Entry]
+Type=Application
+Name=Subfloor Next Trial
+Comment=Open the separate local trial workspace
+Exec=env SF_TRIAL_PORT=39171 "XDG_STATE_HOME={home}/trial" "{root}/scripts/subfloor" trial desktop
+Icon={root}/desktop/icons/128x128.png
+Terminal=false
+Categories=Development;
+StartupNotify=true
+"""
+
+
+def one_install(commands):
+    """One install per computer: setup refuses a second one and names it; a rerun in place,
+    a dead Applications entry and a scratch server beside a real one are not a second install.
+    Older builds' trial entries go on a rerun and on uninstall."""
+    real = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
+    commands = {**commands, **real}
+    seen = {}
+    holders = []
+
+    def entry(home, target, name="dev.subfloor.next.local.desktop"):
+        apps = home / ".local/share/applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / name).write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\n'
+                                 f'Exec="{target}/scripts/subfloor" desktop\n')
+
+    def elsewhere(home):
+        other = home / "elsewhere"
+        (other / "scripts").mkdir(parents=True, exist_ok=True)
+        (other / "bin").mkdir(exist_ok=True)
+        stub(other / "scripts/subfloor", "exit 0")
+        return other
+
+    def remember(tree, home):
+        seen.update(tree=tree, home=home)
+
+    def go(*args, prepare, **options):
+        def both(tree, home):
+            checkout(100)(tree, home)
+            prepare(tree, home)
+        return run(*args, commands=commands, prepare=both, check=remember, **options)
+
+    # An Applications entry that opens another install: refused before anything runs.
+    result = go("--dry-run", prepare=lambda tree, home: entry(home, elsewhere(home)))
+    expect(result, 1, [ANOTHER.format(seen["home"] / "elsewhere")])
+    result = go("--yes", prepare=lambda tree, home: entry(home, elsewhere(home), "dev.subfloor.next-local.desktop"),
+                files=[".local/calls"])
+    expect(result, 1, [ANOTHER.format(seen["home"] / "elsewhere")])
+    assert result[3][".local/calls"] == [], result
+    # An entry for a folder that is gone is no install; one for this install is the rerun.
+    result = go("--dry-run", prepare=lambda tree, home: entry(home, home / "gone"))
+    assert result[0] == 0 and result[1][-1] == "Dry run: nothing changed.", result
+    result = go("--yes", prepare=lambda tree, home: entry(home, tree), files=[".local/calls"], repeat=2)
+    expect(result, 0, [HEADLESS, "Already set up. Nothing changed.",
+                       "Provider CLIs missing: Codex, Claude Code, OpenCode",
+                       "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk "
+                       "you through setup.", OPEN])
+
+    # The server this state records runs from another install.
+    def program(where, tree, home, source):
+        path = {"other": home / "elsewhere/bin/subfloord", "here": tree / "target/debug/subfloord",
+                "unknown": home / "python3"}[where]
+        if where == "other":
+            elsewhere(home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.unlink(missing_ok=True)
+        shutil.copy2(os.path.realpath(shutil.which(source)), path)
+        return path
+
+    def recorded(where):
+        def prepare(tree, home):
+            holder = subprocess.Popen([program(where, tree, home, "sleep"), "30"])
+            holders.append(holder)
+            (home / ".local/state/subfloor-next/subfloord.pid").write_text(f"{holder.pid}\n")
+        return prepare
+    try:
+        result = go("--dry-run", prepare=recorded("other"))
+        expect(result, 1, [ANOTHER.format(seen["home"] / "elsewhere")])
+        result = go("--dry-run", prepare=recorded("here"))
+        assert result[0] == 0 and result[1][-1] == "Dry run: nothing changed.", result
+    finally:
+        for holder in holders:
+            holder.kill()
+            holder.wait()
+
+    # The computer's claim (src/instance.rs), held in a private network namespace.
+    unshare = shutil.which("unshare")
+    if not unshare or subprocess.run([unshare, "-cn", "true"], capture_output=True).returncode != 0:
+        print("- Skipped the server claim check: no unprivileged network namespace", flush=True)
+    else:
+        hold = r'''env PYTHONHOME=/usr "HOLDER" -c 'import socket, time
+s = socket.socket(socket.AF_UNIX); s.bind("\0dev.subfloor.server"); s.listen(); time.sleep(30)' &
+holder=$!
+for _ in {1..100}; do grep -q '@dev.subfloor.server$' /proc/net/unix && break; sleep .05; done
+code=0; bash scripts/setup "$@" || code=$?
+kill $holder; wait $holder 2>/dev/null; exit $code'''
+
+        def claimed(where, scratch=False):
+            def prepare(tree, home):
+                (tree / "hold").write_text(hold.replace("HOLDER", str(program(where, tree, home, "python3"))))
+            return go("--dry-run", prepare=prepare, script="hold", wrap=[unshare, "-cn"], scratch=scratch)
+        expect(claimed("other"), 1, [ANOTHER.format(seen["home"] / "elsewhere")])
+        expect(claimed("unknown"), 1, ["Issue: Subfloor runs on this computer from another account: keep one install."])
+        # This install's own server, and a scratch server beside the real one, pass.
+        for result in (claimed("here"), claimed("other", scratch=True)):
+            assert result[0] == 0 and result[1][-1] == "Dry run: nothing changed.", result
+
+    # Older builds' trial entries go on a rerun (exactly as generated only) and on uninstall.
+    def trials(tree, home):
+        apps = home / ".local/share/applications"
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / "dev.subfloor.next.trial.desktop").write_text(TRIAL_ENTRY.format(home=home, root=tree))
+        (apps / "dev.subfloor.next-trial.desktop").write_text(TRIAL_ENTRY.format(home=home, root=home / "old"))
+        (apps / "custom.desktop").write_text(TRIAL_ENTRY.format(home=home, root=tree).replace("Exec=env", "Exec=nice env"))
+
+    def remaining(tree, home):
+        seen["left"] = sorted(p.name for p in (home / ".local/share/applications").iterdir())
+    result = run("--yes", commands=commands, prepare=lambda t, h: (checkout(100)(t, h), trials(t, h)), check=remaining)
+    expect(result, 0, [HEADLESS, "Removed Subfloor Next Trial from Applications.", "Using the existing build.",
+                       "Provider CLIs missing: Codex, Claude Code, OpenCode",
+                       "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk "
+                       "you through setup.", OPEN])
+    assert seen["left"] == ["custom.desktop"], seen
+    stubs = {**commands, "realpath": "exec /usr/bin/realpath \"$@\"", "rm": "exec /usr/bin/rm \"$@\""}
+    result = run("--yes", "--keep-data", commands=stubs, script="scripts/uninstall", check=remaining,
+                 prepare=lambda t, h: (checkout(100)(t, h), trials(t, h)))
+    assert result[0] == 0 and "Removed Subfloor Next Trial from Applications." in result[1], result
+    assert seen["left"] == ["custom.desktop"], seen
+    print("✓ One install per computer: setup refuses a second one (Applications entry, recorded server or the "
+          "computer's claim) with one line naming it; a rerun in place, a dead entry and a scratch server pass; "
+          "old trial entries go", flush=True)
+
+
 def web_build():
     """Item 4: scripts/build installs web packages only when package-lock.json changed."""
     with tempfile.TemporaryDirectory(prefix="subfloor-build-") as tmp:
@@ -521,6 +663,7 @@ def check():
     assert skipped[0] == 0 and skipped[2] == "" and SUDO_ONCE not in skipped[1], skipped
     builds(tools(**rust_pkg))
     uninstalls(tools(**rust_pkg))
+    one_install(tools(**rust_pkg))
     web_build()
     local_port()
     expect(run("--bogus"), 2, [USAGE])

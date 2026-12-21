@@ -1,0 +1,81 @@
+# One Subfloor install per computer. Source after scripts/env from the
+# install's root; setup and update share this one detection.
+#
+# other_install sets $other to where another install lives and returns 0, or
+# returns 1 when there is none. $other is "another account" when only the
+# computer's claim says so. Each signal is certain, never a guess:
+#   - the server recorded in this state runs a program from elsewhere;
+#   - an Applications entry opens an install elsewhere that still exists;
+#   - the computer's server claim (src/instance.rs) is held by a server that
+#     is not this install's. A scratch server (SF_SCRATCH_SERVER=1 with a
+#     state other than the account's default) claims only its state, so the
+#     computer's claim is not its concern.
+other_install() {
+    local root=$PWD real exe found entry apps inode pid
+    real=$(pwd -P)
+    other=
+    elsewhere() { [[ $1 != "$root"/* && $1 != "$real"/* ]]; }
+    # bin/subfloord, target/{debug,release}/subfloord: the install's root.
+    install_of() { local d=${1%/*}; d=${d%/bin}; printf '%s' "${d%/target/*}"; }
+
+    if [[ -s $SF_STATE/subfloord.pid ]] && exe=$(readlink "/proc/$(<"$SF_STATE/subfloord.pid")/exe" 2>/dev/null); then
+        exe=${exe% (deleted)}
+        if [[ ${exe##*/} == subfloord ]] && elsewhere "$exe"; then other=$(install_of "$exe"); return 0; fi
+    fi
+
+    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    for entry in "$apps/dev.subfloor.next.local.desktop" "$apps/dev.subfloor.next-local.desktop"; do
+        [[ -f $entry ]] || continue
+        if [[ $(sed -n 's/^Exec=//p' -- "$entry") =~ ^\"(/[^\"]*)/scripts/subfloor\"\ desktop$ ]]; then
+            found=${BASH_REMATCH[1]}
+            [[ -x $found/scripts/subfloor ]] || continue
+            if [[ $found != "$root" && $found != "$real" && $(cd "$found" 2>/dev/null && pwd -P) != "$real" ]]; then
+                other=$found
+                return 0
+            fi
+        fi
+    done
+
+    if [[ ${SF_SCRATCH_SERVER:-} == 1 ]] && ! default_state "$SF_STATE"; then return 1; fi
+    # Abstract sockets are listed with an @; the name is exact, scratch names are longer.
+    inode=$(awk '$8 == "@dev.subfloor.server" { print $7; exit }' /proc/net/unix 2>/dev/null) || inode=
+    [[ -n $inode ]] || return 1
+    for exe in /proc/[0-9]*/exe; do
+        found=$(readlink "$exe" 2>/dev/null) || continue
+        found=${found% (deleted)}
+        [[ ${found##*/} == subfloord ]] || continue
+        pid=${exe#/proc/}
+        pid=${pid%/exe}
+        readlink "/proc/$pid/fd"/* 2>/dev/null | grep -qxF "socket:[$inode]" || continue
+        elsewhere "$found" || return 1
+        other=$(install_of "$found")
+        return 0
+    done
+    # Held, but by no program this account can see.
+    other="another account"
+    return 0
+}
+
+# True when $1 is the account's default state directory, read the way the
+# server reads it: from the system's record of the account, not $HOME.
+default_state() {
+    local home
+    home=$(awk -F: -v uid="$(id -u)" '$3 == uid { print $6; exit }' /etc/passwd 2>/dev/null) || home=
+    [[ -n $home ]] || home=$HOME
+    [[ $(realpath -m -- "$1") == "$(realpath -m -- "$home/.local/state/subfloor-next")" ]]
+}
+
+# The Applications entries `trial install` made before it was removed: one
+# install, one client. Only an entry with the generated name and command goes.
+# Returns 0 when one was removed.
+retire_trial_entries() {
+    local apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications entry pattern removed=1
+    pattern='^Exec=env SF_TRIAL_PORT=[1-9][0-9]{3,4} "XDG_STATE_HOME=/[^"]*" "/[^"]*/scripts/subfloor" trial desktop$'
+    for entry in "$apps/dev.subfloor.next.trial.desktop" "$apps/dev.subfloor.next-trial.desktop"; do
+        [[ -f $entry && ! -L $entry && -O $entry ]] || continue
+        grep -qxF 'Name=Subfloor Next Trial' -- "$entry" && grep -qE "$pattern" -- "$entry" || continue
+        rm -f -- "$entry"
+        removed=0
+    done
+    return "$removed"
+}
