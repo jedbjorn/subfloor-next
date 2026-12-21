@@ -497,6 +497,71 @@ def read_backup(raw_path, source_name):
     return result
 
 
+def live_database(raw_repo):
+    """Find the database a v1 checkout uses, as v1's own instance_state does."""
+    repo = safe_path(raw_repo)
+    engine = repo / ".super-coder"
+    require(engine.is_dir(), "No v1 project here. Use the folder that contains .super-coder.")
+    legacy = engine / "shell_db.db"
+    private = None
+    config = engine / "instance.json"
+    if config.is_file():
+        require(config.stat().st_size <= 65536, "Unreadable v1 instance.json.")
+        try:
+            instance = json.loads(config.read_bytes()).get("instance_id")
+        except (ValueError, AttributeError):
+            raise ExportError("Unreadable v1 instance.json.") from None
+        if instance is not None:
+            require(isinstance(instance, str) and re.fullmatch(r"[0-9a-f]{32}", instance),
+                    "Unreadable v1 instance.json.")
+            home = os.environ.get("XDG_STATE_HOME", "").strip() or str(Path.home() / ".local" / "state")
+            require(os.path.isabs(home), "XDG_STATE_HOME must be absolute.")
+            private = Path(home) / "subfloor" / "instances" / instance
+    status = None
+    receipt = private / "relocation.json" if private else None
+    if receipt is not None and receipt.is_file():
+        try:
+            status = json.loads(receipt.read_bytes()).get("status")
+        except (ValueError, AttributeError):
+            raise ExportError("Unreadable v1 relocation receipt.") from None
+    require(status != "publishing", "v1 is moving its database. Finish v1 maintenance first.")
+    found = [path for path in (private and private / "shell_db.db", legacy) if path and path.is_file()]
+    if status == "private":
+        found = found[:1] if private and (private / "shell_db.db").is_file() else []
+    require(found, "No v1 database found for this project.")
+    require(len(found) == 1, "v1 has two databases for this project. Supply a backup of the right one.")
+    return repo, found[0]
+
+
+def online_backup(source, raw_destination):
+    """Copy a live v1 database with SQLite's backup API, as v1's db_backup does."""
+    destination = safe_path(raw_destination, parent_only=True)
+    require(not os.path.lexists(destination), "Backup file already exists. Choose a new filename.")
+    # A writer keeps a -wal open. Without one, nothing is attached, and an
+    # immutable read creates no files beside the v1 database.
+    live = os.path.lexists(str(source) + "-wal")
+    uri = source.absolute().as_uri() + ("?mode=ro" if live else "?mode=ro&immutable=1")
+    temporary = Path(tempfile.mkdtemp(prefix=".subfloor-v1-backup-", dir=destination.parent))
+    copy = temporary / "backup.db"
+    try:
+        reader = sqlite3.connect(uri, uri=True)
+        writer = sqlite3.connect(copy)
+        try:
+            reader.backup(writer)
+            # A plain rollback-journal file leaves no sidecars when opened later.
+            writer.execute("PRAGMA journal_mode=DELETE")
+        finally:
+            writer.close()
+            reader.close()
+        os.chmod(copy, 0o600)
+        os.link(copy, destination, follow_symlinks=False)
+    finally:
+        for leftover in temporary.iterdir():
+            leftover.unlink()
+        temporary.rmdir()
+    return destination
+
+
 def write_private(raw_path, data):
     path = safe_path(raw_path, parent_only=True)
     require(not os.path.lexists(path), "Output already exists. Choose a new filename.")
@@ -516,7 +581,9 @@ def write_private(raw_path, data):
             temporary.unlink(missing_ok=True)
 
 
-def summarize(payload, written):
+def summarize(payload, written, backup=None):
+    if backup is not None:
+        print("v1 backup written with private permissions. Keep it for recovery.")
     print("Knowledge file written with private permissions." if written else "Backup validated. No output file was requested.")
     for name in ("streams", "features", "blockers", "documents", "decisions", "flags", "tasks"):
         print(f"  {name}: {len(payload[name])}")
@@ -538,20 +605,29 @@ def summarize(payload, written):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog=("Supply a completed standalone backup after pausing v1 work. Without --output, "
-                "only validation and counts are printed. Never use a running database."),
+        epilog=("Pause v1 work first. With --from, BACKUP is a new file: the exporter finds the "
+                "project's v1 database and copies it there with SQLite's online backup. Otherwise "
+                "supply a completed standalone backup. Without --output, only validation and "
+                "counts are printed."),
     )
-    parser.add_argument("backup", metavar="BACKUP", help="completed v1 SQLite backup")
+    parser.add_argument("backup", metavar="BACKUP", help="completed v1 SQLite backup, or the backup to create with --from")
+    parser.add_argument("--from", dest="repo", metavar="V1_REPO", help="v1 project folder (contains .super-coder)")
     parser.add_argument("--output", metavar="FILE", help="create a new private JSON knowledge file")
-    parser.add_argument("--source-name", metavar="NAME", help="label for the source project (default: backup filename)")
+    parser.add_argument("--source-name", metavar="NAME",
+                        help="label for the source project (default: the v1 folder or backup filename)")
     args = parser.parse_args()
     try:
-        payload = read_backup(args.backup, args.source_name)
+        backup, name = args.backup, args.source_name
+        if args.repo is not None:
+            repo, database = live_database(args.repo)
+            backup = online_backup(database, args.backup)
+            name = repo.name if name is None else name
+        payload = read_backup(backup, name)
         data = encode(payload) + b"\n"
         require(len(data) <= MAX_FILE, "Knowledge exceeds the 16 MiB transfer limit.")
         if args.output is not None:
             write_private(args.output, data)
-        summarize(payload, args.output is not None)
+        summarize(payload, args.output is not None, args.repo and backup)
     except ExportError as exc:
         print(f"Export failed: {exc}", file=sys.stderr)
         return 1

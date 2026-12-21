@@ -3,9 +3,12 @@
 Next supports a fresh start from a completed backup of the v1 shell database. The operator pauses the legacy project's work, arranges a consistent backup on the original machine, and keeps the backup private for recovery. The export utility reads only the explicitly supplied file. Its portable JSON output is a separate, reviewable copy of project knowledge.
 
 ```
+./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json
 ./scripts/subfloor-v1-export BACKUP
 ./scripts/subfloor-v1-export BACKUP --source-name "Legacy project" --output knowledge.json
 ```
+
+With `--from`, the exporter resolves the database v1 itself would use for that checkout (`.super-coder/instance.json` and `$XDG_STATE_HOME/subfloor/instances/ID/shell_db.db` with its relocation receipt, or the older `.super-coder/shell_db.db`), refuses an ambiguous pair or an unfinished relocation, and copies it to the new private `BACKUP` with SQLite's backup API, as v1's `db_backup.py` does. A live database is opened read-only; a dormant one (no `-wal`) is read immutably so nothing is created beside it. The copy is switched to a rollback journal so later inspection leaves no sidecars. The source name defaults to the v1 folder name.
 
 The first command validates the backup and prints counts. The second creates a new file with mode `0600`. Existing destinations, including symlinks, are refused. The source name defaults to the backup's filename and can be overridden with a plain label. Its SHA-256 is calculated from the complete backup bytes, so the import can identify a backup independently of the checkout path or filename. The normalized file has its own identity in Next. Review the text and edit the exported copy as needed before selecting it in Admin. Keep rendered Markdown, raw SQL, the original database and other private artifacts in the archive.
 

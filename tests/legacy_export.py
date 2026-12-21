@@ -258,6 +258,65 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(copied.read_bytes(), before)
         self.assertEqual(len(json.loads(self.output.read_bytes())["documents"]), 77)
 
+    def test_from_v1_folder_takes_an_online_backup(self):
+        repo = self.root / "Billing app"
+        engine = repo / ".super-coder"
+        engine.mkdir(parents=True)
+        legacy = engine / "shell_db.db"
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(legacy) as dest:
+            source.backup(dest)
+        state = self.root / "state"
+        env = {**os.environ, "XDG_STATE_HOME": str(state)}
+
+        def run(destination, *args):
+            return subprocess.run([str(EXPORT), "--from", str(repo), str(destination), *map(str, args)],
+                                  capture_output=True, text=True, timeout=30, env=env)
+
+        # A running v1 keeps the database open in WAL mode with pages in -wal.
+        live = sqlite3.connect(legacy)
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("UPDATE roadmap SET title='Renamed while running' WHERE feature_id=1")
+        live.commit()
+        self.assertGreater(Path(str(legacy) + "-wal").stat().st_size, 0)
+        copy = self.root / "v1-backup.db"
+        result = run(copy, "--output", self.output)
+        live.close()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("v1 backup written", result.stdout)
+        self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
+        self.assertEqual(copy.read_bytes()[18:20], b"\x01\x01")  # rollback journal, no sidecars
+        payload = json.loads(self.output.read_bytes())
+        self.assertEqual(payload["source"]["name"], "Billing app")
+        self.assertEqual(payload["source"]["sha256"], hashlib.sha256(copy.read_bytes()).hexdigest())
+        self.assertEqual(payload["features"][0]["title"], "Renamed while running")
+        self.assertFalse(list(self.root.glob(".subfloor-v1-backup-*")))
+        self.assertNotEqual(run(copy).returncode, 0)
+
+        # A bound v1 instance keeps its database in private state.
+        instance = "0123456789abcdef0123456789abcdef"
+        (engine / "instance.json").write_text(json.dumps({"repo": "x", "instance_id": instance}))
+        private = state / "subfloor" / "instances" / instance
+        private.mkdir(parents=True)
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(private / "shell_db.db") as dest:
+            source.backup(dest)
+        result = run(self.root / "two.db")
+        self.assertIn("two databases", result.stderr)
+        (private / "relocation.json").write_text(json.dumps({"instance_id": instance, "status": "private"}))
+        result = run(self.root / "private.db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (private / "relocation.json").write_text(json.dumps({"instance_id": instance, "status": "publishing"}))
+        self.assertIn("Finish v1 maintenance", run(self.root / "moving.db").stderr)
+        (private / "relocation.json").unlink()
+        legacy.unlink()
+        Path(str(legacy) + "-wal").unlink(missing_ok=True)
+        Path(str(legacy) + "-shm").unlink(missing_ok=True)
+        self.assertEqual(run(self.root / "bound.db").returncode, 0)
+        (private / "shell_db.db").unlink()
+        self.assertIn("No v1 database found", run(self.root / "none.db").stderr)
+        result = subprocess.run([str(EXPORT), "--from", str(self.root), str(self.root / "x.db")],
+                                capture_output=True, text=True, timeout=30, env=env)
+        self.assertIn("contains .super-coder", result.stderr)
+
     def test_missing_table_or_partial_migration(self):
         self.mutate("ALTER TABLE documents DROP COLUMN retired_date")
         self.reject("Incomplete v1 migration")
