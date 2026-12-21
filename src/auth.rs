@@ -48,8 +48,17 @@ pub async fn identify(
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(denied)?;
-    let (login, scheme) = if proxy {
+    let (login, scheme, host) = if proxy {
         let access = app.access();
+        // Tailscale Serve sets Host to "localhost" for a Unix socket and
+        // reports the name the visitor used in X-Forwarded-Host. Never accept
+        // more than one.
+        let mut forwarded = headers.get_all("x-forwarded-host").iter();
+        let host = match (forwarded.next(), forwarded.next()) {
+            (None, _) => host,
+            (Some(name), None) => name.to_str().map_err(|_| denied())?,
+            _ => return Err(denied()),
+        };
         if access.host.as_deref() != Some(host) {
             return Err(denied());
         }
@@ -69,6 +78,7 @@ pub async fn identify(
                 login.to_owned()
             },
             "https",
+            host,
         )
     } else {
         if !["127.0.0.1", "localhost"]
@@ -86,7 +96,7 @@ pub async fn identify(
         {
             return Err(denied());
         }
-        (LOCAL.to_owned(), "http")
+        (LOCAL.to_owned(), "http", host)
     };
     if let Some(origin) = headers.get(header::ORIGIN)
         && *origin != format!("{scheme}://{host}")

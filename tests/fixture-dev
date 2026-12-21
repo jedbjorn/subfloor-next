@@ -17,7 +17,12 @@ if args==["status","--json"]:
         "off":{"HostName":"asleep","Online":False},
     }}))
 elif args==["serve","status","--json"]:
-    print("{}")
+    # A route exists once `serve --bg` has run. The tests name the file in FIXTURE_SERVE.
+    route=Path(os.environ.get("FIXTURE_SERVE","/nonexistent"))
+    print(json.dumps({"Web":{"subfloor.example.ts.net:443":{"Handlers":{"/":{"Proxy":route.read_text()}}}}}
+                     if route.exists() else {}))
+elif args[:2]==["serve","--bg"] and len(args)==3:
+    Path(os.environ["FIXTURE_SERVE"]).write_text(args[2])
 elif args==["auth","status","--hostname","github.com"]:
     print("token: fake-private-value")
 elif args[:5]==["--readonly","--connect","qemu:///system","domstate","--domain"]:

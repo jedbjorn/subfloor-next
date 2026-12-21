@@ -31,6 +31,8 @@ mod questions;
 mod research;
 #[path = "sf/sprint.rs"]
 mod sprint;
+#[path = "sf/tailnet.rs"]
+mod tailnet;
 #[path = "sf/vault.rs"]
 mod vault;
 
@@ -117,6 +119,8 @@ enum Action {
     Maintenance(maintenance::Command),
     /// Inspect or edit a project's GitHub connection and optional CI policy
     Github(github::Settings),
+    /// Pair this server with your Tailscale login and route HTTPS to it
+    Tailnet(tailnet::Command),
     /// Keep provider tokens and other secrets sealed on this server (owner only)
     #[command(subcommand)]
     Vault(vault::Command),
@@ -632,6 +636,7 @@ async fn main() -> Result<()> {
         Action::Env(command) => command.build(&client, &base).await?,
         Action::Maintenance(command) => return command.execute(&client, &base).await,
         Action::Github(command) => command.build(&client, &base).await?,
+        Action::Tailnet(command) => return command.execute(&client, &base).await,
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),

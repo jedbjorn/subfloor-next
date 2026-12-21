@@ -440,7 +440,7 @@ async fn server(app: &App) -> Value {
         _ => "unknown",
     };
     json!({"device":local,"access":access,"managed":app.cfg.tailnet_host.is_some(),
-        "binding":bound,"command":format!("tailscale serve --bg {}",shell_arg(&path))})
+        "binding":bound,"route":path,"command":format!("tailscale serve --bg {}",shell_arg(&path))})
 }
 
 static CHECKS: Semaphore = Semaphore::const_new(2);
