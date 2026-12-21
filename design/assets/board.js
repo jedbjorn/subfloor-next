@@ -130,59 +130,106 @@
   var I = window.SubfloorIcons;
   (function () {
     if (!I) return;
-    var cols = ['done', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'locked', 'connected', 'you', 'warning', 'blocked'];
+    var glyphs = ['done', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'locked', 'connected'];
+    var COLS = { '': glyphs.concat(['warning', 'you', 'blocked']), a: glyphs.concat(['you', 'warning', 'blocked']) };
     function at(markup, z) {
       return markup.replace('class="st ', 'style="--st:' + z + 'px" class="st ').replace('class="sig ', 'style="--sg:' + (z + 2) + 'px;pointer-events:none" tabindex="-1" class="sig ');
     }
     Array.prototype.forEach.call(document.querySelectorAll('[data-set]'), function (host) {
-      var map = host.getAttribute('data-set') === 'b' ? 'b' : '';
-      var h = '<table class="sizes-t"><tr><th></th>' + cols.map(function () { return '<th></th>'; }).join('') + '<th>count</th></tr>';
+      var map = host.getAttribute('data-set'), cols = COLS[map];
+      var h = '<table class="sizes-t"><tr><th></th>' + cols.map(function () { return '<th></th>'; }).join('') + '<th colspan="2">counts</th></tr>';
       [[20, ''], [16, ''], [14, ''], [20, 'grey'], [16, 'grey'], [14, 'grey']].forEach(function (r) {
         h += '<tr class="' + r[1] + '"><td>' + r[0] + (r[1] ? ' grey' : ' px') + '</td>';
         cols.forEach(function (n) { h += '<td>' + at(I.statusMarkup(n, { map: map }), r[0]) + '</td>'; });
-        h += '<td>' + at(I.statusMarkup(map ? 'blocked' : 'you', { map: map, count: 2 }), r[0] + 2) + '</td></tr>';
+        h += '<td>' + at(I.statusMarkup('blocked', { map: map, count: 1 }), r[0] + 2) + '</td><td>' + at(I.statusMarkup('you', { map: map, count: 2 }), r[0] + 2) + '</td></tr>';
       });
       host.innerHTML = h + '</table>';
     });
+
+    /* The proof: each status drawn at 14 px on a 14 px canvas, then shown six times larger with hard pixels.
+       Grey comes from a filter, so what is compared is shape and weight, not hue. */
+    Array.prototype.forEach.call(document.querySelectorAll('[data-proof]'), function (host) {
+      var m = host.closest('[data-map]'), map = m ? m.getAttribute('data-map') : '';
+      var cs = getComputedStyle(host), v = function (n) { return cs.getPropertyValue('--' + n).trim(); };
+      var tone = { settled: v('settled'), quiet: v('dim'), info: v('blue-text'), warn: v('amber'), stop: v('danger'), news: v('ok') };
+      var fill = { warn: [v('amber-fill'), v('on-amber')], stop: [v('danger-fill'), v('on-danger')] };
+      host.getAttribute('data-proof').split(',').forEach(function (name) {
+        var st = I.status(name, map), inner, attrs = '';
+        if (st.level === 'attention') inner = I.SIGNS[st.icon]({ fill: fill[st.tone][0], on: fill[st.tone][1], rim: '' });
+        else { inner = I.GLYPHS[st.icon]; attrs = ' fill="none" stroke="' + tone[st.tone] + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'; }
+        var src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14"' + attrs + '>' + inner + '</svg>');
+        var fig = document.createElement('figure'), cv = document.createElement('canvas'), img = new Image();
+        cv.width = 14; cv.height = 14;
+        img.onload = function () { cv.getContext('2d').drawImage(img, 0, 0, 14, 14); };
+        img.src = src;
+        fig.appendChild(cv);
+        fig.insertAdjacentHTML('beforeend', '<figcaption>' + st.label + '</figcaption>');
+        host.appendChild(fig);
+      });
+    });
+
     var names = $('names');
     if (names) {
-      var order = ['done', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'locked', 'unlocked', 'connected', 'you', 'warning', 'blocked', 'count'];
+      var order = ['done', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'warning', 'locked', 'unlocked', 'connected', 'you', 'blocked', 'count'];
       names.innerHTML = order.map(function (n) {
-        if (n === 'count') return '<div class="nm">' + I.statusMarkup('you', { count: 2, label: '2 need you' }) + '<b>count</b><small>a sign with a number</small></div>';
+        if (n === 'count') return '<div class="nm nm-2">' + I.statusMarkup('blocked', { count: 1, label: '1 blocked' }) + I.statusMarkup('you', { count: 2, label: '2 need you' }) + '<b>count</b><small>a sign with a number</small></div>';
         var st = I.STATUS[n];
         return '<div class="nm">' + I.statusMarkup(n) + '<b>' + n + '</b><small>' + st.label + '</small></div>';
       }).join('');
     }
-    function cands(id, tone, list) {
+    var COL = { amber: 'var(--amber-fill)', warn: 'var(--amber)', red: 'var(--danger-fill)', dim: 'var(--dim)' };
+    function one(name, z, tone) {
+      var sign = name.indexOf('sign') === 0, zz = sign ? z + 2 : z;
+      return '<span style="display:inline-grid;width:' + zz + 'px;height:' + zz + 'px;color:' + COL[tone] + ';--on-sign:' + (tone === 'red' ? 'var(--on-danger)' : 'var(--on-amber)') + '">' + I.svg(name).replace('<svg', '<svg style="width:100%;height:100%"') + '</span>';
+    }
+    function card(c, row) {
+      return '<div class="cand' + (c[3] ? ' on' : '') + '">' + (c[3] ? '<span class="tick">In the set</span>' : '') + '<div class="sz">' + row + '</div><div class="sz g">' + row + '</div><b>' + c[1] + '</b><small>' + c[2] + '</small></div>';
+    }
+    // beside: a sign every candidate is drawn next to, [name, tone]
+    function cands(id, tone, list, beside) {
       var host = $(id); if (!host) return;
-      var col = { amber: 'var(--amber-fill)', red: 'var(--danger-fill)', dim: 'var(--dim)', redline: 'var(--danger)' }[tone];
-      var on = tone === 'red' ? 'var(--on-danger)' : 'var(--on-amber)';
-      host.innerHTML = list.map(function (c, i) {
-        var sign = c[0].indexOf('sign') === 0;
-        var row = [20, 16, 14].map(function (z) {
-          var zz = sign ? z + 2 : z;
-          return '<span style="display:inline-grid;width:' + zz + 'px;height:' + zz + 'px;color:' + col + ';--on-sign:' + on + '">' + I.svg(c[0]).replace('<svg', '<svg style="width:100%;height:100%"') + '</span>';
-        }).join('');
-        return '<div class="cand' + (c[3] ? ' on' : '') + '">' + (c[3] ? '<span class="tick">In the set</span>' : '') + '<div class="sz">' + row + '</div><div class="sz g">' + row + '</div><b>' + c[1] + '</b><small>' + c[2] + '</small></div>';
+      host.innerHTML = list.map(function (c) {
+        return card(c, [20, 16, 14].map(function (z) {
+          return beside ? '<span class="pr">' + one(c[0], z, tone) + one(beside[0], z, beside[1]) + '</span>' : one(c[0], z, tone);
+        }).join(''));
       }).join('');
     }
     cands('cand-you', 'amber', [
-      ['sign-you', 'A disc with !', 'Round, like the count in the header. Reads as "over to you".', 1],
-      ['sign-you-triangle', 'A triangle with !', 'The redline as drawn. But a triangle says warning, and A needs it for that.'],
+      ['sign-you', 'A triangle with !', 'Three corners against the stop sign\'s eight. Drawn wider than the stop sign, with its point a little higher, so the two weigh the same.', 1],
+      ['sign-you-disc', 'A disc with !', 'Mapping A. At list size the disc and the stop sign are two round shapes of one width.'],
       ['sign-you-nested', 'A triangle in a disc', 'Two containers. The mark inside is 6 px at list size and fills in.'],
       ['sign-you-person', 'A disc with a person', 'Says "you" outright, but it looks like an account button.']
     ]);
     cands('cand-blocked', 'red', [
-      ['sign-blocked', 'A stop sign', 'Eight sides, flat on top. Still not a disc at 14 px, and darker in grey.', 1],
+      ['sign-blocked', 'A stop sign', 'Eight sides, flat on top, darker than the triangle in grey. Unchanged.', 1],
       ['sign-blocked-square', 'A square', 'The clearest silhouette, but it reads as an app icon or a stop button.'],
-      ['sign-blocked-circle', 'A disc', 'Mapping B. Same outline as needs you: only colour and the mark differ.'],
+      ['sign-blocked-circle', 'A disc', 'Round, like a notification dot. It needs its colour to say stop.'],
       ['arrow-bar', 'The bare arrow', 'The redline as drawn. A plain glyph for the most serious state: too quiet.']
     ]);
+    cands('cand-warning', 'warn', [
+      ['asterisk', 'An asterisk', '"With an asterisk": it works, but read the note. Six open arms, no outline and no "!", so it is neither the sign nor its mark.', 1],
+      ['diamond', 'A hollow diamond', 'The caution road sign. But it is a third outline with a mark in it: a quiet sign, and from above a triangle.'],
+      ['squiggle', 'A squiggle', 'An editor\'s warning underline. Slight at 14 px, and it means little without the text above it.'],
+      ['bang', 'A bare !', 'The needs-you mark without its triangle: two statuses that differ only by a container.']
+    ], ['sign-you', 'amber']);
     cands('cand-waiting', 'dim', [
       ['hourglass', 'An hourglass', 'Unmistakable, and no ring, so it cannot be taken for a sign.', 1],
       ['dots', 'Three dots', 'Quietest, but it is the "more" menu everywhere else.'],
       ['clock', 'A clock', 'A ring with something in it: too close to level 3.']
     ]);
+    (function () {
+      var host = $('cand-count'); if (!host) return;
+      var z = 'style="--sg:22px;pointer-events:none" tabindex="-1" class="sig ';
+      var red = I.statusMarkup('blocked', { count: 1 }).replace('class="sig ', z);
+      host.innerHTML = [
+        ['', 'A number in the triangle', 'The outline is still the kind, and both counts are made the same way: a sign with a number in it.', 1,
+          I.statusMarkup('you', { count: 2 }).replace('class="sig ', z)],
+        ['', 'The triangle, number beside', 'Holds any number, but it is two objects where the red count is one, and half as wide again.', 0,
+          '<span class="beside">' + I.statusMarkup('you').replace('class="sig ', z) + '2</span>'],
+        ['', 'A round count', 'The first redline. Beside the red count, in grey, it is the stop sign again: the reason the disc went.', 0,
+          I.statusMarkup('you', { count: 2, map: 'a' }).replace('class="sig ', z)]
+      ].map(function (c) { return card(c, red + c[4]); }).join('');
+    })();
     I.sync(document);
     if (I.sides) I.sides(document);
   })();
@@ -246,7 +293,7 @@
     ['Ink', [['ink', 'Text'], ['dim', 'Secondary, labels'], ['faint', 'Meta, codes at rest']]],
     ['Blue', [['blue-hi', 'Floor slab'], ['blue', 'Accent: pills, active tab'], ['blue-lo', 'Structure slab, pill edge']]],
     ['Sunset', [['sunset', 'The light: datum, lit edge, live'], ['sunset-lo', 'Shade of the lit edge']]],
-    ['Status', [['settled', 'Done: the grey check'], ['blue-text', 'In motion: review, sent back'], ['amber-fill', 'Needs you, warning'], ['danger-fill', 'Blocked, failed'], ['ok', 'News only (proposal)']]]
+    ['Status', [['settled', 'Done: the grey check'], ['blue-text', 'In motion: review, sent back'], ['amber-fill', 'Needs you: the sign'], ['amber', 'Warning: the glyph'], ['danger-fill', 'Blocked, failed'], ['ok', 'News only (proposal)']]]
   ];
   function parse(c) {
     c = c.trim();
@@ -295,6 +342,7 @@
     ['Needs you, the sign', 'amber-fill', 'panel', 'solid shape', 3, 'amber-rim'],
     ['Needs you, its mark', 'on-amber', 'amber-fill', 'cut-out', 3],
     ['Needs you, the label', 'amber', ['amber-fill:13', 'raised'], 'text'],
+    ['Warning', 'amber', 'panel', 'glyph', 3],
     ['Blocked, the sign', 'danger-fill', 'panel', 'solid shape', 3],
     ['Blocked, its mark', 'on-danger', 'danger-fill', 'cut-out', 3],
     ['Blocked, the label', 'danger', ['danger-fill:13', 'raised'], 'text']
