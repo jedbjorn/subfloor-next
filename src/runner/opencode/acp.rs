@@ -1,6 +1,6 @@
 //! A single outstanding ACP request. Never dispatch client tools, expose
 //! arbitrary provider errors or accept a result on behalf of another ID.
-use super::forms::Forms;
+use super::{forms::Forms, lead::Daemon};
 use crate::{
     runner::{Job, Progress, process::Interactive},
     steering,
@@ -543,7 +543,9 @@ impl Answer {
             }
             Some("config_option_update") => selected(&update["configOptions"], model)?,
             Some("tool_call") => {
-                if update["name"] != "question" {
+                // The daemon's own tools report their own progress.
+                let name = update["name"].as_str().unwrap_or_default();
+                if name != "question" && !name.starts_with("subfloor_") {
                     progress.note("OpenCode is working with project files");
                 }
                 self.text.clear();
@@ -578,6 +580,7 @@ pub(super) async fn prompt(
     host: &str,
     job: &Job,
     progress: &Progress,
+    daemon: &mut Daemon,
 ) -> Result<(String, Value)> {
     let inbox = job.inbox.as_ref();
     let mut id = 4;
@@ -611,6 +614,10 @@ pub(super) async fn prompt(
             let frame = tokio::select! {
                 biased;
                 frame=cli.recv()=>frame?,
+                served=daemon.serve(progress), if daemon.offered()=>{
+                    served?;
+                    continue;
+                }
                 reply=forms.reply(), if forms.waiting()=>{
                     forms.send(cli, job, reply?).await?;
                     continue;
@@ -648,9 +655,12 @@ pub(super) async fn prompt(
                 spend(&mut usage, &r["usage"]);
                 break r;
             }
+            daemon.screen(&frame)?;
             forms.update(job, &frame, sid).await?;
             answer.update(&frame, sid, model, progress)?;
         };
+        // OpenCode waits for no tool answer once its prompt has ended.
+        daemon.abandon();
         let cancelled = response["stopReason"] == "cancelled" && interrupt.is_some();
         // OpenCode 2.6.3 stops the prompt on decline. Checkpoint the
         // validated decision without issuing another session/prompt.

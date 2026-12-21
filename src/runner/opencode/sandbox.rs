@@ -4,7 +4,7 @@
 //! executable as the sandbox entrypoint) on the sandbox loopback, which
 //! carries bytes to the vault key proxy's socket. OpenCode holds a run token,
 //! never a provider key.
-use super::{Launch, forward};
+use super::{Launch, forward, lead};
 use crate::{
     questions,
     runner::{Job, process},
@@ -150,17 +150,23 @@ impl Launch {
         cwd: &Path,
         scratch: &Path,
         data: &Path,
-        model: &str,
         job: &Job,
         account: &Account,
+        daemon: &lead::Daemon,
     ) -> Result<Command> {
+        let model = job
+            .model
+            .as_deref()
+            .context("Choose an OpenCode provider/model")?;
         let ask = job.kind == "ask";
         let token = self.token(account)?;
         let config = scratch.join("opencode.json");
-        fs::write(
-            &config,
-            serde_json::to_vec(&settings(account, model, ask, questions::enabled(job))?)?,
-        )?;
+        let base = settings(account, model, ask, questions::enabled(job))?;
+        let mut generated = base.clone();
+        daemon.configure(&mut generated);
+        fs::write(&config, serde_json::to_vec(&generated)?)?;
+        let written: Value = serde_json::from_slice(&fs::read(&config)?)?;
+        ensure!(daemon.confirm(&written, &base), lead::POSTURE);
         let mut cmd = offline();
         cmd.args(["--tmpfs", "/home/agent", "--ro-bind"])
             .arg(&self.binary)
@@ -227,6 +233,10 @@ impl Launch {
         // stays off disk, off the command line and out of JSONL; it is
         // revoked when the run ends.
         .env("SF_PROXY_TOKEN", token.as_str());
+        if let Some(tools) = daemon.token() {
+            // Like the run token: off disk and revoked when the run ends.
+            cmd.env(lead::TOKEN_ENV, tools);
+        }
         Ok(cmd)
     }
 }

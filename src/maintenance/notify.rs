@@ -18,6 +18,9 @@ pub(super) struct Profile {
     owner: String,
     #[serde(skip)]
     pub(super) pin: Vec<u8>,
+    /// The paired address the alert opens, with its Serve port.
+    #[serde(skip)]
+    address: String,
 }
 
 fn identifier(value: &str) -> bool {
@@ -55,10 +58,12 @@ impl Profile {
 pub(super) fn profile(app: &App) -> Result<Profile, &'static str> {
     let path = std::env::var_os("SF_NTFY_CONFIG").ok_or("unconfigured")?;
     let access = app.access();
-    let host = access.host.ok_or("unpaired")?;
-    Profile::open(app, path.into())
-        .filter(|p| p.host == host && p.owner == access.owner)
-        .ok_or("invalid")
+    let address = access.address().ok_or("unpaired")?;
+    let mut profile = Profile::open(app, path.into())
+        .filter(|p| access.host.as_ref() == Some(&p.host) && p.owner == access.owner)
+        .ok_or("invalid")?;
+    profile.address = address;
+    Ok(profile)
 }
 
 #[derive(Deserialize)]
@@ -182,7 +187,7 @@ impl Profile {
             "deployment" => "Maintenance needs my deployment",
             _ => return None,
         };
-        let mut click = format!("https://{}/?review={run}", self.host);
+        let mut click = format!("https://{}/?review={run}", self.address);
         if kind == "deployment" {
             click.push_str("&integration=1");
         }

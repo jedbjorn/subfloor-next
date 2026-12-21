@@ -1166,3 +1166,138 @@ async fn research_route_takes_only_its_own_lease_kind() {
     )
     .await;
 }
+
+/// A stand-in tool server: a fixed tool list and an echoing call.
+struct Echo;
+
+impl ToolServer for Echo {
+    fn answer(&self, message: Value) -> Pin<Box<dyn Future<Output = Option<Value>> + Send + '_>> {
+        Box::pin(async move {
+            let tools = || serde_json::json!([{"name":"subfloor_docs"}]);
+            match crate::research::mcp::parse(message, "subfloor", tools, |_| true) {
+                crate::research::mcp::Message::Answer(answer) => answer,
+                crate::research::mcp::Message::Call(call) => Some(
+                    crate::research::mcp::tool_result(call.id, &call.name, false),
+                ),
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn lead_route_takes_only_its_own_lease_kind() {
+    use crate::research::{child::Child, web};
+    let r = rig().await;
+    r.add("deepseek", None, None, KEY);
+    let ttl = Duration::from_secs(60);
+    let server: Arc<dyn ToolServer> = Arc::new(Echo);
+    let weak = || Arc::downgrade(&server);
+    // Owner runs only, as for provider and research leases.
+    assert!(
+        r.proxy
+            .tools_lease("someone@example.test", Route::Lead, weak(), ttl)
+            .is_none()
+    );
+    let lead = r
+        .proxy
+        .tools_lease(LOCAL, Route::Lead, weak(), ttl)
+        .unwrap();
+    let child = Arc::new(Child::client(web::Run::new(None).unwrap()));
+    let research = r
+        .proxy
+        .research_lease(LOCAL, Arc::downgrade(&child), ttl)
+        .unwrap();
+    let provider = r.lease("deepseek", None, None);
+    let token = lead.token().expose().to_owned();
+    assert!(token.starts_with("sfl_") && token.len() == 47);
+    let mcp = |path: &'static str, bearer: Option<&str>, body: &str| {
+        let req = r.request(Method::POST, path).body(body.to_owned());
+        match bearer {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        }
+        .send()
+    };
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    // No token, another kind's token, a forged one: the fixed 401.
+    let forged = format!("sfl_{}", "A".repeat(43));
+    for bearer in [
+        None,
+        Some(provider.token().expose()),
+        Some(research.token().expose()),
+        Some("sfl_short"),
+        Some(forged.as_str()),
+    ] {
+        fixed(
+            mcp(LEAD_PATH, bearer, list).await.unwrap(),
+            401,
+            BAD_LEAD_TOKEN,
+        )
+        .await;
+    }
+    // A lead token opens neither the research route nor a provider route.
+    fixed(
+        mcp(RESEARCH_PATH, Some(&token), list).await.unwrap(),
+        401,
+        BAD_RESEARCH_TOKEN,
+    )
+    .await;
+    let resp = r
+        .request(Method::POST, "/deepseek/chat/completions")
+        .bearer_auth(&token)
+        .body(r#"{"stream":true}"#)
+        .send()
+        .await
+        .unwrap();
+    fixed(resp, 401, BAD_TOKEN).await;
+    assert_eq!(r.hits(), 0);
+    assert!(!lead.listed() && !research.listed());
+    let stream = r
+        .request(Method::GET, LEAD_PATH)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    fixed(stream, 405, LEAD_METHOD).await;
+    let big = "x".repeat(MAX_MCP_BODY + 1);
+    fixed(
+        mcp(LEAD_PATH, Some(&token), &big).await.unwrap(),
+        413,
+        LEAD_BODY,
+    )
+    .await;
+    assert!(!lead.listed());
+    let tools = mcp(LEAD_PATH, Some(&token), list).await.unwrap();
+    assert_eq!(tools.status(), 200);
+    let tools: Value = tools.json().await.unwrap();
+    assert_eq!(tools["result"]["tools"][0]["name"], "subfloor_docs");
+    assert!(lead.listed() && !research.listed());
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"subfloor_docs","arguments":{}}}"#;
+    let answer: Value = mcp(LEAD_PATH, Some(&token), call)
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(answer["result"]["content"][0]["text"], "subfloor_docs");
+    // The route dies with the lease, and with the run's server.
+    drop(lead);
+    fixed(
+        mcp(LEAD_PATH, Some(&token), list).await.unwrap(),
+        401,
+        BAD_LEAD_TOKEN,
+    )
+    .await;
+    let again = r
+        .proxy
+        .tools_lease(LOCAL, Route::Lead, weak(), ttl)
+        .unwrap();
+    let token = again.token().expose().to_owned();
+    drop(server);
+    fixed(
+        mcp(LEAD_PATH, Some(&token), list).await.unwrap(),
+        401,
+        BAD_LEAD_TOKEN,
+    )
+    .await;
+}

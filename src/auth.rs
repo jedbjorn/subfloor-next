@@ -1,4 +1,4 @@
-use crate::{Api, App, denied};
+use crate::{Api, App, connections::Access, denied};
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -51,6 +51,13 @@ fn loopback(host: &str) -> bool {
         })
 }
 
+// Serve forwards the Host the browser sent: the bare name on 443 and
+// `name:port` on any other port. Only the paired address in that exact form
+// passes, so the right name on another port is refused; Origin is pinned below.
+fn paired(access: &Access, forwarded: &str) -> bool {
+    access.address().as_deref() == Some(forwarded)
+}
+
 // Only the private Unix socket is a proxy target. Never elevate a forwarded
 // login (or a forwarded request without one) to the loopback owner.
 pub async fn identify(
@@ -74,7 +81,7 @@ pub async fn identify(
             (Some(name), None) => name.to_str().map_err(|_| denied())?,
             _ => return Err(denied()),
         };
-        if access.host.as_deref() != Some(host) {
+        if !paired(&access, host) {
             return Err(denied());
         }
         let Some(login) = headers
@@ -153,7 +160,43 @@ pub async fn identify(
 
 #[cfg(test)]
 mod tests {
-    use super::loopback;
+    use super::{Access, loopback, paired};
+
+    #[test]
+    fn only_the_paired_address_exactly() {
+        let at = |port| Access {
+            owner: "tester@example.com".into(),
+            host: Some("box.example.ts.net".into()),
+            port,
+        };
+        for (access, host) in [
+            (at(None), "box.example.ts.net"),
+            (at(Some(443)), "box.example.ts.net"),
+            (at(Some(8443)), "box.example.ts.net:8443"),
+        ] {
+            assert!(paired(&access, host), "{host}");
+        }
+        for (access, host) in [
+            (at(None), "box.example.ts.net:443"),
+            (at(None), "box.example.ts.net:8443"),
+            (at(None), "box.example.ts.net."),
+            (at(None), "other.example.ts.net"),
+            (at(Some(8443)), "box.example.ts.net"),
+            (at(Some(8443)), "box.example.ts.net:443"),
+            (at(Some(8443)), "box.example.ts.net:10443"),
+            (at(Some(8443)), "box.example.ts.net:08443"),
+            (at(Some(8443)), "other.example.ts.net:8443"),
+            (at(Some(8443)), "localhost:8443"),
+            (at(Some(8443)), ""),
+        ] {
+            assert!(!paired(&access, host), "{host}");
+        }
+        let unpaired = Access {
+            host: None,
+            ..at(Some(8443))
+        };
+        assert!(!paired(&unpaired, "localhost") && !paired(&unpaired, ""));
+    }
 
     #[test]
     fn any_port_on_a_loopback_name_only() {

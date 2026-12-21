@@ -254,3 +254,13 @@ def exercise(h, project, fresh):
     assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
     print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs: six per turn, "
           "duplicates and bad queries refused", flush=True)
+
+    # OpenCode leads call it over the key proxy's lead route.
+    walk = turn("Walk me through setup. DOCS_TOOL first run", role="ADM", selection=opencode.DEV)
+    assert walk["provider"] == "opencode" and walk["answer"].endswith(" Guide: " + FIRST_RUN), walk["answer"]
+    builder = turn("DOCS_TOOL live drive", role="DEV", selection=opencode.DEV)
+    assert builder["answer"].endswith(" Guide: " + LIVE), builder["answer"]
+    bounds = turn("DOCS_BOUNDS", role="DEV", selection=opencode.DEV)
+    assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
+    print("✓ OpenCode ADM and DEV leads look the manual up with subfloor_docs over the key proxy's lead "
+          "route: six per turn, duplicates and bad queries refused", flush=True)

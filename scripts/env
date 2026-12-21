@@ -16,7 +16,15 @@ if ! command -v initdb >/dev/null; then
 fi
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
 export SF_STATE="${SF_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next}"
-export SF_PORT="${SF_PORT:-39170}"
+# An explicit SF_PORT wins. Otherwise use the port a first start stored when
+# 39170 was taken, else 39170. SF_PORT_DEFAULT marks a port nobody chose.
+sf_port() {
+    if [[ -n ${SF_PORT:-} && ${SF_PORT_DEFAULT:-} != 1 ]]; then return; fi
+    SF_PORT=39170
+    if [[ -r $SF_STATE/port && $(<"$SF_STATE/port") =~ ^[1-9][0-9]{3,4}$ ]]; then SF_PORT=$(<"$SF_STATE/port"); fi
+    export SF_PORT SF_PORT_DEFAULT=1
+}
+sf_port
 SF_VERSION=0.3.3
 export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
 if [[ -x "$PWD/bin/subfloord" ]]; then

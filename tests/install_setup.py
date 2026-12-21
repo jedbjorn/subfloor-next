@@ -78,7 +78,9 @@ case $1 in
           echo "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action." ;;
   stop) if [[ -e $d/.local/foreign ]]; then echo "Daemon PID 1 does not match SF_STATE and SF_PORT." >&2; exit 1; fi
         [[ -e $d/.local/stubborn ]] || rm -f "$d/.local/up" ;;
-  start) touch "$d/.local/up" ;;
+  start) touch "$d/.local/up"
+         # Another app holds 39170: the first start stores the port it took instead.
+         if [[ -e $d/.local/taken ]]; then echo 39172 > "$SF_STATE/port"; fi ;;
 esac
 exit 0'''
 BUILD = r'''d=$(dirname "$0")/..
@@ -194,15 +196,23 @@ def builds(commands):
     tagged = tailscale(Tags=["tag:server"])
     expect(run("--yes", commands=tagged, prepare=checkout(100)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running on this server only.",
-        "This device is tagged. To open it from your tailnet, run with your Tailscale login:",
-        "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN", *tail])
+        "This device is tagged. To open it from your tailnet, run:",
+        "  ./scripts/subfloor cli tailnet", *tail])
     # A tagged server paired from the terminal keeps its pairing in serve.json.
     expect(run("--yes", commands=tagged, prepare=checkout(100, paired)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
         *tail])
+    # Paired beside another app on 443: the stored port is part of the address.
+    beside = '{"owner": "owner@example.test", "host": "box.tail0000.ts.net", "port": 8444}'
+    expect(run("--yes", commands=tagged, prepare=checkout(100, beside)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net:8444",
+        *tail])
     # Tailscale that is installed but signed out is the same as none: the tunnel line.
     out = {**commands, "tailscale": "echo '{\"BackendState\": \"NeedsLogin\"}'"}
     expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
+    moved = [line.replace("39170", "39172") for line in tunnel]
+    expect(run("--yes", commands=out, prepare=checkout(100, flags=("taken",))), 0,
+           [HEADLESS, "Using the existing build.", *moved, *tail])
     # A desktop session just gets the local address.
     expect(run("--yes", "--host-only", display=True, commands=user, prepare=checkout(100)), 0, [
         "Using the existing build.", "Subfloor is running at http://127.0.0.1:39170", *tail])
@@ -361,6 +371,7 @@ def check():
     ])
     builds(tools(**rust_pkg))
     web_build()
+    local_port()
     expect(run("--bogus"), 2, ["Usage: scripts/subfloor setup [--yes] [--host-only|--desktop] [--dry-run]"])
     print("✓ Setup finds missing tools, maps Arch, Debian and Fedora packages, confirms once and never hangs", flush=True)
     print("✓ Setup names a stale Arch package database, times each build stage, keeps a current hand build "
@@ -369,6 +380,67 @@ def check():
           "restores it after a failed build and skips npm ci while the lockfile is unchanged", flush=True)
     print("✓ Setup prints the exact first-access step: local address, tailnet pairing, tagged device or ssh tunnel, "
           "and a Vault step for OpenCode alone", flush=True)
+
+
+# A stand-in daemon: a copy of Python whose sitecustomize answers /api/status on SF_PORT,
+# so scripts/subfloor's own process and port checks hold. Never contacts the network.
+DAEMON = r'''import http.server, json, os, sys
+if sys.executable.endswith("/subfloord"):
+    class Status(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"running": 0, "action_needed": 0}).encode()
+            self.send_response(200 if self.path == "/api/status" else 404)
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *args):
+            pass
+    http.server.HTTPServer(("127.0.0.1", int(os.environ["SF_PORT"])), Status).serve_forever()
+'''
+
+
+def local_port():
+    """Default port free, default taken (another port is stored and kept), explicit SF_PORT wins.
+    Runs in a private network namespace so no real local server is touched."""
+    if subprocess.run(["unshare", "-rn", "true"], capture_output=True).returncode != 0:
+        print("- Skipped the local port check: no unprivileged network namespace", flush=True)
+        return
+    with tempfile.TemporaryDirectory(prefix="subfloor-port-") as tmp:
+        tmp = Path(tmp)
+        tree, state, web, site = tmp / "tree", tmp / "state", tmp / "web", tmp / "site"
+        for path in (tree / "scripts", tree / "bin", web, site):
+            path.mkdir(parents=True)
+        state.mkdir(mode=0o700)
+        for name in ("scripts/subfloor", "scripts/env"):
+            shutil.copy2(ROOT / name, tree / name)
+        shutil.copy2(shutil.which("python3"), tree / "bin/subfloord")
+        (site / "sitecustomize.py").write_text(DAEMON)
+        (web / "index.html").write_text("<html></html>")
+        script = r'''set -e
+ip link set lo up
+sf() { env "$@" scripts/subfloor "${cmd[@]}" 2>&1; }
+cmd=(start); sf; cmd=(stop); sf; ls "$SF_STATE"
+python3 -c 'import socket, time; s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 39170)); s.listen(); time.sleep(60)' &
+holder=$!; sleep .3
+cmd=(start); sf; cat "$SF_STATE/port"; cmd=(stop); sf
+kill $holder; wait $holder 2>/dev/null || true
+cmd=(start); sf; cmd=(status); sf; cmd=(stop); sf
+cmd=(start); sf SF_PORT=39180; cmd=(stop); sf SF_PORT=39180; cat "$SF_STATE/port"'''
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "SF_STATE": str(state), "SF_WEB": str(web),
+               "SF_DATABASE_URL": "postgresql:///unused", "PYTHONHOME": "/usr", "PYTHONPATH": str(site),
+               "LC_ALL": "C"}
+        out = subprocess.run(["unshare", "-rn", "bash", "-c", script], cwd=tree, env=env, text=True,
+                             capture_output=True, timeout=60)
+        assert out.stdout.splitlines() == [
+            "Subfloor is running at http://127.0.0.1:39170", "Stopped Subfloor.",
+            "daemon.log",
+            "Subfloor is running at http://127.0.0.1:39172", "39172", "Stopped Subfloor.",
+            "Subfloor is running at http://127.0.0.1:39172",
+            "Subfloor is running at http://127.0.0.1:39172: 0 running, 0 need action.", "Stopped Subfloor.",
+            "Subfloor is running at http://127.0.0.1:39180", "Stopped Subfloor.", "39172",
+        ], (out.stdout, out.stderr)
+    print("✓ The local port is 39170 when free; otherwise a free one is stored once and kept, "
+          "and SF_PORT still wins", flush=True)
 
 
 if __name__ == "__main__":

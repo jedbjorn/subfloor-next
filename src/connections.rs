@@ -41,15 +41,25 @@ pub fn routes() -> Router<App> {
 pub struct Access {
     pub owner: String,
     pub host: Option<String>,
+    /// The Serve HTTPS port when another app already uses 443. Absent means 443.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 impl Access {
+    /// The paired address as a browser sends it in Host: the bare name on 443.
+    pub fn address(&self) -> Option<String> {
+        Some(address(self.host.as_deref()?, self.port.unwrap_or(443)))
+    }
+
     pub fn load(cfg: &Config) -> Result<Self> {
         let file = cfg.state.join("serve.json");
         if cfg.tailnet_host.is_none() && file.try_exists()? {
             let saved: Self = serde_json::from_slice(&fs::read(file)?)?;
             ensure!(
-                saved.host.as_deref().is_none_or(valid_host) && valid_login(&saved.owner),
+                saved.host.as_deref().is_none_or(valid_host)
+                    && saved.port != Some(0)
+                    && valid_login(&saved.owner),
                 "Check the Tailscale settings in serve.json"
             );
             return Ok(saved);
@@ -57,6 +67,7 @@ impl Access {
         Ok(Self {
             host: cfg.tailnet_host.clone(),
             owner: cfg.owner.clone(),
+            port: None,
         })
     }
 
@@ -75,6 +86,14 @@ impl Access {
         *access = self;
         app.markdown.disconnect();
         Ok(())
+    }
+}
+
+fn address(host: &str, port: u16) -> String {
+    if port == 443 {
+        host.to_owned()
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -349,6 +368,29 @@ struct Device {
     login: Option<String>,
     /// Owned by tags, not a user: only the server's terminal can name the owner.
     tagged: bool,
+    /// Tailnet users with a device of their own, for a tagged server's owner to pick from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    logins: Vec<String>,
+}
+
+/// The distinct logins of users who own at least one untagged device. Tagged
+/// devices belong to a pseudo user without a login, so they never count.
+fn logins(info: &Value) -> Vec<String> {
+    let peers = info["Peer"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.values());
+    let mut found: Vec<String> = std::iter::once(&info["Self"])
+        .chain(peers)
+        .filter(|device| !device["Tags"].as_array().is_some_and(|t| !t.is_empty()))
+        .filter_map(|device| device["UserID"].as_u64())
+        .filter_map(|id| info["User"][id.to_string()]["LoginName"].as_str())
+        .filter(|login| valid_login(login))
+        .map(String::from)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 fn identity(info: &Value) -> Device {
@@ -383,6 +425,9 @@ fn identity(info: &Value) -> Device {
             .filter(|s| valid_login(s))
             .map(String::from);
     }
+    if device.tagged {
+        device.logins = logins(info);
+    }
     device
 }
 
@@ -416,8 +461,11 @@ fn shell_arg(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-fn binding(status: &Value, host: &str, path: &str) -> &'static str {
-    let listener = format!("{host}:443");
+/// Where the search for a free HTTPS port starts when 443 is in use.
+const FIRST_PORT: u16 = 8443;
+
+fn binding(status: &Value, host: &str, path: &str, port: u16) -> &'static str {
+    let listener = format!("{host}:{port}");
     if status["AllowFunnel"][&listener] == true {
         return "public";
     }
@@ -425,27 +473,119 @@ fn binding(status: &Value, host: &str, path: &str) -> &'static str {
     if route["Proxy"] == path {
         return "connected";
     }
-    if !route.is_null() || !status["TCP"]["443"].is_null() {
+    let tcp = port.to_string();
+    let foreground = status["Foreground"]
+        .as_object()
+        .is_some_and(|sessions| sessions.values().any(|c| !c["TCP"][&tcp].is_null()));
+    if !route.is_null() || !status["TCP"][&tcp].is_null() || foreground {
         return "in_use";
     }
     "missing"
+}
+
+/// TCP ports something on this machine listens on beyond loopback. Serve
+/// would take their tailnet traffic without an error, so they count as used.
+fn exposed() -> Vec<u16> {
+    ["/proc/net/tcp", "/proc/net/tcp6"]
+        .iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .flat_map(|table| listeners(&table))
+        .collect()
+}
+
+fn listeners(table: &str) -> Vec<u16> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().skip(1);
+            let (local, state) = (fields.next()?, fields.nth(1)?);
+            let (ip, port) = local.split_once(':')?;
+            let loopback = match ip.len() {
+                8 => ip.ends_with("7F"),
+                32 => {
+                    ip == "00000000000000000000000001000000"
+                        || (ip.starts_with("0000000000000000FFFF0000") && ip.ends_with("7F"))
+                }
+                _ => false,
+            };
+            (state == "0A" && !loopback)
+                .then(|| u16::from_str_radix(port, 16).ok())
+                .flatten()
+        })
+        .collect()
+}
+
+/// Ports Serve already uses for anything other than this server's socket,
+/// plus `exposed` ports.
+fn used(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Vec<u16> {
+    let mut ports: Vec<u16> = std::iter::once(&status["TCP"])
+        .chain(
+            status["Foreground"]
+                .as_object()
+                .into_iter()
+                .flat_map(|f| f.values().map(|c| &c["TCP"])),
+        )
+        .filter_map(Value::as_object)
+        .flat_map(|tcp| tcp.keys().filter_map(|p| p.parse().ok()))
+        .chain(exposed.iter().copied())
+        .filter(|p| binding(status, host, path, *p) != "connected")
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+/// This socket's existing route first, then 443, then the first free port
+/// counting up from FIRST_PORT, so the same machine always gets the same answer.
+fn choose(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Option<u16> {
+    let own = status["Web"].as_object().and_then(|web| {
+        web.iter()
+            .filter_map(|(listener, _)| {
+                listener.strip_prefix(host)?.strip_prefix(':')?.parse().ok()
+            })
+            .filter(|p| binding(status, host, path, *p) == "connected")
+            .min_by_key(|p| *p != 443)
+    });
+    let taken = used(status, host, path, exposed);
+    own.or_else(|| {
+        std::iter::once(443)
+            .chain(FIRST_PORT..=u16::MAX)
+            .find(|p| !taken.contains(p))
+    })
+}
+
+fn command(path: &str, port: u16) -> String {
+    let https = if port == 443 {
+        String::new()
+    } else {
+        format!("--https={port} ")
+    };
+    format!("tailscale serve --bg {https}{}", shell_arg(path))
 }
 
 async fn server(app: &App) -> Value {
     let local = device().await;
     let access = app.access();
     let path = format!("unix:{}", app.cfg.state.join("serve.sock").display());
-    let bound = match access.host.as_ref().or(local.host.as_ref()) {
-        Some(host) if local.state == "connected" => {
-            match tailscale(&["serve", "status", "--json"]).await {
-                Ok(info) => binding(&info, host, &path),
-                Err(_) => "unknown",
-            }
+    let host = access.host.as_ref().or(local.host.as_ref());
+    // Paired: its own port. Unpaired: the port pairing would use now.
+    let (mut port, mut bound, mut taken) = (Some(access.port.unwrap_or(443)), "unknown", vec![]);
+    if let Some(host) = host
+        && local.state == "connected"
+        && let Ok(info) = tailscale(&["serve", "status", "--json"]).await
+    {
+        let open = exposed();
+        if access.host.is_none() {
+            port = choose(&info, host, &path, &open);
         }
-        _ => "unknown",
-    };
+        bound = port.map_or("in_use", |p| binding(&info, host, &path, p));
+        taken = used(&info, host, &path, &open);
+    }
     json!({"device":local,"access":access,"managed":app.cfg.tailnet_host.is_some(),
-        "binding":bound,"route":path,"command":format!("tailscale serve --bg {}",shell_arg(&path))})
+        "binding":bound,"route":path,"port":port,"used":taken,
+        "address":host.zip(port).map(|(h, p)| address(h, p)),
+        "command":command(&path, port.unwrap_or(443))})
 }
 
 static CHECKS: Semaphore = Semaphore::const_new(2);
@@ -578,6 +718,9 @@ struct Pair {
     host: String,
     #[serde(default)]
     login: String,
+    /// The Serve HTTPS port; absent means 443.
+    #[serde(default)]
+    port: Option<u16>,
 }
 async fn pair(
     State(app): State<App>,
@@ -616,9 +759,20 @@ async fn pair(
                 "This Tailscale login already has a separate invitation or membership.",
             ));
         }
+        let port = req.port.unwrap_or(443);
+        if port == 0 {
+            return Err(bad("Use an HTTPS port from 1 to 65535."));
+        }
+        let path = format!("unix:{}", app.cfg.state.join("serve.sock").display());
+        if let Ok(info) = tailscale(&["serve", "status", "--json"]).await
+            && used(&info, &req.host, &path, &exposed()).contains(&port)
+        {
+            return Err(conflict("That HTTPS port already serves something else."));
+        }
         Access {
             owner: req.login,
             host: Some(req.host),
+            port: (port != 443).then_some(port),
         }
         .set(&app, None)
     } else {
@@ -628,6 +782,7 @@ async fn pair(
         Access {
             owner: app.cfg.owner.clone(),
             host: None,
+            port: None,
         }
         .set(&app, Some(&req.host))
     }
@@ -701,7 +856,62 @@ async fn open(
 
 #[cfg(test)]
 mod tests {
-    use super::claude_expiry;
+    use super::{choose, claude_expiry, listeners, logins, used};
+    use serde_json::json;
+
+    const SOCK: &str = "unix:/state/serve.sock";
+    const HOST: &str = "box.example.ts.net";
+
+    fn web(routes: &[(u16, &str)]) -> serde_json::Value {
+        let tcp: serde_json::Map<_, _> = routes
+            .iter()
+            .map(|(p, _)| (p.to_string(), json!({"HTTPS":true})))
+            .collect();
+        let web: serde_json::Map<_, _> = routes
+            .iter()
+            .map(|(p, to)| {
+                (
+                    format!("{HOST}:{p}"),
+                    json!({"Handlers":{"/":{"Proxy":to}}}),
+                )
+            })
+            .collect();
+        json!({"TCP":tcp,"Web":web})
+    }
+
+    #[test]
+    fn serve_port_is_443_when_free_then_the_next_free_one_upward() {
+        let other = "http://127.0.0.1:3000";
+        assert_eq!(choose(&json!({}), HOST, SOCK, &[]), Some(443));
+        assert_eq!(choose(&web(&[(8804, other)]), HOST, SOCK, &[]), Some(443));
+        let taken = web(&[(443, other), (8443, other), (8804, other)]);
+        assert_eq!(choose(&taken, HOST, SOCK, &[]), Some(8444));
+        assert_eq!(choose(&taken, HOST, SOCK, &[8444, 8445]), Some(8446));
+        assert_eq!(used(&taken, HOST, SOCK, &[22]), [22, 443, 8443, 8804]);
+        // Its own route is found again on any port and is never "used".
+        let own = web(&[(443, other), (9000, SOCK)]);
+        assert_eq!(choose(&own, HOST, SOCK, &[]), Some(9000));
+        assert_eq!(used(&own, HOST, SOCK, &[]), [443]);
+        // A foreground `tailscale serve` session holds its port too.
+        let foreground = json!({"TCP":{"443":{"HTTPS":true}},"Foreground":{"s":{"TCP":{"8443":{"HTTPS":true}}}}});
+        assert_eq!(choose(&foreground, HOST, SOCK, &[]), Some(8444));
+    }
+
+    #[test]
+    fn only_listeners_beyond_loopback_count() {
+        let tcp = "  sl  local_address rem_address   st tx_queue rx_queue
+   0: 0100007F:9922 00000000:0000 0A 00000000:00000000 00:00000000 00000000
+   1: 00000000:20FB 00000000:0000 0A 00000000:00000000 00:00000000 00000000
+   2: 4D8B5364:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000
+   3: 00000000:0050 0100007F:9922 01 00000000:00000000 00:00000000 00000000";
+        assert_eq!(listeners(tcp), [8443, 443]);
+        let tcp6 =
+            "  sl  local_address                         remote_address                        st
+   0: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A
+   1: 0000000000000000FFFF00000100007F:1F91 00000000000000000000000000000000:0000 0A
+   2: 00000000000000000000000000000000:22B8 00000000000000000000000000000000:0000 0A";
+        assert_eq!(listeners(tcp6), [8888]);
+    }
 
     fn at(text: &str) -> Option<i64> {
         claude_expiry(format!(r#"{{"loggedIn":true,"loginExpiresAt":{text}}}"#).as_bytes())
@@ -740,5 +950,29 @@ mod tests {
         ] {
             assert_eq!(at(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn lists_only_users_with_an_untagged_device() {
+        let info = serde_json::json!({
+            "Self": {"UserID": 1, "Tags": ["tag:server"]},
+            "Peer": {
+                "a": {"UserID": 2},
+                "b": {"UserID": 2, "Tags": []},
+                "c": {"UserID": 3},
+                "d": {"UserID": 4, "Tags": ["tag:server"]},
+                "e": {"UserID": 5},
+                "f": {"UserID": 9}
+            },
+            "User": {
+                "1": {"LoginName": "tagged-devices"},
+                "2": {"LoginName": "tester@example.com"},
+                "3": {"LoginName": "second@example.com"},
+                "4": {"LoginName": "tagged-only@example.com"},
+                "5": {"LoginName": "not a login@example.com"}
+            }
+        });
+        assert_eq!(logins(&info), ["second@example.com", "tester@example.com"]);
+        assert!(logins(&serde_json::json!({"Self": {"UserID": 1}})).is_empty());
     }
 }

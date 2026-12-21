@@ -326,6 +326,8 @@ if ! running; then
         fail "Start failed (log: .local/setup.log). Check $SF_STATE/daemon.log, then run setup again."
     changed=true
 fi
+# A first start stores another port when 39170 was taken.
+sf_port
 
 if "$changed"; then
     if "$adopted"; then say "Using the existing build."; fi
@@ -351,8 +353,12 @@ else:
     fi
     paired=${SF_TAILNET_HOST:-}
     if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
-        paired=$(python3 -IS -c 'import json, sys; print(json.load(open(sys.argv[1])).get("host") or "")' \
-            "$SF_STATE/serve.json" 2>/dev/null) || paired=
+        # The stored pairing names its Serve port when 443 was already in use.
+        paired=$(python3 -IS -c '
+import json, sys
+saved = json.load(open(sys.argv[1]))
+host, port = saved.get("host") or "", saved.get("port") or 443
+print(host + (f":{port}" if host and port != 443 else ""))' "$SF_STATE/serve.json" 2>/dev/null) || paired=
     fi
     case $tailnet in
         user\ *)
@@ -368,8 +374,8 @@ else:
                 say "Subfloor is running. From your tailnet: https://$paired"
             else
                 say "Subfloor is running on this server only."
-                say "This device is tagged. To open it from your tailnet, run with your Tailscale login:"
-                say "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN"
+                say "This device is tagged. To open it from your tailnet, run:"
+                say "  ./scripts/subfloor cli tailnet"
             fi ;;
         *)
             say "Subfloor is running on this server only."

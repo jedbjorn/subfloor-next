@@ -19,10 +19,13 @@
   type State = keyof typeof states
   type Serve = {
     device: { state: State; host: string | null; login: string | null; tagged?: boolean }
-    access: { host: string | null; owner: string }
+    access: { host: string | null; owner: string; port?: number }
     managed: boolean
     binding: 'connected' | 'missing' | 'in_use' | 'unknown' | 'public'
     command: string
+    /** Paired or proposed Serve port: 443 unless another app already uses it. */
+    port: number | null
+    address: string | null
   }
   type Accounts = { local: boolean; serve: Serve | null; codex: State; claude: State; claude_expires?: number | null; opencode?: OpenCodeProfile | null; github: State | null }
   let accounts = $state.raw<Accounts>()
@@ -74,7 +77,7 @@
     busy = true
     error = info = ''
     try {
-      await api('/connections/serve', { enable, host: serve.access.host || serve.device.host, login: serve.device.login ?? '' })
+      await api('/connections/serve', { enable, host: serve.access.host || serve.device.host, login: serve.device.login ?? '', port: serve.port })
       confirming = false
       await Promise.all([load(), ws.refresh()])
     } catch (e) { error = message(e) }
@@ -176,13 +179,13 @@
           <h3>Tailscale Serve</h3>
           {#if serve.access.host}
             <p>Server owner · {serve.access.owner}</p>
-            <code>https://{serve.access.host}/</code>
+            <code>https://{serve.address ?? serve.access.host}/</code>
           {:else if serve.device.host && serve.device.login}
-            <p>{serve.device.host} · {serve.device.login}</p>
+            <p>{serve.address ?? serve.device.host} · {serve.device.login}</p>
             <small>Pairing grants full server owner access.</small>
           {:else if serve.device.tagged}
             <p>Tagged server · run on it:</p>
-            <code>./scripts/subfloor cli tailnet --owner YOUR_LOGIN</code>
+            <code>./scripts/subfloor cli tailnet</code>
           {:else}
             <p>Pair an untagged host with a user login and full device name.</p>
           {/if}
@@ -190,7 +193,7 @@
         {#if serve.managed}
           <span class="dim small">Configured by host</span>
         {:else if serve.access.host || (serve.device.host && serve.device.login)}
-          <button class="btn" disabled={busy || (!serve.access.host && serve.binding === 'public')}
+          <button class="btn" disabled={busy || (!serve.access.host && (serve.binding === 'public' || !serve.port))}
             onclick={() => { error = ''; confirming = true }}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
         {/if}
       </div>
@@ -232,7 +235,8 @@
       {#if serve.access.host}
         <p>Disable remote access for everyone? Local work continues. Serve routes stay in place.</p>
       {:else}
-        <p>Grant <strong>{serve.device.login}</strong> full server owner access via <strong>{serve.device.host}</strong>?</p>
+        <p>Grant <strong>{serve.device.login}</strong> full server owner access via <strong>{serve.address ?? serve.device.host}</strong>?</p>
+        {#if serve.port && serve.port !== 443}<small>Port 443 is in use, so Subfloor uses port {serve.port}.</small>{/if}
       {/if}
       {#if error}<p role="alert" class="alert">{error}</p>{/if}
       <div class="actions">

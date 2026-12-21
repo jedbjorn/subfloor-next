@@ -4,6 +4,7 @@ from pathlib import Path
 import http.client
 import json
 import os
+import pty
 import socket
 import subprocess
 import sys
@@ -643,6 +644,7 @@ def pair_serve():
     # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
     wrapper=state/"tailscale"
     wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
+                       f"FIXTURE_LOGINS='{state}/fixture-logins' "
                        f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
     wrapper.chmod(0o700)
     env["SF_TAILSCALE"]=str(wrapper)
@@ -680,12 +682,26 @@ def pair_serve():
     assert request("state")["is_owner"]
     print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
     pair_tagged()
+    pair_pick()
+    pair_beside()
     tunnel_ports()
 
 
 def tailnet(*args):
     return subprocess.run(["scripts/subfloor","cli","tailnet",*args],env=env,text=True,
                           stdin=subprocess.DEVNULL,capture_output=True)
+
+
+def typed(answers, *args):
+    """The CLI at a terminal: a pty stands in for the keyboard and holds the typed lines."""
+    master,slave=pty.openpty()
+    try:
+        os.write(master,answers.encode())
+        return subprocess.run(["scripts/subfloor","cli","tailnet",*args],env=env,text=True,
+                              stdin=slave,capture_output=True)
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 def visit():
@@ -740,6 +756,7 @@ def pair_tagged():
         assert visit()[0]==403
         off=tailnet("--off")
         assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off."],off
+        assert json.loads((state/"fixture-serve").read_text())=={},"--off removes its own route"
         assert tailnet("--off").stdout.splitlines()==["Remote access is already off."]
         request("state",remote=OWNER,status=403)
         assert not (state/"serve.json").exists() and request("state")["is_owner"]
@@ -747,6 +764,164 @@ def pair_tagged():
         (state/"fixture-tagged").unlink(missing_ok=True)
         (state/"fixture-serve").unlink(missing_ok=True)
     print("✓ Tagged server pairs from its terminal with a named owner, survives restart, refuses tagged visitors and turns off",flush=True)
+
+
+def pair_pick():
+    # A tagged server lists the tailnet's logins instead of asking for one to be typed.
+    first,second="tester@example.com","second@example.com"
+    names=state/"fixture-logins"
+    hint="Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
+    (state/"fixture-tagged").touch()
+
+    def untouched(result):
+        assert result.returncode!=0 and not (state/"serve.json").exists(),result
+        assert request("connections")["serve"]["access"]["host"] is None
+
+    def unpair():
+        assert tailnet("--off").returncode==0
+        (state/"fixture-serve").unlink(missing_ok=True)
+    try:
+        # No user owns a device: only the hint. The fixture's own users never count.
+        untouched(tailnet())
+        assert tailnet().stderr.strip().splitlines()[-1]==hint
+        assert "logins" not in request("connections")["serve"]["device"]
+        # One login: asked directly, nothing to pick.
+        names.write_text(first+"\n")
+        assert request("connections")["serve"]["device"]["logins"]==[first]
+        ask=f"Give {first} full owner access through {HOST}? [y/N] "
+        declined=typed("n\n")
+        untouched(declined)
+        assert declined.stdout==ask and "Stopped. Nothing changed." in declined.stderr,declined
+        # Without a terminal nothing is chosen: the logins and the exact command are printed.
+        silent=tailnet("--yes")
+        untouched(silent)
+        assert silent.stdout=="" and silent.stderr.splitlines()==[f"Error: Tailnet logins: {first}.",
+            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        paired=typed("y\n")
+        assert paired.returncode==0 and paired.stdout==(ask+f"Paired {HOST} with {first}.\nOpen https://{HOST}\n"
+            "The first visit can take a minute while Tailscale gets a certificate.\n"),paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":first,"host":HOST}
+        unpair()
+        # Several logins: a numbered list, sorted, then the same confirmation.
+        names.write_text(f"{first}\n{second}\n{first}\n")
+        assert request("connections")["serve"]["device"]["logins"]==[second,first]
+        menu=f"  1) {second}\n  2) {first}\nWhich login is yours? [1-2] "
+        for wrong in ("0","3","x",""):
+            refused=typed(wrong+"\n")
+            untouched(refused)
+            assert refused.stdout==menu and "Choose a number from 1 to 2. Nothing changed." in refused.stderr,refused
+        unconfirmed=typed("2\nn\n")
+        untouched(unconfirmed)
+        assert unconfirmed.stdout==menu+f"Give {first} full owner access through {HOST}? [y/N] ",unconfirmed
+        silent=tailnet("--yes")
+        untouched(silent)
+        assert silent.stderr.splitlines()==[f"Error: Tailnet logins: {second}, {first}.",
+            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {second} --yes",
+            f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        paired=typed("1\ny\n")
+        assert paired.returncode==0 and paired.stdout.startswith(menu+f"Give {second} full owner access"),paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":second,"host":HOST}
+        unpair()
+        # A placeholder shows the same list; a login that is not on it still works as before.
+        placeholder=typed("2\nn\n","--owner","YOUR_LOGIN")
+        untouched(placeholder)
+        assert placeholder.stdout.startswith(menu),placeholder
+        untouched(tailnet("--owner","YOUR_LOGIN","--yes"))
+        named=tailnet("--owner",first,"--yes")
+        assert named.returncode==0 and named.stdout.splitlines()[0]==f"Paired {HOST} with {first}.",named
+        unpair()
+        names.unlink()
+        # With no list to show, a placeholder is only an error.
+        bad=tailnet("--owner","YOUR_LOGIN","--yes")
+        untouched(bad)
+        assert bad.stderr.strip()=="Error: Use your Tailscale login, such as name@example.com.",bad
+        named=tailnet("--owner",OWNER,"--yes")
+        assert named.returncode==0,named
+        unpair()
+    finally:
+        for name in ("fixture-tagged","fixture-logins","fixture-serve"):
+            (state/name).unlink(missing_ok=True)
+    print("✓ Tagged server lists the tailnet's logins to pick from, asks once, and never chooses without a terminal",flush=True)
+
+
+def pair_beside():
+    # Another app owns HTTPS 443 and two more ports: pairing takes the next free
+    # port, the server accepts only that address, and the other routes never change.
+    served=state/"fixture-serve"
+    other={"TCP":{p:{"HTTPS":True} for p in ("443","8443","8804")},
+           "Web":{f"{HOST}:{p}":{"Handlers":{"/":{"Proxy":f"http://127.0.0.1:{n}"}}}
+                  for p,n in (("443",3000),("8443",3001),("8804",3002))}}
+    original=json.dumps(other,indent=2,sort_keys=True)
+    served.write_text(original)
+
+    def unchanged():
+        now=json.loads(served.read_text())
+        for port in ("443","8443","8804"):
+            key=f"{HOST}:{port}"
+            assert json.dumps(now["Web"][key])==json.dumps(other["Web"][key]),now
+            assert now["TCP"][port]=={"HTTPS":True},now
+        return now
+
+    (state/"fixture-tagged").touch()
+    try:
+        serve=request("connections")["serve"]
+        assert serve["port"]==8444 and serve["address"]==f"{HOST}:8444" and serve["binding"]=="missing",serve
+        assert {443,8443,8804}<=set(serve["used"]) and "--https=8444 " in serve["command"],serve
+        taken=tailnet("--owner",OWNER,"--port","8804","--yes")
+        assert taken.returncode!=0 and "Port 8804 already serves something else." in taken.stderr,taken
+        assert tailnet("--owner",OWNER,"--port","0","--yes").returncode!=0
+        request("connections/serve",{"enable":True,"host":HOST,"login":OWNER,"port":8804},status=409)
+        assert served.read_text()==original and not (state/"serve.json").exists()
+        paired=tailnet("--owner",OWNER,"--yes")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[
+            f"Port 443 is in use here, so Subfloor will use https://{HOST}:8444",
+            f"Paired {HOST}:8444 with {OWNER}.",f"Open https://{HOST}:8444",
+            "The first visit can take a minute while Tailscale gets a certificate."],paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"port":8444}
+        sock=f"unix:{state}/serve.sock"
+        assert unchanged()["Web"][f"{HOST}:8444"]=={"Handlers":{"/":{"Proxy":sock}}}
+        # Serve forwards host:port for a port other than 443; only that exact form passes.
+        at={"host":"localhost","x-forwarded-host":f"{HOST}:8444","x-forwarded-proto":"https"}
+        assert request("state",remote=OWNER,headers=at)["is_owner"]
+        assert request("state",remote=OWNER,headers={**at,"origin":f"https://{HOST}:8444"})["is_owner"]
+        for wrong in ({"x-forwarded-host":HOST},{"x-forwarded-host":f"{HOST}:8443"},{"x-forwarded-host":f"{HOST}:443"},
+                      {"origin":f"https://{HOST}"},{"origin":f"https://{HOST}:8443"}):
+            request("state",remote=OWNER,headers={**at,**wrong},status=403)
+        stop()
+        launch()
+        serve=request("connections")["serve"]
+        assert serve["access"]["port"]==8444 and serve["binding"]=="connected" and serve["port"]==8444,serve
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:8444"]
+        assert tailnet("--port","8444").stdout.splitlines()==[f"Open https://{HOST}:8444"]
+        moved=tailnet("--port","9000")
+        assert moved.returncode!=0 and f"Already paired: {OWNER} through {HOST}:8444." in moved.stderr,moved
+        unchanged()
+        # The paired port stays even once 443 is free again: the owner's address never moves.
+        kept=served.read_text()
+        freed=json.loads(kept)
+        del freed["TCP"]["443"], freed["Web"][f"{HOST}:443"]
+        served.write_text(json.dumps(freed))
+        assert request("connections")["serve"]["port"]==8444
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:8444"]
+        served.write_text(kept)
+        # A lost route is restored on the same port.
+        lost=json.loads(kept)
+        del lost["TCP"]["8444"], lost["Web"][f"{HOST}:8444"]
+        served.write_text(json.dumps(lost,indent=2,sort_keys=True))
+        again=tailnet()
+        assert again.stdout.splitlines()==[f"Open https://{HOST}:8444",
+            "The first visit can take a minute while Tailscale gets a certificate."],again
+        unchanged()
+        off=tailnet("--off")
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off."],off
+        assert served.read_text()==original,served.read_text()
+        assert not (state/"serve.json").exists()
+        request("state",remote=OWNER,headers=at,status=403)
+        assert request("connections")["serve"]["port"]==8444
+    finally:
+        (state/"fixture-tagged").unlink(missing_ok=True)
+        served.unlink(missing_ok=True)
+    print("✓ Pairing beside another app's Serve routes takes the next free port, keeps it and never changes theirs",flush=True)
 
 
 def tunnel_ports():
