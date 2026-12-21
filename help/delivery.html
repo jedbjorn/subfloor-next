@@ -46,9 +46,6 @@
         <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
 <a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
 <a class="h2" href="start.html#run-the-app">Run the app</a>
-<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
-<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
-<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
 <a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
 <a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
 <a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
@@ -130,6 +127,7 @@
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
@@ -161,8 +159,7 @@
 <a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
 <a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
 <section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
-<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
-<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#read-the-tray">Read the tray</a>
 <a class="h2" href="desktop.html#launch">Launch</a>
 <a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
 <a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
@@ -266,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -393,8 +390,8 @@
 <p>Codex offers one choice or a typed alternative per question. Claude Code and OpenCode can also offer checkboxes and combine selected options with a typed answer. Support depends on the installed CLI and the model using its native question tool.</p>
 <p>Codex and Claude Code can continue after a skip if the choice was optional. <strong>OpenCode 2.6.3 stops after a skip or timeout.</strong> Its first question stays in Check in. If DEV started an edit, inspect the partial patch before following up. No check or review runs on that unfinished attempt.</p>
 <p>Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls, ADM Manage and server DevOps. A question printed as ordinary text cannot create a live form.</p>
-<p><strong>From a terminal</strong>, run <code>./scripts/subfloor cli questions</code> on your server. To reach the running trial from its own installation, use <code>./scripts/subfloor trial cli questions</code> and the same prefix for your reply. The list prints both IDs. Replace RUN and QUESTION with those IDs.</p>
-<pre><code class="language-sh">./scripts/subfloor trial cli answer RUN QUESTION 1
+<p><strong>From a terminal</strong>, run <code>./scripts/subfloor cli questions</code> on your server. The list prints both IDs. Replace RUN and QUESTION with those IDs.</p>
+<pre><code class="language-sh">./scripts/subfloor cli answer RUN QUESTION 1
 </code></pre>
 <p>Give one argument per question, in order. The first choice is <code>1</code>. Use <code>1,3</code> for two choices in one field, or <code>1 -</code> for a first choice followed by a typed answer to a second field. Each <code>-</code> reads one line from standard input. Use <code>--skip</code> alone to decline the whole request. If the receipt is lost, check the chat before repeating the identical command and input with the printed <code>--request-id</code>.</p>
 <h2 id="progress-and-private-timing" tabindex="-1">Progress and private timing</h2>

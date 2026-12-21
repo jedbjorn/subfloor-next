@@ -46,9 +46,6 @@
         <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
 <a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
 <a class="h2" href="start.html#run-the-app">Run the app</a>
-<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
-<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
-<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
 <a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
 <a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
 <a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
@@ -130,6 +127,7 @@
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
@@ -161,8 +159,7 @@
 <a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
 <a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
 <section data-current><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
-<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
-<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#read-the-tray">Read the tray</a>
 <a class="h2" href="desktop.html#launch">Launch</a>
 <a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
 <a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
@@ -266,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -284,20 +281,17 @@
     <main id="main" tabindex="-1"><h1 id="subfloor-desktop" tabindex="-1">Subfloor desktop</h1>
 <p>The first release targets Linux. Native macOS and Windows clients are planned for a later milestone.</p>
 <p>Subfloor's Tauri window displays the same Svelte workspace the host serves to browsers. The client includes a connection page, a server chooser and tray controls. The Linux host owns the daemon, database, worktrees, jobs and web assets.</p>
-<h2 id="try-the-linux-app" tabindex="-1">Try the Linux app</h2>
-<p>From the extracted package, run <code>./scripts/subfloor trial desktop</code> for a dedicated tray window. To add <strong>Subfloor Next Trial</strong> to Applications, run <code>./scripts/subfloor trial install</code> once from a permanent directory. It saves the selected port and state root in its own launcher entry. The <a href="../guide/preview/desktop-trial-tray.png">trial menu</a> is separate from the <a href="../guide/preview/desktop-tray.png">regular menu</a>. Both can stay open.</p>
-<p>Closing either window hides only that app. Open the same application again to restore its window. <strong>Quit Subfloor Next Trial</strong> leaves work running. Check <code>./scripts/subfloor trial status</code> and use <code>./scripts/subfloor trial stop</code> when idle. See the <a href="start.html#run-the-app">pilot instructions</a> for changing ports, keeping your data and removing the trial launcher.</p>
-<h3 id="read-the-tray" tabindex="-1">Read the tray</h3>
-<p>The <a href="../guide/preview/desktop-kde-regular.png">regular app</a> uses the blue stack. The <a href="../guide/preview/desktop-kde-trial.png">trial</a> has a mint top tile. An amber dot appears when <strong>Action needed</strong> is above zero. Open the menu for counts and choose <strong>Check in</strong> for waiting questions. Check <strong>Jobs</strong> for failed background commands.</p>
+<h2 id="read-the-tray" tabindex="-1">Read the tray</h2>
+<p>The <a href="../guide/preview/desktop-kde-regular.png">tray icon</a> is a blue stack. An amber dot appears when <strong>Action needed</strong> is above zero. Open the menu for counts and choose <strong>Check in</strong> for waiting questions. Check <strong>Jobs</strong> for failed background commands.</p>
 <p>The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.</p>
 <h2 id="launch" tabindex="-1">Launch</h2>
-<p>On a Linux host with the repository or prebuilt archive ready, run <code>scripts/subfloor install</code> once and <code>scripts/subfloor desktop</code> from the installation directory. Open <strong>Subfloor Next</strong> from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with <code>scripts/subfloor start</code>.</p>
+<p>On a Linux host with the repository or prebuilt archive ready, run <code>scripts/subfloor setup</code> once from the installation directory; on a machine with a display it adds <strong>Subfloor Next</strong> to Applications. Subfloor allows one install per computer, so there is one entry. Open <strong>Subfloor Next</strong> from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with <code>scripts/subfloor start</code>.</p>
 <p>The default address is <code>http://127.0.0.1:39170/</code>. Set <code>SUBFLOOR_URL</code> when launching a standalone client to choose a different loopback port or trusted HTTPS server. Use the root origin without credentials, paths, query strings or fragments. Plain HTTP is restricted to loopback. Quit an existing client before using a new environment value.</p>
 <pre><code class="language-sh">SUBFLOOR_URL=https://subfloor.example.ts.net/ subfloor-desktop
 </code></pre>
 <p>Closing the window hides it. Launching again or selecting <strong>Show Subfloor</strong> in the tray restores it. <strong>Quit Subfloor</strong> exits the client and leaves the daemon and active runs executing on the host. Linux needs a session D-Bus for single-instance behavior and an AppIndicator-compatible panel to display the tray menu. If tray creation fails, closing the window exits the client.</p>
 <h2 id="update-or-remove-an-applications-entry" tabindex="-1">Update or remove an Applications entry</h2>
-<p>Save drafts and run the matching install command from the new folder. It closes that tray, stops the idle local host and its managed database, and updates the entry in <code>${XDG_DATA_HOME:-$HOME/.local/share}/applications/</code>. If work is pending, wait and retry. When upgrading, <a href="start.html#run-the-app">back up the stopped server</a> before launching.</p>
+<p>Save drafts and run <code>./scripts/subfloor install</code> from the new folder, or update in place with <code>./scripts/subfloor update</code>. Install closes the tray, stops the idle local host and its managed database, and updates the entry in <code>${XDG_DATA_HOME:-$HOME/.local/share}/applications/</code>. If work is pending, wait and retry. When upgrading, <a href="start.html#run-the-app">back up the stopped server</a> before launching.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -314,16 +308,10 @@
 <td><code>dev.subfloor.next.local.desktop</code></td>
 <td><code>dev.subfloor.next-local.desktop</code></td>
 </tr>
-<tr>
-<td>Subfloor Next Trial</td>
-<td><code>./scripts/subfloor trial install</code></td>
-<td><code>dev.subfloor.next.trial.desktop</code></td>
-<td><code>dev.subfloor.next-trial.desktop</code></td>
-</tr>
 </tbody>
 </table></div>
-<p>If the installer finds an older entry it created, it updates the file and hides it from Applications so existing pins keep working. If an old pin triggers a GTK warning, unpin it and pin the visible entry again. The installer leaves customized or linked files alone. Move those aside first if you want to replace them.</p>
-<p>To remove a launcher, unpin it and delete that row’s current file and any hidden older copy. This leaves the running app and server alone. <strong>Quit</strong> in the tray closes the app. To stop the host once work is idle, run <code>./scripts/subfloor trial stop</code> for the trial or <code>./scripts/subfloor stop</code> for the regular server.</p>
+<p>If the installer finds an older entry it created, it updates the file and hides it from Applications so existing pins keep working. It removes the <strong>Subfloor Next Trial</strong> entry older builds made; <code>./scripts/subfloor uninstall</code> does too. If an old pin triggers a GTK warning, unpin it and pin the visible entry again. The installer leaves customized or linked files alone. Move those aside first if you want to replace them.</p>
+<p>To remove a launcher, unpin it and delete that row’s current file and any hidden older copy. This leaves the running app and server alone. <strong>Quit</strong> in the tray closes the app. To stop the host once work is idle, run <code>./scripts/subfloor stop</code>.</p>
 <h2 id="save-files-on-linux" tabindex="-1">Save files on Linux</h2>
 <p>Select <strong>Download</strong> in the viewer or use the download control in Docs, Review or Timing. The client places completed files in a private <code>Subfloor</code> folder inside the desktop’s configured Downloads directory. On systems without a configured destination it uses <code>$HOME/Downloads/Subfloor</code>. The app shows a short success or failure notice. Saving the same name twice keeps both files.</p>
 <p>The client saves the file without opening it. A deck can contain JavaScript. Preview it in Subfloor's sandbox before considering a separate copy. If the machine cannot play an authorized video, you can still download the file. Browser downloads follow the browser’s own settings. The server’s proof expiry does not remove any local copies you save.</p>
@@ -339,7 +327,7 @@
 <ul>
 <li>At launch the client waits for a successful <code>GET /api/status</code> with integer <code>running</code> and <code>action_needed</code> counts. It retries every five seconds while unavailable. <strong>Retry now</strong> requests an immediate check.</li>
 <li>When the server returns HTTP 403 while connecting, <strong>Project access needed</strong> explains how to connect using an untagged Tailscale device with your own login and request an invitation from a project admin. The client continues checking and opens the server as soon as access is granted. Use <strong>Switch server</strong> to select another origin.</li>
-<li>The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. <strong>Reload Subfloor</strong> reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose <strong>Check in</strong> in the regular or trial menu to open <a href="../guide/preview/desktop-trial-check-in.png">your questions</a>. The app restores the window without reloading. Finish an open dialog or leave DevOps first.</li>
+<li>The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. <strong>Reload Subfloor</strong> reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose <strong>Check in</strong> in the tray menu to open <a href="../guide/preview/desktop-trial-check-in.png">your questions</a>. The app restores the window without reloading. Finish an open dialog or leave DevOps first.</li>
 <li>Status requests use a four-second timeout, ignore proxy settings, follow no redirects and accept at most 4 KiB. They use the system trust roots.</li>
 <li>The webview has no native command permissions. The main window stays on the chosen daemon origin or the bundled connection page. New-window HTTP and HTTPS links without credentials open in the system browser, except for requests to open the server chooser.</li>
 </ul>

@@ -46,9 +46,6 @@
         <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
 <a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
 <a class="h2" href="start.html#run-the-app">Run the app</a>
-<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
-<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
-<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
 <a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
 <a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
 <a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
@@ -130,6 +127,7 @@
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
@@ -161,8 +159,7 @@
 <a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
 <a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
 <section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
-<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
-<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#read-the-tray">Read the tray</a>
 <a class="h2" href="desktop.html#launch">Launch</a>
 <a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
 <a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
@@ -266,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -365,7 +362,7 @@
 </code></pre>
 <p>An explicit <code>--provider codex</code> or <code>--provider claude</code> selection, with optional <code>--model</code> and <code>--effort</code>, applies to the chat. Add <code>--save-choice</code> to use it for new DevOps chats as well. Project role presets stay independent.</p>
 <h2 id="check-disk-usage" tabindex="-1">Check disk usage</h2>
-<p>On the server, open <strong>Admin → Server → Output storage</strong>. Choose <strong>Check disk usage</strong> for a fresh reading. Use <strong>Show bytes</strong> for exact figures. Only the local server owner can run this check. To use the terminal, run <code>./scripts/subfloor cli disk</code> or <code>./scripts/subfloor trial cli disk</code>. Add a project ID to include your largest conversation worktrees there.</p>
+<p>On the server, open <strong>Admin → Server → Output storage</strong>. Choose <strong>Check disk usage</strong> for a fresh reading. Use <strong>Show bytes</strong> for exact figures. Only the local server owner can run this check. To use the terminal, run <code>./scripts/subfloor cli disk</code>. Add a project ID to include your largest conversation worktrees there.</p>
 <ul>
 <li><strong>Available space</strong> measures the filesystem holding the server state. Another service, a backup or a provider cache on the same filesystem can use that space.</li>
 <li><strong>Database</strong> includes stored outputs and space PostgreSQL can reuse. After proof expires, the output allowance recovers on cleanup. The database files may stay the same size. Adding these two readings would count data twice.</li>
@@ -374,6 +371,8 @@
 </ul>
 <p>A warning means that less than one maximum-size publication fits in the remaining allowance. That is 64 MiB for a turn or 32 MiB for one file under Keep. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.</p>
 <p>A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.</p>
+<h2 id="update-this-server" tabindex="-1">Update this server</h2>
+<p><strong>Admin → Server</strong> shows the running version and when it last checked for a newer one. The server checks once a day; choose <strong>Check now</strong> to ask again. When a newer version exists, the Server tab shows <strong>Update available</strong> once. Choose <strong>Update</strong>, or <strong>Update when idle</strong> to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, <code>./scripts/subfloor update</code> does the same.</p>
 <h2 id="choose-a-dev-environment" tabindex="-1">Choose a dev environment</h2>
 <p>The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.</p>
 <ol>

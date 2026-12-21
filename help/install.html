@@ -46,9 +46,6 @@
         <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
 <a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
 <a class="h2" href="start.html#run-the-app">Run the app</a>
-<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
-<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
-<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
 <a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
 <a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
 <a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
@@ -130,6 +127,7 @@
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
@@ -161,8 +159,7 @@
 <a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
 <a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
 <section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
-<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
-<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#read-the-tray">Read the tray</a>
 <a class="h2" href="desktop.html#launch">Launch</a>
 <a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
 <a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
@@ -266,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -329,9 +326,10 @@
 </tbody>
 </table></div>
 <p>Without a terminal, a choice that grants access must be given as a flag; setup stops and names it.</p>
+<p>One install per computer: when another install is here (a server running from it, its Applications entry, or its server holding the computer), setup stops with <code>Issue:</code> naming where it is. Keep that one, or run <code>./scripts/subfloor install</code> in the new folder to move to it, then setup again.</p>
 <p>Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 sudo refused, 5 a dependency could not be installed, 6 build failed, 7 server would not start, 8 not connected to Tailscale.</p>
 <p>A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block (<a href="tailscale.html#1-set-up-access-in-tailscale">docs/tailscale.md</a>). The four tags are <code>tag:sf-server</code>, <code>tag:sf-operator</code>, <code>tag:sf-test</code> for every machine Subfloor works on, and <code>tag:sf-prod</code>, which Subfloor never uses.</p>
-<p><strong>Update:</strong> <code>git pull</code>, then <code>./scripts/subfloor setup</code> again. It rebuilds, restarts an older running build and keeps the pairing and port.</p>
+<p><strong>Update:</strong> <code>./scripts/subfloor update</code>, or <strong>Update</strong> in <strong>Admin → Server</strong> (the owner only; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in <code>$SF_STATE/update</code> until the next update. Flags: <code>--check</code> (report only), <code>--dry-run</code>, <code>--yes</code>, <code>--when-idle</code> (wait for running work), <code>--to VERSION</code> (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).</p>
 <p><strong>Change ports:</strong> <code>./scripts/subfloor cli tailnet --port N</code> moves the HTTPS port and keeps the pairing; <code>./scripts/subfloor port N</code> moves the local port. A port already in use is refused.</p>
 <p><strong>Remove:</strong> <code>./scripts/subfloor uninstall [--yes] [--keep-data]</code> turns tailnet access off (only Subfloor's own Serve routes), stops the server and deletes its state directory unless <code>--keep-data</code>. Packages and the checkout stay.</p>
 </main>

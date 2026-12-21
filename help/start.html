@@ -46,9 +46,6 @@
         <div class="sections"><section data-current><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
 <a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
 <a class="h2" href="start.html#run-the-app">Run the app</a>
-<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
-<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
-<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
 <a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
 <a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
 <a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
@@ -130,6 +127,7 @@
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
@@ -161,8 +159,7 @@
 <a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
 <a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
 <section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
-<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
-<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#read-the-tray">Read the tray</a>
 <a class="h2" href="desktop.html#launch">Launch</a>
 <a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
 <a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
@@ -266,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -293,44 +290,9 @@
 <p>Use a trusted Linux development server under a dedicated account. From a fresh clone, or an extracted release, run</p>
 <pre><code class="language-sh">./scripts/subfloor setup
 </code></pre>
-<p>Setup takes the machine from clean to the address to open, in one run: it installs what's missing (Tailscale included), builds, adds <strong>Subfloor Next</strong> to Applications when there's a display, starts the host and pairs it with your tailnet, asking the questions of <code>./scripts/subfloor cli tailnet</code>. Everything that needs root is asked for once, with one sudo password. Every machine is on the tailnet: if this one isn't connected yet, setup leaves the server running and its last line says to run <code>sudo tailscale up</code>, then setup again. The last line is always the address or <code>Issue: …</code>. Run it again after pulling new code: it rebuilds, restarts an older running build after asking and keeps the pairing and port. It never stops a service it can't identify as this checkout's own. Arch-based systems are tested; Debian, Ubuntu and Fedora package names are included. Flags, exit codes, port changes and removal are in <a href="https://github.com/jedbjorn/subfloor-next/blob/main/INSTALL.md" target="_blank" rel="noopener noreferrer">INSTALL.md</a>; tags and the access policy in <a href="tailscale.html">Tailscale</a>.</p>
+<p>Setup takes the machine from clean to the address to open, in one run: it installs what's missing (Tailscale included), builds, adds <strong>Subfloor Next</strong> to Applications when there's a display, starts the host and pairs it with your tailnet, asking the questions of <code>./scripts/subfloor cli tailnet</code>. Everything that needs root is asked for once, with one sudo password. Every machine is on the tailnet: if this one isn't connected yet, setup leaves the server running and its last line says to run <code>sudo tailscale up</code>, then setup again. The last line is always the address or <code>Issue: …</code>. Run it again after pulling new code: it rebuilds, restarts an older running build after asking and keeps the pairing and port. It never stops a service it can't identify as this checkout's own. One install per computer: setup refuses a second one and names where the first one is. Arch-based systems are tested; Debian, Ubuntu and Fedora package names are included. Flags, exit codes, port changes and removal are in <a href="https://github.com/jedbjorn/subfloor-next/blob/main/INSTALL.md" target="_blank" rel="noopener noreferrer">INSTALL.md</a>; tags and the access policy in <a href="tailscale.html">Tailscale</a>.</p>
 <p>Setup doesn't install provider CLIs. Install a current CLI for each provider you intend to use, then sign in from <strong>Settings → Connections</strong>. The tray needs an AppIndicator-compatible desktop.</p>
 <p>To use a release, download the <a href="../index.html#download">Linux archive and its checksum</a>. From the download directory, run <code>sha256sum -c subfloor-next-*.tar.gz.sha256</code>, extract the verified archive to a permanent directory and run setup there. To build without setup, use <code>scripts/build</code>, or <code>scripts/build --host-only</code> for a browser and CLI host.</p>
-<h3 id="try-it-alongside-another-installation" tabindex="-1">Try it alongside another installation</h3>
-<pre><code class="language-sh">./scripts/subfloor trial desktop
-</code></pre>
-<p>For a separate application menu entry, run <code>./scripts/subfloor trial install</code> once. Open <strong>Subfloor Next Trial</strong> from Applications. It starts the trial host if needed and restores the trial window on repeat launch. The <a href="../guide/preview/desktop-kde-trial.png">trial tray</a> has a mint top tile. The <a href="../guide/preview/desktop-kde-regular.png">regular tray</a> is blue. Both can run together. An amber dot means <strong>Action needed</strong>. Choose <strong>Check in</strong> in the tray to <a href="../guide/preview/desktop-trial-check-in.png">see waiting questions</a>. Quit closes that client. The host keeps running until you stop it.</p>
-<p>You can also use the trial in a browser and check its status from a terminal.</p>
-<pre><code class="language-sh">./scripts/subfloor trial
-./scripts/subfloor trial status
-./scripts/subfloor trial cli questions
-# When your trial work is idle
-./scripts/subfloor trial stop
-</code></pre>
-<p>Use the printed loopback address, normally <code>http://127.0.0.1:39171</code>. The trial keeps its own managed database and app state in <code>${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial</code>. Starting the trial again keeps your work. If the port is occupied, set <code>SF_TRIAL_PORT</code> to an unused port from 1024 through 65535 on each trial command, including install. Keep 39170 and your regular server’s port free for the regular installation. The separate trial launcher remembers the port and state location.</p>
-<p>This is a second local server. Tasks still use your files and provider accounts. Use a separate clone or a project idle in the original runtime. Only give the trial access to a dev environment you want to use. Ordinary CLI and desktop commands still target their configured server. Run <code>./scripts/subfloor trial cli COMMAND</code> from the same build for <a href="delivery.html#answer-a-live-question">live replies</a>, jobs and other trial work. It checks the running trial first.</p>
-<h3 id="update-an-existing-trial" tabindex="-1">Update an existing trial</h3>
-<p>Save drafts and let trial work finish. From the <strong>new</strong> directory, keep the same <code>XDG_STATE_HOME</code> and any <code>SF_TRIAL_PORT</code> setting. Install closes the trial tray, stops its idle host and private database, and updates the trial launcher. Your regular server keeps running.</p>
-<pre><code class="language-sh">./scripts/subfloor trial install &amp;&amp;
-  backup_dir=&quot;$HOME/subfloor-trial-backup-$(date +%Y%m%d-%H%M%S)&quot; &amp;&amp;
-  mkdir -m 700 &quot;$backup_dir&quot; &amp;&amp;
-  cp -a -- &quot;${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial&quot; &quot;$backup_dir/state&quot;
-</code></pre>
-<p>Check the copy before continuing. Keep your repositories and provider configuration at the original paths. Open <strong>Subfloor Next Trial</strong> from Applications or run <code>./scripts/subfloor trial desktop</code>. The first launch upgrades the managed database. Reload any old browser tabs. To roll back, first stop the newer trial, preserve its state elsewhere and restore the whole cold backup at the original path before opening the earlier build.</p>
-<h3 id="keep-using-a-trial-project" tabindex="-1">Keep using a trial project</h3>
-<p>Run the trial command again for the same projects. To make this state your regular Next server instead, wait for the trial queue and jobs to finish and quit the trial tray app. Use the same installation, state location and port. Back up the stopped trial first.</p>
-<pre><code class="language-sh">./scripts/subfloor trial stop
-export SF_STATE=&quot;${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next-trial&quot;
-export SF_PORT=&quot;${SF_TRIAL_PORT:-39171}&quot;
-unset SF_DATABASE_URL SF_WEB SF_TAILNET_HOST SF_OWNER SUBFLOOR_URL
-unset SF_ALLOW_HARNESS_UPDATES SF_STARTUP_HARNESS_UPDATES SF_GITHUB_EVENTS_CONFIG SF_NTFY_CONFIG
-backup_dir=&quot;$HOME/subfloor-trial-backup-$(date +%Y%m%d-%H%M%S)&quot;
-mkdir -m 700 &quot;$backup_dir&quot; &amp;&amp; cp -a -- &quot;$SF_STATE&quot; &quot;$backup_dir/state&quot;
-</code></pre>
-<p>Confirm the stop and copy both succeeded and the backup contains the expected projects and managed database. From the same shell, run</p>
-<pre><code class="language-sh">./scripts/subfloor start
-</code></pre>
-<p>A successful regular start retires trial mode for that directory. Regular server settings take effect again, including integrations you configure. Keep the chosen <code>SF_STATE</code> and <code>SF_PORT</code> in the environment of the server, CLI and desktop launcher for this installation. A desktop started from an app menu can have a different environment from a terminal. Confirm its server address. The two servers’ projects stay separate. Use the regular stop and backup instructions from now on. To run a fresh trial later, choose another absolute <code>XDG_STATE_HOME</code>. <a href="desktop.html#update-or-remove-an-applications-entry">Remove the <strong>Subfloor Next Trial</strong> entry</a> when you finish the switch.</p>
 <h3 id="install-the-regular-launcher" tabindex="-1">Install the regular launcher</h3>
 <p>From the extracted directory, run the command below. If you have an earlier Next installation, save any unsent drafts first. Install closes the matching tray, stops the idle local host and its private database, then updates the launcher. <a href="#updating-an-existing-subfloor-next-installation">Back up the stopped state</a> before opening the new build.</p>
 <pre><code class="language-sh">./scripts/subfloor install
@@ -338,7 +300,8 @@ mkdir -m 700 &quot;$backup_dir&quot; &amp;&amp; cp -a -- &quot;$SF_STATE&quot; &
 <p>Open <strong>Subfloor Next</strong> from Applications or run <code>./scripts/subfloor desktop</code>. The local desktop launch starts a private PostgreSQL instance and the host. Closing the window hides it. Launching again shows it. See <a href="desktop.html">the desktop guide</a> for switching servers or running a standalone client. You can also <a href="desktop.html#update-or-remove-an-applications-entry">update or remove the Applications entry</a>.</p>
 <p>For browser use, run <code>./scripts/subfloor start</code> and open the printed address, normally <code>http://127.0.0.1:39170</code>. If another app already uses 39170 at the first start, Subfloor takes the next free port, keeps it in <code>$SF_STATE/port</code> and prints that address instead. Use <code>./scripts/subfloor status</code> to check your operator activity (<code>--json</code> for scripts) and <code>./scripts/subfloor stop</code> to stop the background host and its managed database. Keep the host awake during unattended work. Restart marks interrupted turns and jobs for inspection and resumes queued work.</p>
 <h3 id="updating-an-existing-subfloor-next-installation" tabindex="-1">Updating an existing Subfloor Next installation</h3>
-<p>Keep the original host account, state, port, database settings and repository paths. Keep each independent local server on its own <code>SF_STATE</code> and <code>SF_PORT</code>.</p>
+<p>From this version on, run <code>./scripts/subfloor update</code> in the install, or choose <strong>Update</strong> in <strong>Admin → Server</strong>. It keeps the server running while it prepares the new version, then backs up the database, restarts on the same ports and pairing and undoes the update if the new version does not answer. Add <code>--when-idle</code> to wait for running work. The steps below are for an install that predates the update command, or a separate <code>SF_DATABASE_URL</code>.</p>
+<p>Keep the original host account, state, port, database settings and repository paths.</p>
 <ol>
 <li>
 <p>Save drafts and let work finish across all logins. Extract the new archive to a permanent directory and run <code>./scripts/subfloor install</code> there. It checks for the running app, stops the matching idle services and updates Applications. If work is pending, wait and retry. If the installer can’t verify the instance, follow its instructions. For a foreground <code>serve</code> process or a separate database, stop the host yourself when idle. Install leaves external databases alone.</p>
@@ -513,8 +476,8 @@ cp -a -- &quot;$state_dir&quot; &quot;$backup_dir/state&quot;
 ./scripts/sc job list --project PROJECT_ID
 </code></pre>
 <p>The docs command works offline. Other server commands use the loopback operator API. In chat, use <a href="workspace.html#ask-an-agent-to-use-the-docs">the shared docs skill</a> for an exact section or setup advice. See <a href="delivery.html#local-server-cli">delivery commands</a>, <a href="jobs.html">job subcommands</a> and <a href="api.html">the client contract</a>.</p>
-<p>From the source checkout, use <code>source scripts/env</code> to pick up a checkout-local Rust toolchain if present. Run <code>cargo test --locked</code>, <code>npm --prefix web test</code> and <code>cargo test --locked --manifest-path desktop/Cargo.toml --features custom-protocol</code>. The <code>tests/cli-continuity.py</code> and <code>tests/claude-continuity.py</code> scripts exercise installed CLIs against loopback-only fake providers. After building, <code>python3 tests/integration.py --browser</code> runs database, process, API and Chromium tests on disposable data using deterministic Codex and Claude fixtures. It needs FFmpeg, Python 3 and Chromium. Set <code>CHROMIUM</code> to its executable as needed. <code>python3 tests/integration.py --native-steering</code> exercises native adapters against local fake endpoints. These checks use no paid model calls. The separate <code>tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]</code> exercises data migration with a disposable copy of a previous archive.</p>
-<p>See <a href="desktop.html#build-and-package">desktop packaging</a>. To make the Linux bundle, build the release host with <code>cargo build --release --locked</code>, build the release client with the custom protocol enabled, build the web UI, run <code>node scripts/feature-guide.mjs</code>, then run <code>scripts/package-linux</code>.</p>
+<p>From the source checkout, use <code>source scripts/env</code> to pick up a checkout-local Rust toolchain if present. Run <code>cargo test --locked</code>, <code>npm --prefix web test</code> and <code>cargo test --locked --manifest-path desktop/Cargo.toml --features custom-protocol</code>. The <code>tests/cli-continuity.py</code> and <code>tests/claude-continuity.py</code> scripts exercise installed CLIs against loopback-only fake providers. After building, <code>python3 tests/integration.py --browser</code> runs database, process, API and Chromium tests on disposable data using deterministic Codex and Claude fixtures. It needs FFmpeg, Python 3 and Chromium. Set <code>CHROMIUM</code> to its executable as needed. <code>python3 tests/integration.py --native-steering</code> exercises native adapters against local fake endpoints. These checks use no paid model calls. The separate <code>tests/upgrade.py PREVIOUS.tar.gz [CANDIDATE.tar.gz]</code> exercises data migration with a disposable copy of a previous archive. For development only, <code>./scripts/subfloor trial [start|stop|status|cli|desktop]</code> runs a scratch server with its own state beside the real one; it is not a second install.</p>
+<p>See <a href="desktop.html#build-and-package">desktop packaging</a>. To make the Linux bundle, set <code>RUSTFLAGS=&quot;--remap-path-prefix=$HOME=/build&quot;</code> so the binaries do not carry your home path, build the release host with <code>cargo build --release --locked</code>, build the release client with the custom protocol enabled, build the web UI, run <code>node scripts/feature-guide.mjs</code>, then run <code>scripts/package-linux</code>.</p>
 <h3 id="check-documentation" tabindex="-1">Check documentation</h3>
 <p>The canonical destination is set in <code>docs/site-url.txt</code>. From a source checkout with the web dependencies available, generate the offline feature guide and validate the documentation links and static preview.</p>
 <pre><code class="language-sh">node scripts/feature-guide.mjs
