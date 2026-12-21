@@ -140,7 +140,7 @@ def contents(tree):
         "v1-feature-parity.md", "v1-transfer.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
         assert (web / "licenses" / (notice + ".txt")).is_file()
-    for name in ("scripts/subfloor", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
+    for name in ("scripts/subfloor", "scripts/setup", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
                  "bin/sf", "bin/subfloord", "bin/subfloor-desktop"):
         assert os.access(tree / name, os.X_OK), name
     assert (tree / "sc").is_symlink() and (tree / "sc").resolve() == tree / "scripts/sc"
