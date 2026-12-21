@@ -738,6 +738,8 @@ def pair_serve():
     # A paired server whose proxy port another program took refuses to start.
     stop()
     with socket.socket() as holder:
+        # Connections just closed leave the port in TIME_WAIT; a listener still blocks it.
+        holder.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         holder.bind(("127.0.0.1",proxy))
         holder.listen()
         late=subprocess.run(["scripts/subfloor","serve"],env=env,text=True,capture_output=True,timeout=60)
@@ -751,6 +753,8 @@ def pair_serve():
     # Unpaired, a taken proxy port is skipped: the next free one is chosen and kept.
     stop()
     with socket.socket() as holder:
+        # Connections just closed leave the port in TIME_WAIT; a listener still blocks it.
+        holder.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         holder.bind(("127.0.0.1",proxy))
         holder.listen()
         launch()
@@ -1064,7 +1068,7 @@ def pair_beside():
         del lost["TCP"]["39444"], lost["Web"][f"{HOST}:39444"]
         served.write_text(json.dumps(lost,indent=2,sort_keys=True))
         again=tailnet()
-        assert again.stdout.splitlines()==[f"Open https://{HOST}:39444"],again
+        assert again.stdout.splitlines()==[CERT,f"Open https://{HOST}:39444"],again
         unchanged()
         off=tailnet("--off")
         assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off.",
