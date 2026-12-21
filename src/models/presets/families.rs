@@ -73,6 +73,12 @@ fn latest(rows: &[Value]) -> Catalog<'_> {
     choices
 }
 
+/// The newest listed release of `family` that offers `effort`. Research
+/// follows the latest Sol this way without an enrollment row.
+pub(in crate::models) fn newest(rows: &[Value], family: &str, effort: &str) -> Option<String> {
+    latest(rows).get(&(family, effort)).map(|r| r.id.to_owned())
+}
+
 fn newer<'a>(catalog: &Catalog<'a>, old: &Release<'_>, effort: &str) -> Option<Release<'a>> {
     catalog
         .get(&(old.family, effort))
@@ -264,5 +270,24 @@ mod tests {
             newer(&list, &release("gpt-6.10.0-astra").unwrap(), "high"),
             None
         );
+    }
+
+    #[test]
+    fn newest_release_per_family_and_effort() {
+        let rows = [
+            json!({"id":"gpt-6.2-sol","efforts":["low","medium"]}),
+            json!({"id":"gpt-6.10-sol","efforts":["medium","high"]}),
+            json!({"id":"gpt-7-sol","efforts":["high"]}),
+            json!({"id":"gpt-7-sol-preview","efforts":["medium"]}),
+            json!({"id":"gpt-9-astra","efforts":["medium"]}),
+        ];
+        assert_eq!(
+            newest(&rows, "sol", "medium").as_deref(),
+            Some("gpt-6.10-sol")
+        );
+        assert_eq!(newest(&rows, "sol", "high").as_deref(), Some("gpt-7-sol"));
+        assert_eq!(newest(&rows, "sol", "low").as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(newest(&rows, "sol", "xhigh"), None);
+        assert_eq!(newest(&rows, "luna", "medium"), None);
     }
 }

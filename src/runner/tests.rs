@@ -70,6 +70,7 @@ impl Fixture {
             verify: script.map(String::from),
             remote: None,
             packs: vec![],
+            research: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Duration::from_secs(10),

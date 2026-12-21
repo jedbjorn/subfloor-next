@@ -6,6 +6,7 @@ mod catalog;
 mod presets;
 mod probe;
 pub(crate) mod reserve;
+pub(crate) use catalog::Listing;
 
 use crate::{Api, App, auth::Operator, bad, conflict, denied, runner::opencode};
 use axum::{
@@ -40,6 +41,17 @@ pub struct Selection {
     continue_from: Option<Uuid>,
     model: Option<String>,
     effort: Option<String>,
+}
+
+/// The models `provider` (`codex` or `claude`) offers `login` now, from the
+/// same cached listing the lead pickers use.
+pub(crate) async fn available(app: &App, login: &str, provider: &'static str) -> catalog::Listing {
+    catalog::listing(app, login, provider, false).await
+}
+
+/// The newest listed Codex release of `family` with `effort`.
+pub(crate) fn newest_release(rows: &[Value], family: &str, effort: &str) -> Option<String> {
+    presets::families::newest(rows, family, effort)
 }
 
 fn model_id(id: &str) -> bool {
