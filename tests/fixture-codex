@@ -232,6 +232,8 @@ if params.get("model") == "spec-review-test":
     assert readonly and not resumed
     (Path(os.environ["CODEX_HOME"]) / "review-input").write_text(prompt)
 request = prompt.split("Current operator request:\n")[-1]
+def vault_echo():
+    return (Path(os.environ["CODEX_HOME"]) / "vault-echo").read_text().split()
 if not isolated and "Choose a report layout" in request and "features.default_mode_request_user_input=true" in sys.argv:
     ask(request, frame)
 else:
@@ -377,6 +379,10 @@ if long_running or "hold for steering" in request:
     emit("item/completed",item={"type":"reasoning","text":"private reasoning"})
     emit("item/completed",item={"type":"commandExecution","text":"private tool"})
     emit("item/completed",threadId=str(uuid.uuid4()),item={"type":"agentMessage","phase":"commentary","text":"other thread"})
+    if "VAULT_ECHO" in request:
+        # Vault redaction test: made-up values the test wrote to CODEX_HOME/vault-echo.
+        emit("item/completed",item={"type":"agentMessage","phase":"commentary",
+            "text":"Using key "+" and ".join(vault_echo())})
 updates = []
 deadline = time.monotonic() + (120 if long_running else 4 if "hold for steering" in request else .7)
 while select.select([sys.stdin],[],[],max(0,deadline-time.monotonic()))[0]:
@@ -444,6 +450,8 @@ else:
     path = Path("calculator.py")
     if "REV_UNCHANGED" not in request:
         path.write_text(path.read_text().replace("a - b", "a + b"))
+    if "VAULT_DIFF" in request:
+        Path("leak.txt").write_text("key=" + vault_echo()[0] + "\n")
     if "REV_SERVICE" in request:
         Path("invoice_service.py").write_text("def total(a, b):\n    return a + b\n")
     def job(*args):
@@ -464,7 +472,8 @@ else:
         assert all(j["state"] in ("failed","succeeded") for j in jobs)
     dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
     dest.mkdir(parents=True)
-    (dest / "notes.md").write_text("# Calculation results\n\n**Two plus three** is five.\n\n<script>alert(1)</script>")
+    (dest / "notes.md").write_text("# Calculation results\n\n**Two plus three** is five.\n\n<script>alert(1)</script>"
+                                   + ("\n\nkey " + vault_echo()[0] if "VAULT_OUTPUT" in request else ""))
     (dest / "slides.html").write_text("""<!doctype html><meta charset="utf-8"><h1>Slide one</h1>
 <button onclick="document.querySelector('h1').textContent='Slide two'">Next</button>
 <script>try { parent.document.body.textContent = 'broken' } catch(e) { document.title='sandboxed' }</script>""")
@@ -478,6 +487,8 @@ else:
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
 if updates:
     answer += " Applied " + " / ".join(updates)
+if "VAULT_ECHO" in request:
+    answer += " Key " + " and ".join(vault_echo())
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)

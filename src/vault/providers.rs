@@ -1,7 +1,11 @@
-//! Static per-kind table. Later slices (key proxy, probes, OpenCode, GitHub) read the plain data here; nothing in this slice contacts a provider.
-// Proxy, probe and consumer fields are read by those later slices.
+//! Static per-kind table read by the key proxy, the Test probe and the
+//! OpenCode and GitHub consumers. Routes follow the S0 observations of
+//! OpenCode 2.6.3: OpenCode appends the request path to the configured
+//! baseURL `http://<proxy>/<id>`, one POST path per kind.
+// Package and consumer fields are read by the OpenCode cutover slice.
 #![allow(dead_code)]
 use serde::Serialize;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,10 +75,15 @@ pub(crate) struct Ai {
     pub upstream_auth: Auth,
     /// Header OpenCode sends to the proxy with the run token.
     pub client_auth: Auth,
-    /// Request headers forwarded besides content-type and accept.
+    /// Request headers forwarded untouched besides content-type and accept.
     pub forward: &'static [&'static str],
-    /// Allowed (method, path) pairs relative to the base. To be confirmed in S0.
+    /// The (method, path) pairs the proxy forwards, relative to the base.
     pub paths: &'static [(&'static str, &'static str)],
+    /// Requests answered with a fixed 404 without contacting the upstream
+    /// (OpenAI's WebSocket upgrade probe; OpenCode then falls back to POST).
+    pub decline: &'static [(&'static str, &'static str)],
+    /// Keep the client's query string (Anthropic sends `?beta=true`).
+    pub keep_query: bool,
 }
 
 pub(crate) struct Provider {
@@ -93,12 +102,7 @@ pub(crate) struct Provider {
     pub probe: Option<&'static str>,
 }
 
-const OPENAI_PATHS: &[(&str, &str)] = &[
-    ("POST", "/responses"),
-    ("POST", "/chat/completions"),
-    ("GET", "/models"),
-];
-const CHAT_PATHS: &[(&str, &str)] = &[("POST", "/chat/completions"), ("GET", "/models")];
+const CHAT_PATHS: &[(&str, &str)] = &[("POST", "/chat/completions")];
 
 pub(crate) static PROVIDERS: &[Provider] = &[
     Provider {
@@ -115,8 +119,10 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             upstream: "https://api.openai.com/v1",
             upstream_auth: Auth::Bearer,
             client_auth: Auth::Bearer,
-            forward: &["openai-beta"],
-            paths: OPENAI_PATHS,
+            forward: &[],
+            paths: &[("POST", "/responses")],
+            decline: &[("GET", "/responses")],
+            keep_query: false,
         }),
         probe: Some("/models"),
     },
@@ -135,11 +141,9 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             upstream_auth: Auth::Header("x-api-key"),
             client_auth: Auth::Header("x-api-key"),
             forward: &["anthropic-version", "anthropic-beta"],
-            paths: &[
-                ("POST", "/messages"),
-                ("POST", "/messages/count_tokens"),
-                ("GET", "/models"),
-            ],
+            paths: &[("POST", "/messages")],
+            decline: &[],
+            keep_query: true,
         }),
         probe: Some("/models"),
     },
@@ -158,12 +162,9 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             upstream_auth: Auth::Bearer,
             client_auth: Auth::Bearer,
             forward: &[],
-            paths: &[
-                ("POST", "/chat/completions"),
-                ("POST", "/v1/chat/completions"),
-                ("GET", "/models"),
-                ("GET", "/v1/models"),
-            ],
+            paths: CHAT_PATHS,
+            decline: &[],
+            keep_query: false,
         }),
         probe: Some("/models"),
     },
@@ -183,6 +184,8 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             client_auth: Auth::Bearer,
             forward: &[],
             paths: CHAT_PATHS,
+            decline: &[],
+            keep_query: false,
         }),
         probe: Some("/models"),
     },
@@ -201,7 +204,9 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             upstream_auth: Auth::Bearer,
             client_auth: Auth::Bearer,
             forward: &[],
-            paths: OPENAI_PATHS,
+            paths: CHAT_PATHS,
+            decline: &[],
+            keep_query: false,
         }),
         probe: Some("/models"),
     },
@@ -274,6 +279,52 @@ pub(crate) fn find(kind: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.kind == kind)
 }
 
+/// TEST-ONLY hook. `SF_VAULT_UPSTREAM_<KIND>` (kind upper-cased, `-` as `_`,
+/// e.g. `SF_VAULT_UPSTREAM_OLLAMA_CLOUD`) replaces the scheme, host and port
+/// of that kind's built-in upstream and probe URL so the integration tests
+/// never leave loopback. It is honoured only when the value is exactly
+/// `http://127.0.0.1:<port>`; any other value is ignored. Nothing in
+/// production sets it, and whoever can set the daemon's environment already
+/// controls the daemon. openai-compatible entries use their own base URL.
+pub(crate) fn test_origins() -> HashMap<&'static str, String> {
+    PROVIDERS
+        .iter()
+        .filter(|p| p.kind != "openai-compatible" && p.probe.is_some())
+        .filter_map(|p| {
+            let var = format!(
+                "SF_VAULT_UPSTREAM_{}",
+                p.kind.to_ascii_uppercase().replace('-', "_")
+            );
+            let raw = std::env::var(var).ok()?;
+            Some((p.kind, loopback_origin(&raw)?))
+        })
+        .collect()
+}
+
+/// `http://127.0.0.1:<port>` (an optional trailing slash is dropped), else None.
+pub(crate) fn loopback_origin(raw: &str) -> Option<String> {
+    let port = raw
+        .trim_end_matches('/')
+        .strip_prefix("http://127.0.0.1:")?;
+    let ok = (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0);
+    ok.then(|| format!("http://127.0.0.1:{port}"))
+}
+
+/// A built-in absolute URL with its origin replaced by a test origin; the
+/// path (for example Anthropic's `/v1`) is kept.
+pub(crate) fn rebase(url: &str, origin: Option<&str>) -> String {
+    let Some(origin) = origin else {
+        return url.to_owned();
+    };
+    let after_scheme = url.find("://").map_or(0, |i| i + 3);
+    let path = url[after_scheme..]
+        .find('/')
+        .map_or("", |i| &url[after_scheme + i..]);
+    format!("{origin}{path}")
+}
+
 pub(crate) fn kinds() -> serde_json::Value {
     serde_json::Value::Array(
         PROVIDERS
@@ -326,6 +377,53 @@ mod tests {
         assert!(!sql.contains("claude-token"));
         assert!(!find("github").unwrap().scope.allows(false));
         assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn s0_routes_and_test_origins() {
+        let ai = |k: &str| find(k).unwrap().ai.as_ref().unwrap();
+        assert_eq!(ai("openai").paths, [("POST", "/responses")]);
+        assert_eq!(ai("openai").decline, [("GET", "/responses")]);
+        assert_eq!(ai("anthropic").paths, [("POST", "/messages")]);
+        assert!(ai("anthropic").keep_query && !ai("openai").keep_query);
+        for k in ["deepseek", "ollama-cloud", "openai-compatible"] {
+            assert_eq!(ai(k).paths, [("POST", "/chat/completions")], "{k}");
+        }
+        assert!(ai("openai").forward.is_empty());
+        assert_eq!(
+            ai("anthropic").forward,
+            ["anthropic-version", "anthropic-beta"]
+        );
+        assert_eq!(
+            loopback_origin("http://127.0.0.1:8080/").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        for bad in [
+            "https://127.0.0.1:8080",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:70000",
+            "http://127.0.0.1:80/v1",
+            "http://localhost:80",
+            "http://127.0.0.1:80@evil.test",
+            "http://127.0.0.10:80",
+        ] {
+            assert!(loopback_origin(bad).is_none(), "{bad}");
+        }
+        let o = Some("http://127.0.0.1:9");
+        assert_eq!(
+            rebase("https://api.anthropic.com/v1", o),
+            "http://127.0.0.1:9/v1"
+        );
+        assert_eq!(rebase("https://api.deepseek.com", o), "http://127.0.0.1:9");
+        assert_eq!(
+            rebase("https://api.github.com/user", o),
+            "http://127.0.0.1:9/user"
+        );
+        assert_eq!(
+            rebase("https://ollama.com/v1", None),
+            "https://ollama.com/v1"
+        );
     }
 
     #[test]

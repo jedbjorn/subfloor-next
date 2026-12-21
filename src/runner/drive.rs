@@ -205,6 +205,9 @@ pub(super) async fn observe(
         }
         serde_json::from_slice(&out.bytes).context("Missing Live drive observation")?
     };
+    // Proof files are media and are not scanned. The transcript is text.
+    let mut observed = observed;
+    observed.log = crate::vault::scrub::scrub_owned(observed.log);
     Ok(observed)
 }
 

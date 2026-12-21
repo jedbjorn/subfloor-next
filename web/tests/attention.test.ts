@@ -1,0 +1,51 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { highest, levelLabels, projectLevel, rollup, type AttentionItem } from '../src/attention.ts'
+
+test('the highest level wins and nothing is neutral', () => {
+  assert.equal(highest(), 'none')
+  assert.equal(highest(undefined, 'none'), 'none')
+  assert.equal(highest('green', 'blue'), 'blue')
+  assert.equal(highest('blue', 'amber', 'green'), 'amber')
+  assert.equal(highest('amber', 'red', 'blue'), 'red')
+  assert.equal(levelLabels.none, 'Nothing to report')
+  assert.equal(levelLabels.red, 'Needs attention now')
+})
+
+test('project activity maps into the shared levels', () => {
+  assert.equal(projectLevel('attention'), 'amber')
+  assert.equal(projectLevel('running'), 'blue')
+  assert.equal(projectLevel('finished'), 'green')
+  assert.equal(projectLevel('idle'), 'none')
+  assert.equal(projectLevel(undefined), 'none')
+})
+
+test('the drawer rolls up projects and settings', () => {
+  const clear = rollup({ a: 'idle', b: 'idle' }, [])
+  assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none' },
+    activity: { a: 'none', b: 'none' }, projectSettings: {} })
+  assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
+  assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
+
+  const soon: AttentionItem = { area: 'connections', source: 'claude-sign-in', level: 'amber', until: 1 }
+  const running = rollup({ a: 'running' }, [soon])
+  assert.equal(running.drawer, 'amber')
+  assert.equal(running.settings, 'amber')
+  assert.deepEqual(running.areas, { connections: 'amber', vault: 'none' })
+
+  const now: AttentionItem = { area: 'vault', source: 'vault-expiry', level: 'red', until: 1 }
+  const broken = rollup({ a: 'attention' }, [soon, now])
+  assert.equal(broken.drawer, 'red')
+  assert.equal(broken.settings, 'red')
+  assert.deepEqual(broken.areas, { connections: 'amber', vault: 'red' })
+  assert.equal(broken.activity.a, 'amber')
+})
+
+test('project tokens stay with their project, out of Global settings', () => {
+  const token: AttentionItem = { area: 'tokens', source: 'vault-expiry', level: 'red', project: 'a' }
+  const result = rollup({ a: 'finished', b: 'idle' }, [token, { ...token, level: 'amber' }])
+  assert.equal(result.settings, 'none')
+  assert.deepEqual(result.areas, { connections: 'none', vault: 'none' })
+  assert.deepEqual(result.projectSettings, { a: 'red' })
+  assert.equal(result.drawer, 'red')
+})

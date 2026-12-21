@@ -1036,6 +1036,10 @@ def exercise(root):
         import vault_ui
         vault_ui.check(sys.modules[__name__], project, fresh)
         return
+    if "--attention-ui" in sys.argv:
+        import attention_ui
+        attention_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--role-handoff-ui" in sys.argv:
         import role_handoff_ui
         role_handoff_ui.check(sys.modules[__name__], project, fresh)
@@ -1268,7 +1272,7 @@ if __name__=="__main__":
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
-    vault_test = "--vault" in sys.argv or "--vault-ui" in sys.argv
+    vault_test = "--vault" in sys.argv or "--vault-ui" in sys.argv or "--attention-ui" in sys.argv
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv

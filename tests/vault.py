@@ -1,8 +1,15 @@
 """Only run via integration.py --vault, with its disposable host and database."""
+import http.client
 import json
 import os
+import socket
+import stat
 import subprocess
 from datetime import date, timedelta
+
+import vault_redaction
+from vault_redaction import VALUES as REDACTION
+from vault_upstream import PROVIDER_TEXT, Upstream, route
 
 MISSING = ("vault.key is missing. Restore it from your backup and restart, "
            "or reset the vault key and re-enter values.")
@@ -10,7 +17,7 @@ NOT_PRIVATE = ("vault.key is not private. Run chmod 600 on it, make sure your us
                "and it has no other links, then restart.")
 DIFFERENT = ("vault.key does not match this database. Restore the matching key file and restart, "
              "or reset the vault key and re-enter values.")
-NO_VALUE = "This token has no value since the vault key was reset. Paste it again with Rotate."
+NO_VALUE = "This entry needs a value. Paste it again with Rotate."
 # Obviously fake values. None may appear anywhere but the reveal route.
 STASH = "sk-test-stash-7f3a9c1e5d"
 CLOUD = "cf-test-token-0b8e2d4a6c"
@@ -24,8 +31,13 @@ CLI = "sk-test-cli-3c5e7a9b1d"
 CLI_NEW = "sk-test-cli-rot-8f6d4b2a0c"
 AFTER_RESET = "sk-test-after-reset-0d9c8b"
 DOOMED = "sk-test-cascade-1e2d3c4b"
+ANTHROPIC = "sk-test-anthropic-5c7e9a1b3d"
+DEEPSEEK = "sk-test-deepseek-8b6d4f2a0e"
+OLLAMA = "sk-test-ollama-1f3b5d7a9c"
+COMPAT_TEST = "sk-test-compat-probe-4e6a8c"
 VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
-          CLI, CLI_NEW, AFTER_RESET, DOOMED]
+          CLI, CLI_NEW, AFTER_RESET, DOOMED, ANTHROPIC, DEEPSEEK, OLLAMA, COMPAT_TEST,
+          *REDACTION]
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
          "github", "cloudflare", "custom"}
 
@@ -172,6 +184,9 @@ def check(h, project, fresh):
     for body in ({"name": "Local LLM"}, {"note": "remote"}, {"expires_at": soon}, {"models": ["qwen3"]}):
         edit(compat, body, remote=h.OWNER)
     sql(f"UPDATE vault_entries SET check_status='ok', checked_at=now() WHERE id='{compat['id']}'")
+    # Never the daemon's own listener, on edit as on create.
+    error(f"vault/entries/{compat['id']}", {"revision": compat_rev + 4, "base_url": f"http://127.0.0.1:{h.port}/v1"},
+          400)
     edit(compat, {"base_url": "https://llm.example.test/v1"})
     row = entry("Local LLM")
     assert row["base_url"] == "https://llm.example.test/v1" and row["check_status"] is None
@@ -230,6 +245,8 @@ def check(h, project, fresh):
     sf("reveal", "CLI token", status=1)
     sf("reset", status=1)
     print("✓ sf vault add, list, rotate, reveal and rm through a pipe", flush=True)
+
+    probe(h, get, entry, error, pid)
 
     # A database dump holds ciphertext, names and hints, never value bytes.
     dump = subprocess.run(["pg_dump", "--no-owner", "postgres"], capture_output=True, check=True,
@@ -317,10 +334,113 @@ def check(h, project, fresh):
     assert sql(f"SELECT count(*) FROM vault_entries WHERE id='{doomed['id']}'") == "0"
     print("✓ Project deletion cascades to its entries", flush=True)
 
+    vault_redaction.check(h, project, key)
+
     h.stop()
     log = (h.state.parent / "daemon.log").read_text(errors="replace")
     for message in (MISSING, DIFFERENT, NOT_PRIVATE):
         assert "Token vault locked. " + message in log
     clean(log, "daemon.log")
+    assert PROVIDER_TEXT not in log
     h.launch()
     print("✓ No value in the daemon log", flush=True)
+
+
+def proxy_call(h, method, path, headers):
+    """One request to the key proxy's unix socket."""
+    conn = http.client.HTTPConnection("127.0.0.1", 4319, timeout=5)
+    conn.sock = socket.socket(socket.AF_UNIX)
+    conn.sock.settimeout(5)
+    conn.sock.connect(str(h.state / "vault-proxy.sock"))
+    conn.request(method, path, "{}", {"content-type": "application/json", **headers})
+    res = conn.getresponse()
+    body = json.loads(res.read())
+    conn.close()
+    return res.status, body["error"]["message"]
+
+
+def probe(h, get, entry, error, pid):
+    api = h.request
+    # Every built-in upstream points at a loopback fake; deepseek at a dead port.
+    fake = Upstream(ok={OPENAI_NEW, GITHUB, ANTHROPIC, OLLAMA, COMPAT_TEST}, rejected={OPENAI})
+    route(h.env, fake.origin, closed={"deepseek"})
+    h.stop()
+    h.launch()
+    try:
+        made = {name: api("vault/entries", {"name": name, "kind": kind, "value": value})["id"]
+                for name, kind, value in (("Anthropic", "anthropic", ANTHROPIC), ("DeepSeek", "deepseek", DEEPSEEK),
+                                          ("Ollama", "ollama-cloud", OLLAMA))}
+        compat = api("vault/entries", {"name": "Probe LLM", "kind": "openai-compatible", "value": COMPAT_TEST,
+                                       "alias": "probe-llm", "base_url": fake.origin + "/compat/v1"})["id"]
+        error("vault/entries", {"name": "Loop", "kind": "openai-compatible", "value": COMPAT_TEST,
+                                "alias": "loop-llm", "base_url": f"http://localhost:{h.port}/v1"}, 400)
+        openai = entry("OpenAI")["id"]
+        override = entry("OpenAI", pid)["id"]
+        gh = entry("GitHub", pid)["id"]
+        cloud = entry("Cloudflare DNS")["id"]
+        runbook = entry("Deploy runbook")["id"]
+
+        def test(eid, expected, path=None, **kw):
+            before = len(fake.seen)
+            out = api(f"vault/entries/{eid}/test", {}, **kw)
+            assert set(out) == {"check_status", "checked_at"} and out["check_status"] == expected, out
+            assert PROVIDER_TEXT not in json.dumps(out)
+            if path is None:
+                assert len(fake.seen) == before, eid
+                return None, out
+            assert len(fake.seen) == before + 1 and fake.seen[-1]["path"] == path, fake.seen[-1:]
+            return fake.seen[-1]["headers"], out
+
+        seen, out = test(openai, "ok", "/v1/models")
+        assert seen["authorization"] == "Bearer " + OPENAI_NEW and seen["user-agent"].startswith("Subfloor/")
+        assert entry("OpenAI")["check_status"] == "ok" and entry("OpenAI")["checked_at"] == out["checked_at"]
+        test(override, "rejected", "/v1/models", remote=h.OWNER)
+        assert entry("OpenAI", pid)["check_status"] == "rejected"
+        seen, _ = test(made["Anthropic"], "ok", "/v1/models")
+        assert seen["x-api-key"] == ANTHROPIC and seen["anthropic-version"] and "authorization" not in seen
+        test(made["Ollama"], "ok", "/v1/models")
+        test(made["DeepSeek"], "unreachable")
+        test(compat, "ok", "/compat/v1/models")
+        seen, _ = test(gh, "ok", "/user")
+        assert seen["authorization"] == "Bearer " + GITHUB
+        test(cloud, "unreachable", "/client/v4/user/tokens/verify")
+        test(runbook, "unsupported")
+        assert entry("Deploy runbook")["check_status"] == "unsupported"
+        api(f"vault/entries/{openai}/test", {}, remote=h.USER, status=403)
+        api("vault/entries/00000000-0000-0000-0000-000000000000/test", {}, status=404)
+        # A rotate clears the stored result.
+        version = entry("Ollama")["version"]
+        api(f"vault/entries/{made['Ollama']}/rotate", {"value": OLLAMA, "version": version})
+        assert entry("Ollama")["check_status"] is None
+        assert h.sql("SELECT string_agg(remote::text, ',' ORDER BY id) FROM vault_events WHERE action='test'") == \
+            "false,true,false,false,false,false,false,false,false"
+        out = subprocess.run(["scripts/subfloor", "cli", "vault", "test", "Probe LLM"], env=h.env,
+                             capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0 and json.loads(out.stdout)["check_status"] == "ok", out.stderr[-300:]
+        clean(out.stdout + out.stderr, "sf vault test")
+        for name in ("Anthropic", "DeepSeek", "Ollama"):
+            api(f"vault/entries/{made[name]}/delete", {"version": entry(name)["version"]})
+        api(f"vault/entries/{compat}/delete", {"version": 1})
+        print("✓ Test probe: ok, rejected, unreachable, unsupported per kind on loopback fakes; owner over Serve, "
+              "member 403; only status stored; audit event; sf vault test", flush=True)
+    finally:
+        fake.close()
+
+    # The key proxy listens on an owner-only unix socket and refuses by default.
+    sock = h.state / "vault-proxy.sock"
+    meta = sock.lstat()
+    assert stat.S_ISSOCK(meta.st_mode) and meta.st_mode & 0o777 == 0o600
+    host = {"host": "127.0.0.1:4319"}
+    bogus = "sfp_" + "A" * 43
+    assert proxy_call(h, "POST", "/openai/responses", {"host": f"127.0.0.1:{h.port}"})[0] == 403
+    assert proxy_call(h, "POST", "/openai/responses", {**host, "origin": "http://evil.test"})[0] == 403
+    assert proxy_call(h, "OPTIONS", "/openai/responses", host)[0] == 405
+    assert proxy_call(h, "GET", "/openai/responses", {**host, "upgrade": "websocket"})[0] == 404
+    assert proxy_call(h, "POST", "/openai/models", host)[0] == 404
+    for path, auth in (("/openai/responses", {"authorization": "Bearer " + bogus}),
+                       ("/anthropic/messages", {"x-api-key": bogus}),
+                       ("/deepseek/chat/completions", {})):
+        status, message = proxy_call(h, "POST", path, {**host, **auth})
+        assert status == 401 and message == "Subfloor vault proxy: this run token is not valid.", (path, status)
+    print("✓ Key proxy on a 0600 unix socket: wrong Host, Origin, OPTIONS, paths and unknown tokens refused",
+          flush=True)

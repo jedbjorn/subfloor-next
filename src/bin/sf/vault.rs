@@ -42,6 +42,13 @@ pub(super) enum Command {
         #[arg(long)]
         project: Option<Uuid>,
     },
+    /// Check the stored key with its provider. Prints only the outcome
+    Test {
+        /// Entry name or ID
+        entry: String,
+        #[arg(long)]
+        project: Option<Uuid>,
+    },
     /// Print a Cloudflare or Other value. Local terminal only
     Reveal {
         entry: String,
@@ -241,6 +248,18 @@ impl Command {
                     fields.remove("previous_hint");
                 }
                 receipt
+            }
+            Command::Test { entry, project } => {
+                let found = find(client, base, project, &entry).await?;
+                let id = found["id"].as_str().unwrap_or("");
+                request(
+                    client
+                        .post(format!("{base}/vault/entries/{id}/test"))
+                        .json(&json!({})),
+                )
+                .await?
+                .json()
+                .await?
             }
             Command::Reveal { entry, project } => {
                 let found = find(client, base, project, &entry).await?;

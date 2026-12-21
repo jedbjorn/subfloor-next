@@ -1,6 +1,7 @@
 mod acceptance;
 mod admin;
 mod api;
+mod attention;
 mod auth;
 mod background;
 mod checkin;
@@ -246,6 +247,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(documentation_routes())
         .merge(acceptance::routes())
         .merge(admin::routes())
+        .merge(attention::routes())
         .merge(background::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())
@@ -344,13 +346,16 @@ async fn main() -> Result<()> {
     if let Err(e) = markdown::recover(&cfg.state) {
         eprintln!("Markdown storage unavailable: {}", e.kind());
     }
-    vault::init(
+    let vault = vault::init(
         db.clone(),
         cfg.vault_key_file
             .clone()
             .unwrap_or_else(|| cfg.state.join("vault.key")),
     )
     .await?;
+    vault::scrub::install(&vault).await;
+    // Key proxy for OpenCode runs: a 0600 unix socket, no host TCP port.
+    vault::proxy::start(&cfg.state, cfg.port).await?;
     sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(auth::LOCAL)
         .execute(&db)

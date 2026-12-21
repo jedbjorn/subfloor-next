@@ -47,10 +47,11 @@ The drawer summarizes your work on this server. When several things are happenin
 
 | Indicator | What it means |
 | --- | --- |
-| Yellow exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
+| Amber exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
 | Blue activity | Work is running or queued. You can switch projects and let it continue. |
 | Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
 | No badge | No current work or recent result to show. |
+| Amber or red triangle | A project token expires soon or has a problem. Open the project's **Settings → Tokens**. |
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
@@ -135,14 +136,27 @@ Project admins can create a skill for everyone or selected members. Choose **Man
 
 Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.
 
+## Notifications
+
+The dot on the Subfloor logo is always there. Its colour is the most urgent thing inside the drawer: **red** needs attention now or something is broken, **amber** needs attention soon or is waiting on you, **blue** means work is running, **green** means work finished since it was last reported, and grey means nothing to report. Hover the logo, or use a screen reader, to hear the meaning.
+
+Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections** or **Vault**, and the row there explains what to do. Notifications cover:
+
+- **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
+- **Codex or GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
+- **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
+
+Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
+
 ## Token vault
 
 The server owner keeps provider keys and other secrets in one place: **Global settings → Vault** for keys every project shares, and **Settings → Tokens** in a project for that project only. A project entry replaces the global entry of the same kind. Members never see either section.
 
 - **Add token** stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible) and a project's GitHub token are *integrated*: write-only, shown only by their last four characters. Cloudflare and **Other** values are *stash*: you can **Reveal** or **Copy** them on the server itself. A revealed value hides again after 30 seconds.
 - **Rotate** is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.
-- From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
-- Over Tailscale the owner can add, rotate and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
+- **Test** asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers, your user for GitHub, token verification for Cloudflare. The row then shows **Key works**, **Rejected by provider** or **Could not reach provider** with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. **Other** values have no test.
+- From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault test NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
+- Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
 
 Values are sealed with a key file, `vault.key` in the state directory (or `SF_VAULT_KEY_FILE`). **Back up `vault.key` separately from the database.** A database dump alone cannot open any value, but a backup holding both the key and the database can. Each value is also bound to its project, provider id and base URL, so a database edit cannot move a key to another project or endpoint. When the vault is locked, the Vault page and `sf vault list` say why:
 
@@ -155,6 +169,19 @@ A reset never deletes the old key file: it is kept beside the new one as `vault.
 The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
 
 A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. OpenCode starts using the AI provider keys in a later update.
+
+**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records an agent writes through `sf`. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
+
+### Key proxy
+
+OpenCode will never hold a real AI provider key. Each run gets a throwaway run token instead, and a key proxy inside Subfloor swaps it for the current vault key on the way to the provider. The proxy is ready in this release; runs switch to it in a later update.
+
+- It listens only on a private socket in the state directory (`vault-proxy.sock`, owner-only), not on a network port.
+- A run token works for one owner run, one provider and that project's key (the project entry, else the global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.
+- The key is looked up for every request, so a rotated key applies to the next request without restarting anything.
+- Only the one request path OpenCode uses for each provider is forwarded, to the provider's fixed address (or the base URL of an OpenAI-compatible entry). Redirects are not followed, and only the headers the provider needs are passed on, in both directions.
+- When the provider rejects the key, the run sees the fixed message "Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault." and the entry shows **Rejected by provider**. Rate limits and other provider errors pass through so OpenCode can retry.
+- Limits: 32 MiB per request, 16 requests at once (more get a retry-later answer), 10 minutes for the provider to start answering and 5 minutes between streamed chunks.
 
 ## Appearance and motion
 

@@ -16,12 +16,14 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     io::Write,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
 use uuid::Uuid;
@@ -450,6 +452,81 @@ async fn devices(Extension(Operator(login)): Extension<Operator>) -> Api {
     ))
 }
 
+/// The sign-in facts `GET /api/connections` reports for one caller. GitHub is
+/// the server owner's CLI and only known on a local connection.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Accounts {
+    pub codex: &'static str,
+    pub claude: &'static str,
+    pub claude_expires: Option<i64>,
+    pub github: Option<&'static str>,
+}
+
+impl Accounts {
+    // A failed check (update running, timeout) is retried sooner.
+    fn fresh_for(&self) -> Duration {
+        if [self.codex, self.claude, self.github.unwrap_or("")].contains(&"unavailable") {
+            Duration::from_secs(30)
+        } else {
+            ACCOUNTS_TTL
+        }
+    }
+}
+
+/// How long a polled read may reuse the last sign-in check. Opening
+/// Connections always checks again and refreshes this copy.
+const ACCOUNTS_TTL: Duration = Duration::from_secs(300);
+
+type Slot = Arc<tokio::sync::Mutex<Option<(Accounts, Instant)>>>;
+static ACCOUNTS: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(Mutex::default);
+
+fn slot(login: &str) -> Slot {
+    ACCOUNTS
+        .lock()
+        .expect("account cache")
+        .entry(login.to_owned())
+        .or_default()
+        .clone()
+}
+
+async fn check_accounts(app: &App, home: Option<&Path>, local: bool) -> Accounts {
+    let (codex, (claude, claude_expires), github) = tokio::join!(
+        provider_status(app, "codex", home),
+        provider_probe(app, "claude", home),
+        async {
+            if local {
+                Some(provider_status(app, "github", None).await)
+            } else {
+                None
+            }
+        },
+    );
+    Accounts {
+        codex,
+        claude,
+        claude_expires,
+        github,
+    }
+}
+
+/// Sign-in facts for polled readers such as notifications: the last check if
+/// it is recent, otherwise one check shared by concurrent callers. Expiry
+/// times are returned as checked so callers count down from the current time.
+pub(crate) async fn accounts(app: &App, login: &str, local: bool) -> Option<Accounts> {
+    let slot = slot(login);
+    let mut cached = slot.lock().await;
+    if let Some((accounts, at)) = *cached
+        && at.elapsed() < accounts.fresh_for()
+        && (!local || accounts.github.is_some())
+    {
+        return Some(accounts);
+    }
+    let home = profile(app, login).await.ok()?;
+    let accounts = check_accounts(app, home.as_deref(), local).await;
+    *cached = Some((accounts, Instant::now()));
+    Some(accounts)
+}
+
 async fn status(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
@@ -459,24 +536,20 @@ async fn status(
         .try_acquire()
         .map_err(|_| conflict("Connection checks are busy. Try again shortly."))?;
     let home = profile(&app, &login).await.map_err(|_| denied())?;
-    let (codex, (claude, claude_expires), github, serve) = tokio::join!(
-        provider_status(&app, "codex", home.as_deref()),
-        provider_probe(&app, "claude", home.as_deref()),
-        async {
-            if local {
-                Some(provider_status(&app, "github", None).await)
-            } else {
-                None
-            }
-        },
-        async {
-            if local {
-                Some(server(&app).await)
-            } else {
-                None
-            }
-        },
-    );
+    let (accounts, serve) = tokio::join!(check_accounts(&app, home.as_deref(), local), async {
+        if local {
+            Some(server(&app).await)
+        } else {
+            None
+        }
+    },);
+    *slot(&login).lock().await = Some((accounts, Instant::now()));
+    let Accounts {
+        codex,
+        claude,
+        claude_expires,
+        github,
+    } = accounts;
     let opencode = opencode(&app, &login).await;
     Ok(Json(
         json!({"local":local,"codex":codex,"claude":claude,"claude_expires":claude_expires,"opencode":opencode,"github":github,"serve":serve}),

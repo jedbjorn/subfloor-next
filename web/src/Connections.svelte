@@ -9,6 +9,7 @@
   import HelpLink from './HelpLink.svelte'
   import { api, message, type OpenCodeProfile } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { attention } from './attention.svelte'
 
   const states = {
     connected: 'Connected', disconnected: 'Signed out', missing: 'Not installed',
@@ -41,6 +42,7 @@
     error = info = ''
     try {
       accounts = await api<Accounts>('/connections')
+      attention.refresh(true)
       if (JSON.stringify(accounts.opencode) !== JSON.stringify(ws.data?.opencode)) await ws.refresh()
     }
     catch (e) { error = message(e) }

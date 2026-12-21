@@ -3,6 +3,7 @@
 mod disk;
 
 use crate::runner::drive::Proof;
+use crate::vault::scrub;
 use crate::{
     Api, ApiError, App,
     auth::{LOCAL, Operator},
@@ -177,6 +178,16 @@ async fn keep(
                 "Wait for this run to finish before keeping the file.",
             ));
         }
+        // A value stored after publication can still be inside this file.
+        let text = sqlx::query_scalar::<_, Option<Vec<u8>>>(
+            "SELECT CASE WHEN kind IN ('markdown','deck') THEN bytes END FROM outputs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if text.is_some_and(|b| scrub::contains_secret(&String::from_utf8_lossy(&b))) {
+            return Err(conflict(scrub::BLOCKED));
+        }
         let (space, allowance) = budget(&mut tx).await?;
         if space < 0 {
             return Err(conflict(
@@ -338,6 +349,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
     let mut left = MAX_TURN;
     let mut count = 0;
     let mut skipped = false;
+    let mut blocked = false;
     while let Some(entry) = list.next_entry().await? {
         count += 1;
         if count > 24 {
@@ -376,6 +388,14 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
             skipped = true;
             continue;
         }
+        // Text outputs are artifacts: refuse rather than rewrite. The file
+        // stays in the worktree. Images and video are not scanned.
+        if matches!(kind, "markdown" | "deck")
+            && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
+        {
+            blocked = true;
+            continue;
+        }
         // Never hold the host budget while reading untrusted worktree files.
         // Remove a staging file only after its individual commit succeeds.
         let mut tx = app.db.begin().await?;
@@ -393,6 +413,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         fs::remove_file(entry.path()).await?;
     }
     let _ = fs::remove_dir(at(&parent).join(rid.to_string())).await;
+    anyhow::ensure!(!blocked, scrub::BLOCKED);
     anyhow::ensure!(
         !skipped,
         "Some files exceeded publishing limits or were unsupported and remain in the worktree"
