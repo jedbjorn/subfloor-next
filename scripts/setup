@@ -338,7 +338,7 @@ address="http://127.0.0.1:$SF_PORT"
 if "$display"; then
     say "Subfloor is running at $address"
 else
-    # Loopback only: on a headless box the first visit needs a route in.
+    # Loopback only: on a headless box the first visit comes over Tailscale.
     tailnet=none
     if have tailscale; then
         tailnet=$(tailscale status --json 2>/dev/null | python3 -IS -c '
@@ -349,7 +349,9 @@ host = (me.get("DNSName") or "").rstrip(".")
 if info.get("BackendState") != "Running" or not host:
     print("off")
 else:
-    print(("tagged " if me.get("Tags") else "user ") + host)' 2>/dev/null) || tailnet=none
+    tags = me.get("Tags") or []
+    kind = "server" if "tag:sf-server" in tags else "tagged" if tags else "user"
+    print(kind + " " + host)' 2>/dev/null) || tailnet=none
     fi
     paired=${SF_TAILNET_HOST:-}
     if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
@@ -361,7 +363,7 @@ host, port = saved.get("host") or "", saved.get("port") or 443
 print(host + (f":{port}" if host and port != 443 else ""))' "$SF_STATE/serve.json" 2>/dev/null) || paired=
     fi
     case $tailnet in
-        user\ *)
+        user\ *|server\ *)
             if [[ -n $paired ]]; then
                 say "Subfloor is running. From your tailnet: https://$paired"
             else
@@ -378,9 +380,8 @@ print(host + (f":{port}" if host and port != 443 else ""))' "$SF_STATE/serve.jso
                 say "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN"
             fi ;;
         *)
-            say "Subfloor is running on this server only."
-            say "From your computer, run: ssh -L $SF_PORT:127.0.0.1:$SF_PORT $(id -un)@$(uname -n)"
-            say "Then open $address" ;;
+            say "Subfloor is running at $address on this machine only."
+            say "To open it from your other devices, connect this machine to Tailscale and run setup again." ;;
     esac
 fi
 cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }

@@ -92,10 +92,9 @@ def builds(commands):
     """Stage progress, adopting a hand-built checkout, replacing a running build and the first-access hint."""
     real = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
     commands = {**commands, **real}
-    host, user = os.uname().nodename, subprocess.check_output(["id", "-un"], text=True).strip()
-    tunnel = ["Subfloor is running on this server only.",
-              f"From your computer, run: ssh -L 39170:127.0.0.1:39170 {user}@{host}",
-              "Then open http://127.0.0.1:39170"]
+    # Without Tailscale: the local address and one line about Tailscale, never a tunnel.
+    local_only = ["Subfloor is running at http://127.0.0.1:39170 on this machine only.",
+              "To open it from your other devices, connect this machine to Tailscale and run setup again."]
     tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode",
             "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."]
     built = ["Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s", "Built in 0m 00s."]
@@ -135,21 +134,21 @@ def builds(commands):
         return run("--yes", *args, commands=commands, prepare=checkout(age, **options), files=calls, repeat=repeat)
 
     # Item 5: a hand-built checkout is adopted and started; the line says so once.
-    expect(go(), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
+    expect(go(), 0, [HEADLESS, "Using the existing build.", *local_only, *tail])
     # A second run changes nothing and says so once, with no build and no restart.
     twice = go(age=-100, repeat=2)
-    expect(twice, 0, [HEADLESS, "Already set up. Nothing changed.", *tunnel, *tail])
+    expect(twice, 0, [HEADLESS, "Already set up. Nothing changed.", *local_only, *tail])
     assert seen(twice) == ["start"], twice
     adopted = go(flags=("up",))
-    expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *tunnel, *tail])
+    expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *local_only, *tail])
     assert seen(adopted) == [], adopted
-    expect(go(age=-100), 0, [HEADLESS, *built, *tunnel, *tail])
+    expect(go(age=-100), 0, [HEADLESS, *built, *local_only, *tail])
 
     # Item 2: a running older build is stopped, rebuilt and started again after asking.
     swap = go(age=-100, flags=("up",))
     expect(swap, 0, [
         HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
-        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *tunnel, *tail])
+        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *local_only, *tail])
     assert seen(swap) == ["stop", "start"], swap
     # Without --yes and without a terminal it asks nothing, stops nothing and changes nothing.
     ask = run(commands=commands, prepare=checkout(-100, flags=("up",)), files=calls)
@@ -198,6 +197,14 @@ def builds(commands):
         HEADLESS, "Using the existing build.", "Subfloor is running on this server only.",
         "This device is tagged. To open it from your tailnet, run with your Tailscale login:",
         "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN", *tail])
+    # A tag:sf-server machine needs no login: the plain command offers operator-tag access.
+    server = tailscale(Tags=["tag:sf-operator", "tag:sf-server"])
+    expect(run("--yes", commands=server, prepare=checkout(100)), 0, [
+        HEADLESS, "Using the existing build.", *pair, *tail])
+    operators = '{"owner": "local", "host": "box.tail0000.ts.net", "operators": true}'
+    expect(run("--yes", commands=server, prepare=checkout(100, operators)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
+        *tail])
     # A tagged server paired from the terminal keeps its pairing in serve.json.
     expect(run("--yes", commands=tagged, prepare=checkout(100, paired)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
@@ -207,10 +214,10 @@ def builds(commands):
     expect(run("--yes", commands=tagged, prepare=checkout(100, beside)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net:8444",
         *tail])
-    # Tailscale that is installed but signed out is the same as none: the tunnel line.
+    # Tailscale that is installed but signed out is the same as none.
     out = {**commands, "tailscale": "echo '{\"BackendState\": \"NeedsLogin\"}'"}
-    expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
-    moved = [line.replace("39170", "39172") for line in tunnel]
+    expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *local_only, *tail])
+    moved = [line.replace("39170", "39172") for line in local_only]
     expect(run("--yes", commands=out, prepare=checkout(100, flags=("taken",))), 0,
            [HEADLESS, "Using the existing build.", *moved, *tail])
     # A desktop session just gets the local address.
@@ -220,12 +227,12 @@ def builds(commands):
     # Item 3: only OpenCode installed points to the Vault, not to installing another CLI.
     open_only = {**commands, "opencode": "exit 0"}
     expect(run("--yes", commands=open_only, prepare=checkout(100)), 0, [
-        HEADLESS, "Using the existing build.", *tunnel, "Provider CLIs found: OpenCode",
+        HEADLESS, "Using the existing build.", *local_only, "Provider CLIs found: OpenCode",
         "Provider CLIs missing: Codex, Claude Code",
         "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."])
     codex = {**commands, "codex": "exit 0", "opencode": "exit 0"}
     expect(run("--yes", commands=codex, prepare=checkout(100)), 0, [
-        HEADLESS, "Using the existing build.", *tunnel, "Provider CLIs found: Codex, OpenCode",
+        HEADLESS, "Using the existing build.", *local_only, "Provider CLIs found: Codex, OpenCode",
         "Provider CLIs missing: Claude Code",
         "Next: open the app and ask the DevOps or admin chat to walk you through setup."])
 
@@ -378,7 +385,7 @@ def check():
           "and says so once", flush=True)
     print("✓ Setup replaces a running older build after asking, never touches a service it cannot identify, "
           "restores it after a failed build and skips npm ci while the lockfile is unchanged", flush=True)
-    print("✓ Setup prints the exact first-access step: local address, tailnet pairing, tagged device or ssh tunnel, "
+    print("✓ Setup prints the exact first-access step: local address, tailnet pairing, tagged device or a line about Tailscale, "
           "and a Vault step for OpenCode alone", flush=True)
 
 
