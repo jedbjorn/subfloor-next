@@ -30,7 +30,9 @@
   let confirming = $state(false)
   let file: Knowledge | undefined
   let picker = $state<HTMLInputElement>()
-  const destinations = ['Roadmap','Docs','Decisions','Flags'] as const
+  // Live, so the summary stays true after the decisions are accepted.
+  let pending = $derived(ws.data!.decisions.filter(d => d.imported && d.status === 'proposed').length)
+  const count = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's')
   const progress = { report: 'Checking import status…', preview: 'Checking the file…', import: 'Importing records…', undo: 'Undoing import…' }
   let busy = $state<keyof typeof progress>()
 
@@ -204,14 +206,19 @@
             </div>
           {/if}
         {:else}
+          {const c = $derived(report.counts)}
           <div>
-            <p>Records and links verified at import · {timestamp(report.imported_at!, true)}</p>
-            <p class="dim small">{report.can_undo ? 'Undo before edits, sharing or work.' : 'Undo unavailable. The project changed.'}</p>
+            <p>Imported {count(c.features, 'feature')}, {count(c.documents + c.checklists + (c.flag_documents ?? 0), 'doc')}, {count(c.decisions, 'decision')} and {count(c.flags, 'flag')}.</p>
+            {#if pending || c.checklists}
+              <p>{[pending && count(pending, 'decision') + (pending === 1 ? ' needs' : ' need') + ' your OK.', c.checklists && count(c.checklists, 'task list') + ' hidden in Docs.'].filter(Boolean).join(' ')}</p>
+            {/if}
+            <p class="dim small">Verified · {timestamp(report.imported_at!, true)} · {report.can_undo ? 'Undo before edits, sharing or work.' : 'Undo unavailable. The project changed.'}</p>
           </div>
           <div class="row wrap">
-            {#each destinations as tab}
-              <button class="btn" onclick={() => ws.navigate({ tab, stream: undefined })}>{tab}</button>
-            {/each}
+            {#if pending}
+              <button class="btn primary" onclick={() => ws.navigate({ tab: 'Decisions', filter: 'imported', stream: undefined })}>Review decisions</button>
+            {/if}
+            <button class="btn" onclick={() => ws.navigate({ tab: 'Docs', stream: undefined })}>Open Docs</button>
             <button class="link" onclick={() => ws.navigate({ admin: 'Environments', target: undefined })}>Check dev settings</button>
           </div>
         {/if}
