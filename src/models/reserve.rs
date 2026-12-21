@@ -82,9 +82,11 @@ pub fn codex(params: &Value) -> Option<Value> {
     (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
-pub fn claude(frame: &Value) -> Option<Value> {
-    let info = &frame["rate_limit_info"];
-    let bucket = info["rateLimitType"].as_str().unwrap_or("claude");
+// Claude Code 2.1 reports every window in `unifiedWindows`, each with its own
+// utilization (0..=1), status and reset. Older CLIs sent one top-level reading.
+// Record only what a window states; unknown names and malformed entries are
+// skipped rather than guessed.
+fn claude_window(bucket: &str, info: &Value) -> Option<Value> {
     let minutes = match bucket {
         "five_hour" => 300,
         "seven_day" | "seven_day_opus" | "seven_day_sonnet" => 10080,
@@ -104,7 +106,22 @@ pub fn claude(frame: &Value) -> Option<Value> {
     let reset = info["resetsAt"]
         .as_u64()
         .filter(|n| *n > 0 && *n < 253402300800);
-    Some(json!([{"bucket":bucket,"minutes":minutes,"used":used,"reset":reset}]))
+    Some(json!({"bucket":bucket,"minutes":minutes,"used":used,"reset":reset}))
+}
+
+pub fn claude(frame: &Value) -> Option<Value> {
+    let info = &frame["rate_limit_info"];
+    let mut rows: Vec<Value> = info["unifiedWindows"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(bucket, window)| claude_window(bucket, window))
+        .collect();
+    if rows.is_empty() {
+        let bucket = info["rateLimitType"].as_str().unwrap_or("claude");
+        rows.extend(claude_window(bucket, info));
+    }
+    (!rows.is_empty()).then_some(Value::Array(rows))
 }
 
 pub(super) async fn refresh(
@@ -358,6 +375,71 @@ mod tests {
         assert_eq!(batch.windows.len(), 2);
         assert_eq!(batch.windows[&("five_hour".into(), 300)]["used"], 94.);
         assert_eq!(batch.windows[&("seven_day".into(), 10080)]["used"], 13.);
+    }
+
+    // Captured from Claude Code 2.1.353 (stream-json rate_limit_event), ids omitted.
+    fn real_frame() -> Value {
+        json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798430400,
+        "rateLimitType":"seven_day","overageStatus":"rejected","overageDisabledReason":"out_of_credits",
+        "isUsingOverage":false,"unifiedWindows":{"seven_day":{"utilization":0.02,"resetsAt":1798430400,
+        "status":"allowed"}},"usageScopes":{"others":{"264d05e766ec":{"utilization":0.01,
+        "resets_at":1798430400,"at_limit":false}}}}})
+    }
+
+    #[test]
+    fn real_claude_frame_records_the_unified_window() {
+        let data = claude(&real_frame()).unwrap();
+        assert_eq!(
+            data,
+            json!([{"bucket":"seven_day","minutes":10080,"used":2.0,"reset":1798430400}])
+        );
+        assert!(!data.to_string().contains("264d05e766ec"));
+    }
+
+    #[test]
+    fn every_known_unified_window_is_recorded_with_its_own_status_and_reset() {
+        let mut frame = real_frame();
+        frame["rate_limit_info"]["unifiedWindows"] = json!({
+            "five_hour":{"utilization":0.5,"resetsAt":1798000000,"status":"allowed_warning"},
+            "seven_day":{"utilization":0.25,"resetsAt":1798430400,"status":"allowed"},
+            "seven_day_opus":{"status":"rejected","resetsAt":1798430500},
+            "seven_day_sonnet":{"utilization":1.5,"status":"allowed"},
+            "overage":{"utilization":0.1,"status":"allowed"},
+            "seven_day_cowork":"junk"});
+        let data = claude(&frame).unwrap();
+        let rows = data.as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        let row = |b: &str| rows.iter().find(|r| r["bucket"] == b).unwrap();
+        assert_eq!(row("five_hour")["used"], 50.0);
+        assert_eq!(row("five_hour")["minutes"], 300);
+        assert_eq!(row("seven_day")["used"], 25.0);
+        assert_eq!(row("seven_day_opus")["used"], 100.0);
+        assert_eq!(row("seven_day_opus")["reset"], 1798430500);
+    }
+
+    #[test]
+    fn legacy_top_level_reading_and_malformed_frames() {
+        let legacy = json!({"rate_limit_info":{"status":"allowed","utilization":0.3,
+            "rateLimitType":"five_hour","resetsAt":1900000000}});
+        assert_eq!(
+            claude(&legacy).unwrap(),
+            json!([{"bucket":"five_hour","minutes":300,"used":30.0,"reset":1900000000}])
+        );
+        let rejected = json!({"rate_limit_info":{"status":"rejected","rateLimitType":"seven_day"}});
+        assert_eq!(claude(&rejected).unwrap()[0]["used"], 100.0);
+        // Missing, mistyped or unknown values record nothing.
+        for frame in [
+            json!({}),
+            json!({"rate_limit_info":null}),
+            json!({"rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","unifiedWindows":[]}}),
+            json!({"rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"status":"allowed"}}}}),
+            json!({"rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.1}}}}),
+            json!({"rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":-0.1,"status":"allowed"}}}}),
+            json!({"rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":"0.1","status":"allowed"}}}}),
+            json!({"rate_limit_info":{"status":"allowed","utilization":0.1,"rateLimitType":"mystery"}}),
+        ] {
+            assert!(claude(&frame).is_none(), "{frame}");
+        }
     }
 
     #[test]
