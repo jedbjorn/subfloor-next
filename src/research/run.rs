@@ -252,17 +252,40 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         packs: Vec::new(),
         timeout: wall,
         research: Some(child.clone()),
+        lead_research: None,
     };
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();
-    let result = runner::run(
+    let execution = runner::run(
         &job,
         runner::Phase::Direct,
         progress,
         readings.clone(),
         stop,
-    )
-    .await;
+    );
+    tokio::pin!(execution);
+    // Receipts show the counts while the run goes.
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(2));
+    let mut shown = (0, 0);
+    let result = loop {
+        tokio::select! {
+            result = &mut execution => break result,
+            _ = tick.tick() => {
+                let now = child.summary();
+                if (now.searches, now.fetches) != shown {
+                    shown = (now.searches, now.fetches);
+                    sqlx::query("UPDATE research_runs SET searches=$2, fetches=$3
+                        WHERE id=$1 AND status='running'")
+                        .bind(id)
+                        .bind(i32::try_from(shown.0).unwrap_or(i32::MAX))
+                        .bind(i32::try_from(shown.1).unwrap_or(i32::MAX))
+                        .execute(&app.db)
+                        .await?;
+                    app.private_changed(&a.login);
+                }
+            }
+        }
+    };
     let _ = readings.flush(app, &a.login, &lead.provider).await;
     let summary = child.summary();
     let (status, failure, built, tokens) = match result {

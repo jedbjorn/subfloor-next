@@ -348,6 +348,9 @@ async fn run(
         if documentation::enabled(job) {
             tools.push(documentation::tool());
         }
+        if crate::research::tool::offered(job).is_some() {
+            tools.extend(research_tools());
+        }
         params["dynamicTools"] = Value::Array(tools);
         params["ephemeral"] = json!(restricted || helpers.is_some());
         "thread/start"
@@ -392,6 +395,21 @@ async fn run(
     }
     progress.stage("Codex is working on your request");
     listen(server, job, cwd, progress, start, turn, telemetry).await
+}
+
+/// The research tools as Codex dynamic tools.
+fn research_tools() -> Vec<Value> {
+    crate::research::tool::specs()
+        .into_iter()
+        .map(|spec| {
+            json!({"name":spec.name,"type":"function","deferLoading":false,
+                "description":spec.description,"inputSchema":spec.schema})
+        })
+        .collect()
+}
+
+fn tool_reply(ok: bool, text: &str) -> Value {
+    json!({"success":ok,"contentItems":[{"type":"inputText","text":text}]})
 }
 
 // Opening a question or recording a correction can wait on a run lock
@@ -440,6 +458,9 @@ async fn listen(
     let mut seen_ids = std::collections::HashSet::new();
     let mut helper_requests = 0;
     let mut docs_requests = 0;
+    // A started research run outlives this turn; only the wait is dropped.
+    let research = crate::research::tool::offered(job).map(crate::research::tool::Turn::new);
+    let mut research_requests = 0;
     loop {
         let (received, frame) = if let Some(first) = early.take() {
             first
@@ -502,7 +523,10 @@ async fn listen(
         }
         let grant = job.helpers().filter(|_| params["tool"] == "consult_helper");
         let docs = documentation::enabled(job) && params["tool"] == documentation::NAME;
-        if (docs || grant.is_some())
+        let researching = research
+            .as_ref()
+            .filter(|_| crate::research::tool::Turn::handles(&params["tool"]));
+        if (docs || grant.is_some() || researching.is_some())
             && frame["method"] == "item/tool/call"
             && params["threadId"] == thread
             && params["turnId"] == turn
@@ -515,11 +539,42 @@ async fn listen(
             if docs {
                 docs_requests += 1;
                 ensure!(docs_requests <= 32, "Too many guide requests");
+            } else if researching.is_some() {
+                research_requests += 1;
+                ensure!(research_requests <= 32, "Too many research tool requests");
             } else {
                 helper_requests += 1;
                 ensure!(helper_requests <= 32, "Too many helper tool requests");
             }
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
+            if let Some(turn) = researching {
+                // A replayed call gets its first answer; one tool call at a time.
+                let reply = if !fresh {
+                    turn.replay(key)
+                } else if pending.is_some() {
+                    crate::research::tool::Reply {
+                        ok: false,
+                        text: "Duplicate or simultaneous tool request refused.".into(),
+                    }
+                } else {
+                    let call = turn.call(
+                        params["tool"].as_str().unwrap_or_default(),
+                        key,
+                        params["arguments"].clone(),
+                    );
+                    pending_id = id.clone();
+                    pending = Some(Box::pin(async move {
+                        let reply = call.await;
+                        tool_reply(reply.ok, &reply.text)
+                    }));
+                    progress.note("Researching on the web");
+                    continue;
+                };
+                server
+                    .send(&json!({"id":id,"result":tool_reply(reply.ok, &reply.text)}))
+                    .await?;
+                continue;
+            }
             let result = if !fresh || pending.is_some() {
                 Err("Duplicate or simultaneous tool request refused.")
             } else if let Some(grant) = grant {
