@@ -4,5 +4,6 @@
 #![allow(dead_code)]
 
 pub mod egress;
+pub mod mcp;
 pub mod net;
 pub mod web;
