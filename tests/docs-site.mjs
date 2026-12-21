@@ -112,26 +112,27 @@ if (process.argv.includes('--github')) {
 const entries = readdirSync(preview, { recursive: true, withFileTypes: true })
 const assets = new Set(entries.filter(item => item.isFile()).map(item =>
   relative(fileURLToPath(preview), join(item.parentPath, item.name))))
-const publishedChapters = [...chapters, 'start', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']
+const publishedChapters = [...chapters, 'start', 'install', 'desktop', 'api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']
 assert.deepEqual(new Set([...assets].filter(name => name.startsWith('help/'))),
   new Set(['help/style.css', 'help/script.js', ...publishedChapters.map(name => 'help/' + name + '.html')]))
-for (const name of ['.nojekyll', 'index.html', 'index.css', 'index.js', 'mark.svg', 'share.png',
+const siteFiles = ['index.html', 'index.css', 'index.js', 'theme.js', 'mark3d.js', 'motion.js', 'favicon.svg', 'mark.svg', 'share.png']
+for (const name of ['.nojekyll', ...siteFiles,
   'fonts/Inter.woff2', 'fonts/JetBrainsMono.woff2', 'fonts/Inter.txt', 'fonts/JetBrainsMono.txt',
-  'examples/round-1.png', 'examples/round-2.png', 'examples/sprint-sample.html', 'examples/thinking.html']) {
+  'examples/sprint-sample.html', 'examples/thinking.html']) {
   assert(assets.has(name), name)
 }
-for (const name of assets) assert(/^(?:\.nojekyll|index\.(?:html|css|js)|mark\.svg|share\.png|fonts\/(?:Inter|JetBrainsMono)\.(?:woff2|txt)|help\/[a-z0-9-]+\.(?:html|css|js)|guide\/(?:index\.html|script\.js|preview\/[\w-]+\.png)|examples\/(?:(?:sprint-sample|thinking)\.html|round-[12]\.png))$/.test(name), name)
+for (const name of assets) assert(/^(?:\.nojekyll|index\.(?:html|css|js)|theme\.js|mark3d\.js|motion\.js|favicon\.svg|mark\.svg|share\.png|fonts\/(?:Inter|JetBrainsMono)\.(?:woff2|txt)|help\/[a-z0-9-]+\.(?:html|css|js)|guide\/(?:index\.html|script\.js|preview\/[\w-]+\.png)|examples\/(?:sprint-sample|thinking)\.html)$/.test(name), name)
 const built = name => readFileSync(new URL(name, preview))
 for (const [family, source] of [['Inter', 'inter'], ['JetBrainsMono', 'jetbrains-mono']]) {
   assert.equal(built(`fonts/${family}.woff2`).subarray(0, 4).toString(), 'wOF2')
   assert.deepEqual(built(`fonts/${family}.txt`), readFileSync(new URL(`web/public/licenses/${source}.txt`, root)))
 }
 assert.deepEqual(built('mark.svg'), readFileSync(new URL('web/public/mark.svg', root)))
-const report = read('docs/sprint-sample.html')
-for (const n of [1, 2]) {
-  const article = report.split(`<article id="round-${n}">`)[1].split('</article>')[0]
-  const image = article.match(/src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/)[1]
-  assert.deepEqual(built(`examples/round-${n}.png`), Buffer.from(image, 'base64'))
+// Nothing on the site may come from outside the repository's own sources.
+for (const name of assets) {
+  if (!/\.(?:html|css|js|svg)$/.test(name)) continue
+  const text = built(name).toString()
+  assert(!/\bshared\/design\b|\/home\/|file:\/\//.test(text), name + ' refers to a private or local path')
 }
 const social = built('share.png')
 assert.equal(social.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
@@ -199,115 +200,81 @@ try {
   const version = JSON.parse(read('web/package.json')).version
   const archive = `subfloor-next-${version}-linux-x86_64.tar.gz`
   const release = `https://github.com/${repo}/releases/download/v${version}/${archive}`
-  const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await page.url())
+  const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await page.url() + ' ' + await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 0.5).map(e => e.tagName + ' ' + e.id).slice(0, 5)].join(' ')))
+  const slabs = () => page.locator('#mark svg polygon').count()
+
+  // The arrival plays once per visit, then the mark starts at rest.
+  await page.goto(origin)
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  assert.equal(await page.locator('#mark').getAttribute('data-intro'), 'played')
+  await page.reload()
+  assert.equal(await page.locator('#mark').getAttribute('data-intro'), 'skipped')
+  assert(await slabs() >= 12)
+
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(origin).origin })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  const tabs = ['Sprints', 'Chats', 'Check in', 'Review', 'Projects']
-  const desktops = ['manager-board', 'question', 'checkin', 'sprint-summary', 'project-drawer']
-  const phones = ['manager-board-phone', 'question-phone', 'checkin-phone', 'phone-sprint-summary', 'project-drawer-phone']
-  for (const width of [1366, 390, 320]) {
+  await page.evaluate(() => sessionStorage.clear())
+  for (const width of [1366, 1024, 390, 320]) {
     await page.setViewportSize({ width, height: 820 })
     await page.goto(origin)
     await page.evaluate(() => document.fonts.ready)
     assert.deepEqual(await page.evaluate(() => [...document.fonts].map(font => [font.family, font.status])),
-      [['Inter', 'loaded'], ['JetBrains', 'loaded']])
+      [['Inter', 'loaded'], ['JetBrains Mono', 'loaded']])
     assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'), base)
     assert.equal(await page.locator('meta[property="og:url"]').getAttribute('content'), base)
     assert.equal(await page.locator('meta[property="og:image"]').getAttribute('content'), base + 'share.png')
-    assert.equal(await page.locator('.art svg').count(), 1)
+    // Reduced motion: no arrival, no idle sway, the mark drawn at rest and still turnable.
+    assert.equal(await page.locator('#mark').getAttribute('data-intro'), 'skipped')
+    assert(await slabs() >= 12)
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto')
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0)
+    const still = await page.locator('#mark svg').innerHTML()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('#mark svg').innerHTML(), still)
+    await page.locator('#mark').focus()
+    await page.keyboard.press('ArrowLeft')
+    assert.notEqual(await page.locator('#mark svg').innerHTML(), still)
+    await page.keyboard.press('Home')
+    assert.equal(await page.locator('#mark svg').innerHTML(), still)
     await fits()
 
-    const menu = page.getByRole('button', { name: 'Navigation' })
     const nav = page.getByRole('navigation', { name: 'Main' })
-    if (width <= 760) {
-      assert(!await nav.isVisible())
-      await menu.press('Enter')
-      assert.equal(await menu.getAttribute('aria-expanded'), 'true')
-      assert(await nav.isVisible())
-      await page.keyboard.press('Escape')
-      assert.equal(await menu.getAttribute('aria-expanded'), 'false')
-      assert(await menu.evaluate(e => e === document.activeElement))
-      await menu.click()
-      await nav.getByRole('link', { name: 'Product tour' }).click()
-      assert.equal(await menu.getAttribute('aria-expanded'), 'false')
-    } else {
-      assert(await nav.isVisible())
-      await nav.getByRole('link', { name: 'Product tour' }).click()
-    }
-    assert.equal(page.url(), origin + '#tour')
-    const tour = page.getByRole('group', { name: 'Workspace previews' })
-    const links = tour.getByRole('link')
-    assert.deepEqual(await links.allTextContents(), tabs)
-    async function checkView(index) {
-      const current = links.nth(index)
-      assert.equal(await current.getAttribute('aria-current'), 'true')
-      assert.equal(await tour.locator('[aria-current=true]').count(), 1)
-      assert.equal(await page.locator('.frame:not([hidden])').count(), 1)
-      const target = 'guide/preview/' + (width <= 640 ? phones : desktops)[index] + '.png'
-      const frame = page.locator('#view-' + index)
-      await frame.scrollIntoViewIfNeeded()
-      await page.waitForFunction(({ index, src }) => {
-        const frame = document.querySelector('#view-' + index)
-        const image = frame.querySelector('img')
-        return image.complete && image.naturalWidth > 0 && image.currentSrc === src && frame.href === src
-      }, { index, src: origin + target })
-      assert.equal(await frame.getAttribute('href'), origin + target)
-      assert.equal(await page.locator('#description').innerText(), await frame.getAttribute('data-caption'))
-      await fits()
-    }
-    await checkView(0)
-    for (let i = 1; i < tabs.length; i++) {
-      await links.nth(i).click()
-      await checkView(i)
-    }
-    await links.last().press('Home')
-    await checkView(0)
-    await links.first().press('ArrowRight')
-    await checkView(1)
-    await links.nth(1).press('End')
-    await checkView(tabs.length - 1)
+    assert(await nav.getByRole('link', { name: 'Docs' }).isVisible())
+    const cta = page.locator('.cta')
+    await cta.getByRole('link', { name: 'How it works' }).click()
+    assert.equal(page.url(), origin + '#how')
+    await cta.getByRole('link', { name: 'Install' }).click()
+    assert.equal(page.url(), origin + '#install')
+    assert.equal(await page.locator('#cmd').textContent(), './scripts/subfloor setup')
+    await page.getByRole('button', { name: 'Copy' }).click()
+    await page.waitForFunction(() => document.querySelector('#copy').textContent === 'Copied')
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), './scripts/subfloor setup')
+    assert.equal(await page.getByRole('link', { name: 'Linux archive' }).getAttribute('href'), release)
+    assert.equal(await page.getByRole('link', { name: 'checksum' }).getAttribute('href'), release + '.sha256')
+    await fits()
 
-    const rounds = page.getByRole('group', { name: 'Review round' })
-    for (const n of [1, 2, 1]) {
-      await rounds.getByRole('button').nth(n - 1).click()
-      const figure = page.locator('#round-' + n)
-      assert(await figure.isVisible())
-      assert(!await page.locator('#round-' + (3 - n)).isVisible())
-      assert.equal(await rounds.locator('[aria-pressed=true]').count(), 1)
-      await figure.locator('img').evaluate(image => image.decode())
-      assert.equal(await figure.locator('img').evaluate(image => image.currentSrc), origin + `examples/round-${n}.png`)
-      await fits()
-    }
-    await page.locator('#round-1 a').click()
-    await page.waitForURL(origin + 'examples/sprint-sample.html#round-1')
-    await page.locator('#round-1:target').waitFor()
-    await page.goBack()
-    await page.locator('#download').scrollIntoViewIfNeeded()
-    assert.equal(await page.getByRole('link', { name: 'Download .tar.gz' }).getAttribute('href'), release)
-    assert.equal(await page.getByRole('link', { name: 'SHA-256 checksum' }).getAttribute('href'), release + '.sha256')
-    const clients = page.getByRole('group', { name: 'Start' })
-    assert.match(await page.locator('#commands').textContent(), /\n\.\/scripts\/subfloor setup$/)
-    for (const [name, command] of [['Trial', 'trial desktop'], ['Install', 'setup']]) {
-      await clients.getByRole('button', { name, exact: true }).click()
-      const commands = await page.locator('#commands').textContent()
-      assert.equal(commands, `sha256sum -c ${archive}.sha256 &&\ntar -xzf ${archive} &&\ncd ${archive.replace('.tar.gz', '')} &&\n./scripts/subfloor ${command}`)
-      await clients.getByRole('button', { name: 'Copy commands' }).click()
-      await page.waitForFunction(() => document.querySelector('#copy span').textContent === 'Copied')
-      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commands)
-      await fits()
-    }
+    // The theme choice repaints the mark and carries over to the docs in this tab.
+    const theme = page.locator('#theme')
+    const dark = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
+    await theme.click()
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'light' : 'dark')
+    assert.notEqual(await page.locator('#mark svg').innerHTML(), still)
 
-    await page.getByRole('link', { name: 'Workspace and chats' }).click()
-    await page.waitForURL(origin + 'help/workspace.html')
-    await page.locator('#theme').waitFor()
+    await nav.getByRole('link', { name: 'Docs' }).click()
+    await page.waitForURL(origin + 'help/start.html')
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'light' : 'dark')
+    await page.locator('#theme').click()
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), dark ? 'dark' : 'light')
     await page.keyboard.press('/')
     await page.getByRole('searchbox').fill('history and provider changes')
     await page.keyboard.press('Enter')
     await page.waitForURL(origin + 'help/models.html#history-and-provider-changes')
     await page.locator('#history-and-provider-changes').waitFor()
     await fits()
+    await page.locator('a.brand').click()
+    await page.waitForURL(origin + 'index.html')
+    await page.evaluate(() => sessionStorage.clear())
   }
   await page.goto(origin + 'guide/index.html')
   const first = page.locator('#guide figure').first()
@@ -326,7 +293,7 @@ try {
   await page.waitForURL(origin + 'index.html')
   assert.deepEqual([...new Set(errors)], [])
   console.log('✓', pages.size, 'static pages,', count, 'links and assets,', publishedLinks.length, 'canonical Pages links')
-  console.log('✓ Landing tour, proof replay, guide zoom, setup and trial command copy, keyboard and reduced motion at desktop and 390/320 px phone widths')
+  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
 } finally {
   await browser.close()
 }
