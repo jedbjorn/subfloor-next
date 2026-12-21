@@ -108,12 +108,10 @@ fn database_scoping() {
         let mut case = async || {
             n += 1;
             let name = format!("records{n}");
-            sqlx::query(&format!(
-                "CREATE DATABASE {name} TEMPLATE template_records"
-            ))
-            .execute(&admin)
-            .await
-            .unwrap();
+            sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template_records"))
+                .execute(&admin)
+                .await
+                .unwrap();
             let db = cluster.pool(&name).await;
             let mut ids = vec![];
             for i in 0..2 {
@@ -168,10 +166,16 @@ async fn other_projects_are_out_of_reach(c: Case) {
     let g = c.grant(ADMIN, c.project, "DEV").await;
     for kind in ["flag", "feature", "document", "decision"] {
         let r = read(&g, json!({"kind": kind, "number": 1})).await;
-        assert!(r.ok && r.text.contains("mine") && !r.text.contains("theirs"), "{kind}: {r:?}");
+        assert!(
+            r.ok && r.text.contains("mine") && !r.text.contains("theirs"),
+            "{kind}: {r:?}"
+        );
     }
     let r = read(&g, json!({"query": "theirs"})).await;
-    assert!(r.ok && r.text.contains("Nothing in this project matches."), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Nothing in this project matches."),
+        "{r:?}"
+    );
     for kind in ["flag", "feature", "document", "decision"] {
         let r = read(&g, json!({"kind": kind})).await;
         assert!(r.ok && !r.text.contains("theirs"), "{r:?}");
@@ -190,10 +194,18 @@ async fn other_projects_are_out_of_reach(c: Case) {
         ))
         .await;
     assert_eq!(open, 1);
-    let r = write(&g, json!({"action": "move_feature", "number": 2, "status": "shipped"})).await;
+    let r = write(
+        &g,
+        json!({"action": "move_feature", "number": 2, "status": "shipped"}),
+    )
+    .await;
     assert!(!r.ok && r.text.contains("No feature numbered 2"), "{r:?}");
     // A feature from the other project cannot be linked by any number.
-    let r = write(&g, json!({"action": "open_flag", "title": "x", "feature": 2})).await;
+    let r = write(
+        &g,
+        json!({"action": "open_flag", "title": "x", "feature": 2}),
+    )
+    .await;
     assert!(!r.ok, "{r:?}");
     let theirs: String = c
         .scalar(&format!(
@@ -246,12 +258,20 @@ async fn private_chats_stay_private(c: Case) {
     .await;
     let mine = c.grant(ADMIN, c.project, "PLN").await;
     let r = read(&mine, json!({"query": "zebraprompt"})).await;
-    assert!(r.ok && r.text.contains("Nothing in this project matches."), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Nothing in this project matches."),
+        "{r:?}"
+    );
     let r = read(&mine, json!({"query": "zebraanswer"})).await;
-    assert!(r.ok && r.text.contains("Nothing in this project matches."), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Nothing in this project matches."),
+        "{r:?}"
+    );
     let r = read(&mine, json!({"kind": "report"})).await;
     assert!(
-        r.ok && r.text.contains("Spec #1 · Shipped spec (frozen) · Doc #2 · How it works"),
+        r.ok && r
+            .text
+            .contains("Spec #1 · Shipped spec (frozen) · Doc #2 · How it works"),
         "{r:?}"
     );
     assert!(!r.text.contains("zebra"), "{r:?}");
@@ -269,7 +289,10 @@ async fn frozen_documents_cannot_change(c: Case) {
     .await;
     let g = c.grant(MEMBER, c.project, "DEV").await;
     let r = read(&g, json!({"kind": "document", "number": 1})).await;
-    assert!(r.ok && r.text.contains("frozen body") && r.text.contains("frozen: read-only"), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("frozen body") && r.text.contains("frozen: read-only"),
+        "{r:?}"
+    );
     let r = write(
         &g,
         json!({"action": "save_document", "number": 1, "revision": 1, "body": "changed"}),
@@ -283,7 +306,11 @@ async fn frozen_documents_cannot_change(c: Case) {
     let receipts: i64 = c.scalar("SELECT count(*) FROM run_record_writes").await;
     assert_eq!(receipts, 0);
     // A revision needs the revision read; a stale one is a conflict.
-    let r = write(&g, json!({"action": "save_document", "number": 2, "body": "second"})).await;
+    let r = write(
+        &g,
+        json!({"action": "save_document", "number": 2, "body": "second"}),
+    )
+    .await;
     assert!(!r.ok && r.text.contains("revision 1"), "{r:?}");
     let r = write(
         &g,
@@ -320,12 +347,20 @@ async fn members_propose_and_admins_publish(c: Case) {
         json!({"action": "record_decision", "body": "Use one queue\n\nBecause retries double."}),
     )
     .await;
-    assert!(r.ok && r.text.contains("Proposed Decision #1 · Use one queue"), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Proposed Decision #1 · Use one queue"),
+        "{r:?}"
+    );
     assert!(r.text.contains("not a project rule"), "{r:?}");
     let status: String = c.scalar("SELECT status FROM decisions").await;
     assert_eq!(status, "proposed");
     let r = read(&member, json!({"kind": "decision", "number": 1})).await;
-    assert!(r.ok && r.text.contains("proposed: not a rule until an admin accepts it"), "{r:?}");
+    assert!(
+        r.ok && r
+            .text
+            .contains("proposed: not a rule until an admin accepts it"),
+        "{r:?}"
+    );
     let admin = c.grant(ADMIN, c.project, "PLN").await;
     let r = write(
         &admin,
@@ -334,8 +369,15 @@ async fn members_propose_and_admins_publish(c: Case) {
     .await;
     // Only an active decision can be superseded.
     assert!(!r.ok && r.text.contains("no longer active"), "{r:?}");
-    let r = write(&admin, json!({"action": "record_decision", "body": "Use two queues"})).await;
-    assert!(r.ok && r.text.contains("Published Decision #2 · Use two queues"), "{r:?}");
+    let r = write(
+        &admin,
+        json!({"action": "record_decision", "body": "Use two queues"}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.contains("Published Decision #2 · Use two queues"),
+        "{r:?}"
+    );
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT d.author,d.status,w.action,w.role FROM decisions d
          JOIN run_record_writes w ON w.item_id=d.id ORDER BY w.id",
@@ -346,8 +388,18 @@ async fn members_propose_and_admins_publish(c: Case) {
     assert_eq!(
         rows,
         vec![
-            (MEMBER.into(), "proposed".into(), "proposed".into(), "PLN".into()),
-            (ADMIN.into(), "active".into(), "published".into(), "PLN".into()),
+            (
+                MEMBER.into(),
+                "proposed".into(),
+                "proposed".into(),
+                "PLN".into()
+            ),
+            (
+                ADMIN.into(),
+                "active".into(),
+                "published".into(),
+                "PLN".into()
+            ),
         ]
     );
 }
@@ -362,15 +414,34 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     let feature: Uuid = c.scalar("SELECT id FROM features").await;
     let mut g = c.grant(MEMBER, c.project, "DEV").await;
     g.feature = Some(feature);
-    let r = write(&g, json!({"action": "open_flag", "title": "Save times out", "body": "Steps"})).await;
-    assert!(r.ok && r.text.contains("Opened Flag #1 · Save times out"), "{r:?}");
+    let r = write(
+        &g,
+        json!({"action": "open_flag", "title": "Save times out", "body": "Steps"}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.contains("Opened Flag #1 · Save times out"),
+        "{r:?}"
+    );
     let linked: Option<Uuid> = c.scalar("SELECT feature_id FROM flags").await;
     assert_eq!(linked, Some(feature));
-    let r = write(&g, json!({"action": "add_to_flag", "number": "#1", "note": "Also on retry"})).await;
+    let r = write(
+        &g,
+        json!({"action": "add_to_flag", "number": "#1", "note": "Also on retry"}),
+    )
+    .await;
     assert!(r.ok, "{r:?}");
-    let r = write(&g, json!({"action": "resolve_flag", "number": 1, "note": "Raised the limit"})).await;
+    let r = write(
+        &g,
+        json!({"action": "resolve_flag", "number": 1, "note": "Raised the limit"}),
+    )
+    .await;
     assert!(r.ok, "{r:?}");
-    let r = write(&g, json!({"action": "resolve_flag", "number": 1, "note": "again"})).await;
+    let r = write(
+        &g,
+        json!({"action": "resolve_flag", "number": 1, "note": "again"}),
+    )
+    .await;
     assert!(!r.ok && r.text.contains("already resolved"), "{r:?}");
     let (body, resolved): (String, bool) = sqlx::query_as("SELECT body,resolved FROM flags")
         .fetch_one(&c.app.db)
@@ -378,8 +449,15 @@ async fn flags_features_and_documents_round_trip(c: Case) {
         .unwrap();
     assert!(resolved);
     assert_eq!(body, "Steps\n\nAlso on retry\n\nResolved: Raised the limit");
-    let r = write(&g, json!({"action": "move_feature", "status": "in_progress"})).await;
-    assert!(r.ok && r.text.contains("(from next to in_progress)"), "{r:?}");
+    let r = write(
+        &g,
+        json!({"action": "move_feature", "status": "in_progress"}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.contains("(from next to in_progress)"),
+        "{r:?}"
+    );
     let r = write(&g, json!({"action": "move_feature", "status": "sideways"})).await;
     assert!(!r.ok && r.text.contains("Unknown roadmap status"), "{r:?}");
     let r = write(&g, json!({"action": "add_feature", "title": "Login"})).await;
@@ -393,7 +471,10 @@ async fn flags_features_and_documents_round_trip(c: Case) {
         json!({"action": "save_document", "title": "Login spec", "body": "# Login", "document_kind": "spec"}),
     )
     .await;
-    assert!(r.ok && r.text.contains("Saved Spec #1 · Login spec"), "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Saved Spec #1 · Login spec"),
+        "{r:?}"
+    );
     let spec_feature: Option<Uuid> = c.scalar("SELECT feature_id FROM documents").await;
     assert_eq!(spec_feature, Some(feature));
     let actions: Vec<String> =
@@ -437,7 +518,10 @@ async fn bounded_and_paged(c: Case) {
     let r = read(&g, json!({"kind": "flag", "page": 2})).await;
     assert_eq!(r.text.matches("\n- Flag #").count(), 5);
     let r = read(&g, json!({"kind": "document", "number": 1})).await;
-    assert!(r.ok && r.text.contains("Page 1 of 4.") && r.text.len() <= MAX_TEXT, "{r:?}");
+    assert!(
+        r.ok && r.text.contains("Page 1 of 4.") && r.text.len() <= MAX_TEXT,
+        "{r:?}"
+    );
     let r = read(&g, json!({"kind": "document", "number": 1, "page": 9})).await;
     assert!(!r.ok && r.text.contains("This text has 4"), "{r:?}");
     let r = read(&g, json!({"kind": "flag", "status": "frozen"})).await;
@@ -451,7 +535,11 @@ async fn bounded_and_paged(c: Case) {
     // The read limit.
     let turn = Turn::new(&g, false);
     for n in 0..READ_LIMIT {
-        assert!(turn.call(READ, &n.to_string(), json!({"kind": "stream"})).await.ok);
+        assert!(
+            turn.call(READ, &n.to_string(), json!({"kind": "stream"}))
+                .await
+                .ok
+        );
     }
     let r = turn.call(READ, "over", json!({"kind": "stream"})).await;
     assert_eq!(r.text, READ_LIMITED);

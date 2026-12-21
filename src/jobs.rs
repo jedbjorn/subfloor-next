@@ -830,14 +830,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     // Matches the records guidance context() added: every project turn
     // but setup, a stream split and a bot PR check.
     job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
-        crate::records::Grant::new(
-            app,
-            &a.owner_login,
-            a.project_id,
-            id,
-            &a.role,
-            a.feature_id,
-        )
+        crate::records::Grant::new(app, &a.owner_login, a.project_id, id, &a.role, a.feature_id)
     });
     job.background = (!ask && !bot_pr && a.provider == "codex").then(|| crate::background::Agent {
         app: app.clone(),

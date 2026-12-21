@@ -37,7 +37,8 @@ pub(crate) const WRITE_LIMIT: usize = 12;
 pub(crate) const MAX_TEXT: usize = 16 * 1024;
 
 const READ_LIMITED: &str = "Record lookup limit reached for this turn.";
-const WRITE_LIMITED: &str = "Record change limit reached for this turn. Tell the person what is left.";
+const WRITE_LIMITED: &str =
+    "Record change limit reached for this turn. Tell the person what is left.";
 const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";

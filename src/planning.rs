@@ -172,7 +172,8 @@ pub(crate) async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static
 // Read the trigger-assigned number and canonical title under the edit lock.
 const STREAM_RECEIPT: &str = "SELECT jsonb_build_object('id',s.id,'number',n.number,'name',s.name)
     FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.id=$1";
-pub(crate) const DOC_RECEIPT: &str = "SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title,
+pub(crate) const DOC_RECEIPT: &str =
+    "SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title,
       'kind',d.kind,'revision',d.revision,'feature_id',d.feature_id,
       'feature_ref',feature_reference(d.project_id,d.feature_id))
     FROM documents d JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1";
@@ -495,7 +496,8 @@ pub(crate) struct Flag {
     #[serde(default)]
     pub resolved: bool,
 }
-pub(crate) const FLAG_RECEIPT: &str = "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
+pub(crate) const FLAG_RECEIPT: &str =
+    "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
     FROM flags f JOIN flag_numbers n ON n.flag_id=f.id WHERE f.id=$1";
 async fn save_flag(
     State(app): State<App>,

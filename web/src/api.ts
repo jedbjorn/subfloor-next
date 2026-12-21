@@ -5,6 +5,7 @@ import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
+import type { RecordWrite } from './records'
 import type { Options } from './converter/options'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
@@ -262,6 +263,7 @@ export interface Run extends WorkRefs {
   setup?: boolean
   mixed_helpers?: HelperReceipt | null
   research?: ResearchReceipt[]
+  records?: RecordWrite[]
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef

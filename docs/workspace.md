@@ -98,6 +98,12 @@ Use **Decisions** for a rule the project should follow. Members can propose one 
 
 Use **Save to Docs** to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can [review a spec](delivery.md#review-a-spec-or-recover-an-edit) before committing to the work.
 
+## What agents read and change
+
+Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. Other projects and other members' chats stay out of reach.
+
+In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and records decisions. Your role decides as it does in the app: a member's agent proposes a decision, an admin's publishes it. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags. Independent review and sprint planning only read.
+
 ## Ask an agent to use the docs
 
 Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” For a supported setup action, use **Manage** and say what to configure. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.
@@ -124,7 +130,7 @@ From the Linux installation directory you can read the manual without signing in
 
 ## Skills
 
-Type `$skill-name` in a request to apply an available procedure. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
+Agents see which skills are available to them and load one when the task calls for it. Type `$skill-name` in a request to apply an available procedure yourself. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
 
 Project admins can create a skill for everyone or selected members. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
 
@@ -166,7 +172,7 @@ The vault protects values in database dumps and keeps them out of the API, logs 
 
 A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, for the server owner's runs only.
 
-**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records an agent writes through `sf`. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
+**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `sf`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
 
 ### Key proxy
 

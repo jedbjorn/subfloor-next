@@ -1158,7 +1158,11 @@ pub(crate) async fn decide_in(
     Ok((id, admin))
 }
 
-pub(crate) async fn decision_receipt(app: &App, mut tx: Transaction<'_, Postgres>, id: Uuid) -> Api {
+pub(crate) async fn decision_receipt(
+    app: &App,
+    mut tx: Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Api {
     let receipt = sqlx::query_scalar(
         "SELECT jsonb_build_object('ok',true,'id',d.id,'number',n.number,'title',decision_title(d.body))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$1",

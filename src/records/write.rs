@@ -231,7 +231,11 @@ async fn find(g: &Grant, tx: &mut Tx, kind: &str, n: i32) -> Result<Uuid, Stop> 
 }
 
 /// The named feature, or the chat's own when none is named.
-async fn feature_or_chat(g: &Grant, tx: &mut Tx, raw: Option<&Value>) -> Result<Option<Uuid>, Stop> {
+async fn feature_or_chat(
+    g: &Grant,
+    tx: &mut Tx,
+    raw: Option<&Value>,
+) -> Result<Option<Uuid>, Stop> {
     match number(raw).map_err(Refused)? {
         Some(n) => Ok(Some(find(g, tx, "feature", n).await?)),
         None => Ok(g.feature),
@@ -266,18 +270,27 @@ async fn update_flag(g: &Grant, tx: &mut Tx, a: &Args, resolve: bool) -> Step {
     let n = number(a.number.as_ref())
         .map_err(Refused)?
         .ok_or_else(|| Refused("Send the flag's number.".to_owned()))?;
-    let note = need(&a.note, if resolve { "a note on what cleared it" } else { "a note" })
-        .map_err(Refused)?;
+    let note = need(
+        &a.note,
+        if resolve {
+            "a note on what cleared it"
+        } else {
+            "a note"
+        },
+    )
+    .map_err(Refused)?;
     let id = find(g, tx, "flag", n).await?;
-    let (revision, title, body, feature_id, resolved) =
-        sqlx::query_as::<_, (i32, String, String, Option<Uuid>, bool)>(
-            "SELECT revision,title,body,feature_id,resolved FROM flags WHERE id=$1 AND project_id=$2",
-        )
-        .bind(id)
-        .bind(g.project)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(crate::ApiError::from)?;
+    let (revision, title, body, feature_id, resolved) = sqlx::query_as::<
+        _,
+        (i32, String, String, Option<Uuid>, bool),
+    >(
+        "SELECT revision,title,body,feature_id,resolved FROM flags WHERE id=$1 AND project_id=$2",
+    )
+    .bind(id)
+    .bind(g.project)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(crate::ApiError::from)?;
     if resolve && resolved {
         return Err(Refused(format!("Flag #{n} is already resolved.")));
     }
@@ -332,7 +345,16 @@ async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
             Refused("This chat has no feature. Send the feature's number.".to_owned())
         })?,
     };
-    type Row = (i32, String, Option<Uuid>, String, String, String, Vec<Uuid>, Vec<Uuid>);
+    type Row = (
+        i32,
+        String,
+        Option<Uuid>,
+        String,
+        String,
+        String,
+        Vec<Uuid>,
+        Vec<Uuid>,
+    );
     let (revision, title, stream_id, summary, criteria, before, blockers, decisions) =
         sqlx::query_as::<_, Row>(
             "SELECT revision,title,stream_id,summary,criteria,status,
@@ -509,11 +531,7 @@ async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
         .await
         .map_err(|e| refusal(&crate::ApiError::from(e)))?;
     let supersedes = match number(a.supersedes.as_ref())? {
-        Some(n) => Some(
-            find(g, &mut tx, "decision", n)
-                .await
-                .map_err(Stop::text)?,
-        ),
+        Some(n) => Some(find(g, &mut tx, "decision", n).await.map_err(Stop::text)?),
         None => None,
     };
     let (id, published) = api::decide_in(

@@ -33,7 +33,11 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let item = number(args.number.as_ref())?;
     let page = page(args.page.as_ref())?;
     let words = words(args.query.as_deref())?;
-    let status = args.status.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let status = args
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     member(g).await?;
     let kind = args.kind.as_deref().unwrap_or("");
     if let Some(status) = status
@@ -44,7 +48,9 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let text = match (kind, item) {
         ("skill", _) => return skill(g, args.name.as_deref()).await,
         ("report", Some(_)) => {
-            return Err("Read a report's spec and guide with kind document and their numbers.".to_owned());
+            return Err(
+                "Read a report's spec and guide with kind document and their numbers.".to_owned(),
+            );
         }
         ("", _) if words.is_empty() => return Err(FIELDS.to_owned()),
         ("", _) => search(g, &words).await,
@@ -318,13 +324,7 @@ async fn lines(
     Ok((rows.into_iter().map(|r| r.0).collect(), total))
 }
 
-async fn list(
-    g: &Grant,
-    kind: &str,
-    words: &[String],
-    status: Option<&str>,
-    page: usize,
-) -> Found {
+async fn list(g: &Grant, kind: &str, words: &[String], status: Option<&str>, page: usize) -> Found {
     let (_, label, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
     let offset = (page as i64 - 1) * PAGE;
     let (rows, total) = lines(g, sql, words, status, PAGE, offset).await?;
@@ -482,7 +482,16 @@ async fn feature(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 async fn document(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (Uuid, String, String, i32, bool, bool, String, Option<String>);
+    type Row = (
+        Uuid,
+        String,
+        String,
+        i32,
+        bool,
+        bool,
+        String,
+        Option<String>,
+    );
     let Some((id, kind, title, revision, frozen, retired, body, feature)) =
         sqlx::query_as::<_, Row>(
             "SELECT d.id,d.kind,d.title,d.revision,d.frozen,d.retired,d.body,
@@ -594,8 +603,10 @@ async fn skill(g: &Grant, name: Option<&str>) -> Result<String, String> {
         Some(name) => crate::skills::load(&g.app, g.project, &g.login, name)
             .await
             .map(|body| {
-                body.map(|body| format!("Skill {name}. Follow it within your existing permissions.\n{body}"))
-                    .ok_or_else(|| format!("No skill named {name} is available to this chat."))
+                body.map(|body| {
+                    format!("Skill {name}. Follow it within your existing permissions.\n{body}")
+                })
+                .ok_or_else(|| format!("No skill named {name} is available to this chat."))
             }),
         None => crate::skills::available(&g.app, g.project, &g.login)
             .await
