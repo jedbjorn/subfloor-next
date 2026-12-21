@@ -1,7 +1,8 @@
-//! MCP JSON-RPC for the research web tools, without a transport: a later
-//! slice feeds it from Claude control messages (`mcp_message`) and from the
-//! OpenCode forwarder's HTTP route. One request in, at most one response
-//! out; notifications get none.
+//! MCP JSON-RPC for the daemon's tool servers, without a transport: the
+//! research web tools (`handle`), fed from Claude control messages
+//! (`mcp_message`) and the OpenCode forwarder's HTTP route, and the lead
+//! tools Claude Code reaches the same way (`parse`). One request in, at most
+//! one response out; notifications get none.
 use super::web::{self, Run};
 use serde_json::{Value, json};
 
@@ -24,41 +25,83 @@ fn result(id: Value, result: Value) -> Value {
 
 /// Handle one JSON-RPC message. `None` for notifications and responses.
 pub(crate) async fn handle(run: &Run, request: Value) -> Option<Value> {
+    let known = |name: &str| name == web::WEB_SEARCH || name == web::WEB_FETCH;
+    match parse(request, SERVER, web::tools, known) {
+        Message::Answer(answer) => answer,
+        Message::Call(call) => {
+            let out = web::call(run, &call.name, &call.arguments).await;
+            Some(tool_result(call.id, &out.text, out.is_error))
+        }
+    }
+}
+
+/// One checked JSON-RPC message for a tool server.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Message {
+    /// The answer to send, `None` for notifications and responses.
+    Answer(Option<Value>),
+    /// A `tools/call` of a known tool, to run and answer with `tool_result`.
+    Call(Call),
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Call {
+    pub id: Value,
+    pub name: String,
+    /// Always an object.
+    pub arguments: Value,
+    /// The request's `_meta`, `Null` when absent.
+    pub meta: Value,
+}
+
+/// The JSON-RPC envelope every daemon tool server shares: `initialize` as
+/// `server`, `ping`, `tools/list` with `tools()`, and `tools/call` of a
+/// name `known` accepts. Answers everything but a valid call.
+pub(crate) fn parse(
+    request: Value,
+    server: &str,
+    tools: impl FnOnce() -> Value,
+    known: impl Fn(&str) -> bool,
+) -> Message {
     let Value::Object(msg) = request else {
         // Batches were removed from MCP in 2025-06-18.
-        return Some(error(Value::Null, INVALID_REQUEST, "Invalid Request"));
+        return Message::Answer(Some(error(Value::Null, INVALID_REQUEST, "Invalid Request")));
     };
     // A valid id is a string or an integer; anything else cannot be echoed.
     let id = match msg.get("id") {
         None => None,
         Some(v @ (Value::String(_) | Value::Number(_))) => Some(v.clone()),
-        Some(_) => return Some(error(Value::Null, INVALID_REQUEST, "Invalid Request")),
+        Some(_) => {
+            return Message::Answer(Some(error(Value::Null, INVALID_REQUEST, "Invalid Request")));
+        }
     };
     if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(error(
+        return Message::Answer(Some(error(
             id.unwrap_or(Value::Null),
             INVALID_REQUEST,
             "Invalid Request",
-        ));
+        )));
     }
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         // A response from the client (result or error) needs no answer.
         if id.is_some() && (msg.contains_key("result") || msg.contains_key("error")) {
-            return None;
+            return Message::Answer(None);
         }
-        return Some(error(
+        return Message::Answer(Some(error(
             id.unwrap_or(Value::Null),
             INVALID_REQUEST,
             "Invalid Request",
-        ));
+        )));
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     if !matches!(params, Value::Object(_) | Value::Null) {
-        return id.map(|id| error(id, INVALID_PARAMS, "Invalid params"));
+        return Message::Answer(id.map(|id| error(id, INVALID_PARAMS, "Invalid params")));
     }
     // Notifications (no id) are never answered.
-    let id = id?;
-    Some(match method {
+    let Some(id) = id else {
+        return Message::Answer(None);
+    };
+    Message::Answer(Some(match method {
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str);
             let version = asked
@@ -69,35 +112,46 @@ pub(crate) async fn handle(run: &Run, request: Value) -> Option<Value> {
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
-                    "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
+                    "serverInfo": {"name": server, "version": env!("CARGO_PKG_VERSION")},
                 }),
             )
         }
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({"tools": web::tools()})),
+        "tools/list" => result(id, json!({"tools": tools()})),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
-                return Some(error(id, INVALID_PARAMS, "Invalid params"));
+                return Message::Answer(Some(error(id, INVALID_PARAMS, "Invalid params")));
             };
-            if name != web::WEB_SEARCH && name != web::WEB_FETCH {
-                return Some(error(id, INVALID_PARAMS, "Unknown tool"));
+            if !known(name) {
+                return Message::Answer(Some(error(id, INVALID_PARAMS, "Unknown tool")));
             }
-            let args = match params.get("arguments") {
+            let arguments = match params.get("arguments") {
                 None | Some(Value::Null) => json!({}),
                 Some(a @ Value::Object(_)) => a.clone(),
-                Some(_) => return Some(error(id, INVALID_PARAMS, "Invalid params")),
+                Some(_) => {
+                    return Message::Answer(Some(error(id, INVALID_PARAMS, "Invalid params")));
+                }
             };
-            let out = web::call(run, name, &args).await;
-            result(
+            return Message::Call(Call {
                 id,
-                json!({
-                    "content": [{"type": "text", "text": out.text}],
-                    "isError": out.is_error,
-                }),
-            )
+                name: name.to_owned(),
+                arguments,
+                meta: params.get("_meta").cloned().unwrap_or(Value::Null),
+            });
         }
         _ => error(id, METHOD_NOT_FOUND, "Method not found"),
-    })
+    }))
+}
+
+/// The answer to a `tools/call`: one text block, a tool error when `is_error`.
+pub(crate) fn tool_result(id: Value, text: &str, is_error: bool) -> Value {
+    result(
+        id,
+        json!({
+            "content": [{"type": "text", "text": text}],
+            "isError": is_error,
+        }),
+    )
 }
 
 /// The JSON-RPC answer to bytes that were not JSON, for transports that
@@ -184,6 +238,50 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ping["result"], json!({}));
+    }
+
+    #[test]
+    fn other_servers_share_the_envelope() {
+        let tools = || json!([{"name":"subfloor_docs"}]);
+        let known = |name: &str| name == "subfloor_docs";
+        let hello = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}});
+        let Message::Answer(Some(answer)) = parse(hello, "subfloor", tools, known) else {
+            panic!("initialize is answered");
+        };
+        assert_eq!(answer["result"]["serverInfo"]["name"], "subfloor");
+        let list = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
+        let Message::Answer(Some(answer)) = parse(list, "subfloor", tools, known) else {
+            panic!("tools/list is answered");
+        };
+        assert_eq!(answer["result"]["tools"], tools());
+        let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"subfloor_docs","arguments":{"query":"jobs"},
+            "_meta":{"claudecode/toolUseId":"toolu_1"}}});
+        assert_eq!(
+            parse(call, "subfloor", tools, known),
+            Message::Call(Call {
+                id: json!(2),
+                name: "subfloor_docs".into(),
+                arguments: json!({"query":"jobs"}),
+                meta: json!({"claudecode/toolUseId":"toolu_1"}),
+            })
+        );
+        let bare =
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"subfloor_docs"}});
+        let Message::Call(call) = parse(bare, "subfloor", tools, known) else {
+            panic!("a call without arguments is a call");
+        };
+        assert_eq!((call.arguments, call.meta), (json!({}), Value::Null));
+        let other =
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"web_fetch"}});
+        let Message::Answer(Some(answer)) = parse(other, "subfloor", tools, known) else {
+            panic!("an unknown tool is answered");
+        };
+        assert_eq!(answer["error"]["message"], "Unknown tool");
+        assert_eq!(
+            tool_result(json!(5), "text", true),
+            json!({"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"text"}],"isError":true}})
+        );
     }
 
     #[tokio::test]
