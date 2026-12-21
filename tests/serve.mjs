@@ -1,10 +1,17 @@
-// For integration.py's disposable private socket only.
+// For integration.py's disposable Serve proxy port only.
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import http from 'node:http'
+
+// The proxy port the server stored next to its state, in the file `portFile`.
+export function proxyPort(portFile) {
+  return Number(readFileSync(portFile, 'utf8').trim())
+}
 
 // Simulate Serve for HTTP and real WebSocket upgrades, with a fixed identity
 // per browser. The browser has no control over forwarded identity headers.
-export async function serve(socketPath, host, login, servers) {
+export async function serve(portFile, host, login, servers) {
+  const port = proxyPort(portFile)
   const upgrades = new Set()
   const requests = new Set()
   const agent = new http.Agent({ keepAlive: true })
@@ -13,8 +20,8 @@ export async function serve(socketPath, host, login, servers) {
     socket.once('close', () => upgrades.delete(socket))
   }
   function forward(req) {
-    const upstream = http.request({ socketPath, path: req.url, method: req.method, agent,
-      headers: { ...req.headers, host, origin: 'https://' + host, 'tailscale-user-login': login } })
+    const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, agent,
+      headers: { ...req.headers, host, 'x-forwarded-host': host, origin: 'https://' + host, 'tailscale-user-login': login } })
     requests.add(upstream)
     upstream.once('close', () => requests.delete(upstream))
     return upstream

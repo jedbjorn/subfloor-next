@@ -10,7 +10,7 @@ KEY_MISSING = "Research is paused until the chosen client's key is back in the V
 
 
 def check(h, project, fresh):
-    fixture = dict(project=project["id"], socket=str(h.state / "serve.sock"), host=h.HOST,
+    fixture = dict(project=project["id"], socket=str(h.state / "proxy-port"), host=h.HOST,
                    member=h.USER, brave=BRAVE, missing=KEY_MISSING)
     # Nothing in this flow tests a key, but every provider stays on loopback anyway.
     fake = Upstream()

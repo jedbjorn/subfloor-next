@@ -8,6 +8,7 @@ unset SF_TRIAL_CLI
 if [[ ${1:-} == cli && ${2:-} == job ]]; then shift; exec scripts/sc "$@"; fi
 if [[ ${1:-} == cli ]]; then shift; cd "$caller"; exec "$SF_CLI" "$@"; fi
 if [[ ${1:-} == setup ]]; then shift; exec scripts/setup "$@"; fi
+if [[ ${1:-} == uninstall ]]; then shift; exec scripts/uninstall "$@"; fi
 if [[ ${1:-} == desktop ]]; then
     [[ -x "$SF_CLIENT" ]] || { echo "Build the desktop client first." >&2; exit 1; }
     # Connecting to a different server needs no local database or daemon.
@@ -254,6 +255,7 @@ for port in range(int(sys.argv[1]) + 2, 65536):
 PY
 ) && [[ -n $SF_PORT ]] || refuse "No free local port. Set SF_PORT to a free port."
         echo "$SF_PORT" > "$SF_STATE/port"
+        echo "Subfloor uses local port $SF_PORT on this server."
     fi
     start_db
     nohup "$SF_HOST" 9<&- </dev/null >>"$SF_STATE/daemon.log" 2>&1 &
@@ -330,6 +332,27 @@ case "$action" in
             fi
             exec "$SF_CLIENT" 9<&-
         fi ;;
+    port)
+        # ./scripts/subfloor port N: move the local port and keep it. The Serve
+        # route goes to the separate proxy port, so it stays as it is.
+        if "$trial" || [[ ${SF_PORT_DEFAULT:-} != 1 ]]; then refuse "SF_PORT is set: change it there instead."; fi
+        if [[ -z ${2:-} ]]; then echo "Subfloor uses local port $SF_PORT."; exit 0; fi
+        valid_trial_port "$2" || refuse "Choose a port from 1024 to 65535."
+        if [[ $2 == "$SF_PORT" ]]; then echo "Subfloor already uses local port $SF_PORT."; exit 0; fi
+        if [[ -r $SF_STATE/proxy-port && $(<"$SF_STATE/proxy-port") == "$2" ]]; then
+            refuse "Port $2 is Subfloor's Serve proxy port. Choose another."
+        fi
+        was=$SF_PORT
+        SF_PORT=$2
+        trial_port_free || refuse "Port $SF_PORT is in use. Choose another."
+        SF_PORT=$was
+        up=false
+        if check_daemon; then up=true; stop_daemon; fi
+        echo "$2" > "$SF_STATE/port"
+        SF_PORT=$2
+        export SF_PORT
+        if "$up"; then boot; fi
+        echo "Subfloor uses local port $SF_PORT on this server." ;;
     serve) start_db; exec "$SF_HOST" 9<&- ;;
     db) start_db ;;
     status)
@@ -359,5 +382,5 @@ PY
             database) echo "Stopped $what's database." ;;
             *) echo "${what^} was not running." ;;
         esac ;;
-    *) echo 'Usage: scripts/subfloor [setup|start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac

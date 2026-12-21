@@ -1,18 +1,24 @@
-//! Pair this server with its Tailscale login and route Serve to the private
-//! socket, from the terminal. The server runs the same pairing checks as the
-//! app's Pair Tailscale button: this only reads the signed-in device from the
-//! server, asks the owner to confirm it and posts it back. A tagged device has
-//! no user login, so the owner picks theirs from the tailnet's users (or names
-//! it with --owner); only this local connection can do that, and the server
-//! stores it like any other pairing. On a machine tagged tag:sf-server it first
-//! offers owner access to devices tagged tag:sf-operator; a login is then
-//! optional, for a phone.
-//! When another app already uses HTTPS 443, Serve gets another port and every
-//! other route stays exactly as it was.
+//! Pair this server with its Tailscale login and route Serve to the server's
+//! loopback proxy port, from the terminal. The server runs the same pairing
+//! checks as the app's Pair Tailscale button: this only reads the signed-in
+//! device from the server, asks the owner to confirm it and posts it back. A
+//! tagged device has no user login, so the owner picks theirs from the
+//! tailnet's users (or names it with --owner); only this local connection can
+//! do that, and the server stores it like any other pairing. On a machine
+//! tagged tag:sf-server it first offers owner access to devices tagged
+//! tag:sf-operator; a login is then optional, for a phone.
+//! Every choice has a flag. Without a terminal a missing choice stops the
+//! command with exit code 3 and one line naming the flag; nothing that grants
+//! access is ever guessed. The route comes before the pairing, and an
+//! unpaired route refuses every visit, so a failure leaves nothing half paired.
+//! Serve uses 443 when it is free, else the first free port from 39443; other
+//! routes stay exactly as they were. `--port N` on a paired server moves it.
 use super::{Client, Context, Result, Value, json, request};
 use anyhow::{bail, ensure};
 use std::{
+    fmt,
     io::{IsTerminal, Write},
+    os::unix::fs::MetadataExt,
     path::PathBuf,
     process::Stdio,
     time::Duration,
@@ -26,7 +32,8 @@ pub(super) struct Command {
     /// Your Tailscale login, for a tagged server (listed to pick from when left out)
     #[arg(long, value_name = "LOGIN", conflicts_with = "off")]
     owner: Option<String>,
-    /// HTTPS port for Serve (default: 443, or the first free one if 443 is in use)
+    /// HTTPS port for Serve: 443 when free, else the first free one from 39443.
+    /// On a paired server this moves its route to N.
     #[arg(long, value_name = "N", conflicts_with = "off",
           value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
@@ -36,12 +43,46 @@ pub(super) struct Command {
     /// Do not give devices tagged tag:sf-operator access
     #[arg(long, conflicts_with = "off")]
     no_operators: bool,
-    /// Turn remote access off (the pairing and this server's own route are removed)
+    /// Turn remote access off (the pairing and this server's own routes are removed)
     #[arg(long)]
     off: bool,
+    /// Show what would change and change nothing; choices come from the flags
+    #[arg(long, conflicts_with = "off")]
+    dry_run: bool,
 }
 
 const OPERATOR_TAG: &str = "tag:sf-operator";
+
+/// Why the command stopped, as its exit code, for setup and agents.
+#[derive(Debug)]
+pub(super) enum Stop {
+    /// A choice was not given or was declined (3): the line names the flag.
+    Choice(String),
+    /// Root is needed and sudo is missing or refused (4): the line names the command.
+    Root(String),
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let (Self::Choice(line) | Self::Root(line)) = self;
+        f.write_str(line)
+    }
+}
+
+impl std::error::Error for Stop {}
+
+/// 3 for a missing choice, 4 for root, 1 for anything else.
+pub(super) fn code(error: &anyhow::Error) -> i32 {
+    match error.downcast_ref::<Stop>() {
+        Some(Stop::Choice(_)) => 3,
+        Some(Stop::Root(_)) => 4,
+        None => 1,
+    }
+}
+
+fn choice(line: String) -> anyhow::Error {
+    Stop::Choice(line).into()
+}
 
 /// Who a pairing lets in, for the terminal.
 fn who(login: Option<&str>, operators: bool) -> String {
@@ -59,11 +100,6 @@ fn address(host: &str, port: u16) -> String {
     } else {
         format!("{host}:{port}")
     }
-}
-
-/// `serve --https=N`, left out on 443 so the default command stays as it was.
-fn https(port: u16) -> Option<String> {
-    (port != 443).then(|| format!("--https={port}"))
 }
 
 fn port(value: &Value) -> Option<u16> {
@@ -100,12 +136,11 @@ fn ask(question: &str) -> Result<bool> {
 }
 
 fn confirm(address: &str, login: &str) -> Result<()> {
-    ensure!(
-        ask(&format!(
-            "Give {login} full owner access through {address}?"
-        ))?,
-        "Stopped. Nothing changed."
-    );
+    if !ask(&format!(
+        "Give {login} full owner access through {address}?"
+    ))? {
+        return Err(choice("Stopped. Nothing changed.".into()));
+    }
     Ok(())
 }
 
@@ -150,68 +185,157 @@ fn pick(logins: &[String]) -> Result<String> {
     })
 }
 
-/// Runs one `tailscale serve` command; a refusal names the command to retry
-/// with sudo, then `then` (what to do after it).
-async fn tailscale(args: &[String], then: &str) -> Result<()> {
-    let binary = std::env::var_os("SF_TAILSCALE")
+fn tailscale_binary() -> PathBuf {
+    std::env::var_os("SF_TAILSCALE")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| "/usr/bin/tailscale".into());
-    let shown = args.join(" ");
-    let child = tokio::process::Command::new(&binary)
+        .unwrap_or_else(|| "/usr/bin/tailscale".into())
+}
+
+/// One argument as a shell reads it, quoted only when it has to be.
+fn shell(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        arg.to_owned()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+fn shown(args: &[String]) -> String {
+    let args: Vec<String> = args.iter().map(|a| shell(a)).collect();
+    format!("tailscale {}", args.join(" "))
+}
+
+fn root() -> bool {
+    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
+/// Tailscale refuses Serve changes from a user who is not its operator.
+fn denied(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    [
+        "access denied",
+        "must be root",
+        "permission denied",
+        "unauthorized",
+    ]
+    .iter()
+    .any(|word| said.contains(word))
+}
+
+/// Runs `tailscale ARGS`, returning its exit status and everything it said.
+async fn run(sudo: bool, args: &[String]) -> Result<(bool, String)> {
+    let binary = tailscale_binary();
+    ensure!(
+        binary.is_file(),
+        "Tailscale is not at {}. Set SF_TAILSCALE to its full path.",
+        binary.display()
+    );
+    let terminal = std::io::stdin().is_terminal();
+    let mut command = if sudo {
+        let mut command = tokio::process::Command::new("sudo");
+        if !terminal {
+            command.arg("-n");
+        }
+        command.arg("--").arg(&binary);
+        command
+    } else {
+        tokio::process::Command::new(&binary)
+    };
+    // sudo asks for a password on the terminal itself, not on these pipes.
+    let child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .spawn()
-        .context("Tailscale is not at /usr/bin/tailscale. Set SF_TAILSCALE to its full path.")?;
-    let out = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+        .spawn();
+    let child = match child {
+        Ok(child) => child,
+        Err(e) if sudo && e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((false, "sudo: sudo is not installed".into()));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let wait = Duration::from_secs(if sudo && terminal { 180 } else { 20 });
+    let out = tokio::time::timeout(wait, child.wait_with_output())
         .await
         .map_err(|_| {
             anyhow::anyhow!("Tailscale did not answer. Run `tailscale serve status`.")
         })??;
-    if out.status.success() {
+    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    Ok((out.status.success(), said))
+}
+
+/// Runs one `tailscale serve` change. As Tailscale's operator user no root is
+/// needed; otherwise it says so and runs the same command once through sudo.
+/// `left` says what a refusal leaves, `again` whether to run this again after.
+async fn change(args: &[String], left: &str, again: bool) -> Result<()> {
+    let line = shown(args);
+    let (done, said) = if root() {
+        run(false, args).await?
+    } else {
+        match run(false, args).await? {
+            (false, said) if denied(&said) => {
+                let user = std::env::var("USER").unwrap_or_else(|_| "$USER".into());
+                println!("Tailscale needs root for this: running sudo {line}");
+                println!("Tip: sudo tailscale set --operator={user} lets you skip sudo next time.");
+                std::io::stdout().flush()?;
+                run(true, args).await?
+            }
+            done => done,
+        }
+    };
+    if done {
         return Ok(());
     }
-    // `tailscale serve` explains a tailnet without HTTPS on one of its lines.
-    let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
-    let said = said.trim();
-    if said.is_empty() {
-        bail!("Tailscale refused the route.\nTry: sudo tailscale {shown}{then}");
+    let then = if again { ", then run this again" } else { "" };
+    if let Some(why) = said.lines().find_map(|l| l.trim().strip_prefix("sudo: ")) {
+        return Err(Stop::Root(format!(
+            "sudo refused ({why}), so {left}: run `sudo {line}` yourself{then}."
+        ))
+        .into());
     }
-    bail!("{said}\nTry: sudo tailscale {shown}{then}")
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if said.is_empty() {
+        bail!("Tailscale refused `{line}`, so {left}.");
+    }
+    bail!("Tailscale refused, so {left}: {said}")
 }
 
-/// Runs the exact Serve command Subfloor shows in Settings → Connections.
-async fn route(route: &str, port: u16) -> Result<()> {
-    let args = ["serve".into(), "--bg".into()]
-        .into_iter()
-        .chain(https(port))
-        .chain([route.to_owned()]);
-    let again = "\nThen run this command again.";
-    tailscale(&args.collect::<Vec<_>>(), again).await
+fn route(target: &str, port: u16) -> Vec<String> {
+    let mut args = vec!["serve".to_owned(), "--bg".to_owned()];
+    if port != 443 {
+        args.push(format!("--https={port}"));
+    }
+    args.push(target.to_owned());
+    args
 }
 
-/// Removes only this server's route; `off` on one port leaves the others alone.
-async fn unroute(port: u16) -> Result<()> {
-    let args = ["serve".into(), format!("--https={port}"), "off".into()];
-    tailscale(&args, "").await
+/// `off` on one port leaves every other route alone.
+fn unroute(port: u16) -> Vec<String> {
+    vec!["serve".into(), format!("--https={port}"), "off".into()]
 }
 
-impl Command {
-    pub(super) async fn execute(self, client: &Client, base: &str) -> Result<()> {
-        let mut serve = serve_state(client, base).await?;
-        if serve["managed"] == true {
-            bail!("The host settings SF_TAILNET_HOST and SF_OWNER manage this pairing.");
-        }
-        if self.off {
-            let Some(paired) = serve["access"]["host"].as_str() else {
-                println!("Remote access is already off.");
-                return Ok(());
-            };
-            // The route is removed only when the paired port still points here.
-            let own = (serve["binding"] == "connected").then(|| port(&serve["port"]));
+/// Turns remote access off, then removes this server's own routes.
+async fn off(client: &Client, base: &str, serve: &Value) -> Result<()> {
+    let mut own: Vec<u16> = serve["legacy"]
+        .as_array()
+        .map(|ports| ports.iter().filter_map(port).collect())
+        .unwrap_or_default();
+    if matches!(serve["binding"].as_str(), Some("connected" | "legacy"))
+        && let Some(p) = port(&serve["port"])
+    {
+        own.push(p);
+    }
+    own.sort_unstable();
+    own.dedup();
+    match serve["access"]["host"].as_str() {
+        Some(paired) => {
             request(
                 client
                     .post(format!("{base}/connections/serve"))
@@ -219,10 +343,29 @@ impl Command {
             )
             .await?;
             println!("Remote access is off.");
-            if let Some(Some(port)) = own {
-                unroute(port).await?;
-            }
-            return Ok(());
+        }
+        None => println!("Remote access is already off."),
+    }
+    for port in own {
+        change(
+            &unroute(port),
+            &format!("its route on port {port} stays and refuses every visit"),
+            false,
+        )
+        .await?;
+        println!("Removed Subfloor's Serve route on port {port}.");
+    }
+    Ok(())
+}
+
+impl Command {
+    pub(super) async fn execute(self, client: &Client, base: &str) -> Result<()> {
+        let serve = serve_state(client, base).await?;
+        if serve["managed"] == true {
+            bail!("The host settings SF_TAILNET_HOST and SF_OWNER manage this pairing.");
+        }
+        if self.off {
+            return off(client, base, &serve).await;
         }
         // A placeholder or typo is not an error when the tailnet can list the logins.
         let named = self.owner.clone().filter(|owner| valid_login(owner));
@@ -261,6 +404,13 @@ impl Command {
         let tagged = device["tagged"] == true;
         let logins = listed(device);
         let pairing = paired != Some(host.as_str());
+        let terminal = std::io::stdin().is_terminal() && !self.dry_run;
+        let tagged_hint = || {
+            choice(
+                "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
+                    .into(),
+            )
+        };
         let mut pick_one = false;
         let login = match (device["login"].as_str(), &named) {
             _ if misnamed && !(tagged && pairing && !logins.is_empty()) => {
@@ -280,30 +430,38 @@ impl Command {
                 pick_one = !logins.is_empty();
                 None
             }
-            (None, None) if tagged => {
-                bail!(
-                    "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
-                )
-            }
+            (None, None) if tagged => return Err(tagged_hint()),
             (None, _) => {
                 bail!("Tailscale did not report this device's login. Check `tailscale status`.")
             }
         };
-        let mut port = port(&serve["port"]);
-        match paired {
+        let current = port(&serve["port"]);
+        // The pairing to post: a new one, or the same one on another port.
+        let mut post: Option<(Option<String>, bool)> = None;
+        let mut moved_from = None;
+        let chosen = match paired {
             Some(paired)
                 if paired != host
                     || login.as_deref() != stored_login
-                    || operators.is_some_and(|o| o != stored_operators)
-                    || self.port.is_some_and(|p| Some(p) != port) =>
+                    || operators.is_some_and(|o| o != stored_operators) =>
             {
                 let owner = who(stored_login, stored_operators);
-                let paired = address(paired, port.unwrap_or(443));
+                let paired = address(paired, current.unwrap_or(443));
                 bail!(
                     "Already paired: {owner} through {paired}. Run with --off first to change it."
                 )
             }
-            Some(_) => {}
+            Some(_) => match self.port {
+                Some(p) if Some(p) != current => {
+                    if used.contains(&p) {
+                        bail!("Port {p} already serves something else. Choose another --port.");
+                    }
+                    post = Some((stored_login.map(String::from), stored_operators));
+                    moved_from = current;
+                    p
+                }
+                _ => current.unwrap_or(443),
+            },
             None => {
                 // Never pair blind: the port choice needs the current Serve config.
                 ensure!(
@@ -316,39 +474,27 @@ impl Command {
                     }
                     Some(p) => p,
                     None => {
-                        port.context("No free HTTPS port for Serve. Run again with --port N.")?
+                        current.context("No free HTTPS port for Serve. Run again with --port N.")?
                     }
                 };
-                port = Some(chosen);
                 let address = address(&host, chosen);
-                let terminal = std::io::stdin().is_terminal();
-                // Without a terminal every choice comes from the flags.
+                // Without a terminal every choice comes from the flags; --yes
+                // confirms a login but never answers the operator question.
                 let decided = match operators {
                     Some(choice) => Some(choice),
                     None if !server => Some(false),
-                    None if self.yes => Some(true),
                     None => None,
                 };
-                ensure!(
-                    decided.is_some() || terminal,
-                    "Run again with --yes to give devices tagged {OPERATOR_TAG} full owner access through {address}."
-                );
-                if pick_one && decided == Some(false) && !terminal {
-                    let port = self
-                        .port
-                        .map(|p| format!(" --port {p}"))
-                        .unwrap_or_default();
-                    let commands = logins.iter().map(|login| {
-                        format!("  ./scripts/subfloor cli tailnet --owner {login}{port} --yes")
-                    });
-                    bail!(
-                        "Tailnet logins: {}.\nTo give one full owner access, run:\n{}",
-                        logins.join(", "),
-                        commands.collect::<Vec<_>>().join("\n")
-                    )
+                if decided.is_none() && !terminal {
+                    return Err(choice(format!(
+                        "Run again with --operators to give devices tagged {OPERATOR_TAG} full owner access through {address}, or with --no-operators."
+                    )));
                 }
-                if chosen != 443 && used.contains(&443) {
-                    println!("Port 443 is in use here, so Subfloor will use https://{address}");
+                if pick_one && decided == Some(false) && !terminal {
+                    return Err(choice(format!(
+                        "This device is tagged: run again with --owner and your login, one of: {}.",
+                        logins.join(", ")
+                    )));
                 }
                 let operators = match decided {
                     Some(choice) => choice,
@@ -366,61 +512,108 @@ impl Command {
                     login = Some(pick(&logins)?);
                 }
                 match &login {
-                    None if !operators => bail!(
-                        "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
-                    ),
+                    None if !operators => return Err(tagged_hint()),
                     // A login picked from a list is always confirmed, even with --yes.
                     Some(login) if !self.yes || picked => {
-                        ensure!(
-                            terminal,
-                            "Run again with --yes to give {login} full owner access through {address}."
-                        );
+                        if !terminal {
+                            return Err(choice(format!(
+                                "Run again with --yes to give {login} full owner access through {address}."
+                            )));
+                        }
                         confirm(&address, login)?;
                     }
                     _ => {}
                 }
-                request(
-                    client
-                        .post(format!("{base}/connections/serve"))
-                        .json(&json!({
-                            "enable":true,"host":host,"login":login.as_deref().unwrap_or(""),
-                            "port":chosen,"operators":operators
-                        })),
-                )
-                .await?;
-                println!(
-                    "Paired {address} with {}.",
-                    who(login.as_deref(), operators)
-                );
-                serve = serve_state(client, base).await?;
+                post = Some((login, operators));
+                chosen
+            }
+        };
+        let address = address(&host, chosen);
+        let will = if self.dry_run { "will use" } else { "uses" };
+        if post.is_some() {
+            println!("Subfloor {will} HTTPS port {chosen} on this server.");
+        }
+        let target = serve["route"]
+            .as_str()
+            .context("The server did not name its Serve route. Update and restart it.")?;
+        // The route goes first: an unpaired route refuses every visit.
+        let bound = if Some(chosen) == current {
+            serve["binding"].as_str().unwrap_or("")
+        } else {
+            "missing"
+        };
+        let mut routed = false;
+        match bound {
+            "connected" => {}
+            // "legacy" is this server's route from an earlier version: replaced in place.
+            "missing" | "legacy" if self.dry_run => {
+                println!("Will run {}", shown(&route(target, chosen)))
+            }
+            "missing" | "legacy" => {
+                let left = if post.is_some() {
+                    "nothing changed"
+                } else {
+                    "the route was not restored"
+                };
+                change(&route(target, chosen), left, true).await?;
+                routed = true;
+            }
+            "in_use" | "public" => bail!(
+                "Tailscale already routes HTTPS here. Check `tailscale serve status`, \
+                 then repair or remove that route."
+            ),
+            _ => bail!("Could not read Tailscale Serve. Run `tailscale serve status`."),
+        }
+        if let Some((login, operators)) = &post {
+            let who = who(login.as_deref(), *operators);
+            if self.dry_run {
+                match moved_from {
+                    Some(old) => println!("Will move Subfloor from port {old} to {chosen}."),
+                    None => println!("Will pair {address} with {who}."),
+                }
+            } else {
+                let saved = request(client.post(format!("{base}/connections/serve")).json(
+                    &json!({
+                        "enable":true,"host":host,"login":login.as_deref().unwrap_or(""),
+                        "port":chosen,"operators":operators
+                    }),
+                ))
+                .await;
+                if let Err(error) = saved {
+                    if routed {
+                        let _ = change(&unroute(chosen), "the new route stays", false).await;
+                    }
+                    return Err(error);
+                }
+                match moved_from {
+                    Some(old) => println!("Moved Subfloor from port {old} to {chosen}."),
+                    None => println!("Paired {address} with {who}."),
+                }
             }
         }
-        let port = port.unwrap_or(443);
-        let mut routed = false;
-        if serve["binding"] != "connected" {
-            match serve["binding"].as_str().unwrap_or("") {
-                "missing" => {}
-                "in_use" | "public" => bail!(
-                    "Tailscale already routes HTTPS here. Check `tailscale serve status`, \
-                     then repair or remove that route."
-                ),
-                _ => bail!("Could not read Tailscale Serve. Run `tailscale serve status`."),
-            }
-            let target = serve["route"]
-                .as_str()
-                .context("The server did not name its Serve socket. Update and restart it.")?;
-            route(target, port).await?;
-            routed = true;
-            serve = serve_state(client, base).await?;
+        if self.dry_run {
+            println!("Dry run: nothing changed.");
+            return Ok(());
+        }
+        if let Some(old) = moved_from
+            && serve["binding"] == "connected"
+        {
+            change(
+                &unroute(old),
+                &format!("its old route on port {old} stays and refuses every visit"),
+                false,
+            )
+            .await?;
+        }
+        if routed {
+            let now = serve_state(client, base).await?;
             ensure!(
-                serve["binding"] == "connected",
+                now["binding"] == "connected",
                 "Tailscale accepted the route but it is not active. Run `tailscale serve status`."
             );
-        }
-        println!("Open https://{}", address(&host, port));
-        if routed {
             println!("The first visit can take a minute while Tailscale gets a certificate.");
         }
+        println!("Open https://{address}");
         Ok(())
     }
 }

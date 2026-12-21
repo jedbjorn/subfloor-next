@@ -10,7 +10,7 @@ SECRETS = dict(stash="sk-test-ui-stash-4b6d8f", stash_new="sk-test-ui-stash-rot-
 
 
 def check(h, project, fresh):
-    fixture = dict(project=project["id"], socket=str(h.state / "serve.sock"), host=h.HOST,
+    fixture = dict(project=project["id"], socket=str(h.state / "proxy-port"), host=h.HOST,
                    owner=h.OWNER, member=h.USER, secrets=SECRETS)
     # The Test button reaches a loopback fake, never a real provider.
     fake = Upstream(ok={SECRETS["openai_new"]}, rejected={SECRETS["openai"]})

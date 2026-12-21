@@ -62,5 +62,5 @@ def check(h, project, fresh, root):
     subprocess.run(["git", "-C", str(root), "config", "--local", "remote.origin.url",
                     "git@github.com:example/calculator.git"], check=True)
     fixture = dict(project=pid, other=other, active=active, draft=draft, question=question["conversation_id"],
-                   stalled=stalled["id"], socket=str(h.state / "serve.sock"), host=h.HOST, login=h.USER)
+                   stalled=stalled["id"], socket=str(h.state / "proxy-port"), host=h.HOST, login=h.USER)
     subprocess.run(["node", "tests/checkin.mjs", str(h.port), json.dumps(fixture)], check=True)

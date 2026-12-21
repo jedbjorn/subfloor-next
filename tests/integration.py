@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import pty
+import getpass
 import socket
 import subprocess
 import sys
@@ -27,13 +28,15 @@ ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
+def proxy_port():
+    """The loopback port Tailscale Serve proxies to, as the server stored it."""
+    return int((state / "proxy-port").read_text())
+
+
 def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn = http.client.HTTPConnection("127.0.0.1", proxy_port() if remote else port, timeout=5)
     hdr = {"content-type": "application/json"}
     if remote:
-        conn.sock = socket.socket(socket.AF_UNIX)
-        conn.sock.settimeout(5)
-        conn.sock.connect(str(state / "serve.sock"))
         hdr.update({"host": HOST, "tailscale-user-login": remote})
     hdr.update(headers or {})
     conn.request(method or ("GET" if data is None else "POST"), "/api/" + path,
@@ -609,9 +612,7 @@ def revoke(url):
         time.sleep(.08)
     request("runs/"+active["id"]+"/steer",update("hold acknowledgement"),remote=USER)
     queued=submit("Waiting for another agent")
-    with socket.socket(socket.AF_UNIX) as ws:
-        ws.settimeout(4)
-        ws.connect(str(state/"serve.sock"))
+    with socket.create_connection(("127.0.0.1",proxy_port()),timeout=4) as ws:
         ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {HOST}\r\nOrigin: https://{HOST}\r\nTailscale-User-Login: {USER}\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
         assert b"101 Switching" in ws.recv(4096)
@@ -637,55 +638,195 @@ def revoke(url):
     print("✓ Revocation disconnects the live feed, cancels queued and running work and prevents old wakes after rejoining",flush=True)
 
 
+CERT="The first visit can take a minute while Tailscale gets a certificate."
+
+
+def uses(port):
+    return f"Subfloor uses HTTPS port {port} on this server."
+
+
+def sudo_calls():
+    log=state/"sudo.log"
+    calls=log.read_text().splitlines() if log.exists() else []
+    log.unlink(missing_ok=True)
+    return calls
+
+
+def fake_tailnet():
+    """The fake Tailscale and a fake sudo on PATH. This user is Tailscale's
+    operator until a case removes state/fixture-operator."""
+    wrapper=state/"tailscale"
+    wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
+                       f"FIXTURE_NODES='{state}/fixture-nodes' FIXTURE_LOGINS='{state}/fixture-logins' "
+                       f"FIXTURE_OPERATOR='{state}/fixture-operator' "
+                       f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
+    wrapper.chmod(0o700)
+    fake=state/"fake-bin"
+    fake.mkdir(exist_ok=True)
+    (fake/"sudo").write_text(f"""#!/bin/sh
+echo "$*" >> '{state}/sudo.log'
+if [ -e '{state}/sudo-refuse' ]; then echo 'sudo: a password is required' >&2; exit 1; fi
+while [ $# -gt 0 ]; do case $1 in -n|-v) shift ;; --) shift; break ;; *) break ;; esac; done
+[ $# -eq 0 ] && exit 0
+FIXTURE_AS_ROOT=1 exec "$@"
+""")
+    (fake/"sudo").chmod(0o700)
+    if not env["PATH"].startswith(str(fake)):
+        env["PATH"]=f"{fake}:{env['PATH']}"
+    (state/"fixture-operator").write_text(getpass.getuser()+"\n")
+    env["SF_TAILSCALE"]=str(wrapper)
+    return wrapper
+
+
 def pair_serve():
     stop()
     env.pop("SF_OWNER")
     env.pop("SF_TAILNET_HOST")
     # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
-    wrapper=state/"tailscale"
-    wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
-                       f"FIXTURE_NODES='{state}/fixture-nodes' FIXTURE_LOGINS='{state}/fixture-logins' "
-                       f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
-    wrapper.chmod(0o700)
-    env["SF_TAILSCALE"]=str(wrapper)
+    wrapper=fake_tailnet()
     launch()
+    proxy=proxy_port()
+    target=f"http://127.0.0.1:{proxy}"
+    assert proxy!=port and not (state/"serve.sock").exists()
+    # The proxy port listens on loopback only, and nothing there is the local owner.
+    with socket.socket() as probe:
+        assert probe.connect_ex(("127.0.0.2",proxy))!=0
+    for host in (f"127.0.0.1:{proxy}","localhost",f"localhost:{proxy}",f"127.0.0.1:{port}"):
+        conn=http.client.HTTPConnection("127.0.0.1",proxy,timeout=5)
+        conn.request("GET","/api/state",headers={"host":host})
+        assert conn.getresponse().status==403,host
+        conn.close()
     request("state", remote=OWNER, status=403)
-    assert (state/"serve.sock").stat().st_mode & 0o777==0o600
     pairing = {"enable":True,"host":HOST,"login":OWNER}
     for mismatch in ({"login":USER},{"host":"other.ts.net"}):
         request("connections/serve",{**pairing,**mismatch},status=409)
     # The CLI pairs the signed-in device and routes Serve, with the same server checks.
     refused=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True)
-    assert refused.returncode!=0 and "--yes" in refused.stderr and not (state/"serve.json").exists(),refused
+    assert refused.returncode==3 and refused.stderr.splitlines()==[
+        f"Error: Run again with --yes to give {OWNER} full owner access through {HOST}."] and not (state/"serve.json").exists(),refused
     paired=subprocess.run(["scripts/subfloor","cli","tailnet","--yes"],env=env,text=True,capture_output=True)
     assert paired.returncode==0,paired
-    assert paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}",
-        "The first visit can take a minute while Tailscale gets a certificate."],paired
+    assert paired.stdout.splitlines()==[uses(443),f"Paired {HOST} with {OWNER}.",CERT,f"Open https://{HOST}"],paired
+    # As Tailscale's operator no sudo is needed: Serve routes to the loopback proxy port.
+    assert sudo_calls()==[]
+    assert json.loads((state/"fixture-serve").read_text())["Web"][f"{HOST}:443"]=={"Handlers":{"/":{"Proxy":target}}}
     again=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True,check=True)
     assert again.stdout.splitlines()==[f"Open https://{HOST}"],again
     (state/"fixture-serve").unlink()
     assert request("state",remote=OWNER)["is_owner"]
     assert (state/"serve.json").stat().st_mode & 0o777 == 0o600
-    # Tailscale Serve itself sends Host: localhost and names the visitor's host in X-Forwarded-Host.
-    served={"host":"localhost","x-forwarded-host":HOST,"x-forwarded-proto":"https"}
+    # Serve keeps the visitor's Host for a TCP target and repeats it in X-Forwarded-Host.
+    served={"host":HOST,"x-forwarded-host":HOST,"x-forwarded-proto":"https"}
     assert request("state",remote=OWNER,headers=served)["is_owner"]
+    # An older Unix-socket route sent Host: localhost; X-Forwarded-Host still names the address.
+    assert request("state",remote=OWNER,headers={**served,"host":"localhost"})["is_owner"]
     for wrong in ({"x-forwarded-host":"other.ts.net"},{"x-forwarded-host":HOST+", "+HOST},{"origin":"https://localhost"}):
         request("state",remote=OWNER,headers={**served,**wrong},status=403)
     request("state",remote=OWNER,headers={"host":"localhost"},status=403)
+    request("state",remote=OWNER,headers={"host":f"127.0.0.1:{proxy}"},status=403)
+    # Paired, the proxy port still refuses a loopback Host with no forwarded headers.
+    conn=http.client.HTTPConnection("127.0.0.1",proxy,timeout=5)
+    conn.request("GET","/api/state",headers={"host":f"127.0.0.1:{proxy}"})
+    assert conn.getresponse().status==403
+    conn.close()
     stop()
     launch()
+    # The stored proxy port survives a restart.
+    assert proxy_port()==proxy
     assert request("state",remote=OWNER)["user"]==OWNER
     request("connections/serve",{**pairing,"enable":False},remote=OWNER,status=403)
+    # A paired server whose proxy port another program took refuses to start.
+    stop()
+    with socket.socket() as holder:
+        # Connections just closed leave the port in TIME_WAIT; a listener still blocks it.
+        holder.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        holder.bind(("127.0.0.1",proxy))
+        holder.listen()
+        late=subprocess.run(["scripts/subfloor","serve"],env=env,text=True,capture_output=True,timeout=60)
+        assert late.returncode!=0 and f"Another program took the Serve proxy port {proxy}: stop it" in late.stderr,late
+    subprocess.run(["scripts/subfloor","stop"],env=env,check=True,capture_output=True)
+    launch()
     request("connections/serve",{**pairing,"enable":False})
     request("state",remote=OWNER,status=403)
     assert not (state/"serve.json").exists()
     assert request("state")["is_owner"]
-    print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
+    # Unpaired, a taken proxy port is skipped: the next free one is chosen and kept.
+    stop()
+    with socket.socket() as holder:
+        # Connections just closed leave the port in TIME_WAIT; a listener still blocks it.
+        holder.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+        holder.bind(("127.0.0.1",proxy))
+        holder.listen()
+        launch()
+        moved=proxy_port()
+        assert moved!=proxy and moved>port+1 and moved!=port,moved
+        stop()
+    (state/"proxy-port").write_text(f"{proxy}\n")
+    launch()
+    assert proxy_port()==proxy
+    print("✓ Serve pairing routes to a stored loopback proxy port without sudo; header-less and loopback-Host requests there are refused",flush=True)
+    pair_sudo(wrapper)
     pair_tagged()
     pair_pick()
     pair_beside()
     pair_operators()
     tunnel_ports()
+
+
+def pair_sudo(wrapper):
+    # Not Tailscale's operator: the route runs once through sudo, after saying so.
+    target=f"http://127.0.0.1:{proxy_port()}"
+    (state/"fixture-operator").unlink()
+    user=env.get("USER") or "$USER"
+    try:
+        paired=tailnet("--yes")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[uses(443),
+            f"Tailscale needs root for this: running sudo tailscale serve --bg {target}",
+            f"Tip: sudo tailscale set --operator={user} lets you skip sudo next time.",
+            f"Paired {HOST} with {OWNER}.",CERT,f"Open https://{HOST}"],paired
+        assert sudo_calls()==[f"-n -- {wrapper} serve --bg {target}"]
+        off=tailnet("--off")
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off.",
+            "Tailscale needs root for this: running sudo tailscale serve --https=443 off",
+            f"Tip: sudo tailscale set --operator={user} lets you skip sudo next time.",
+            "Removed Subfloor's Serve route on port 443."],off
+        assert sudo_calls()==[f"-n -- {wrapper} serve --https=443 off"]
+        assert json.loads((state/"fixture-serve").read_text())=={}
+        # sudo refused: one line with the exact command, exit 4, nothing paired or routed.
+        (state/"sudo-refuse").touch()
+        refused=tailnet("--yes")
+        assert refused.returncode==4 and refused.stderr.splitlines()==[
+            f"Error: sudo refused (a password is required), so nothing changed: run `sudo tailscale serve --bg {target}` yourself, then run this again."],refused
+        assert not (state/"serve.json").exists() and json.loads((state/"fixture-serve").read_text())=={}
+        assert len(sudo_calls())==1
+    finally:
+        (state/"sudo-refuse").unlink(missing_ok=True)
+        (state/"fixture-operator").write_text(getpass.getuser()+"\n")
+        (state/"fixture-serve").unlink(missing_ok=True)
+        sudo_calls()
+    # An earlier version's Unix-socket route is this server's own: --off removes it and nothing else.
+    served=state/"fixture-serve"
+    others={"TCP":{"8804":{"HTTPS":True},"443":{"HTTPS":True}},
+            "Web":{f"{HOST}:8804":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3002"}}},
+                   f"{HOST}:443":{"Handlers":{"/":{"Proxy":f"unix:{state}/serve.sock"}}}}}
+    served.write_text(json.dumps(others,indent=2,sort_keys=True))
+    try:
+        serve=request("connections")["serve"]
+        assert serve["binding"]=="legacy" and serve["port"]==443 and serve["legacy"]==[443],serve
+        off=tailnet("--off")
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is already off.",
+            "Removed Subfloor's Serve route on port 443."],off
+        assert json.loads(served.read_text())=={"TCP":{"8804":{"HTTPS":True}},"Web":{f"{HOST}:8804":others["Web"][f"{HOST}:8804"]}}
+        # Pairing over it replaces it in place, on the same port.
+        served.write_text(json.dumps(others,indent=2,sort_keys=True))
+        paired=tailnet("--yes")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[uses(443),f"Paired {HOST} with {OWNER}.",CERT,
+            f"Open https://{HOST}"],paired
+        assert json.loads(served.read_text())["Web"][f"{HOST}:443"]=={"Handlers":{"/":{"Proxy":target}}}
+        assert tailnet("--off").returncode==0
+    finally:
+        served.unlink(missing_ok=True)
+    print("✓ Without the operator setting the route runs once through sudo; a refusal is one line with exit 4 and nothing half paired; old socket routes are removed",flush=True)
 
 
 def tailnet(*args):
@@ -708,12 +849,10 @@ def typed(answers, *args):
 def visit(path="/",ip=None,extra=(),host=HOST):
     """A tailnet visit from a tagged device: Serve sends no login header, only
     the node's address in X-Forwarded-For. `extra` lists more header lines."""
-    conn=http.client.HTTPConnection("localhost",timeout=5)
-    conn.sock=socket.socket(socket.AF_UNIX)
-    conn.sock.settimeout(5)
-    conn.sock.connect(str(state/"serve.sock"))
+    conn=http.client.HTTPConnection("127.0.0.1",proxy_port(),timeout=5)
     conn.putrequest("GET",path,skip_host=True,skip_accept_encoding=True)
-    for name,value in [("host","localhost"),("x-forwarded-host",host),("x-forwarded-proto","https"),
+    # Serve keeps the visitor's Host for a TCP target and repeats it in X-Forwarded-Host.
+    for name,value in [("host",host),("x-forwarded-host",host),("x-forwarded-proto","https"),
                        *([("x-forwarded-for",ip)] if ip else []),*extra]:
         conn.putheader(name,value)
     conn.endheaders()
@@ -730,12 +869,12 @@ def pair_tagged():
         device=request("connections")["serve"]["device"]
         assert device=={"state":"connected","host":HOST,"login":None,"tagged":True,"server":False},device
         refused=tailnet()
-        assert refused.returncode!=0 and refused.stderr.strip().splitlines()[-1]==(
-            "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."),refused
+        assert refused.returncode==3 and refused.stderr.strip().splitlines()==[
+            "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."],refused
         bad=tailnet("--owner","not a login","--yes")
         assert bad.returncode!=0 and "Use your Tailscale login" in bad.stderr,bad
         unconfirmed=tailnet("--owner",OWNER)
-        assert unconfirmed.returncode!=0 and f"--yes to give {OWNER} full owner access through {HOST}" in unconfirmed.stderr
+        assert unconfirmed.returncode==3 and f"--yes to give {OWNER} full owner access through {HOST}" in unconfirmed.stderr
         pairing={"enable":True,"host":HOST}
         for login in ("local","","no-at-sign","two@at@signs"," "+OWNER):
             request("connections/serve",{**pairing,"login":login},status=409)
@@ -743,8 +882,8 @@ def pair_tagged():
         assert visit()[0]==403 and "json" in visit()[1] and not (state/"serve.json").exists()
         (state/"fixture-serve").unlink(missing_ok=True)
         paired=tailnet("--owner",OWNER,"--yes")
-        assert paired.returncode==0 and paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}",
-            "The first visit can take a minute while Tailscale gets a certificate."],paired
+        assert paired.returncode==0 and paired.stdout.splitlines()==[uses(443),f"Paired {HOST} with {OWNER}.",CERT,
+            f"Open https://{HOST}"],paired
         assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST}
         status,kind,body=visit()
         assert status==403 and kind.startswith("text/html") and b"<html" in body.lower(),(status,kind)
@@ -761,7 +900,8 @@ def pair_tagged():
         assert other.returncode!=0 and f"Already paired: {OWNER} through {HOST}. Run with --off first" in other.stderr,other
         assert visit()[0]==403
         off=tailnet("--off")
-        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off."],off
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off.",
+            "Removed Subfloor's Serve route on port 443."],off
         assert json.loads((state/"fixture-serve").read_text())=={},"--off removes its own route"
         assert tailnet("--off").stdout.splitlines()==["Remote access is already off."]
         request("state",remote=OWNER,status=403)
@@ -801,11 +941,11 @@ def pair_pick():
         # Without a terminal nothing is chosen: the logins and the exact command are printed.
         silent=tailnet("--yes")
         untouched(silent)
-        assert silent.stdout=="" and silent.stderr.splitlines()==[f"Error: Tailnet logins: {first}.",
-            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        assert silent.returncode==3 and silent.stdout=="" and silent.stderr.splitlines()==[
+            f"Error: This device is tagged: run again with --owner and your login, one of: {first}."],silent
         paired=typed("y\n")
-        assert paired.returncode==0 and paired.stdout==(ask+f"Paired {HOST} with {first}.\nOpen https://{HOST}\n"
-            "The first visit can take a minute while Tailscale gets a certificate.\n"),paired
+        assert paired.returncode==0 and paired.stdout==(ask+f"{uses(443)}\nPaired {HOST} with {first}.\n{CERT}\n"
+            f"Open https://{HOST}\n"),paired
         assert json.loads((state/"serve.json").read_text())=={"owner":first,"host":HOST}
         unpair()
         # Several logins: a numbered list, sorted, then the same confirmation.
@@ -821,9 +961,8 @@ def pair_pick():
         assert unconfirmed.stdout==menu+f"Give {first} full owner access through {HOST}? [y/N] ",unconfirmed
         silent=tailnet("--yes")
         untouched(silent)
-        assert silent.stderr.splitlines()==[f"Error: Tailnet logins: {second}, {first}.",
-            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {second} --yes",
-            f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        assert silent.returncode==3 and silent.stderr.splitlines()==[
+            f"Error: This device is tagged: run again with --owner and your login, one of: {second}, {first}."],silent
         paired=typed("1\ny\n")
         assert paired.returncode==0 and paired.stdout.startswith(menu+f"Give {second} full owner access"),paired
         assert json.loads((state/"serve.json").read_text())=={"owner":second,"host":HOST}
@@ -834,7 +973,7 @@ def pair_pick():
         assert placeholder.stdout.startswith(menu),placeholder
         untouched(tailnet("--owner","YOUR_LOGIN","--yes"))
         named=tailnet("--owner",first,"--yes")
-        assert named.returncode==0 and named.stdout.splitlines()[0]==f"Paired {HOST} with {first}.",named
+        assert named.returncode==0 and named.stdout.splitlines()[1]==f"Paired {HOST} with {first}.",named
         unpair()
         names.unlink()
         # With no list to show, a placeholder is only an error.
@@ -851,18 +990,18 @@ def pair_pick():
 
 
 def pair_beside():
-    # Another app owns HTTPS 443 and two more ports: pairing takes the next free
-    # port, the server accepts only that address, and the other routes never change.
+    # Other apps own HTTPS 443, 39443 and 8804: pairing takes the first free port
+    # from 39443, the server accepts only that address, and other routes never change.
     served=state/"fixture-serve"
-    other={"TCP":{p:{"HTTPS":True} for p in ("443","8443","8804")},
+    other={"TCP":{p:{"HTTPS":True} for p in ("443","39443","8804")},
            "Web":{f"{HOST}:{p}":{"Handlers":{"/":{"Proxy":f"http://127.0.0.1:{n}"}}}
-                  for p,n in (("443",3000),("8443",3001),("8804",3002))}}
+                  for p,n in (("443",3000),("39443",3001),("8804",3002))}}
     original=json.dumps(other,indent=2,sort_keys=True)
     served.write_text(original)
 
     def unchanged():
         now=json.loads(served.read_text())
-        for port in ("443","8443","8804"):
+        for port in ("443","39443","8804"):
             key=f"{HOST}:{port}"
             assert json.dumps(now["Web"][key])==json.dumps(other["Web"][key]),now
             assert now["TCP"][port]=={"HTTPS":True},now
@@ -871,59 +1010,73 @@ def pair_beside():
     (state/"fixture-tagged").touch()
     try:
         serve=request("connections")["serve"]
-        assert serve["port"]==8444 and serve["address"]==f"{HOST}:8444" and serve["binding"]=="missing",serve
-        assert {443,8443,8804}<=set(serve["used"]) and "--https=8444 " in serve["command"],serve
+        assert serve["port"]==39444 and serve["address"]==f"{HOST}:39444" and serve["binding"]=="missing",serve
+        assert {443,39443,8804}<=set(serve["used"]) and "--https=39444 " in serve["command"],serve
         taken=tailnet("--owner",OWNER,"--port","8804","--yes")
         assert taken.returncode!=0 and "Port 8804 already serves something else." in taken.stderr,taken
         assert tailnet("--owner",OWNER,"--port","0","--yes").returncode!=0
         request("connections/serve",{"enable":True,"host":HOST,"login":OWNER,"port":8804},status=409)
         assert served.read_text()==original and not (state/"serve.json").exists()
         paired=tailnet("--owner",OWNER,"--yes")
-        assert paired.returncode==0 and paired.stdout.splitlines()==[
-            f"Port 443 is in use here, so Subfloor will use https://{HOST}:8444",
-            f"Paired {HOST}:8444 with {OWNER}.",f"Open https://{HOST}:8444",
-            "The first visit can take a minute while Tailscale gets a certificate."],paired
-        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"port":8444}
-        sock=f"unix:{state}/serve.sock"
-        assert unchanged()["Web"][f"{HOST}:8444"]=={"Handlers":{"/":{"Proxy":sock}}}
+        assert paired.returncode==0 and paired.stdout.splitlines()==[uses(39444),
+            f"Paired {HOST}:39444 with {OWNER}.",CERT,f"Open https://{HOST}:39444"],paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"port":39444}
+        sock=f"http://127.0.0.1:{proxy_port()}"
+        assert unchanged()["Web"][f"{HOST}:39444"]=={"Handlers":{"/":{"Proxy":sock}}}
         # Serve forwards host:port for a port other than 443; only that exact form passes.
-        at={"host":"localhost","x-forwarded-host":f"{HOST}:8444","x-forwarded-proto":"https"}
+        at={"host":"localhost","x-forwarded-host":f"{HOST}:39444","x-forwarded-proto":"https"}
         assert request("state",remote=OWNER,headers=at)["is_owner"]
-        assert request("state",remote=OWNER,headers={**at,"origin":f"https://{HOST}:8444"})["is_owner"]
-        for wrong in ({"x-forwarded-host":HOST},{"x-forwarded-host":f"{HOST}:8443"},{"x-forwarded-host":f"{HOST}:443"},
-                      {"origin":f"https://{HOST}"},{"origin":f"https://{HOST}:8443"}):
+        assert request("state",remote=OWNER,headers={**at,"origin":f"https://{HOST}:39444"})["is_owner"]
+        for wrong in ({"x-forwarded-host":HOST},{"x-forwarded-host":f"{HOST}:39443"},{"x-forwarded-host":f"{HOST}:443"},
+                      {"origin":f"https://{HOST}"},{"origin":f"https://{HOST}:39443"}):
             request("state",remote=OWNER,headers={**at,**wrong},status=403)
         stop()
         launch()
         serve=request("connections")["serve"]
-        assert serve["access"]["port"]==8444 and serve["binding"]=="connected" and serve["port"]==8444,serve
-        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:8444"]
-        assert tailnet("--port","8444").stdout.splitlines()==[f"Open https://{HOST}:8444"]
-        moved=tailnet("--port","9000")
-        assert moved.returncode!=0 and f"Already paired: {OWNER} through {HOST}:8444." in moved.stderr,moved
+        assert serve["access"]["port"]==39444 and serve["binding"]=="connected" and serve["port"]==39444,serve
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:39444"]
+        assert tailnet("--port","39444").stdout.splitlines()==[f"Open https://{HOST}:39444"]
+        # One command moves a paired server to another port: only its own route
+        # moves and the pairing stays; a port in use is refused.
+        before=served.read_text()
+        taken=tailnet("--port","8804")
+        assert taken.returncode!=0 and "Port 8804 already serves something else." in taken.stderr,taken
+        assert served.read_text()==before
+        moved=tailnet("--port","39500")
+        assert moved.returncode==0 and moved.stdout.splitlines()==[uses(39500),"Moved Subfloor from port 39444 to 39500.",
+            CERT,f"Open https://{HOST}:39500"],moved
+        now=unchanged()
+        assert f"{HOST}:39444" not in now["Web"] and "39444" not in now["TCP"],now
+        assert now["Web"][f"{HOST}:39500"]=={"Handlers":{"/":{"Proxy":sock}}}
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"port":39500}
+        assert request("state",remote=OWNER,headers={**at,"x-forwarded-host":f"{HOST}:39500"})["is_owner"]
+        request("state",remote=OWNER,headers=at,status=403)
+        back=tailnet("--port","39444")
+        assert back.returncode==0 and back.stdout.splitlines()[1]=="Moved Subfloor from port 39500 to 39444.",back
+        assert served.read_text()==before
         unchanged()
         # The paired port stays even once 443 is free again: the owner's address never moves.
         kept=served.read_text()
         freed=json.loads(kept)
         del freed["TCP"]["443"], freed["Web"][f"{HOST}:443"]
         served.write_text(json.dumps(freed))
-        assert request("connections")["serve"]["port"]==8444
-        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:8444"]
+        assert request("connections")["serve"]["port"]==39444
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}:39444"]
         served.write_text(kept)
         # A lost route is restored on the same port.
         lost=json.loads(kept)
-        del lost["TCP"]["8444"], lost["Web"][f"{HOST}:8444"]
+        del lost["TCP"]["39444"], lost["Web"][f"{HOST}:39444"]
         served.write_text(json.dumps(lost,indent=2,sort_keys=True))
         again=tailnet()
-        assert again.stdout.splitlines()==[f"Open https://{HOST}:8444",
-            "The first visit can take a minute while Tailscale gets a certificate."],again
+        assert again.stdout.splitlines()==[CERT,f"Open https://{HOST}:39444"],again
         unchanged()
         off=tailnet("--off")
-        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off."],off
+        assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off.",
+            "Removed Subfloor's Serve route on port 39444."],off
         assert served.read_text()==original,served.read_text()
         assert not (state/"serve.json").exists()
         request("state",remote=OWNER,headers=at,status=403)
-        assert request("connections")["serve"]["port"]==8444
+        assert request("connections")["serve"]["port"]==39444
     finally:
         (state/"fixture-tagged").unlink(missing_ok=True)
         served.unlink(missing_ok=True)
@@ -957,12 +1110,15 @@ def pair_operators():
         assert serve["device"]["server"] and serve["operators"]==[{"name":"desk","online":False},
             {"name":"elsewhere","online":True},{"name":"laptop","online":True},{"name":"laptop6","online":True},
             {"name":"shared","online":True}],serve["operators"]
-        unconfirmed=tailnet()
-        assert unconfirmed.returncode!=0 and unconfirmed.stderr.strip().splitlines()[-1]==(
-            f"Error: Run again with --yes to give devices tagged tag:sf-operator full owner access through {HOST}."),unconfirmed
-        paired=tailnet("--yes")
-        assert paired.returncode==0 and paired.stdout.splitlines()==[f"Paired {HOST} with devices tagged tag:sf-operator.",
-            f"Open https://{HOST}","The first visit can take a minute while Tailscale gets a certificate."],paired
+        # Without a terminal the operator question needs its own flag: --yes never answers it.
+        choose=f"Error: Run again with --operators to give devices tagged tag:sf-operator full owner access through {HOST}, or with --no-operators."
+        for args in ((),("--yes",),("--owner",OWNER,"--yes")):
+            unconfirmed=tailnet(*args)
+            assert unconfirmed.returncode==3 and unconfirmed.stderr.strip().splitlines()==[choose],unconfirmed
+            assert not (state/"serve.json").exists()
+        paired=tailnet("--operators")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[uses(443),f"Paired {HOST} with devices tagged tag:sf-operator.",
+            CERT,f"Open https://{HOST}"],paired
         assert json.loads((state/"serve.json").read_text())=={"owner":"local","host":HOST,"operators":True}
         assert request("connections")["serve"]["access"]["operators"] is True
         # Operator devices are the owner, over IPv4 or IPv6 and in the browser.
@@ -1003,13 +1159,13 @@ def pair_operators():
         assert refused(owner(v6))
         # A login pairing alone leaves operator devices out; the login works as before.
         login=tailnet("--no-operators","--owner",OWNER,"--yes")
-        assert login.returncode==0 and login.stdout.splitlines()[0]==f"Paired {HOST} with {OWNER}.",login
+        assert login.returncode==0 and login.stdout.splitlines()[1]==f"Paired {HOST} with {OWNER}.",login
         assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST}
         assert refused(owner(v6)) and request("state",remote=OWNER)["user"]==OWNER
         request("connections/serve",{"enable":False,"host":HOST})
-        # Both together: the operator question, then the named login.
-        both=tailnet("--owner",OWNER,"--yes")
-        assert both.returncode==0 and both.stdout.splitlines()[0]==(
+        # Both together: the operator choice, then the named login.
+        both=tailnet("--operators","--owner",OWNER,"--yes")
+        assert both.returncode==0 and both.stdout.splitlines()[1]==(
             f"Paired {HOST} with {OWNER} and devices tagged tag:sf-operator."),both
         assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"operators":True}
         assert json.loads(owner(v6)[2])["is_owner"] and request("state",remote=OWNER)["user"]==OWNER
@@ -1025,7 +1181,7 @@ def pair_operators():
             f"Give devices tagged tag:sf-operator full owner access through {HOST}? [y/N] "
             "Also give a Tailscale login access, for a phone? [y/N] "
             f"Give tester@example.com full owner access through {HOST}? [y/N] "
-            f"Paired {HOST} with tester@example.com and devices tagged tag:sf-operator.\n"),both
+            f"{uses(443)}\nPaired {HOST} with tester@example.com and devices tagged tag:sf-operator.\n"),both
         assert tailnet("--off").returncode==0
         alone=typed("y\nn\n")
         assert alone.returncode==0 and f"Paired {HOST} with devices tagged tag:sf-operator.\n" in alone.stdout,alone
@@ -1485,7 +1641,7 @@ def exercise(root):
         footprint.seed(sys.modules[__name__], root, pid, fresh["id"])
         profile = Path(request("connections/profile", {"login": USER})["home"])
         (profile / "connected").touch()
-        subprocess.run(["node", "tests/events.mjs", str(port), str(state / "serve.sock"),
+        subprocess.run(["node", "tests/events.mjs", str(port), str(state / "proxy-port"),
                         HOST, OWNER, USER, pid, fresh["id"]], check=True, timeout=120)
         return
     if "--retries" in sys.argv:
@@ -1679,12 +1835,12 @@ def provider_check(root):
 
 
 if __name__=="__main__":
-    if "--setup" in sys.argv:
+    setup_test = "--setup" in sys.argv
+    if setup_test:
         if len(sys.argv) != 2:
             sys.exit("Run the setup fixture separately.")
         import install_setup
         install_setup.check()
-        sys.exit(0)
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
@@ -1754,7 +1910,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -1907,6 +2063,9 @@ if __name__=="__main__":
                 streams.native(sys.modules[__name__], repo)
             elif native:
                 native_steering.exercise(repo, request, wait_for, await_input, update, sql)
+            elif setup_test:
+                # Setup's last step against a real server, the fake Tailscale and a fake sudo.
+                install_setup.live(sys.modules[__name__])
             else:
                 (provider_check if live else exercise)(repo)
         finally:

@@ -23,7 +23,7 @@ Use your own Codex or Claude Code account, or [configure OpenCode](https://jedbj
 
 ## Try it on one repo
 
-Use a trusted Linux x86_64 dev machine and your provider CLI. From a clone or the extracted archive, `./scripts/subfloor setup` installs the other dependencies, then builds and starts the app. [Check requirements and upgrades](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app).
+Use a trusted Linux x86_64 dev machine on your tailnet and your provider CLI. From a clone or the extracted archive, `./scripts/subfloor setup` installs the other dependencies, builds, starts the app and pairs it with your tailnet; its last line is the address to open. Flags, updating and removal: [INSTALL.md](INSTALL.md).
 
 1. Download the [Linux archive](https://github.com/jedbjorn/subfloor-next/releases/download/v0.3.3/subfloor-next-0.3.3-linux-x86_64.tar.gz) and [matching checksum](https://github.com/jedbjorn/subfloor-next/releases/download/v0.3.3/subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256) into the same folder.
 2. Open a terminal there and run

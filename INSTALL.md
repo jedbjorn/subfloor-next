@@ -1,0 +1,32 @@
+# Install Subfloor Next
+
+On a Linux machine on your tailnet, from a clone or the extracted archive:
+
+```sh
+./scripts/subfloor setup
+```
+
+It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or `Issue: …` saying what to do.
+
+| Flag | Meaning |
+| --- | --- |
+| `--yes` | Confirm the install and the owner login; no questions |
+| `--operators` / `--no-operators` | On a `tag:sf-server` machine, give `tag:sf-operator` devices owner access, or not |
+| `--owner LOGIN` | Give this Tailscale login owner access |
+| `--port N` | HTTPS port for Serve (default 443, else the first free one from 39443) |
+| `--no-tailscale-operator` | Don't make this user Tailscale's operator (pairing then needs sudo) |
+| `--no-tailnet` | Skip pairing: the server is reachable on this machine only |
+| `--host-only` / `--desktop` | Browser host only, or also the tray app |
+| `--dry-run` | Print the plan; change nothing |
+
+Without a terminal, a choice that grants access must be given as a flag; setup stops and names it.
+
+Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 sudo refused, 5 a dependency could not be installed, 6 build failed, 7 server would not start, 8 not connected to Tailscale.
+
+A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block ([docs/tailscale.md](docs/tailscale.md#1-set-up-access-in-tailscale)).
+
+**Update:** `git pull`, then `./scripts/subfloor setup` again. It rebuilds, restarts an older running build and keeps the pairing and port.
+
+**Change ports:** `./scripts/subfloor cli tailnet --port N` moves the HTTPS port and keeps the pairing; `./scripts/subfloor port N` moves the local port. A port already in use is refused.
+
+**Remove:** `./scripts/subfloor uninstall [--yes] [--keep-data]` turns tailnet access off (only Subfloor's own Serve routes), stops the server and deletes its state directory unless `--keep-data`. Packages and the checkout stay.
