@@ -24,6 +24,15 @@ AGAIN = "Use integer units for order 403."
 NEXT = "Which operation does the function use?"
 BUILD = "Fix addition in the order calculator."
 CALLS = []
+# Made-up keys. The upstream must see exactly these and never a run token.
+KEYS = {"demo": KEY}
+OPENAI_KEY, ANTHROPIC_KEY = "sk-test-native-openai-3f5a7c", "sk-test-native-anthropic-8d6b4e"
+ROTATED = "disposable-rotated-key"
+STREAM = "Stream the order summary."
+FIRST_PART = "Orders are grouped"
+MODE = {"value": "ok"}
+SEEN = []
+LIVE = threading.Event()
 STARTED = threading.Event()
 REDIRECTED = threading.Event()
 RELEASE = threading.Event()
@@ -55,7 +64,8 @@ def check(*, questions=False):
             args.extend(["--ro-bind", ROOT/path, "/app/"+path])
         script = "tests/native_oc_questions.py" if questions else "tests/native_opencode.py"
         args.extend(["--chdir", "/app", "--", "python3", "-B", script, "--inside"])
-        subprocess.run(args, check=True, timeout=100)
+        # The rate-limit turn waits out OpenCode's ~90 s of retries.
+        subprocess.run(args, check=True, timeout=150 if questions else 420)
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -89,12 +99,102 @@ class Provider(BaseHTTPRequestHandler):
             tools = []
         return tools, answer
 
+    def reply(self, status, body, headers=()):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def sse(self, events):
+        body = "".join((f"event: {e}\n" if e else "") + "data: " + json.dumps(d) + "\n\n" for e, d in events).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def openai_responses(self, data):
+        """OpenAI /responses, as recorded from opencode 2.6.3 against the S0 fake."""
+        model = data["model"]
+        base = {"id": "resp_1", "object": "response", "created_at": int(time.time()), "model": model,
+                "status": "in_progress", "output": []}
+        part = {"type": "output_text", "text": "Responses OK", "annotations": []}
+        item = {"id": "msg_1", "type": "message", "status": "completed", "role": "assistant", "content": [part]}
+        final = dict(base, status="completed", output=[item],
+                     usage={"input_tokens": 10, "output_tokens": 2, "total_tokens": 12,
+                            "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}})
+        at = {"item_id": "msg_1", "output_index": 0, "content_index": 0}
+        self.sse([("response.created", {"type": "response.created", "sequence_number": 0, "response": base}),
+                  ("response.output_item.added", {"type": "response.output_item.added", "sequence_number": 1,
+                   "output_index": 0, "item": dict(item, status="in_progress", content=[])}),
+                  ("response.content_part.added", {"type": "response.content_part.added", "sequence_number": 2,
+                   **at, "part": dict(part, text="")}),
+                  ("response.output_text.delta", {"type": "response.output_text.delta", "sequence_number": 3,
+                   **at, "delta": "Responses OK"}),
+                  ("response.output_text.done", {"type": "response.output_text.done", "sequence_number": 4,
+                   **at, "text": "Responses OK"}),
+                  ("response.content_part.done", {"type": "response.content_part.done", "sequence_number": 5,
+                   **at, "part": part}),
+                  ("response.output_item.done", {"type": "response.output_item.done", "sequence_number": 6,
+                   "output_index": 0, "item": item}),
+                  ("response.completed", {"type": "response.completed", "sequence_number": 7, "response": final})])
+
+    def anthropic_messages(self, data):
+        """Anthropic /messages, as recorded from opencode 2.6.3 against the S0 fake."""
+        self.sse([("message_start", {"type": "message_start", "message": {
+                      "id": "msg_1", "type": "message", "role": "assistant", "model": data["model"], "content": [],
+                      "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 1}}}),
+                  ("content_block_start", {"type": "content_block_start", "index": 0,
+                                           "content_block": {"type": "text", "text": ""}}),
+                  ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                           "delta": {"type": "text_delta", "text": "Messages OK"}}),
+                  ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+                  ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                     "usage": {"output_tokens": 2}}),
+                  ("message_stop", {"type": "message_stop"})])
+
+    def stream(self):
+        """One delta, then hold until the operator view showed it."""
+        def chunk(delta, stop=None):
+            body = {"id": "s", "object": "chat.completion.chunk", "created": int(time.time()), "model": MODEL,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": stop}]}
+            if stop:
+                body["usage"] = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
+            return ("data: " + json.dumps(body) + "\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(chunk({"role": "assistant", "content": FIRST_PART}))
+        self.wfile.flush()
+        LIVE.wait(15)
+        self.wfile.write(chunk({"content": " by region."}) + chunk({}, "stop") + b"data: [DONE]\n\n")
+        self.close_connection = True
+
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        SEEN.append({"path": self.path, "headers": headers})
+        assert b"sfp_" not in raw and not any("sfp_" in v for v in headers.values()), "a run token reached the upstream"
+        data = json.loads(raw)
+        if self.path == "/v1/responses":
+            assert headers.get("authorization") == "Bearer "+OPENAI_KEY
+            return self.openai_responses(data)
+        if self.path == "/v1/messages?beta=true":
+            assert headers.get("x-api-key") == ANTHROPIC_KEY and "authorization" not in headers
+            return self.anthropic_messages(data)
         messages = data["messages"]
         CALLS.append(data)
-        assert self.path == "/v1/chat/completions" and self.headers.get("authorization") == "Bearer "+KEY
-        assert data["model"] == MODEL and data["stream"] is True and KEY not in str(data)
+        assert self.path == "/v1/chat/completions" and headers.get("authorization") == "Bearer "+KEYS["demo"]
+        assert data["model"] == MODEL and data["stream"] is True and KEYS["demo"] not in str(data)
+        if MODE["value"] == "401":
+            return self.reply(401, b'{"error":{"message":"provider-text-must-not-leak"}}')
+        if MODE["value"] == "429":
+            return self.reply(429, b'{"error":{"message":"provider-text-must-not-leak"}}', [("Retry-After", "1")])
+        if STREAM in str(messages):
+            return self.stream()
         tools, answer = self.scenario(messages)
         out = []
         reason = "stop"
@@ -175,6 +275,109 @@ def exercise(h, repo):
     print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, asked a question, confined file tools and verified a private Build")
 
 
+def opencode_processes():
+    """The sandboxed forwarder and OpenCode, seen from the outer namespace."""
+    found = {}
+    for proc in Path("/proc").iterdir():
+        try:
+            argv = (proc/"cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if argv[:2] == [b"/h/opencode", b"acp"]:
+            found["opencode"] = proc
+        elif argv[:2] == [b"/h/forward", b"opencode-forward"]:
+            found["forward"] = proc
+    return found
+
+
+def environ(proc):
+    return dict(line.split(b"=", 1) for line in (proc/"environ").read_bytes().split(b"\0") if b"=" in line)
+
+
+def replay(h, token):
+    """The run token sent straight to the key proxy socket, as any host process could."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect(str(h.state/"vault-proxy.sock"))
+        body = b'{"model":"%s","stream":true,"messages":[]}' % MODEL.encode()
+        sock.sendall(b"POST /demo/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:4319\r\nAuthorization: Bearer " +
+                     token + b"\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() +
+                     b"\r\nConnection: close\r\n\r\n" + body)
+        return int(sock.recv(64).split()[1])
+
+
+def vault_checks(h, repo):
+    project = h.request("state")["projects"][0]
+    def turn(model, prompt):
+        selection = {"provider": "opencode", "model": model, "workload": "question"}
+        return h.request("projects/"+project["id"]+"/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
+    def demo():
+        return next(e for e in h.request("vault")["entries"] if e["alias"] == "demo")
+    h.request("vault/entries", {"name": "OpenAI", "kind": "openai", "value": OPENAI_KEY, "models": ["gpt-5.5"]})
+    h.request("vault/entries", {"name": "Anthropic", "kind": "anthropic", "value": ANTHROPIC_KEY,
+                                "models": ["claude-haiku-5-5"]})
+    assert h.wait_for(turn("openai/gpt-5.5", "Answer through responses."), "complete")["answer"] == "Responses OK"
+    assert SEEN[-1]["path"] == "/v1/responses"
+    done = h.wait_for(turn("anthropic/claude-haiku-5-5", "Answer through messages."), "complete")
+    assert done["answer"] == "Messages OK" and SEEN[-1]["path"] == "/v1/messages?beta=true"
+    assert {"anthropic-version"} <= set(SEEN[-1]["headers"]) and "x-opencode-session" not in SEEN[-1]["headers"]
+    print("✓ Installed OpenCode completed OpenAI /responses and Anthropic /messages turns through the key proxy")
+
+    # While a turn streams: what the sandbox holds, and what it can reach.
+    held = turn("demo/"+MODEL, STREAM)
+    h.await_input(held, lambda r: FIRST_PART in (r.get("live_message") or ""), timeout=20)
+    procs = opencode_processes()
+    env, fwd = environ(procs["opencode"]), environ(procs["forward"])
+    token = env[b"SF_PROXY_TOKEN"]
+    assert token.startswith(b"sfp_") and len(token) == 47 and fwd[b"SF_PROXY_TOKEN"] == token
+    assert b"SF_OPENCODE_KEY" not in env and not any(KEY.encode() in v for v in [*env.values(), *fwd.values()])
+    assert not {b"SF_STATE", b"SF_DATABASE_URL", b"OPENAI_API_KEY"} & set(env)
+    configs = list((h.state/"runner-scratch").glob("*/opencode.json"))
+    assert len(configs) == 1
+    raw = configs[0].read_text()
+    config = json.loads(raw)
+    assert config["providers"]["demo"]["settings"] == {"apiKey": "{env:SF_PROXY_TOKEN}",
+                                                       "baseURL": "http://127.0.0.1:4319/demo"}
+    assert KEY not in raw and "sfp_" not in raw and str(h.port) not in raw
+    # Only `lo` in the sandbox's own network namespace.
+    netdev = (procs["opencode"]/"net/dev").read_text().splitlines()[2:]
+    assert [line.split(":")[0].strip() for line in netdev] == ["lo"], netdev
+    listening = [l.split()[1] for l in (procs["opencode"]/"net/tcp").read_text().splitlines()[1:] if l.split()[3] == "0A"]
+    # OpenCode also serves itself on a sandbox loopback port; nothing listens beyond lo.
+    assert "0100007F:10DF" in listening and all(a.startswith("0100007F:") for a in listening), listening
+    assert (procs["opencode"]/"ns/net").stat().st_ino != Path("/proc/self/ns/net").stat().st_ino
+    LIVE.set()
+    streamed = h.wait_for(held, "complete")
+    assert streamed["answer"] == FIRST_PART + " by region."
+    until = time.monotonic() + 5
+    while replay(h, token) != 401:
+        assert time.monotonic() < until, "the run token outlived its run"
+        time.sleep(.1)
+    print("✓ OpenCode held only the run token and the forwarder URL, had only lo, streamed incrementally; the token died with the run")
+
+    # Rotation applies to the next request without a restart.
+    entry = demo()
+    h.request(f"vault/entries/{entry['id']}/rotate", {"version": entry["version"], "value": ROTATED})
+    KEYS["demo"] = ROTATED
+    assert h.wait_for(turn("demo/"+MODEL, "Which operation is it, after rotation?"), "complete")["answer"]
+    assert SEEN[-1]["headers"]["authorization"] == "Bearer " + ROTATED
+
+    MODE["value"] = "401"
+    bad = h.wait_for(turn("demo/"+MODEL, "Check the key."), "failed")
+    assert "The provider rejected the API key. Rotate the demo key in Settings → Vault" in bad["progress"], bad["progress"]
+    assert demo()["check_status"] == "rejected" and "provider-text" not in json.dumps(bad)
+
+    MODE["value"] = "429"
+    limited = turn("demo/"+MODEL, "Check the rate limit.")
+    h.await_input(limited, lambda r: "Provider not responding, retry 2" in r["progress"], timeout=30)
+    limited = h.wait_for(limited, "failed", timeout=150)
+    assert "kept rate limiting demo" in limited["progress"] and "provider-text" not in json.dumps(limited)
+    assert sum(s["path"] == "/v1/chat/completions" for s in SEEN[-12:]) >= 5
+    MODE["value"] = "ok"
+    assert KEY not in json.dumps(h.request("state")) and ROTATED not in json.dumps(h.request("vault"))
+    print("✓ Rotation without restart; a rejected key and a rate limit end with fixed messages")
+
+
 def inside(provider=Provider, run_checks=exercise):
     if not __debug__ or Path.cwd()!=Path("/app") or os.environ["HOME"]!="/home/fixture" or socket.if_nameindex()!=[(1,"lo")]:
         sys.exit("Expected an isolated disposable test environment")
@@ -195,8 +398,10 @@ def inside(provider=Provider, run_checks=exercise):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1",0))
             h.port = sock.getsockname()[1]
+        origin = f"http://127.0.0.1:{server.server_port}"
         h.env = dict(os.environ, SF_STATE=str(h.state), SF_PORT=str(h.port), SF_OPENCODE="/h/opencode",
-                     SF_TIMEOUT="25", OPENAI_API_KEY="ignored-test-key")
+                     SF_TIMEOUT="25" if provider is not Provider else "120", OPENAI_API_KEY="ignored-test-key",
+                     SF_VAULT_UPSTREAM_OPENAI=origin, SF_VAULT_UPSTREAM_ANTHROPIC=origin)
         if provider is not Provider:
             home = Path("/tmp/fixture-codex-home")
             home.mkdir(mode=0o700)
@@ -216,8 +421,13 @@ def inside(provider=Provider, run_checks=exercise):
             server.shutdown()
 
 
+def full(h, repo):
+    exercise(h, repo)
+    vault_checks(h, repo)
+
+
 if __name__=="__main__":
     if "--inside" in sys.argv:
-        inside()
+        inside(Provider, full)
     else:
         check()
