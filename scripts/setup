@@ -370,7 +370,7 @@ else:
             else
                 say "This device is tagged, so the app can't pair it. Give your login and restart:"
                 say "  ./scripts/subfloor stop && SF_OWNER=YOUR_LOGIN SF_TAILNET_HOST=${tailnet#tagged } ./scripts/subfloor start"
-                say "  tailscale serve --bg unix:$SF_STATE/serve.sock"
+                say "  sudo tailscale serve --bg unix:$SF_STATE/serve.sock"
             fi ;;
         *)
             say "Subfloor is running on this server only."

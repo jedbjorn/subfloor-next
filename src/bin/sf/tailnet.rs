@@ -67,9 +67,11 @@ async fn route(route: &str) -> Result<()> {
     let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
     let said = said.trim();
     if said.is_empty() {
-        bail!("Tailscale refused the route. Run: sudo tailscale serve --bg {route}");
+        bail!(
+            "Tailscale refused the route.\nTry: sudo tailscale serve --bg {route}\nThen run this command again."
+        );
     }
-    bail!("{said}\nIf it is about permission, run: sudo tailscale serve --bg {route}")
+    bail!("{said}\nTry: sudo tailscale serve --bg {route}\nThen run this command again.")
 }
 
 impl Command {
@@ -125,6 +127,7 @@ impl Command {
                 serve = serve_state(client, base).await?;
             }
         }
+        let mut routed = false;
         if serve["binding"] != "connected" {
             match serve["binding"].as_str().unwrap_or("") {
                 "missing" => {}
@@ -138,6 +141,7 @@ impl Command {
                 .as_str()
                 .context("The server did not name its Serve socket. Update and restart it.")?;
             route(target).await?;
+            routed = true;
             serve = serve_state(client, base).await?;
             ensure!(
                 serve["binding"] == "connected",
@@ -145,6 +149,9 @@ impl Command {
             );
         }
         println!("Open https://{host}");
+        if routed {
+            println!("The first visit can take a minute while Tailscale gets a certificate.");
+        }
         Ok(())
     }
 }

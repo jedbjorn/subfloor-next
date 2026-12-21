@@ -28,12 +28,13 @@ CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    hdr = {"content-type": "application/json", **(headers or {})}
+    hdr = {"content-type": "application/json"}
     if remote:
         conn.sock = socket.socket(socket.AF_UNIX)
         conn.sock.settimeout(5)
         conn.sock.connect(str(state / "serve.sock"))
         hdr.update({"host": HOST, "tailscale-user-login": remote})
+    hdr.update(headers or {})
     conn.request(method or ("GET" if data is None else "POST"), "/api/" + path,
                  json.dumps(data) if data is not None else None, hdr)
     res = conn.getresponse()
@@ -649,12 +650,19 @@ def pair_serve():
     refused=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True)
     assert refused.returncode!=0 and "--yes" in refused.stderr and not (state/"serve.json").exists(),refused
     paired=subprocess.run(["scripts/subfloor","cli","tailnet","--yes"],env=env,text=True,capture_output=True,check=True)
-    assert paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}"],paired
+    assert paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}",
+        "The first visit can take a minute while Tailscale gets a certificate."],paired
     again=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True,check=True)
     assert again.stdout.splitlines()==[f"Open https://{HOST}"],again
     (state/"fixture-serve").unlink()
     assert request("state",remote=OWNER)["is_owner"]
     assert (state/"serve.json").stat().st_mode & 0o777 == 0o600
+    # Tailscale Serve itself sends Host: localhost and names the visitor's host in X-Forwarded-Host.
+    served={"host":"localhost","x-forwarded-host":HOST,"x-forwarded-proto":"https"}
+    assert request("state",remote=OWNER,headers=served)["is_owner"]
+    for wrong in ({"x-forwarded-host":"other.ts.net"},{"x-forwarded-host":HOST+", "+HOST},{"origin":"https://localhost"}):
+        request("state",remote=OWNER,headers={**served,**wrong},status=403)
+    request("state",remote=OWNER,headers={"host":"localhost"},status=403)
     stop()
     launch()
     assert request("state",remote=OWNER)["user"]==OWNER
