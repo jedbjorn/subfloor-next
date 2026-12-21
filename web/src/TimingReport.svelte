@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Segmented, Status } from './lib/ui'
   import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
@@ -13,7 +13,6 @@
   import { workspace as ws } from './workspace.svelte'
   import { duration, estimate, medianExecution, modelHistory, tally, typicalFinish, type TimedRun } from './timing'
   import { filterTiming, timingCSV, workloadKey } from './timingReport'
-  import { Button } from './lib/ui'
 
   let { initial }: { initial: string } = $props()
   let filter = $state(untrack(() => initial))
@@ -65,11 +64,11 @@
 
 <div class="report">
   <div class="page-tools">
-    <div class="segments" role="group" aria-label="Filter timing">
+    <Segmented label="Filter timing">
       {#each [['', 'All'], ['build', 'Mini-sprints'], ['sprint', 'Sprints']] as [kind, label]}
         <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
       {/each}
-    </div>
+    </Segmented>
     <select class="control" aria-label="Workload" bind:value={workload}>
       <option value="">All workloads</option>
       {#each Object.entries(presets) as [key, label]}
@@ -77,8 +76,8 @@
       {/each}
     </select>
     <div class="exports row">
-      <button class="btn" disabled={!visible.length} onclick={copy}><Copy size={14}/> Copy CSV</button>
-      <button class="btn" data-blob-download="csv" disabled={!visible.length} onclick={download}><Download size={14}/> Download CSV</button>
+      <Button disabled={!visible.length} onclick={copy}><Copy size={14}/> Copy CSV</Button>
+      <Button data-blob-download="csv" disabled={!visible.length} onclick={download}><Download size={14}/> Download CSV</Button>
     </div>
   </div>
   <p class="scope row wrap">
@@ -111,7 +110,7 @@
       {#each sources as source}
         {#if source === 'initial' || sprints.length > 0}
           {const summary = $derived(tally(source === 'initial' ? visible : sprints, source))}
-          <section class="surface" aria-label={names[source]}>
+          <Card as="section" class="total" aria-label={names[source]}>
             <h3>{names[source]}</h3>
             {#if summary.miss !== null}
               <p class="row wrap"><strong>{Math.round(summary.within * 100 / summary.total)}% in range</strong>
@@ -127,7 +126,7 @@
             {:else}
               <p class="dim">No estimates to compare yet.</p>
             {/if}
-          </section>
+          </Card>
         {/if}
       {/each}
     </div>
@@ -173,9 +172,9 @@
   .scope { gap: 4px 16px }
   textarea { font: 12px/1.5 var(--mono); white-space: pre }
   .totals { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--section-gap); margin-bottom: var(--section-gap) }
-  section { display: grid; gap: 10px; padding: var(--panel-padding); align-content: start }
-  section strong { font-size: 19px; letter-spacing: -.025em }
-  section p { gap: 6px 16px }
+  :global(.surface.total) { display: grid; gap: 10px; padding: var(--panel-padding); align-content: start }
+  :global(.surface.total) strong { font-size: 19px; letter-spacing: -.025em }
+  :global(.surface.total) p { gap: 6px 16px }
   .distribution { display: flex; border-radius: 4px; height: 7px; overflow: hidden }
   i { background: var(--accent) }
   i + i { background: var(--green) }
@@ -190,12 +189,12 @@
   b { margin-left: 6px }
   @media (max-width: 760px) {
     select { flex: 1 1 150px }
-    .segments { flex: 1 1 auto }
-    .segments button { flex: 1 1 auto; padding-inline: 8px }
+    .page-tools :global(.segments) { flex: 1 1 auto }
+    .page-tools :global(.segments button) { flex: 1 1 auto; padding-inline: 8px }
     .exports { width: 100% }
-    .exports button { flex: 1 1 auto }
+    .exports :global(.btn) { flex: 1 1 auto }
     .totals { display: flex; flex-direction: column }
-    section { gap: 6px }
+    :global(.surface.total) { gap: 6px }
     .list button, .list.mini button { grid-template-columns: minmax(0,1fr) auto; gap: 8px }
     .comparison { grid-column: 1 / -1; gap: 2px }
     .comparison:empty { display: none }

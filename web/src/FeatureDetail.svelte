@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Field, Status } from './lib/ui'
+  import { Button, Checkbox, Field, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Pencil from '@lucide/svelte/icons/pencil'
   import Plus from '@lucide/svelte/icons/plus'
@@ -18,7 +18,6 @@
   import RecordPicker from './RecordPicker.svelte'
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
-  import { Button } from './lib/ui'
 
   let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))

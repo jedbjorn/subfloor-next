@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Status } from './lib/ui'
   import { jobStates } from './statusMap'
   import { tick, untrack } from 'svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
@@ -13,7 +13,6 @@
   import { matches } from './search'
   import { featureLabel, reference } from './references'
   import { workLabel } from './delivery'
-  import { Button } from './lib/ui'
 
   let { initial, close }: { initial?: number; close: () => void } = $props()
   const project = untrack(() => ws.project!.id)

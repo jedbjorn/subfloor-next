@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Segmented, Status } from './lib/ui'
+  import { Button, SectionLabel, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
@@ -12,7 +12,6 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import ReviewSpec from './ReviewSpec.svelte'
   import SpecReport from './SpecReport.svelte'
-  import { SectionLabel } from './lib/ui'
 
   let { doc, launch, close, restore }: {
     doc: SavedDoc; launch: boolean; close: () => void; restore: (doc: SavedDoc) => void

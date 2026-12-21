@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Field, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, NavItem, Status, Tabs } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -19,7 +19,6 @@
   import Badge from './Badge.svelte'
   import { levelLabels, type Level } from './attention'
   import { attention } from './attention.svelte'
-  import { Button, NavItem, Tabs } from './lib/ui'
 
   let { global = false }: { global?: boolean } = $props()
   let globalSection = $state<'general' | 'connections' | 'vault' | 'research'>('general')
@@ -137,13 +136,13 @@
     {:else}
       <div class={['panels', { personal: global }]}>
         {#if !global}
-          <section class="surface">
+          <Card as="section" class="panel">
             <h2 class="row"><FolderGit2 size={18} class="accent"/> Project</h2>
             <ProjectForm project={ws.project}/>
-          </section>
+          </Card>
         {/if}
         <div class="preferences">
-          <section class="surface">
+          <Card as="section" class="panel">
             <h2 class="row"><BookOpen size={18} class="accent"/> Appearance</h2>
             <form class="fields" onsubmit={save}>
               <Field label="App theme">
@@ -192,7 +191,7 @@
                 <Button type="submit" disabled={busy || !changes.length}>Save preferences</Button>
               </div>
             </form>
-          </section>
+          </Card>
           <ChatHistorySettings/>
         </div>
       </div>
@@ -205,7 +204,7 @@
   .preferences { display: grid; gap: var(--section-gap); min-width: 0 }
   .personal { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .personal .preferences { display: contents }
-  section { padding: var(--panel-padding) }
+  .panels :global(.panel) { padding: var(--panel-padding) }
   h2 { margin-bottom: 20px }
   h3 + p { margin-top: 5px }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }

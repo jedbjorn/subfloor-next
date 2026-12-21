@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Card, Status as StatusMark } from './lib/ui'
+  import { Button, Card, Status as StatusMark } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Terminal from '@lucide/svelte/icons/terminal'
   import Dialog from './Dialog.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
 
   const names = { codex: 'Codex', claude: 'Claude Code' }
   type Installation = {

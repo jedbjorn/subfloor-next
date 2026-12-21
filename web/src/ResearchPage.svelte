@@ -9,7 +9,7 @@
   import ResearchReport from './ResearchReport.svelte'
   import RunStatus from './RunStatus.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Card, Field } from './lib/ui'
 
   let runs = $state.raw<ResearchRun[]>()
   let error = $state('')
@@ -67,7 +67,7 @@
     </Button>
   {/snippet}
   <p class="page-note">Ask a question and get a report with numbered web sources.</p>
-  <form class="surface ask" aria-label="New research" onsubmit={start}>
+  <Card as="form" class="ask" aria-label="New research" onsubmit={start}>
     <Field label="Question">
       <textarea class="control" rows="2" maxlength="1024" required bind:value={question}
         placeholder="What do you want to know?"></textarea>
@@ -82,13 +82,13 @@
         <Telescope size={15}/>{busy === 'start' ? 'Starting…' : 'Start research'}
       </Button>
     </div>
-  </form>
+  </Card>
   <section aria-label="Your research">
     {#if runs}
       {#each runs as run (run.id)}
         {const live = $derived(activeResearch(run.status))}
         {const note = $derived(run.status === 'failed' ? researchMessage(run) : '')}
-        <article class="surface" aria-label={researchTitle(run)}>
+        <Card as="article" class="run" aria-label={researchTitle(run)}>
           <div class="row wrap top">
             <button class="link title grow" onclick={() => open(run)}>{researchTitle(run)}</button>
             <RunStatus status={run.status} label={statusLabels[run.status]}/>
@@ -108,7 +108,7 @@
             </span>
           </div>
           {#if note}<p class="small warn">{note}</p>{/if}
-        </article>
+        </Card>
       {:else}
         <p class="dim small">No research yet.</p>
       {/each}
@@ -127,11 +127,11 @@
 {/if}
 
 <style>
-  .ask { display: grid; gap: 12px; padding: var(--panel-padding); max-width: 760px; margin-bottom: var(--section-gap) }
+  :global(.surface.ask) { display: grid; gap: 12px; padding: var(--panel-padding); max-width: 760px; margin-bottom: var(--section-gap) }
   textarea { resize: vertical; min-height: 0; padding: 8px 10px; line-height: 1.45; font: inherit }
   .submit { gap: 12px; justify-content: flex-end }
   section { display: grid; gap: 8px; max-width: 760px }
-  article { padding: 10px 14px; overflow-wrap: anywhere }
+  :global(.surface.run) { padding: 10px 14px; overflow-wrap: anywhere }
   .top { gap: 6px 12px; align-items: flex-start }
   .title { text-align: left; white-space: normal; font-weight: 560; color: var(--ink); min-height: 0; padding: 0 }
   .title:hover { color: var(--accent) }
@@ -140,7 +140,7 @@
   .buttons .link { min-height: 30px }
   .quiet { color: var(--dim) }
   .quiet:hover { color: var(--red) }
-  article p { margin-top: 4px }
+  :global(.surface.run) p { margin-top: 4px }
   @media (max-width: 600px) {
     .buttons .link { min-height: 40px }
   }

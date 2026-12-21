@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { workloads, type Lead } from './models.svelte'
   import { helperChoices, helperLabel, fallbackLabel, matchesGrant, sameChoice, type HelperChoice, type HelperGrant } from './mixed'
-  import { Checkbox } from './lib/ui'
+  import { Button, Checkbox } from './lib/ui'
 
   let { lead, switching, current, apply, close, onChooseLead }: {
     lead: Lead; switching: boolean; current?: HelperGrant
@@ -55,8 +55,8 @@
     {#if ws.stale}<p class="warn small" role="status">{ws.syncMessage}</p>{/if}
     <div class="actions">
       {#if current}<button class="link" onclick={() => apply()}>Turn off</button>{/if}
-      <button class="btn" onclick={close}>Cancel</button>
-      <button class="btn primary" {disabled} onclick={allow}>Allow for this Build</button>
+      <Button onclick={close}>Cancel</Button>
+      <Button variant="primary" {disabled} onclick={allow}>Allow for this Build</Button>
     </div>
   {/snippet}
 </Dialog>
@@ -76,6 +76,6 @@
   .actions .link { margin-right: auto }
   @media (max-width: 400px) {
     .actions { padding: 10px; gap: 6px }
-    .btn { padding-inline: 8px }
+    .actions :global(.btn) { padding-inline: 8px }
   }
 </style>

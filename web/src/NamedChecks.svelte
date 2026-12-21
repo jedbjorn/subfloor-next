@@ -25,14 +25,15 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import CheckSequence from './CheckSequence.svelte'
+  import { Button } from './lib/ui'
 
   let { checks = $bindable(), windows, needsUpdate }: { checks: NamedCheck[]; windows: boolean; needsUpdate: boolean } = $props()
   let rows: HTMLDivElement
-  let add: HTMLButtonElement
+  let add = $state<HTMLButtonElement | HTMLAnchorElement>()
   async function focusName(index: number) {
     await tick()
     const field = rows.querySelectorAll('input')[index] ?? add
-    field.focus()
+    field?.focus()
   }
   function move(from: number, to: number) {
     const [item] = checks.splice(from, 1)
@@ -68,10 +69,10 @@
         {#if issue}<small class="warn">{issue}</small>{/if}
       </div>
     {/each}
-    <button type="button" class="btn" bind:this={add} disabled={checks.length >= 4}
+    <Button type="button" class="add" bind:element={add} disabled={checks.length >= 4}
       onclick={() => { checks.push({ label: '', script: '' }); void focusName(checks.length - 1) }}>
       <Plus size={14}/> Add check
-    </button>
+    </Button>
   </div>
 </details>
 
@@ -84,7 +85,7 @@
   .item { gap: 6px; margin-block: 4px }
   textarea { min-height: 3em }
   .remove:hover { color: var(--red) }
-  .btn { justify-self: start }
+  .rows :global(.add) { justify-self: start }
   @media (max-width: 600px) {
     .icon { width: 36px; height: 36px }
   }

@@ -122,7 +122,7 @@
       {/if}
     </section>
     <section class="server">
-      <h3 class="eyebrow">Server</h3>
+      <SectionLabel as="h3">Server</SectionLabel>
       <a class="entry" href="/servers/index.html" aria-label="Switch server" title="Switch server"
         target="_blank" rel="noopener noreferrer" onclick={close}>
         <Server size={17}/><span class="grow truncate">{location.host}</span><ChevronDown size={14}/>
@@ -168,5 +168,5 @@
   .activity-message, .empty-list { padding: 5px 11px }
   .invitations { margin-top: 8px }
   .server { border-top: 1px solid var(--line); padding-top: 14px }
-  .server h3 { margin: 0 11px 6px }
+  .server :global(.eyebrow) { margin: 0 11px 6px }
 </style>

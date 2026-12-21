@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, SectionLabel, Status } from './lib/ui'
+  import { Button, Card, SectionLabel, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import GitBranch from '@lucide/svelte/icons/git-branch'
   import AdminNav from './AdminNav.svelte'
@@ -11,7 +11,6 @@
   import { api, message, timestamp, type Status as RunState } from './api'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button } from './lib/ui'
 
   type Revision = { branch: string | null; head: string | null; locked: boolean; prunable: boolean }
   type Worktree = {

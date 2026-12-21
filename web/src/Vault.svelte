@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Card, Field, Status } from './lib/ui'
   import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -7,7 +7,6 @@
   import Dialog from './Dialog.svelte'
   import { api, message } from './api'
   import { attention } from './attention.svelte'
-  import { Button } from './lib/ui'
 
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
   type Entry = {
@@ -185,15 +184,15 @@
   <p class="page-note">{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'}
     Integrated keys are write-only.</p>
   {#if data.state === 'locked'}
-    <section class="surface record" aria-label="Vault locked">
+    <Card as="section" pad class="vault" aria-label="Vault locked">
       <p class="warn">{data.message}</p>
       {#if data.local && !project && data.lock !== 'not_private'}
         <div class="actions"><Button variant="danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</Button></div>
       {/if}
-    </section>
+    </Card>
   {/if}
   {#if legacy && !project}
-    <section class="surface record" aria-label="Plaintext OpenCode key">
+    <Card as="section" pad class="vault" aria-label="Plaintext OpenCode key">
       <div class="row wrap">
         <p class="warn grow">Plaintext OpenCode key found. Import it into the vault; the file is deleted afterwards.</p>
         {#if data.local}
@@ -202,10 +201,10 @@
           <small>Import it on the server.</small>
         {/if}
       </div>
-    </section>
+    </Card>
   {/if}
   {#if data.entries.length}
-    <section class="surface entries" aria-label="Tokens">
+    <Card as="section" class="vault" aria-label="Tokens">
       {#each data.entries as entry (entry.id)}
         {const left = $derived(days(entry))}
         {const checked = $derived(check(entry))}
@@ -244,12 +243,12 @@
           </div>
         </article>
       {/each}
-    </section>
+    </Card>
   {:else if data.state !== 'locked'}
-    <section class="surface record empty">
+    <Card as="section" pad class="vault empty">
       <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
       <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
-    </section>
+    </Card>
   {/if}
 {/if}
 
@@ -290,10 +289,10 @@
       {#if formError}<p role="alert" class="alert">{formError}</p>{/if}
       <div class="actions">
         <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
-        <button type="submit" class={['btn', dialog.mode === 'delete' || dialog.mode === 'reset' ? 'danger' : 'primary']}
+        <Button type="submit" variant={dialog.mode === 'delete' || dialog.mode === 'reset' ? 'danger' : 'primary'}
           disabled={busy || (dialog.mode === 'reset' && form.confirm !== 'reset')}>
           {dialog.mode === 'add' ? 'Save token' : dialog.mode === 'rotate' ? 'Rotate' : dialog.mode === 'delete' ? 'Delete' : 'Reset key'}
-        </button>
+        </Button>
       </div>
     </form>
   </Dialog>
@@ -301,13 +300,13 @@
 
 <style>
   .heading { margin-bottom: 8px }
-  section { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
+  :global(.surface.vault) { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
   article { gap: var(--section-gap) }
   article + article { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
   h2.row { flex-basis: max-content }
   p { font-size: 13px }
   h3 + p, small { display: block; color: var(--dim); margin-top: 4px }
-  .empty p + p { margin-top: 6px; color: var(--dim) }
+  :global(.vault.empty) p + p { margin-top: 6px; color: var(--dim) }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
   .state { display: inline-flex }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }

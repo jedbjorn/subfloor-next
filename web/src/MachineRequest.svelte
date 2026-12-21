@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { Card, Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { askDraft, hasDraft } from './drafts'
   import { timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { ready, requirements, type Environment, type Inventory, type RequestChange } from './environments'
-  import { Button } from './lib/ui'
 
   let { inventory, busy, now, change, reload, configure }: {
     inventory: Inventory; busy: boolean; now: number

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Card, Field, Status } from './lib/ui'
   import { onMount, type Snippet } from 'svelte'
   import UserPlus from '@lucide/svelte/icons/user-plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -10,7 +10,6 @@
   import { workspace as ws } from './workspace.svelte'
   import { api, message, type Project } from './api'
   import { matches } from './search'
-  import { Button, Card } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   type Person = { login: string; role: Project['role']; owner: boolean; self: boolean; pending: boolean }

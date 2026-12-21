@@ -7,7 +7,7 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button, Checkbox, Field } from './lib/ui'
+  import { Button, Checkbox, Field, Segmented } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -43,11 +43,11 @@
         <h3 class="grow">{ws.project!.name}</h3>
         <span class="dim small">New chat · Read-only Ask</span>
       </div>
-      <div class="segments" role="group" aria-label="Ask role">
+      <Segmented label="Ask role" fill class="roles">
         {#each choices as choice}
           <button aria-pressed={role === choice} onclick={() => role = choice}>{choice}</button>
         {/each}
-      </div>
+      </Segmented>
       {#if run.work_ref}<h3>{workLabel(run)}</h3>{/if}
       {#if run.spec_review}<h3>{specLabel(run.spec_review)}</h3>{/if}
       {#if run.stream_split}<h3>{streamLabel(run.stream_split)}</h3>{/if}
@@ -103,7 +103,8 @@
 
 <style>
   .fields { overflow-wrap: anywhere; gap: 14px }
-  .segments button { flex: 1; min-height: 32px; font-family: var(--mono) }
+  /* Role codes are set in the mono face wherever they appear. */
+  .fields :global(.roles button) { font-family: var(--mono) }
   .fields :global(.check) { gap: 5px; font-size: 12px; min-height: 32px }
   .context { font: 12px/1.5 var(--mono); height: min(27dvh, 250px); border-color: var(--line); color: var(--soft) }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }

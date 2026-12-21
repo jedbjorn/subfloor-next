@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { Status as StatusMark } from './lib/ui'
+  import { ProgressLine, Status as StatusMark } from './lib/ui'
   import { type Status, type WorkUnit } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
   import { timeLimit } from './delivery'
-  import { ProgressLine } from './lib/ui'
   import { beyondLimit, duration, exceeded, finishWindow, interval, liveWait, modelHistory, phase, remaining, type RunLimit, type Timing } from './timing'
 
   let { timing, status, limit, units, followup = false, stopping = false, waiting = false }: {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
@@ -13,7 +13,6 @@
   import LeadFields from './LeadFields.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button } from './lib/ui'
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
@@ -124,7 +123,7 @@
     {#if result}<p class="good small row" role="status"><Check size={15}/>{result}</p>{/if}
     <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
     <PresetChoices selected={workload} {choose}/>
-    <div class="surface roles">
+    <Card class="roles">
       {#each roles('team') as role}
         {const lead = $derived(models.resolve(role, { workload }))}
         {const preset = $derived(models.preset(role, workload))}
@@ -154,7 +153,7 @@
           </div>
         </div>
       {/each}
-    </div>
+    </Card>
     <p class="small dim">Delivery defaults set review, repairs, Live drive and delegation for Builds and Team sprints. Ask stays read-only.</p>
   {/if}
 </section>
@@ -202,7 +201,7 @@
 
 <style>
   .heading, p.good { margin-bottom: 7px }
-  .roles { margin: var(--section-gap) 0 12px }
+  :global(.surface.roles) { margin: var(--section-gap) 0 12px }
   .role { display: grid; grid-template-columns: minmax(205px,.9fr) minmax(0,1.5fr) auto; align-items: center; gap: 12px; padding: 16px var(--panel-padding) }
   .role + .role { border-top: 1px solid var(--line) }
   .mono { font-size: 13px; margin-right: 6px }

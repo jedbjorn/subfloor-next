@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, Status } from './lib/ui'
   import CheckSequence from './CheckSequence.svelte'
   import HelpLink from './HelpLink.svelte'
   import { describeLead } from './models.svelte'
   import { github, preparing, sourceLabel, type EventSetting, type GitHubEvents, type Lead, type Project } from './maintenance'
   import { workLabel } from './delivery'
   import { modes as ciModes } from './github'
-  import { Button } from './lib/ui'
 
   let { project, events, lead, disabled, configure }: {
     project: Project; events: GitHubEvents; lead: Lead | null; disabled: boolean; configure: (setting: EventSetting) => void

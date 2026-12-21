@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, Status } from './lib/ui'
   import { boxStates } from './statusMap'
   import { api, message } from './api'
   import { ops } from './ops.svelte'
   import { boxModes, boxState, boxCleanup, boxImages, lookWords, powerWords, resetReasons, type Machine } from './environments'
-  import { Button } from './lib/ui'
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.

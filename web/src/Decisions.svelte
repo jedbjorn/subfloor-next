@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Card, Checkbox, Field, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -13,7 +13,6 @@
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import Markdown from './Markdown.svelte'
-  import { Button } from './lib/ui'
 
   let admin = $derived(ws.project!.role === 'admin')
   let query = $state('')

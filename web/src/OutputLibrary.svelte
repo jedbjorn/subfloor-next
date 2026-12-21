@@ -14,7 +14,7 @@
   import { fileDate, fileSize, types, unavailable } from './output'
   import { serverTime } from './timing'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Card } from './lib/ui'
 
   type Item = Output & WorkRefs & { run_id: string; conversation_id: string; run_kind: Kind; created_at: string }
   type Page = {
@@ -104,7 +104,7 @@
     {:else if error}<p class="alert" role="alert">{error}</p>
     {:else if result}
       {const usage = $derived(result.usage)}
-      <section class="summary surface" aria-label="Your storage in this project">
+      <Card as="section" class="summary" aria-label="Your storage in this project">
         {#each [['All files', usage.count, usage.bytes], ['Kept', usage.kept_count, usage.kept_bytes],
                 ['Next 24 hours', usage.day_count, usage.day_bytes]] as metric}
           <div>
@@ -114,7 +114,7 @@
           </div>
         {/each}
         <p>Next expiry · {usage.next_expiry ? fileDate(usage.next_expiry) : 'None scheduled'}</p>
-      </section>
+      </Card>
       <div class="filters row wrap">
         <select aria-label="File type" bind:value={kind} onchange={() => page(0)}>
           <option value="">All types</option>
@@ -137,7 +137,7 @@
         {const Icon = $derived(icons[item.kind])}
         {const review = $derived(item.run_kind !== 'ask')}
         {const expired = $derived(unavailable(item))}
-        <article class="surface" aria-label={item.name}>
+        <Card as="article" class="output" aria-label={item.name}>
           <div class="row">
             <Icon size={18} class="accent"/>
             <div class="grow">
@@ -162,7 +162,7 @@
             <OutputRetention file={item}/>
             <a class="icon download" href={item.url} download={item.name} title="Download" aria-label={'Download ' + item.name}><Download size={17}/></a>
           {/if}
-        </article>
+        </Card>
       {:else}
         <p class="empty">{usage.count ? 'No files match these filters.' : 'No outputs yet.'}</p>
       {/each}
@@ -177,14 +177,14 @@
 </WorkspacePage>
 
 <style>
-  .summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: var(--panel-padding); gap: 12px; color: var(--dim); font-size: 12px }
-  .summary h3 { font-size: 12px; font-weight: 500; margin-bottom: 4px }
-  .summary strong { font-size: 20px; color: var(--ink); margin-right: 6px }
-  .summary p { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px }
+  :global(.surface.summary) { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: var(--panel-padding); gap: 12px; color: var(--dim); font-size: 12px }
+  :global(.surface.summary) h3 { font-size: 12px; font-weight: 500; margin-bottom: 4px }
+  :global(.surface.summary) strong { font-size: 20px; color: var(--ink); margin-right: 6px }
+  :global(.surface.summary) p { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 9px }
   .filters { margin-block: 16px }
   select { width: auto; min-width: 120px }
   .filters span { margin-left: auto }
-  article {
+  :global(.surface.output) {
     display: grid; align-items: center; gap: 12px;
     grid-template-columns: minmax(0,1fr) minmax(150px, .7fr) minmax(258px,1fr) 32px;
     padding: 12px var(--panel-padding); margin-bottom: 8px; color: var(--dim); font-size: 12px;
@@ -194,16 +194,16 @@
   .name { color: var(--ink); font-size: 14px; font-weight: 550 }
   .source time { display: block }
   @media (max-width: 760px) {
-    article { grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px }
+    :global(.surface.output) { grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px }
     .download { grid-column: 2; grid-row: 1 }
-    .source, article :global(.retention) { grid-column: 1 / -1 }
+    .source, :global(.surface.output > .retention) { grid-column: 1 / -1 }
     .source time { display: inline; margin-left: 6px }
     .source { padding-bottom: 8px; border-bottom: 1px solid var(--line) }
   }
   @media (max-width: 600px) {
-    .summary { gap: 8px; padding: 12px }
-    .summary h3 { font-size: 11px }
-    .summary strong { display: block; font-size: 15px; margin: 0 }
+    :global(.surface.summary) { gap: 8px; padding: 12px }
+    :global(.surface.summary) h3 { font-size: 11px }
+    :global(.surface.summary) strong { display: block; font-size: 15px; margin: 0 }
     .filters { margin-block: 12px }
     select { flex: 1 1 40%; padding: 7px 6px; font-size: 12px }
     .filters span { flex-basis: calc(50% - 4px); text-align: right }

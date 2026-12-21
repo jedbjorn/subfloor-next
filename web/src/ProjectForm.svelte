@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -11,7 +11,6 @@
   import MachineFields from './MachineFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { registration, kinds, platforms, type Fleet, type ServerMachine } from './environments'
-  import { Button, Segmented } from './lib/ui'
 
   let { project, cancel }: { project?: Project; cancel?: () => void } = $props()
   const pathId = $props.id()
@@ -84,14 +83,14 @@
 
 <form class="fields" onsubmit={save}>
   {#if !project}
-    <div class="segments source" role="group" aria-label="Project source">
+    <Segmented label="Project source" fill class="source">
       <button type="button" disabled={busy} aria-pressed={!create} onclick={() => { create = false; error = '' }}>
         <FolderGit2 size={15}/> Existing repo
       </button>
       <button type="button" disabled={busy} aria-pressed={create} onclick={() => { create = true; error = '' }}>
         <FolderPlus size={15}/> New project
       </button>
-    </div>
+    </Segmented>
   {/if}
   <Field label={create ? 'New folder path' : 'Repository path'} for={pathId}
     hint={create ? 'Enter a new absolute path on the server. Subfloor initializes Git.' : !project ? 'Absolute path on the server. Builds use committed files.' : undefined}>
@@ -167,7 +166,7 @@
 </form>
 
 <style>
-  .source button { flex: 1; padding: 6px 3px }
+  .fields :global(.source button) { padding: 6px 3px }
   .mode { font-size: 13px; font-weight: 500 }
   textarea { min-height: 3em }
 </style>

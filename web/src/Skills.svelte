@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Field, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, Segmented, Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -11,7 +11,6 @@
   import { workspace as ws } from './workspace.svelte'
   import Markdown from './Markdown.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button, Segmented } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   const triggers = {
@@ -135,7 +134,7 @@
   </p>
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if data?.skills.length}
-    <div class="catalog surface">
+    <Card class="catalog">
       {#each skills as skill (skill.id)}
         <article>
           <details>
@@ -174,7 +173,7 @@
       {:else}
         <p class="empty">No skills match these filters.</p>
       {/each}
-    </div>
+    </Card>
   {:else if data}
     <p class="empty">No skills available for this project yet.</p>
   {/if}
@@ -234,7 +233,7 @@
 {/if}
 
 <style>
-  .catalog { padding-inline: var(--panel-padding) }
+  :global(.surface.catalog) { padding-inline: var(--panel-padding) }
   article + article { border-top: 1px solid var(--line) }
   article { padding: 14px 0; display: flex; align-items: flex-start; gap: 16px }
   details { flex: 1; min-width: 0; overflow-wrap: anywhere }

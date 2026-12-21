@@ -5,14 +5,13 @@
   import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem } from './api'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Card, Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import QuestionTime from './QuestionTime.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
   import { featureLabel } from './references'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
-  import { Button } from './lib/ui'
 
   let { visit, research }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -178,8 +177,8 @@
   h4 { margin: 6px 0 3px; font-size: 13.5px }
   section :global(.item.question) { border-color: var(--blue-edge) }
   section :global(.item.question:hover) { border-color: var(--accent) }
-  section :global(.question h4) { color: var(--dim); font-size: 12px; font-weight: 450 }
-  section :global(.question p) { font-weight: 500; margin: 5px 0 }
+  :global(.item.question) h4 { color: var(--dim); font-size: 12px; font-weight: 450 }
+  :global(.item.question) p { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
   .link { min-height: 34px }
   .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }

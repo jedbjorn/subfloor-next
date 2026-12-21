@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, SectionLabel, Status } from './lib/ui'
   import { healthState } from './statusMap'
   import { onDestroy } from 'svelte'
   import Activity from '@lucide/svelte/icons/activity'
@@ -13,7 +13,6 @@
   import { createAskDraft } from './drafts'
   import { models } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, SectionLabel } from './lib/ui'
 
   const project = ws.project!.id
   const path = '/projects/' + project + '/diagnostics'

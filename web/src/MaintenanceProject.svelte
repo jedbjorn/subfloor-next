@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ExternalLink from '@lucide/svelte/icons/external-link'
@@ -11,7 +11,6 @@
   import { active, complete, github, hasPR, integrationReady, modes, preparing, samePR, sourceLabel, states, type AlertSetting, type Edit, type EventSetting, type Item, type Lead, type Project } from './maintenance'
   import { modes as ciModes } from './github'
   import { workLabel } from './delivery'
-  import { Button } from './lib/ui'
 
   let { project: p, disabled, busy, full, noPickup, show, sync, configure, lead }: {
     project: Project; disabled: boolean; busy: boolean; full: boolean; noPickup: boolean; show: (edit: Edit) => void; sync: () => void
@@ -130,7 +129,7 @@
   </li>
 {/snippet}
 
-<article class="surface record" aria-label={p.name} aria-busy={busy}>
+<Card as="article" pad class="maintained" aria-label={p.name} aria-busy={busy}>
   <header class="row wrap">
     <div class="project row wrap grow">
       <div class="grow">
@@ -253,10 +252,10 @@
       </details>
     {/if}
   {/if}
-</article>
+</Card>
 
 <style>
-  article { font-size: 13px; color: var(--soft); gap: 12px }
+  :global(.maintained) { font-size: 13px; color: var(--soft); gap: 12px }
   .project { flex-basis: 340px }
   .project > .grow { flex-basis: 140px }
   .target { display: inline-block; max-width: 100% }

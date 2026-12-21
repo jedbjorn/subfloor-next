@@ -19,7 +19,7 @@
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Status } from './lib/ui'
+  import { Button, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
   import SaveToDocs from './SaveToDocs.svelte'
   import RoleHandoff from './RoleHandoff.svelte'
@@ -34,7 +34,6 @@
   import { jobLabel, wakeLabel } from './jobs'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
-  import { Button } from './lib/ui'
 
   let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
   let job = $state<number>()
@@ -302,9 +301,9 @@
           {#if !pending && (run.kind !== 'ask' || run.answer || run.stream_split)}
             <div class="row wrap summary">
               {#if run.kind !== 'ask'}
-                <button class="btn compact" onclick={() => ws.navigate({ review: run.id })}>
+                <Button size="sm" onclick={() => ws.navigate({ review: run.id })}>
                   <GitCompare size={14}/>{run.diff ? 'Review changes' : 'Review run'}
-                </button>
+                </Button>
                 <small class="dim">{run.dev} · {changedDev(run, ws.project!) ? 'Dev changed' : run.delivery
                   ? outcome(run).label ?? run.status : run.status === 'verified' ? 'Check passed' : 'Unverified'}</small>
               {/if}
@@ -313,14 +312,14 @@
               {/if}
               {#if run.answer}
                 {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode === 'team' && run.status === 'complete' && run.answer.trim()}
-                  <button class="btn compact" disabled={ws.stale} onclick={() => plan = run}>
+                  <Button size="sm" disabled={ws.stale} onclick={() => plan = run}>
                     <Play size={14}/> Start sprint from plan
-                  </button>
+                  </Button>
                 {/if}
                 {#if (run.status === 'complete' || run.status === 'verified') && run.answer.trim()}
-                  <button class="btn compact" disabled={ws.stale} onclick={() => handoff = run}>
+                  <Button size="sm" disabled={ws.stale} onclick={() => handoff = run}>
                     <Forward size={14}/> Ask another role
-                  </button>
+                  </Button>
                 {/if}
                 <SaveToDocs {run} text={run.answer} title={run.spec_review || run.stream_split ? ws.thread!.title : run.prompt.split('\n')[0]}/>
               {/if}

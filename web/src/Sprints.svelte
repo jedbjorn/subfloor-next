@@ -14,12 +14,11 @@
   import { phase, runLimit } from './timing'
   import StartSprint from './StartSprint.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Status, correction } from './lib/ui'
+  import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates } from './statusMap'
   import Cancel from './Cancel.svelte'
   import Progress from './Progress.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button } from './lib/ui'
 
   let start = $state(false)
   let report = $state(false)
@@ -76,11 +75,11 @@
     </div>
   {/if}
   <div class="page-tools">
-    <div class="segments" role="group" aria-label="Filter assignments">
+    <Segmented label="Filter assignments">
       {#each filters as [kind, label]}
         <button aria-pressed={kind === filter} onclick={() => filter = kind}>{label}</button>
       {/each}
-    </div>
+    </Segmented>
     {#if sprints.length}<p class="small dim">Builds appear as mini-sprints.</p>{/if}
   </div>
   {#if !sprints.length}
@@ -114,7 +113,7 @@
             {const pending = $derived(item.jobs.filter(j => active(j.state)).length)}
             {const state = $derived(result(item))}
             {const waiting = $derived(ws.questionRun === latest.id)}
-            <article class={['surface', {live: state.status === 'running'}]}
+            <Card as="article" class={['assignment', {live: state.status === 'running'}]}
               {@attach correction(delivery?.stage === 'repair' ? delivery.rounds.length : 0)}>
               <button class="card" onclick={() => ws.openThread(item.conversation_id, latest.id)}>
                 <div class="row wrap">
@@ -191,7 +190,7 @@
                 {/if}
                 {#if active(latest.status)}<span class="grow"></span><Cancel run={latest}/>{/if}
               </footer>
-            </article>
+            </Card>
           {:else}
             <div class="vacant">No sprints</div>
           {/each}
@@ -229,9 +228,9 @@
   .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
   section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
   section h3 span { margin-left: auto; font-size: 12px }
-  article { margin-bottom: 12px; border-radius: 10px }
-  article.live { border-color: var(--blue-edge) }
-  article:hover { border-color: var(--accent) }
+  :global(.surface.assignment) { margin-bottom: 12px; border-radius: 10px }
+  :global(.surface.assignment.live) { border-color: var(--blue-edge) }
+  :global(.surface.assignment:hover) { border-color: var(--accent) }
   .card { padding: 14px; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; overflow-wrap: anywhere }
   .scope { font-size: 12.5px; color: var(--soft) }
   .workload { text-transform: capitalize }
@@ -250,8 +249,8 @@
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0,1fr) }
     .vacantColumn, .page-tools p { display: none }
-    .segments { width: 100% }
-    .segments button { flex: 1 1 auto; min-height: 32px }
+    .page-tools :global(.segments) { width: 100% }
+    .page-tools :global(.segments button) { flex: 1 1 auto; min-height: 32px }
     .running { order: -1 }
     footer .link { min-height: 36px }
   }

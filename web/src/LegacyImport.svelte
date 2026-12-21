@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Checkbox, Status } from './lib/ui'
+  import { Button, Card, Checkbox, SectionLabel, Status } from './lib/ui'
   import { onMount, untrack } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import FileUp from '@lucide/svelte/icons/file-up'
@@ -11,7 +11,6 @@
   import Dialog from './Dialog.svelte'
   import LegacyRecords from './LegacyRecords.svelte'
   import HelpLink from './HelpLink.svelte'
-  import { Button, Card, SectionLabel } from './lib/ui'
 
   const projectId = untrack(() => ws.project!.id)
   const base = '/projects/' + projectId + '/legacy/'

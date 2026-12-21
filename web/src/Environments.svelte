@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import { combine, machineState } from './statusMap'
   import { onMount, untrack, type ComponentProps } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -27,7 +27,6 @@
   import { matches } from './search'
   import { platforms, kinds, expired, ready, requirements, forDev, type EnvironmentView, type Environment, type RequestChange,
     type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
-  import { Button, Card } from './lib/ui'
 
   let { view }: { view: EnvironmentView } = $props()
   const endpoint = '/projects/' + ws.project!.id + '/environments'
@@ -307,9 +306,9 @@
       <Button title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
     {/if}
     {#if owner && view !== 'Server'}
-      <button class="btn primary" disabled={!inventory || busy} onclick={() => add()}>
+      <Button variant="primary" class="add-environment" disabled={!inventory || busy} onclick={() => add()}>
         <Plus size={15}/> Add environment
-      </button>
+      </Button>
     {/if}
   {/snippet}
   <AdminNav/>
@@ -348,9 +347,9 @@
             <div class="actions">
               <Button disabled={busy} onclick={() => change = { action: 'block', request: r }}>Needs setup</Button>
               {#if !comparison && r.matches.length}
-                <button class="btn primary" disabled={busy} onclick={() => { notice = ''; ws.navigate({ target: r.project_id }); void assignments() }}>
+                <Button variant="primary" disabled={busy} onclick={() => { notice = ''; ws.navigate({ target: r.project_id }); void assignments() }}>
                   Compare machines
-                </button>
+                </Button>
               {/if}
             </div>
           </div>
@@ -384,15 +383,15 @@
             {/if}
           </div>
           <div class="actions">
-            <button class={['btn', {primary: machine.paused}]} disabled={busy} onclick={() => assignments(machine, 'maintenance')}>
+            <Button variant={machine.paused ? 'primary' : 'default'} disabled={busy} onclick={() => assignments(machine, 'maintenance')}>
               {machine.paused ? 'Resume' : 'Pause new work'}
-            </button>
+            </Button>
             {#if machine.kind !== 'local'}
               <Button disabled={busy} onclick={() => assignments(machine, 'machine')}>Edit machine</Button>
             {/if}
             {#if match && comparing}
-              <button class="btn primary" disabled={busy}
-                onclick={() => change = { action: 'offer', request: comparing!, machine, match, asOf }}>Offer machine</button>
+              <Button variant="primary" disabled={busy}
+                onclick={() => change = { action: 'offer', request: comparing!, machine, match, asOf }}>Offer machine</Button>
             {/if}
           </div>
         </div>
@@ -407,8 +406,8 @@
         <MessagesSquare size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Manage with ADM'}
       </Button>
       {#if inventory && !inventory.request}
-        <button class={['btn', { primary: !owner }]} disabled={busy}
-          onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev machine</button>
+        <Button variant={owner ? 'default' : 'primary'} disabled={busy}
+          onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev machine</Button>
       {/if}
     </div>
     {#if inventory?.request}
@@ -458,7 +457,7 @@
       </Card>
     {:else}<p class="page-note">No matching environments.</p>{/each}
   {:else if selected}
-    <div class="surface record target">
+    <Card pad class="target">
       <div class="machine">
         {@render identity(selected, selected.active)}
         {@render availability(selected, undefined)}
@@ -470,7 +469,7 @@
         </div>
         {@render setup(selected)}
       </div>
-    </div>
+    </Card>
     {#if selected.paused}<p class="warn page-note">New work paused for maintenance{selected.pause_note ? ' · ' + selected.pause_note : ''}</p>{/if}
     <div class="catalog">
       {#each catalog as pack (pack.id)}
@@ -523,9 +522,9 @@
   .alert { margin-bottom: var(--section-gap) }
   .page-note > .grow { flex-basis: 340px }
   .catalog { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr)); gap: var(--section-gap) }
-  .target { margin-bottom: var(--section-gap) }
-  .target .grow { flex-basis: 240px }
-  .target details[open] { flex-basis: 100% }
+  :global(.record.target) { margin-bottom: var(--section-gap) }
+  :global(.record.target) .grow { flex-basis: 240px }
+  :global(.record.target) details[open] { flex-basis: 100% }
   @media (max-width: 860px) {
     .machine { grid-template-columns: minmax(0,1fr) auto; gap: 12px }
     .health { grid-column: 1 / -1; grid-row: 2 }
@@ -535,7 +534,7 @@
   @media (max-width: 395px) {
     .page-note { font-size: 12px }
     .device { display: none }
-    :global(.page-toolbar) .primary { font-size: 11px; padding-inline: 5px }
-    :global(.page-toolbar) .primary :global(svg) { display:none }
+    :global(.add-environment) { font-size: 11px; padding-inline: 5px }
+    :global(.add-environment svg) { display:none }
   }
 </style>
