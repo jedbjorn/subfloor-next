@@ -20,7 +20,7 @@ Checks I01 I02 A01 D01 U04 U05
 
 1. From the extracted directory, run `./scripts/subfloor trial install` once. Open **Subfloor Next Trial** from Applications. For the regular app use `./scripts/subfloor install` and **Subfloor Next**. Give each launcher a permanent directory.
 2. Close the window to hide it. Select **Show** in the tray or open the app again to restore it. The two trays can run side by side. They need a session D-Bus and an AppIndicator-compatible panel.
-3. Look for a blue stack for the regular app or a mint top for the trial. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
+3. Look for the Subfloor mark, two blue tiles over an orange one, for the regular app or a mint top for the trial. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
 4. Choose [Check in](#check-in-across-projects) for questions. A lead waiting for a live answer counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands.
 5. **Switch server** changes the client’s destination. **Quit** leaves the host and its work running. When idle, use `./scripts/subfloor trial stop` for the trial or `./scripts/subfloor stop` for a regular local host.
 

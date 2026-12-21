@@ -3,10 +3,10 @@ use tauri::image::Image;
 pub fn idle(mark: &Image<'_>, trial: bool) -> Image<'static> {
     let mut rgba = mark.rgba().to_vec();
     if trial {
-        // Only the light blue top tile (#a2caff) has red above 144.
-        // Preserve the antialiased alpha and the two blue lower tiles.
+        // Only the light blue top tile (#8dbaff) has blue above 247.
+        // Preserve the antialiased alpha, the blue middle tile and the orange lower one.
         for pixel in rgba.as_chunks_mut::<4>().0 {
-            if pixel[3] != 0 && pixel[0] > 144 {
+            if pixel[3] != 0 && pixel[2] > 247 {
                 pixel[..3].copy_from_slice(&[50, 225, 175]);
             }
         }

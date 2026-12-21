@@ -6,7 +6,7 @@ hand-roll a button, card, tab or label, and do not write a colour value in a com
 ## Colour
 
 - Near-black surfaces, one step apart: `--canvas`, `--bg`, `--panel`, `--raised`, `--well`. Hairlines are `--line`, control edges `--line-2`.
-- Text is `--ink`, `--soft`, `--dim`. `--faint` is for timestamps, placeholders and other meta, never body text.
+- Text is `--ink`, `--soft`, `--dim`. `--faint` is for timestamps, placeholders and other meta, never body text. It holds 4.5:1 on every resting surface. A hovered, chosen or current row turns its `--faint` text into `--dim` by itself (the rule is in `app.css`), so do not restate it per screen.
 - Blue (`--blue`, text `--blue-text`) is the accent: the primary action, the chosen item, links, role codes.
 - Sunset (`--sunset`) is light and progress: the lit slab, the progress line, a role with work in hand, NEXT. It is not a status.
 - Amber and red (`--amber`, `--danger`) are for status only. Green is defined (`--ok`) and not used for status.
@@ -23,14 +23,15 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 
 | Component | Use it for |
 | --- | --- |
-| `Button` | Any action. `variant="primary"` is the blue pill with dark text: one per view. Default is the outlined pill, `quiet` recedes, `danger` removes or stops. `size="sm"` in rows, `lg` on a first-run screen. With `href` it is a link. |
-| `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). |
+| `Button` | Any action. `variant="primary"` is the blue pill with dark text: one per view. Default is the outlined pill, `quiet` recedes, `danger` removes or stops. `size="sm"` in rows, `lg` on a first-run screen, `field` beside an input (38 px, the input's height). `round` is an icon alone and needs an `aria-label`. With `href` it is a link. |
+| `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). `fill` in a dialog or a form: full width, 32 px high. |
 | `Tabs`, `NavItem` | The sections of a page, and the header navigation: spaced capitals, blue underline. |
-| `Card` | A raised panel that groups content. `pad` adds the standard padding. |
+| `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
 | `SectionLabel` | The spaced-capitals label above a group or column. |
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
-| `Field` | A labelled input with its hint. |
-| `ProgressLine` | Sprint and run progress: the 2 px sunset line. Never a thick bar, never blue. |
+| `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. |
+| `Checkbox` | An on or off choice in a form, with its words. Without children it is the bare box for a row that has its own label. `bind:group` and `value` pick from a list. |
+| `ProgressLine` | Sprint and run progress: the 2 px sunset line. Never a thick bar, never blue. A step that failed or is blocked is red, a cancelled one grey, the same as the row's mark. |
 | `Mark` | The flat mark, 16 to 47 px. |
 | `Mark3D` | The glass mark, 48 px and up. |
 | `Wordmark`, `Lockup` | The name. NEXT is always there, in sunset. Keep one mark-layer of clear space around it. |
@@ -54,7 +55,7 @@ exported from the library's `index.ts`.
 - In motion (working, waiting, in review, sent back, check failed, offline, warning): a plain coloured glyph with a tooltip. Offline is amber, never red. A warning is the amber asterisk and is never counted in the header.
 - Wants a person: a solid sign whose label slides out on hover or keyboard focus. The amber triangle with "!" is waiting on you. The red stop sign is blocked. Keep a label to 26 characters, "status · cause".
 - One status per row, in one column on the right. The most serious wins and the rest goes in its name (`combine` in `web/src/statusMap.ts`).
-- Write the words out only where the status is the subject: a question card, a page heading, a summary line. Never tint them.
+- Write the words out only where the status is the subject: a question card, a page heading, a summary line. Never tint them. A value inside a sentence follows the same rule: `<Status written>` for the amber or red case, plain text for the ordinary one. Colour stays on real data: a timer, a percentage, a diff's + and −, the key of a chart.
 - A screen does not pick a glyph or a colour. `web/src/statusMap.ts` turns the app's state strings into states; add a mapping there.
 - The correction gesture is for a thing that came back changed, once. Not for loops, lists that update on their own, hover, focus or errors.
 - The drawings are in `status/icons.ts`, from `design/svg/icons/`. Change a glyph there and nowhere else.
@@ -71,3 +72,5 @@ exported from the library's `index.ts`.
 1. Look for it in `web/src/lib/ui/index.ts`.
 2. If a screen needs a variation, add a prop to the component, not a second copy in the screen.
 3. New colours, radii and shadows go in `app.css` as tokens, in both themes.
+4. A screen's `<style>` is layout: where a part sits, how wide it is, what it does on a phone. To place a library part, give it a `class` and write `:global(.that-class)`. Do not restyle `.btn`, `.surface`, `.segments`, `.eyebrow` or `.field` in a screen: if the look must change, it is a prop.
+5. A new part is drawn in `design/system.html` first, then built in `web/src/lib/ui/`.

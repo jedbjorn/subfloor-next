@@ -26,7 +26,7 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 
 ## Requirements
 
-Linux x86_64 (Arch-based systems are tested; Debian, Ubuntu and Fedora package names are included), a Tailscale account, and the CLI of each provider you use.
+Linux x86_64, a Tailscale account, and the CLI of each provider you use. Arch-based systems are tested. Setup also has package names for Debian, Ubuntu and Fedora, which are untested. On Debian and Ubuntu, install Tailscale yourself first: setup has no package for it there.
 
 ## Docs
 

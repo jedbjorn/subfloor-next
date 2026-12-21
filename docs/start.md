@@ -192,7 +192,7 @@ The default PostgreSQL database uses a private Unix socket. Diagnostic logs are 
 
 ## Release scope
 
-Use this Linux MVP with trusted collaborators and dev-only targets. The [verification record](https://jedbjorn.github.io/subfloor-next/help/verification.html) documents deterministic local fixtures and installed CLI checks with fake provider endpoints. The sample report shows actual local interaction and Firefox proof with scripted model decisions. Windows and macOS native clients and dev machines, live tailnet routes and real provider judgment on your project need their own validation. Keep production credentials and deploy authority in separate tooling. A real subscription pilot and longer-term PR orchestration, CI dispatch, automatic release, broader deployment and multi-server federation are separate capabilities.
+Use this early Linux release with trusted collaborators and dev-only targets. The [verification record](https://jedbjorn.github.io/subfloor-next/help/verification.html) documents deterministic local fixtures and installed CLI checks with fake provider endpoints. The sample report shows actual local interaction and Firefox proof with scripted model decisions. Windows and macOS native clients and dev machines, live tailnet routes and real provider judgment on your project need their own validation. Keep production credentials and deploy authority in separate tooling. A real subscription pilot and longer-term PR orchestration, CI dispatch, automatic release, broader deployment and multi-server federation are separate capabilities.
 
 ## CLI and checks
 

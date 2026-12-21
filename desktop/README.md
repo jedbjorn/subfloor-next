@@ -12,7 +12,7 @@ Closing either window hides only that app. Open the same application again to re
 
 ### Read the tray
 
-The [regular app](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) uses the blue stack. The [trial](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-trial.png) has a mint top tile. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
+The [regular app](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) shows the Subfloor mark: two blue tiles over an orange one. The [trial](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-trial.png) has a mint top tile. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
 
 The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.
 
