@@ -22,7 +22,7 @@ def check(previous, candidate, base):
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     state=base/"state"
     env={"PATH":os.environ["PATH"],"HOME":str(base),"SF_STATE":str(state),"SF_PORT":str(port),
-         "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false"}
+         "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false","SF_SCRATCH_SERVER":"1"}
     def host(tree, command):
         subprocess.run(["scripts/subfloor",command],cwd=tree,env=env,check=True,timeout=45)
     def call(path,body=None):

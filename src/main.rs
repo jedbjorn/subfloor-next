@@ -16,6 +16,7 @@ mod github;
 mod harness_updates;
 mod helpers;
 mod history;
+mod instance;
 mod jobs;
 mod labels;
 mod legacy;
@@ -388,6 +389,8 @@ async fn daemon() -> Result<()> {
         cfg.state.metadata()?.permissions().mode() & 0o077 == 0,
         "SF_STATE must be a private directory (mode 0700)"
     );
+    // One server per computer, claimed before any port or the database.
+    let _claim = instance::claim(&cfg.state)?;
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
@@ -397,8 +400,7 @@ async fn daemon() -> Result<()> {
         .connect(&url)
         .await
         .context("PostgreSQL connection failed")?;
-    // Before any port: a second server on the same state names the running
-    // one, not "another program", and touches nothing of it.
+    // Under the claim, the lock keeps a second server off the same data.
     let mut lock = db.acquire().await?.detach();
     ensure!(
         sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(1820103370)")
