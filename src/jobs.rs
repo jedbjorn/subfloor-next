@@ -333,6 +333,11 @@ async fn context(
                 dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
             }
         }
+        if a.provider != "codex" {
+            // Claude and OpenCode leads get file tools only. Without this a
+            // missing shell reads as a blocker and ends in a question.
+            instructions += "In this session you have file tools only and cannot run commands. The host runs the project's saved check on your result after you finish and reports failures, so lacking a shell is not a blocker.\n";
+        }
         instructions += "Work in this checkout only. Do not commit. Leave edits on disk. Explain changes, actual checks and unresolved issues. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
             instructions += "This Sprint has separate DEV turns. Implement only the assigned work unit. Preserve earlier work and leave later units to their own turns. Do not start background jobs.\n";
@@ -978,7 +983,7 @@ async fn dispatch_inner(
 ) -> Result<runner::Outcome> {
     ensure!(
         crate::harness_updates::ready(app, &job.provider).await,
-        "Check the {} installation in Connections before using it again.",
+        "The {} installation changed or needs a version check. Choose Check version under Connections → CLI updates, then retry. Claude Code is re-checked automatically when idle.",
         job.provider
     );
     let reviewed = !matches!(phase, runner::Phase::Direct);

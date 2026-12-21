@@ -51,7 +51,7 @@ export function suggestedIds(catalog: Catalog): Record<Family, string> {
     return best
   }
   return { Astra: latest('Astra'), Sol: latest('Sol'), Luna: latest('Luna'),
-    Opus: 'opus', Sonnet: 'sonnet', Fable: '' }
+    Opus: 'opus', Sonnet: 'sonnet', Fable: 'fable' }
 }
 
 const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']

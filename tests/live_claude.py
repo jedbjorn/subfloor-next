@@ -66,9 +66,7 @@ def main(args):
             return f"answer {ls.short(run['answer'], 80)!r} in {run['_seconds']}s, model {run['model']}"
 
         def build():
-            # Without the second sentence Haiku sometimes ends with "Question for you: ...", which the
-            # host (correctly) treats as a stop for a decision and leaves the run blocked.
-            prompt = "Fix add() so it adds. Make only that edit and finish; do not ask me anything."
+            prompt = "Fix add() so it adds."
             run = trial.run(S["pid"], "build", prompt, selection, S["conv"])
             S["build"] = run
             if run["status"] not in ("verified", "complete"):

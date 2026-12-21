@@ -11,7 +11,7 @@ const catalog = ['gpt-6.9-astra', 'gpt-6.10-astra', 'gpt-8-astra-preview', 'gpt-
 test('matches whole families, prefers numeric releases and preserves exact IDs', () => {
   for (const list of [catalog, [...catalog].reverse()]) {
     assert.deepEqual(suggestedIds(list), { Astra: 'gpt-6.10-astra', Sol: 'gpt-7.3-sol',
-      Luna: 'luna-2.0', Opus: 'opus', Sonnet: 'sonnet', Fable: '' })
+      Luna: 'luna-2.0', Opus: 'opus', Sonnet: 'sonnet', Fable: 'fable' })
   }
   assert.equal(suggestedIds([{id: 'Sol', efforts: []}]).Sol, 'Sol')
 })
@@ -25,7 +25,7 @@ test('applies advertised effort support to a cached model, manual selection or i
   ids.Astra = ' other '
   assert.equal(suggest('REV', 'big', 'both', ids, list, '').fallback?.effort, 'low')
   const planner = suggest('PLN', 'big', 'claude', ids, list, '')
-  assert.deepEqual([planner.model, planner.effort, planner.fallback], [null, 'high', null])
+  assert.deepEqual([planner.model, planner.effort, planner.fallback], ['fable', 'high', null])
 })
 
 test('all 16 pairs in both directions and single-provider setup', () => {

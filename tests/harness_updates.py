@@ -220,6 +220,18 @@ def exercise(h, project, fresh):
     assert wait("changed","claude")["version"]=="2.1.354"
     print("✓ Native unchanged and observed change in offline fixture",flush=True)
 
+    # Claude Code replaces its own launcher in the background. The changed
+    # fingerprint must trigger the same version check an operator would run.
+    claude = home/".local/bin/claude"
+    other = home/".local/share/claude/versions"/("2.1.353" if claude.readlink().name == "2.1.354" else "2.1.354")
+    before = row("claude")
+    claude.unlink()
+    claude.symlink_to(other)
+    checked = wait("checked","claude")
+    assert checked["automatic"] and checked["version"]==other.name and not checked["blocked"]
+    assert checked["revision"]!=before["revision"] and checked["eligible"]
+    print("✓ A self-updated Claude launcher is re-checked automatically when idle",flush=True)
+
     def ask(p, text, **extra):
         return api(f"projects/{p['id']}/runs", {"kind":"ask","prompt":text,
             "selection":{"provider":"codex","workload":"question","model":"first"}, **extra})

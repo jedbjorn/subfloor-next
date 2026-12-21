@@ -20,8 +20,8 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   }
   await open()
   await button('Claude Code').click()
-  assert.equal(await field('Fable').inputValue(), '')
-  assert.match(await preview.innerText(), /Claude Code default · high/)
+  assert.equal(await field('Fable').inputValue(), 'fable')
+  assert.match(await preview.innerText(), /Claude Code · fable · high/)
   await field('Fable').fill('discard-this')
   await button('Switch project, current project Calculator').click()
   await page.getByRole('dialog', { name: 'Navigation' }).getByText('fresh', { exact: true }).click()
@@ -31,7 +31,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
 
   await open()
   await button('Both · 90% reserve').click()
-  assert.equal(await field('Fable').inputValue(), '')
+  assert.equal(await field('Fable').inputValue(), 'fable')
   await field('Fable').fill('my-planner-id')
   await field('Fable').blur()
   await page.waitForFunction(() => !document.getAnimations().some(a => a instanceof CSSTransition))

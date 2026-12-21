@@ -62,7 +62,7 @@ export function leadChoices(role: Role | 'OPS', workload?: Workload, chat = fals
   const host = models.host('codex')
   if (host.model !== 'Codex default') offer('codex', host.model, 'Host')
   for (const { id } of models.data?.cache?.data?.models ?? []) offer('codex', id, 'Cached')
-  for (const model of ['opus', 'sonnet']) offer('claude', model, 'Alias')
+  for (const model of ['opus', 'sonnet', 'fable']) offer('claude', model, 'Alias')
   for (const model of manual) offer('opencode', model, 'Profile')
   return [...options.values()]
 }
