@@ -8,6 +8,7 @@
   import { childStreams, stages } from './planView'
   import { featureLabel, streamLabel } from './references'
   import type { SplitProposal, Stream } from './planning'
+  import { Button } from './lib/ui'
 
   let { parent, proposal, close }: { parent?: Stream; proposal?: SplitProposal; close: () => void } = $props()
   let moved = $state<Record<string, string>>({})
@@ -88,7 +89,7 @@
       </div>
     {/each}
     {#if parent}
-      <button class="btn" type="button" onclick={() => rows.push(blank())}><Plus size={14}/> Add child stream</button>
+      <Button type="button" onclick={() => rows.push(blank())}><Plus size={14}/> Add child stream</Button>
       {#if cards.length}
         <div class="row wrap">
           <strong class="small grow">{#if !unassigned}All {cards.length} assigned{:else}{unassigned} of {cards.length} left{/if}</strong>
@@ -116,10 +117,10 @@
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
     <div class="actions">
-      <button class="btn" type="button" onclick={close}>Cancel</button>
-      <button class="btn primary" type="submit" disabled={busy || !!issue || !!unassigned || rows.some(r => !r.name.trim())}>
+      <Button type="button" onclick={close}>Cancel</Button>
+      <Button variant="primary" type="submit" disabled={busy || !!issue || !!unassigned || rows.some(r => !r.name.trim())}>
         {parent ? 'Split stream' : 'Create stream'}
-      </button>
+      </Button>
     </div>
   </form>
 </Dialog>

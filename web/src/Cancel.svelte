@@ -2,6 +2,7 @@
   import Square from '@lucide/svelte/icons/square'
   import { api, message, type Run } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { run }: { run: Pick<Run, 'id' | 'progress'> } = $props()
   let busy = $state(false)
@@ -21,7 +22,7 @@
   }
 </script>
 
-<button class="btn danger compact" disabled={busy || ws.stale || run.progress === 'Stopping…'} onclick={stop}>
+<Button variant="danger" size="sm" disabled={busy || ws.stale || run.progress === 'Stopping…'} onclick={stop}>
   <Square size={11} fill="currentColor"/>{busy || run.progress === 'Stopping…' ? 'Stopping…' : 'Cancel'}
-</button>
+</Button>
 {#if error}<small class="bad" role="alert">{error}</small>{/if}

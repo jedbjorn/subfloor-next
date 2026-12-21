@@ -11,6 +11,7 @@
   import { active, complete, github, hasPR, integrationReady, modes, preparing, samePR, sourceLabel, states, type AlertSetting, type Edit, type EventSetting, type Item, type Lead, type Project } from './maintenance'
   import { modes as ciModes } from './github'
   import { workLabel } from './delivery'
+  import { Button } from './lib/ui'
 
   let { project: p, disabled, busy, full, noPickup, show, sync, configure, lead }: {
     project: Project; disabled: boolean; busy: boolean; full: boolean; noPickup: boolean; show: (edit: Edit) => void; sync: () => void
@@ -117,13 +118,13 @@
         {/if}
       {/if}
       {#if alert && fixes && item.can_prepare}
-        <button class="btn" disabled={disabled || full} onclick={() => show({ kind: 'work', project: p, item })}>
+        <Button disabled={disabled || full} onclick={() => show({ kind: 'work', project: p, item })}>
           {item.state === 'blocked' ? 'Retry fix' : 'Prepare fix'}
-        </button>
+        </Button>
       {:else if !alert && fixes && p.pr_local && lead && item.can_verify}
-        <button class="btn" disabled={disabled || !!hold} onclick={() => show({ kind: 'work', project: p, item })}>
+        <Button disabled={disabled || !!hold} onclick={() => show({ kind: 'work', project: p, item })}>
           Verify PR
-        </button>
+        </Button>
       {/if}
     </div>
   </li>
@@ -137,22 +138,22 @@
         <p class="dim">{p.repository || 'No GitHub repository connected'}{#if fixes} · <span class="target">Dev · {p.dev}</span>{/if}</p>
       </div>
       {#if p.repository}
-        <button class="btn" title="Project maintenance settings" aria-label={'Change mode · ' + modes[p.mode]}
+        <Button title="Project maintenance settings" aria-label={'Change mode · ' + modes[p.mode]}
           onclick={() => show({ kind: 'mode', project: p })} disabled={disabled}>
           <Settings2 size={15}/> {modes[p.mode]}
-        </button>
+        </Button>
       {:else}
         <span class="dim">Off</span>
-        <button class="btn" onclick={() => settings('github')}>GitHub settings</button>
+        <Button onclick={() => settings('github')}>GitHub settings</Button>
       {/if}
     </div>
     {#if p.mode !== 'off'}
-      <button class="btn" disabled={disabled} onclick={sync} title="Read alerts and PRs without starting a Build">
+      <Button disabled={disabled} onclick={sync} title="Read alerts and PRs without starting a Build">
         <RefreshCw size={14} class={busy ? 'spin' : ''}/> Sync GitHub
-      </button>
+      </Button>
       {#if fixes}
-        <button class="btn primary" disabled={disabled || !!hold || overlap}
-          onclick={() => show({ kind: 'work', project: p })}>Pick up one</button>
+        <Button variant="primary" disabled={disabled || !!hold || overlap}
+          onclick={() => show({ kind: 'work', project: p })}>Pick up one</Button>
       {/if}
     {/if}
   </header>
@@ -198,9 +199,9 @@
             {/if}
           </div>
           {#if ready || alerts.enabled}
-            <button class="btn" {disabled} onclick={() => configure({ revision: alerts.revision, enabled: !alerts.enabled })}>
+            <Button {disabled} onclick={() => configure({ revision: alerts.revision, enabled: !alerts.enabled })}>
               {alerts.enabled ? 'Turn off alerts' : 'Turn on alerts'}
-            </button>
+            </Button>
           {/if}
         </div>
       </details>

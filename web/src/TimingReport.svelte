@@ -13,6 +13,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { duration, estimate, medianExecution, modelHistory, tally, typicalFinish, type TimedRun } from './timing'
   import { filterTiming, timingCSV, workloadKey } from './timingReport'
+  import { Button } from './lib/ui'
 
   let { initial }: { initial: string } = $props()
   let filter = $state(untrack(() => initial))
@@ -103,7 +104,7 @@
   {:else if !visible.length}
     <div class="empty">
       <p role="status">No runs match these filters.</p>
-      <button class="btn" onclick={() => { filter = ''; workload = '' }}>Clear filters</button>
+      <Button onclick={() => { filter = ''; workload = '' }}>Clear filters</Button>
     </div>
   {:else}
     <div class="totals">

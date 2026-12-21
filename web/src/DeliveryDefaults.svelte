@@ -8,6 +8,7 @@
   import { models, workloads } from './models.svelte'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { Button, Segmented } from './lib/ui'
 
   let { close }: { close: (saved?: boolean) => void } = $props()
   const resume = untrack(() => devSetup.paused?.defaults)
@@ -61,10 +62,10 @@
       <section>
         <div class="row wrap">
           <h3 class="grow">{workloads[slot]}</h3>
-          <div class="segments" role="group" aria-label={workloads[slot]}>
+          <Segmented label={workloads[slot]}>
             <button aria-pressed={!policy.review} onclick={() => style(slot, false)}>Direct</button>
             <button aria-pressed={policy.review} onclick={() => style(slot, true)}>Quality</button>
-          </div>
+          </Segmented>
         </div>
         {#if policy.review}{@render checks(policy, workloads[slot])}{/if}
         {#if options.length || policy.helpers.length}
@@ -118,8 +119,8 @@
     {#if stale}<p class="warn small">Settings changed. Reopen delivery defaults before saving.</p>{/if}
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     <div class="actions">
-      <button class="btn" disabled={busy} onclick={() => close()}>Cancel</button>
-      <button class="btn primary" disabled={busy || ws.stale || stale || !changed} onclick={save}>Save defaults</button>
+      <Button disabled={busy} onclick={() => close()}>Cancel</Button>
+      <Button variant="primary" disabled={busy || ws.stale || stale || !changed} onclick={save}>Save defaults</Button>
     </div>
   {/snippet}
 </Dialog>

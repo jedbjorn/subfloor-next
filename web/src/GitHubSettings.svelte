@@ -4,6 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
+  import { Button } from './lib/ui'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -76,20 +77,20 @@
           ? ' Members can check private PRs via that account.' : ''}</p>
       {:else if !settings.repository}
         <div class="actions">
-          <button class="btn primary" disabled={!valid || busy || ws.stale} onclick={() => bind(repository)}>Connect repository</button>
+          <Button variant="primary" disabled={!valid || busy || ws.stale} onclick={() => bind(repository)}>Connect repository</Button>
         </div>
       {:else if disconnecting === settings.revision}
         <p class="warn">Disconnecting deletes all saved PR snapshots and turns off CI and Maintenance.</p>
         <div class="actions">
-          <button class="btn" disabled={busy} onclick={() => disconnecting = undefined}>Cancel</button>
-          <button class="btn danger" disabled={busy || ws.stale} onclick={() => bind('')}>Confirm disconnect</button>
+          <Button disabled={busy} onclick={() => disconnecting = undefined}>Cancel</Button>
+          <Button variant="danger" disabled={busy || ws.stale} onclick={() => bind('')}>Confirm disconnect</Button>
         </div>
       {:else}
         <div class="actions">
           {#if ws.data?.can_maintain}
             <button class="link" onclick={() => ws.navigate({ tab: 'Admin', admin: 'Maintenance' })}>Open Maintenance</button>
           {/if}
-          <button class="btn danger" disabled={busy} onclick={() => disconnecting = settings!.revision}>Disconnect repository</button>
+          <Button variant="danger" disabled={busy} onclick={() => disconnecting = settings!.revision}>Disconnect repository</Button>
         </div>
       {/if}
     {:else if !error}

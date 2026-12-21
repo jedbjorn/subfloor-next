@@ -19,6 +19,7 @@
   import Cancel from './Cancel.svelte'
   import Progress from './Progress.svelte'
   import Dialog from './Dialog.svelte'
+  import { Button } from './lib/ui'
 
   let start = $state(false)
   let report = $state(false)
@@ -62,11 +63,11 @@
 
 <WorkspacePage title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
-    <button class="btn" onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</button>
+    <Button onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</Button>
     {#if ws.project!.mode === 'team'}
-      <button class="btn primary" onclick={() => start = true}><Play size={14}/> Start sprint</button>
+      <Button variant="primary" onclick={() => start = true}><Play size={14}/> Start sprint</Button>
     {:else}
-      <button class="btn primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</button>
+      <Button variant="primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</Button>
     {/if}
   {/snippet}
   {#if ws.syncMessage}

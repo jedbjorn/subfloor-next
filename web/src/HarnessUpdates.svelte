@@ -6,6 +6,7 @@
   import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   const names = { codex: 'Codex', claude: 'Claude Code' }
   type Installation = {
@@ -81,9 +82,9 @@
 <section class="surface record" aria-label="CLI updates">
   <div class="row wrap">
     <h2 class="grow row"><Terminal size={18} class="accent"/> CLI updates</h2>
-    <button class="btn" disabled={posting || reading} onclick={() => { error = ''; reload++ }}>
+    <Button disabled={posting || reading} onclick={() => { error = ''; reload++ }}>
       <RefreshCw size={14} class={reading ? 'spin' : ''}/> Reload status
-    </button>
+    </Button>
   </div>
   <p class="dim">Checks and updates run when the server is idle.
     <HelpLink page="models" section="update-a-shared-cli" label="How CLI updates work"/></p>
@@ -128,11 +129,11 @@
           {#if item.startup}<p class="accent">A successful check or update enables updates on restart.</p>{/if}
         </div>
         {#if item.state === 'requested'}
-          <button class="btn" disabled={posting} onclick={() => submit(item, 'cancel')}>Cancel request</button>
+          <Button disabled={posting} onclick={() => submit(item, 'cancel')}>Cancel request</Button>
         {:else}
           <div class="row wrap">
-            <button class="btn" {disabled} onclick={() => submit(item, 'check')}>Check version</button>
-            <button class="btn" disabled={disabled || item.blocked} onclick={() => confirming = item}>Update when idle</button>
+            <Button {disabled} onclick={() => submit(item, 'check')}>Check version</Button>
+            <Button disabled={disabled || item.blocked} onclick={() => confirming = item}>Update when idle</Button>
           </div>
         {/if}
       </div>
@@ -153,8 +154,8 @@
         <p>Affects <strong>every project on this server</strong>. Stop other clients using this CLI. Runs when idle.</p>
       {/if}
       <div class="actions">
-        <button class="btn" data-focus onclick={() => confirming = undefined}>Cancel</button>
-        <button class="btn primary" disabled={stale || running || posting} onclick={() => submit(confirming!, 'update')}>Confirm update</button>
+        <Button data-focus onclick={() => confirming = undefined}>Cancel</Button>
+        <Button variant="primary" disabled={stale || running || posting} onclick={() => submit(confirming!, 'update')}>Confirm update</Button>
       </div>
     </div>
   </Dialog>

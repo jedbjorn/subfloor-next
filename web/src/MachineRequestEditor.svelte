@@ -6,6 +6,7 @@
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { platforms, requestKinds, requirements, type MachineRequest, type Registration, type RequestChange } from './environments'
+  import { Button } from './lib/ui'
 
   let { edit, now, close, saved }: {
     edit: RequestChange; now: number; close: () => void; saved: () => void
@@ -122,7 +123,7 @@
     {/if}
     {#if error}<p class="alert" role="alert">{error}{stale ? ' Close to refresh.' : ''}</p>{/if}
     <div class="actions">
-      <button type="button" class="btn" disabled={busy} onclick={close}>{current.action === 'cancel' ? 'Keep request' : 'Cancel'}</button>
+      <Button type="button" disabled={busy} onclick={close}>{current.action === 'cancel' ? 'Keep request' : 'Cancel'}</Button>
       <button type="submit" class={['btn', current.action === 'cancel' ? 'danger' : 'primary']}
         disabled={busy || stale || (current.action === 'block' && !note.trim())}>
         {current.action === 'request' ? (changing ? 'Save changes' : 'Send request') : current.action === 'block' ? 'Send answer' : title}

@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte'
   import Dialog from './Dialog.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { label, load, children, close, inline = false }: {
     label: string
@@ -26,11 +27,11 @@
     <div class="center">
       <p role="alert">Couldn’t load {label}. Check your connection and try again.</p>
       <div class="row wrap">
-        <button class="btn" onclick={() => attempt++}>Try again</button>
+        <Button onclick={() => attempt++}>Try again</Button>
         {#if keepTab}
-          <a class="btn" href={currentPage} target="_blank" rel="noopener noreferrer">Open in new tab</a>
+          <Button href={currentPage} target="_blank" rel="noopener noreferrer">Open in new tab</Button>
         {:else}
-          <button class="btn" onclick={() => location.reload()}>Reload page</button>
+          <Button onclick={() => location.reload()}>Reload page</Button>
         {/if}
       </div>
     </div>

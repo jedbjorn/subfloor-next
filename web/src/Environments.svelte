@@ -27,6 +27,7 @@
   import { matches } from './search'
   import { platforms, kinds, expired, ready, requirements, forDev, type EnvironmentView, type Environment, type RequestChange,
     type Machine, type Fleet, type Inventory, type Pack, type Registration, type ServerMachine } from './environments'
+  import { Button, Card } from './lib/ui'
 
   let { view }: { view: EnvironmentView } = $props()
   const endpoint = '/projects/' + ws.project!.id + '/environments'
@@ -270,7 +271,7 @@
         Checked {new Date(m.checked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
       </time>
     {/if}
-    <button class="btn" aria-label={'Check ' + m.name} disabled={busy} onclick={() => refresh('one', m.id)}>Check</button>
+    <Button aria-label={'Check ' + m.name} disabled={busy} onclick={() => refresh('one', m.id)}>Check</Button>
   </div>
 {/snippet}
 
@@ -299,11 +300,11 @@
     {/if}
   {/snippet}
   {#snippet actions()}
-    <button class="btn secondary-icon" aria-label={view === 'Server' ? 'Check all machines' : 'Refresh'} disabled={busy} onclick={() => refresh('all')}>
+    <Button class="secondary-icon" aria-label={view === 'Server' ? 'Check all machines' : 'Refresh'} disabled={busy} onclick={() => refresh('all')}>
       <RefreshCw size={14} class={busy ? 'spin' : ''}/><span class="secondary-label">{view === 'Server' ? 'Check all' : 'Refresh'}</span>
-    </button>
+    </Button>
     {#if view === 'Server'}
-      <button class="btn" title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</button>
+      <Button title="Refresh counts and dev machine requests" disabled={busy || !loaded} onclick={() => assignments()}>Refresh counts</Button>
     {/if}
     {#if owner && view !== 'Server'}
       <button class="btn primary" disabled={!inventory || busy} onclick={() => add()}>
@@ -318,7 +319,7 @@
   {:else if view === 'Server'}
     <div class="row wrap page-note">
       <span class="grow">Manage dev machines and requests.</span>
-      <button class="btn" onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</button>
+      <Button onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</Button>
     </div>
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
     {#if requests.length || comparison}
@@ -326,7 +327,7 @@
         <div class="row wrap">
           <h3 class="grow">{comparison ? 'Compare machines' : 'Dev machine requests · ' + requests.length}</h3>
           {#if comparison}
-            <button class="btn" onclick={() => ws.navigate({ target: undefined })}>Show all machines</button>
+            <Button onclick={() => ws.navigate({ target: undefined })}>Show all machines</Button>
           {/if}
         </div>
         {#each (comparison ? requests.filter(r => r === comparing) : requests) as r (r.project_id)}
@@ -345,7 +346,7 @@
               {/if}
             </div>
             <div class="actions">
-              <button class="btn" disabled={busy} onclick={() => change = { action: 'block', request: r }}>Needs setup</button>
+              <Button disabled={busy} onclick={() => change = { action: 'block', request: r }}>Needs setup</Button>
               {#if !comparison && r.matches.length}
                 <button class="btn primary" disabled={busy} onclick={() => { notice = ''; ws.navigate({ target: r.project_id }); void assignments() }}>
                   Compare machines
@@ -364,7 +365,7 @@
     </div>
     {#each fleet as machine (machine.id)}
       {const match = $derived(choices.get(machine.id))}
-      <article class="surface record" aria-label={machine.name}>
+      <Card as="article" pad aria-label={machine.name}>
         <div class="machine">
           {@render identity(machine, false, machine.runner)}
           {@render availability(machine, undefined)}
@@ -387,7 +388,7 @@
               {machine.paused ? 'Resume' : 'Pause new work'}
             </button>
             {#if machine.kind !== 'local'}
-              <button class="btn" disabled={busy} onclick={() => assignments(machine, 'machine')}>Edit machine</button>
+              <Button disabled={busy} onclick={() => assignments(machine, 'machine')}>Edit machine</Button>
             {/if}
             {#if match && comparing}
               <button class="btn primary" disabled={busy}
@@ -396,15 +397,15 @@
           </div>
         </div>
         {#if machine.paused}{@render setup(machine)}{/if}
-      </article>
+      </Card>
     {:else}<p class="page-note">No matching machines.</p>{/each}
     {#if owner}<OutputStorage/>{/if}
   {:else if view === 'Environments'}
     <div class="row wrap page-note">
       <span class="grow">Builds and sprints use the active target.</span>
-      <button class="btn" onclick={() => setupDraft('')}>
+      <Button onclick={() => setupDraft('')}>
         <MessagesSquare size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Manage with ADM'}
-      </button>
+      </Button>
       {#if inventory && !inventory.request}
         <button class={['btn', { primary: !owner }]} disabled={busy}
           onclick={() => change = { action: 'request', inventory: inventory! }}>Request a dev machine</button>
@@ -416,7 +417,7 @@
     {/if}
     {#each showing as target (target.id)}
       {const status = $derived(ready(target, packs, now))}
-      <article class="surface record" aria-label={target.name}>
+      <Card as="article" pad aria-label={target.name}>
         <div class="machine">
           {@render identity(target, target.active)}
           {@render availability(target, status)}
@@ -447,14 +448,14 @@
             {#if !target.active && target.kind !== 'local'}
               <button class="link dim" onclick={() => edit = { action:'detach', target }}>Detach</button>
             {/if}
-            <button class="btn" onclick={() => edit = { action:'edit', target }}>Configure</button>
+            <Button onclick={() => edit = { action:'edit', target }}>Configure</Button>
             {#if !target.active && forDev(target)}
-              <button class="btn" onclick={() => edit = { action:'activate', target }}>Use for dev</button>
+              <Button onclick={() => edit = { action:'activate', target }}>Use for dev</Button>
             {/if}
           </div>
         </div>
         {@render setup(target)}
-      </article>
+      </Card>
     {:else}<p class="page-note">No matching environments.</p>{/each}
   {:else if selected}
     <div class="surface record target">
@@ -479,10 +480,10 @@
           configure={change => edit = { action: 'pack', target: selected!, pack, change }}
           test={() => testSetup(selected!, pack.id)} check={() => refresh('one', selected!.id)}>
           {#if other}
-            <button class="btn" onclick={() => addons(other)}>View {platforms[other.platform]}</button>
+            <Button onclick={() => addons(other)}>View {platforms[other.platform]}</Button>
           {:else if owner}
-            <button class="btn" disabled={busy}
-              onclick={() => add(pack.platforms[0] === 'unknown' ? undefined : pack.platforms[0])}>Add environment</button>
+            <Button disabled={busy}
+              onclick={() => add(pack.platforms[0] === 'unknown' ? undefined : pack.platforms[0])}>Add environment</Button>
           {/if}
         </PackCard>
       {:else}<p class="page-note">No matching add-ons.</p>{/each}

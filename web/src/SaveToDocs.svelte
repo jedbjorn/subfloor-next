@@ -4,6 +4,7 @@
   import { workLabel } from './delivery'
   import { featureLabel, specLabel, streamLabel } from './references'
   import DocumentEditor from './DocumentEditor.svelte'
+  import { Button } from './lib/ui'
 
   let { title, text, run, label }: { title: string; text: string; run?: Run; label?: string } = $props()
   let open = $state(false)
@@ -18,7 +19,7 @@
   }
 </script>
 
-<button class="btn compact" aria-label="Save to Docs" title="Save to Docs" onclick={() => open = true}><FilePlus2 size={14}/><span>Save to Docs</span></button>
+<Button size="sm" aria-label="Save to Docs" title="Save to Docs" onclick={() => open = true}><FilePlus2 size={14}/><span>Save to Docs</span></Button>
 {#if open}
   <DocumentEditor source={{ title, body: text, label: label ?? (run && sourceLabel(run)) }} close={() => open = false}/>
 {/if}

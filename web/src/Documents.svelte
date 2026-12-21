@@ -180,13 +180,18 @@
   .list, .read { overflow: auto; flex: 1 }
   .list { padding: 8px; overflow-wrap: anywhere }
   .list p { margin: 15px 8px }
-  .list button { width: 100%; padding: 11px 12px; text-align: left; align-items: flex-start; gap: 10px; color: var(--soft); border-radius: 8px }
-  .list button :global(svg) { margin-top: 2px; color: var(--dim) }
-  .list button:hover { background: var(--raised) }
-  .list button[aria-current] { background: var(--selection); color: var(--accent) }
-  .list button[aria-current] :global(svg) { color: var(--accent) }
-  .list h3 { font-weight: 500; font-size: 13px; overflow-wrap: anywhere }
-  .list small { font-size: 11px; display: block; color: var(--dim); margin-top: 4px }
+  .list button {
+    width: 100%; margin-bottom: 4px; padding: 11px 12px; text-align: left; align-items: flex-start; gap: 10px;
+    color: var(--dim); border: 1px solid transparent; border-radius: 11px;
+  }
+  .list button :global(svg) { margin-top: 2px; color: var(--faint) }
+  .list button:hover { color: var(--ink) }
+  /* The open document: a raised card, as the open conversation is. */
+  .list button[aria-current] { background: var(--panel); border-color: var(--line); color: var(--ink); box-shadow: var(--lit), var(--lift-1) }
+  .list button[aria-current] :global(svg) { color: var(--blue-text) }
+  .list h3 { font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere }
+  .list button[aria-current] h3 { font-weight: 560 }
+  .list small { font-size: 12px; display: block; color: var(--faint); margin-top: 4px }
   .details { overflow-wrap: anywhere; max-height: 45dvh; overflow-y: auto }
   .details h2 { font-size: 15px }
   section { container-type: inline-size }

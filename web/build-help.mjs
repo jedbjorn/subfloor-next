@@ -17,6 +17,7 @@ const topics = {
 const chapters = Object.entries(topics).map(([name, title]) => ({ name, title, source: `docs/${name}.md` }))
 const publishedChapters = [
   { name: 'start', title: 'Getting started', source: 'docs/start.md' },
+  { name: 'install', title: 'Install', source: 'INSTALL.md' },
   ...chapters,
   { name: 'desktop', title: 'Desktop client', source: 'desktop/README.md' },
   { name: 'api', title: 'API reference', source: 'docs/API.md' },
@@ -27,7 +28,7 @@ const publishedChapters = [
   { name: 'v1-transfer', title: 'v1 transfer mapping', source: 'docs/research/v1-transfer.md' },
 ]
 const publishedGroups = [
-  ['Get started', ['start', 'desktop', 'tailscale']],
+  ['Get started', ['start', 'install', 'desktop', 'tailscale']],
   ['Use Subfloor', ['workspace', 'models', 'delivery', 'jobs', 'admin']],
   ['Reference', ['api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']],
 ]
@@ -181,16 +182,18 @@ function render(doc, docs, previews, published) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>${escapeHtml(doc.title)} · Subfloor Help</title>
-  <link rel="icon" href="../mark.svg">
+  <link rel="icon" href="../${published?.site ? 'favicon.svg" type="image/svg+xml' : 'mark.svg'}">
   <link rel="stylesheet" href="style.css">
-  <script defer src="script.js"></script>
+  ${published?.site ? '<script src="../theme.js"></script>\n  ' : ''}<script defer src="script.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header><div class="bar">
-    <a class="brand" href="${published ? '../index.html' : 'workspace.html'}"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>${published ? 'Next' : 'Help'}</span></a>
+    ${published?.site ? `<a class="brand" href="../index.html" aria-label="Subfloor Next, home">${published.site.lockup}</a>` :
+      `<a class="brand" href="${published ? '../index.html' : 'workspace.html'}"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>${published ? 'Next' : 'Help'}</span></a>`}
     ${published ? '<a href="start.html#run-the-app" aria-current="true">Docs</a>' : ''}
     <a href="../guide/index.html">Feature guide</a>
+    ${published?.site ? `<a href="${published.site.repo}">GitHub</a>` : ''}
     <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
     </button>
@@ -244,13 +247,14 @@ export function buildHelp(previews = new Map()) {
 
 // The public site has additional reference pages and a complete screenshot set.
 // Keep that corpus independent of the shipped agent excerpt index above.
-export function buildPublishedHelp(previews, guideHtml = readFileSync(new URL('../docs/feature-guide.html', import.meta.url), 'utf8')) {
+// The website passes its own header lockup and stylesheet as `site`: { lockup, repo, style }.
+export function buildPublishedHelp(previews, guideHtml = readFileSync(new URL('../docs/feature-guide.html', import.meta.url), 'utf8'), site) {
   const docs = readDocs([], publishedChapters)
-  const published = publishedResolver(docs, previews, guideHtml)
+  const published = { ...publishedResolver(docs, previews, guideHtml), site }
   const assets = new Map()
   for (const doc of docs.values()) assets.set(doc.name + '.html', render(doc, docs, previews, published))
   // Only the website serves the typefaces referenced by the public theme.
-  assets.set('style.css', ['style.css', 'published.css'].map(name =>
+  assets.set('style.css', site?.style ?? ['style.css', 'published.css'].map(name =>
     readFileSync(new URL('help/' + name, import.meta.url), 'utf8')).join('\n'))
   assets.set('script.js', readFileSync(new URL('help/script.js', import.meta.url)))
   return assets

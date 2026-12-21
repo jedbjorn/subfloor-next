@@ -11,6 +11,7 @@
   import Dialog from './Dialog.svelte'
   import LegacyRecords from './LegacyRecords.svelte'
   import HelpLink from './HelpLink.svelte'
+  import { Button, Card, SectionLabel } from './lib/ui'
 
   const projectId = untrack(() => ws.project!.id)
   const base = '/projects/' + projectId + '/legacy/'
@@ -113,7 +114,7 @@
 
 {#snippet target(name: string, path: string)}
   <div class="identity">
-    <span class="eyebrow">Next project · {location.host}</span>
+    <SectionLabel>Next project · {location.host}</SectionLabel>
     <strong><bdi>{name}</bdi></strong>
     <code class="dim">{path}</code>
   </div>
@@ -121,9 +122,9 @@
 
 <WorkspacePage title="Project admin">
   {#snippet actions()}
-    <button class="btn" disabled={!!busy} onclick={() => run('report')}>
+    <Button disabled={!!busy} onclick={() => run('report')}>
       <RefreshCw size={14} class={busy ? 'spin' : ''}/> Refresh
-    </button>
+    </Button>
   {/snippet}
   <AdminNav/>
   <div class="fields">
@@ -138,7 +139,7 @@
       {#if report}
         <p class="row wrap" role="status"><Status state="done" decorative/> Import undone · {report.source.name} · {timestamp(report.undone_at!, true)}</p>
       {/if}
-      <section class="surface record">
+      <Card as="section" pad>
         <div class="row wrap">
           <h2 class="grow">Import from v1</h2>
           <HelpLink page="admin" section="transfer-v1-project-knowledge" label="How importing works"/>
@@ -156,17 +157,17 @@
                 e.currentTarget.value = ''
                 if (selected) void run('preview', selected)
               }}/>
-            <button class="btn primary large" onclick={() => picker?.click()}><FileUp size={16}/> Choose JSON</button>
+            <Button variant="primary" size="lg" onclick={() => picker?.click()}><FileUp size={16}/> Choose JSON</Button>
             <small class="dim">Upload to {location.host} · 16 MiB max</small>
           </div>
         {/if}
-      </section>
+      </Card>
       {#if report}
         <h3>Removed by undo</h3>
         {#key report}<LegacyRecords {report}/>{/key}
       {/if}
     {:else}
-      <section class="surface record">
+      <Card as="section" pad>
         <div class="row wrap">
           <div class="grow row wrap heading">
             <h2 class="grow row" aria-live="polite">
@@ -174,15 +175,15 @@
             </h2>
           </div>
           {#if preview}
-            <button class="btn" onclick={() => run('report')}>Discard preview</button>
-            <button class="btn primary" onclick={() => confirming = true}>Import records</button>
+            <Button onclick={() => run('report')}>Discard preview</Button>
+            <Button variant="primary" onclick={() => confirming = true}>Import records</Button>
           {:else if report.can_undo}
-            <button class="btn danger" onclick={() => confirming = true}>Undo import</button>
+            <Button variant="danger" onclick={() => confirming = true}>Undo import</Button>
           {/if}
         </div>
         <div class="pair">
           <div class="identity">
-            <span class="eyebrow">v1 source</span>
+            <SectionLabel>v1 source</SectionLabel>
             <strong><bdi>{report.source.name}</bdi></strong>
             <code class="dim">{report.bytes.toLocaleString()} bytes · JSON {report.file_sha256.slice(0, 12)}</code>
           </div>
@@ -216,9 +217,9 @@
           </div>
           <div class="row wrap">
             {#if pending}
-              <button class="btn primary" onclick={() => ws.navigate({ tab: 'Decisions', filter: 'imported', stream: undefined })}>Review decisions</button>
+              <Button variant="primary" onclick={() => ws.navigate({ tab: 'Decisions', filter: 'imported', stream: undefined })}>Review decisions</Button>
             {/if}
-            <button class="btn" onclick={() => ws.navigate({ tab: 'Docs', stream: undefined })}>Open Docs</button>
+            <Button onclick={() => ws.navigate({ tab: 'Docs', stream: undefined })}>Open Docs</Button>
             <button class="link" onclick={() => ws.navigate({ admin: 'Environments', target: undefined })}>Check dev settings</button>
           </div>
         {/if}
@@ -235,7 +236,7 @@
             </div>
           </div>
         </details>
-      </section>
+      </Card>
       {#key report}<LegacyRecords {report}/>{/key}
     {/if}
   </div>
@@ -257,7 +258,7 @@
         <p>Remove all imported records and checklists?</p>
       {/if}
       <div class="actions">
-        <button class="btn" data-focus onclick={() => confirming = false}>Cancel</button>
+        <Button data-focus onclick={() => confirming = false}>Cancel</Button>
         <button class={['btn', preview ? 'primary' : 'danger']} onclick={() => run(preview ? 'import' : 'undo')}>
           {preview ? 'Confirm import' : 'Confirm undo'}
         </button>

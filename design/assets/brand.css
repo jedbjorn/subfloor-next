@@ -1,0 +1,343 @@
+/* Subfloor Next — "Daylight", round two: tokens and shared parts.
+   Blue is the hero. Sunset is the light under the floor: edges, the datum line, live work, NEXT.
+   Status is said with shape and colour, not words: a grey glyph is settled, a plain coloured glyph
+   is in motion, a solid sign wants you. Near-black is home. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("fonts/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: block;
+}
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  /* surfaces, lowest to highest */
+  --canvas: #0e0e11;
+  --bg: #131316;
+  --panel: #1a1a1f;
+  --raised: #212127;
+  --well: #101013;
+  --line: #2a2a31;
+  --line-2: #3a3a45;
+  /* ink */
+  --ink: #ebebf0;
+  --dim: #9c9ca9;
+  --faint: #828290;
+  /* blue: the three slabs */
+  --blue-hi: #a9cdff;
+  --blue: #6ea8fe;
+  --blue-lo: #3470dc;
+  --on-blue: #0c1730;
+  --blue-wash: rgba(110, 168, 254, 0.13);
+  --blue-text: #8ab9ff;
+  /* sunset: the light underneath */
+  --sunset: #f47b37;
+  --sunset-lo: #c8541a;
+  --sunset-wash: rgba(244, 123, 55, 0.13);
+  --sunset-text: #f58a4d;
+  /* status. amber sits 26 degrees of hue from sunset and a good deal lighter (round one: 19) */
+  --settled: #7c7c8a;          /* the grey check: nothing to do */
+  --ok: #62d19b;               /* news only: a result you have not seen yet */
+  --ok-wash: rgba(98, 209, 155, 0.12);
+  --amber: #f5d04e;            /* as a glyph or text */
+  --amber-fill: #f5d04e;       /* as a sign */
+  --on-amber: #2b2000;
+  --amber-rim: transparent;
+  --amber-wash: rgba(245, 208, 78, 0.13);
+  --danger: #ff8790;
+  --danger-fill: #ff7782;
+  --on-danger: #3a0810;
+  --danger-rim: transparent;
+  --danger-wash: rgba(255, 135, 144, 0.12);
+  --scrim: rgba(8, 8, 10, 0.74);   /* the one translucent surface: it dims what is behind an overlay */
+  /* depth: a surface is a slab, lit on its top edge, with a thin edge underneath */
+  --lit: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --lift-1: 0 1px 0 rgba(0, 0, 0, 0.5), 0 6px 16px -10px rgba(0, 0, 0, 0.7);
+  --lift-2: 0 2px 0 rgba(0, 0, 0, 0.45), 0 18px 40px -18px rgba(0, 0, 0, 0.85);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #e9ecf3;
+  --bg: #f3f5f9;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --well: #eef0f6;
+  --line: #dde1ea;
+  --line-2: #c5cad7;
+  --ink: #191d2b;
+  --dim: #596074;
+  --faint: #666c7f;
+  --blue-hi: #6ea2f6;
+  --blue: #1f5fc4;
+  --blue-lo: #174a9c;
+  --on-blue: #ffffff;
+  --blue-wash: rgba(31, 95, 196, 0.09);
+  --blue-text: #1f5fc4;
+  --sunset: #d9591b;
+  --sunset-lo: #b3440f;
+  --sunset-wash: rgba(217, 89, 27, 0.10);
+  --sunset-text: #b3440f;
+  --settled: #7d8497;
+  --ok: #157347;
+  --ok-wash: rgba(21, 115, 71, 0.10);
+  --amber: #7a5200;            /* amber as text or a line glyph has to be dark on white */
+  --amber-fill: #ffcb3d;       /* the sign stays yellow and takes a rim */
+  --on-amber: #3a2900;
+  --amber-rim: #a87600;
+  --amber-wash: rgba(196, 140, 14, 0.16);
+  --danger: #b92c3a;
+  --danger-fill: #d43a49;
+  --on-danger: #ffffff;
+  --danger-rim: transparent;
+  --danger-wash: rgba(185, 44, 58, 0.09);
+  --scrim: rgba(22, 26, 40, 0.62);
+  --lit: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --lift-1: 0 1px 0 rgba(25, 29, 43, 0.08), 0 6px 16px -10px rgba(25, 29, 43, 0.22);
+  --lift-2: 0 2px 0 rgba(25, 29, 43, 0.08), 0 20px 40px -20px rgba(25, 29, 43, 0.30);
+}
+
+:root {
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+  font-weight: 420;
+  font-feature-settings: "cv11", "ss03", "calt";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+img, svg { display: block; }
+
+/* ---- type ---------------------------------------------------------------------------- */
+.t-display { font-size: 64px; line-height: 1.02; letter-spacing: -0.032em; font-weight: 640; }
+.t-h1 { font-size: 40px; line-height: 1.08; letter-spacing: -0.026em; font-weight: 640; }
+.t-h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.018em; font-weight: 620; }
+.t-h3 { font-size: 18px; line-height: 1.3; letter-spacing: -0.01em; font-weight: 620; }
+.t-body { font-size: 15px; line-height: 1.55; font-weight: 420; }
+.t-small { font-size: 13px; line-height: 1.45; font-weight: 420; }
+/* v1's spaced uppercase label */
+.label {
+  font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--dim);
+}
+/* v1's monospace role code */
+.code {
+  font-family: var(--mono); font-size: 12px; line-height: 1; font-weight: 500;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim);
+}
+.mono { font-family: var(--mono); font-feature-settings: "calt" 0; }
+
+/* ---- pills --------------------------------------------------------------------------- */
+.pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 34px; padding: 0 16px; border-radius: 999px;
+  font: 600 13px/1 var(--sans); letter-spacing: 0;
+  color: var(--ink); background: transparent;
+  border: 1px solid var(--line-2);
+  cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: transform 0.18s var(--ease-settle), box-shadow 0.18s var(--ease-out), background 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+.pill:hover { border-color: var(--dim); }
+/* the primary pill is a slab: lit top edge, a 2px edge underneath */
+.pill--primary {
+  color: var(--on-blue); background: var(--blue); border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 2px 0 var(--blue-lo);
+}
+.pill--primary:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 3px 0 var(--blue-lo); border-color: transparent; }
+.pill--primary:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 1px 0 var(--blue-lo); }
+.pill--quiet { border-color: var(--line); color: var(--dim); }
+.pill--sm { height: 28px; padding: 0 12px; font-size: 12px; }
+
+/* ---- tag: a plain label for things that are not a status (a pick on a board, a filter) ---- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 9px; border-radius: 999px;
+  font: 600 11.5px/1 var(--sans); letter-spacing: 0.01em;
+  color: var(--dim); background: var(--raised); border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.chip--blue { color: var(--blue-text); background: var(--blue-wash); border-color: transparent; }
+
+/* ---- status, level one and two: a glyph, no container ------------------------------------
+   <span class="st st--settled"><svg/></span>   16 px in a row, 14 in dense rows, 20 beside a heading
+   A warning is one of these, in amber (.st--warn): never a sign, and never in the header count. */
+.st { --st: 16px; display: inline-grid; place-items: center; width: var(--st); height: var(--st); flex: none; color: var(--settled); vertical-align: -3px; }
+.st > svg { width: 100%; height: 100%; }
+.st--settled { color: var(--settled); }
+.st--quiet { color: var(--dim); }
+.st--info { color: var(--blue-text); }
+.st--warn { color: var(--amber); }
+.st--stop { color: var(--danger); }
+.st--news { color: var(--ok); }
+.st--14 { --st: 14px; } .st--20 { --st: 20px; }
+/* proposal: a result is green while it is news, and settles to grey once you have seen it */
+.st--news.is-seen { color: var(--settled); transition: color 1.2s var(--ease-in-out) 0.4s; }
+.ic { display: block; }
+
+/* ---- status, level three: a sign. Solid shape, mark cut out, label slides out on hover ------
+   <button class="sig sig--warn sig--triangle"><svg/><span class="sig-l"><span>Needs you</span></span></button>
+   The shape is the kind: triangle = waiting on you, stop sign = blocked. */
+.sig {
+  --sg: 18px; --pad: 4px; --ext: 0px;
+  position: relative; display: inline-grid; place-items: center; flex: none;
+  width: var(--sg); height: var(--sg); padding: 0; margin: 0; border: 0; background: none;
+  font: inherit; cursor: pointer; border-radius: 50%; vertical-align: -4px;
+  -webkit-tap-highlight-color: transparent;
+}
+.sig > svg { position: relative; z-index: 2; width: 100%; height: 100%; overflow: visible; transition: transform 0.2s var(--ease-settle); }
+/* the triangle fills its box corner to corner: its label reaches 2 px further behind it, so the corners clear the round end */
+.sig--triangle { --ext: 2px; }
+.sig--warn { color: var(--amber-fill); --on-sign: var(--on-amber); --sign-rim: var(--amber-rim); --sig-ink: var(--amber); }
+.sig--stop { color: var(--danger-fill); --on-sign: var(--on-danger); --sign-rim: var(--danger-rim); --sig-ink: var(--danger); }
+.sig--20 { --sg: 20px; } .sig--22 { --sg: 22px; } .sig--16 { --sg: 16px; --pad: 3px; } .sig--14 { --sg: 14px; --pad: 3px; }
+.sig:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+/* a number in place of the mark: the header count */
+.sig-n { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; font: 700 calc(var(--sg) * 0.56)/1 var(--mono); color: var(--on-sign); letter-spacing: -0.02em; }
+.sig--n2 .sig-n { font-size: calc(var(--sg) * 0.5); letter-spacing: -0.07em; }
+/* in the triangle the number sits low, where there is width for it */
+.sig--triangle .sig-n { padding-top: 23%; font-size: calc(var(--sg) * 0.52); }
+.sig--triangle.sig--n2 .sig-n { padding-top: 27%; font-size: calc(var(--sg) * 0.4); letter-spacing: -0.09em; }
+/* the label: a solid capsule that grows out from behind the sign and lies over what is next to it */
+.sig-l {
+  position: absolute; z-index: 1; top: calc(var(--pad) * -1); left: calc((var(--pad) + var(--ext)) * -1);
+  height: calc(var(--sg) + var(--pad) * 2); border-radius: 999px;
+  padding: 0 13px 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px);
+  display: flex; align-items: center; white-space: nowrap; pointer-events: none;
+  font: 600 12px/1 var(--sans); letter-spacing: 0.005em; color: var(--sig-ink);
+  background: color-mix(in srgb, currentColor 13%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 34%, var(--raised));
+  opacity: 0;
+  clip-path: inset(0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) 0 0 round 999px);
+  transition: clip-path 0.16s var(--ease-in-out), opacity 0.1s linear 0.08s;
+}
+.sig-l > span { display: block; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateX(-8px); transition: transform 0.14s var(--ease-in-out), opacity 0.1s linear; }
+/* opening to the left, for a sign near the right edge of its panel */
+.sig--l .sig-l, .sig--auto-l .sig-l {
+  left: auto; right: calc((var(--pad) + var(--ext)) * -1);
+  padding: 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px) 0 13px;
+  clip-path: inset(0 0 0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) round 999px);
+}
+.sig--l .sig-l > span, .sig--auto-l .sig-l > span { transform: translateX(8px); }
+/* open: hover (after 90 ms), keyboard focus, or held open by script */
+.sig:hover, .sig:focus-visible, .sig.is-open { z-index: 40; }
+.sig:hover .sig-l, .sig:focus-visible .sig-l, .sig.is-open .sig-l {
+  opacity: 1; clip-path: inset(0 0 0 0 round 999px);
+  transition: clip-path 0.26s var(--ease-out) 0.09s, opacity 0.06s linear 0.09s;
+}
+.sig:hover .sig-l > span, .sig:focus-visible .sig-l > span, .sig.is-open .sig-l > span {
+  opacity: 1; transform: none; transition: transform 0.24s var(--ease-out) 0.15s, opacity 0.16s linear 0.15s;
+}
+.sig.is-shut .sig-l { opacity: 0 !important; }
+.sig:hover > svg { transform: scale(1.06); }
+
+/* ---- the datum: one sunset hairline ------------------------------------------------------ */
+.datum { height: 1px; background: var(--sunset); border: 0; margin: 0; }
+
+/* ---- flat mark, inline: classes on the three paths ---------------------------------------- */
+.sf-mark .l1 { fill: var(--blue-hi); }
+.sf-mark .l2 { fill: var(--blue); }
+.sf-mark .l3 { fill: var(--sunset); }
+[data-theme="light"] .sf-mark .l1 { fill: #6ea2f6; }
+[data-theme="light"] .sf-mark .l2 { fill: #2f6fde; }
+[data-theme="light"] .sf-mark .l3 { fill: #e56420; }
+
+/* Header mark: at rest it is still. On hover the stack opens by a pixel and the light comes up.
+   Every nine seconds, once, the light climbs the stack. */
+.sf-mark--idle path { transition: transform 0.32s var(--ease-settle), filter 0.32s var(--ease-out); transform-box: fill-box; }
+.sf-mark--idle .l3 { animation: sf-idle-3 9s var(--ease-in-out) infinite; }
+.sf-mark--idle .l2 { animation: sf-idle-2 9s var(--ease-in-out) infinite; }
+.sf-mark--idle .l1 { animation: sf-idle-1 9s var(--ease-in-out) infinite; }
+.sf-mark--idle:hover .l1, a:hover > .sf-mark--idle .l1, .sf-hoverable:hover .sf-mark--idle .l1, .sf-hover .sf-mark--idle .l1 { transform: translateY(-1.25px); }
+.sf-mark--idle:hover .l3, a:hover > .sf-mark--idle .l3, .sf-hoverable:hover .sf-mark--idle .l3, .sf-hover .sf-mark--idle .l3 { transform: translateY(1.25px); filter: brightness(1.18); }
+@keyframes sf-idle-3 { 0%, 86%, 100% { filter: brightness(1); } 90% { filter: brightness(1.3); } }
+@keyframes sf-idle-2 { 0%, 88%, 100% { filter: brightness(1); } 92.5% { filter: brightness(1.22); } }
+@keyframes sf-idle-1 { 0%, 90%, 100% { filter: brightness(1); } 95% { filter: brightness(1.16); } }
+
+/* Working indicator: the light climbs from the lit slab to the floor, layer by layer.
+   In a list (the default) it is opacity only, low and slow, and every mark on the page keeps the
+   same clock (--sf-clock, set once by script), so a long list breathes together instead of twinkling.
+   On the thinking line (.sf-working--line, one per chat) the floor slab also gives a small nod as
+   the light reaches it. */
+.sf-working path { opacity: 0.34; animation: sf-work 2.4s var(--ease-in-out) infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+.sf-working .l3 { animation-delay: calc(var(--sf-clock, 0s) + 0s); }
+.sf-working .l2 { animation-delay: calc(var(--sf-clock, 0s) + 0.2s); }
+.sf-working .l1 { animation-delay: calc(var(--sf-clock, 0s) + 0.4s); }
+@keyframes sf-work {
+  0% { opacity: 0.34; }
+  24% { opacity: 1; }
+  52% { opacity: 1; }
+  84%, 100% { opacity: 0.34; }
+}
+.sf-working--line path { opacity: 0.26; animation-name: sf-work-line; animation-duration: 1.8s; }
+.sf-working--line .l2 { animation-delay: calc(var(--sf-clock, 0s) + 0.16s); }
+.sf-working--line .l1 { animation-name: sf-work-nod; animation-delay: calc(var(--sf-clock, 0s) + 0.32s); }
+@keyframes sf-work-line {
+  0% { opacity: 0.26; }
+  22% { opacity: 1; }
+  52% { opacity: 1; }
+  82%, 100% { opacity: 0.26; }
+}
+/* the nod: up a pixel and a half with a stretch, down with a squash, settle. One movement, no bounce after. */
+@keyframes sf-work-nod {
+  0% { opacity: 0.26; transform: none; animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  14% { opacity: 0.9; transform: translateY(0.6px) scale(1.03, 0.9); animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1); }
+  30% { opacity: 1; transform: translateY(-2.2px) scale(0.985, 1.08); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.4); }
+  44% { opacity: 1; transform: translateY(0.4px) scale(1.025, 0.92); animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1); }
+  56% { opacity: 1; transform: none; }
+  82%, 100% { opacity: 0.26; transform: none; }
+}
+/* rest: the work is done. All three lit, still. Shown for a moment before the result replaces it. */
+.sf-working.is-rest path { animation: none; opacity: 1; transition: opacity 0.3s var(--ease-out); }
+
+/* ---- correction: arrive a little off, notice, square up -----------------------------------
+   One performance, 0.95 s, never repeated: for a thing that came back changed (a unit sent back
+   by a reviewer, a corrected message, a plan you steered). Not for lists that update on their own. */
+.sf-correct { animation: sf-correct 0.95s both; transform-origin: 50% 100%; }
+@keyframes sf-correct {
+  0%   { opacity: 0; transform: translate(9px, -16px) rotate(2.6deg) scale(0.985, 1.05); animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.5); }
+  17%  { opacity: 1; transform: translate(8px, 1.5px) rotate(2.4deg) scale(1.025, 0.93); animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1); }
+  27%  { opacity: 1; transform: translate(8px, 0) rotate(2.2deg) scale(1, 1); }
+  /* the beat: it has noticed */
+  44%  { transform: translate(8px, 0) rotate(2.2deg) scale(1, 1); animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+  /* anticipation: a small crouch, leaning away */
+  56%  { transform: translate(10px, 1.5px) rotate(3deg) scale(1.02, 0.95); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  /* the hop, past square */
+  74%  { transform: translate(-2.5px, -3px) rotate(-0.9deg) scale(0.99, 1.03); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5); }
+  /* lands, a small squash, done */
+  85%  { transform: translate(0.5px, 1px) rotate(0.25deg) scale(1.012, 0.975); animation-timing-function: cubic-bezier(0.2, 0.8, 0.3, 1); }
+  100% { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-mark--idle path, .sf-working path { animation: none !important; transition: none !important; transform: none !important; }
+  .sf-working path { opacity: 1; }
+  .sf-working .l1 { opacity: 0.4; }
+  .sf-working .l2 { opacity: 0.7; }
+  .sf-working.is-rest path { opacity: 1; }
+  .pill, .sig > svg { transition: none; }
+  .sig-l, .sig-l > span { transition: opacity 0.1s linear !important; clip-path: inset(0 0 0 0 round 999px) !important; transform: none !important; }
+  .sf-correct { animation: sf-fade 0.2s linear both; }
+}
+@keyframes sf-fade { from { opacity: 0; } to { opacity: 1; } }

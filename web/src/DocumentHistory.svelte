@@ -12,6 +12,7 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import ReviewSpec from './ReviewSpec.svelte'
   import SpecReport from './SpecReport.svelte'
+  import { SectionLabel } from './lib/ui'
 
   let { doc, launch, close, restore }: {
     doc: SavedDoc; launch: boolean; close: () => void; restore: (doc: SavedDoc) => void
@@ -88,7 +89,7 @@
         {:catch e}<p role="alert" class="alert">{message(e)}</p>{/await}
       {:else}
         <div>
-          <p class="eyebrow">{stale ? 'Previously opened' : 'Current revision'}</p>
+          <SectionLabel as="p">{stale ? 'Previously opened' : 'Current revision'}</SectionLabel>
           <div class="current">{@render entry(doc, true)}</div>
         </div>
         {#await revisions}
@@ -98,7 +99,7 @@
             <p class="warn small" role="status">This document changed. Reopen History.</p>
           {:else}
             <div>
-              <p class="eyebrow">Previous revisions</p>
+              <SectionLabel as="p">Previous revisions</SectionLabel>
               <p class="dim small">Up to 20 revisions or 4 MiB of text.</p>
             </div>
             <div>

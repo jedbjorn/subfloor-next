@@ -10,6 +10,7 @@
   import { featureFor } from './planView'
   import type { SavedDoc } from './planning'
   import { workspace as ws } from './workspace.svelte'
+  import { Button, SectionLabel } from './lib/ui'
 
   let { doc, reviews, close }: { doc: SavedDoc; reviews: () => void; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'spec-review', doc.id].join('/'))
@@ -54,7 +55,7 @@
         discard={() => { delete ws.pending[key]; error = '' }}/>
     {:else}
       <div>
-        <p class="eyebrow">Saved spec · v{doc.revision}</p>
+        <SectionLabel as="p">Saved spec · v{doc.revision}</SectionLabel>
         <h2>{reference(doc, 'Spec')}</h2>
         {#if doc.feature_id}<p class="dim small">{featureLabel(featureFor(doc.feature_id))}</p>{/if}
       </div>
@@ -68,10 +69,10 @@
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
     <div class="actions">
       <button class="link" onclick={reviews}>My reviews</button>
-      <button class="btn" onclick={close}>Cancel</button>
-      <button class="btn primary" disabled={busy || !!issue || !!pending} onclick={send}>
+      <Button onclick={close}>Cancel</Button>
+      <Button variant="primary" disabled={busy || !!issue || !!pending} onclick={send}>
         <Send size={14}/>{busy ? 'Sending…' : 'Send'}
-      </button>
+      </Button>
     </div>
   </div>
 </Dialog>

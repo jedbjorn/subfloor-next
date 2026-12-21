@@ -11,6 +11,7 @@
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
   import type { Flag } from './planning'
+  import { Button, Segmented } from './lib/ui'
 
   let { items }: { items: Flag[] } = $props()
   let flagId = $derived(ws.route.flag)
@@ -54,13 +55,13 @@
 
 <div class="page-body">
   <div class="page-tools">
-    <div class="segments" role="group" aria-label="Flag status">
+    <Segmented label="Flag status">
       {#each [false,true] as value}
         <button aria-pressed={resolved === value} onclick={() => resolved = value}>
           {value ? 'Resolved' : 'Open'} · {items.filter(f => f.resolved === value).length}
         </button>
       {/each}
-    </div>
+    </Segmented>
   </div>
   {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
   {#each items.filter(f => f.resolved === resolved) as flag (flag.id)}
@@ -76,9 +77,9 @@
         {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
         <span class="grow"></span>
         <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
-        <button class="btn compact" disabled={busy} onclick={() => save(flag)}>
+        <Button size="sm" disabled={busy} onclick={() => save(flag)}>
           {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
-        </button>
+        </Button>
       </div>
     </article>
   {:else}
@@ -108,8 +109,8 @@
       </label>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button class="btn" type="button" onclick={close}>Cancel</button>
-        <button class="btn primary" type="submit" disabled={busy || !title.trim()}>{draft ? 'Save changes' : 'Raise flag'}</button>
+        <Button type="button" onclick={close}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={busy || !title.trim()}>{draft ? 'Save changes' : 'Raise flag'}</Button>
       </div>
     </form>
   </Dialog>

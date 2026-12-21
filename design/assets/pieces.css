@@ -1,0 +1,15 @@
+/* Fixed-size pieces. Each page sets --w and --h on <html>; the stage is exactly that size.
+   One composition rule everywhere: a sunset datum line crosses the piece, the mark stands on it
+   with its lit slab on the line, the field above is the room, the field below is under the floor. */
+html { width: var(--w); height: var(--h); overflow: hidden; background: #131316; }
+body { width: var(--w); height: var(--h); overflow: hidden; margin: 0; }
+.stage { position: relative; width: var(--w); height: var(--h); overflow: hidden; background: var(--bg); color: var(--ink); }
+.stage > * { position: absolute; }
+.under { left: 0; right: 0; bottom: 0; top: var(--datum); background: var(--canvas); }
+.line { left: 0; right: 0; top: calc(var(--datum) - var(--lw, 2px) / 2); height: var(--lw, 2px); background: var(--sunset); }
+/* The mark image is 64 units square, the mark centred in it. --s is one unit in px, --cx its centre x.
+   The datum passes through the mid-height of the lowest slab's edge: 14 units below the centre. */
+.mk { width: calc(64 * var(--s)); height: calc(64 * var(--s)); left: calc(var(--cx) - 32 * var(--s)); top: calc(var(--datum) - 46 * var(--s)); }
+.stage h1, .stage h2, .stage p { margin: 0; }
+.stage .label { color: var(--dim); }
+.stage .code { text-transform: none; letter-spacing: 0.02em; }

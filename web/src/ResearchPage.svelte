@@ -9,6 +9,7 @@
   import ResearchReport from './ResearchReport.svelte'
   import RunStatus from './RunStatus.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
+  import { Button } from './lib/ui'
 
   let runs = $state.raw<ResearchRun[]>()
   let error = $state('')
@@ -61,9 +62,9 @@
 
 <WorkspacePage title="Research">
   {#snippet actions()}
-    <button class="btn" onclick={() => ws.navigate({ research: undefined, run: undefined })}>
+    <Button onclick={() => ws.navigate({ research: undefined, run: undefined })}>
       <ArrowLeft size={14}/>{ws.project ? 'Back to project' : 'Back'}
-    </button>
+    </Button>
   {/snippet}
   <p class="page-note">Ask a question and get a report with numbered web sources.</p>
   <form class="surface ask" aria-label="New research" onsubmit={start}>
@@ -77,9 +78,9 @@
     </label>
     <div class="row submit">
       {#if failure}<p class="alert grow" role="alert">{failure}</p>{/if}
-      <button type="submit" class="btn primary" disabled={!!busy || !question.trim()}>
+      <Button type="submit" variant="primary" disabled={!!busy || !question.trim()}>
         <Telescope size={15}/>{busy === 'start' ? 'Starting…' : 'Start research'}
-      </button>
+      </Button>
     </div>
   </form>
   <section aria-label="Your research">

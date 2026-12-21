@@ -3,44 +3,12 @@
    wants a person. Words come out on hover or keyboard focus. */
 
 /* ---- tokens -------------------------------------------------------------------------------
-   The design system's names and values for what the status language needs.
-   app.css defines the rest; once it carries these too, this block can go. */
-:root {
-  --settled: #7c7c8a;
-  --blue-hi: #a9cdff;
-  --blue: #6ea8fe;
-  --blue-text: #8ab9ff;
-  --sunset: #f47b37;
-  --amber-fill: #f5d04e;
-  --on-amber: #2b2000;
-  --amber-rim: transparent;
-  --danger: #ff8790;
-  --danger-fill: #ff7782;
-  --on-danger: #3a0810;
-  --danger-rim: transparent;
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-}
-:root[data-theme=Light] {
-  --settled: #7d8497;
-  --blue-hi: #6ea2f6;
-  --blue: #1f5fc4;
-  --blue-text: #1f5fc4;
-  --sunset: #d9591b;
-  --amber-fill: #ffcb3d;
-  --on-amber: #3a2900;
-  --amber-rim: #a87600;
-  --danger: #b92c3a;
-  --danger-fill: #d43a49;
-  --on-danger: #ffffff;
-}
+   The colours and eases are the design system's, from app.css. A dark preview
+   inside the light theme keeps the dark surfaces, so the marks in it keep the
+   dark theme's status colours. */
 [data-theme=Light] [data-style=Dark] {
   --settled: #7c7c8a;
-  --blue-hi: #a9cdff;
-  --blue: #6ea8fe;
-  --blue-text: #8ab9ff;
-  --sunset: #f47b37;
+  --amber: #f5d04e;
   --amber-fill: #f5d04e;
   --on-amber: #2b2000;
   --amber-rim: transparent;
@@ -48,11 +16,6 @@
   --danger-fill: #ff7782;
   --on-danger: #3a0810;
 }
-/* app.css already names --amber, with its earlier value. The system's amber
-   applies to status marks only until the app's token changes. */
-.st, .sig { --amber: #f5d04e }
-[data-theme=Light] .st, [data-theme=Light] .sig { --amber: #7a5200 }
-[data-theme=Light] [data-style=Dark] .st, [data-theme=Light] [data-style=Dark] .sig { --amber: #f5d04e }
 
 /* ---- levels one and two: a glyph, no container -----------------------------------------------
    16 px in a row, 14 in dense rows, 20 beside a heading. */
@@ -162,33 +125,6 @@ button.sig { cursor: pointer }
 .sig:hover > svg.ic { transform: scale(1.06) }
 /* The header count: one sign per kind present, stop first. */
 .sig-counts { display: inline-flex; align-items: center; gap: 8px; flex: none }
-
-/* ---- working -----------------------------------------------------------------------------------
-   A placeholder for the shared working indicator: the three bands of the
-   mark, the light climbing from the lit slab to the floor. Opacity only, and
-   one clock for the page so a list breathes together. */
-.sf-working .l1 { fill: var(--blue-hi) }
-.sf-working .l2 { fill: var(--blue) }
-.sf-working .l3 { fill: var(--sunset) }
-[data-theme=Light] .sf-working .l2 { fill: #2f6fde }
-[data-theme=Light] .sf-working .l3 { fill: #e56420 }
-[data-theme=Light] [data-style=Dark] .sf-working .l2 { fill: var(--blue) }
-[data-theme=Light] [data-style=Dark] .sf-working .l3 { fill: var(--sunset) }
-/* Still: a ramp. Also what reduced motion shows. */
-.sf-working .l1 { opacity: .4 }
-.sf-working .l2 { opacity: .7 }
-@media (prefers-reduced-motion: no-preference) {
-  .sf-working.is-live path { opacity: .34; animation: sf-work 2.4s var(--ease-in-out) infinite }
-  .sf-working.is-live .l3 { animation-delay: var(--sf-clock, 0s) }
-  .sf-working.is-live .l2 { animation-delay: calc(var(--sf-clock, 0s) + .2s) }
-  .sf-working.is-live .l1 { animation-delay: calc(var(--sf-clock, 0s) + .4s) }
-}
-@keyframes sf-work {
-  0% { opacity: .34 }
-  24% { opacity: 1 }
-  52% { opacity: 1 }
-  84%, 100% { opacity: .34 }
-}
 
 /* ---- the correction ------------------------------------------------------------------------
    Arrive a little off, notice, square up. One performance, 0.95 s, never

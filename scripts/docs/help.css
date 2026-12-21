@@ -1,0 +1,164 @@
+/* Subfloor Next website: the documentation pages. Appended to tokens.css as help/style.css. */
+@font-face { font-family: "Inter"; src: url("../fonts/Inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: swap }
+
+:root {
+  --gap: clamp(20px, 3.6vw, 56px);
+  --bar: 64px;
+  --menu: 0px;
+  scroll-padding-top: calc(var(--bar) + var(--menu) + 24px);
+}
+body { color: var(--text); font-size: 15.5px; line-height: 1.65; overflow-wrap: anywhere }
+summary { display: none }
+button, input { font: inherit; color: inherit; background: transparent; border: 0 }
+a { color: inherit; text-decoration: none }
+button, summary { cursor: pointer }
+
+/* header: lockup, label-type navigation, theme. The sunset datum is its floor. */
+header { position: sticky; top: 0; z-index: 3; background: var(--bg); border-bottom: 1px solid var(--line) }
+.bar, .layout { max-width: 1320px; margin-inline: auto; padding-inline: var(--gap) }
+.bar { display: flex; align-items: center; gap: 30px; height: calc(var(--bar) - 1px) }
+.bar .brand { margin-right: auto; border-radius: 6px }
+.bar .brand svg { height: 26px; width: auto }
+.bar > a:not(.brand) {
+  position: relative; display: flex; align-items: center; height: 100%;
+  font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim);
+  transition: color .2s var(--ease-out);
+}
+.bar > a:not(.brand):hover, .bar > a[aria-current] { color: var(--ink) }
+.bar > a[aria-current]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--blue); z-index: 1 }
+#theme {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--dim);
+}
+#theme:hover { color: var(--ink); border-color: var(--line-2) }
+#theme svg { width: 16px; height: 16px }
+#theme circle { stroke-width: 1.8 }
+
+/* layout */
+.layout {
+  display: grid; grid-template-columns: 264px minmax(0, 1fr); align-items: start;
+  gap: clamp(28px, 4.4vw, 72px); padding-top: 40px;
+}
+details { position: sticky; top: calc(var(--bar) + 32px); z-index: 1 }
+nav { display: flex; flex-direction: column; max-height: calc(100dvh - var(--bar) - 48px); font-size: 14px }
+.search-wrap { position: relative; flex: none; margin-bottom: 18px }
+nav input {
+  width: 100%; height: 40px; padding: 0 36px 0 14px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--lit);
+}
+nav input::placeholder { color: var(--faint) }
+nav input:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash) }
+kbd {
+  position: absolute; right: 10px; top: 10px; min-width: 20px; height: 20px; border: 1px solid var(--line-2); border-radius: 5px;
+  color: var(--dim); font: 500 11px/18px var(--mono); text-align: center; pointer-events: none;
+}
+.search-wrap:focus-within kbd, .search-wrap:has(input:not(:placeholder-shown)) kbd { display: none }
+nav h2 { margin: 0 10px 8px; font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint) }
+nav a { position: relative; display: block; padding: 6px 10px; border-radius: 7px; line-height: 1.4; color: var(--dim) }
+nav a:hover { color: var(--ink); background: var(--panel) }
+nav a[aria-current] { color: var(--ink); background: var(--panel); box-shadow: var(--lit) }
+nav a[aria-current]::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--blue) }
+.topics { flex: none; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line-2) transparent }
+.topics a { color: var(--ink); font-weight: 520 }
+.topic-group + .topic-group { margin-top: 18px }
+.toc-label { margin-top: 4px }
+.topics[hidden] + .toc-label, .topics:not([hidden]) ~ .sections h2 { display: none }
+.sections { flex: 1 1 auto; position: relative; overflow: auto; margin-inline: -4px; padding: 0 4px 4px; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent }
+.sections section { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px }
+.topics:not([hidden]) ~ .sections section { margin: 0; border-top: 0; padding: 0 }
+nav .h3 { padding-left: 24px; font-size: 13.5px }
+nav [role=status] { margin: 8px 10px; color: var(--faint) }
+
+/* the reading column */
+main { max-width: 76ch; min-width: 0; padding: 0 0 6rem }
+main > :first-child { margin-top: 0 }
+main p, main li { color: var(--text) }
+main a { color: var(--blue-text); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 38%, transparent); text-underline-offset: 3px }
+main a:hover { text-decoration-color: currentColor }
+main a[target=_blank]::after { content: "\2009\2197"; font-size: .8em }
+main :is(h1, h2, h3, h4) { color: var(--ink); text-wrap: balance }
+main h1 { font-size: clamp(30px, 3.4vw, 40px); line-height: 1.08; letter-spacing: -0.026em; font-weight: 640; margin: 0 0 22px }
+main h1 + p { font-size: 17px; color: var(--dim) }
+main h2 { font-size: 26px; line-height: 1.2; letter-spacing: -0.018em; font-weight: 620; margin: 2.4em 0 .7em; padding-top: 1.1em; border-top: 1px solid var(--line) }
+main h3 { font-size: 18px; line-height: 1.3; letter-spacing: -0.01em; font-weight: 620; margin: 2em 0 .5em }
+main h4 { font-size: 15.5px; font-weight: 620; margin: 1.6em 0 .4em }
+main :is(h1, h2, h3, h4):target { color: var(--blue-text) }
+main strong, main th { color: var(--ink); font-weight: 620 }
+main ul, main ol { padding-left: 1.4em }
+main li + li { margin-top: .45em }
+main li::marker { color: var(--faint) }
+main hr { border: 0; height: 1px; background: var(--line); margin: 2.5em 0 }
+
+/* code */
+code { font-family: var(--mono); font-size: .86em; font-feature-settings: "calt" 0 }
+:not(pre) > code { padding: .12em .36em; border-radius: 5px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); white-space: break-spaces }
+pre {
+  position: relative; overflow-x: auto; margin: 1.4em 0; padding: 16px 20px;
+  background: var(--well); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lit);
+  font-size: 14px; line-height: 1.6; color: var(--ink); scrollbar-width: thin;
+}
+pre code { font-size: 13.5px; overflow-wrap: normal }
+pre::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 2px; border-radius: 2px; background: var(--sunset); opacity: .8 }
+
+/* tables: a panel with a spaced uppercase header row */
+.table { overflow-x: auto; margin: 1.5em 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lit), var(--lift-1); scrollbar-width: thin }
+table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.55 }
+th { text-align: left; font-size: 11px; line-height: 1.3; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); background: var(--raised); border-bottom: 1px solid var(--line) }
+td, th { padding: 11px 14px; vertical-align: top; min-width: 8em }
+td { border-top: 1px solid var(--line); color: var(--text) }
+tr:first-child td { border-top: 0 }
+td:first-child { color: var(--ink) }
+td code { white-space: nowrap; overflow-wrap: normal }
+.align-left { text-align: left }
+.align-right { text-align: right }
+.align-center { text-align: center }
+
+/* callouts: Markdown blockquotes. The bar and the glyph carry it, not a coloured word. */
+blockquote {
+  position: relative; margin: 1.5em 0; padding: 14px 18px 14px 46px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lit);
+}
+blockquote::before {
+  content: "i"; position: absolute; left: 16px; top: 16px; width: 18px; height: 18px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--blue); color: var(--on-blue);
+  font: 700 11px/1 var(--mono);
+}
+blockquote > :first-child { margin-top: 0 }
+blockquote > :last-child { margin-bottom: 0 }
+
+@media (min-width: 801px) and (min-height: 541px) {
+  .topics { max-height: 58dvh; overflow-y: auto }
+}
+@media (max-width: 800px), (max-height: 540px) {
+  nav { display: block; overflow: auto; scroll-padding-top: 56px }
+  .search-wrap { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-bottom: 6px; margin-bottom: 12px }
+  .sections { overflow: visible }
+}
+@media (max-width: 800px) {
+  :root { --bar: 56px; --menu: 44px }
+  .bar { gap: 18px }
+  .bar .brand svg { height: 22px }
+  .layout { display: block; padding-top: 0 }
+  details { top: var(--bar); background: var(--bg); border-bottom: 1px solid var(--line); margin-inline: calc(var(--gap) * -1); padding-inline: var(--gap) }
+  summary { display: list-item; height: calc(var(--menu) - 1px); line-height: var(--menu); font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim) }
+  nav { max-height: 56dvh; padding-bottom: 12px }
+  nav input { font-size: 16px }
+  nav a { padding-block: 9px }
+  main { padding-top: 28px }
+  td, th { padding: 9px 10px }
+}
+@media (max-width: 420px) {
+  .bar { gap: 12px }
+  .bar > a:not(.brand) { letter-spacing: 0.08em }
+  .bar > a[href^="https:"] { display: none }
+  kbd { display: none }
+}
+@media print {
+  :root { color-scheme: light !important }
+  header, details, .skip { display: none }
+  .layout { display: block; padding: 0 }
+  main { max-width: none; padding: 0 }
+  pre { white-space: pre-wrap }
+  td, th { min-width: 0 }
+}

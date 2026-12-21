@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Subfloor Next — product sheet (A4)</title>
+<link rel="stylesheet" href="assets/brand.css">
+<style>
+  /* A4 at 96 dpi: 794 x 1123. Prints edge to edge; set margins to none in the print dialog. */
+  @page { size: A4; margin: 0; }
+  html { background: #d9dce4; }
+  body { background: transparent; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .page { width: 794px; height: 1123px; margin: 0 auto; background: #ffffff; color: var(--ink); position: relative; overflow: hidden; }
+  .page > * { position: absolute; }
+  @media print { html { background: #fff; } }
+
+  .lock { left: 56px; top: 52px; height: 50px; }
+  .tr { right: 56px; top: 72px; }
+  h1 { margin: 0; left: 56px; top: 140px; width: 600px; font-size: 41px; line-height: 1.06; letter-spacing: -0.032em; font-weight: 640; }
+  .lede { margin: 0; left: 56px; top: 244px; width: 520px; font-size: 15.5px; line-height: 1.52; color: var(--dim); }
+  .lede b { color: var(--ink); font-weight: 520; }
+
+  /* figure: the mark, read layer by layer. 5.4px per unit; the datum passes through the lowest slab's edge.
+     Leaders leave the right corner of each slab: 28 and 16 units above the datum. The third layer sits on the datum itself. */
+  .fig { left: 0; right: 0; top: 322px; height: 312px; --s: 5.4px; --d: 222px; }
+  .fig > * { position: absolute; }
+  .fig .under { left: 0; right: 0; top: var(--d); bottom: 0; background: #f1f3f8; }
+  .fig .line { left: 0; right: 0; top: calc(var(--d) - 0.75px); height: 1.5px; background: var(--sunset); }
+  .fig .mk { width: calc(64 * var(--s)); height: calc(64 * var(--s)); left: 56px; top: calc(var(--d) - 46 * var(--s)); }
+  .call { left: 420px; right: 52px; }
+  .call::before { content: ""; position: absolute; left: -52px; width: 40px; top: 5px; height: 1px; background: var(--line-2); }
+  .call .label { color: var(--ink); display: flex; gap: 10px; margin-bottom: 9px; }
+  .call .label small { font: inherit; color: var(--faint); }
+  .call p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--dim); white-space: nowrap; }
+  .call p b { color: var(--ink); font-weight: 600; }
+  .call.c1 { top: calc(var(--d) - 28 * var(--s) - 5px); }
+  .call.c2 { top: calc(var(--d) - 16 * var(--s) - 5px); }
+  .call.c3 { top: calc(var(--d) + 20px); }
+  .call.c3::before { display: none; }
+
+  .sec { left: 56px; right: 56px; }
+  .sec > .label { display: flex; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--ink); color: var(--ink); }
+  .sec > .label span { color: var(--faint); }
+  .how { top: 668px; }
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 22px; padding-top: 14px; }
+  .steps .code { color: var(--blue); display: block; margin-bottom: 8px; font-size: 11px; }
+  .steps div:last-child .code { color: var(--sunset-lo); }
+  .steps h3 { margin: 0 0 4px; font-size: 15px; font-weight: 630; letter-spacing: -0.01em; }
+  .steps p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--dim); }
+
+  .roles { top: 824px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 7.5px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  td:first-child { width: 96px; }
+  td:nth-child(2) { width: 132px; font-weight: 600; }
+  td:last-child { color: var(--dim); }
+  td .code { color: var(--blue); font-size: 11.5px; }
+
+  .inst { left: 56px; right: 56px; top: 1008px; display: flex; align-items: center; gap: 20px; }
+  .cmd { height: 44px; padding: 0 20px; display: inline-flex; align-items: center; border-radius: 10px; background: #131316; color: #ebebf0; font: 500 14px/1 var(--mono); box-shadow: 0 2px 0 #000; }
+  .cmd span { color: #f47b37; margin-right: 10px; }
+  .inst p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--dim); max-width: 330px; }
+  .foot { left: 56px; right: 56px; bottom: 34px; display: flex; justify-content: space-between; align-items: center; }
+  .foot img { height: 15px; }
+  .foot span { font-size: 11px; color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="page">
+  <img class="lock" src="svg/lockup-next-horizontal-on-light.svg" alt="Subfloor Next">
+  <span class="label tr">Product sheet</span>
+
+  <h1>A team of coding agents, on your own machines.</h1>
+  <p class="lede">Subfloor Next runs planners, developers and reviewers as one team. Work moves in sprints, and <b>a unit counts only when it has been verified.</b> It runs on hardware you own.</p>
+
+  <div class="fig">
+    <div class="under"></div>
+    <div class="line"></div>
+    <img class="mk" src="svg/mark-3d-display-on-light.svg" alt="">
+    <div class="call c1"><div class="label">The floor <small>What you see</small></div><p><b>Roles, not a swarm.</b> One job and a code each.</p></div>
+    <div class="call c2"><div class="label">The subfloor <small>What carries it</small></div><p><b>Sprints, with verification.</b> Reviewed, then checked.</p></div>
+    <div class="call c3"><div class="label">The structure <small>What it stands on</small></div><p><b>Your machines, your keys.</b> A vault. Your tailnet.</p></div>
+  </div>
+
+  <section class="sec how">
+    <div class="label">How work moves <span>One sprint</span></div>
+    <div class="steps">
+      <div><span class="code">PLN1</span><h3>Plan</h3><p>You describe the change. The planner turns it into a sprint of small units.</p></div>
+      <div><span class="code">DEV1 · DEV2</span><h3>Build</h3><p>Developers take a unit each and work in their own worktrees.</p></div>
+      <div><span class="code">REV1</span><h3>Review</h3><p>A reviewer reads every diff and sends back what does not hold.</p></div>
+      <div><span class="code">VERIFY</span><h3>Verify</h3><p>Test machines run it. You decide what merges.</p></div>
+    </div>
+  </section>
+
+  <section class="sec roles">
+    <div class="label">The team <span>Roles</span></div>
+    <table>
+      <tr><td><span class="code">PLN</span></td><td>Planner</td><td>Turns a request into a sprint and keeps the units small.</td></tr>
+      <tr><td><span class="code">DEV</span></td><td>Developer</td><td>Builds one unit at a time, in its own worktree.</td></tr>
+      <tr><td><span class="code">REV</span></td><td>Reviewer</td><td>Reads the diff. Passes it or sends it back.</td></tr>
+      <tr><td><span class="code">ADM · OPS</span></td><td>Admin and Ops</td><td>Set up the install and look after the machines it runs on.</td></tr>
+    </table>
+  </section>
+
+  <div class="inst">
+    <div class="cmd"><span>$</span>./scripts/subfloor setup</div>
+    <p>One script, run from the repository. It finishes with an address to open.</p>
+  </div>
+  <div class="foot"><img src="svg/lockup-compact-next-on-light.svg" alt="Subfloor Next"><span>Self-hosted. Second generation.</span></div>
+</div>
+</body>
+</html>

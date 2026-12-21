@@ -13,6 +13,7 @@
   import { matches } from './search'
   import { featureLabel, reference } from './references'
   import { workLabel } from './delivery'
+  import { Button } from './lib/ui'
 
   let { initial, close }: { initial?: number; close: () => void } = $props()
   const project = untrack(() => ws.project!.id)
@@ -131,12 +132,12 @@
         {#if active(current.state)}
           <div class="actions">
             {#if confirm}
-              <button class="btn" disabled={stopping} onclick={() => confirm = false}>Keep running</button>
-              <button class="btn danger" disabled={stopping} onclick={() => stop(current!.id)}>Confirm stop</button>
+              <Button disabled={stopping} onclick={() => confirm = false}>Keep running</Button>
+              <Button variant="danger" disabled={stopping} onclick={() => stop(current!.id)}>Confirm stop</Button>
             {:else}
-              <button class="btn danger" disabled={current.cancel_requested} onclick={() => confirm = true}>
+              <Button variant="danger" disabled={current.cancel_requested} onclick={() => confirm = true}>
                 {current.cancel_requested ? 'Stopping…' : 'Stop job'}
-              </button>
+              </Button>
             {/if}
           </div>
         {/if}

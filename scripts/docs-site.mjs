@@ -5,7 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildGuide } from './feature-guide.mjs'
 import { buildPublishedHelp } from '../web/build-help.mjs'
-import { landing } from './docs/landing.mjs'
+import { landing, lockup } from './docs/landing.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const read = file => readFileSync(join(root, file))
@@ -32,14 +32,17 @@ function emit(name, content) {
 
 try {
   emit('.nojekyll', '')
-  emit('index.html', landing({ version, base, read, emit }))
-  emit('index.css', read('scripts/docs/index.css'))
-  emit('index.js', read('scripts/docs/index.js'))
-  emit('share.png', read('scripts/docs/share.png'))
+  const repo = 'https://github.com/jedbjorn/subfloor-next'
+  const site = name => read('scripts/docs/' + name)
+  emit('index.html', landing({ version, base, read }))
+  emit('index.css', Buffer.concat([site('tokens.css'), site('home.css')]))
+  for (const name of ['index.js', 'theme.js', 'mark3d.js', 'motion.js', 'share.png']) emit(name, site(name))
+  emit('favicon.svg', site('brand/favicon.svg'))
   for (const [family, name] of [['inter', 'Inter'], ['jetbrains-mono', 'JetBrainsMono']]) {
     emit('fonts/' + name + '.woff2', read('web/node_modules/@fontsource-variable/' + family + '/files/' + family + '-latin-wght-normal.woff2'))
     emit('fonts/' + name + '.txt', read('web/public/licenses/' + family + '.txt'))
   }
+  // The app's own icon, linked from the desktop client's README.
   emit('mark.svg', read('web/public/mark.svg'))
   // The downloaded guide stays self-contained. The hosted edition links back to the product.
   emit('guide/index.html', html.replace('href="#guide" class="brand"', 'href="../index.html" class="brand"'))
@@ -53,7 +56,8 @@ try {
     }
   }
   for (const [file, value] of previews) emit('guide/' + file, value)
-  for (const [file, value] of buildPublishedHelp(previews, html)) emit('help/' + file, value)
+  const style = Buffer.concat([site('tokens.css'), site('help.css')]).toString()
+  for (const [file, value] of buildPublishedHelp(previews, html, { lockup: lockup(read), repo, style })) emit('help/' + file, value)
   if (existsSync(destination)) {
     if (!existsSync(join(destination, '.nojekyll'))) throw Error('Unexpected contents in dist/docs-site')
     rmSync(destination, { recursive: true })

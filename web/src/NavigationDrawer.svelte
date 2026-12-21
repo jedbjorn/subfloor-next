@@ -16,6 +16,7 @@
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
+  import { SectionLabel } from './lib/ui'
 
   let { close, add, invite }: {
     close: () => void
@@ -77,7 +78,7 @@
     </button>
     <section>
       <div class="row heading">
-        <h3 class="eyebrow grow">Projects</h3>
+        <SectionLabel as="h3" class="grow">Projects</SectionLabel>
         {#if ws.data?.is_owner}
           <button class="link add" onclick={add}><Plus size={16}/> Add project</button>
         {/if}
@@ -145,11 +146,13 @@
   .entry, .project {
     display: flex; align-items: center; justify-content: flex-start;
     gap: 11px; width: 100%; padding: 10px 11px; min-height: 42px;
-    border-radius: 8px; color: var(--soft); text-decoration: none; font-size: 13px;
+    border: 1px solid transparent; border-radius: 9px; color: var(--dim); text-decoration: none; font-size: 14px; font-weight: 500;
     text-align: left;
   }
-  .entry:hover, .project:hover { background: var(--hover); color: var(--ink) }
-  .entry[aria-current], .project[aria-current] { background: var(--selection); color: var(--accent) }
+  .entry:hover, .project:hover { color: var(--ink) }
+  .entry[aria-current], .project[aria-current] {
+    background: var(--raised); border-color: var(--line); color: var(--ink); box-shadow: var(--lit), var(--lift-1);
+  }
   .heading { margin-bottom: 10px }
   .add { min-height: 28px }
   .search { position: relative; display: flex; align-items: center; min-width: 0; color: var(--dim); margin-bottom: 10px }

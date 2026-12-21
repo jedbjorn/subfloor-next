@@ -26,13 +26,6 @@ export const glyphs = {
 } as const
 export type Glyph = keyof typeof glyphs | 'working'
 
-/** The flat mark on its 32 grid, as three bands: the working indicator. */
-export const mark = {
-  l3: 'M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z',
-  l2: 'M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z',
-  l1: 'M1 8.5L16 1L31 8.5L16 16Z',
-}
-
 /** Solid sign shapes. The shape is the kind of thing: a triangle is waiting
  *  on you, a stop sign is blocked. The disc is not a status; it stays
  *  available as a shape for the header count. */

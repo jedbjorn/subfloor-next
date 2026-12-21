@@ -152,7 +152,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 
 | ID | Status | Requirement | Where to find it | How to check it and what remains |
 | --- | --- | --- | --- | --- |
-| D01 | Available | Choose where to test during onboarding. | Add project → dev environment | Use the server itself or a tailnet device tagged `tag:sf-test`, VMs included. Local means the server hosting the project. |
+| D01 | Available | Choose where to test during onboarding. | Add project → dev environment | Use the server itself or a tailnet device tagged tag:sf-test, VMs included. Local means the server hosting the project. |
 | D02 | Available | Change the dev target as the project grows. | Admin → Environments → Configure or Use for dev | Move from local to another assigned target. Keep the saved check and required add-ons with each project environment. |
 | D03 | Available | Support several machines per project and projects per machine. | Admin → Server | Inspect project assignments before changing a shared machine. A stale environment revision cannot silently verify on a different target. |
 | D04 | Available | Separate availability from readiness. | Admin → Environments → Check | Look for a fresh observation, a paired runner, required tools and a saved command. Readiness alone never proves a candidate passed. |
@@ -180,7 +180,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | A01 | Partial | Start account setup inside the app through supported flows. | Onboarding → Check connections or Settings → Connections | Local actions use the installed Tailscale, Codex, Claude Code and GitHub tools. Claude Code also warns seven days before its sign-in ends. Remote clients cannot launch server sign-ins. |
 | A02 | Partial | Access the shared server securely over Tailscale. | Settings → Connections → Remote access | Pair the owner and host, then configure Serve to the loopback proxy port. Authenticated proxy fixtures cover identity and origin checks. A live tailnet pilot remains open. |
 | A03 | Available | Link device tagging documentation from setup and Admin. | Add environment → Tailscale device → circled i | Open the public device guide in a browser and return to your unsaved settings. Personal devices keep user identity. Dev machines and test boxes use tag:sf-test; tag:sf-prod devices are listed as Production and never used. |
-| A04 | Partial | Discover and connect dev devices. | Admin → Environments → Add environment → New Tailscale device | `tag:sf-test` peers can populate machine details. Verify the SSH alias and pair the runner independently. Discovery has been tested with fixtures. |
+| A04 | Partial | Discover and connect dev devices. | Admin → Environments → Add environment → New Tailscale device | tag:sf-test peers can populate machine details. Verify the SSH alias and pair the runner independently. Discovery has been tested with fixtures. |
 | A05 | Partial | Keep provider credentials and access separate for each member. | Connections and CLI profile | Members use separate CLI homes and a missing login blocks work. A shared Unix account still requires trusted collaborators. This is unsuitable for mutually untrusted tenants. |
 | A06 | Available | Support a browser or terminal Admin workflow. | Chats → ADM or OPS, Admin, cli admin or ops | A project admin can manage assigned dev targets through ADM. The server owner can enroll or offer shared machines through DevOps. Inspect the result in chat or the CLI. Ask gives project advice. Manage can change settings. |
 

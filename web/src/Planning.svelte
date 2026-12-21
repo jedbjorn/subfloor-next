@@ -14,6 +14,7 @@
   import AskSplit from './AskSplit.svelte'
   import type { Stream } from './planning'
   import Flags from './Flags.svelte'
+  import { Button } from './lib/ui'
 
   let tab = $derived(ws.route.tab)
   let stream = $derived(ws.plan.streams.find(s => s.id === ws.route.stream))
@@ -62,13 +63,13 @@
   {/snippet}
   {#snippet actions()}
     {#if tab === 'Docs'}
-      <button class="btn" onclick={() => ws.navigate({ outputs: '1', doc: undefined })}>My outputs</button>
+      <Button onclick={() => ws.navigate({ outputs: '1', doc: undefined })}>My outputs</Button>
     {/if}
     {#if tab === 'Roadmap'}
-      <button class="btn secondary-icon" title="New stream" aria-label="New stream" onclick={() => editor = 'new'}>
-        <GitBranchPlus size={15}/><span class="secondary-label">New stream</span></button>
+      <Button class="secondary-icon" title="New stream" aria-label="New stream" onclick={() => editor = 'new'}>
+        <GitBranchPlus size={15}/><span class="secondary-label">New stream</span></Button>
     {/if}
-    <button class="btn primary" onclick={newItem}><Plus size={16}/> {labels}</button>
+    <Button variant="primary" onclick={newItem}><Plus size={16}/> {labels}</Button>
   {/snippet}
   {#if stream}
     <div class={['scope row wrap', { reading: tab === 'Docs' && !!ws.route.doc }]}>
@@ -92,11 +93,11 @@
       </div>
       {#if tab === 'Roadmap' && !children.length}
         {#if ws.project!.mode === 'team' && features.length >= 2}
-          <button class="btn compact" aria-label="Ask PLN to suggest a split" onclick={() => asking = stream}>
+          <Button size="sm" aria-label="Ask PLN to suggest a split" onclick={() => asking = stream}>
             <ClipboardList size={14}/><span>Ask PLN<span class="detail">{' to suggest a split'}</span></span>
-          </button>
+          </Button>
         {/if}
-        <button class="btn compact" onclick={() => editor = 'split'}><Split size={14}/> Split stream</button>
+        <Button size="sm" onclick={() => editor = 'split'}><Split size={14}/> Split stream</Button>
       {/if}
     </div>
   {/if}

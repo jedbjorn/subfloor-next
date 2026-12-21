@@ -42,12 +42,16 @@
     padding: 0;
     border-radius: 14px;
     background: var(--panel);
-    border: 1px solid var(--edge);
-    box-shadow: var(--shadow);
+    border: 1px solid var(--line-2);
+    box-shadow: var(--lit), var(--lift-2);
     width: min(520px, 94vw);
     max-height: 92dvh;
   }
-  dialog::backdrop { background: #07070ab8 }
+  /* The scrim is the one place a surface is see-through: the work stays in view behind it. */
+  dialog::backdrop { background: var(--scrim) }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open], dialog[open]::backdrop { animation: sf-fade .16s var(--ease-out) }
+  }
   dialog.large { width: min(1500px,96vw); height: 92dvh }
   .content { display: flex; flex-direction: column; max-height: calc(92dvh - 2px); height: 100% }
   .bar { padding: 12px 14px 12px 22px; border-bottom: 1px solid var(--line); flex: none }
@@ -59,7 +63,8 @@
     height: 100dvh; max-height: 100dvh;
   }
   dialog.drawer.left { margin: 0 auto 0 0; border-left: none; border-right: 1px solid var(--edge) }
-  .drawer::backdrop { background: rgb(5 6 8 / .34) }
+  /* A drawer leaves the page readable beside it: a lighter scrim. */
+  .drawer::backdrop { background: color-mix(in srgb, var(--scrim) 46%, transparent) }
   .drawer > .content { max-height: 100dvh }
   .drawer > .content > .body { overscroll-behavior: contain; padding-bottom: max(24px,env(safe-area-inset-bottom)) }
   @media (max-width: 600px) {

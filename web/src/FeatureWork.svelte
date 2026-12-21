@@ -9,6 +9,7 @@
   import { workLabel } from './delivery'
   import RunStatus from './RunStatus.svelte'
   import StartSprint from './StartSprint.svelte'
+  import { Button } from './lib/ui'
   let { feature }: {feature:Feature} = $props()
   let sprint = $state(false)
   let team = $derived(ws.project!.mode === 'team')
@@ -18,10 +19,10 @@
 <section>
   <div class="row wrap">
     <h3 class="grow">Work on this feature</h3>
-    <button type="button" class="btn" onclick={() => ws.newChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</button>
+    <Button type="button" onclick={() => ws.newChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</Button>
     {#if team}
-      <button type="button" class="btn" onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</button>
-      <button type="button" class="btn primary" onclick={() => sprint = true}><Play size={14}/> Start sprint</button>
+      <Button type="button" onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</Button>
+      <Button type="button" variant="primary" onclick={() => sprint = true}><Play size={14}/> Start sprint</Button>
     {/if}
   </div>
   <p class="dim small">

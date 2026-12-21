@@ -6,6 +6,7 @@
   import { compact } from './viewport.svelte'
   import type { Role, Run } from './api'
   import { describeLead, models, providers, workloads, type Provider, type Selection, type Workload } from './models.svelte'
+  import { Button } from './lib/ui'
 
   let { role, action = false, selection = $bindable(), sprint = false, build = false, inlineChat = false, previous, editing = $bindable(false) }:
     { role: Role; action?: boolean; selection: Selection; sprint?: boolean; build?: boolean; inlineChat?: boolean; previous?: Run; editing?: boolean } = $props()
@@ -95,9 +96,9 @@
       Pin this lead{provider !== 'opencode' && (preset.alternate || current.alternate) ? ' without fallback' : ''}.{previous ? ' Switching shares recent chat history.' : ''}
     </p>
     <div class="actions">
-      {#if inline}<button class="btn" type="button" onclick={() => editing = false}>Cancel edit</button>{/if}
-      <button class="btn" type="button" disabled={!!preset.issue} onclick={() => apply(true)}>Follow preset</button>
-      <button class="btn primary" type="button" disabled={!!issue || !!models.issue(role, provider, model)} onclick={() => apply()}>Apply to {scope}</button>
+      {#if inline}<Button type="button" onclick={() => editing = false}>Cancel edit</Button>{/if}
+      <Button type="button" disabled={!!preset.issue} onclick={() => apply(true)}>Follow preset</Button>
+      <Button variant="primary" type="button" disabled={!!issue || !!models.issue(role, provider, model)} onclick={() => apply()}>Apply to {scope}</Button>
     </div>
   </div>
 {/snippet}

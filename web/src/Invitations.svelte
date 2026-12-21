@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, message, type Invitation } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { Button, Card } from './lib/ui'
   let { close }: { close?: () => void } = $props()
   let error = $state('')
   let busy = $state(false)
@@ -26,14 +27,14 @@
 <div class="invitations">
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#each ws.data!.invitations.filter(i => !declined.includes(i.id)) as invite (invite.id)}
-    <div class="surface record">
+    <Card pad>
       <h2>{invite.name}</h2>
       <p class="dim">{invite.invited_by} invited you to join as {invite.role === 'admin' ? 'a project admin' : 'a user'}.</p>
       <div class="actions">
-        <button class="btn" disabled={busy} onclick={() => reply(invite, 'decline')}>Decline</button>
-        <button class="btn primary" disabled={busy} onclick={() => reply(invite, 'join')}>Join project</button>
+        <Button disabled={busy} onclick={() => reply(invite, 'decline')}>Decline</Button>
+        <Button variant="primary" disabled={busy} onclick={() => reply(invite, 'join')}>Join project</Button>
       </div>
-    </div>
+    </Card>
   {:else}
     <p class="dim">No pending invitations.</p>
   {/each}

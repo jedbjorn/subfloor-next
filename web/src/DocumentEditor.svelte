@@ -9,6 +9,7 @@
   import { featureFor, openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
+  import { Button, Segmented } from './lib/ui'
 
   let { doc, restore, source, feature, close, saved }: {
     doc?: SavedDoc
@@ -92,10 +93,10 @@
       {/if}
       <div class="row wrap">
         <input class="grow title" data-focus required maxlength="240" aria-label="Document title" placeholder="Document title" bind:value={title}/>
-        <div class="segments" role="group" aria-label="Document type">
+        <Segmented label="Document type">
           <button type="button" aria-pressed={kind === 'doc'} onclick={() => kind = 'doc'}>Document</button>
           <button type="button" aria-pressed={kind === 'spec'} onclick={() => kind = 'spec'}>Spec</button>
-        </div>
+        </Segmented>
       </div>
       <div class="row wrap">
         <div class="grow">
@@ -104,10 +105,10 @@
             {#each ws.plan.features as f}<option value={f.id}>{featureLabel(f)}</option>{/each}
           </RecordPicker>
         </div>
-        <div class="segments" role="group" aria-label="Markdown editor">
+        <Segmented label="Markdown editor">
           <button type="button" aria-pressed={!preview} onclick={() => preview = false}>Write</button>
           <button type="button" aria-pressed={preview} onclick={() => preview = true}>Preview</button>
-        </div>
+        </Segmented>
       </div>
     </div>
     {#if preview}
@@ -125,18 +126,18 @@
       {#if existing}
         <label class="row"><input type="checkbox" bind:checked={retired}/> Retired</label>
       {/if}
-      <button type="button" class="btn" onclick={cancel}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={!title.trim() || !body.trim() || busy || stale || !!missing}>
+      <Button type="button" onclick={cancel}>Cancel</Button>
+      <Button type="submit" variant="primary" disabled={!title.trim() || !body.trim() || busy || stale || !!missing}>
         {existing ? 'Save changes' : 'Save document'}
-      </button>
+      </Button>
     </footer>
   </form>
 </Dialog>
 {#if confirm}
   <Dialog title="Discard unsaved edits?" close={() => confirm = false}>
     <div class="actions">
-      <button class="btn" onclick={() => confirm = false}>Keep editing</button>
-      <button class="btn danger" onclick={close}>Discard edits</button>
+      <Button onclick={() => confirm = false}>Keep editing</Button>
+      <Button variant="danger" onclick={close}>Discard edits</Button>
     </div>
   </Dialog>
 {/if}

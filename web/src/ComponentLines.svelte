@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, message } from './api'
   import type { ComponentLine } from './environments'
+  import { Button } from './lib/ui'
 
   // One line per program the host keeps on this machine. The owner can Use
   // a newer release; patches of desktop control are adopted automatically.
@@ -35,9 +36,9 @@
     {#if owner && line.newer}
       <div class="row wrap newer">
         <span class="grow">Newer: {line.program} {line.newer}</span>
-        <button class="btn" disabled={busy || !!using} onclick={() => use(line)}>
+        <Button disabled={busy || !!using} onclick={() => use(line)}>
           {using === line.id ? 'Downloading…' : 'Use ' + line.newer}
-        </button>
+        </Button>
       </div>
     {/if}
     {#if error && using === '' }<span class="warn" role="alert">{error}</span>{/if}
