@@ -3,7 +3,7 @@
   import type { ComponentLine } from './environments'
 
   // One line per program the host keeps on this machine. The owner can Use
-  // a newer minor or major release; patches are adopted automatically.
+  // a newer release; patches of desktop control are adopted automatically.
   let { lines, owner, busy, checked }: {
     lines: ComponentLine[]; owner: boolean; busy: boolean; checked: () => void
   } = $props()
@@ -31,6 +31,7 @@
     </div>
     {#if line.message}<span class="dim">{line.message}</span>{/if}
     {#if owner && line.download}<span class="warn">{line.download}</span>{/if}
+    {#if owner && line.note}<span class="dim">{line.note}</span>{/if}
     {#if owner && line.newer}
       <div class="row wrap newer">
         <span class="grow">Newer: {line.program} {line.newer}</span>
