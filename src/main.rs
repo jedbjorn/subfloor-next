@@ -1,6 +1,7 @@
 mod acceptance;
 mod admin;
 mod api;
+mod attention;
 mod auth;
 mod background;
 mod checkin;
@@ -246,6 +247,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(documentation_routes())
         .merge(acceptance::routes())
         .merge(admin::routes())
+        .merge(attention::routes())
         .merge(background::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())

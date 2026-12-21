@@ -8,10 +8,10 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
   import X from '@lucide/svelte/icons/x'
-  import CircleAlert from '@lucide/svelte/icons/circle-alert'
-  import CircleCheck from '@lucide/svelte/icons/circle-check'
-  import LoaderCircle from '@lucide/svelte/icons/loader-circle'
-  import { api, type Project, type ProjectBadge } from './api'
+  import type { Project } from './api'
+  import { highest, levelLabels } from './attention'
+  import { attention } from './attention.svelte'
+  import Badge from './Badge.svelte'
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
@@ -26,40 +26,10 @@
   let input = $state<HTMLInputElement>()
   let projects = $derived((ws.data?.projects ?? []).filter(p =>
     matches(query, p.name, p.path, p.shared ? 'Shared' : 'Personal')))
-  let badges = $state.raw<Record<string, ProjectBadge>>({})
-  let loading = $state(false)
-  let statusError = $state(false)
   let user = $derived(ws.data?.user)
-  let badgesFor: string | undefined
-
-  $effect(() => {
-    // Refresh on drawer open and when new workspace state arrives.
-    if (!ws.receivedAt || !user || ws.stale) {
-      badges = {}
-      badgesFor = undefined
-      loading = false
-      statusError = !!user && ws.stale
-      return
-    }
-    if (badgesFor !== user) {
-      badges = {}
-      badgesFor = user
-    }
-    const controller = new AbortController()
-    loading = true
-    statusError = false
-    void api<Record<string, ProjectBadge>>('/project-badges', undefined, controller.signal).then(result => {
-      if (!controller.signal.aborted) badges = result
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        badges = {}
-        statusError = true
-      }
-    }).finally(() => {
-      if (!controller.signal.aborted) loading = false
-    })
-    return () => controller.abort()
-  })
+  let levels = $derived(attention.levels)
+  // Activity from a reconnecting workspace may be out of date.
+  let statusError = $derived(!!user && (ws.stale || attention.failed))
 
   function selected(project: Project) {
     return !ws.route.global && !ws.route.ops && ws.project?.id === project.id
@@ -88,8 +58,13 @@
 
 <Dialog title="Navigation" drawer="left" {close}>
   <div class="navigation">
-    <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={goGlobal}>
-      <Settings2 size={17}/> Global settings
+    <button class="entry" aria-current={ws.route.global ? 'page' : undefined} onclick={goGlobal}
+      aria-describedby={levels.settings === 'none' ? undefined : 'global-settings-status'}>
+      <Settings2 size={17}/><span class="grow">Global settings</span>
+      {#if levels.settings !== 'none'}
+        <Badge kind="settings" level={levels.settings} decorative/>
+        <span id="global-settings-status" hidden>{levelLabels[levels.settings]}</span>
+      {/if}
     </button>
     <section>
       <div class="row heading">
@@ -109,7 +84,7 @@
       {#if statusError}
         <p class="small dim activity-message" role="status">Project activity unavailable</p>
       {/if}
-      <div class="list" aria-busy={loading}>
+      <div class="list" aria-busy={attention.loading}>
         {#each projects as p (p.id)}
           <button class="project" aria-current={selected(p) ? 'true' : undefined} onclick={() => switchTo(p)}>
             <FolderGit2 size={20} class={selected(p) ? 'accent' : 'dim'}/>
@@ -117,12 +92,15 @@
               <span class="project-name">{p.name}</span>
               <small class="truncate dim" title={p.path}>{p.shared ? 'Shared' : 'Personal'} · {p.path}</small>
             </span>
-            {#if badges[p.id] === 'attention'}
-              <span class="project-status warn" role="img" aria-label="Needs attention" title="Needs attention"><CircleAlert size={18}/></span>
-            {:else if badges[p.id] === 'running'}
-              <span class="project-status accent" role="img" aria-label="Running" title="Running"><LoaderCircle size={18} class="spin"/></span>
-            {:else if badges[p.id] === 'finished'}
-              <span class="project-status good" role="img" aria-label="Finished" title="Finished"><CircleCheck size={18}/></span>
+            {#if !ws.stale}
+              {const activity = $derived(levels.activity[p.id] ?? 'none')}
+              {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
+              {#if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}
+                <Badge kind="settings" level={tokens} label={tokens === 'red' ? 'Token needs attention now' : 'Token expires soon'}/>
+              {:else if activity !== 'none'}
+                <Badge kind="project" level={activity}
+                  label={activity === 'amber' ? 'Needs attention' : activity === 'blue' ? 'Running' : 'Finished'}/>
+              {/if}
             {/if}
           </button>
         {:else}
@@ -174,9 +152,6 @@
   .project-text { display: grid; gap: 3px }
   .project-name { font-weight: 560; line-height: 1.4; overflow-wrap: anywhere }
   .project small { display: block; font-size: 11px }
-  .project-status { display: grid; place-items: center; flex: none; width: 22px; height: 22px }
-  .project-status.warn :global(svg) { color: #694300; fill: #ffda55; stroke-width: 2.2 }
-  .project-status.warn :global(circle) { stroke: #b88208; stroke-width: 1.4 }
   .activity-message, .empty-list { padding: 5px 11px }
   .invitations { margin-top: 8px }
   .server { border-top: 1px solid var(--line); padding-top: 14px }

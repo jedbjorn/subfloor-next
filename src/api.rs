@@ -67,7 +67,8 @@ pub async fn status(State(app): State<App>, Extension(Operator(login)): Actor) -
 }
 
 // Personal project badges use Check in's latest-turn and dismissal rules.
-// Only the drawer requests these summaries, independently of state polling.
+// The drawer and its notification dot request these summaries, throttled and
+// independently of state polling.
 pub async fn project_badges(State(app): State<App>, Extension(Operator(login)): Actor) -> Api {
     let result = sqlx::query_scalar::<_, Value>(
         "WITH signals AS (

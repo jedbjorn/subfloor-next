@@ -17,10 +17,15 @@
   import { api, message } from './api'
   import { profiles, styles } from './converter/options'
   import { workspace as ws } from './workspace.svelte'
+  import Badge from './Badge.svelte'
+  import { levelLabels, type Level } from './attention'
+  import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
   let globalSection = $state<'general' | 'connections' | 'vault'>('general')
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
+  let areas = $derived({ ...attention.levels.areas,
+    tokens: (ws.project && attention.levels.projectSettings[ws.project.id]) || 'none' } as Record<string, Level>)
   let theme = $state(ws.data!.preferences.theme)
   let profile = $state(ws.data!.preferences.profile)
   let style = $state(ws.data!.preferences.style)
@@ -50,6 +55,12 @@
   }
 </script>
 
+{#snippet flag(area: string)}
+  {#if areas[area] !== 'none'}
+    <Badge kind="settings" size="inline" level={areas[area]} decorative/>
+    <span id={'settings-' + area + '-status'} hidden>{levelLabels[areas[area]]}</span>
+  {/if}
+{/snippet}
 {#snippet sections()}
   <div class="page-tools">
     <div class="segments" role="group" aria-label="Settings sections">
@@ -60,9 +71,11 @@
         <button aria-pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</button>
         <button aria-pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</button>
       {/if}
-      <button aria-pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}>Connections</button>
+      <button aria-pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
+        aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</button>
       {#if ws.data!.is_owner}
-        <button aria-pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}>Tokens</button>
+        <button aria-pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
+          aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</button>
       {/if}
     </div>
   </div>
@@ -93,9 +106,11 @@
       <div class="page-tools">
         <div class="segments" role="group" aria-label="Global settings sections">
           <button aria-pressed={globalSection === 'general'} onclick={() => globalSection = 'general'}>General</button>
-          <button aria-pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}>Connections</button>
+          <button aria-pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}
+            aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</button>
           {#if ws.data!.is_owner}
-            <button aria-pressed={globalSection === 'vault'} onclick={() => globalSection = 'vault'}>Vault</button>
+            <button aria-pressed={globalSection === 'vault'} onclick={() => globalSection = 'vault'}
+              aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</button>
           {/if}
         </div>
       </div>

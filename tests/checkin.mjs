@@ -75,6 +75,7 @@ const fits = async (width, height = 844) => {
   }
 }
 let reads = 0, states = 0, badgeReads = 0
+const started = Date.now()
 const posts = [], repositories = []
 page.on('request', req => {
   if (req.url().endsWith('/api/check-in')) reads++
@@ -144,7 +145,8 @@ try {
   console.log('✓ Tray check-in preserves the composer, existing drawer, model editor and DevOps view')
   // Both projects are visible to the owner, but their activity belongs to
   // different conversations. Switching via navigation preserves the draft.
-  assert.equal(badgeReads, 0)
+  // The closed drawer's dot reads badges at most once per 15 seconds.
+  assert(badgeReads >= 1 && badgeReads <= 1 + Math.ceil((Date.now() - started) / 15_000), 'badge reads ' + badgeReads)
   await openNavigation()
   await badge('Calculator', 'Needs attention').waitFor()
   await badge('Invoice export', 'Running').waitFor()
