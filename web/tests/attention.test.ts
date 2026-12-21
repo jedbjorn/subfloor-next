@@ -22,7 +22,7 @@ test('project activity maps into the shared levels', () => {
 
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
-  assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none' },
+  assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none' },
     activity: { a: 'none', b: 'none' }, projectSettings: {} })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
@@ -31,13 +31,19 @@ test('the drawer rolls up projects and settings', () => {
   const running = rollup({ a: 'running' }, [soon])
   assert.equal(running.drawer, 'amber')
   assert.equal(running.settings, 'amber')
-  assert.deepEqual(running.areas, { connections: 'amber', vault: 'none' })
+  assert.deepEqual(running.areas, { connections: 'amber', vault: 'none', research: 'none' })
 
   const now: AttentionItem = { area: 'vault', source: 'vault-expiry', level: 'red', until: 1 }
   const broken = rollup({ a: 'attention' }, [soon, now])
   assert.equal(broken.drawer, 'red')
   assert.equal(broken.settings, 'red')
-  assert.deepEqual(broken.areas, { connections: 'amber', vault: 'red' })
+  assert.deepEqual(broken.areas, { connections: 'amber', vault: 'red', research: 'none' })
+
+  const paused: AttentionItem = { area: 'research', source: 'research-not-ready', level: 'amber' }
+  const waiting = rollup({}, [paused])
+  assert.equal(waiting.settings, 'amber')
+  assert.equal(waiting.drawer, 'amber')
+  assert.deepEqual(waiting.areas, { connections: 'none', vault: 'none', research: 'amber' })
   assert.equal(broken.activity.a, 'amber')
 })
 
@@ -45,7 +51,7 @@ test('project tokens stay with their project, out of Global settings', () => {
   const token: AttentionItem = { area: 'tokens', source: 'vault-expiry', level: 'red', project: 'a' }
   const result = rollup({ a: 'finished', b: 'idle' }, [token, { ...token, level: 'amber' }])
   assert.equal(result.settings, 'none')
-  assert.deepEqual(result.areas, { connections: 'none', vault: 'none' })
+  assert.deepEqual(result.areas, { connections: 'none', vault: 'none', research: 'none' })
   assert.deepEqual(result.projectSettings, { a: 'red' })
   assert.equal(result.drawer, 'red')
 })

@@ -19,7 +19,8 @@
     local: boolean; entries: Entry[]; kinds: Kind[]
   }
 
-  let { project }: { project?: string } = $props()
+  /** Open the add form for this kind once the listing loads (Research → Add key). */
+  let { project, add }: { project?: string; add?: string } = $props()
   let data = $state.raw<Listing>()
   let busy = $state(false)
   let error = $state('')
@@ -160,7 +161,13 @@
     } catch (e) { error = message(e) }
   }
   const tick = setInterval(() => { clock = Date.now() }, 30_000)
-  onMount(() => { void load() })
+  onMount(async () => {
+    await load()
+    if (add && data?.state !== 'locked' && kinds.some(k => k.kind === add)) {
+      open({ mode: 'add' })
+      form.kind = add
+    }
+  })
   onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) if (id !== 'clipboard') hide(id) })
 </script>
 
@@ -234,7 +241,7 @@
   {:else if data.state !== 'locked'}
     <section class="surface record empty">
       <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
-      <p>Integrated keys (AI providers for OpenCode, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+      <p>Integrated keys (AI providers for OpenCode, search clients for research, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
     </section>
   {/if}
 {/if}
