@@ -448,7 +448,7 @@ fi
 # A first start stores another port when 39170 was taken.
 sf_port
 if ! "$dry"; then
-    if [[ $SF_PORT != 39170 && $SF_PORT_DEFAULT == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
+    if [[ $SF_PORT != 39170 && ${SF_PORT_DEFAULT:-} == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
     if "$changed"; then
         if "$adopted"; then say "Using the existing build."; fi
     else

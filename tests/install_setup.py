@@ -260,6 +260,9 @@ def builds(commands):
     expect(alone, 0, [HEADLESS, "Using the existing build.", *tail, "Open http://127.0.0.1:39170 on this machine."])
     assert alone[3][".local/tailnet-calls"] == [], alone
     expect(run("--no-tailnet", "--operators", commands=local), 2, [USAGE])
+    # A port chosen with SF_PORT is used as it is.
+    chosen = run("--yes", "--no-tailnet", commands=local, prepare=checkout(100), extra_env={"SF_PORT": "39555"})
+    expect(chosen, 0, [HEADLESS, "Using the existing build.", *tail, "Open http://127.0.0.1:39555 on this machine."])
     # A taken local port is claimed once and said in one line.
     moved = run("--yes", "--no-tailnet", commands=local, prepare=checkout(100, flags=("taken",)))
     expect(moved, 0, [HEADLESS, "Subfloor uses local port 39172 on this server.", "Using the existing build.", *tail,
