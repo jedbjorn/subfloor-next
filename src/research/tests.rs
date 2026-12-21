@@ -142,3 +142,19 @@ fn titles_are_one_short_line() {
     let t = title(&long);
     assert!(t.chars().count() <= 80 && t.ends_with('…'));
 }
+
+/// The web client shows a receipt's failure by its code; its sentences must
+/// stay the server's.
+#[test]
+fn web_failure_sentences_match_the_server() {
+    let client = include_str!("../../web/src/research.ts");
+    for f in Failure::ALL {
+        let line = format!("  {}: {},", f.code(), serde_json::json!(f.message()));
+        let quoted = line.replace('"', "'");
+        assert!(
+            client.contains(&line) || client.contains(&quoted),
+            "web/src/research.ts lacks {line}"
+        );
+    }
+    assert!(client.contains(&format!("'{CANCELLED}'")));
+}

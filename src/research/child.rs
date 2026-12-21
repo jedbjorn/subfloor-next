@@ -254,6 +254,70 @@ impl Child {
         }
     }
 
+    /// A native web call the harness made without a permission request,
+    /// seen only in its stream once its result arrived: counted, audited
+    /// as `unasked` and its results recorded like an allowed call's. A
+    /// vault value in it stops the run as a posture failure (the call has
+    /// already gone out); so does going past the budget.
+    pub(crate) fn unasked(
+        &self,
+        tool: &str,
+        target: &str,
+        read: bool,
+        extra: &str,
+        results: &[(String, String)],
+    ) -> anyhow::Result<()> {
+        self.unasked_with(tool, target, read, extra, results, scrub::contains_secret)
+    }
+
+    fn unasked_with(
+        &self,
+        tool: &str,
+        target: &str,
+        read: bool,
+        extra: &str,
+        results: &[(String, String)],
+        secret: impl Fn(&str) -> bool,
+    ) -> anyhow::Result<()> {
+        let mut s = self.state();
+        let withheld = secret(target) || secret(extra);
+        if read {
+            s.opens += 1;
+        } else {
+            s.searches += 1;
+        }
+        if s.calls.len() < MAX_CALLS {
+            s.calls.push(Call {
+                tool: tool.to_owned(),
+                target: if withheld {
+                    web::WITHHELD.to_owned()
+                } else {
+                    clip(target)
+                },
+                status: if withheld { "secret" } else { "unasked" }.to_owned(),
+                results: (!read && !withheld).then_some(results.len()),
+                bytes: None,
+            });
+        }
+        if withheld {
+            return Err(Posture.into());
+        }
+        for (title, url) in results {
+            if s.seen.len() >= MAX_SEEN {
+                break;
+            }
+            s.seen.push(Seen {
+                url: clip(url),
+                title: clip(title),
+                read,
+            });
+        }
+        if s.searches > self.limits.searches || s.opens > self.limits.fetches {
+            return Err(Budget.into());
+        }
+        Ok(())
+    }
+
     /// What an allowed native call returned: search results (title, URL)
     /// or the page that was read.
     pub(crate) fn returned(&self, call: Option<usize>, results: &[(String, String)], read: bool) {
@@ -606,6 +670,80 @@ mod tests {
             )
             .unwrap();
         assert_eq!(verdict, Verdict::Deny(web::SECRET));
+    }
+
+    #[test]
+    fn unasked_calls_are_counted_audited_and_stopped() {
+        let child = Child::native_with(Limits {
+            searches: 1,
+            fetches: 2,
+            ..Limits::default()
+        });
+        let secret = |s: &str| s.contains("sk-vault-value");
+        let page = [(String::new(), "https://www.postgresql.org/".to_owned())];
+        child
+            .unasked_with(
+                "WebFetch",
+                "https://www.postgresql.org/",
+                true,
+                "",
+                &page,
+                secret,
+            )
+            .unwrap();
+        // An asked call and an unasked one share the budget.
+        assert_eq!(
+            child
+                .permit_with("WebFetch", "https://a.example/", true, "", secret)
+                .unwrap(),
+            Verdict::Allow(Some(1))
+        );
+        let hits = [("Rust".to_owned(), "https://www.rust-lang.org/".to_owned())];
+        child
+            .unasked_with("WebSearch", "rust", false, "", &hits, secret)
+            .unwrap();
+        let s = child.summary();
+        assert_eq!((s.searches, s.fetches), (1, 2));
+        let calls: Vec<_> = s
+            .calls
+            .iter()
+            .map(|c| (c.tool.as_str(), c.status.as_str(), c.results))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("WebFetch", "unasked", None),
+                ("WebFetch", "ok", None),
+                ("WebSearch", "unasked", Some(1))
+            ]
+        );
+        assert!(s.seen[0].read && s.seen[0].url == "https://www.postgresql.org/");
+        assert!(!s.seen[1].read && s.seen[1].title == "Rust");
+        // Past the budget the run stops.
+        let over = child
+            .unasked_with("WebFetch", "https://b.example/", true, "", &[], secret)
+            .unwrap_err();
+        assert!(over.is::<Budget>());
+        // A vault value stops it as a posture failure, withheld from the audit.
+        let fresh = Child::native();
+        let leak = fresh
+            .unasked_with(
+                "WebFetch",
+                "https://a.example/?k=sk-vault-value-3",
+                true,
+                "",
+                &page,
+                secret,
+            )
+            .unwrap_err();
+        assert!(leak.is::<Posture>());
+        let s = fresh.summary();
+        assert_eq!(s.fetches, 1);
+        assert_eq!(
+            (s.calls[0].status.as_str(), s.calls[0].target.as_str()),
+            ("secret", web::WITHHELD)
+        );
+        assert!(s.seen.is_empty());
     }
 
     #[test]

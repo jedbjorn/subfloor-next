@@ -65,6 +65,9 @@ pub struct Job {
     /// Set exactly for `kind == "research"`: the web the research agent may
     /// use and what the host observes it doing.
     pub research: Option<std::sync::Arc<crate::research::child::Child>>,
+    /// The research tools for an eligible lead; `research::tool::offered`
+    /// decides per turn.
+    pub lead_research: Option<crate::research::tool::Grant>,
 }
 
 impl Job {

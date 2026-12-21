@@ -4,6 +4,7 @@ import type { Preset, Fallback, Lead } from './models.svelte'
 import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
+import type { ResearchReceipt } from './research'
 import type { Options } from './converter/options'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
@@ -260,6 +261,7 @@ export interface Run extends WorkRefs {
   delivery_flags?: PublishedRecord[] | null
   setup?: boolean
   mixed_helpers?: HelperReceipt | null
+  research?: ResearchReceipt[]
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef
@@ -387,7 +389,7 @@ export function timestamp(date: string, full = false) {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
-export async function api<T>(path: string, body?: unknown, signal?: AbortSignal, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
   const response = await fetch('/api' + path, {
     signal,
     ...(body === undefined ? { cache: 'no-store' } : {

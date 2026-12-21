@@ -79,6 +79,11 @@ pub(in crate::models) fn newest(rows: &[Value], family: &str, effort: &str) -> O
     latest(rows).get(&(family, effort)).map(|r| r.id.to_owned())
 }
 
+/// The family of a numbered Codex release id.
+pub(in crate::models) fn family(id: &str) -> Option<&str> {
+    release(id).map(|r| r.family)
+}
+
 fn newer<'a>(catalog: &Catalog<'a>, old: &Release<'_>, effort: &str) -> Option<Release<'a>> {
     catalog
         .get(&(old.family, effort))
