@@ -68,6 +68,8 @@ def box(args):
         body = {"minutes":args.minutes, "why":args.why, "request_key":str(uuid.uuid4())}
         if args.box:
             body["name"] = args.box
+        if args.image:
+            body["image"] = args.image
         until = time.monotonic() + args.wait
         shown = None
         while True:
@@ -128,13 +130,19 @@ def box(args):
         if result["state"] != "exited":
             print(result["message"], file=sys.stderr)
     elif action == "put":
-        print(result.get("path") or result.get("message"))
+        if result.get("path"):
+            extra = " with uncommitted changes" if result.get("uncommitted") else ""
+            print(f'{result["path"]} · commit {result.get("commit", "")}{extra}')
+        else:
+            print(result.get("message"))
     elif action == "release":
         if result["state"] == "cleanup":
             print(result["guidance"])
             print("\n".join(clean(c) for c in result["changes"]))
         elif result["result"] == "clean":
             print("Released. The box is as you found it.")
+        elif result["result"] == "reset":
+            print("Released. The box was reset to its image.")
         else:
             print(result["message"])
     else:
@@ -210,12 +218,14 @@ def main():
     for action, help_text in (("list", "show this project's test boxes"),
                               ("take", "wait for a test box and hold it"),
                               ("run", "run one command on the held box"),
-                              ("put", "copy this checkout's files to ~/work on the box"),
-                              ("release", "hand the box back for the cleanup check"),
+                              ("put", "send this checkout to ~/work on the box as a git repository"),
+                              ("release", "hand the box back: snapshot boxes are reset, rolling boxes checked"),
                               ("extend", "add time to the lease")):
         p = verbs.add_parser(action, help=help_text, description=help_text)
         p.add_argument("--json", action="store_true", help="machine-readable output")
         if action == "take":
+            p.add_argument("image", nargs="?", choices=("fresh", "ready"),
+                           help="the image a snapshot box starts from (default fresh)")
             p.add_argument("--why", required=True, help="one line: what you are testing")
             p.add_argument("--box", help="a box name from sc box list")
             p.add_argument("--for", dest="minutes", type=lease_minutes, default=60, help="lease length, e.g. 45m")

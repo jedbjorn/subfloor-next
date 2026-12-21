@@ -2,12 +2,16 @@
 host and database. A fake Tailscale runs box commands inside a temp folder
 acting as the box root. No real device, VM or network is touched."""
 import json
+import os
 from pathlib import Path
 import shutil
 import time
 
 BOX = "box1.example.ts.net"
 PROD = "prodbox.example.ts.net"
+# A VM on the server's fake libvirt, reached over the fake tailnet.
+VMBOX = "box2.example.ts.net"
+DOMAIN = "testbox1"
 STUBS = {
     "sudo": '[ "$1" = -n ] && shift\nexec "$@"',
     "pacman": '[ "$1" = -Q ] && exec cat "$SF_BOX_ROOT/var/lib/fake/packages"\nexit 1',
@@ -17,6 +21,8 @@ STUBS = {
     "crontab": '[ -f "$SF_BOX_ROOT/var/lib/fake/crontab" ] && exec cat "$SF_BOX_ROOT/var/lib/fake/crontab"\n'
                'echo "no crontab" >&2\nexit 1',
     "tailscale": 'cat "$SF_BOX_ROOT/var/lib/fake/serve.json" 2>/dev/null || echo "{}"',
+    "df": 'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+          'echo "/dev/vda2 20000000 5000000 15000000 25% /"',
     "docker": "exit 0",
     "podman": "exit 0",
 }
@@ -39,8 +45,15 @@ def make_box(root, account="sf-test"):
         stub.chmod(0o755)
 
 
+# tests/live_testbox.py sets this to drive a real VM instead of the fakes.
+LIVE = os.environ.get("SF_TESTBOX_LIVE")
+
+
 def install(h):
     """Before the daemon starts: the fake tailnet and one clean box."""
+    if LIVE:
+        h.env.update(SF_VIRSH="/usr/bin/virsh", SF_TAILSCALE="/usr/bin/tailscale")
+        return
     folder = h.state.parent / "testbox"
     folder.mkdir(parents=True)
     script = folder / "tailscale"
@@ -54,10 +67,42 @@ def install(h):
         "User": {"42": {"LoginName": "admin@example.test"}},
         "Peer": {"dev": peer("devbox.example.ts.net", ["tag:sf-dev"]),
                  "box": peer(BOX, ["tag:sf-test"]),
+                 "vmbox": peer(VMBOX, ["tag:sf-test"]),
                  "prod": peer(PROD, ["tag:sf-test", "tag:prod"])}}))
     make_box(folder / "boxes" / BOX)
     make_box(folder / "boxes" / PROD)
     h.env["SF_TAILSCALE"] = str(script)
+    install_libvirt(h, folder)
+
+
+def install_libvirt(h, folder):
+    """The fake qemu:///system: testbox1 is the VM behind box2, shut off,
+    with an offline snapshot to adopt, one holding a saved credential and one
+    taken while running. other-vm runs and has no box."""
+    virsh = folder / "virsh"
+    virsh.write_text((h.ROOT / "tests/ops_transport.py").read_text())
+    virsh.chmod(0o700)
+    libvirt = folder / "libvirt"
+    store = libvirt / "snapshots" / DOMAIN
+    store.mkdir(parents=True)
+    root = folder / "boxes" / VMBOX
+    make_box(root)
+    shutil.copytree(root, store / "clean", symlinks=True)
+    shutil.copytree(root, store / "live-state", symlinks=True)
+    creds = store / "with-creds" / "home/sf-test/.config/gh"
+    shutil.copytree(root, store / "with-creds", symlinks=True)
+    creds.mkdir(parents=True)
+    (creds / "hosts.yml").write_text("github.com:\n    oauth_token: test-dummy-value\n")
+    (folder / "offline").mkdir()
+    (folder / "offline" / VMBOX).touch()
+    made = int(time.time()) - 3 * 3600
+    (libvirt / "domains.json").write_text(json.dumps({
+        DOMAIN: {"state": "shut off", "root": str(root), "offline": str(folder / "offline" / VMBOX),
+                 "snapshots": {"clean": {"state": "shutoff", "created": made},
+                               "with-creds": {"state": "shutoff", "created": made + 60},
+                               "live-state": {"state": "running", "created": made + 120}}},
+        "other-vm": {"state": "running"}}))
+    h.env["SF_VIRSH"] = str(virsh)
 
 
 class Box:
@@ -121,13 +166,16 @@ class Box:
 
 
 def exercise(h, project, fresh):
+    if LIVE:
+        import live_testbox
+        return live_testbox.drive(h, project, json.loads(LIVE))
     api, sql = h.request, h.sql
     pid, other = project["id"], fresh["id"]
     endpoint = f"projects/{pid}/environments"
 
     # The live tagged list carries the role and never a production device.
     devices = {d["address"]: d["role"] for d in api("connections/devices")["devices"]}
-    assert devices == {"devbox.example.ts.net": "dev", BOX: "test"}, devices
+    assert devices == {"devbox.example.ts.net": "dev", BOX: "test", VMBOX: "test"}, devices
 
     def register(name, address):
         return api(endpoint, {"action": "register", "machine": {"name": name, "kind": "tailscale",
@@ -143,12 +191,12 @@ def exercise(h, project, fresh):
     assert api(f"machines/{vm}/test-box", {"revision": 1}, status=400)["error"] == \
         "Only tagged Tailscale devices can be test boxes."
     assert api(f"machines/{machine}/test-box", {"revision": 1, "reset": "snapshots"}, status=400)["error"] == \
-        "Only rolling test boxes are available for now."
+        "Pick a snapshot from the list."
     api(f"machines/{machine}/test-box", {"revision": 1})
     box = Box(h, machine, pid, other)
     assert box.owner()["box"]["state"] == "idle" and box.owner()["box"]["mode"] == "rolling"
     assert "box" not in next(m for m in api("machines")["machines"] if m["id"] == prod)
-    print("✓ Owner marks a tagged device as a rolling test box; production, VM and snapshot requests refused",
+    print("✓ Owner marks a tagged device as a rolling test box; production and VM requests refused",
           flush=True)
 
     # Two projects contend. Calculator's DEV run holds the box; a waiting run
@@ -250,6 +298,8 @@ def exercise(h, project, fresh):
           flush=True)
     credentials(box)
     paused(box)
+    import testbox_snapshots
+    testbox_snapshots.exercise(h, project, fresh)
 
 
 def accept(box, look):

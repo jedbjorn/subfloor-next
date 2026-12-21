@@ -1,7 +1,11 @@
 //! The host's side of every lease: promote the queue, prepare a box for its
 //! holder, end leases whose run, heartbeat or time is gone, and release with
 //! the cleanup check. One driver per server; restart resumes host work.
-use super::rules::{self, Ending, Phase, Settle};
+use super::{
+    exclusion,
+    rules::{self, Ending, Phase, Settle},
+    snapshot::{self, Stop, Vm},
+};
 use crate::{
     App,
     runner::boxes::{self as transport, Fingerprint, Target},
@@ -42,7 +46,7 @@ impl Drop for Claim {
         poke();
     }
 }
-fn busy(machine: Uuid) -> bool {
+pub(super) fn busy(machine: Uuid) -> bool {
     BUSY.lock().expect("box claims").contains(&machine)
 }
 
@@ -85,6 +89,18 @@ pub async fn driver(app: App, mut stop: watch::Receiver<bool>) {
 }
 
 async fn tick(app: &App) -> sqlx::Result<()> {
+    // A hypervisor change this process did not see finish: after a restart
+    // its outcome is unknown. Report it once and never retry it.
+    let interrupted = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT machine_id,coalesce(operation->>'op','') FROM test_boxes WHERE operation IS NOT NULL",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for (machine, op) in interrupted {
+        if let Some(claim) = Claim::take(machine) {
+            interrupt(app, &claim, &op).await?;
+        }
+    }
     let now: f64 = sqlx::query_scalar("SELECT extract(epoch FROM clock_timestamp())::float8")
         .fetch_one(&app.db)
         .await?;
@@ -153,7 +169,7 @@ async fn tick(app: &App) -> sqlx::Result<()> {
     let machines: HashSet<_> = waiters.iter().map(|w| w.machine).collect();
     for machine in machines {
         if let Some(head) = rules::ordered(machine, &waiters).first() {
-            promote(app, head.id).await?;
+            promote(app, head.id, machine).await?;
         }
     }
     if !dropped.is_empty() {
@@ -163,9 +179,26 @@ async fn tick(app: &App) -> sqlx::Result<()> {
 }
 
 /// Move the head waiter into the lease. The box's primary key makes a
-/// second promotion for the same box a no-op.
-async fn promote(app: &App, queued: Uuid) -> sqlx::Result<()> {
+/// second promotion for the same box a no-op. A box waits while a dev
+/// runner check, a setup proof or an acceptance check uses its machine.
+async fn promote(app: &App, queued: Uuid, machine: Uuid) -> sqlx::Result<()> {
+    let _gate = exclusion::gate().await;
+    let checking = exclusion::checking(machine);
     let mut tx = app.db.begin().await?;
+    // The row lock orders this grant with setup proofs and acceptance
+    // checks, which hold the same row while they decide.
+    let (setup_live, acceptance) = sqlx::query_as::<_, (bool, bool)>(
+        "SELECT setup_until>clock_timestamp(),
+            EXISTS(SELECT FROM acceptance_checks a WHERE a.machine_id=$1 AND a.status IN ('queued','running'))
+         FROM machine_maintenance WHERE machine_id=$1 FOR UPDATE",
+    )
+    .bind(machine)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or((true, true));
+    if !exclusion::may_grant(checking, setup_live, acceptance) {
+        return Ok(());
+    }
     let machine = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO box_leases(machine_id,holder_kind,run_id,project_id,login,role,image,why,phase,
             until,heartbeat_until,request_key)
@@ -245,6 +278,7 @@ fn spawn_release(app: &App, machine: Uuid) {
 /// The facts a lease's host work needs, read under its claim.
 struct Work {
     lease: Uuid,
+    snapshots: bool,
     run: Option<Uuid>,
     project: Option<Uuid>,
     run_alive: bool,
@@ -269,10 +303,11 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
         Option<String>,
         Option<String>,
         bool,
+        bool,
     );
     let row = sqlx::query_as::<_, Row>(
         "SELECT l.id,l.run_id,l.project_id,coalesce(r.status='running' AND NOT r.cancel_requested,false),
-            b.account,m.address,l.before,l.residue IS NOT NULL,l.note,l.ending,l.uncertain
+            b.account,m.address,l.before,l.residue IS NOT NULL,l.note,l.ending,l.uncertain,b.reset='snapshots'
          FROM box_leases l JOIN test_boxes b USING (machine_id) JOIN dev_machines m ON m.id=l.machine_id
          LEFT JOIN runs r ON r.id=l.run_id WHERE l.machine_id=$1 AND l.phase=$2",
     )
@@ -293,8 +328,10 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
             note,
             ending,
             uncertain,
+            snapshots,
         )| Work {
             lease,
+            snapshots,
             run,
             project,
             run_alive,
@@ -324,20 +361,23 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
         app.changed();
         return Ok(());
     }
+    if w.snapshots {
+        return prepare_snapshot(app, machine, &w).await;
+    }
     let checked = match transport::status().await {
         Ok(status) => transport::device(&status, &w.target.address),
         Err(_) => Err("Check Tailscale on the server."),
     };
     if let Err(message) = checked {
-        return refuse(app, machine, &w, message).await;
+        return Ok(refuse(app, machine, &w, message).await?);
     }
     let Ok(fingerprint) = transport::fingerprint(&w.target).await else {
-        return refuse(app, machine, &w, NO_ANSWER).await;
+        return Ok(refuse(app, machine, &w, NO_ANSWER).await?);
     };
     let credentials = transport::credentials(&fingerprint);
     if !credentials.is_empty() {
         look(app, machine, "credentials", &[], &credentials, None, None).await?;
-        return refuse(app, machine, &w, NEEDS_LOOK).await;
+        return Ok(refuse(app, machine, &w, NEEDS_LOOK).await?);
     }
     let mut tx = app.db.begin().await?;
     sqlx::query(
@@ -360,7 +400,124 @@ async fn prepare(app: &App, claim: &Claim) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> anyhow::Result<()> {
+/// Snapshot mode: reset the VM to its Fresh image, boot it and wait for the
+/// box to answer. Any step that fails leaves the box for the owner; one
+/// whose outcome is unknown is never tried again by the host.
+async fn prepare_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<()> {
+    let (Some(vm), Some(image)) = (
+        Vm::load(app, machine).await?,
+        snapshot::image(app, machine, "fresh").await?,
+    ) else {
+        return Ok(refuse(app, machine, w, snapshot::NO_IMAGE).await?);
+    };
+    let checked = match transport::status().await {
+        Ok(status) => transport::tagged(&status, &w.target.address).map(|_| ()),
+        Err(_) => Err("Check Tailscale on the server."),
+    };
+    if let Err(message) = checked {
+        return Ok(refuse(app, machine, w, message).await?);
+    }
+    let lease = Some(w.lease);
+    let stop = match snapshot::reset(app, &vm, &image, lease).await? {
+        Err(stop) => Some(stop),
+        Ok(()) => match snapshot::boot(app, &vm, &w.target, lease).await? {
+            Ok(()) => None,
+            // A box that never answers goes back to its image, off.
+            Err(Stop::NoAnswer) => Some(
+                snapshot::reset(app, &vm, &image, lease)
+                    .await?
+                    .err()
+                    .unwrap_or(Stop::NoAnswer),
+            ),
+            Err(stop) => Some(stop),
+        },
+    };
+    if let Some(stop) = stop {
+        snapshot::blocked(app, machine, &stop).await?;
+        event(
+            app,
+            machine,
+            "reset_stopped",
+            Some(w.lease),
+            w.run,
+            json!({"reason":stop.reason()}),
+        )
+        .await;
+        return Ok(refuse(app, machine, w, NEEDS_LOOK).await?);
+    }
+    sqlx::query(
+        "UPDATE box_leases SET phase='held',until=now()+(until-taken_at),taken_at=now(),
+            heartbeat_until=now()+make_interval(secs=>$2) WHERE id=$1 AND phase='preparing'",
+    )
+    .bind(w.lease)
+    .bind(rules::HEARTBEAT_SECONDS as f64)
+    .execute(&app.db)
+    .await?;
+    event(
+        app,
+        machine,
+        "taken",
+        Some(w.lease),
+        w.run,
+        json!({"image":"fresh"}),
+    )
+    .await;
+    app.changed();
+    Ok(())
+}
+
+/// Snapshot mode: always revert and power off. Nothing to compare.
+async fn release_snapshot(app: &App, machine: Uuid, w: &Work) -> anyhow::Result<Released> {
+    let stop = match (
+        Vm::load(app, machine).await?,
+        snapshot::image(app, machine, "fresh").await?,
+    ) {
+        (Some(vm), Some(image)) => snapshot::reset(app, &vm, &image, Some(w.lease))
+            .await?
+            .err(),
+        _ => Some(Stop::Refused("revert")),
+    };
+    match stop {
+        None => {
+            sqlx::query(
+                "UPDATE test_boxes SET cleanup=jsonb_build_object('result','reset','at',extract(epoch FROM now())::bigint)
+                 WHERE machine_id=$1",
+            )
+            .bind(machine)
+            .execute(&app.db)
+            .await?;
+            finish(app, machine, w, "reset").await?;
+            Ok(Released::Reset)
+        }
+        Some(stop) => {
+            snapshot::blocked(app, machine, &stop).await?;
+            finish(app, machine, w, stop.reason()).await?;
+            Ok(Released::Blocked)
+        }
+    }
+}
+
+/// End the lease behind a hypervisor change that never reported back.
+async fn interrupt(app: &App, claim: &Claim, op: &str) -> sqlx::Result<()> {
+    let machine = claim.0;
+    snapshot::interrupted(app, machine, op).await?;
+    let phase = sqlx::query_scalar::<_, String>("SELECT phase FROM box_leases WHERE machine_id=$1")
+        .bind(machine)
+        .fetch_optional(&app.db)
+        .await?;
+    if let Some(phase) = phase
+        && let Some(w) = work(app, machine, &phase).await?
+    {
+        if phase == "preparing" {
+            refuse(app, machine, &w, NEEDS_LOOK).await?;
+        } else {
+            finish(app, machine, &w, "unknown").await?;
+        }
+    }
+    Ok(())
+}
+
+async fn refuse(app: &App, machine: Uuid, w: &Work, message: &'static str) -> sqlx::Result<()> {
     event(
         app,
         machine,
@@ -408,6 +565,10 @@ async fn look(
 
 pub enum Released {
     Clean,
+    /// Snapshot mode: the VM is back on its image and off.
+    Reset,
+    /// Snapshot mode: the reset stopped; the owner decides.
+    Blocked,
     /// The changes the holding agent gets back, once.
     Returned(Vec<String>),
     NeedsLook,
@@ -421,6 +582,9 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
     let Some(w) = work(app, machine, "releasing").await? else {
         return Ok(Released::Clean);
     };
+    if w.snapshots {
+        return release_snapshot(app, machine, &w).await;
+    }
     if let Some(project) = w.project {
         let _ = transport::tidy(&w.target, project).await;
     }

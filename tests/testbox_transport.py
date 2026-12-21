@@ -11,15 +11,21 @@ import sys
 HERE = Path(__file__).resolve().parent
 FIXTURE_DEV = "@FIXTURE_DEV@"
 args = sys.argv[1:]
+# A VM-backed box is offline while its fake virsh domain is not running.
+OFFLINE = HERE / "offline"
 if args == ["status", "--json"]:
-    sys.stdout.write((HERE / "status.json").read_text())
+    status = json.loads((HERE / "status.json").read_text())
+    for peer in status["Peer"].values():
+        if (OFFLINE / peer["DNSName"].rstrip(".")).exists():
+            peer["Online"] = False
+    sys.stdout.write(json.dumps(status))
     sys.exit(0)
 if args[:1] != ["ssh"]:
     os.execv(FIXTURE_DEV, [FIXTURE_DEV, *args])
 assert len(args) == 3 and "@" in args[1] and not args[2].startswith("-"), args
 user, host = args[1].split("@", 1)
 root = HERE / "boxes" / host
-if not root.is_dir():
+if not root.is_dir() or (OFFLINE / host).exists():
     print("ssh: no route to " + host, file=sys.stderr)
     sys.exit(255)
 with (HERE / "ssh.log").open("a") as log:

@@ -36,7 +36,8 @@ async function theme(value) {
   await page.reload()
   await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
 }
-const block = () => page.getByRole('region', { name: 'Test box Test box' })
+let boxName = 'Test box'
+const block = () => page.getByRole('region', { name: 'Test box ' + boxName, exact: true })
 async function noOverflow() {
   const wide = await page.locator('main, article, section').evaluateAll(rows =>
     rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.getAttribute('aria-label') || el.className))
@@ -66,6 +67,9 @@ try {
     await page.getByRole('button', { name: 'Server' }).locator('.badge').waitFor()
     assert.equal(await card.locator('a').count(), 0, 'no help links in the block')
     await views('look')
+    // Cleaning up is the first choice; accepting the changes is the second.
+    assert.match(await card.getByRole('button', { name: 'Clean up with DevOps' }).getAttribute('class'), /\bprimary\b/)
+    assert.doesNotMatch(await card.getByRole('button', { name: 'Accept as normal' }).getAttribute('class'), /\bprimary\b/)
     await card.getByRole('button', { name: 'Clean up with DevOps' }).click()
     const message = page.getByLabel('Message DevOps')
     await message.waitFor()
@@ -76,6 +80,58 @@ try {
     await block().getByText('Idle', { exact: true }).waitFor()
     await block().getByText(/^Accepted as normal · \d+ min ago$/).waitFor()
     console.log('✓ Needs a look shows the review and both choices; Accept returns the box to Idle')
+  } else if (phase === 'register') {
+    boxName = 'Snap box'
+    await page.goto(server)
+    const machine = page.getByRole('article', { name: 'Snap box', exact: true })
+    await machine.getByRole('button', { name: 'Use as test box' }).click()
+    const form = page.getByRole('region', { name: 'Use Snap box as a test box' })
+    await form.getByLabel('Reset').selectOption('snapshots')
+    await form.getByLabel('VM', { exact: true }).locator('option', { hasText: 'testbox1 · Off' }).waitFor({ state: 'attached' })
+    await form.getByLabel('VM', { exact: true }).selectOption('testbox1')
+    await form.getByLabel('Start from snapshot').locator('option[value="clean"]').waitFor({ state: 'attached' })
+    assert.equal(await form.getByLabel('Start from snapshot').locator('option[value="live-state"]').count(), 0)
+    await form.getByText('The VM is reset to this snapshot after every run. The snapshot itself is never changed.').waitFor()
+    await page.setViewportSize(phone)
+    await noOverflow()
+    if (process.env.SF_SCREENSHOTS) {
+      await form.screenshot({ path: process.env.SF_SCREENSHOTS + '/testbox-register-light-phone.png', animations: 'disabled' })
+    }
+    await page.setViewportSize(desktop)
+    await form.getByLabel('Start from snapshot').selectOption('clean')
+    await form.getByRole('button', { name: 'Save' }).click()
+    const card = block()
+    await card.getByText('Test box · Snapshots', { exact: true }).waitFor({ timeout: 60000 })
+    await card.getByText('Idle', { exact: true }).waitFor()
+    await card.getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    await card.getByText('VM testbox1 · recovery clean', { exact: true }).waitFor()
+    await views('snapshots-idle')
+    // A box that is not used for dev shows no dev runner hints or actions.
+    const article = page.getByRole('article', { name: 'Snap box', exact: true })
+    assert.doesNotMatch(await article.innerText(), /Pair a dev runner|Runner setup|Runner version/)
+    await page.goto(environments)
+    await block().getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    const env = page.getByRole('article', { name: 'Snap box', exact: true })
+    assert.equal(await env.getByRole('button', { name: 'Use for dev' }).count(), 0)
+    assert.doesNotMatch(await env.innerText(), /Pair a dev runner|Runner setup|VM testbox1/)
+    await views('snapshots-member')
+    console.log('✓ The owner adopts a snapshot from the live lists; the card shows image age and power, no dev hints')
+  } else if (phase === 'unknown') {
+    boxName = 'Snap box'
+    await page.goto(server)
+    const card = block()
+    await card.getByText('Needs a look', { exact: true }).waitFor()
+    await card.getByText('The host could not confirm the last reset.', { exact: true }).waitFor()
+    await card.getByText('Fresh 3 h · Power unknown', { exact: true }).waitFor()
+    assert.match(await card.getByRole('button', { name: 'Reset now' }).getAttribute('class'), /\bprimary\b/)
+    await card.getByRole('button', { name: 'Clean up with DevOps' }).waitFor()
+    assert.equal(await card.getByRole('button', { name: 'Accept as normal' }).count(), 0)
+    await views('snapshots-unknown')
+    await card.getByRole('button', { name: 'Reset now' }).click()
+    await card.getByText('Idle', { exact: true }).waitFor({ timeout: 60000 })
+    await card.getByText(/^Reset to its image · \d+ min ago$/).waitFor()
+    await card.getByText('Fresh 3 h · Off', { exact: true }).waitFor()
+    console.log('✓ An unknown reset shows one fixed sentence with Reset now first; Reset now returns the box to Idle')
   } else {
     await page.goto(server)
     const card = block()

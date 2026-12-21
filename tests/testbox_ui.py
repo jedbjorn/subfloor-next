@@ -36,3 +36,14 @@ def check(h, project, fresh):
     h.sql(f"UPDATE runs SET status='failed',finished_at=now() WHERE id IN ('{holder}','{waiter}')")
     box.until(lambda: not box.lease(), "release of the fixture holder")
     print("✓ Test box block on Server machines and Environments, light, dark and phone", flush=True)
+
+    # Snapshot mode: adopt through the form, then an unknown reset.
+    import testbox_snapshots
+    machine = testbox_snapshots.register(h, project["id"])
+    snap = testbox_snapshots.Snap(h, machine, project["id"], other)
+    browser("register")
+    assert snap.owner()["box"]["mode"] == "snapshots"
+    testbox_snapshots.unknown_revert(snap)
+    browser("unknown")
+    assert snap.owner()["box"]["state"] == "idle" and snap.domain()["state"] == "shut off"
+    print("✓ Snapshot box adoption, image age, power and the unknown reset, light, dark and phone", flush=True)

@@ -15,6 +15,8 @@ use tokio::{
     time::timeout,
 };
 
+pub mod hypervisor;
+
 const SCRIPT: &str = include_str!("boxes/fingerprint.sh");
 pub const TEST_TAG: &str = "tag:sf-test";
 
@@ -46,6 +48,15 @@ pub async fn status() -> Result<Value> {
 /// Whether the tailnet still offers this device as a test box. One fixed
 /// sentence for each refusal.
 pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
+    if !tagged(overview, address)? {
+        return Err("The test box is offline.");
+    }
+    Ok(())
+}
+
+/// The same checks without requiring the device to be online, for a VM that
+/// is powered off between runs. Ok(online) when the device qualifies.
+pub fn tagged(overview: &Value, address: &str) -> Result<bool, &'static str> {
     if overview["BackendState"] != "Running" {
         return Err("Connect the server to Tailscale first.");
     }
@@ -76,10 +87,7 @@ pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
     {
         return Err("The device must carry tag:sf-test.");
     }
-    if peer["Online"].as_bool() != Some(true) {
-        return Err("The test box is offline.");
-    }
-    Ok(())
+    Ok(peer["Online"].as_bool() == Some(true))
 }
 
 /// Quote one argument for the box's POSIX login shell.
@@ -247,28 +255,123 @@ pub fn work_dir(project: uuid::Uuid) -> String {
     format!("\"$HOME/work/{}\"", &project.simple().to_string()[..12])
 }
 
-/// Ship a snapshot of the run's worktree, without `.git`, into the work dir.
-pub async fn put(target: &Target, worktree: &Path, project: uuid::Uuid) -> Result<Outcome> {
-    let tree = super::job_tree(worktree, true).await?;
+/// The run's checkout as a git bundle: the commit at HEAD with its history,
+/// plus one commit on top holding uncommitted changes when there are any.
+pub struct Bundle {
+    pub bytes: Vec<u8>,
+    /// The one ref inside the bundle: `refs/subfloor/box-put/<id>`.
+    pub reference: String,
+    /// The commit the box checks out.
+    pub commit: String,
+    pub uncommitted: bool,
+}
+
+const BUNDLE_LIMIT: usize = 256 * 1024 * 1024;
+
+fn object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+async fn git_line(worktree: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = super::git::git(worktree);
-    cmd.args(["archive", "--format=tar", &tree]);
-    let (status, tar, _) =
-        process::execute(&mut cmd, &[], |p| process::capture(p, 256 * 1024 * 1024)).await?;
+    cmd.args(args);
+    let text = process::output(&mut cmd, 16 * 1024).await?;
+    let line = text.trim().to_owned();
+    ensure!(object_id(&line), "unexpected git output");
+    Ok(line)
+}
+
+pub async fn bundle(worktree: &Path) -> Result<Bundle> {
+    let tree = super::job_tree(worktree, true).await?;
+    let head = git_line(worktree, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    let committed = git_line(worktree, &["rev-parse", "--verify", "HEAD^{tree}"]).await?;
+    let uncommitted = tree != committed;
+    let commit = if uncommitted {
+        let mut cmd = super::git::git(worktree);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        cmd.env("GIT_AUTHOR_NAME", "Subfloor Next")
+            .env("GIT_COMMITTER_NAME", "Subfloor Next")
+            .env("GIT_AUTHOR_EMAIL", "subfloor@localhost")
+            .env("GIT_COMMITTER_EMAIL", "subfloor@localhost")
+            .env("GIT_AUTHOR_DATE", format!("@{now} +0000"))
+            .env("GIT_COMMITTER_DATE", format!("@{now} +0000"))
+            .args(["commit-tree", &tree, "-p", &head, "--no-gpg-sign", "-m"])
+            .arg("Uncommitted changes from the run");
+        let text = process::output(&mut cmd, 16 * 1024).await?;
+        let commit = text.trim().to_owned();
+        ensure!(object_id(&commit), "unexpected git output");
+        commit
+    } else {
+        head
+    };
+    // A bundle carries refs, so name the commit under a private ref just
+    // long enough to pack it. The ref is removed whatever happens.
+    let reference = format!("refs/subfloor/box-put/{}", uuid::Uuid::new_v4().simple());
+    let mut create = super::git::git(worktree);
+    create.args(["update-ref", &reference, &commit]);
+    process::output(&mut create, 16 * 1024).await?;
+    let mut pack = super::git::git(worktree);
+    pack.args(["bundle", "create", "--quiet", "-", &reference]);
+    let packed = process::execute(&mut pack, &[], |p| process::capture(p, BUNDLE_LIMIT)).await;
+    let mut remove = super::git::git(worktree);
+    remove.args(["update-ref", "-d", &reference]);
+    let removed = process::output(&mut remove, 16 * 1024).await;
+    let (status, bytes, _) = packed?;
+    removed?;
     ensure!(
-        status.success() && !tar.truncated,
-        "Cannot archive the worktree"
+        status.success() && !bytes.truncated,
+        "Cannot bundle the worktree"
     );
+    Ok(Bundle {
+        bytes: bytes.bytes,
+        reference,
+        commit,
+        uncommitted,
+    })
+}
+
+/// What a `put` left on the box.
+pub struct Put {
+    pub outcome: Outcome,
+    pub commit: String,
+    pub uncommitted: bool,
+}
+
+/// The box-side unpack: a fresh git checkout of the bundle's one ref in the
+/// work dir. It prints the checked-out commit. No remote is configured.
+fn unpack(dir: &str, reference: &str) -> String {
+    format!(
+        "( set -e; b=$(mktemp); trap 'rm -f \"$b\"' EXIT; cat > \"$b\"; rm -rf -- {dir}; mkdir -p -- {dir}; \
+         cd {dir}; git -c init.defaultBranch=main init -q; \
+         git fetch -q --no-tags \"$b\" '+{reference}:refs/heads/work'; \
+         git -c advice.detachedHead=false checkout -q work; git rev-parse HEAD )"
+    )
+}
+
+/// Ship the run's checkout as a git bundle into the work dir. The box gets
+/// real history and the exact commit under test, and never a credential.
+pub async fn put(target: &Target, worktree: &Path, project: uuid::Uuid) -> Result<Put> {
+    let bundle = bundle(worktree).await?;
     let dir = work_dir(project);
-    let remote = format!("rm -rf -- {dir} && mkdir -p -- {dir} && tar -xf - -C {dir}");
     let ran = exec(
         target,
-        &remote,
-        tar.bytes,
+        &unpack(&dir, &bundle.reference),
+        bundle.bytes,
         16 * 1024,
         Duration::from_secs(600),
     )
     .await?;
-    Ok(ran.outcome)
+    let outcome = match ran.outcome {
+        Outcome::Exited(0) if ran.stdout.trim() != bundle.commit => Outcome::Exited(1),
+        other => other,
+    };
+    Ok(Put {
+        outcome,
+        commit: bundle.commit,
+        uncommitted: bundle.uncommitted,
+    })
 }
 
 /// Remove what the host itself put on the box during a lease.
@@ -577,5 +680,84 @@ mod tests {
             truncated: false,
         };
         assert_eq!(finish(lost, mark).0, None);
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("/usr/bin/git")
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[tokio::test]
+    async fn put_ships_history_and_uncommitted_work_as_a_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        std::fs::write(repo.join("app.py"), "one\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "first"]);
+        std::fs::write(repo.join("app.py"), "two\n").unwrap();
+        git(&repo, &["commit", "-qam", "second"]);
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+
+        let clean = bundle(&repo).await.unwrap();
+        assert_eq!(clean.commit, head);
+        assert!(!clean.uncommitted);
+
+        std::fs::write(repo.join("app.py"), "three\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "untracked\n").unwrap();
+        let dirty = bundle(&repo).await.unwrap();
+        assert!(dirty.uncommitted && dirty.commit != head);
+        // The private ref never outlives the bundle.
+        assert_eq!(git(&repo, &["for-each-ref", "refs/subfloor"]), "");
+
+        // What the box does with it, minus the transport.
+        let file = tmp.path().join("put.bundle");
+        std::fs::write(&file, &dirty.bytes).unwrap();
+        let unpack = unpack("\"$WORK\"", &dirty.reference);
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &unpack])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", tmp.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("WORK", tmp.path().join("box/work"))
+            .stdin(std::fs::File::open(&file).unwrap())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), dirty.commit);
+        let work = tmp.path().join("box/work");
+        assert_eq!(
+            std::fs::read_to_string(work.join("app.py")).unwrap(),
+            "three\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(work.join("new.txt")).unwrap(),
+            "untracked\n"
+        );
+        assert_eq!(git(&work, &["rev-parse", "HEAD~1"]), head);
+        assert_eq!(
+            git(&work, &["log", "--format=%s"]),
+            "Uncommitted changes from the run\nsecond\nfirst"
+        );
+        assert_eq!(git(&work, &["remote"]), "");
+        assert_eq!(git(&work, &["status", "--porcelain"]), "");
     }
 }
