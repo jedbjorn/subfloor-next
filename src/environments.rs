@@ -1,6 +1,7 @@
 //! One machine inventory for this server. Only the server operator can assign
 //! a machine or change its connection. Project admins control their own checks.
 pub(crate) mod advice;
+pub(crate) mod boxes;
 pub(crate) mod operations;
 mod requests;
 mod settings;
@@ -29,6 +30,7 @@ type Actor = Extension<Operator>;
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .merge(boxes::routes())
         .route("/api/machines", get(fleet))
         .route("/api/machines/{machine}", post(edit_machine))
         .route("/api/machines/{machine}/pause", post(set_pause))
@@ -222,6 +224,7 @@ async fn fleet(State(app): State<App>, Extension(Operator(login)): Actor) -> Api
         .fetch_one(&app.db)
         .await?;
     setup::describe(&mut inventory["machines"]);
+    boxes::annotate(&app, &mut inventory["machines"], boxes::owner()).await?;
     inventory["packs"] = json!(runner::dev::catalog());
     Ok(Json(inventory))
 }
@@ -401,6 +404,7 @@ async fn list(
         return Err(denied());
     }
     setup::describe(&mut environments);
+    boxes::annotate(&app, &mut environments, boxes::project(id)).await?;
     Ok(Json(
         json!({"environments":environments,"packs":runner::dev::catalog(),
         "request":request,"request_revision":revision}),
