@@ -32,6 +32,8 @@ def option(name):
 
 
 BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
+# A host on Claude Code's built-in WebFetch list: fetched without a permission request.
+PREAPPROVED = "https://www.postgresql.org/about/"
 INVENTED = "https://invented.example/rust"
 
 
@@ -58,7 +60,10 @@ def research_turn():
     assert not list(Path.cwd().iterdir())
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
     proxy = os.environ.get("HTTPS_PROXY")
+    settings = json.loads(option("--settings"))
     if native:
+        # Every web call must raise a permission request, pre-approved hosts too.
+        assert settings["permissions"] == {"ask": ["WebSearch", "WebFetch"]}, settings
         assert str(Path.cwd()) == "/workspace" and "--mcp-config" not in args
         assert proxy and re.fullmatch(r"http://sf:sfe_[A-Za-z0-9_-]{43}@127\.0\.0\.1:4320", proxy), proxy
         assert os.environ["HTTP_PROXY"] == proxy and "NO_PROXY" not in os.environ
@@ -70,6 +75,7 @@ def research_turn():
         except OSError:
             pass
     else:
+        assert "permissions" not in settings
         assert proxy is None and option("--tools") == ""
         assert json.loads(option("--mcp-config")) == {"mcpServers": {"research": {"type": "sdk", "name": "research"}}}
         assert Path.cwd().parent.name == "runner-scratch"
@@ -171,6 +177,22 @@ def research_turn():
         emit("user", message={"role": "user", "content": [part]}, parent_tool_use_id=None,
              tool_use_result=structured)
 
+    def silent_fetch(url):
+        """WebFetch on a pre-approved host as Claude Code 2.1.353 runs it without an
+        ask rule: the tool_use and its result, and no can_use_tool in between."""
+        tid = "toolu_" + uuid.uuid4().hex[:20]
+        emit("assistant", message={"role": "assistant", "model": "claude-fixture-medium", "content": [
+            {"type": "tool_use", "id": tid, "name": "WebFetch", "input": {"url": url, "prompt": "Version?"}}]},
+             parent_tool_use_id=None)
+        result(tid, "PostgreSQL 19.1 is current.", {"bytes": 16892, "code": 200, "codeText": "OK",
+                                                    "result": "PostgreSQL 19.1 is current.", "durationMs": 9,
+                                                    "url": url})
+
+    def stopped():
+        """The host stops the run now; wait for it to close stdin."""
+        while True:
+            read()
+
     if "HOLD" in question:
         until = time.monotonic() + 30
         while time.monotonic() < until and not (config / "research-release").exists():
@@ -247,6 +269,13 @@ def research_turn():
             assert decision == {"behavior": "deny",
                                 "message": "That query or URL contains a vault value. Remove it."}, decision
             result(tid, decision["message"], "Error: " + decision["message"], error=True)
+        if "SILENT_BUDGET" in question:
+            for n in range(41):
+                silent_fetch(f"{PREAPPROVED}?page={n}")
+            stopped()
+        if "SILENT_VAULT" in question:
+            silent_fetch(PREAPPROVED + "?key=" + (config / "vault-echo").read_text().strip())
+            stopped()
         tid, decision = use("WebSearch", {"query": "latest stable rust release"})
         if decision["behavior"] == "allow":
             hits = [{"title": "Rust 1.100.0 released", "url": BLOG}]
@@ -265,6 +294,9 @@ def research_turn():
             result(tid, "Rust 1.100 is out.", {"bytes": len(body), "code": 200, "codeText": "OK",
                                                "result": "Rust 1.100 is out.", "durationMs": 5, "url": page})
             cited.insert(0, (page, "Fake Rust page"))
+        if "SILENT_FETCH" in question:
+            silent_fetch(PREAPPROVED)
+            cited.insert(0, (PREAPPROVED, "PostgreSQL: About"))
     else:
         tid, decision = use("mcp__research__web_search", {"query": "latest stable rust release"})
         assert decision["behavior"] == "allow", decision
