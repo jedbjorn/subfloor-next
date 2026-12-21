@@ -88,8 +88,11 @@ fn pair(arg: &str) -> Option<(u16, &str)> {
     (socket.starts_with('/') && !socket.contains('\0')).then_some((port, socket))
 }
 
+/// Port → socket pairs, then the command.
+type Parsed<'a> = (Vec<(u16, &'a str)>, &'a [String]);
+
 /// The pairs before `--`, or None when the arguments are malformed.
-fn pairs(args: &[String]) -> Option<(Vec<(u16, &str)>, &[String])> {
+fn pairs(args: &[String]) -> Option<Parsed<'_>> {
     let split = args.iter().position(|a| a == "--")?;
     let (head, tail) = (&args[..split], &args[split + 1..]);
     let list: Vec<(u16, &str)> = head.iter().map(|a| pair(a)).collect::<Option<_>>()?;
