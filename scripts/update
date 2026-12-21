@@ -68,6 +68,10 @@ if [[ -n $to && $kind == clone ]]; then
     echo "--to is for release installs; a clone follows the branch its upstream tracks." >&2
     exit 2
 fi
+if [[ -n $to && ! $to =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Choose a version like 0.4.0-alpha.2 for --to." >&2
+    exit 2
+fi
 upd=$SF_STATE/update
 arch=$(uname -m)
 # Every lifecycle step goes through the launcher, without the update lock.

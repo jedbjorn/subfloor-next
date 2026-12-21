@@ -1,0 +1,587 @@
+"""In-app updates end to end (integration.py --update, run alone).
+
+Two disposable installs, each with its own state, database and ports:
+
+- a clone of this checkout following a local bare upstream, updated for
+  real: fetch, fast-forward and setup's own build (web check and build, cargo
+  build, offline). The first build is adopted from this checkout's outputs.
+- a release install updated from a loopback fake of GitHub's releases; the
+  new release carries the clone's freshly built server, with one more
+  migration than the running one.
+
+Nothing leaves this machine and no real account is used. Commit first: the
+clone is made from this checkout's HEAD. SF_UPDATE_SCRATCH names a parent
+folder for the scratch files (default: the system temporary folder);
+SF_UPDATE_TEST_PORTS="SERVER,RELEASES" pins the two ports (default: free ones).
+"""
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+OWNER = "admin@example.test"
+USER = "operator@example.test"
+HOST = "subfloor.example.ts.net"
+VERSION = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.M)[1]
+REPO = re.search(r'^repository = "https://github.com/([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+ARCH = os.uname().machine
+GIT = ["git", "-c", "user.name=Update Test", "-c", "user.email=update@example.test", "-c", "core.hooksPath=/dev/null"]
+
+CHECKSUM = "The download did not match its checksum. Nothing changed."
+UNDONE = "The new version did not start, so the update was undone. The previous version is running."
+CANCELLED = "The update was cancelled. Nothing changed."
+BUSY = "Work is running. Choose Update when idle, or update after it finishes."
+NOTE = "Updating restarts the server. Running work must finish first, or choose Update when idle."
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait(predicate, what, timeout=60):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(.25)
+    raise AssertionError("Timed out waiting for " + what)
+
+
+class Install:
+    """One install: its folder, state, ports and the environment it starts with."""
+
+    def __init__(self, tree, base, port, upstream, extra=None):
+        self.tree, self.state, self.port = tree, base / "state", port
+        home = base / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        self.env = {
+            "HOME": str(home), "LANG": "C.UTF-8", "PATH": os.environ["PATH"],
+            "SF_STATE": str(self.state), "SF_PORT": str(port),
+            "SF_TAILNET_HOST": HOST, "SF_OWNER": OWNER, "SF_TIMEOUT": "40",
+            "SF_CODEX": "/bin/false", "SF_CLAUDE": "/bin/false", "SF_OPENCODE": "off",
+            "SF_TAILSCALE": str(ROOT / "tests/fixture-dev"), "SF_DEV_SSH": str(ROOT / "tests/fixture-dev"),
+            "SF_COMPONENTS_UPSTREAM": "http://127.0.0.1:9", "SF_UPDATES_UPSTREAM": upstream,
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "CARGO_NET_OFFLINE": "true",
+            **(extra or {}),
+        }
+
+    def run(self, *args, timeout=120):
+        """scripts/subfloor ARGS: exit code and output lines."""
+        result = subprocess.run([str(self.tree / "scripts/subfloor"), *args], cwd=self.tree, env=self.env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+        return result.returncode, (result.stdout + result.stderr).splitlines()
+
+    def start(self):
+        code, lines = self.run("start")
+        assert code == 0, lines
+
+    def stop(self):
+        if self.tree.exists():
+            self.run("stop")
+
+    def pid(self):
+        return int((self.state / "subfloord.pid").read_text())
+
+    def request(self, path, data=None, *, status=200, remote=None, headers=None):
+        port = int((self.state / "proxy-port").read_text()) if remote else self.port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        hdr = {"content-type": "application/json"}
+        if remote:
+            hdr.update({"host": HOST, "tailscale-user-login": remote})
+        hdr.update(headers or {})
+        conn.request("GET" if data is None else "POST", "/api/" + path,
+                     None if data is None else json.dumps(data), hdr)
+        res = conn.getresponse()
+        body = res.read()
+        conn.close()
+        assert res.status == status, (path, status, res.status, body[:300])
+        return json.loads(body) if body else None
+
+    def update_state(self):
+        return self.request("server-update")
+
+    def sql(self, statement):
+        return subprocess.check_output(
+            ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-Atc", statement],
+            env={"PATH": os.environ["PATH"], "PGHOST": str(self.state / "pg"), "PGDATABASE": "postgres"},
+            text=True).strip()
+
+    def busy(self, project, on):
+        if on:
+            self.sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
+                      VALUES ('{project}','local','Long check','DEV') RETURNING id)
+                    INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify)
+                      SELECT id,'ask','Long check','running',now(),'Local','' FROM c""")
+        else:
+            self.sql("UPDATE runs SET status='complete' WHERE prompt='Long check'")
+
+    def attention(self):
+        return [(i["area"], i["source"], i["level"]) for i in self.request("attention")["items"]]
+
+    def seed(self, base):
+        """A project and a decision to find again after every update."""
+        project = self.request("projects", {"path": str(base / "repo"), "create": True})["id"]
+        decision = self.request(f"projects/{project}/decisions", {"body": "Keep this rule"})["id"]
+        return project, decision
+
+    def intact(self, project, decision):
+        state = self.request("state?project=" + project)
+        assert any(p["id"] == project for p in state["projects"])
+        assert any(d["id"] == decision for d in state["decisions"]), state["decisions"]
+
+
+def last(lines):
+    return lines[-1] if lines else ""
+
+
+def migrations(install):
+    return int(install.sql("SELECT max(version) FROM _sqlx_migrations"))
+
+
+def paired(install):
+    """The owner's paired login answers through the Serve proxy port; a stranger does not."""
+    assert install.request("server-update", remote=OWNER)["running"]
+    install.request("server-update", remote=USER, status=403)
+
+
+def outcome_once(install, message):
+    found = install.update_state()["outcome"]
+    assert found and found["message"] == message, found
+    install.request("server-update", {"action": "seen"})
+    assert install.update_state()["outcome"] is None
+
+
+# ---------- The clone ----------
+
+def clone_install(scratch, port):
+    upstream = scratch / "upstream.git"
+    subprocess.run([*GIT, "clone", "--quiet", "--bare", str(ROOT), str(upstream)], check=True)
+    tree = scratch / "clone"
+    subprocess.run([*GIT, "clone", "--quiet", str(upstream), str(tree)], check=True)
+    pusher = scratch / "pusher"
+    subprocess.run([*GIT, "clone", "--quiet", str(upstream), str(pusher)], check=True)
+    # This checkout's outputs, newer than every source: setup adopts them.
+    subprocess.run(["cp", "-a", "--reflink=auto", str(ROOT / "target"), str(tree / "target")], check=True)
+    (tree / "web/dist").mkdir(parents=True)
+    shutil.copytree(ROOT / "web/dist" / VERSION, tree / "web/dist" / VERSION)
+    later = time.time() + 5
+    for output in (tree / "target/debug/subfloord", tree / "web/dist" / VERSION / "index.html"):
+        os.utime(output, (later, later))
+    # The packages this checkout installed, with the stamp that skips npm ci.
+    modules = tree / "web/node_modules"
+    modules.mkdir()
+    real = (ROOT / "web/node_modules").resolve()
+    for entry in real.iterdir():
+        (modules / entry.name).symlink_to(entry)
+    (modules / ".subfloor-lock").write_text(sha((tree / "web/package-lock.json").read_bytes()) + "\n")
+    toolchain = {k: os.environ[k] for k in ("CARGO_HOME", "RUSTUP_HOME") if k in os.environ}
+    install = Install(tree, scratch / "clone-run", port, "http://127.0.0.1:9",
+                      {"CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), **toolchain})
+    code, lines = install.run("setup", "--build-only", "--yes", "--host-only")
+    assert code == 0 and last(lines) == "Already built.", lines
+    return install, pusher
+
+
+def push(pusher, message, change):
+    change(pusher)
+    subprocess.run([*GIT, "-C", str(pusher), "add", "-A"], check=True)
+    subprocess.run([*GIT, "-C", str(pusher), "commit", "-qm", message], check=True)
+    subprocess.run([*GIT, "-C", str(pusher), "push", "-q"], check=True)
+    return subprocess.check_output(["git", "-C", str(pusher), "rev-parse", "--short=12", "HEAD"], text=True).strip()
+
+
+def clone_suite(scratch, port):
+    install, pusher = clone_install(scratch, port)
+    tree = install.tree
+    git = lambda *args: subprocess.run([*GIT, "-C", str(tree), *args], check=True, capture_output=True)
+    branch = subprocess.check_output(["git", "-C", str(tree), "symbolic-ref", "--short", "HEAD"], text=True).strip()
+    head = lambda: subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
+    install.start()
+    try:
+        project, decision = install.seed(install.state.parent)
+        before = install.update_state()
+        assert before["running"]["kind"] == "clone" and before["supported"], before
+        old = before["running"]["revision"]
+        assert old == head()[:12] and before["running"]["label"] == f"{VERSION} ({old[:7]})"
+
+        # Nothing newer: the check and the command say so and change nothing.
+        code, lines = install.run("update", "--check")
+        assert code == 0 and last(lines) == "Already up to date." and f"Running: {VERSION} ({old[:7]})" in lines, lines
+        checked = install.request("server-update", {"action": "check"})
+        assert checked["checked_at"] and checked["available"] is None and checked["problem"] is None, checked
+        code, lines = install.run("update", "--yes")
+        assert code == 0 and last(lines) == "Already up to date.", lines
+        outcome_once(install, "Already up to date. Nothing changed.")
+        print("✓ Clone: nothing newer is reported by the check, the command and the app", flush=True)
+
+        # A newer commit that does not build.
+        push(pusher, "Break the web check", lambda p: (p / "web/src/attention.ts").open("a").write(
+            "\nexport const broken: number = 'not a number'\n"))
+        code, lines = install.run("update", "--check")
+        assert code == 0 and f"Newest: 1 new commit on origin/{branch}" in " ".join(lines), lines
+        found = install.request("server-update", {"action": "check"})
+        assert found["available"]["commits"] == 1 and found["note"] == NOTE and found["notice"], found
+        assert ("server", "server-update", "amber") in install.attention()
+        install.request("server-update", {"action": "seen"})
+        assert ("server", "server-update", "amber") not in install.attention()
+        assert install.update_state()["available"]["commits"] == 1
+
+        # Refusals, each with one issue line and nothing changed.
+        (tree / "README.md").open("a").write("local edit\n")
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == "Issue: The checkout has local changes: commit or stash them, then update again.", lines
+        git("checkout", "README.md")
+        git("commit", "-q", "--allow-empty", "-m", "Local only")
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == f"Issue: Branch {branch} and origin/{branch} have diverged: reconcile them with git, then update again.", lines
+        git("reset", "-q", "--hard", "HEAD~1")
+        git("checkout", "-q", "--detach")
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == "Issue: This checkout is not on a branch: check out the branch to follow, then update again.", lines
+        git("checkout", "-q", branch)
+        git("branch", "-q", "--unset-upstream")
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == f"Issue: Branch {branch} tracks no upstream: set one with git branch --set-upstream-to, then update again.", lines
+        git("branch", "-q", "--set-upstream-to", "origin/" + branch)
+        install.busy(project, True)
+        code, lines = install.run("update", "--yes")
+        assert code == 3 and last(lines) == "Issue: Work is running: run again with --when-idle, or wait until it finishes.", lines
+        install.busy(project, False)
+        assert head()[:12] == old and install.update_state()["running"]["revision"] == old
+        print("✓ Clone: local changes, a diverged, detached or untracked branch and running work are refused", flush=True)
+
+        # The build fails: the checkout and the web app are restored, the server keeps running.
+        server = install.pid()
+        index = (tree / "web/dist" / VERSION / "index.html").read_bytes()
+        code, lines = install.run("update", "--yes", timeout=900)
+        assert code == 6 and last(lines) == "Issue: The new version did not build (log: .local/setup.log). The previous version keeps running.", lines
+        assert head()[:12] == old and install.pid() == server
+        assert (tree / "web/dist" / VERSION / "index.html").read_bytes() == index
+        assert install.update_state()["running"]["revision"] == old
+        assert install.run("status")[0] == 0
+        outcome_once(install, "The new version did not build. The previous version keeps running.")
+        print("✓ Clone: a build that fails leaves the previous build and the running server in place", flush=True)
+
+        # The fix and a migration; the update waits for running work, then goes through.
+        def probe(p):
+            subprocess.run([*GIT, "-C", str(p), "revert", "--no-edit", "-q", "HEAD"], check=True)
+            (p / "migrations/0064_update_probe.sql").write_text("CREATE TABLE update_probe (id integer);\n")
+            main = p / "src/main.rs"
+            main.write_text(main.read_text() + "// Update probe: the migration above is embedded.\n")
+        new = push(pusher, "Add an update probe migration", probe)
+        assert install.request("server-update", {"action": "check"})["available"]["commits"] == 3
+        proxy = (install.state / "proxy-port").read_text()
+        install.busy(project, True)
+        waiting = subprocess.Popen([str(tree / "scripts/subfloor"), "update", "--yes", "--when-idle"], cwd=tree,
+                                   env=install.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True)
+        try:
+            wait(lambda: install.update_state()["progress"] == "waiting", "the update to wait for idle")
+            install.request("server-update", {"action": "update"}, status=409)
+            install.busy(project, False)
+            output, _ = waiting.communicate(timeout=1200)
+        finally:
+            if waiting.poll() is None:
+                waiting.kill()
+        lines = output.splitlines()
+        assert waiting.returncode == 0 and last(lines) == f"Updated to {VERSION} ({new[:7]}).", lines
+        after = install.update_state()
+        assert after["running"]["revision"] == new and after["running"]["kind"] == "clone", after
+        assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
+        assert migrations(install) == 64 and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
+        install.intact(project, decision)
+        paired(install)
+        environ = Path(f"/proc/{install.pid()}/environ").read_bytes().split(b"\0")
+        assert f"SF_TAILNET_HOST={HOST}".encode() in environ and f"SF_PORT={port}".encode() in environ
+        kept = install.state / "update"
+        assert (kept / "database/PG_VERSION").is_file() and (kept / "previous/subfloord").is_file()
+        assert not (kept / "database.new").exists() and not (kept / "previous.new").exists()
+        outcome_once(install, f"Updated to {VERSION} ({new[:7]}).")
+        assert install.update_state()["available"] is None
+        print("✓ Clone: when idle, fast-forward, real build, restart on the same ports and pairing, data kept, migration applied", flush=True)
+        return tree / "target/debug/subfloord"
+    finally:
+        install.stop()
+
+
+# ---------- The release install ----------
+
+def release_tree(dest, version, server, web):
+    """The package script's layout, with only what serving and updating need."""
+    (dest / "bin").mkdir(parents=True)
+    (dest / "scripts").mkdir()
+    shutil.copy2(server, dest / "bin/subfloord")
+    for name in ("subfloor", "setup", "update", "env", "install-stop", "install-launcher"):
+        shutil.copy2(ROOT / "scripts" / name, dest / "scripts" / name)
+    env = dest / "scripts/env"
+    env.write_text(env.read_text().replace(f"SF_VERSION={VERSION}\n", f"SF_VERSION={version}\n"))
+    shutil.copytree(web, dest / "web/dist" / version)
+    (dest / "VERSION").write_text(version + "\n")
+    return dest
+
+
+class Releases:
+    """GitHub's release list, release records and asset downloads, on loopback."""
+
+    def __init__(self, port):
+        self.items = {}
+        self.port = port
+
+    def publish(self, version, archive, *, arch=ARCH, sums=None, prerelease=False):
+        name = f"subfloor-next-{version}-linux-{arch}.tar.gz"
+        self.items[version] = dict(name=name, data=archive, sums=sums or sha(archive), prerelease=prerelease)
+
+    @property
+    def origin(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self):
+        releases = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def assets(self, item):
+                text = f"{item['sums']}  {item['name']}\n".encode()
+                return text, [{"name": item["name"], "size": len(item["data"]), "digest": "sha256:" + sha(item["data"])},
+                              {"name": item["name"] + ".sha256", "size": len(text), "digest": "sha256:" + sha(text)}]
+
+            def record(self, version, item):
+                return {"tag_name": "v" + version, "draft": False, "prerelease": item["prerelease"],
+                        "assets": self.assets(item)[1]}
+
+            def do_GET(self):
+                path = self.path.split("?", 1)[0]
+                if path == f"/repos/{REPO}/releases":
+                    listed = [{"tag_name": "v9.9.9", "draft": True, "assets": []}]
+                    listed += [self.record(v, i) for v, i in releases.items.items()]
+                    return self.send(200, json.dumps(listed).encode())
+                if m := re.fullmatch(rf"/repos/{REPO}/releases/tags/v(.+)", path):
+                    item = releases.items.get(m[1])
+                    return self.send(200, json.dumps(self.record(m[1], item)).encode()) if item else self.send(404, b"{}")
+                if m := re.fullmatch(rf"/{REPO}/releases/download/v([^/]+)/([^/]+)", path):
+                    item = releases.items.get(m[1])
+                    if not item:
+                        return self.send(404, b"")
+                    if m[2] == item["name"] + ".sha256":
+                        return self.send(200, self.assets(item)[0])
+                    if m[2] == item["name"]:
+                        self.send_response(302)
+                        self.send_header("Location", f"/assets/{m[1]}?signature=fixture")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                if m := re.fullmatch(r"/assets/(.+)", path):
+                    if item := releases.items.get(m[1]):
+                        return self.send(200, item["data"])
+                self.send(404, b"")
+
+            def send(self, code, body):
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def pack(tree, top):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", compresslevel=1) as bundle:
+        bundle.add(tree, arcname=top, filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0),
+                                                         setattr(i, "uname", ""), setattr(i, "gname", ""), i)[-1])
+    return buffer.getvalue()
+
+
+def release(scratch, version, server, *, arch=ARCH):
+    top = f"subfloor-next-{version}-linux-{arch}"
+    return pack(release_tree(scratch / "releases" / top, version, server, ROOT / "web/dist" / VERSION), top)
+
+
+def browser(install, phase, project):
+    subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project], cwd=ROOT, check=True, timeout=400)
+
+
+def archive_suite(scratch, port, upstream_port, new_server):
+    upstream = Releases(upstream_port)
+    upstream.start()
+    apps = scratch / "apps"
+    root = release_tree(apps / f"subfloor-next-{VERSION}-linux-{ARCH}", VERSION, ROOT / "target/debug/subfloord",
+                        ROOT / "web/dist" / VERSION)
+    install = Install(root, scratch / "archive-run", port, upstream.origin)
+    crash = scratch / "crash"
+    # A build that changes the database, then never answers.
+    crash.write_text("#!/bin/sh\npsql -X -q -d postgres -c 'CREATE TABLE update_damage (id integer)' >/dev/null 2>&1\nexit 1\n")
+    crash.chmod(0o755)
+    upstream.publish(VERSION, release(scratch, VERSION, ROOT / "target/debug/subfloord"))
+    install.start()
+    try:
+        project, decision = install.seed(install.state.parent)
+        state = install.update_state()
+        assert state["running"] == {"version": VERSION, "revision": None, "kind": "archive", "label": VERSION}, state
+        code, lines = install.run("update", "--check")
+        assert code == 0 and last(lines) == "Already up to date." and f"Install: release archive for linux-{ARCH}" in lines, lines
+        assert install.request("server-update", {"action": "check"})["available"] is None
+
+        # A bad checksum and a release for another platform: refused, nothing changed.
+        upstream.publish("0.3.6", release(scratch, "0.3.6", new_server), sums="0" * 64)
+        upstream.publish("0.3.7", release(scratch, "0.3.7", new_server, arch="riscv64"), arch="riscv64")
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": "0.3.6"}
+        server = install.pid()
+        code, lines = install.run("update", "--yes")
+        assert code == 1 and last(lines) == "Issue: " + CHECKSUM, lines
+        outcome_once(install, CHECKSUM)
+        code, lines = install.run("update", "--yes", "--to", "0.3.7")
+        assert code == 1 and last(lines) == f"Issue: Release 0.3.7 has no download for linux-{ARCH}. Nothing changed.", lines
+        code, lines = install.run("update", "--yes", "--to", VERSION)
+        assert code == 1 and last(lines) == f"Issue: {VERSION} is not newer than the running {VERSION}. Nothing changed.", lines
+        code, lines = install.run("update", "--to", "latest")
+        assert code == 2, lines
+        assert install.pid() == server and (root / "VERSION").read_text() == VERSION + "\n"
+        install.request("server-update", {"action": "seen"})
+        assert not any(apps.glob("*.next")) and not any(p.name.startswith(".subfloor-unpack") for p in apps.iterdir())
+        print("✓ Release: a bad checksum, another platform's release and an older version are refused", flush=True)
+
+        # Only the owner, and only the action words.
+        install.request("server-update", remote=USER, status=403)
+        install.request("server-update", {"action": "update"}, remote=USER, status=403)
+        for body in ({"action": "update", "version": "0.3.6"}, {"action": "update", "command": "id"},
+                     {"action": "update", "path": "/tmp"}, {"version": "0.3.6"}):
+            install.request("server-update", body, status=422)
+        install.request("server-update", {"action": "update; id"}, status=400)
+        state = install.update_state()
+        assert state["progress"] is None and state["outcome"] is None and install.pid() == server, state
+        print("✓ Release: members, versions, commands and paths from the browser are refused", flush=True)
+
+        # A new build that changes the database and does not start: everything is restored.
+        upstream.publish("0.3.5", release(scratch, "0.3.5", crash))
+        code, lines = install.run("update", "--yes", "--to", "0.3.5", timeout=300)
+        assert code == 7 and last(lines) == f"Issue: The new version did not start, so the update was undone: {VERSION} is running again.", lines
+        assert install.update_state()["running"]["version"] == VERSION and install.run("status")[0] == 0
+        assert install.sql("SELECT to_regclass('update_damage') IS NULL") == "t" and migrations(install) == 63
+        assert (root / "VERSION").read_text() == VERSION + "\n"
+        assert not Path(str(root) + ".outgoing").exists() and not Path(str(root) + ".failed").exists()
+        install.intact(project, decision)
+        outcome_once(install, UNDONE)
+        server = install.pid()
+        print("✓ Release: a build that does not start is undone, its database changes too, and the old server answers", flush=True)
+
+        # The real release, a pre-release; the drawer says so once.
+        for version in ("0.3.5", "0.3.6"):
+            del upstream.items[version]
+        upstream.publish("0.3.4", release(scratch, "0.3.4", new_server), prerelease=True)
+        assert install.request("server-update", {"action": "check"})["available"] == {"version": "0.3.4"}
+        assert ("server", "server-update", "amber") in install.attention()
+        browser(install, "available", project)
+        assert ("server", "server-update", "amber") not in install.attention()
+
+        # Work running: refused unless when idle; waiting can be cancelled.
+        install.busy(project, True)
+        refused = install.request("server-update", {"action": "update"}, status=409)
+        assert refused == {"error": BUSY}, refused
+        assert install.request("server-update", {"action": "update-when-idle"})["progress"] in ("preparing", "waiting")
+        wait(lambda: install.update_state()["progress"] == "waiting", "waiting for idle")
+        install.request("server-update", {"action": "update-when-idle"}, status=409)
+        install.request("server-update", {"action": "cancel"})
+        wait(lambda: install.update_state()["outcome"], "the cancelled outcome")
+        outcome_once(install, CANCELLED)
+        install.request("server-update", {"action": "cancel"}, status=409)
+        install.busy(project, False)
+        assert install.pid() == server
+        print("✓ Release: running work refuses Update; Update when idle waits and can be cancelled", flush=True)
+
+        # Update from the page: it follows the restart and shows the result once.
+        proxy = (install.state / "proxy-port").read_text()
+        browser(install, "update", project)
+        after = install.update_state()
+        assert after["running"]["version"] == "0.3.4" and after["outcome"] is None, after
+        assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
+        assert migrations(install) == 64 and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
+        install.intact(project, decision)
+        paired(install)
+        assert (root / "VERSION").read_text() == "0.3.4\n"
+        assert (Path(str(root) + ".previous") / "VERSION").read_text() == VERSION + "\n"
+        assert (install.state / "update/database/PG_VERSION").is_file()
+        assert not Path(str(root) + ".outgoing").exists() and not Path(str(root) + ".next").exists()
+        assert install.request("server-update", {"action": "check"})["available"] is None
+        print("✓ Release: Update from the page, restart on the same ports and pairing, data kept, migration applied", flush=True)
+    finally:
+        install.stop()
+        upstream.stop()
+
+
+def ours(scratch):
+    """Processes running from the scratch folder: servers, databases, updaters."""
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal() or int(proc.name) == os.getpid():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            text = (proc / "cmdline").read_bytes() + (proc / "environ").read_bytes()
+        except OSError:
+            continue
+        if str(scratch).encode() in text:
+            found.append(int(proc.name))
+    return found
+
+
+def check():
+    if not __debug__:
+        sys.exit("Run this test with Python assertions enabled")
+    assert (ROOT / "target/debug/subfloord").is_file() and (ROOT / "web/dist" / VERSION / "index.html").is_file(), \
+        "Build the host and the web app first"
+    if subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no",
+                                "--", "src", "migrations", "scripts", "web/src"], text=True).strip():
+        sys.exit("Commit first: the clone is made from this checkout's HEAD.")
+    ports = os.environ.get("SF_UPDATE_TEST_PORTS")
+    server, releases = map(int, ports.split(",")) if ports else (free_port(), free_port())
+    parent = os.environ.get("SF_UPDATE_SCRATCH")
+    if parent:
+        Path(parent).mkdir(parents=True, exist_ok=True)
+    scratch = Path(tempfile.mkdtemp(prefix="sf-update-", dir=parent)).resolve()
+    try:
+        new_server = clone_suite(scratch, server)
+        archive_suite(scratch, server, releases, new_server)
+    finally:
+        for pid in ours(scratch):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        time.sleep(1)
+        for pid in ours(scratch):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        shutil.rmtree(scratch, ignore_errors=True)
+    print("✓ In-app updates of clone and release installs, end to end", flush=True)
