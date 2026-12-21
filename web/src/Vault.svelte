@@ -51,6 +51,7 @@
     try {
       notice = (await api<{ message: string }>('/vault/import', {})).message
       await load()
+      attention.refresh(true)
     } catch (e) { error = message(e) } finally { busy = false }
   }
   const CHECKS = {
