@@ -69,9 +69,12 @@ struct Config {
     #[arg(long, env = "SF_CLAUDE", default_value = "claude")]
     claude: PathBuf,
     /// OpenCode's absolute executable path, or `off`. Unset: found on PATH
-    /// or in `~/.opencode/bin`.
+    /// or in `~/.opencode/bin`. Settled at startup: the executable in use, if any.
     #[arg(long, env = "SF_OPENCODE")]
     opencode: Option<PathBuf>,
+    /// `SF_OPENCODE=off`: OpenCode stays hidden and `opencode` is unset.
+    #[arg(skip)]
+    opencode_off: bool,
     #[arg(long, env = "SF_MODEL")]
     model: Option<String>,
     #[arg(long, env = "SF_EFFORT")]
@@ -316,6 +319,7 @@ fn main() -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
+    runner::opencode::settle(&mut cfg);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"

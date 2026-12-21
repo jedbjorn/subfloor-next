@@ -96,15 +96,29 @@ pub(crate) enum Executable {
     Found(PathBuf),
 }
 
+/// Resolve `SF_OPENCODE` once at startup, so `cfg.opencode` is the
+/// executable in use (explicit or found) and `None` when off or not found.
+pub(crate) fn settle(cfg: &mut Config) {
+    if cfg.opencode.as_deref() == Some(Path::new("off")) {
+        cfg.opencode = None;
+        cfg.opencode_off = true;
+    } else if cfg.opencode.is_none() {
+        cfg.opencode = search();
+    }
+}
+
+/// Checked on every read: an install after startup is found, and a
+/// replaced file is checked again.
 pub(crate) fn locate(cfg: &Config) -> Executable {
-    let candidate = match cfg.opencode.as_deref() {
-        Some(path) if path == Path::new("off") => return Executable::Off,
-        Some(path) => path.to_owned(),
-        None => match search() {
-            Some(path) => path,
-            None => return Executable::Missing,
-        },
+    if cfg.opencode_off {
+        return Executable::Off;
+    }
+    let Some(candidate) = cfg.opencode.clone().or_else(search) else {
+        return Executable::Missing;
     };
+    if candidate.is_absolute() && !candidate.exists() {
+        return Executable::Missing;
+    }
     match Some(candidate)
         .filter(|path| path.is_absolute())
         .and_then(|path| path.canonicalize().ok())
@@ -312,15 +326,17 @@ fn explicit_executables_keep_every_trust_check() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir()?;
     let found = |value: &Path| {
-        let cfg = Config::parse_from(
+        let mut cfg = Config::parse_from(
             ["subfloord", "--state", "/tmp"]
                 .into_iter()
                 .chain(["--opencode", value.to_str().expect("path")]),
         );
+        settle(&mut cfg);
         match locate(&cfg) {
             Executable::Found(path) => Some(path),
             Executable::Off => Some("off".into()),
-            Executable::Missing | Executable::Untrusted => None,
+            Executable::Missing => Some("missing".into()),
+            Executable::Untrusted => None,
         }
     };
     let file = tmp.path().join("opencode");
@@ -330,6 +346,7 @@ fn explicit_executables_keep_every_trust_check() -> Result<()> {
     assert_eq!(found(&file), Some(canonical.clone()));
     assert_eq!(found(Path::new("off")), Some("off".into()));
     assert_eq!(found(Path::new("opencode")), None);
+    assert_eq!(found(&tmp.path().join("absent")), Some("missing".into()));
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o775))?;
     assert_eq!(found(&file), None);
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
