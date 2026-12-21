@@ -363,6 +363,11 @@ async fn daemon() -> Result<()> {
         "another Subfloor daemon controls this database"
     );
     sqlx::migrate!().run(&db).await?;
+    // Sandboxes bind this copy, so rebuilding the checkout under a running
+    // server leaves OpenCode and research working until the next restart.
+    if let Err(e) = runner::opencode::pin(&cfg.state) {
+        eprintln!("Sandboxes use the executable on disk: {e:#}");
+    }
     if let Err(e) = markdown::recover(&cfg.state) {
         eprintln!("Markdown storage unavailable: {}", e.kind());
     }

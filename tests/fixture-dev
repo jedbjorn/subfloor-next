@@ -7,8 +7,10 @@ import sys
 
 args=sys.argv[1:]
 if args==["status","--json"]:
+    # A tagged server has no user login. The tests name the switch in FIXTURE_TAGGED.
+    tagged=Path(os.environ.get("FIXTURE_TAGGED","/nonexistent")).exists()
     print(json.dumps({"BackendState":"Running",
-        "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net."},
+        "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":["tag:sf-operator"]} if tagged else {})},
         "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"}},
         "Peer":{
         "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-dev"],"Online":True},

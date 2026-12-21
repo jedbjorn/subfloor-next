@@ -18,7 +18,7 @@
   }
   type State = keyof typeof states
   type Serve = {
-    device: { state: State; host: string | null; login: string | null }
+    device: { state: State; host: string | null; login: string | null; tagged?: boolean }
     access: { host: string | null; owner: string }
     managed: boolean
     binding: 'connected' | 'missing' | 'in_use' | 'unknown' | 'public'
@@ -180,6 +180,9 @@
           {:else if serve.device.host && serve.device.login}
             <p>{serve.device.host} · {serve.device.login}</p>
             <small>Pairing grants full server owner access.</small>
+          {:else if serve.device.tagged}
+            <p>Tagged server · run on it:</p>
+            <code>./scripts/subfloor cli tailnet --owner YOUR_LOGIN</code>
           {:else}
             <p>Pair an untagged host with a user login and full device name.</p>
           {/if}

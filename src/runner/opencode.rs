@@ -12,7 +12,7 @@ use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
 pub(crate) use profile::{
     Executable, Launch, MEMBER, MISSING, UNTRUSTED, check, endpoint, forwarder, locate, models,
-    settle, valid_model,
+    pin, settle, valid_model,
 };
 pub(crate) use sandbox::offline;
 use serde_json::{Value, json};
