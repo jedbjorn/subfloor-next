@@ -161,14 +161,14 @@ pub struct Remote {
 
 // CLI paths can be pinned on the server. No path, program or command line
 // comes from the browser, checkout or a model response.
-fn program(var: &str, default: &str) -> PathBuf {
+pub(super) fn program(var: &str, default: &str) -> PathBuf {
     std::env::var_os(var)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| default.into())
 }
 
-fn production(peer: &Value) -> bool {
+pub(super) fn production(peer: &Value) -> bool {
     peer["Tags"].as_array().is_some_and(|tags| {
         tags.iter().any(|tag| {
             tag.as_str()
@@ -177,14 +177,31 @@ fn production(peer: &Value) -> bool {
     })
 }
 
-/// This view is restricted to devices deliberately advertised for dev. No
-/// raw peer records, machine keys or other users are returned to the browser.
+/// The role a device was deliberately advertised for: a dev runner, a
+/// disposable test box or a hypervisor host. Untagged devices have none.
+fn role(peer: &Value) -> Option<&'static str> {
+    let tags = peer["Tags"].as_array()?;
+    let has = |name: &str| tags.iter().any(|tag| tag == name);
+    if has("tag:sf-test") {
+        Some("test")
+    } else if has("tag:sf-hv") {
+        Some("hv")
+    } else if has("tag:sf-dev") {
+        Some("dev")
+    } else {
+        None
+    }
+}
+
+/// This view is restricted to devices deliberately advertised for Subfloor.
+/// No raw peer records, machine keys or other users are returned to the
+/// browser. Any device with a production tag is left out.
 pub fn tagged_devices(overview: &Value) -> Vec<Value> {
     let mut devices: Vec<_> = overview["Peer"].as_object().into_iter()
         .flat_map(|peers| peers.values())
-        .filter(|peer| !production(peer) && peer["Tags"].as_array()
-            .is_some_and(|tags| tags.iter().any(|tag| tag == "tag:sf-dev")))
+        .filter(|peer| !production(peer))
         .filter_map(|peer| {
+            let role = role(peer)?;
             let name = peer["HostName"].as_str()?;
             let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
             let platform = match peer["OS"].as_str()?.to_ascii_lowercase().as_str() {
@@ -194,7 +211,7 @@ pub fn tagged_devices(overview: &Value) -> Vec<Value> {
                 _ => return None,
             };
             let address = if dns.is_empty() { name } else { dns };
-            Some(json!({"name":name,"address":address,"platform":platform,"online":peer["Online"].as_bool()}))
+            Some(json!({"name":name,"address":address,"platform":platform,"online":peer["Online"].as_bool(),"role":role}))
         }).collect();
     devices.sort_by(|a, b| a["address"].as_str().cmp(&b["address"].as_str()));
     devices

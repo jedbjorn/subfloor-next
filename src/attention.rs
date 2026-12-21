@@ -145,6 +145,25 @@ fn research_items(not_ready: bool) -> Vec<Item> {
     }]
 }
 
+/// One red item per test box that needs a look: changes left after a run,
+/// saved credentials, or a box the host could not check.
+fn box_items(reasons: &[String]) -> Vec<Item> {
+    reasons
+        .iter()
+        .map(|reason| Item {
+            area: "server",
+            source: if reason == "credentials" {
+                "test-box-credentials"
+            } else {
+                "test-box-changes"
+            },
+            level: Level::Red,
+            until: None,
+            project: None,
+        })
+        .collect()
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -168,6 +187,10 @@ async fn list(
     // Only the owner can change the web switch or add its key.
     if owner && let Ok(status) = crate::research::settings::status(&app.db).await {
         items.extend(research_items(status.not_ready().is_some()));
+    }
+    // Test boxes are the owner's; members see a box's state on its card.
+    if owner && let Ok(reasons) = crate::environments::boxes::looks(&app).await {
+        items.extend(box_items(&reasons));
     }
     Ok(Json(json!({ "items": items })))
 }
@@ -314,6 +337,20 @@ mod tests {
             vec![("research", "research-not-ready", Level::Amber)]
         );
         assert_eq!(research_items(true)[0].project, None);
+    }
+
+    #[test]
+    fn test_boxes_needing_a_look_are_red() {
+        let reasons = ["changes", "credentials", "unreachable"].map(String::from);
+        assert_eq!(
+            levels(&box_items(&reasons)),
+            vec![
+                ("server", "test-box-changes", Level::Red),
+                ("server", "test-box-credentials", Level::Red),
+                ("server", "test-box-changes", Level::Red)
+            ]
+        );
+        assert!(box_items(&[]).is_empty());
     }
 
     #[test]

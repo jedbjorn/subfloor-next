@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {} })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, server: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -45,6 +45,14 @@ test('the drawer rolls up projects and settings', () => {
   assert.equal(waiting.drawer, 'amber')
   assert.deepEqual(waiting.areas, { connections: 'none', vault: 'none', research: 'amber' })
   assert.equal(broken.activity.a, 'amber')
+})
+
+test('a test box that needs a look reaches the drawer and Server, not Global settings', () => {
+  const look: AttentionItem = { area: 'server', source: 'test-box-changes', level: 'red' }
+  const result = rollup({ a: 'idle' }, [look])
+  assert.equal(result.server, 'red')
+  assert.equal(result.drawer, 'red')
+  assert.equal(result.settings, 'none')
 })
 
 test('project tokens stay with their project, out of Global settings', () => {
