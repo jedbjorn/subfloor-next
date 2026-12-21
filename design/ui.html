@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subfloor Next — Daylight, round two — UI language</title>
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/components.css">
+<style>
+  html, body { background: #09090b; }
+  body { padding: 40px 0 56px; }
+  .sheet { width: 1440px; margin: 0 auto 40px; }
+  .sheet > .label { display: flex; gap: 12px; align-items: center; margin: 0 0 14px 2px; color: #9c9ca9; }
+  .sheet > .label b { color: #ebebf0; font-weight: 600; }
+  body.single { padding: 0; }
+  body.single .sheet { margin: 0; }
+  body.single .sheet > .label { display: none; }
+  body.single .app { border-radius: 0; border: 0; }
+
+  /* ---- app frame ---- */
+  .app {
+    position: relative;
+    width: 1440px; height: 860px; display: grid;
+    grid-template-rows: 56px 1fr; grid-template-columns: 216px 304px 1fr 336px;
+    background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+    font-size: 14px; line-height: 1.5;
+  }
+
+</style>
+</head>
+<body>
+
+<template id="app">
+  <div class="app" data-panel>
+    <header class="hdr">
+      <a class="brand" href="#">
+        <svg class="sf-mark sf-mark--idle" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg>
+        <img class="word d" src="svg/wordmark-next-compact.svg" alt="Subfloor Next"><img class="word l" src="svg/wordmark-next-compact-on-light.svg" alt="Subfloor Next">
+        <span class="slash">/</span><span class="project">calculator</span>
+      </a>
+      <nav class="nav">
+        <a class="on" href="#">Chats</a><a href="#">Sprints</a><a href="#">Roadmap</a><a href="#">Docs</a><a href="#">Flags</a><a href="#">Decisions</a><a href="#">Admin</a><a href="#">Settings</a>
+      </nav>
+      <div class="right">
+        <i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22 hd-blocked"></i>
+        <i data-st="you" data-count="1" data-label="1 needs you" data-dir="l" class="sig--22 hd-you"></i>
+        <button class="pill pill--sm">Check in</button>
+      </div>
+    </header>
+
+    <aside class="drawer" data-panel>
+      <div class="label">Roles</div>
+      <ul class="roles">
+        <li><span class="code">PLN1</span><span class="bar"></span>Planner</li>
+        <li class="sep"></li>
+        <li class="on live"><span class="code">DEV1</span><span class="bar"></span>Developer<i data-st="working"></i></li>
+        <li><span class="code">DEV2</span><span class="bar"></span>Developer<i data-st="you" data-label="DEV2 asks about U4"></i></li>
+        <li class="sep"></li>
+        <li><span class="code">REV1</span><span class="bar"></span>Reviewer<i data-st="working"></i></li>
+        <li class="sep"></li>
+        <li><span class="code">ADM</span><span class="bar"></span>Admin</li>
+        <li><span class="code">OPS</span><span class="bar"></span>Ops</li>
+      </ul>
+      <div class="foot">
+        <div><span class="code">Vault</span><i data-st="locked" class="st--14"></i></div>
+        <div><span class="code">Tailnet</span><i data-st="connected" class="st--14"></i></div>
+        <div><span class="code">Machines</span><span class="n">2/3</span><i data-st="warning" data-label="TEST1 offline" class="sig--14"></i></div>
+      </div>
+    </aside>
+
+    <section class="list" data-panel>
+      <div class="top"><span class="label">Conversations</span><button class="pill pill--primary pill--sm">+ Chat</button></div>
+      <div class="conv on">
+        <div class="t">Add a square root key</div><i data-st="working"></i>
+        <div class="m"><time>10:42</time></div>
+      </div>
+      <div class="conv">
+        <div class="t">Fix rounding on division</div><i data-st="done" data-label="Verified"></i>
+        <div class="m"><time>09:58</time></div>
+      </div>
+      <div class="conv">
+        <div class="t">Keyboard input for digits</div><i data-st="you" data-label="Needs you"></i>
+        <div class="m"><time>09:15</time></div>
+      </div>
+      <div class="conv">
+        <div class="t">Memory keys</div><i data-st="blocked" data-label="Blocked"></i>
+        <div class="m"><time>08:50</time></div>
+      </div>
+      <div class="conv">
+        <div class="t">Percent key</div><i data-st="waiting" data-label="Waiting"></i>
+        <div class="m"><time>Mon</time></div>
+      </div>
+    </section>
+
+    <main class="chat">
+      <div class="bar">
+        <span class="code">DEV1</span><span class="sl">/</span><h1>Add a square root key</h1>
+        <div class="seg"><span class="on">Chat</span><span>Diff</span></div>
+      </div>
+      <div class="thread">
+        <div class="event"><span class="code">PLN1</span> assigned <span class="code">U3</span> to <span class="code">DEV1</span><time>10:36</time></div>
+        <div class="you">
+          <div class="meta"><time>10:38</time><b>You</b></div>
+          <div class="bubble">Add a square root key. Negative input should show an error, not crash.</div>
+        </div>
+        <div class="reply">
+          <div class="meta"><span class="code">DEV1</span><time>10:41</time></div>
+          <div class="card">
+            <p>Added <code>sqrt</code> to <code>calculator.py</code> with a domain check. A negative input shows <code>Error</code> and leaves the display unchanged.</p>
+            <p style="margin:0;color:var(--dim)">Four tests added. All 31 pass on this machine.</p>
+            <div class="files">
+              <span class="file"><i data-ic="file"></i>calculator.py</span><span class="file"><i data-ic="file"></i>test_sqrt.py</span>
+              <span class="file shot" data-open-viewer><span class="th"><span class="calc-slot"></span></span>error.png</span>
+            </div>
+            <div class="row">
+              <span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span>
+              <span class="fact"><i data-st="review" data-label="In review"></i><span class="code">REV1</span></span>
+              <button class="pill pill--sm pill--quiet sp">Review changes</button>
+            </div>
+          </div>
+        </div>
+        <div class="working">
+          <svg class="sf-mark sf-working sf-working--line" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg>
+          <span><span class="code" style="color:var(--blue-text)">REV1</span>&ensp;is reading the diff</span>
+        </div>
+      </div>
+      <div class="composer">
+        <div class="ph">Message DEV1…</div>
+        <div class="ctl">
+          <div class="seg"><span>Ask</span><span class="on">Build</span></div>
+          <span class="hint">Separate worktree</span>
+          <button class="pill pill--primary">Send</button>
+        </div>
+      </div>
+    </main>
+
+    <aside class="rail" data-panel>
+      <div class="label"><span>Sprint</span><span style="color:var(--faint)">2 of 5</span></div>
+      <div class="card">
+        <div class="head">
+          <div class="k"><span class="code">Sprint 3</span><i data-st="working" data-label="Running"></i></div>
+          <h2>Scientific keys</h2>
+          <p>Planned by <span class="code">PLN1</span> · five units</p>
+        </div>
+        <div class="prog"></div>
+        <ul class="units">
+          <li class="done"><span class="code">U1</span><span class="u">Rounding on division</span><i data-st="done" data-label="Verified"></i></li>
+          <li class="done"><span class="code">U2</span><span class="u">Clear and all-clear</span><i data-st="done" data-label="Verified"></i></li>
+          <li><span class="code">U3</span><span class="u">Square root key</span><span class="code by">REV1</span><i data-st="review" data-label="In review"></i></li>
+          <li><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you" data-label="Needs you"></i></li>
+          <li><span class="code">U5</span><span class="u">Memory keys</span><i data-st="blocked" data-label="Blocked · TEST1 offline"></i></li>
+        </ul>
+      </div>
+      <div class="card ask">
+        <div class="k"><i data-st="you" data-label="Needs you" class="sig--20"></i><b>DEV2 asks</b><span class="code">U4</span></div>
+        <p>Should the numpad Enter key act as equals?</p>
+        <div class="acts"><button class="pill pill--primary pill--sm">Answer</button><button class="pill pill--sm">Open unit</button></div>
+      </div>
+    </aside>
+
+    <!-- image viewer over the dimmed chat -->
+    <div class="viewer" role="dialog" aria-label="Image viewer">
+      <div class="tools">
+        <button class="vbtn" aria-label="Full screen" title="Full screen"><i data-ic="expand"></i></button>
+        <button class="vbtn" aria-label="Close" title="Close" data-close-viewer><i data-ic="close"></i></button>
+      </div>
+      <div class="box">
+        <button class="vbtn nav prev" aria-label="Previous"><i data-ic="chevron-left"></i></button>
+        <figure>
+          <div class="pic"><span class="calc-slot"></span></div>
+          <figcaption><span class="name">error.png</span><span class="txt">A negative input shows Error and keeps the display.</span><span class="cnt">2 / 3</span><span class="dots"><i></i><i class="on"></i><i></i></span></figcaption>
+        </figure>
+        <button class="vbtn nav next" aria-label="Next"><i data-ic="chevron-right"></i></button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="calc">
+  <div class="calc">
+    <div class="tb"><i></i><i></i><i></i><span>calculator</span></div>
+    <div class="disp"><small>√(−9)</small><b>Error</b></div>
+    <div class="keys">
+      <span class="f">AC</span><span class="f">C</span><span class="f">%</span><span class="new">√</span><span class="f">÷</span>
+      <span>7</span><span>8</span><span>9</span><span class="f">x²</span><span class="f">×</span>
+      <span>4</span><span>5</span><span>6</span><span class="f">±</span><span class="f">−</span>
+      <span>1</span><span>2</span><span>3</span><span>.</span><span class="f">+</span>
+      <span style="grid-column: span 3">0</span><span class="eq" style="grid-column: span 2">=</span>
+    </div>
+  </div>
+</template>
+
+<div class="sheet" id="s-dark" data-theme="dark"><div class="label"><b>Dark</b><span>home surface</span></div></div>
+<div class="sheet" id="s-light" data-theme="light"><div class="label"><b>Light</b><span>same parts, daylight</span></div></div>
+<div class="sheet" id="s-viewer" data-theme="dark"><div class="label"><b>Overlay</b><span>image viewer over the dimmed chat: the one translucent surface</span></div></div>
+
+<script src="assets/icons.js"></script>
+<script>
+  (function () {
+    var t = document.getElementById('app'), c = document.getElementById('calc');
+    var hash = location.hash.replace('#', '');
+    // #dark, #light: one sheet. #viewer, #viewer-light: one sheet with the image viewer open.
+    // add -hover to hold the header count and one row's label open (for the still screenshots).
+    var hold = /-hover$/.test(hash); hash = hash.replace(/-hover$/, '');
+    ['s-dark', 's-light', 's-viewer'].forEach(function (id) {
+      var host = document.getElementById(id);
+      host.appendChild(t.content.cloneNode(true));
+      Array.prototype.forEach.call(host.querySelectorAll('.calc-slot'), function (s) { s.replaceWith(c.content.cloneNode(true)); });
+    });
+    document.querySelector('#s-viewer .app').classList.add('viewing');
+    var one = { dark: 's-dark', light: 's-light', viewer: 's-viewer', 'viewer-light': 's-viewer' }[hash];
+    if (one) {
+      document.body.classList.add('single');
+      ['s-dark', 's-light', 's-viewer'].forEach(function (id) { if (id !== one) document.getElementById(id).remove(); });
+      if (hash === 'viewer-light') document.getElementById('s-viewer').setAttribute('data-theme', 'light');
+    }
+    SubfloorIcons.hydrate(document);
+    if (hold) Array.prototype.forEach.call(document.querySelectorAll('.hd-blocked, .units .sig--stop, .foot .sig'), function (el) { SubfloorIcons.side(el); el.classList.add('is-open'); });
+    document.addEventListener('click', function (e) {
+      var app = e.target.closest('.app'); if (!app) return;
+      if (e.target.closest('[data-open-viewer]')) app.classList.add('viewing');
+      else if (e.target.closest('[data-close-viewer]')) app.classList.remove('viewing');
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') Array.prototype.forEach.call(document.querySelectorAll('.app.viewing'), function (a) { if (!a.closest('#s-viewer') || one) a.classList.remove('viewing'); });
+    });
+  })();
+</script>
+</body>
+</html>

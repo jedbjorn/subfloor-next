@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en" data-theme="dark" style="--w:1080px;--h:1080px">
+<head>
+<meta charset="utf-8">
+<title>Subfloor Next — release card 1080 × 1080</title>
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/pieces.css">
+<style>
+  .stage { --datum: 792px; --s: 10px; --cx: 776px; --lw: 3px; }
+  .lock { left: 72px; top: 72px; height: 38px; }
+  .tr { right: 72px; top: 86px; }
+  h1 { left: 68px; top: 176px; font-size: 118px; line-height: 0.96; letter-spacing: -0.045em; font-weight: 640; }
+  .sub { left: 72px; top: 436px; width: 330px; font-size: 25px; line-height: 1.32; color: var(--dim); letter-spacing: -0.008em; }
+  .facts { left: 72px; top: 846px; display: grid; gap: 13px; font-size: 25px; line-height: 1.2; letter-spacing: -0.012em; font-weight: 520; }
+  .facts span { display: flex; align-items: center; gap: 16px; }
+  .facts i { width: 18px; height: 2px; background: var(--line-2); }
+  .facts span:last-child i { background: var(--sunset); }
+  .cmd { right: 72px; bottom: 76px; font: 500 19px/1 var(--mono); color: var(--ink); }
+  .cmd span { color: var(--sunset-text); margin-right: 12px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="under"></div>
+  <div class="line"></div>
+  <img class="mk" src="svg/mark-3d-display.svg" alt="">
+  <img class="lock" src="svg/lockup-compact-next.svg" alt="Subfloor Next">
+  <span class="label tr">Release</span>
+  <h1>Second<br>generation.</h1>
+  <p class="sub">A team of coding agents, on your own machines.</p>
+  <div class="facts">
+    <span><i></i>Roles, not a swarm.</span>
+    <span><i></i>Sprints, with verification.</span>
+    <span><i></i>Your machines, your keys.</span>
+  </div>
+  <div class="cmd"><span>$</span>./scripts/subfloor setup</div>
+</div>
+</body>
+</html>

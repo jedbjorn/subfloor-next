@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="dark" style="--w:1920px;--h:1080px">
+<head>
+<meta charset="utf-8">
+<title>Subfloor Next — slide title card 1920 × 1080</title>
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/pieces.css">
+<style>
+  .stage { --datum: 690px; --s: 13.2px; --cx: 1476px; --lw: 3px; }
+  /* the wordmark stands on the floor: baseline 40px above the datum, cap height 118px (5.6px per unit),
+     sized so NEXT clears the mark by more than one pitch */
+  .word { left: 113px; top: calc(690px - 40px - 21 * 5.6px); height: calc(21.35 * 5.6px); }
+  .tl { left: 116px; top: 96px; font-size: 15px; }
+  .tr { right: 116px; top: 96px; font-size: 15px; }
+  .sub { left: 116px; top: 756px; font-size: 44px; line-height: 1.15; letter-spacing: -0.026em; font-weight: 560; white-space: nowrap; }
+  .three { left: 116px; bottom: 100px; display: flex; gap: 44px; font-size: 22px; color: var(--dim); }
+  .three b { font: 500 17px/1 var(--mono); color: var(--blue-text); margin-right: 14px; letter-spacing: 0.06em; }
+  .cmd { right: 116px; bottom: 100px; font: 500 22px/1 var(--mono); color: var(--ink); }
+  .cmd span { color: var(--sunset-text); margin-right: 14px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="under"></div>
+  <div class="line"></div>
+  <img class="mk" src="svg/mark-3d-display.svg" alt="">
+  <span class="label tl">Second generation</span>
+  <span class="label tr">Overview</span>
+  <img class="word" src="svg/wordmark-next.svg" alt="Subfloor Next">
+  <p class="sub">A team of coding agents, on your own machines.</p>
+  <div class="three"><span><b>01</b>Roles</span><span><b>02</b>Sprints</span><span><b>03</b>Verification</span></div>
+  <div class="cmd"><span>$</span>./scripts/subfloor setup</div>
+</div>
+</body>
+</html>

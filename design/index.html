@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subfloor Next — Daylight, round two</title>
+<link rel="icon" href="svg/favicon-32.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/board.css">
+</head>
+<body>
+
+<!-- ================= header ================= -->
+<div class="wrap">
+  <header class="bar">
+    <img src="svg/lockup-compact-next.svg" alt="Subfloor Next">
+    <nav><a href="#changed">What changed</a><a href="#status">Status</a><a href="#motion">Motion</a><a href="#next">NEXT</a><a href="#glass">Transparency</a><a href="#ui">UI</a><a href="system.html">System page</a></nav>
+  </header>
+  <div class="intro">
+    <div class="txt">
+      <div class="label">Daylight · round two</div>
+      <h1>Daylight</h1>
+      <p>Round one was the identity. <b>Round two is the start of the system.</b> Status is said with shape and colour instead of words. The reveal lands a little off, notices, and puts itself right. NEXT is big enough to read in the header. The glass is clearer, and the page says where glass belongs.</p>
+    </div>
+    <div class="stagebox"><img class="mk" src="svg/mark-3d-display.svg" alt="Subfloor mark"></div>
+  </div>
+</div>
+<div class="datum-full"></div>
+<div class="belowband">
+  <div class="wrap contents">
+    <a href="#changed"><span class="code">00</span>What changed</a>
+    <a href="#status"><span class="code">01</span>Status language</a>
+    <a href="#motion"><span class="code">02</span>Motion: correction</a>
+    <a href="#next"><span class="code">03</span>NEXT</a>
+    <a href="#glass"><span class="code">04</span>Transparency</a>
+    <a href="#ui"><span class="code">05</span>UI language</a>
+    <a href="#logo"><span class="code">06</span>Logo system</a>
+    <a href="#live"><span class="code">07</span>The mark in 3D, live</a>
+    <a href="#wordmark"><span class="code">08</span>Wordmark and lockups</a>
+    <a href="#colour"><span class="code">09</span>Colour and type</a>
+    <a href="#marketing"><span class="code">10</span>Marketing set</a>
+    <a href="system.html"><span class="code">→</span>system.html, the reference page</a>
+  </div>
+</div>
+
+<div class="wrap">
+
+<!-- ================= 00 what changed ================= -->
+<section class="sec" id="changed">
+  <div class="sec-h"><span class="code">00</span><h2>What changed</h2><p>Your redline, applied. Round one on the left, round two on the right: the same screen, the same work.</p></div>
+  <div class="ba">
+    <div class="piece">
+      <div class="frame" style="--w:1440;--h:860;--k:.4389;--r:10"><img src="shots/before/ui-dark-r1.png" alt="Round one UI sample" style="width:1440px;height:860px;transform:scale(.4389);transform-origin:0 0;max-width:none"></div>
+      <div class="meta"><b>Round one</b><span class="code">status as coloured words</span></div>
+    </div>
+    <div class="piece">
+      <div class="frame" style="--w:1440;--h:860;--k:.4389;--r:10"><iframe src="ui.html#dark" title="UI sample, round two" loading="lazy"></iframe></div>
+      <div class="meta"><b>Round two</b><span class="code"><a href="ui.html">ui.html</a> · status as shape and colour</span></div>
+    </div>
+  </div>
+  <div class="changes" style="margin-top:36px">
+    <a href="#status"><span class="code">01</span><h4>Chips become icons</h4><p>Verified is a grey check. In review is a blue clipboard. Needs you, warning and blocked are solid signs: circle, triangle, stop.</p></a>
+    <a href="#slide"><span class="code">01</span><h4>Words on hover</h4><p>A sign slides its label out when you point at it. The header count is a sign with a number in it.</p></a>
+    <a href="#motion"><span class="code">02</span><h4>Motion that corrects itself</h4><p>The last slab lands off, notices, and hops square. The same gesture marks anything that came back changed.</p></a>
+    <a href="#next"><span class="code">03</span><h4>NEXT, larger, always</h4><p>As tall as the lowercase letters, in sunset, legible from 20 px. It is never dropped.</p></a>
+    <a href="#glass"><span class="code">04</span><h4>Clearer glass</h4><p>The floor slab no longer reads milky on dark, and the mark on light has edges and depth. Rules for where glass goes.</p></a>
+    <a href="system.html"><span class="code">→</span><h4>A system page</h4><p>Tokens, icons, rules, components and motion on one reference page to build the app from.</p></a>
+  </div>
+  <div class="sub">
+    <div class="label">Kept<small>What you circled stays as it was.</small></div>
+    <ul class="rules" style="grid-template-columns: 1fr 1fr 1fr; column-gap: 32px">
+      <li><b>The header lockup</b>, mark and name with NEXT.</li>
+      <li><b>The sunset progress line</b> on the sprint card.</li>
+      <li><b>The thinking line</b>, with the small mark climbing.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================= 01 status ================= -->
+<section class="sec" id="status">
+  <div class="sec-h"><span class="code">01</span><h2>Status language</h2><p>Three levels of attention, told apart by form before colour. A glance down a column tells you what is settled, what is moving and what is waiting on you.</p></div>
+
+  <div class="ladder">
+    <div class="rung">
+      <span class="code">Level 1</span><h4>Settled</h4><p>Nothing to do. A grey glyph, no container. It must not compete.</p>
+      <ul>
+        <li><i data-st="done"></i><span>Done, verified, passed</span></li>
+        <li><i data-st="locked"></i><span>Vault locked</span></li>
+        <li><i data-st="connected"></i><span>Tailnet connected</span></li>
+      </ul>
+    </div>
+    <div class="rung">
+      <span class="code">Level 2</span><h4>In motion</h4><p>Worth knowing, not yours to act on. A plain glyph, colour allowed.</p>
+      <ul>
+        <li><i data-st="working"></i><span>Working<span class="d">the mark, climbing</span></span></li>
+        <li><i data-st="review"></i><span>In review</span></li>
+        <li><i data-st="waiting"></i><span>Waiting, queued</span></li>
+        <li><i data-st="returned"></i><span>Sent back by a reviewer</span></li>
+        <li><i data-st="failed"></i><span>Check failed<span class="d">a developer has it</span></span></li>
+        <li><i data-st="offline"></i><span>Offline<span class="d">amber, never red</span></span></li>
+      </ul>
+    </div>
+    <div class="rung">
+      <span class="code">Level 3</span><h4>Wants a person</h4><p>A solid sign. The shape says what kind. Point at it and it says why.</p>
+      <ul>
+        <li><i data-st="you" data-dir="r"></i><span>Needs you<span class="d">circle</span></span></li>
+        <li><i data-st="warning" data-dir="r"></i><span>Warning<span class="d">triangle</span></span></li>
+        <li><i data-st="blocked" data-dir="r"></i><span>Blocked<span class="d">stop</span></span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Shape and meaning<small>Two complete mappings, at real size, in colour and in grey. A is the recommendation.</small></div>
+    <div class="maps">
+      <div class="map pick-a" data-map="a">
+        <span class="chip chip--blue pick">Recommended</span>
+        <span class="code">Mapping A</span><h4>The shape is the kind</h4>
+        <p>Circle: it is waiting on you. Triangle: something is off, work goes on. Stop: work has stopped. Colour then says how serious. Three silhouettes you can tell apart at 14 px without colour, and a triangle means what a triangle means everywhere else.</p>
+        <div class="key">
+          <div><i data-st="you" data-dir="r"></i>Needs you<small>answer, approve</small></div>
+          <div><i data-st="warning" data-dir="r"></i>Warning<small>offline, expiring</small></div>
+          <div><i data-st="blocked" data-dir="r"></i>Blocked<small>cannot go on</small></div>
+        </div>
+        <div data-set="a"></div>
+      </div>
+      <div class="map" data-map="b">
+        <span class="chip pick">Alternative</span>
+        <span class="code">Mapping B</span><h4>The redline, taken literally</h4>
+        <p>Needs you is the amber triangle, blocked is a red disc, and a warning has no container: it stays a plain amber glyph. Two silhouettes instead of three. It works, but it spends the triangle on "your turn", and a warning can no longer raise its voice.</p>
+        <div class="key">
+          <div><i data-st="you" data-dir="r"></i>Needs you<small>answer, approve</small></div>
+          <div><i data-st="warning"></i>Warning<small>a plain glyph</small></div>
+          <div><i data-st="blocked" data-dir="r"></i>Blocked<small>cannot go on</small></div>
+        </div>
+        <div data-set="b"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Candidates<small>Drawn side by side at 20, 16 and 14 px, then in grey. The ticked one is in the set.</small></div>
+    <div class="grid" style="gap:22px">
+      <div><div class="cap" style="margin-bottom:10px"><b>Needs you</b></div><div class="cands" id="cand-you"></div></div>
+      <div><div class="cap" style="margin-bottom:10px"><b>Blocked</b></div><div class="cands" id="cand-blocked"></div></div>
+      <div><div class="cap" style="margin-bottom:10px"><b>Waiting</b></div><div class="cands" id="cand-waiting"></div></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">The set<small>One 24 px grid, one 2 px round stroke, round joins: the same construction as the app's Lucide icons, so they sit side by side. Signs are solid, with the mark cut out. Files in svg/icons.</small></div>
+    <div class="names" id="names"></div>
+  </div>
+
+  <div class="sub" id="slide">
+    <div class="label">The slide-out<small>Live: point at a sign, or Tab to it. The label grows out of the sign and lies over what is beside it. Nothing moves.</small></div>
+    <div class="grid" style="grid-template-columns: 340px 340px 1fr; gap: 16px; align-items: start">
+      <div>
+        <div class="demo-panel" data-panel>
+          <ul class="units">
+            <li class="done"><span class="code">U1</span><span class="u">Rounding on division</span><i data-st="done" data-label="Verified"></i></li>
+            <li><span class="code">U3</span><span class="u">Square root key</span><span class="code by">REV1</span><i data-st="review"></i></li>
+            <li><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you"></i></li>
+            <li><span class="code">U5</span><span class="u">Memory keys</span><i data-st="blocked" data-label="Blocked · TEST1 offline"></i></li>
+            <li><span class="code">U6</span><span class="u">History tape</span><i data-st="warning" data-label="Vault key expires Friday"></i></li>
+          </ul>
+        </div>
+        <span class="cap" style="display:block;margin-top:10px">At the right edge of a panel the label opens to the left, over the title.</span>
+      </div>
+      <div>
+        <div class="demo-panel" data-panel id="held">
+          <ul class="units">
+            <li class="lead-sign"><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you" class="is-open sig--r"></i></li>
+            <li><span class="code">U5</span><span class="u">Memory keys</span><i data-st="blocked" data-label="Blocked · TEST1 offline" class="is-open sig--l"></i></li>
+            <li><span class="code">U6</span><span class="u">History tape</span><i data-st="warning" data-label="Vault key expires Friday" class="is-open sig--l"></i></li>
+          </ul>
+        </div>
+        <span class="cap" style="display:block;margin-top:10px">Held open here so the page shows it. With room to the right, the label opens to the right.</span>
+      </div>
+      <dl class="spec">
+        <dt>Opens</dt><dd>On <b>hover</b>, after 90 ms, so sweeping down a list does not set every row off. Also on <b>keyboard focus</b>.</dd>
+        <dt>Grows</dt><dd>260 ms, <code>cubic-bezier(.22, 1, .36, 1)</code>. The text follows 60 ms later and slides 8 px.</dd>
+        <dt>Closes</dt><dd>160 ms, ease in and out. Escape closes it at once.</dd>
+        <dt>Side</dt><dd>Away from the nearest edge of its panel. It never leaves the panel and never moves layout.</dd>
+        <dt>Label</dt><dd>One line, at most <b>26 characters</b>: the status, then the cause. "Blocked · TEST1 offline".</dd>
+        <dt>Surface</dt><dd>Solid, tinted with the sign's colour. It carries text, so it is never translucent.</dd>
+        <dt>Click</dt><dd>Goes to the thing that needs you. The sign is a button; its full label is its accessible name.</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">The header count<small>A sign with a number in it. One per kind that is present, most serious first.</small></div>
+    <div class="grid g3">
+      <div><div class="hdr-demo" data-panel><span class="l">Two questions waiting</span><i data-st="you" data-count="2" data-label="2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">The redline case: (2), and "2 need you" on hover.</span></div>
+      <div><div class="hdr-demo" data-panel><span class="l">One blocked, two questions</span><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">Both kinds: two signs. You read the split without pointing.</span></div>
+      <div><div class="hdr-demo" data-panel><span class="l">The same, in a narrow header</span><i data-st="blocked" data-count="3" data-label="1 blocked · 2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">Folded: one sign in the shape and colour of the most serious, the total inside, the split in the label.</span></div>
+    </div>
+    <p class="note" style="margin-top:16px;grid-column:2">Warnings are not counted in the header. They sit where the thing is: the machines line, the vault line.</p>
+  </div>
+
+  <div class="sub">
+    <div class="label">Rules</div>
+    <ol class="rulebook">
+      <li><b>Shape and colour, not words.</b> A status is never a tinted word in a pill.</li>
+      <li><b>Three levels, by form.</b> Grey glyph: settled. Plain glyph: in motion. Solid sign: wants a person.</li>
+      <li><b>The shape is the kind.</b> Circle, waiting on you. Triangle, a warning. Stop, blocked.</li>
+      <li><b>Colour is how serious.</b> Grey, nothing. Blue, moving. Amber, soon. Red, stopped. Sunset is never a status.</li>
+      <li><b>A sign is earned.</b> Only when a person has to act or would want to know. A failed check that a developer is already fixing is a plain red cross, not a sign.</li>
+      <li><b>Done is quiet.</b> Finished work gets the grey check and dimmer text. It does not ask for your eye.</li>
+      <li><b>Words are for hover.</b> A sign slides its label out. A glyph has an ordinary tooltip.</li>
+      <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
+      <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
+      <li><b>Offline is amber.</b> It is a warning. It turns red only as "blocked", when work has stopped because of it.</li>
+    </ol>
+  </div>
+
+  <div class="sub">
+    <div class="label">A riff</div>
+    <div class="proposal">
+      <div>
+        <span class="label">Proposal, not in the UI sample</span>
+        <h4>Green while it is news, grey once you have seen it.</h4>
+        <p>A result you have not looked at yet keeps a green check. When you open it, or it has been on screen for a couple of seconds, it settles to the grey check. Green then means one thing: this finished while you were away. If you would rather have no green at all, the grey check stands on its own.</p>
+      </div>
+      <div>
+        <div class="demo-panel" id="news-demo">
+          <ul class="units">
+            <li><span class="code">U1</span><span class="u">Rounding on division</span><i data-st="done" data-label="Verified"></i></li>
+            <li><span class="code">U2</span><span class="u">Clear and all-clear</span><i data-st="news" data-label="Verified while you were away"></i></li>
+          </ul>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;align-items:center"><button class="pill pill--sm" id="news-see" type="button">See it</button><button class="pill pill--sm pill--quiet" id="news-reset" type="button">Reset</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 02 motion ================= -->
+<section class="sec" id="motion">
+  <div class="sec-h"><span class="code">02</span><h2>Motion: correction</h2><p>Iteration is what the product does, so the logo does it too. The floor slab comes in last, lands out of line, notices, and puts itself right. Then the light comes up. One performance, never a loop.</p></div>
+  <div class="tile reveal">
+    <div id="reveal"></div>
+    <div class="ctl"><span class="label" id="reveal-label">Reveal · plays once</span><button class="pill pill--sm" id="replay" type="button">Replay</button></div>
+    <div class="tl">
+      <span><b>0.0</b>Datum, then the lit slab</span>
+      <span><b>0.5</b>The subfloor settles</span>
+      <span><b>1.4</b>The floor slab lands, off</span>
+      <span><b>1.7</b>It looks, crouches, hops square</span>
+      <span><b>2.8</b>The light comes up, then the name</span>
+    </div>
+  </div>
+
+  <div class="rv3">
+    <div class="tile well"><span class="label tag">Subtle · a nudge</span><div class="host" id="rv-subtle"></div><div class="ctl"><button class="pill pill--sm" data-replay="subtle" type="button">Replay</button></div><span class="cap">Lands 8° off. A beat, one small shimmy, then it turns square on the spot. 1.25 s.</span></div>
+    <div class="tile well" style="border-color:var(--line-2)"><span class="label tag" style="color:var(--sunset-text)">Medium · a hop · recommended</span><div class="host" id="rv-medium"></div><div class="ctl"><button class="pill pill--sm" data-replay="medium" type="button">Replay</button></div><span class="cap">Lands 13° off and squashes. It tips to look at the stack, crouches, hops and lands square. The stack gives a little. 1.75 s.</span></div>
+    <div class="tile well"><span class="label tag">Full · a double take</span><div class="host" id="rv-full"></div><div class="ctl"><button class="pill pill--sm" data-replay="full" type="button">Replay</button></div><span class="cap">Lands 17° off. Looks, looks away, looks again. A wiggle, a deep crouch, a jump past square and a wobble home. 2.75 s.</span></div>
+  </div>
+
+  <div class="sub">
+    <div class="label">The beats<small>The medium take, frame by frame. The character is in the timing and the squash, nothing is drawn on the slab.</small></div>
+    <div class="strip" id="strip"></div>
+  </div>
+
+  <div class="sub">
+    <div class="label">The same gesture in the product<small>Arrive a little off, a beat, square up. 0.95 s, once.</small></div>
+    <div>
+      <div class="uses">
+        <div class="use">
+          <div class="label"><span>A unit sent back by a reviewer</span><button class="pill pill--sm" data-correct="unit" type="button">Replay</button></div>
+          <div class="stagey"><div class="demo-panel"><ul class="units" id="cx-unit">
+            <li class="done"><span class="code">U2</span><span class="u">Clear and all-clear</span><i data-st="done"></i></li>
+            <li id="cx-row"><span class="code">U3</span><span class="u">Square root key</span><span class="code by">DEV1</span><i data-st="returned" data-label="Sent back by REV1"></i></li>
+            <li><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you"></i></li>
+          </ul></div></div>
+          <span class="cap">The row comes back into the list with the gesture, and carries the sent-back glyph until work resumes.</span>
+        </div>
+        <div class="use">
+          <div class="label"><span>A corrected message</span><button class="pill pill--sm" data-correct="msg" type="button">Replay</button></div>
+          <div class="stagey"><div class="msg" id="cx-msg"><div class="meta"><span class="code">DEV1</span><time>10:44</time><span>corrected</span></div><p>A negative input shows <code>Error</code> and <b style="font-weight:600">keeps</b> the display. Earlier I said it cleared it.</p></div></div>
+          <span class="cap">When an agent replaces what it said, the new message lands with the gesture. The old one is kept in the history.</span>
+        </div>
+      </div>
+      <div class="never" style="margin-top:26px">
+        <div><h5>Use it for</h5><ul class="rules">
+          <li><b>Something that came back changed:</b> a unit sent back, a corrected message, a plan you steered.</li>
+          <li><b>One thing at a time,</b> once per event, where you are already looking.</li>
+          <li><b>The reveal:</b> app start, the landing page, the first frame of a video.</li>
+        </ul></div>
+        <div><h5>Never for</h5><ul class="rules">
+          <li><b>Anything that loops.</b> The working indicator never corrects itself.</li>
+          <li><b>Lists that update on their own:</b> new messages, log lines, a sprint board refreshing.</li>
+          <li><b>Hover, focus, tabs, panels opening.</b> Ordinary movement stays plain: 180 to 260 ms, ease out.</li>
+          <li><b>Errors.</b> A correction is good news. A failure is a red glyph, standing still.</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Thinking<small>Kept. Two strengths, one clock, and a rest state.</small></div>
+    <div class="think">
+      <div class="tile well"><span class="label tag">The thinking line</span>
+        <div class="thinkline"><svg class="sf-mark sf-working sf-working--line" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><span><span class="code">REV1</span>&ensp;is reading the diff</span></div>
+        <span class="cap">One per chat. The light climbs in 1.8 s and the floor slab gives a small nod as it arrives: the same character as the reveal, at a whisper.</span></div>
+      <div class="tile well"><span class="label tag">In a list</span>
+        <ul class="rolelist">
+          <li><span class="code">DEV1</span>Developer<i data-st="working"></i></li>
+          <li><span class="code">DEV2</span>Developer<i data-st="working"></i></li>
+          <li><span class="code">DEV3</span>Developer<i data-st="working"></i></li>
+          <li><span class="code">REV1</span>Reviewer<i data-st="working"></i></li>
+          <li><span class="code">REV2</span>Reviewer<i data-st="working"></i></li>
+        </ul>
+        <span class="cap">Opacity only, 2.4 s, never below a third. Every mark on the page keeps one clock, so a long list breathes together instead of twinkling.</span></div>
+      <div class="tile well"><span class="label tag">At rest</span>
+        <div style="display:flex;gap:34px;align-items:center;margin-top:-12px">
+          <figure style="margin:0;display:grid;justify-items:center;gap:12px"><svg class="sf-mark sf-working is-rest" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><figcaption class="cap">done</figcaption></figure>
+          <figure style="margin:0;display:grid;justify-items:center;gap:12px"><svg class="sf-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" style="opacity:.7" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" style="opacity:.4" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><figcaption class="cap">reduced motion</figcaption></figure>
+        </div>
+        <span class="cap">When the work ends the three bands come up together and hold, then the result's glyph takes the place. With reduced motion: a still ramp, and the reveal and the gesture become a fade.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 03 NEXT ================= -->
+<section class="sec" id="next">
+  <div class="sec-h"><span class="code">03</span><h2>NEXT</h2><p>In the name at every size, in sunset. One rule: it stands as tall as the lowercase letters of Subfloor. Under 48 px it is cut from a heavier weight and set a little closer.</p></div>
+  <div class="grid" style="grid-template-columns: 1fr 380px; align-items: start">
+    <div class="nx-wrap"><div class="nx" id="nx"></div></div>
+    <div class="grid" style="gap:16px">
+      <div class="tile well" style="height:186px;min-height:0"><span class="label tag">Round one, 20 px</span><img src="svg/lockup-compact-next-r1.svg" style="height:20px;margin-top:-6px" alt=""><span class="cap">The marker's capitals were 4.6 px tall here, so the rule was to drop it under 28.</span></div>
+      <div class="tile well" style="height:186px;min-height:0;border-color:var(--line-2)"><span class="label tag" style="color:var(--sunset-text)">Round two, 20 px</span><img src="svg/lockup-compact-next.svg" style="height:20px;margin-top:-6px" alt=""><span class="cap">6.6 px capitals at weight 740. The minimum size of the lockup is 20 px.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 04 transparency ================= -->
+<section class="sec" id="glass">
+  <div class="sec-h"><span class="code">04</span><h2>Transparency</h2><p>Open, sovereign, collaborative: you can see through us. That is said once, by the mark, and by one kind of surface. Everything you read stays solid.</p></div>
+  <div class="glass">
+    <div class="tile well"><span class="label tag">Round one, on dark</span><img src="svg/r1/mark-3d-display.svg" alt=""><span class="cap">The floor slab is one flat, pale fill: milk glass.</span></div>
+    <div class="tile well" style="border-color:var(--line-2)"><span class="label tag" style="color:var(--sunset-text)">Round two, on dark</span><img src="svg/mark-3d-display.svg" alt=""><span class="cap">Each face is clear near you and reflective far away, with one band of reflected light.</span></div>
+    <div class="tile light"><span class="label tag">Round one, on light</span><img src="svg/r1/mark-3d-display-on-light.svg" alt=""><span class="cap">Flat, and the far edges dissolve into the page.</span></div>
+    <div class="tile light"><span class="label tag" style="color:#b3440f">Round two, on light</span><img src="svg/mark-3d-display-on-light.svg" alt=""><span class="cap">Denser edges, a hairline on the far side, real depth where slabs overlap.</span></div>
+  </div>
+  <div class="sub">
+    <div class="label">Where it goes</div>
+    <div class="where">
+      <div><h5>Translucent</h5><ul class="rules">
+        <li><b>The mark.</b> The three slabs are glass, in every 3D render.</li>
+        <li><b>The scrim.</b> An overlay dims what is behind it and lets it show: you never lose your place. One token, <code>--scrim</code>.</li>
+      </ul></div>
+      <div><h5>Solid</h5><ul class="rules">
+        <li><b>Anything that carries text:</b> cards, messages, panels, drawers, the slide-out label, tooltips, menus.</li>
+        <li><b>The flat mark</b> under 48 px, and every one-colour version.</li>
+        <li><b>No blur, no frosted panels.</b> The scrim is a flat tint. Glass is the logo's material, not a UI effect.</li>
+      </ul></div>
+    </div>
+  </div>
+  <div class="sub">
+    <div class="label">The overlay<small>An image opened from a message. The chat stays visible behind the scrim; the picture, its caption and the controls are solid.</small></div>
+    <div class="piece">
+      <div class="frame live" style="--w:1440;--h:860;--k:.75;--r:12"><iframe src="ui.html#viewer" title="Image viewer over the dimmed chat" loading="lazy"></iframe></div>
+      <div class="meta"><b>Image viewer</b><span class="code"><a href="ui.html#viewer">ui.html#viewer</a> · previous, next, full screen, close · Escape closes</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 05 UI ================= -->
+<section class="sec" id="ui">
+  <div class="sec-h"><span class="code">05</span><h2>UI language</h2><p>The sample from round one, redrawn to the redline. These are live: point at the signs. <a href="ui.html">Open ui.html</a></p></div>
+  <div class="piece">
+    <div class="frame live" style="--w:1440;--h:860;--k:.8889;--r:12"><iframe src="ui.html#dark" title="UI sample, dark" loading="lazy"></iframe></div>
+    <div class="meta"><b>Dark</b><span class="code">ui.html#dark · 1440 × 860</span></div>
+  </div>
+  <div class="piece" style="margin-top:28px">
+    <div class="frame live" style="--w:1440;--h:860;--k:.8889;--r:12" data-theme="light"><iframe src="ui.html#light" title="UI sample, light" loading="lazy"></iframe></div>
+    <div class="meta"><b>Light</b><span class="code">ui.html#light · 1440 × 860</span></div>
+  </div>
+</section>
+
+<!-- ================= 06 logo ================= -->
+<section class="sec" id="logo">
+  <div class="sec-h"><span class="code">06</span><h2>Logo system</h2><p>Carried from round one. The glass is retuned (see 04) and every lockup now carries NEXT.</p></div>
+
+  <div class="grid" style="grid-template-columns: 400px 400px 1fr">
+    <div class="tile t-mark3d"><span class="label tag">Primary, on dark</span><img src="svg/mark-3d.svg" alt=""><span class="cap">svg/mark-3d.svg</span></div>
+    <div class="tile t-mark3d light"><span class="label tag">Primary, on light</span><img src="svg/mark-3d-on-light.svg" alt=""><span class="cap">svg/mark-3d-on-light.svg</span></div>
+    <div class="tile t-mark3d well"><span class="label tag">Construction</span><svg id="construction" aria-label="Construction of the mark"></svg></div>
+  </div>
+  <div class="sub" style="margin-top:22px">
+    <div class="label">Geometry</div>
+    <ul class="rules" style="grid-template-columns: 1fr 1fr; column-gap: 40px">
+      <li><b>One module, m.</b> A slab is 12 m wide and 6 m tall on the page, its edge 1 m, the air between slabs 2 m, the pitch 3 m.</li>
+      <li><b>One projection.</b> Square slabs seen at yaw 45°, elevation 30°: every edge runs at 2:1 (26.57°) or plumb.</li>
+      <li><b>One light.</b> Upper left, in front of the picture. Tops brightest, left edges next, right edges in shade.</li>
+      <li><b>One warm source.</b> Underneath. The lowest slab carries it on its edge; the slabs above catch it on their lower arris only.</li>
+    </ul>
+  </div>
+
+  <div class="sub">
+    <div class="label">Lineage<small>Same three layers. What changes is that they now have thickness, and light.</small></div>
+    <div class="grid g3 lineage">
+      <div class="tile well"><span class="label tag">v1</span><span class="v1w">Subfloor</span><span class="cap">A bold wordmark, no symbol</span></div>
+      <div class="tile well"><span class="label tag">Next, today</span><svg viewBox="0 0 32 32" width="84" height="84" aria-hidden="true"><path d="M1 23l5-2.5 10 5 10-5 5 2.5-15 7.5z" fill="#4886e1"/><path d="M1 16l5-2.5 10 5 10-5 5 2.5-15 7.5z" fill="#7cb2ff"/><path d="M1 9l15-7.5L31 9l-15 7.5z" fill="#a2caff"/></svg><span class="cap">Three flat layers in blue</span></div>
+      <div class="tile well" style="border-color:var(--line-2)"><span class="label tag" style="color:var(--sunset-text)">Daylight</span><img src="svg/mark-3d.svg" width="150" height="150" alt=""><span class="cap">The layers as slabs, lit from below</span></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Flat mark<small>Under 48 px, and anywhere flat colour is needed. The slab edge becomes the gap.</small></div>
+    <div class="grid g5">
+      <div class="tile t-flat"><img src="svg/mark-flat.svg" alt=""><span class="cap">Flat, on dark</span></div>
+      <div class="tile t-flat light"><img src="svg/mark-flat-on-light.svg" alt=""><span class="cap">Flat, on light</span></div>
+      <div class="tile t-flat white"><img src="svg/mark-one-colour.svg" alt=""><span class="cap">One colour</span></div>
+      <div class="tile t-flat blue"><img src="svg/mark-reversed.svg" alt=""><span class="cap">Reversed</span></div>
+      <div class="tile t-flat sun"><img src="svg/mark-reversed.svg" alt=""><span class="cap">Reversed, on sunset</span></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Favicon and app icon<small>16 px is redrawn on the pixel grid: 14 wide, bands of 2.5, gaps of 1.</small></div>
+    <div class="grid" style="grid-template-columns: 0.8fr 0.8fr 1.5fr 0.9fr">
+      <div class="tile t-flat well">
+        <div class="tabrow d"><span class="tab d"><img src="svg/favicon-16.svg" width="16" height="16" alt="">calculator · Subfloor</span></div>
+        <span class="cap">favicon-16.svg at 16</span>
+      </div>
+      <div class="tile t-flat light">
+        <div class="tabrow l"><span class="tab l"><img src="svg/favicon-16.svg" width="16" height="16" alt="">calculator · Subfloor</span></div>
+        <span class="cap">Same file, light tab</span>
+      </div>
+      <div class="tile t-flat well">
+        <div class="icons"><img src="svg/app-icon.svg" width="120" height="120" alt=""><img src="svg/app-icon.svg" width="64" height="64" alt=""><img src="svg/app-icon.svg" width="40" height="40" alt=""><img src="svg/favicon-32.svg" width="32" height="32" style="border-radius:0;margin-left:10px" alt=""></div>
+        <span class="cap">app-icon.svg (512) at 120, 64, 40 · favicon-32.svg</span>
+      </div>
+      <div class="tile t-flat well" style="height:216px">
+        <div class="safe" style="margin-top:-12px;transform:scale(.82)"><img src="svg/app-icon-maskable.svg" alt=""></div>
+        <span class="cap">Maskable: inside the 80% circle</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Clear space and minimum size<small>Keep one pitch (3 m, a quarter of the mark's width) clear on every side.</small></div>
+    <div class="grid" style="grid-template-columns: 1.15fr 1fr">
+      <div class="tile well" style="height:260px"><svg id="clearspace" style="width:100%;height:100%" aria-label="Clear space"></svg></div>
+      <div class="tile well" style="height:260px">
+        <div class="sizes">
+          <figure><img src="svg/mark-3d.svg" width="96" height="96" alt=""><figcaption>96</figcaption></figure>
+          <figure><img src="svg/mark-3d.svg" width="64" height="64" alt=""><figcaption>64</figcaption></figure>
+          <figure><img src="svg/mark-3d.svg" width="48" height="48" alt=""><figcaption>48 min</figcaption></figure>
+          <figure style="margin-left:10px"><img src="svg/mark-flat.svg" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+          <figure><img src="svg/mark-flat.svg" width="24" height="24" alt=""><figcaption>24</figcaption></figure>
+          <figure><img src="svg/favicon-16.svg" width="16" height="16" alt=""><figcaption>16 min</figcaption></figure>
+        </div>
+        <span class="cap">3D mark down to 48 px. Flat mark from 47 to 16. The lockup keeps NEXT down to 20 px tall, its minimum.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 07 live ================= -->
+<section class="sec" id="live">
+  <div class="sec-h"><span class="code">07</span><h2>The mark in 3D, live</h2><p>Real geometry, drawn as SVG on every frame. Drag it. Look underneath: that is where the light is.</p></div>
+  <div class="live">
+    <div class="tile turn">
+      <div class="hud"><span class="label">Drag to turn</span><span class="code" id="readout">yaw 45° · pitch 30°</span></div>
+      <div id="turn" aria-label="Subfloor mark. Drag to turn, arrow keys also work."></div>
+      <div class="views">
+        <button class="pill pill--sm pill--primary" data-view="45,30">Standard</button>
+        <button class="pill pill--sm" data-view="45,86">Plan</button>
+        <button class="pill pill--sm" data-view="45,4">Elevation</button>
+        <button class="pill pill--sm" data-view="30,-28">Underside</button>
+        <span class="cap">Arrow keys turn it. Home resets.</span>
+      </div>
+    </div>
+    <div class="statics">
+      <div class="tile big"><span class="label tag">Assembled, standard view</span><img src="svg/mark-3d.svg" alt=""><span class="cap">Yaw 45°, elevation 30°. This is the logo.</span></div>
+      <div class="views3">
+        <div class="tile well"><svg id="v-plan"></svg><span class="cap">Plan</span></div>
+        <div class="tile well"><svg id="v-elev"></svg><span class="cap">Elevation</span></div>
+        <div class="tile well"><svg id="v-under"></svg><span class="cap">Underside</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 08 wordmark ================= -->
+<section class="sec" id="wordmark">
+  <div class="sec-h"><span class="code">08</span><h2>Wordmark and lockups</h2><p>The name is settled: Subfloor, with NEXT in sunset, at every size. See 03 for how it is sized.</p></div>
+  <div class="grid" style="grid-template-columns: 1fr 440px">
+    <div class="tile t-word"><span class="label tag">Wordmark</span><img src="svg/wordmark-next.svg" alt="Subfloor Next"><span class="cap">svg/wordmark-next.svg · Subfloor from Inter at 660, spaced by hand. NEXT from JetBrains Mono, as tall as the lowercase x</span></div>
+    <div class="tile detail well"><div class="crop"><img src="svg/wordmark.svg" alt="">
+      <svg viewBox="0 0 440 196" fill="none"><path d="M0 42H440" stroke="#3a3a45" stroke-width="1" stroke-dasharray="3 4"/><path d="M-6.2 89.9L159.5 7" stroke="#f47b37" stroke-width="1.25"/><path d="M321.8 89.9L440 30.8" stroke="#f47b37" stroke-width="1.25"/><text x="170" y="15" font-family="'JetBrains Mono', monospace" font-size="11" fill="#f58a4d" letter-spacing=".5">2 : 1</text></svg></div>
+      <span class="label tag">The cut</span><span class="cap">The stems of b and l are cut at the mark's 2:1 slope.</span></div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Lockups<small>48 px and up: the 3D mark.</small></div>
+    <div class="grid g4">
+      <div class="tile lock"><img src="svg/lockup-next-horizontal.svg" style="width:232px" alt=""><span class="cap">Horizontal</span></div>
+      <div class="tile lock"><img src="svg/lockup-next-stacked.svg" style="height:150px;margin-top:-14px" alt=""><span class="cap">Stacked: NEXT underneath, spaced out</span></div>
+      <div class="tile lock"><img src="svg/mark-3d.svg" style="height:140px;margin-top:-10px" alt=""><span class="cap">Mark only</span></div>
+      <div class="tile lock"><img src="svg/wordmark-next.svg" style="width:220px;margin-top:-8px" alt=""><span class="cap">Wordmark only</span></div>
+      <div class="tile lock light"><img src="svg/lockup-next-horizontal-on-light.svg" style="width:232px" alt=""><span class="cap">Horizontal, on light</span></div>
+      <div class="tile lock light"><img src="svg/lockup-next-stacked-on-light.svg" style="height:150px;margin-top:-14px" alt=""><span class="cap">Stacked, on light</span></div>
+      <div class="tile lock light"><img src="svg/mark-3d-on-light.svg" style="height:140px;margin-top:-10px" alt=""><span class="cap">Mark only, on light</span></div>
+      <div class="tile lock light"><img src="svg/wordmark-next-on-light.svg" style="width:220px;margin-top:-8px" alt=""><span class="cap">Wordmark only, on light</span></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Compact<small>20 to 47 px: the flat mark, and NEXT cut heavier.</small></div>
+    <div class="grid g4">
+      <div class="tile lock well"><img src="svg/lockup-compact-next.svg" style="height:34px;margin-top:-8px" alt=""><span class="cap">Compact</span></div>
+      <div class="tile lock light"><img src="svg/lockup-compact-next-on-light.svg" style="height:34px;margin-top:-8px" alt=""><span class="cap">Compact, on light</span></div>
+      <div class="tile lock blue"><img src="svg/lockup-compact-reversed.svg" style="height:34px;margin-top:-8px" alt=""><span class="cap">Reversed</span></div>
+      <div class="tile lock white"><img src="svg/lockup-compact-one-colour.svg" style="height:34px;margin-top:-8px" alt=""><span class="cap">One colour</span></div>
+    </div>
+    <p class="note" style="grid-column:2;margin-top:16px">There is no lockup without NEXT. Under 20 px the mark stands alone.</p>
+  </div>
+</section>
+
+<!-- ================= 09 colour & type ================= -->
+<section class="sec" id="colour">
+  <div class="sec-h"><span class="code">09</span><h2>Colour and type</h2><p>v1's scheme, kept. One hero, one warm counter-colour, used with discipline.</p></div>
+  <div class="themes">
+    <div class="theme" data-theme="dark" id="th-dark"><div class="label">Dark <span>Home</span></div></div>
+    <div class="theme" data-theme="light" id="th-light"><div class="label">Light <span>Same parts, daylight</span></div></div>
+  </div>
+
+  <div class="pair">
+    <div>
+      <div class="block" style="background:var(--sunset)"><span>SUNSET</span><span id="hue-sunset"></span></div>
+      <h4>Sunset is light, never a status.</h4>
+      <p>The brand's second colour. A line or an edge: the datum, the lit slab, NEXT, the progress line, the edge of whatever is working right now.</p>
+      <div class="ex"><span class="ln"></span><span class="edge">Developer</span><svg class="sf-mark sf-working" width="20" height="20" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><span class="gen">NEXT</span></div>
+    </div>
+    <div>
+      <div class="block" style="background:var(--amber-fill)"><span>AMBER</span><span id="hue-amber"></span></div>
+      <h4>Amber is a sign: it wants you, or it warns.</h4>
+      <p>Round one put it 19° of hue from sunset. As a 14 px icon that was too close, so it moves to yellow and gets lighter. It is a solid circle or triangle, never a tinted word.</p>
+      <div class="ex"><i data-st="you" class="sig--20"></i><i data-st="warning" class="sig--20"></i><i data-st="you" data-count="2" data-label="2 need you" class="sig--22"></i><i data-st="offline" class="st--20"></i></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Contrast<small>WCAG 2 ratios, computed in this page from the tokens above. Text needs 4.5, a glyph or a sign needs 3.</small></div>
+    <div class="themes">
+      <div class="theme" data-theme="dark" id="cr-dark" style="padding-bottom:14px"></div>
+      <div class="theme" data-theme="light" id="cr-light" style="padding-bottom:14px"></div>
+    </div>
+  </div>
+
+  <div class="sub">
+    <div class="label">Type<small>Inter for everything read, JetBrains Mono for everything addressed: codes, commands, paths.</small></div>
+    <div class="scale">
+      <div class="r"><span class="code"><b>Display</b>64 / 1.02 · −0.032 em · 640</span><div class="t-display">Light under the floor</div></div>
+      <div class="r"><span class="code"><b>Heading 1</b>40 / 1.08 · −0.026 em · 640</span><div class="t-h1">A team of coding agents</div></div>
+      <div class="r"><span class="code"><b>Heading 2</b>26 / 1.2 · −0.018 em · 620</span><div class="t-h2">Sprints, with verification</div></div>
+      <div class="r"><span class="code"><b>Body</b>15 / 1.55 · 0 · 420</span><div class="t-body" style="max-width:560px">Work is cut into units and moves through a sprint. A unit is done when it has been reviewed and checked, not when an agent says so.</div></div>
+      <div class="r"><span class="code"><b>Small</b>13 / 1.45 · 0 · 420</span><div class="t-small" style="color:var(--dim)">Four tests added. All 31 pass on this machine.</div></div>
+      <div class="r"><span class="code"><b>Label</b>11 / 1 · +0.14 em · 600 · caps</span><div class="label" style="color:var(--ink)">Chats &nbsp;&nbsp; Sprints &nbsp;&nbsp; Roadmap &nbsp;&nbsp; Docs</div></div>
+      <div class="r"><span class="code"><b>Code</b>Mono 12 / 1 · +0.06 em · 500</span><div><span class="code" style="color:var(--blue-text)">PLN1</span>&emsp;<span class="code" style="color:var(--blue-text)">DEV1</span>&emsp;<span class="code" style="color:var(--blue-text)">REV1</span>&emsp;&emsp;<span class="mono" style="font-size:14px">./scripts/subfloor setup</span></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 10 marketing ================= -->
+<section class="sec" id="marketing">
+  <div class="sec-h"><span class="code">10</span><h2>Marketing set</h2><p>One rule of composition: a sunset datum crosses the piece and the mark stands on it. Above the line is the room. Below it is what holds the room up.</p></div>
+
+  <div class="grid" style="grid-template-columns: 640px 1fr; align-items:start">
+    <div class="piece">
+      <div class="frame live" style="--w:1440;--h:1810;--k:.4444"><iframe src="landing.html" title="Landing page" loading="lazy" scrolling="no"></iframe></div>
+      <div class="meta"><b>Landing page</b><span class="code"><a href="landing.html">landing.html</a> · the mark is live</span></div>
+    </div>
+    <div class="grid" style="gap:28px">
+      <div class="piece">
+        <div class="frame" style="--w:1200;--h:630;--k:.52"><iframe src="og-card.html" title="Open Graph card" loading="lazy"></iframe></div>
+        <div class="meta"><b>Open Graph card</b><span class="code"><a href="og-card.html">og-card.html</a> · 1200 × 630</span></div>
+      </div>
+      <div class="piece">
+        <div class="frame" style="--w:1080;--h:1080;--k:.5778"><iframe src="release-card.html" title="Release card" loading="lazy"></iframe></div>
+        <div class="meta"><b>Release card</b><span class="code"><a href="release-card.html">release-card.html</a> · 1080 × 1080</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns: 1fr; gap:28px; margin-top:40px">
+    <div class="piece">
+      <div class="frame" style="--w:1920;--h:1080;--k:.6667"><iframe src="slide-title.html" title="Slide title card" loading="lazy"></iframe></div>
+      <div class="meta"><b>Slide title card</b><span class="code"><a href="slide-title.html">slide-title.html</a> · 1920 × 1080</span></div>
+    </div>
+    <div class="piece">
+      <div class="frame" style="--w:1280;--h:640;--k:1"><iframe src="readme-banner.html" title="README banner" loading="lazy"></iframe></div>
+      <div class="meta"><b>README banner</b><span class="code"><a href="readme-banner.html">readme-banner.html</a> · 1280 × 640</span></div>
+    </div>
+    <div class="piece">
+      <div class="frame" style="--w:1280;--h:320;--k:1"><iframe src="readme-header.html" title="README header" loading="lazy"></iframe></div>
+      <div class="meta"><b>README header, slim</b><span class="code"><a href="readme-header.html">readme-header.html</a> · 1280 × 320</span></div>
+    </div>
+  </div>
+
+  <div class="grid" style="grid-template-columns: 556px 1fr; margin-top:40px; align-items:start; gap:28px">
+    <div class="piece">
+      <div class="frame" style="--w:794;--h:1123;--k:.7;--r:4"><iframe src="product-sheet.html" title="Product sheet" loading="lazy" scrolling="no"></iframe></div>
+      <div class="meta"><b>Product sheet</b><span class="code"><a href="product-sheet.html">product-sheet.html</a> · A4, prints</span></div>
+    </div>
+    <div class="piece">
+      <div class="frame" style="--w:1000;--h:470;--k:.696"><iframe src="terminal-banner.html" title="Terminal banner" loading="lazy"></iframe></div>
+      <div class="meta"><b>Terminal banner</b><span class="code"><a href="terminal-banner.html">terminal-banner.html</a> · <a href="terminal-banner.txt">plain text</a></span></div>
+      <p class="note" style="margin-top:14px">Plain ASCII, ten lines, under 80 columns. The slopes are four characters to a row, which is the mark's 2:1 in a terminal cell. Colour is optional: light blue, blue, sunset from the top.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 11 rejected ================= -->
+<section class="sec rej" id="rejected">
+  <div class="sec-h"><span class="code">11</span><h2>Sketches not taken</h2><p>Four constructions were drawn with the same slabs and light. The plumb stack won: it is the current mark, made solid, and it is the only one that survives at 16 px.</p></div>
+  <div class="grid g4">
+    <div class="tile" style="border-color:var(--line-2)"><span class="chip chip--blue" style="position:absolute;right:12px;top:12px">Chosen</span><svg id="rj-a"></svg><span class="cap"><b>Plumb stack</b>Aligned, equal, calm. Reduces to three bands.</span></div>
+    <div class="tile"><svg id="rj-b"></svg><span class="cap"><b>Cantilever</b>More movement, but it leans, and the flat version loses the idea.</span></div>
+    <div class="tile"><svg id="rj-c"></svg><span class="cap"><b>Taper</b>Reads as a pyramid or a podium. The layers stop being equals.</span></div>
+    <div class="tile"><svg id="rj-d"></svg><span class="cap"><b>Turned</b>Good in motion, restless at rest. Kept for the reveal's entry.</span></div>
+  </div>
+</section>
+
+</div>
+
+<footer class="end">
+  <div class="wrap">
+    <div class="label">Files</div>
+    <ul>
+      <li><a href="index.html">index.html</a><span>this board</span></li>
+      <li><a href="system.html">system.html</a><span>the design system, reference</span></li>
+      <li><a href="ui.html">ui.html</a><span>UI sample, dark, light, overlay</span></li>
+      <li><a href="landing.html">landing.html</a><span>landing page</span></li>
+      <li><a href="og-card.html">og-card.html</a><span>1200 × 630</span></li>
+      <li><a href="readme-banner.html">readme-banner.html</a><span>1280 × 640</span></li>
+      <li><a href="readme-header.html">readme-header.html</a><span>1280 × 320</span></li>
+      <li><a href="release-card.html">release-card.html</a><span>1080 × 1080</span></li>
+      <li><a href="slide-title.html">slide-title.html</a><span>1920 × 1080</span></li>
+      <li><a href="product-sheet.html">product-sheet.html</a><span>A4</span></li>
+      <li><a href="terminal-banner.html">terminal-banner.html</a><span>and .txt</span></li>
+      <li>svg/<span>marks, lockups, app icons</span></li>
+      <li>svg/icons/<span>the status icons</span></li>
+      <li>assets/icons.js<span>icons, signs, the slide-out</span></li>
+      <li>assets/mark3d.js<span>the mark's geometry and glass</span></li>
+      <li>assets/motion.js<span>live mark, reveal, the correction</span></li>
+      <li>assets/brand.css<span>tokens, pills, status, signs, motion</span></li>
+      <li>assets/components.css<span>the app's parts</span></li>
+      <li>shots/<span>screenshots of every piece</span></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="assets/dims.js"></script>
+<script src="assets/icons.js"></script>
+<script src="assets/mark3d.js"></script>
+<script src="assets/motion.js"></script>
+<script src="assets/board.js"></script>
+</body>
+</html>

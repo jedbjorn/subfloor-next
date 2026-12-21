@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subfloor Next — design system</title>
+<link rel="icon" href="svg/favicon-32.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/board.css">
+<style>
+  .comp .ex .card, .comp .ex .demo-panel { width: 320px; }
+  .comp .ex .roles { width: 196px; }
+  .comp .ex .hdr { width: 100%; height: 56px; border: 1px solid var(--line); border-radius: 11px; }
+  .comp .ex .hdr .brand { min-width: 0; }
+  .comp .ex .prog { width: 320px; }
+  .comp .ex .working { margin: 0; }
+  .comp .ex .seg { margin-left: 0; }
+  .sizes-row { display: flex; align-items: flex-end; gap: 22px; }
+  .sizes-row figure { margin: 0; display: grid; justify-items: center; gap: 10px; }
+  .sizes-row figcaption { font: 500 10.5px/1 var(--mono); color: var(--faint); }
+  .theme-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .theme-pair > div { border-radius: 14px; border: 1px solid var(--line); background: var(--bg); padding: 18px 20px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .theme-pair > div[data-theme="light"] { border-color: transparent; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header class="bar">
+    <a href="index.html"><img src="svg/lockup-compact-next.svg" alt="Subfloor Next"></a>
+    <nav><a href="#tokens">Colour</a><a href="#type">Type</a><a href="#icons">Icons</a><a href="#status">Status</a><a href="#parts">Parts</a><a href="#motion">Motion</a><a href="#logo">Logo</a><a href="index.html">The board</a></nav>
+  </header>
+  <div class="sys-top">
+    <span class="label" style="padding-bottom:10px">Daylight · round two</span>
+    <div><h1>Design system</h1><p>What exists so far, as a reference to build the app from. Tokens and parts are in <span class="mono" style="font-size:13px;color:var(--ink)">assets/brand.css</span> and <span class="mono" style="font-size:13px;color:var(--ink)">assets/components.css</span>, icons in <span class="mono" style="font-size:13px;color:var(--ink)">assets/icons.js</span>.</p></div>
+  </div>
+</div>
+<div class="datum-full"></div>
+
+<div class="wrap">
+
+<!-- ================= colour ================= -->
+<section class="sec" id="tokens" style="padding-top:64px">
+  <div class="sec-h"><span class="code">01</span><h2>Colour</h2><p>Near-black is home. Blue is the hero. Sunset is light: live work, the datum, NEXT. Status colours are for glyphs and signs.</p></div>
+  <div class="themes">
+    <div class="theme" data-theme="dark" id="th-dark"><div class="label">Dark <span>Home</span></div></div>
+    <div class="theme" data-theme="light" id="th-light"><div class="label">Light <span>Same parts, daylight</span></div></div>
+  </div>
+  <div class="sub">
+    <div class="label">Contrast<small>WCAG 2, computed here from the tokens. Text needs 4.5, a glyph or a sign needs 3.</small></div>
+    <div class="themes">
+      <div class="theme" data-theme="dark" id="cr-dark" style="padding-bottom:14px"></div>
+      <div class="theme" data-theme="light" id="cr-light" style="padding-bottom:14px"></div>
+    </div>
+  </div>
+  <div class="sub">
+    <div class="label">Depth<small>A surface is a slab: lit on its top edge, a thin edge underneath.</small></div>
+    <table class="mt">
+      <tr><th>Token</th><th>Use</th><th>Value, dark</th></tr>
+      <tr><td class="m">--lit</td><td>Top edge of every raised surface</td><td class="m">inset 0 1px 0 rgba(255,255,255,.05)</td></tr>
+      <tr><td class="m">--lift-1</td><td>Cards, the selected row, messages</td><td class="m">0 1px 0 rgba(0,0,0,.5), 0 6px 16px -10px rgba(0,0,0,.7)</td></tr>
+      <tr><td class="m">--lift-2</td><td>The composer, overlays</td><td class="m">0 2px 0 rgba(0,0,0,.45), 0 18px 40px -18px rgba(0,0,0,.85)</td></tr>
+      <tr><td class="m">--scrim</td><td>Behind an overlay. The only translucent surface</td><td class="m">rgba(8, 8, 10, .74)</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ================= type ================= -->
+<section class="sec" id="type">
+  <div class="sec-h"><span class="code">02</span><h2>Type</h2><p>Inter for everything read. JetBrains Mono for everything addressed: role codes, unit codes, commands, paths, counts.</p></div>
+  <div class="scale">
+    <div class="r"><span class="code"><b>Display</b>64 / 1.02 · −0.032 em · 640</span><div class="t-display">Light under the floor</div></div>
+    <div class="r"><span class="code"><b>Heading 1</b>40 / 1.08 · −0.026 em · 640</span><div class="t-h1">A team of coding agents</div></div>
+    <div class="r"><span class="code"><b>Heading 2</b>26 / 1.2 · −0.018 em · 620</span><div class="t-h2">Sprints, with verification</div></div>
+    <div class="r"><span class="code"><b>Heading 3</b>18 / 1.3 · −0.01 em · 620</span><div class="t-h3">Scientific keys</div></div>
+    <div class="r"><span class="code"><b>Body</b>15 / 1.55 · 0 · 420<br>14 / 1.5 in the app</span><div class="t-body" style="max-width:560px">Work is cut into units and moves through a sprint. A unit is done when it has been reviewed and checked, not when an agent says so.</div></div>
+    <div class="r"><span class="code"><b>Small</b>13 / 1.45 · 0 · 420</span><div class="t-small" style="color:var(--dim)">Four tests added. All 31 pass on this machine.</div></div>
+    <div class="r"><span class="code"><b>Label</b>11 / 1 · +0.14 em · 600 · caps</span><div class="label" style="color:var(--ink)">Chats &nbsp;&nbsp; Sprints &nbsp;&nbsp; Roadmap &nbsp;&nbsp; Docs</div></div>
+    <div class="r"><span class="code"><b>Code</b>Mono 12 / 1 · +0.06 em · 500</span><div><span class="code" style="color:var(--blue-text)">PLN1</span>&emsp;<span class="code" style="color:var(--blue-text)">DEV1</span>&emsp;<span class="code" style="color:var(--blue-text)">REV1</span>&emsp;<span class="code" style="color:var(--blue-text)">U3</span>&emsp;&emsp;<span class="mono" style="font-size:14px">./scripts/subfloor setup</span></div></div>
+  </div>
+</section>
+
+<!-- ================= icons ================= -->
+<section class="sec" id="icons">
+  <div class="sec-h"><span class="code">03</span><h2>Icons</h2><p>The status set. A 24 px grid, a 2 px round stroke, round joins, live area 3 to 21: the same construction as Lucide, which the app uses for everything else.</p></div>
+  <div class="names" id="names"></div>
+  <div class="sub">
+    <div class="label">Sizes<small>A sign is drawn 2 px larger than a glyph in the same row, and a triangle a little larger again, so the three weigh the same.</small></div>
+    <table class="mt">
+      <tr><th>Where</th><th>Glyph</th><th>Sign</th><th>Class</th></tr>
+      <tr><td>Dense rows, the drawer foot</td><td class="m">14</td><td class="m">14 to 16</td><td class="m">.st--14 · .sig--14 · .sig--16</td></tr>
+      <tr><td>Lists, cards, message footers</td><td class="m">16</td><td class="m">18</td><td class="m">.st · .sig</td></tr>
+      <tr><td>Beside a heading, the question card</td><td class="m">20</td><td class="m">20</td><td class="m">.st--20 · .sig--20</td></tr>
+      <tr><td>The header count</td><td class="m">—</td><td class="m">22</td><td class="m">.sig--22 .sig--count</td></tr>
+    </table>
+  </div>
+  <div class="sub">
+    <div class="label">In both themes</div>
+    <div class="theme-pair">
+      <div data-theme="dark"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="l"></i><i data-st="blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+      <div data-theme="light"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="l"></i><i data-st="blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+    </div>
+    <p class="note" style="grid-column:2;margin-top:14px">On light, the amber sign keeps its yellow and takes a darker rim, because yellow alone does not hold against white. Amber as a line or as text turns dark.</p>
+  </div>
+</section>
+
+<!-- ================= status ================= -->
+<section class="sec" id="status">
+  <div class="sec-h"><span class="code">04</span><h2>Status</h2><p>Said with shape and colour. Words come out on hover.</p></div>
+  <table class="mt">
+    <tr><th>Level</th><th>Form</th><th>Statuses</th><th>Colour</th><th>Words</th></tr>
+    <tr><td>Settled</td><td>Grey glyph, no container</td><td><i data-st="done"></i>&ensp;<i data-st="locked"></i>&ensp;<i data-st="connected"></i></td><td>Grey only</td><td>Tooltip</td></tr>
+    <tr><td>In motion</td><td>Plain glyph, no container</td><td><i data-st="working"></i>&ensp;<i data-st="review"></i>&ensp;<i data-st="waiting"></i>&ensp;<i data-st="returned"></i>&ensp;<i data-st="failed"></i>&ensp;<i data-st="offline"></i></td><td>Blue moving, amber off, red failed, grey waiting</td><td>Tooltip</td></tr>
+    <tr><td>Wants a person</td><td>Solid sign, mark cut out</td><td><i data-st="you" data-dir="r"></i>&ensp;<i data-st="warning" data-dir="r"></i>&ensp;<i data-st="blocked" data-dir="r"></i></td><td>Amber soon, red stopped</td><td>Label slides out</td></tr>
+  </table>
+  <div class="sub">
+    <div class="label">Shapes</div>
+    <table class="mt">
+      <tr><th>Shape</th><th>Means</th><th>Examples</th><th>In the header count</th></tr>
+      <tr><td><i data-st="you" data-dir="r"></i>&ensp;Circle</td><td>It is waiting on you</td><td>An agent asked a question. A plan or a merge wants approval.</td><td>Yes</td></tr>
+      <tr><td><i data-st="warning" data-dir="r"></i>&ensp;Triangle</td><td>Something is off, work goes on</td><td>A test machine is offline. A vault key expires soon.</td><td>No: it sits where the thing is</td></tr>
+      <tr><td><i data-st="blocked" data-dir="r"></i>&ensp;Stop</td><td>Work has stopped</td><td>No machine to verify on. A key is missing. A check fails after every retry.</td><td>Yes, first</td></tr>
+    </table>
+  </div>
+  <div class="sub">
+    <div class="label">Rules</div>
+    <ol class="rulebook">
+      <li><b>Shape and colour, not words.</b> A status is never a tinted word in a pill.</li>
+      <li><b>Three levels, by form.</b> Grey glyph: settled. Plain glyph: in motion. Solid sign: wants a person.</li>
+      <li><b>The shape is the kind.</b> Circle, waiting on you. Triangle, a warning. Stop, blocked.</li>
+      <li><b>Colour is how serious.</b> Grey, nothing. Blue, moving. Amber, soon. Red, stopped. Sunset is never a status.</li>
+      <li><b>A sign is earned.</b> Only when a person has to act or would want to know. A failed check that a developer is already fixing is a plain red cross.</li>
+      <li><b>Done is quiet.</b> The grey check and dimmer text. It does not ask for your eye.</li>
+      <li><b>Words are for hover.</b> A sign slides its label out. A glyph has an ordinary tooltip.</li>
+      <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
+      <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
+      <li><b>Offline is amber.</b> It turns red only as "blocked", when work has stopped because of it.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ================= parts ================= -->
+<section class="sec" id="parts">
+  <div class="sec-h"><span class="code">05</span><h2>Parts</h2><p>Each is live. Class names are the ones in the stylesheets.</p></div>
+
+  <div class="comp"><span class="label">Pill</span>
+    <div class="ex"><button class="pill pill--primary">Send</button><button class="pill">Open unit</button><button class="pill pill--quiet">Review changes</button><button class="pill pill--primary pill--sm">+ Chat</button><button class="pill pill--sm">Check in</button></div>
+    <div class="spec"><b>.pill</b> 34 high · <b>--sm</b> 28<br><b>--primary</b> a slab: lit top, 2 px edge<br>one primary per view</div></div>
+
+  <div class="comp"><span class="label">Switch</span>
+    <div class="ex"><div class="seg"><span class="on">Chat</span><span>Diff</span></div><div class="seg"><span>Ask</span><span class="on">Build</span></div></div>
+    <div class="spec"><b>.seg</b> two or three choices<br>the chosen one is blue</div></div>
+
+  <div class="comp"><span class="label">Status glyph</span>
+    <div class="ex"><i data-st="done"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
+    <div class="spec"><b>.st .st--settled | --info | --warn | --stop</b><br><b>.fact</b> glyph, then data. Never the status word</div></div>
+
+  <div class="comp"><span class="label">Sign<small style="display:block;margin-top:8px;font:420 12.5px/1.45 var(--sans);letter-spacing:0;text-transform:none;color:var(--faint)">Point at one.</small></span>
+    <div class="ex" data-panel style="gap:26px"><i data-st="you" data-dir="r"></i><i data-st="warning" data-dir="r" data-label="TEST1 offline"></i><i data-st="blocked" data-dir="r" data-label="Blocked · TEST1 offline"></i></div>
+    <div class="spec"><b>.sig .sig--warn | --stop</b><br><b>.sig--circle | --triangle | --stop</b><br>a button; label ≤ 26 characters</div></div>
+
+  <div class="comp"><span class="label">Count</span>
+    <div class="ex" data-panel style="gap:16px"><i data-st="you" data-count="2" data-label="2 need you" data-dir="r" class="sig--22"></i><span style="width:120px"></span><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="r" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="r" class="sig--22"></i></div>
+    <div class="spec"><b>.sig--count .sig--22</b><br>one per kind present, stop first<br>warnings are not counted</div></div>
+
+  <div class="comp"><span class="label">Slide-out</span>
+    <div class="ex" data-panel style="gap:150px;padding-left:4px"><i data-st="you" data-dir="r" class="is-open"></i><i data-st="blocked" data-dir="r" data-label="Blocked · TEST1 offline" class="is-open"></i></div>
+    <div class="spec">opens: hover + 90 ms, or focus<br>grows 260 ms <b>--ease-out</b>, text + 60 ms<br>closes 160 ms · Escape<br>opens away from the panel edge</div></div>
+
+  <div class="comp"><span class="label">Header</span>
+    <div class="ex"><div class="hdr"><a class="brand sf-hoverable" href="#"><svg class="sf-mark sf-mark--idle" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><img class="word d" src="svg/wordmark-next-compact.svg" alt="Subfloor Next"><span class="slash">/</span><span class="project">calculator</span></a><nav class="nav"><a class="on" href="#">Chats</a><a href="#">Sprints</a><a href="#">Roadmap</a></nav><div class="right" data-panel><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i><button class="pill pill--sm">Check in</button></div></div></div>
+    <div class="spec"><b>.hdr</b> 56 high · lockup 26<br>nav: label type, blue underline<br>mark: hover opens the stack by 1 px</div></div>
+
+  <div class="comp"><span class="label">Role row</span>
+    <div class="ex" style="align-items:flex-start;gap:28px">
+      <ul class="roles" data-panel><li><span class="code">PLN1</span><span class="bar"></span>Planner</li><li class="on live"><span class="code">DEV1</span><span class="bar"></span>Developer<i data-st="working"></i></li><li><span class="code">DEV2</span><span class="bar"></span>Developer<i data-st="you" data-label="DEV2 asks about U4"></i></li></ul>
+    </div>
+    <div class="spec"><b>.roles li</b> 38 high · code in mono<br><b>.on</b> raised · <b>.live</b> sunset edge, 3 px<br>status at the right end</div></div>
+
+  <div class="comp"><span class="label">Card, progress line</span>
+    <div class="ex" style="align-items:flex-start">
+      <div class="card">
+        <div class="head"><div class="k"><span class="code">Sprint 3</span><i data-st="working" data-label="Running"></i></div><h2>Scientific keys</h2><p>Planned by <span class="code">PLN1</span> · five units</p></div>
+        <div class="prog"></div>
+        <ul class="units">
+          <li class="done"><span class="code">U2</span><span class="u">Clear and all-clear</span><i data-st="done"></i></li>
+          <li><span class="code">U3</span><span class="u">Square root key</span><span class="code by">REV1</span><i data-st="review"></i></li>
+          <li><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you"></i></li>
+        </ul>
+      </div>
+    </div>
+    <div class="spec"><b>.card</b> radius 13 · --lit, --lift-1<br><b>.prog</b> 2 px, sunset on a hairline<br><b>.units li</b> 42 high · status column 18</div></div>
+
+  <div class="comp"><span class="label">Question card</span>
+    <div class="ex" style="align-items:flex-start">
+      <div class="card ask"><div class="k"><i data-st="you" data-label="Needs you" class="sig--20" data-dir="r"></i><b>DEV2 asks</b><span class="code">U4</span></div><p>Should the numpad Enter key act as equals?</p><div class="acts"><button class="pill pill--primary pill--sm">Answer</button><button class="pill pill--sm">Open unit</button></div></div>
+    </div>
+    <div class="spec"><b>.card.ask</b><br>the one place the status is written out:<br>who asks, then the question, in ink</div></div>
+
+  <div class="comp"><span class="label">Thinking line</span>
+    <div class="ex"><div class="working"><svg class="sf-mark sf-working sf-working--line" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><span><span class="code" style="color:var(--blue-text)">REV1</span>&ensp;is reading the diff</span></div></div>
+    <div class="spec"><b>.sf-working--line</b> 20 px, one per chat<br><b>.sf-working</b> in lists: opacity only<br><b>.is-rest</b> all lit, still</div></div>
+
+  <div class="comp" style="border-bottom:1px solid var(--line)"><span class="label">Overlay</span>
+    <div class="ex"><a href="ui.html#viewer">ui.html#viewer</a><span class="cap">An image over the dimmed chat: scrim, solid picture and caption, previous, next, full screen, close.</span></div>
+    <div class="spec"><b>.viewer</b> scrim: <b>--scrim</b>, no blur<br>in 160 ms, picture rises 8 px in 240<br>Escape closes</div></div>
+</section>
+
+<!-- ================= motion ================= -->
+<section class="sec" id="motion">
+  <div class="sec-h"><span class="code">06</span><h2>Motion</h2><p>Ordinary movement is plain and quick. Character is saved for one gesture: a thing that came back changed arrives a little off, notices, and squares up. <a href="index.html#motion">See it on the board</a></p></div>
+  <table class="mt">
+    <tr><th>Curve</th><th>Token</th><th>Value</th><th>For</th></tr>
+    <tr><td><svg class="curve" data-curve="0.22,1,0.36,1"></svg></td><td class="m">--ease-out</td><td class="m">cubic-bezier(.22, 1, .36, 1)</td><td>Things arriving: the slide-out, overlays, panels</td></tr>
+    <tr><td><svg class="curve" data-curve="0.65,0,0.35,1"></svg></td><td class="m">--ease-in-out</td><td class="m">cubic-bezier(.65, 0, .35, 1)</td><td>Things leaving, and anything that breathes: the working mark</td></tr>
+    <tr><td><svg class="curve" data-curve="0.3,1.45,0.5,1"></svg></td><td class="m">--ease-settle</td><td class="m">cubic-bezier(.3, 1.45, .5, 1)</td><td>A press or a lift that lands: pills, the sign under the pointer</td></tr>
+  </table>
+  <div class="sub">
+    <div class="label">Durations</div>
+    <table class="mt">
+      <tr><th>Movement</th><th>Time</th><th>How</th><th>Reduced motion</th></tr>
+      <tr><td>Pill hover and press</td><td class="m">180 ms</td><td>Lifts 1 px, presses 1 px. --ease-settle</td><td>None</td></tr>
+      <tr><td>Slide-out, open</td><td class="m">90 + 260 ms</td><td>Waits 90 ms, grows from the sign, text follows by 60 ms. --ease-out</td><td>Appears, 100 ms fade</td></tr>
+      <tr><td>Slide-out, close</td><td class="m">160 ms</td><td>--ease-in-out</td><td>100 ms fade</td></tr>
+      <tr><td>Overlay</td><td class="m">160 / 240 ms</td><td>Scrim fades in, the picture rises 8 px. --ease-out</td><td>Fade only</td></tr>
+      <tr><td>Working, in a list</td><td class="m">2.4 s loop</td><td>Opacity only, 0.34 to 1, bottom band first. One clock for the page</td><td>A still ramp</td></tr>
+      <tr><td>Thinking line</td><td class="m">1.8 s loop</td><td>The same climb, and the top band nods 2 px with a small squash</td><td>A still ramp</td></tr>
+      <tr><td>Header mark</td><td class="m">9 s</td><td>Once every nine seconds the light climbs. Hover opens the stack by 1 px</td><td>None</td></tr>
+      <tr><td>Correction</td><td class="m">950 ms, once</td><td>Lands 8 px and 2° off, holds a beat, crouches, hops past square, settles</td><td>200 ms fade</td></tr>
+      <tr><td>Reveal</td><td class="m">about 4 s, once</td><td>Datum, lit slab, subfloor, then the floor slab's correction (1.75 s), light, name</td><td>The finished lockup</td></tr>
+      <tr><td>News to seen <span class="u" style="color:var(--faint);font-weight:420">proposal</span></td><td class="m">1.2 s</td><td>Green check fades to grey, 0.4 s after you have seen it</td><td>Same</td></tr>
+    </table>
+  </div>
+  <div class="sub">
+    <div class="label">The correction<small>Live. Replay it.</small></div>
+    <div class="uses">
+      <div class="use">
+        <div class="label"><span>A unit sent back by a reviewer</span><button class="pill pill--sm" data-correct="unit" type="button">Replay</button></div>
+        <div class="stagey"><div class="demo-panel"><ul class="units">
+          <li class="done"><span class="code">U2</span><span class="u">Clear and all-clear</span><i data-st="done"></i></li>
+          <li id="cx-row"><span class="code">U3</span><span class="u">Square root key</span><span class="code by">DEV1</span><i data-st="returned" data-label="Sent back by REV1"></i></li>
+          <li><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you"></i></li>
+        </ul></div></div>
+      </div>
+      <div class="use">
+        <div class="label"><span>Where, and where not</span></div>
+        <ul class="rules">
+          <li><b>For</b> something that came back changed: a unit sent back, a corrected message, a plan you steered. One thing, once.</li>
+          <li><b>Never</b> for anything that loops, for lists that update on their own, for hover, focus or panels, or for errors.</li>
+          <li><b>Class</b> <code>.sf-correct</code>, added when the thing arrives. It removes nothing and needs no script.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= logo ================= -->
+<section class="sec" id="logo">
+  <div class="sec-h"><span class="code">07</span><h2>Logo</h2><p>Three glass slabs on a 2:1 grid, the lowest lit in sunset. The name is Subfloor NEXT, always with NEXT. <a href="index.html#logo">Construction and every file are on the board</a></p></div>
+  <table class="mt">
+    <tr><th>Size, lockup height</th><th>Use</th><th>File</th></tr>
+    <tr><td>48 px and up</td><td>3D mark, wordmark, NEXT at weight 600</td><td class="m">svg/lockup-next-horizontal.svg · -stacked.svg</td></tr>
+    <tr><td>20 to 47 px</td><td>Flat mark, wordmark, NEXT at weight 740</td><td class="m">svg/lockup-compact-next.svg</td></tr>
+    <tr><td>Under 20 px</td><td>The mark alone. The name never appears without NEXT</td><td class="m">svg/mark-flat.svg · favicon-16.svg</td></tr>
+    <tr><td>Over 320 px</td><td>3D mark with finer edge lines</td><td class="m">svg/mark-3d-display.svg</td></tr>
+  </table>
+  <div class="sub">
+    <div class="label">NEXT at size<small>As tall as the lowercase x of Subfloor, in sunset.</small></div>
+    <div class="nx-wrap"><div class="nx" id="nx"></div></div>
+  </div>
+  <div class="sub">
+    <div class="label">Clear space<small>One pitch, a quarter of the mark's width, on every side.</small></div>
+    <div class="grid" style="grid-template-columns: 1.15fr 1fr">
+      <div class="tile well" style="height:260px"><svg id="clearspace" style="width:100%;height:100%" aria-label="Clear space"></svg></div>
+      <div class="tile well" style="height:260px">
+        <div class="sizes-row" style="margin-top:-22px">
+          <figure><img src="svg/mark-3d.svg" width="96" height="96" alt=""><figcaption>96</figcaption></figure>
+          <figure><img src="svg/mark-3d.svg" width="48" height="48" alt=""><figcaption>48 min 3D</figcaption></figure>
+          <figure style="margin-left:10px"><img src="svg/mark-flat.svg" width="32" height="32" alt=""><figcaption>32</figcaption></figure>
+          <figure><img src="svg/mark-flat.svg" width="24" height="24" alt=""><figcaption>24</figcaption></figure>
+          <figure><img src="svg/favicon-16.svg" width="16" height="16" alt=""><figcaption>16 min</figcaption></figure>
+        </div>
+        <span class="cap">3D down to 48 px, flat from 47 to 16.</span>
+      </div>
+    </div>
+  </div>
+  <div class="sub">
+    <div class="label">Rules</div>
+    <ul class="rules" style="grid-template-columns: 1fr 1fr; column-gap: 40px">
+      <li><b>Sunset stays at the bottom.</b> The lit slab is the lowest one, in the 3D and the flat mark.</li>
+      <li><b>One view.</b> Yaw 45°, elevation 30°. Other views are for motion only.</li>
+      <li><b>NEXT is sunset,</b> or the one colour of a one-colour lockup. Never blue, never grey.</li>
+      <li><b>Glass only in the 3D mark.</b> Under 48 px and in one colour, the mark is flat and solid.</li>
+      <li><b>On a photo or a busy ground,</b> use the reversed compact lockup on a solid band.</li>
+      <li><b>The datum.</b> In a composition the mark stands on a sunset hairline through its lit slab.</li>
+    </ul>
+  </div>
+</section>
+
+</div>
+
+<footer class="end">
+  <div class="wrap">
+    <div class="label">Files</div>
+    <ul>
+      <li><a href="index.html">index.html</a><span>the board, round two</span></li>
+      <li><a href="ui.html">ui.html</a><span>UI sample</span></li>
+      <li>assets/brand.css<span>tokens, pills, status, signs, motion</span></li>
+      <li>assets/components.css<span>the app's parts</span></li>
+      <li>assets/icons.js<span>icons, signs, the slide-out</span></li>
+      <li>assets/motion.js<span>reveal, the correction</span></li>
+      <li>assets/mark3d.js<span>the mark</span></li>
+      <li>svg/icons/<span>one file per status</span></li>
+      <li>svg/<span>marks and lockups</span></li>
+    </ul>
+  </div>
+</footer>
+
+<script src="assets/dims.js"></script>
+<script src="assets/icons.js"></script>
+<script src="assets/mark3d.js"></script>
+<script src="assets/motion.js"></script>
+<script src="assets/board.js"></script>
+</body>
+</html>
