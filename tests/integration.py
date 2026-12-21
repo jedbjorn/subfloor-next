@@ -1378,6 +1378,8 @@ if __name__=="__main__":
         env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
         env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
+        # Never the operator's own OpenCode: fixtures that need one configure it.
+        env["SF_OPENCODE"]="off"
         # Never the operator's real Claude config: the fixture login state lives here.
         claude_config=Path(tmp)/"claude-config"
         claude_config.mkdir()

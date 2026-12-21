@@ -1,17 +1,29 @@
 #!/usr/bin/env bash
 # Keep Node, Rust and GTK builds sequential on smaller machines.
+# Stages: web, host, desktop. --only=STAGE runs one; --host-only skips desktop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env
-if ! command -v cargo >/dev/null; then
+host_only=false only=
+for arg; do
+    case $arg in
+        --host-only) host_only=true ;;
+        --only=web|--only=host|--only=desktop) only=${arg#--only=} ;;
+        *) echo 'Usage: scripts/build [--host-only] [--only=web|host|desktop]' >&2; exit 2 ;;
+    esac
+done
+stage() { [[ -z $only || $only == "$1" ]]; }
+if [[ $only != web ]] && ! command -v cargo >/dev/null; then
     echo "Install stable Rust with Cargo, then run scripts/build again." >&2
     exit 1
 fi
-npm --prefix web ci --no-fund --no-audit
-npm --prefix web run check
-node scripts/feature-guide.mjs
-npm --prefix web run build
-cargo build --locked
-if [[ ${1:-} != --host-only ]]; then
+if stage web; then
+    npm --prefix web ci --no-fund --no-audit
+    npm --prefix web run check
+    node scripts/feature-guide.mjs
+    npm --prefix web run build
+fi
+if stage host; then cargo build --locked; fi
+if stage desktop && { [[ $only == desktop ]] || ! "$host_only"; }; then
     cargo build --locked --manifest-path desktop/Cargo.toml --features custom-protocol
 fi
