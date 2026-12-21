@@ -2,14 +2,17 @@ import { strict as assert } from 'node:assert'
 
 // Runs against the real candidate, saved HTTP interaction and optional browser
 // captures in sprint_report.py. The operator stays in the same authenticated tab.
-export async function reportUI(page, url, { project, run }, shot) {
+export async function reportUI(page, url, { project, run, analytics = false }, shot) {
+  const flagTitle = analytics ? 'Clarify the session count label' : 'Clarify the print label'
+  const docTitle = analytics ? 'Cross-project token analytics' : 'Calculating an estimate'
+  const specTitle = analytics ? 'Count sessions per project' : 'Two-line estimate totals'
   const link = url + '/?project=' + project + '&review=' + run
   const review = page.getByRole('region', { name: 'Sprint review' })
   const round = number => review.getByRole('article', { name: 'Round ' + number })
   await page.goto(link)
   await review.locator('.status').filter({ hasText: 'Sprint concluded' }).waitFor()
-  await review.getByText(/same two items.*€360.*€600/).waitFor()
-  const flag = review.getByRole('button', { name: /^Flag #\d+ · Clarify the print label$/ })
+  await review.getByText(analytics ? /The dashboard shows 4 sessions and 48,000 tokens/ : /same two items.*€360.*€600/).waitFor()
+  const flag = review.getByRole('button', { name: new RegExp('^Flag #\\d+ · ' + flagTitle + '$') })
   await flag.waitFor()
   await shot('sprint-summary')
   await page.setViewportSize({ width: 390, height: 844 })
@@ -18,15 +21,18 @@ export async function reportUI(page, url, { project, run }, shot) {
   await page.setViewportSize({ width: 1366, height: 940 })
   await review.locator('summary').filter({ hasText: /Round 1/ }).click()
   const proofs = []
-  for (const [number, result, total] of [[2, 'Passed', '600'], [1, 'Failed', '360']]) {
+  const rounds = analytics
+    ? [[2, 'Passed', 'Dashboard · 4 sessions · 48,000 tokens'], [1, 'Failed', 'Dashboard · 3 sessions · 36,000 tokens']]
+    : [[2, 'Passed', 'Estimate total · €600'], [1, 'Failed', 'Estimate total · €360']]
+  for (const [number, result, total] of rounds) {
     const item = round(number)
     const log = item.locator('summary').filter({ hasText: 'Interaction log' })
     assert((await log.innerText()).includes(result))
     await log.click()
-    assert.match(await item.innerText(), new RegExp('Estimate total · €' + total))
+    assert((await item.innerText()).includes(total))
     await log.click()
     if (await item.locator('a[data-output]').count()) {
-      const file = item.locator('a[data-output]').filter({ hasText: 'estimate.png' })
+      const file = item.locator('a[data-output]').filter({ hasText: analytics ? 'analytics.png' : 'estimate.png' })
       proofs.push(await file.getAttribute('data-output'))
       // Copy Link and a modified click use the actual href, unlike an
       // ordinary click which is intercepted by the workspace router.
@@ -55,17 +61,17 @@ export async function reportUI(page, url, { project, run }, shot) {
   await round(2).evaluate(el => el.scrollIntoView())
   await shot('sprint-evidence')
   await flag.click()
-  assert.equal(await page.getByLabel('Flag title').inputValue(), 'Clarify the print label')
+  assert.equal(await page.getByLabel('Flag title').inputValue(), flagTitle)
   await page.goBack()
-  await review.getByRole('button', { name: /^Doc #\d+ · Calculating an estimate$/ }).click()
+  await review.getByRole('button', { name: new RegExp('^Doc #\\d+ · ' + docTitle + '$') }).click()
   // The list and the document toolbar can repeat the title. Require the
   // actual Markdown body, including when the reader chunk is still loading.
   const reader = page.getByRole('article')
-  await reader.getByRole('heading', { level: 1, name: 'Calculating an estimate', exact: true }).waitFor()
-  await reader.getByText('Both fees count toward the total.', { exact: false }).waitFor()
+  await reader.getByRole('heading', { level: 1, name: docTitle, exact: true }).waitFor()
+  await reader.getByText(analytics ? 'Session identity now includes the project' : 'Both fees count toward the total.', { exact: false }).waitFor()
   await page.goBack()
-  await review.getByRole('button', { name: /^Spec #\d+ · Two-line estimate totals · revision 1 · Frozen$/ }).click()
-  await reader.getByRole('heading', { level: 1, name: 'Two-line estimate totals', exact: true }).waitFor()
+  await review.getByRole('button', { name: new RegExp('^Spec #\\d+ · ' + specTitle + ' · revision 1 · Frozen$') }).click()
+  await reader.getByRole('heading', { level: 1, name: specTitle, exact: true }).waitFor()
   await page.getByRole('button', { name: 'New draft' }).waitFor()
   await shot('sprint-spec')
   await page.goBack()

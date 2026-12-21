@@ -66,7 +66,7 @@ An example after a failed drive might read “Feature #42, saved filters, now pa
 
 The dialog is for the choice. Give the user a clear action, any immediate consequence and a direct link to the relevant docs. Routine explanations have a three-line ceiling, including on a phone. Prefer one sentence. If a button and its label are enough, leave out the explanation.
 
-Open the feature's own docs section on GitHub in the browser. Keep the current selection, draft and position available in Subfloor. Do not pack a guide into the dialog, even behind a disclosure. Long values, user content, findings and proof should remain readable. Never hide a consequence or clip a message to make it fit.
+Open the feature's own section of the public manual in the browser. Keep the current selection, draft and position available in Subfloor. Do not pack a guide into the dialog, even behind a disclosure. Long values, user content, findings and proof should remain readable. Never hide a consequence or clip a message to make it fit.
 
 ## Review a workflow by running it twice
 

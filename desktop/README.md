@@ -6,13 +6,13 @@ Subfloor's Tauri window displays the same Svelte workspace the host serves to br
 
 ## Try the Linux app
 
-From the extracted package, run `./scripts/subfloor trial desktop` for a dedicated tray window. To add **Subfloor Next Trial** to Applications, run `./scripts/subfloor trial install` once from a permanent directory. It saves the selected port and state root in its own launcher entry. The [trial menu](https://github.com/jedbjorn/subfloor-next/blob/main/docs/preview/desktop-trial-tray.png) is separate from the [regular menu](https://github.com/jedbjorn/subfloor-next/blob/main/docs/preview/desktop-tray.png). Both can stay open.
+From the extracted package, run `./scripts/subfloor trial desktop` for a dedicated tray window. To add **Subfloor Next Trial** to Applications, run `./scripts/subfloor trial install` once from a permanent directory. It saves the selected port and state root in its own launcher entry. The [trial menu](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-tray.png) is separate from the [regular menu](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-tray.png). Both can stay open.
 
-Closing either window hides only that app. Open the same application again to restore its window. **Quit Subfloor Next Trial** leaves work running. Check `./scripts/subfloor trial status` and use `./scripts/subfloor trial stop` when idle. See the [pilot instructions](https://github.com/jedbjorn/subfloor-next/blob/main/README.md#run-the-app) for changing ports, keeping your data and removing the trial launcher.
+Closing either window hides only that app. Open the same application again to restore its window. **Quit Subfloor Next Trial** leaves work running. Check `./scripts/subfloor trial status` and use `./scripts/subfloor trial stop` when idle. See the [pilot instructions](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app) for changing ports, keeping your data and removing the trial launcher.
 
 ### Read the tray
 
-The [regular app](https://github.com/jedbjorn/subfloor-next/blob/main/docs/preview/desktop-kde-regular.png) uses the blue stack. The [trial](https://github.com/jedbjorn/subfloor-next/blob/main/docs/preview/desktop-kde-trial.png) has a mint top tile. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
+The [regular app](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) uses the blue stack. The [trial](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-trial.png) has a mint top tile. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
 
 The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.
 
@@ -30,7 +30,7 @@ Closing the window hides it. Launching again or selecting **Show Subfloor** in t
 
 ## Update or remove an Applications entry
 
-Save drafts and run the matching install command from the new folder. It closes that tray, stops the idle local host and its managed database, and updates the entry in `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`. If work is pending, wait and retry. When upgrading, [back up the stopped server](https://github.com/jedbjorn/subfloor-next/blob/main/README.md#run-the-app) before launching.
+Save drafts and run the matching install command from the new folder. It closes that tray, stops the idle local host and its managed database, and updates the entry in `${XDG_DATA_HOME:-$HOME/.local/share}/applications/`. If work is pending, wait and retry. When upgrading, [back up the stopped server](https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app) before launching.
 
 | Application | Install command | Current file | Older file |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ The Linux folder must be private to your account with mode `0700`. Completed fil
 ## Switch servers
 
 1. Select the Subfloor logo and choose the address under **Server**. You can also use **Switch server…** in the tray or **Switch server** on the connection page.
-2. Choose **Add server**, set its name and trusted HTTPS origin, then **Save server**. For a server reachable over Tailscale, first sign in on this client device using the Tailscale app. On Linux, **Connecting over Tailscale → Connect this device** in the chooser can start `tailscale up` in a local terminal. See [Tailscale access](https://github.com/jedbjorn/subfloor-next/blob/main/docs/tailscale.md) for pairing a host and accepting invitations.
+2. Choose **Add server**, set its name and trusted HTTPS origin, then **Save server**. For a server reachable over Tailscale, first sign in on this client device using the Tailscale app. On Linux, **Connecting over Tailscale → Connect this device** in the chooser can start `tailscale up` in a local terminal. See [Tailscale access](https://jedbjorn.github.io/subfloor-next/help/tailscale.html) for pairing a host and accepting invitations.
 3. Choose **Switch** beside the saved server. The desktop remembers the selected origin on this device and reconnects. Your project data, chats, jobs and account setup stay on the original server. To return to local, choose the saved local host address. If local services are stopped, run `scripts/subfloor start` on the Linux host and wait for the connection.
 
 The browser version also offers a server chooser from the header, with **Open** to launch the saved server in a new tab. It stores bookmarks per site. The desktop's chooser runs in a separate bundled window and stores its bookmarks locally. Web workspaces have access only to their own origin. To launch the desktop directly against the local host from a terminal, set `SUBFLOOR_URL=http://127.0.0.1:39170/` when running `scripts/subfloor desktop`. Use the actual port if configured differently.
@@ -61,11 +61,11 @@ The browser version also offers a server chooser from the header, with **Open** 
 
 - At launch the client waits for a successful `GET /api/status` with integer `running` and `action_needed` counts. It retries every five seconds while unavailable. **Retry now** requests an immediate check.
 - When the server returns HTTP 403 while connecting, **Project access needed** explains how to connect using an untagged Tailscale device with your own login and request an invitation from a project admin. The client continues checking and opens the server as soon as access is granted. Use **Switch server** to select another origin.
-- The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. **Reload Subfloor** reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose **Check in** in the regular or trial menu to open [your questions](https://github.com/jedbjorn/subfloor-next/blob/main/docs/preview/desktop-trial-check-in.png). The app restores the window without reloading. Finish an open dialog or leave DevOps first.
+- The tray refreshes the counts every 15 seconds while connected and reports when the server is unavailable or access is denied. A failed check leaves the current workspace open to preserve work. **Reload Subfloor** reloads the root page when the next check succeeds. A lead waiting for your live answer counts both as running and as needing attention. Choose **Check in** in the regular or trial menu to open [your questions](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-trial-check-in.png). The app restores the window without reloading. Finish an open dialog or leave DevOps first.
 - Status requests use a four-second timeout, ignore proxy settings, follow no redirects and accept at most 4 KiB. They use the system trust roots.
 - The webview has no native command permissions. The main window stays on the chosen daemon origin or the bundled connection page. New-window HTTP and HTTPS links without credentials open in the system browser, except for requests to open the server chooser.
 
-The Linux package includes the host, CLI and tray app. A project can use a separate dev machine. See [dev runner setup](https://github.com/jedbjorn/subfloor-next/blob/main/docs/tailscale.md#4-pair-the-dev-runner) for those requirements.
+The Linux package includes the host, CLI and tray app. A project can use a separate dev machine. See [dev runner setup](https://jedbjorn.github.io/subfloor-next/help/tailscale.html#4-pair-the-dev-runner) for those requirements.
 
 ## Build and package
 
@@ -83,4 +83,4 @@ cd desktop
 npx --yes @tauri-apps/cli@2.13.1 build --bundles deb -- --locked
 ```
 
-Packages are written to `target/release/bundle/`. Build Linux packages on the oldest supported distribution to match its system libraries. The icons derive from [the web app mark](https://github.com/jedbjorn/subfloor-next/blob/main/web/public/mark.svg). Use separate release tooling for signing, publishing and updates.
+Packages are written to `target/release/bundle/`. Build Linux packages on the oldest supported distribution to match its system libraries. The icons derive from [the web app mark](https://jedbjorn.github.io/subfloor-next/mark.svg). Use separate release tooling for signing, publishing and updates.

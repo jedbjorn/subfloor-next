@@ -1,0 +1,84 @@
+/* The public documentation uses the same local typefaces as the landing page. */
+@font-face {
+  font-family: Subfloor Inter;
+  src: url("../fonts/Inter.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Subfloor Mono;
+  src: url("../fonts/JetBrainsMono.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+}
+.public-help {
+  --bg: light-dark(#f8faff, #11151e);
+  --ink: light-dark(#162033, #f3f6fc);
+  --text: light-dark(#344154, #cdd6e3);
+  --dim: light-dark(#5f6e82, #9eacc2);
+  --line: light-dark(#dce4ef, #2b3649);
+  --panel: light-dark(#edf2f9, #1a2231);
+  --selected: light-dark(#e1edff, #192e4e);
+  --accent: light-dark(#1855c6, #8cb8ff);
+  --surface: light-dark(#fff, #151c29);
+  font-family: Subfloor Inter, Inter, system-ui, sans-serif;
+}
+.public-help header { background: var(--surface) }
+.public-help .bar { gap: clamp(12px, 2.4vw, 32px); font-weight: 570 }
+.public-help .bar > a[aria-current] { color: var(--accent) }
+.public-help .bar button { border: 1px solid var(--line); border-radius: 9px }
+.public-help .layout { grid-template-columns: minmax(230px, 264px) minmax(0, 1fr); gap: clamp(24px, 4vw, 70px); padding-top: 40px }
+.public-help details { top: calc(var(--bar) + 32px) }
+.public-help nav { padding-top: 0; max-height: calc(100dvh - var(--bar) - 48px) }
+.public-help .search-wrap { position: relative; flex: none; margin-bottom: 12px }
+.public-help nav input { margin-bottom: 0; height: 42px; border-radius: 8px; padding-right: 35px; background: var(--surface) }
+.public-help kbd { position: absolute; right: 12px; top: 10px; min-width: 22px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); background: var(--panel); font: 12px/20px Subfloor Mono, monospace; text-align: center; pointer-events: none }
+.public-help .search-wrap:focus-within kbd, .public-help .search-wrap:has(input:not(:placeholder-shown)) kbd { display: none }
+.public-help .topics { padding-inline: 1px; margin-inline: -1px; padding-bottom: 12px }
+.public-help .topic-group + .topic-group { margin-top: 16px }
+.public-help nav h2 { font-size: .68rem; letter-spacing: .085em }
+.public-help nav a { border-radius: 5px; font-size: .85rem }
+.public-help nav a[aria-current] { box-shadow: inset 3px 0 var(--accent); font-weight: 650 }
+.public-help .sections { flex: 1 1 auto }
+.public-help .topics[hidden] + .toc-label,
+.public-help .topics:not([hidden]) ~ .sections h2 { display: none }
+.public-help :is(.topics,.sections) { scrollbar-color: var(--line) transparent }
+.public-help main { padding-top: 0; max-width: 82ch }
+.public-help main h1 { font-size: clamp(2rem, 3.2vw, 2.9rem); font-weight: 700; line-height: 1.15; letter-spacing: -.05em }
+.public-help main h2 { font-weight: 660; letter-spacing: -.03em }
+.public-help main h3 { font-weight: 640 }
+.public-help main :is(h1, h2, h3):target { color: var(--accent) }
+.public-help main a { text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent) }
+.public-help main a:hover { text-decoration-color: var(--accent) }
+.public-help main code { font-family: Subfloor Mono, ui-monospace, monospace }
+.public-help pre { background: var(--surface); padding: 18px 20px; border-radius: 9px }
+.public-help .table { background: var(--surface) }
+.public-help main blockquote { border-left: 3px solid var(--accent); margin: 1.25em 0; padding: 0 1.1em; color: var(--dim) }
+@media (min-width: 801px) and (min-height: 541px) {
+  .public-help .topics { max-height: 48dvh; overflow-y: auto; scrollbar-gutter: stable }
+}
+@media (max-width: 800px), (max-height: 540px) {
+  .search-wrap { position: sticky; top: 0; z-index: 1; background: var(--bg) }
+  .search-wrap input { position: static }
+  .public-help .search-wrap { position: sticky; top: 0; padding-bottom: 4px }
+}
+@media (max-width: 800px) {
+  .public-help .layout { padding-top: 0 }
+  .public-help .bar { gap: 12px }
+  .public-help details { top: var(--bar) }
+  .public-help nav { max-height: 54dvh }
+  .public-help main { padding-top: 28px }
+  .public-help main h1 { font-size: clamp(1.78rem, 6vw, 2.45rem) }
+  .public-help .bar button { flex-shrink: 0 }
+  .public-help nav a { font-size: .9rem }
+}
+@media (max-width: 400px) {
+  .public-help .bar { gap: 9px; font-size: .77rem }
+  .public-help .search-wrap input { padding-right: 12px }
+  .public-help .search-wrap kbd { display: none }
+}
+@media print {
+  .public-help main { padding: 0; max-width: none }
+}

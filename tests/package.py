@@ -64,6 +64,7 @@ def check_help(web):
     folder = web / "help"
     pages = {f"{name}.html" for name in ("admin", "delivery", "jobs", "models", "tailscale", "workspace")}
     assert {p.name for p in folder.iterdir()} == pages | {"script.js", "style.css", "preview"}
+    assert not re.search(r"@import\b|\burl\s*\(", (folder / "style.css").read_text(), re.I), "The bundled reader must work offline"
     assert {p.name for p in (folder / "preview").iterdir()} == {
         "checks-configure-phone.png", "revit-preview.png", "suggested-presets.png"}
     found = {}
@@ -124,13 +125,17 @@ def contents(tree):
         if not path.is_file():
             continue
         relative = path.relative_to(tree)
-        assert relative.parts[0] in ("web", "scripts", "bin", "sc", "README.md", "docs", "desktop"), path
+        assert relative.parts[0] in ("web", "scripts", "bin", "sc", "README.md", "LICENSE", "NOTICE",
+                                     "THIRD_PARTY_NOTICES.txt", "docs", "desktop"), path
         source = ROOT / relative
         if path.parent == tree / "bin":
             source = ROOT / ("desktop" if path.name == "subfloor-desktop" else "") / "target/release" / path.name
         assert path.read_bytes() == source.read_bytes(), relative
     assert (tree / "scripts/install-stop").is_file()
     assert (tree / "docs/site-url.txt").is_file()
+    assert (tree / "docs/start.md").is_file()
+    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.txt"):
+        assert (tree / name).is_file()
     assert {p.name for p in (tree / "docs/research").iterdir()} == {
         "v1-feature-parity.md", "v1-transfer.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
@@ -183,6 +188,8 @@ def verify(archive, args):
         stage = Path(work).resolve()
         tree = stage / archive.name.removesuffix(".tar.gz")
         with tarfile.open(archive, "r:gz") as bundle:
+            for entry in bundle.getmembers():
+                assert entry.uid == entry.gid == 0 and not entry.uname and not entry.gname, entry.name
             bundle.extractall(stage, filter="data")
         assert list(stage.iterdir()) == [tree] and not tree.is_symlink()
         contents(tree)
@@ -226,7 +233,7 @@ def verify(archive, args):
                            ["--communication"], ["--communication-ui"], ["--docs"],
                            ["--questions"], ["--questions-ui"], ["--questions-cli"],
                            ["--references"], ["--references-ui"], ["--work-labels"], ["--work-labels-ui"],
-                           ["--events"], ["--footprint"], ["--project-metadata"]])
+                           ["--events"], ["--footprint"], ["--project-metadata"], ["--analytics-replay"]])
         if args.desktop:
             suites.extend([["--desktop"], ["--converter-ui", "--converter-desktop"]])
         if args.native_steering:

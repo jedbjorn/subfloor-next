@@ -173,6 +173,9 @@ elif readonly:
         answer = fixture_delivery.review(prompt)
     else:
         answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
+elif Path("analytics.py").is_file():
+    import analytics_case
+    answer = analytics_case.build(repairing, prompt)
 else:
     source = Path("calculator.py")
     assert Path(".git").is_file()

@@ -112,7 +112,7 @@ const number = i => String(i + 1).padStart(2, '0')
 const heading = ({id,title}) => `<h2><a href="#${id}">${inline(title)}</a></h2>`
 
 const examples = {
-  'sprint-sample': { label: 'Sample sprint report', detail: 'Two rounds with Firefox screenshots', icon: 'report' },
+  'sprint-sample': { label: 'Sample sprint report', detail: 'V1 analytics replay with Firefox proof', icon: 'report' },
   thinking: { label: 'Activity demo', detail: 'Try the seven sprint phases', icon: 'play' },
 }
 function exampleLinks(key, full = false) {

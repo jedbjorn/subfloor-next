@@ -47,7 +47,7 @@ install -m 755 scripts/{sc,subfloor,install-launcher,subfloor-dev-runner,subfloo
 ln -s scripts/sc "$base/sc"
 install -m 644 scripts/{env,install-stop,sc_media.py} "$base/scripts/"
 install -m 644 desktop/icons/128x128.png "$base/desktop/icons/"
-install -m 644 README.md "$base/"
+install -m 644 README.md LICENSE NOTICE THIRD_PARTY_NOTICES.txt "$base/"
 install -m 644 desktop/README.md "$base/desktop/"
 web_dest="$base/$web"
 mkdir -p "$web_dest"/{assets,help/preview,guide/preview,servers,licenses} "$base/web/public"
@@ -59,7 +59,7 @@ install -m 644 "$web"/servers/{index.html,style.css,servers.js} "$web_dest/serve
 install -m 644 "$web"/licenses/{md-converter,inter,jetbrains-mono}.txt "$web_dest/licenses/"
 install -m 644 web/public/mark.svg "$base/web/public/"
 mkdir -p "$base/docs"/{preview,research}
-install -m 644 docs/site-url.txt docs/{API,README,admin,capabilities,delivery,interaction-posture,jobs,models,requirements,verification,tailscale,workflows,workspace}.md docs/{feature-guide,sprint-sample,thinking}.html "$base/docs/"
+install -m 644 docs/site-url.txt docs/{API,README,admin,capabilities,delivery,interaction-posture,jobs,models,requirements,start,verification,tailscale,workflows,workspace}.md docs/{feature-guide,sprint-sample,thinking}.html "$base/docs/"
 install -m 644 docs/research/{v1-feature-parity,v1-transfer,role-posture}.md "$base/docs/research/"
 install -m 644 docs/preview/*.png "$base/docs/preview/"
 # The two paths share identical PNGs inside the archive only.
@@ -70,6 +70,6 @@ for image in "$web"/help/preview/*.png; do
     cmp "$image" "$base/docs/preview/${image##*/}"
     ln "$base/docs/preview/${image##*/}" "$web_dest/help/preview/"
 done
-tar -C "$stage" -czf "$dest/$name.tar.gz" "$name"
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$dest/$name.tar.gz" "$name"
 (cd "$dest" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 echo "$dest/$name.tar.gz"

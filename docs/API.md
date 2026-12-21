@@ -6,7 +6,7 @@ The local loopback API is the server owner. Remote clients use the private Tails
 
 ## Stable item references
 
-Use the UUID for identity and authorization. Show the type, human number and display name together. For example, **Spec #7 · Two-line estimate totals · revision 1** belongs to **Feature #1 · Estimate calculator**. Numbers are positive and stable within their scope. Treat unknown historical values as unavailable.
+Use the UUID for identity and authorization. Show the type, human number and display name together. For example, **Spec #1 · Count sessions per project · revision 1** belongs to **Feature #1 · Subfloor Manager · Token analytics**. Numbers are positive and stable within their scope. Treat unknown historical values as unavailable.
 
 - Each project has separate sequences for streams, features, documents, flags and decisions. Specs and docs share one sequence. The short decision title comes from the first line of the ruling. An active decision can include `previous` for the one it supersedes. A feature can include `decision_refs` even for linked decisions outside the main state window.
 - A saved document’s `feature_ref` identifies its current parent. Prior document versions and saved spec reviews use the reference captured with that version. A split proposal identifies its stream at launch. A reference is `{id,number,title}`. Stream records use `name`. Render all text as data.

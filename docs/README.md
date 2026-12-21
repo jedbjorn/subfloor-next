@@ -1,10 +1,10 @@
 # Subfloor Next documentation
 
-[Linux release](https://github.com/jedbjorn/subfloor-next/releases/latest) · [Illustrated workflows](workflows.md) · [Download the interactive guide](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html)
+[Linux release](https://jedbjorn.github.io/subfloor-next/#download) · [Illustrated workflows](https://jedbjorn.github.io/subfloor-next/guide/index.html) · [Download the interactive guide](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html)
 
 ## Guide
 
-1. [Run Subfloor on Linux](../README.md#run-the-app) or [update an existing installation](../README.md#updating-an-existing-subfloor-next-installation).
+1. [Run Subfloor on Linux](start.md#run-the-app) or [update an existing installation](start.md#updating-an-existing-subfloor-next-installation).
 2. [Connect your account](workspace.md#start-the-server-and-connect-an-account) and [add a project](workspace.md#add-a-project).
 3. [Choose a dev environment](admin.md#choose-a-dev-environment) and [try a small change](workspace.md#try-next-on-two-small-projects).
 
@@ -20,7 +20,7 @@
 | Connect a person, server or dev runner | [Tailscale and devices](tailscale.md) |
 | Read the tray indicator or change servers | [Linux desktop](../desktop/README.md) |
 
-Ask an agent to [look up the manual](workspace.md#ask-an-agent-to-use-the-docs) or walk you through setup. From the extracted Linux package, use `./scripts/subfloor cli docs --list` for offline help. Links to this repository require a signed-in GitHub account with access.
+Ask an agent to [look up the manual](workspace.md#ask-an-agent-to-use-the-docs) or walk you through setup. From the extracted Linux package, use `./scripts/subfloor cli docs --list` for offline help. The public manuals also open in a browser directly from the app.
 
 ## Checklist
 
@@ -28,7 +28,7 @@ The [operator checklist](requirements.md) shows what works, where to find it and
 
 ## Linux checks
 
-Read the [verification results](verification.md#linux-test-results) or [download the sample sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) to see the evidence a completed sprint produces.
+Read the [verification results](verification.md#linux-test-results) or [open the sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) to see the evidence a completed sprint produces.
 
 ## v1
 

@@ -752,6 +752,10 @@ def exercise(root):
     if "--docs" in sys.argv:
         import docs
         docs.before_project(sys.modules[__name__])
+    if "--analytics-replay" in sys.argv:
+        import analytics_replay
+        analytics_replay.exercise(sys.modules[__name__], root)
+        return
     browser = "--browser" in sys.argv or "--browser-only" in sys.argv
     if browser and "--context" not in sys.argv and "--retries" not in sys.argv:
         subprocess.run(["node","tests/browser.mjs",str(port),str(root),CHECK],check=True)
@@ -1279,7 +1283,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv
+        isolated = disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -1299,6 +1303,9 @@ if __name__=="__main__":
         (repo/"package.json").write_text(json.dumps({"scripts":{"dev":"vite"},"devDependencies":{"vite":"^8.0.0"}}))
         (repo/".test-repository").write_text("Subfloor integration test")
         (repo/"calculator.py").write_text("def add(a, b):\n    return a - b\n")
+        if "--analytics-replay" in sys.argv:
+            import analytics_case
+            analytics_case.seed(repo)
         if "--checks" in sys.argv:
             (repo/".gitignore").write_text("dist/\n")
         if not disk_test:

@@ -54,7 +54,7 @@ nav a[aria-current] { color: var(--accent); background: var(--selected) }
 .topics { flex: none; font-weight: 570; color: var(--ink); margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line) }
 .sections { position: relative; overflow: auto; scrollbar-width: thin; margin-inline: -5px; padding: 0 5px 5px; scroll-padding-block: 5px }
 section { border-top: 1px solid var(--line); margin-block: 14px 0; padding-top: 14px }
-.topics:not([hidden]) + .sections section { margin: 0; border-top: 0; padding: 0 }
+.topics:not([hidden]) ~ .sections section { margin: 0; border-top: 0; padding: 0 }
 nav h2 { font-size: .7rem; font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; margin: 0 10px 8px }
 nav .h3 { padding-left: 24px }
 main { max-width: 82ch; min-width: 0; padding: 2px 0 5rem }
@@ -74,6 +74,9 @@ pre, .table { overflow-x: auto; border: 1px solid var(--line); border-radius: 8p
 pre { padding: 14px 18px }
 table { width: 100%; border-collapse: collapse; font-size: .94rem }
 th { background: var(--panel); text-align: left }
+.align-left { text-align: left }
+.align-right { text-align: right }
+.align-center { text-align: center }
 td, th { padding: 10px 13px; vertical-align: top; min-width: 8em }
 td { border-top: 1px solid var(--line) }
 @media (min-width: 801px) and (min-height: 541px) {

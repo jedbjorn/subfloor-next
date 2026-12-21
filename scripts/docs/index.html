@@ -4,66 +4,174 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>Subfloor Next · Documentation</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Subfloor Next · A self-hosted workspace for coding agents</title>
+  <meta name="description" content="Work across Git projects with Codex, Claude Code and OpenCode. Start a fix or a sprint, steer it from your phone and review the evidence on your own Linux server.">
+  <link rel="canonical" href="{{base}}">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Subfloor Next · Your coding team, on your server.">
+  <meta property="og:description" content="One Linux workspace for your repos, coding agents and development checks.">
+  <meta property="og:image" content="{{base}}share.png">
+  <meta property="og:image:alt" content="Subfloor Next, a self-hosted workspace for coding agents">
+  <meta property="og:url" content="{{base}}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#070b14">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="help/style.css">
+  <link rel="preload" href="fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="index.css">
+  <script defer src="index.js"></script>
 </head>
-<body>
-  <header><div class="bar">
-    <a class="brand" href="./"><img src="mark.svg" width="27" height="27" alt="">Subfloor <span>Next</span></a>
-    <a href="guide/index.html">Feature guide</a>
-  </div></header>
-  <main>
-    <div class="intro">
-      <small>Linux · {{version}}</small>
-      <h1>Documentation</h1>
-      <p>Run a shared server, connect your tools and take a change from chat through review.</p>
-      <a class="primary" href="help/workspace.html#start-the-server-and-connect-an-account">Connect your first project <span aria-hidden="true">→</span></a>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="mark.svg" width="31" height="31" alt="">Subfloor <span>Next</span></a>
+      <nav aria-label="Main" id="nav">
+        <a href="#tour">Product tour</a>
+        <a href="#sprint">Sprint example</a>
+        <a href="help/start.html#run-the-app">Docs {{icon:out}}</a>
+      </nav>
+      <div class="end">
+        <a class="github" href="{{repo}}" aria-label="GitHub repository">{{icon:github}}<span>GitHub</span></a>
+        <a class="button small" href="#download">Get started {{icon:arrow}}</a>
+        <button id="menu" aria-label="Navigation" aria-expanded="false" aria-controls="nav" hidden>{{icon:menu}}</button>
+      </div>
     </div>
-    <div class="directory">
-      <section>
-        <h2>Get started</h2>
-        <a href="help/start.html#run-the-app">Install or upgrade</a>
-        <a href="help/desktop.html">Linux tray app</a>
-        <a href="help/workspace.html#switch-projects">Switch projects</a>
-        <a href="help/tailscale.html">Tailscale and devices</a>
+  </header>
+  <main id="main">
+    <div class="sky">
+      <section class="wrap hero" aria-labelledby="headline">
+        <div class="hero-copy">
+          <a class="release" href="{{repo}}/releases/tag/v{{version}}">
+            <span class="dot"></span>Linux preview <span class="version">v{{version}}</span> {{icon:chevron}}
+          </a>
+          <h1 id="headline">Your coding team,<br><span>on your server.</span></h1>
+          <p>Run Codex, Claude Code and OpenCode across your repos. Start a quick fix or a full sprint, close the app and check in from your phone.</p>
+          <div class="actions">
+            <a class="button primary" href="#download">{{icon:download}} Download for Linux</a>
+            <a class="button secondary" href="#tour">Explore the app {{icon:down}}</a>
+          </div>
+        </div>
+        <div class="art">{{stack}}</div>
       </section>
-      <section>
-        <h2>Work with agents</h2>
-        <a href="help/workspace.html">Workspace and chats</a>
-        <a href="help/models.html">Models and usage</a>
-        <a href="help/delivery.html">Delivery and review</a>
-        <a href="help/jobs.html">Background jobs</a>
-      </section>
-      <section>
-        <h2>Manage a project</h2>
-        <a href="help/admin.html">Admin and DevOps</a>
-        <a href="help/admin.html#transfer-v1-project-knowledge">Bring over a v1 project</a>
-        <a href="help/delivery.html#maintain-dependencies-across-projects">Dependency maintenance</a>
-        <a href="help/api.html">API reference</a>
-      </section>
-      <section>
-        <h2>Explore the app</h2>
-        <a href="guide/index.html">Workflow walkthroughs</a>
-        <a href="guide/index.html#checklist">Feature checklist</a>
-        <a href="guide/index.html#v1">Compare with Subfloor v1</a>
-        <a href="help/verification.html">Verification report</a>
-      </section>
-      <section>
-        <h2>How it works</h2>
-        <a href="help/capabilities.html">Capability map</a>
-        <a href="help/role-posture.html">Agent roles</a>
-        <a href="help/interaction-posture.html">Interaction principles</a>
-        <a href="help/v1-transfer.html">Migration field mapping</a>
-      </section>
-      <section>
-        <h2>Examples</h2>
-        <a href="examples/sprint-sample.html">Completed sprint report</a>
-        <a href="examples/thinking.html">Agent activity indicator</a>
+      <section class="wrap tour" id="tour" aria-labelledby="tour-title">
+        <h2 class="sr" id="tour-title">Explore the workspace</h2>
+        <div class="views" aria-label="Workspace previews" role="group">{{tabs}}</div>
+        <div class="screens">{{screens}}</div>
+        <div class="caption"><p id="description" aria-live="polite">{{caption}}</p>
+          <a class="jump" href="guide/index.html">View all workflows {{icon:arrow}}</a>
+        </div>
       </section>
     </div>
+    <section class="wrap presets" id="presets" aria-labelledby="preset-title">
+      <div class="eyebrow">Project presets</div>
+      <h2 id="preset-title">How much help do you want?</h2>
+      <div class="levels">
+        <article>
+          {{icon:chat}}
+          <h3>Ask a question</h3>
+          <p>Find where a bug starts or walk through an unfamiliar repo. Ask is read-only.</p>
+          <a class="jump" href="help/workspace.html#find-the-right-conversation">Start a chat {{icon:arrow}}</a>
+        </article>
+        <article>
+          {{icon:bolt}}
+          <h3>Build a fix</h3>
+          <p>DEV works in a separate Git checkout. Choose Quality to have a second agent review the patch and test results.</p>
+          <a class="jump" href="help/delivery.html#delivery-defaults">Set delivery defaults {{icon:arrow}}</a>
+        </article>
+        <article>
+          {{icon:layers}}
+          <h3>Run a sprint</h3>
+          <p>Pick a ready feature in Team mode. The planner writes the spec, DEV builds it and the reviewer judges the result.</p>
+          <a class="jump" href="help/delivery.html#start-a-sprint-from-chat">Launch from chat {{icon:arrow}}</a>
+        </article>
+      </div>
+      <div class="models">
+        {{icon:sliders}}
+        <p>Set a model and fallback for each role and workload. Override the lead in any chat.</p>
+        <a class="jump" href="help/models.html#set-up-the-four-workloads">Model presets {{icon:arrow}}</a>
+      </div>
+    </section>
+    <section class="replay" id="sprint" aria-labelledby="sprint-title">
+      <div class="wrap">
+        <div class="story">
+          <div class="eyebrow">Sprint replay &nbsp;/&nbsp; Subfloor Manager</div>
+          <h2 id="sprint-title">One session ID.<br> Two different repos.</h2>
+          <p>A usage dashboard dropped 12,000 tokens when two projects shared a session ID.</p>
+          <p>The reviewer sent the change back to DEV. Live drive ran the same browser check again and confirmed all 48,000 tokens were counted.</p>
+          <a class="jump" href="examples/sprint-sample.html">Open the full sprint report {{icon:arrow}}</a>
+        </div>
+        <div class="evidence">
+          <div class="rounds" role="group" aria-label="Review round">
+            <button type="button" aria-pressed="true" data-round="1">01 &nbsp; First build</button>
+            <button type="button" aria-pressed="false" data-round="2">02 &nbsp; Repair</button>
+          </div>
+          <figure id="round-1">
+            <a href="examples/sprint-sample.html#round-1"><img src="examples/round-1.png" alt="The initial dashboard misses a session shared across projects" loading="lazy" decoding="async" width="{{width}}" height="{{height}}"></a>
+            <figcaption class="failed">{{icon:cross}} <span>Changes requested</span> <span>3 sessions · 36,000 tokens</span></figcaption>
+          </figure>
+          <figure id="round-2" hidden>
+            <a href="examples/sprint-sample.html#round-2"><img src="examples/round-2.png" alt="The repaired dashboard counts both projects independently" loading="lazy" decoding="async" width="{{width}}" height="{{height}}"></a>
+            <figcaption class="passed">{{icon:check}} <span>Approved</span> <span>4 sessions · 48,000 tokens</span></figcaption>
+          </figure>
+        </div>
+        <p class="source">Based on <a href="https://github.com/jedbjorn/subfloor/pull/1842">Subfloor v1 Sprint #38, work unit #171 {{icon:out}}</a>. Simulated roles and sample data in Next, with real local checks and browser captures.</p>
+      </div>
+    </section>
+    <section class="wrap download" id="download" aria-labelledby="download-title">
+      <div>
+        <div class="eyebrow">Linux x86_64 &nbsp;/&nbsp; v{{version}}</div>
+        <h2 id="download-title">Try it on one repo.</h2>
+        <p>Start a separate trial on a trusted Linux machine. It uses its own database and your real files and provider accounts.</p>
+        <div class="actions">
+          <a class="button primary" href="{{archive}}">{{icon:download}} Download .tar.gz</a>
+          <a class="jump" href="{{archive}}.sha256">SHA-256 checksum {{icon:down}}</a>
+        </div>
+        <div class="needs"><a href="help/start.html#run-the-app">System requirements</a><span>·</span><a href="{{repo}}/releases/tag/v{{version}}">Release notes</a></div>
+      </div>
+      <div class="quickstart">
+        <div class="switch" aria-label="Trial client" role="group">
+          <button type="button" aria-pressed="true" data-command="desktop">{{icon:screen}} Tray app</button>
+          <button type="button" aria-pressed="false" data-command="browser">{{icon:browser}} Browser</button>
+          <button id="copy" aria-label="Copy trial commands" title="Copy trial commands" hidden>{{icon:copy}} <span aria-live="polite">Copy</span></button>
+        </div>
+        <p>Save both files in the same folder. From that folder, run</p>
+        <pre tabindex="0"><code id="commands">sha256sum -c {{file}}.sha256 &amp;&amp;
+tar -xzf {{file}} &amp;&amp;
+cd {{folder}} &amp;&amp;
+./scripts/subfloor trial<span id="suffix"> desktop</span></code></pre>
+        <p id="tip" aria-live="polite">Choose <b>Check connections</b>, sign in and add an existing repo. Try a read-only question first.</p>
+      </div>
+    </section>
   </main>
+  <footer>
+    <div class="wrap footer">
+      <div>
+        <a class="brand" href="#top"><img src="mark.svg" width="28" height="28" alt="">Subfloor <span>Next</span></a>
+        <a href="{{repo}}/blob/main/LICENSE">Apache 2.0</a>
+      </div>
+      <div>
+        <h3>Get started</h3>
+        <a href="help/start.html#run-the-app">Install and update</a>
+        <a href="help/workspace.html">Workspace and chats</a>
+        <a href="help/desktop.html">Linux tray app</a>
+        <a href="help/admin.html#transfer-v1-project-knowledge">Migrate from v1</a>
+      </div>
+      <div>
+        <h3>Guides</h3>
+        <a href="guide/index.html">Feature guide</a>
+        <a href="help/delivery.html">Delivery and review</a>
+        <a href="help/admin.html">Admin and DevOps</a>
+        <a href="help/tailscale.html">Tailscale and devices</a>
+      </div>
+      <div>
+        <h3>Project</h3>
+        <a href="{{repo}}">GitHub {{icon:out}}</a>
+        <a href="{{repo}}/issues">Report an issue {{icon:out}}</a>
+        <a href="help/verification.html">Verification results</a>
+        <a href="guide/index.html#checklist">Feature checklist</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>

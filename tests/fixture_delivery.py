@@ -127,6 +127,9 @@ def review(prompt):
     if scope["assignment"].startswith("Show the correct total on two-line estimates."):
         import report_case
         return report_case.review(prompt, scope, tree)
+    if scope["assignment"].startswith("Keep token analytics sessions distinct across projects."):
+        import analytics_case
+        return analytics_case.review(prompt, scope, tree)
     if prompt.startswith("Subfloor. Role PLN."):
         return planner(prompt,tree,scope)
     assert "\nAfter planning: " not in prompt

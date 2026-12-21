@@ -4,10 +4,10 @@
 
 **Joining an existing server?** Open its address and accept your [project invitation](tailscale.md#invite-collaborators). Ask its owner about [your provider account](tailscale.md#connect-a-members-provider-account). You can also [switch servers](tailscale.md#switch-between-shared-servers).
 
-**Starting your own server?** Use a trusted Linux dev machine. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. To keep an existing installation running, [start a separate trial](#try-next-on-two-small-projects). To replace it, follow the upgrade and backup steps in the release README first.
+**Starting your own server?** Use a trusted Linux dev machine. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. To keep an existing installation running, [start a separate trial](#try-next-on-two-small-projects). To replace it, follow the [upgrade and backup steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation) first.
 
 1. Extract the Linux package to a permanent directory. Run `./scripts/subfloor install` and open **Subfloor Next** from your applications. For browser access on the server, run `./scripts/subfloor start` and open `http://127.0.0.1:39170`. Local access acts as server owner.
-2. On Welcome, the **Setup guide** opens the documentation on GitHub in a browser. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Keep passwords, tokens and login codes out of chat.
+2. On Welcome, the **Setup guide** opens the public documentation in a browser. Choose **Check connections**. [Sign in to Codex or Claude Code](tailscale.md#pair-the-host-and-use-official-sign-in) on the host. Refresh until your chosen provider shows a connection. Keep passwords, tokens and login codes out of chat.
 3. For a first local project, [add the repository](#add-a-project) and ask ADM to prepare its checks. For a shared dev machine, you can start in **DevOps** even before adding a project. Try “Help me connect a Linux dev VM and tell me what you need from me.”
 
 Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is blue for the regular app and has a mint top for the trial. An amber dot means **Action needed**. Open the menu for counts or a connection warning. Choose **Check in** for waiting questions across your projects. Choose **Answer in chat** to reply. A waiting lead counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands. Check the host with `./scripts/subfloor status` in the installation directory.
@@ -27,7 +27,7 @@ Start with one real change that you know how to verify. Use another project to c
 
 If a task feels harder than it did before, keep the prompt, the result you expected and the actual receipt. A screenshot or a short example helps. Keep credentials and raw logs private.
 
-To continue using those projects, restart the trial from the same directory. To keep the trial data as your regular installation, use **Keep using a trial project** in the release README. It keeps the database at the same path. There is no automatic merge with another server.
+To continue using those projects, restart the trial from the same directory. To keep the trial data as your regular installation, follow [Keep using a trial project](https://jedbjorn.github.io/subfloor-next/help/start.html#keep-using-a-trial-project). It keeps the database at the same path. There is no automatic merge with another server.
 
 ## Switch an existing project
 
@@ -37,7 +37,7 @@ Set the dev target, account and presets in Next. Recreate any local workflows yo
 
 To return to v1, let active Next work finish or stop it deliberately. Preserve candidate changes, proof and any new decisions you need. Check the repository and worktrees before restarting the original runtime. New work in Next does not sync back automatically.
 
-**From an earlier Next release.** Save drafts and let work finish. From the new directory, run `./scripts/subfloor install` for the regular app or `./scripts/subfloor trial install` for a trial. Install closes the matching tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the release README for the backup and rollback steps. Never point an old binary at a migrated database.
+**From an earlier Next release.** Save drafts and let work finish. From the new directory, run `./scripts/subfloor install` for the regular app or `./scripts/subfloor trial install` for a trial. Install closes the matching tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the [backup and rollback steps](https://jedbjorn.github.io/subfloor-next/help/start.html#updating-an-existing-subfloor-next-installation). Never point an old binary at a migrated database.
 
 ## Switch projects
 
@@ -114,7 +114,7 @@ $subfloor-docs admin#live-drive
 Check what this project still needs before I can drive the checkout flow.
 ```
 
-All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section in the Subfloor Next repository on GitHub. This works from a shared server as well as a local installation. To read those links, sign in to GitHub with an account that has access to the repository. The app supplies only the manual destination, without project records or account information. Project **Docs** holds your own specs and records separately. Looking up instructions grants no new access.
+All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section of the public Subfloor Next documentation. This works from a shared server as well as a local installation, without a GitHub account. The app supplies only the manual destination, without project records or account information. Project **Docs** holds your own specs and records separately. Looking up instructions grants no new access.
 
 In new Codex sessions, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. With Claude Code, OpenCode or an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
 

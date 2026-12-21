@@ -1,6 +1,6 @@
-# Subfloor Next 0.3.2 verification
+# Subfloor Next verification
 
-The [operator checklist](requirements.md) tracks the requests and the [feature guide](https://github.com/jedbjorn/subfloor-next/blob/main/docs/README.md) shows where to find them. The [original Subfloor comparison](research/v1-feature-parity.md) is a source inventory. Unless otherwise identified, the recorded test results below are from release 0.3.1 and earlier disposable exercises. They used private test databases, temporary account directories and isolated development services. Reproduction instructions cover 0.3.2, including local documentation checks.
+The [operator checklist](requirements.md) tracks the requests and the [feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html) shows where to find them. The [original Subfloor comparison](research/v1-feature-parity.md) is a source inventory. Unless otherwise identified, the recorded test results below are from release 0.3.1 and earlier disposable exercises. They used private test databases, temporary account directories and isolated development services. Reproduction instructions cover the historical 0.3.2 checks and the public documentation checks for 0.3.3.
 
 ## Linux pilot
 
@@ -11,6 +11,8 @@ Start one project on Local. Ask ADM to find and prove a check, then run a small 
 The runner tests below use disposable fixtures. Record real machine results separately as they become available. A short note with the project, attempted action, expected result and actual receipt is enough. Leave credentials and unredacted logs out of feedback.
 
 ## Linux test results
+
+Version 0.3.3 opens the public GitHub Pages manuals from the workspace, tray and CLI. The [sprint replay](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) demonstrates review and repair on a shared analytics dashboard.
 
 Version 0.3.2 points the workspace, tray client and agent citations to GitHub. All 90 sections in the six manuals resolved both in GitHub’s rendered pages and in the packaged offline CLI. A fresh clone reproduced the standalone guide. Chromium checked the documentation preview at desktop and phone widths.
 
@@ -58,7 +60,7 @@ The Linux client also exercised the [navigation drawer](preview/desktop-menu.png
 | Reconnection | A lost response to an assignment could be retried under its original request ID, even after changing the visible draft or provider. Concurrent retries produced a single server receipt. The client keeps the retry action in memory until the tab closes or reloads. A pending steering update has a separate receipt. |
 | Check in | The [phone view](preview/checkin-phone.png) lists personal work across projects. An explicit [question in chat](preview/phone-reply.png) blocked the turn. The earlier patch and proof survived a question during repair. No further review, job continuation or publication followed. The blocked result stayed out of timing comparisons. Browser checks spanned 18 widths from 320 to 1,920 pixels, including keyboard focus, a chat behind 500 newer conversations, preserved drafts across projects and removal during a delayed read. The tests covered setting aside an old question, newer turns, restart, the 24-hour recent window and the 100-item display limit per section. |
 | Live questions | [Choose an answer](preview/question.png), [combine selections and custom text](preview/question-multiple.png) or [skip](preview/question-skip.png). The browser, terminal API and provider adapters use the same private run. See [the compatibility tests](#live-questions-on-the-original-run). |
-| Thinking indicator | The [interactive preview](https://github.com/jedbjorn/subfloor-next/releases/latest/download/thinking.html) shows the seven phases in both themes. Browser tests followed real role transitions on a disposable assignment, including cancellation, ordinary verification and a job wait. Queued and mechanical work had separate indicators. The test covered reduced motion and reconnecting from a stale view. |
+| Thinking indicator | The [interactive preview](https://jedbjorn.github.io/subfloor-next/examples/thinking.html) shows the seven phases in both themes. Browser tests followed real role transitions on a disposable assignment, including cancellation, ordinary verification and a job wait. Queued and mechanical work had separate indicators. The test covered reduced motion and reconnecting from a stale view. |
 | Markdown | Opened a [document](preview/converter-doc.png) and a [slide deck](preview/converter-deck.png) with the local MD Converter renderer. Separate views had independent private files. Closing one left the other intact. Cleanup tests covered failed handoff, abandoned files, access removal, stale revisions and restart. Preferences survived restart and older client updates. The original source Markdown remained in the database. |
 | Linux desktop reader | WebKitGTK initially displayed decks but ignored clicks and key presses. Retesting the [second slide](preview/desktop-converter-next.png) with the packaged desktop client under Xvfb exercised both navigation methods and confirmed that closing removed the temporary file. The reader probes an empty frame before fetching text. On engines that suppress those events in a sandbox it uses a blank frame with a policy that denies scripts and remote resources. Both paths insert sanitized document fragments and replace supported references with local controls. |
 
@@ -82,7 +84,7 @@ Reproduce with `python3 -B tests/integration.py` and one flag per run. Use `--qu
 
 ### One set of docs for people and agents
 
-The [first-run guide](workspace.md#start-the-server-and-connect-an-account) is available before a provider is signed in. Release 0.3.2 opens the six product manuals in the Subfloor Next repository on GitHub from both local and shared servers. A browser must be signed in with access to that repository. Agents and the CLI continue to read the manual sources embedded in the installed server binary without network access. The docs checks are designed to compare the GitHub Markdown page and section destinations to `sf docs --list`, retrieve each section through the offline CLI, and check its first link, other help links and 4 KiB limit. They exercise links from a shared-server origin using disposable fixtures and without contacting GitHub.
+The [first-run guide](workspace.md#start-the-server-and-connect-an-account) is available before a provider is signed in. Release 0.3.3 opens the six product manuals on the public documentation site from both local and shared servers. Agents and the CLI continue to read the manual sources embedded in the installed server binary without network access. The docs checks compare the published pages and section destinations to `sf docs --list`, retrieve each section through the offline CLI, and check its first link, other help links and 4 KiB limit. They exercise links from a shared-server origin using disposable fixtures and without contacting the public site.
 
 In a disposable server, an operator asked DevOps for help before adding a project. A Claude continuation used the same guide as the first Codex turn. DEV, PLN, REV and ADM each retrieved a specific section and changed topics on a resumed turn. A sprint carried the relevant excerpt through separate role handoffs. Other tests included manual OpenCode on its supported roles, an invalid file path, an unrelated application login task, a quoted request and a name collision with a project procedure. The fixtures inspect actual provider inputs. Reviewing user-facing advice still needs a person.
 
@@ -104,7 +106,7 @@ The host tests use two projects, two operators, identical names, concurrent crea
 
 The [phone board](preview/work-390-line-totals-light.png) shows two assignments for the same feature. Browser checks cover search, a renamed feature, historical reviews, Check in, the timing list, linked jobs and outputs. A 320 px layout test uses long labels, non-Latin text, direction controls and literal markup. The timing CSV omits titles.
 
-The [example report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) pairs the sprint number with the frozen title and shows the parent feature. It includes the published document and flag numbers, titles and status. A test changed the published guide and the flag title after closeout. The report retained their original labels, omitted the edited guide body and showed the new resolution status. The offline copy includes two real Firefox screenshots. No assignment UUID is shown as a title.
+The [example report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) pairs the sprint number with the frozen title and shows the parent feature. It includes the published document and flag numbers, titles and status. A test changed the published guide and the flag title after closeout. The report retained their original labels, omitted the edited guide body and showed the new resolution status. The offline copy includes two real Firefox screenshots. No assignment UUID is shown as a title.
 
 ### Change a model without saving a preset
 
@@ -158,7 +160,7 @@ The interface review covered 53 findings across project setup, chat, delivery, m
 
 The revised dialog has [one line at 1,366 pixels](preview/helpers-choices.png) and two at [390](preview/helpers-phone-choices.png) and [320](preview/helpers-narrow-choices.png). A browser assertion counts guidance lines at all three widths. In 0.3.2 the docs link opens the section on mixed helpers on GitHub in the browser. The app preserves the same choices and draft.
 
-The 0.3.1 checks built six [feature docs](workspace.md) from the shipped Markdown and exercised links, anchors, themes, phone layout, section search, closing a guide during load and trying again after an unavailable page. Release 0.3.2 links to the same Markdown manuals and section IDs in the repository. The release checks exercise the GitHub destinations, including old device-guide references, and preflight the standalone local reference site. The earlier Linux WebKit test captured both Help and the feature guide opening through a disposable browser handler.
+The 0.3.1 checks built six [feature docs](workspace.md) from the shipped Markdown and exercised links, anchors, themes, phone layout, section search, closing a guide during load and trying again after an unavailable page. Release 0.3.2 links to the same Markdown manuals and section IDs in the repository. The 0.3.2 release checks exercised the GitHub destinations, including old device-guide references, and preflighted the standalone local reference site. Release 0.3.3 uses the public documentation site. The earlier Linux WebKit test captured both Help and the feature guide opening through a disposable browser handler.
 
 The follow-up sweep captured 317 views across 29 browser suites. Six showed documentation. The other 311 included 140 dialogs and 145 phone views, 32 at 320 pixels. A rendered-line scan of candidate text found eight long containers. Visual inspection showed grouped controls, previous pull request records and add-on data. The scan is a way to find text worth checking. It cannot certify every combination of content, font or viewport.
 
@@ -168,7 +170,7 @@ An independent reviewer rechecked all 53 findings and links. Additional 320-pixe
 
 ### Feature guide on a phone
 
-The 0.3.1 browser checks opened the guide at 390 × 844 without loading gallery screenshots until they were needed. The direct checklist link also loaded none. A browser opened the guide from Settings on a disposable host and displayed a second gallery image at phone width. Tests compared screenshots byte for byte with their offline originals and reconstructed the complete standalone HTML from the web assets. They exercised keyboard zoom, retry after a failed image, deep links, search and print. In 0.3.2, Settings opens the documentation index on GitHub. Use the local site checks to verify the generated guide and its assets. In the interactive standalone guide, every available or partial requirement links back to a walkthrough. Its expandable Linux test results link to the relevant requirements and pair each fixture result with a check for daily use.
+The 0.3.1 browser checks opened the guide at 390 × 844 without loading gallery screenshots until they were needed. The direct checklist link also loaded none. A browser opened the guide from Settings on a disposable host and displayed a second gallery image at phone width. Tests compared screenshots byte for byte with their offline originals and reconstructed the complete standalone HTML from the web assets. They exercised keyboard zoom, retry after a failed image, deep links, search and print. In 0.3.2, Settings opened the documentation index on GitHub. In 0.3.3, Settings opens the public guide. Use the local site checks to verify the generated guide and its assets. In the interactive standalone guide, every available or partial requirement links back to a walkthrough. Its expandable Linux test results link to the relevant requirements and pair each fixture result with a check for daily use.
 
 Download the [standalone HTML](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html) from the latest release when you need all screenshots offline. Save the file and open it in a browser. It has no network dependency.
 
@@ -283,7 +285,9 @@ A separate fixture covered an intact stream, an editable split, duplicate submis
 
 The test projects used real Git trees, the normal worker, the application API and PostgreSQL. Scripted replies made each case repeatable, including the decision to stop. A passing test here means the host carried out the chosen judgment and respected its limits.
 
-[Open the illustrative sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) to see both Firefox captures. A form showed €360 for two fees of €480 and €120. The saved arithmetic check and a request to the running application both failed. After one repair the form and check agreed on €600. REV recorded a wording suggestion as a low-priority flag. PLN closed the sprint. The short runtime in this example reflects scripted replies.
+[Open the sprint replay](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) to compare both Firefox captures. [Subfloor v1 Sprint #38, work unit #171](https://github.com/jedbjorn/subfloor/pull/1842) required the analytics dashboard to distinguish sessions by project. The Next replay uses fictional projects, simulated role replies and a deliberately incomplete first build. Its dashboard counted 3 sessions and 36,000 tokens because two projects shared one provider session ID. The repaired build counted 4 sessions and 48,000 tokens. The local regression check and Live drive both measured that change. REV flagged a label for later and PLN froze the spec.
+
+To reproduce the replay from a built checkout, run `SF_SCREENSHOTS=/tmp/subfloor-replay python3 -B tests/integration.py --analytics-replay` with Firefox and Chromium available. Review the saved `sprint-sample.html` in the output directory. The report shows the elapsed time of the local test with scripted agent replies.
 
 | Case | What the operator could verify |
 | --- | --- |
@@ -412,7 +416,7 @@ The test clock supplied known start, handoff and completion times. Five prior su
 | A revised forecast hiding a miss | Keep the first published window and its origin. A later phase or a repair can give a new remaining range. New completions cannot rewrite earlier predictions. |
 | A forecast past the time limit | In the [phone board example](preview/phone-progress-board.png) the repair started 311 seconds into a reviewed run. Another 74–198 seconds implied 385–509 seconds total. The 420-second budget cut through that range. The board showed the warning, both missed earlier estimates and the original range. Only the test used this seven-minute budget. |
 | Mismatched work units | Compare runs with different limits, orders and model routes. The starting window uses the authorized limit. A later unit needs five examples with the same sequence of reports and builds. Time between units contributes to elapsed sprint time. A skipped unit has no invented duration. |
-| Combining estimates with different clocks | In the [sample report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html), five simulated prior runs give a 3–8 second window. The featured sprint finished inside that interval. PLN estimated 1–3 minutes from the end of planning and that work finished early. A separate controlled case finished one millisecond late. Print and offline views preserved both comparisons and both proof images. |
+| Combining estimates with different clocks | In the separate timing test, five simulated prior runs gave a 3–8 second window. The featured sprint finished inside that interval. PLN estimated 1–3 minutes from the end of planning and that work finished early. A separate controlled case finished one millisecond late. Print and offline views preserved both comparisons and both proof images. |
 | Sparse history or a different model | Require five comparable executions for a range. Prefer matching models. Identify when a range uses more than one model route. An unestimated run can add a duration to future history without contributing a prediction to the accuracy score. |
 | Stopped or delayed work | Keep the actual milestones on interrupted, failed or stalled runs. Exclude these and requested background continuations from completed-time comparisons. |
 | Integrated checks in the queue | A Build behind an active integrated check showed one ahead. Restart interrupted the check and the Build ran. In a separate test, a queued check and one active assignment put the next Build two places back. Cancelling the check updated the other operator’s position to one without sharing details of the check. The fixture also compared equal creation times using IDs. |
@@ -526,9 +530,9 @@ The 0.3.1 Linux host process used 15.0 MiB of resident memory before the read te
 | Busy project | 1 | 20 | 42.7 ms | 53.0 ms | 592.0 KiB |
 | Project switching | 3 | 34 | 35.1 ms | 43.0 ms | 592.0 KiB |
 
-## Reproduce the 0.3.2 checks
+## Reproduce the 0.3.3 checks
 
-Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the [build prerequisites](../README.md#run-the-app), browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, `gtk-launch`, a session D-Bus and the Python dbus and Xlib modules. Capturing the tray menus additionally requires PyGObject, GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.
+Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the [build prerequisites](start.md#run-the-app), browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, `gtk-launch`, a session D-Bus and the Python dbus and Xlib modules. Capturing the tray menus additionally requires PyGObject, GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.
 
 Run the builds in sequence. The following assumes the pinned npm dependencies and Cargo crates are already available locally. Run `npm --prefix web ci` if you need to prepare the web dependencies. These commands exercise a disposable local environment and generate a local documentation reference site for verification.
 
@@ -552,14 +556,14 @@ node tests/docs-site.mjs
 npm --prefix web run build
 python3 -B tests/integration.py --docs
 scripts/package-linux
-bundle=dist/subfloor-next-0.3.2-linux-x86_64.tar.gz
-(cd dist && sha256sum --check subfloor-next-0.3.2-linux-x86_64.tar.gz.sha256)
+bundle=dist/subfloor-next-0.3.3-linux-x86_64.tar.gz
+(cd dist && sha256sum --check subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256)
 python3 -B tests/package.py "$bundle" --exercise --native-steering --desktop
 ```
 
-To verify the published section anchors, sign in with GitHub CLI and run `node tests/docs-site.mjs --github`. It reads GitHub’s rendered Markdown on `main`.
+The public Pages URLs resolve against the static HTML generated by `node scripts/docs-site.mjs`.
 
-The archive check extracts into a temporary directory, verifies the checksum and shipped files, registers a launcher under a private home and runs the suites serially against the extracted executables. The local reference site is generated under `dist/docs-site`. Its checks cover the correspondence between the standalone guide, rendered guide, screenshots, checklist and manual section destinations. The archive checks exercise the expected GitHub product help URLs using local fixtures. These checks do not require contacting GitHub or access to the private repository. To inspect the release with fresh synthetic screenshots, append `--capture /tmp/subfloor-screens` to the `tests/package.py` command. Choose a new directory. Each suite writes its own folder. The command leaves the published guide unchanged.
+The archive check extracts into a temporary directory, verifies the checksum and shipped files, registers a launcher under a private home and runs the suites serially against the extracted executables. The local reference site is generated under `dist/docs-site`. Its checks cover the correspondence between the standalone guide, rendered guide, screenshots, checklist and manual section destinations. The archive checks exercise the configured product help URLs using local fixtures. These checks work offline. To inspect the release with fresh synthetic screenshots, append `--capture /tmp/subfloor-screens` to the `tests/package.py` command. Choose a new directory. Each suite writes its own folder. The command leaves the published guide unchanged.
 
 With earlier trusted archives, exercise both upgrades, their backup and restore paths, and the launcher in temporary app directories.
 

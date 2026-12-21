@@ -1,10 +1,12 @@
 # Deliver and review work
 
-Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's private work board for all your Build and Sprint assignments, including Solo projects. Closing the app leaves the server working. Use [the feature guide](https://github.com/jedbjorn/subfloor-next/blob/main/docs/README.md) for a visual tour.
+Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's private work board for all your Build and Sprint assignments, including Solo projects. Closing the app leaves the server working. Use [the feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html) for a visual tour.
 
 ## Delivery defaults
 
 In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices.
+
+Start in **Solo** with a read-only Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
 For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Build** for **Quick fix** or **Medium feature**, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
 
@@ -183,7 +185,7 @@ A concluded sprint carries both comparisons into its HTML report under **Executi
 
 From the board or chat, open **Review changes** or **Review run**. Inspect the base and candidate tree IDs, actual role/provider choices, round-specific verification, live receipts and findings. An earlier round stays available after later edits and a repaired tree gets distinct evidence. Download its Git patch from the round when available. If settings have changed or another turn has changed the worktree, use the historical patch and evidence and request a new check on the current candidate before relying on it.
 
-An ordinary mini-sprint may show **Check passed**. Independent review can end at **Review approved**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Original media expires exactly 24 hours after publication. The report retains the findings and receipt and indicates expired proof. Offline copies preserve captured media and belong to the operator. Keep them private. See [sample sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) for a completed synthetic scenario with real local interaction and Firefox captures.
+An ordinary mini-sprint may show **Check passed**. Independent review can end at **Review approved**. **Sprint concluded** requires an approved final candidate and the successful PLN closeout. At that point **Open report** displays the private, printable HTML report and **Save offline** downloads a self-contained copy with proofs still available. **Project docs** and **Frozen spec** open the shared records. Model narrative is rendered as safe text inside a host-generated report. Original media expires exactly 24 hours after publication. The report retains the findings and receipt and indicates expired proof. Offline copies preserve captured media and belong to the operator. Keep them private. See the [sample sprint report](https://jedbjorn.github.io/subfloor-next/examples/sprint-sample.html) for a replay of a v1 analytics requirement with simulated roles, local checks and Firefox captures.
 
 The report pairs the private sprint number with the frozen spec title. The feature keeps the number and name it had when you started the sprint. Related specs, docs and flags show the numbers and titles they had at publication. Renaming a card or editing the guide later leaves the original labels in the report. The offline copy excludes the original chat prompt and opens without a server.
 

@@ -14,7 +14,9 @@ function filter() {
   topics.hidden = !!query
   for (const section of sections) {
     for (const link of section.querySelectorAll('a')) {
-      link.hidden = query ? !words.every(word => link.textContent.toLowerCase().includes(word)) : link.className === 'h1'
+      const title = link.textContent.toLowerCase()
+      const topic = link.className === 'h1' ? section.querySelector('h2').textContent.toLowerCase() : ''
+      link.hidden = query ? !words.every(word => title.includes(word) || topic.includes(word)) : link.className === 'h1'
     }
     section.hidden = query ? !section.querySelector('a:not([hidden])') : !section.hasAttribute('data-current')
   }
@@ -34,8 +36,7 @@ function highlight() {
   }
 }
 
-function layout() {
-  contents.open = !compact.matches
+function refreshGeometry() {
   const currentTopic = topics.querySelector('[aria-current="page"]')
   if (currentTopic && topics.scrollHeight > topics.clientHeight) {
     const link = currentTopic.getBoundingClientRect()
@@ -50,7 +51,14 @@ function layout() {
   highlight()
 }
 
+function layout() {
+  contents.open = !compact.matches
+  refreshGeometry()
+}
+
 search.hidden = false
+const shortcut = nav.querySelector('kbd')
+if (shortcut) shortcut.hidden = false
 search.addEventListener('input', filter)
 search.addEventListener('keydown', event => {
   if (event.key === 'Enter' && search.value.trim()) {
@@ -84,12 +92,22 @@ document.addEventListener('keydown', event => {
 window.addEventListener('hashchange', highlight)
 compact.addEventListener('change', layout)
 layout()
+document.fonts?.ready.then(refreshGeometry)
 
 // Keep a reader's explicit theme choice across chapters in this tab.
 theme.hidden = false
 try { root.dataset.theme = sessionStorage.getItem('help-theme') ?? '' } catch {}
+const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+function darkTheme() {
+  return root.dataset.theme ? root.dataset.theme === 'dark' : systemTheme.matches
+}
+function announceTheme() {
+  theme.setAttribute('aria-pressed', String(darkTheme()))
+}
+systemTheme.addEventListener('change', announceTheme)
+announceTheme()
 theme.addEventListener('click', () => {
-  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
-  root.dataset.theme = dark ? 'light' : 'dark'
+  root.dataset.theme = darkTheme() ? 'light' : 'dark'
   try { sessionStorage.setItem('help-theme', root.dataset.theme) } catch {}
+  announceTheme()
 })

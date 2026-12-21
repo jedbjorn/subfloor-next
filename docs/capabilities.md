@@ -1,4 +1,4 @@
-# Subfloor Next 0.3.2 MVP capability map
+# Subfloor Next 0.3.3 MVP capability map
 
 The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.
 
@@ -12,7 +12,7 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 | Check in | `src/checkin.rs`, `web/src/CheckIn.svelte` | Personal questions, active work and recent issues across projects on the current server, linked to the existing conversation |
 | Live questions | `src/questions.rs`, `src/runner/`, `web/src/LiveQuestion.svelte` | Private answer, skip, expiry and receipt on the same assignment, with cross-device recovery and typed native replies |
 | Shared project planning | `src/planning.rs`, `src/planning/specs.rs`, `src/planning/splits.rs`, `src/planner_records.rs` | Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint |
-| Context | `src/history.rs`, `src/skills.rs`, `src/docs.rs`, `src/doc_context.rs` | Native continuation, bounded clean handoffs, role procedures, assigned project skills and focused offline lookups in the shipped manual. Help and the feature guide open the matching Markdown on GitHub |
+| Context | `src/history.rs`, `src/skills.rs`, `src/docs.rs`, `src/doc_context.rs` | Native continuation, bounded clean handoffs, role procedures, assigned project skills and focused offline lookups in the shipped manual. Help opens the matching public manual and feature guide |
 | Models | `src/models.rs`, `src/models/presets.rs`, `src/models/reserve.rs` | Personal role and workload choices per project, suggested presets, overrides, optional 90% reserve, per-model-turn lead and usage records |
 | Shared CLI updates | `src/harness_updates.rs`, `src/harness_updates/native.rs` | Server owner control of supported native Linux installations, checks when idle, optional update at startup and last result |
 | Admin | `src/admin.rs`, `src/environments/operations.rs`, `src/runner/baseline.rs`, `src/runner/dev/enroll.rs`, `src/environments.rs`, `src/runner/dev.rs`, `src/runner/pack.rs` | Grant-bound ADM setup, exact committed baseline, trusted Linux runner installation, worktrees, manifest and service inventory, project requests and shared machine registry with project assignments and owner pause/resume, local/libvirt/Tailscale checks, per-project verification, optional named checks, scenario and pack versions, shared setup tests and paired runner |
@@ -33,9 +33,9 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 ## Can Next replace v1 for a project?
 
-Use Next 0.3.2 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
+Use Next 0.3.3 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See [transfer procedure](admin.md#transfer-v1-project-knowledge), [v1 transfer mapping](research/v1-transfer.md) and [original Subfloor parity inventory](research/v1-feature-parity.md).
 
-| Workflow | Available in 0.3.2 | Longer-term capability |
+| Workflow | Available in 0.3.3 | Longer-term capability |
 | --- | --- | --- |
 | Plan a feature | Shared roadmap, scoped specs, frozen copy on full sprint, editable successor, blockers and flags, proposals and active decisions, up to five dependent DEV assignments per full sprint | Work across independent branches and larger graphs |
 | Choose leads and roles | Codex/Claude role presets, manual OpenCode DEV and ADM, per-turn reserve, opt-in idle updates, native Codex helpers, private Codex and Claude consultations, explicit independent roles, original calibrated role prompts | Additional harnesses, wider installer support, parallel cross-provider editing |

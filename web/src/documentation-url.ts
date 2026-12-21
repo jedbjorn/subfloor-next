@@ -1,4 +1,4 @@
-// The private repository uses GitHub's Markdown reader until a Pages site is available.
+// Forks can configure GitHub's Markdown reader in place of a Pages site.
 export function documentationUrl(base: string, path: string): string {
   if (!base.includes('/blob/main/')) return base + path
   if (path === 'guide/index.html' || path === 'index.html' || path === '') return base + 'docs/README.md'

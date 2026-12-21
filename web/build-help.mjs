@@ -16,7 +16,7 @@ const topics = {
 }
 const chapters = Object.entries(topics).map(([name, title]) => ({ name, title, source: `docs/${name}.md` }))
 const publishedChapters = [
-  { name: 'start', title: 'Getting started', source: 'README.md' },
+  { name: 'start', title: 'Getting started', source: 'docs/start.md' },
   ...chapters,
   { name: 'desktop', title: 'Desktop client', source: 'desktop/README.md' },
   { name: 'api', title: 'API reference', source: 'docs/API.md' },
@@ -26,12 +26,32 @@ const publishedChapters = [
   { name: 'role-posture', title: 'Role posture', source: 'docs/research/role-posture.md' },
   { name: 'v1-transfer', title: 'v1 transfer mapping', source: 'docs/research/v1-transfer.md' },
 ]
+const publishedGroups = [
+  ['Get started', ['start', 'desktop', 'tailscale']],
+  ['Use Subfloor', ['workspace', 'models', 'delivery', 'jobs', 'admin']],
+  ['Reference', ['api', 'verification', 'interaction-posture', 'capabilities', 'role-posture', 'v1-transfer']],
+]
 const extraPreviews = ['preview/checks-configure-phone.png', 'preview/revit-preview.png', 'preview/suggested-presets.png']
 const md = new MarkdownIt({ html: false })
 const { escapeHtml } = md.utils
 md.renderer.rules.image = (tokens, index) => escapeHtml(tokens[index].content)
 md.renderer.rules.table_open = () => '<div class="table"><table>\n'
 md.renderer.rules.table_close = () => '</table></div>\n'
+// Markdown-it normally sets table alignment with inline CSS. Manuals disallow
+// inline styles, so preserve the alignment using the shared stylesheet.
+for (const rule of ['th_open', 'td_open']) {
+  md.renderer.rules[rule] = (tokens, index, options, _env, renderer) => {
+    const token = tokens[index]
+    const style = token.attrGet('style')
+    if (style) {
+      const align = /^text-align:(left|center|right)$/.exec(style)?.[1]
+      if (!align) throw Error('Unsupported table alignment')
+      token.attrs.splice(token.attrIndex('style'), 1)
+      token.attrSet('class', 'align-' + align)
+    }
+    return renderer.renderToken(tokens, index, options)
+  }
+}
 
 function parse(chapter, text) {
   const tokens = md.parse(text, {})
@@ -69,6 +89,7 @@ function publishedResolver(docs, previews, guideHtml) {
   const pageBySource = new Map([...docs.values()].map(doc => [doc.source, `help/${doc.name}.html`]))
   const otherPages = new Map([
     ['docs/README.md', 'index.html'],
+    ['docs/workflows.md', 'guide/index.html'],
     ['docs/feature-guide.html', 'guide/index.html'],
     ['docs/requirements.md', 'guide/index.html#checklist'],
     ['docs/research/v1-feature-parity.md', 'guide/index.html#v1'],
@@ -86,6 +107,7 @@ function publishedResolver(docs, previews, guideHtml) {
     const canonical = href.startsWith(base)
     if (canonical && !base.includes('/blob/main/')) {
       target = href.slice(base.length) || 'index.html'
+      if (target.startsWith('#')) target = 'index.html' + target
     } else {
       const [path, fragment] = (canonical ? href.slice(base.length) : href).split('#')
       const source = canonical ? path || 'docs/README.md' :
@@ -104,6 +126,8 @@ function publishedResolver(docs, previews, guideHtml) {
     }
     if (page === 'guide/index.html') {
       if (fragment && !guideHeadings.has(fragment)) return fail()
+    } else if (page === 'index.html') {
+      if (fragment && fragment !== 'download') return fail()
     } else if (fragment || (!staticPages.has(page) && !previewPath(page))) return fail()
     return '../' + target
   }
@@ -136,8 +160,12 @@ function render(doc, docs, previews, published) {
       } else if (token.type === 'link_close' && !linked) token.type = 'text'
     }
   }
-  const topicsList = [...docs.values()].map(({ name, title }) =>
-    `<a href="${name}.html"${name === doc.name ? ' aria-current="page"' : ''}>${escapeHtml(title)}</a>`).join('\n')
+  const topicLink = ({ name, title }) =>
+    `<a href="${name}.html"${name === doc.name ? ' aria-current="page"' : ''}>${escapeHtml(title)}</a>`
+  const topicsList = published
+    ? publishedGroups.map(([label, names]) =>
+        `<div class="topic-group"><h2>${label}</h2>${names.map(name => topicLink(docs.get(name))).join('\n')}</div>`).join('\n')
+    : [...docs.values()].map(topicLink).join('\n')
   const sections = [...docs.values()].map(({ name, title, headings }) => {
     const links = [...headings].map(([id, h], index) => {
       const level = index && h.level === 'h1' ? 'h2' : h.level
@@ -146,10 +174,10 @@ function render(doc, docs, previews, published) {
     return `<section${name === doc.name ? ' data-current' : ' hidden'}><h2>${escapeHtml(title)}</h2>${links}</section>`
   }).join('\n')
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${published ? ' class="public-help"' : ''}>
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';${published ? " font-src 'self';" : ''} base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>${escapeHtml(doc.title)} · Subfloor Help</title>
@@ -160,7 +188,8 @@ function render(doc, docs, previews, published) {
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header><div class="bar">
-    <a class="brand" href="${published ? '../index.html' : 'workspace.html'}"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Help</span></a>
+    <a class="brand" href="${published ? '../index.html' : 'workspace.html'}"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>${published ? 'Next' : 'Help'}</span></a>
+    ${published ? '<a href="start.html#run-the-app" aria-current="true">Docs</a>' : ''}
     <a href="../guide/index.html">Feature guide</a>
     <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
@@ -170,8 +199,9 @@ function render(doc, docs, previews, published) {
     <details open>
       <summary>Contents</summary>
       <nav aria-label="Help topics"${published ? ' class="published"' : ''}>
-        <input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off">${published ? '<kbd hidden aria-hidden="true">/</kbd>' : ''}</div>
         <div class="topics">${topicsList}</div>
+        ${published ? '<h2 class="toc-label">On this page</h2>' : ''}
         <div class="sections">${sections}</div>
         <p hidden role="status">No matching sections</p>
       </nav>
@@ -219,6 +249,9 @@ export function buildPublishedHelp(previews, guideHtml = readFileSync(new URL('.
   const published = publishedResolver(docs, previews, guideHtml)
   const assets = new Map()
   for (const doc of docs.values()) assets.set(doc.name + '.html', render(doc, docs, previews, published))
-  for (const name of ['style.css', 'script.js']) assets.set(name, readFileSync(new URL('help/' + name, import.meta.url)))
+  // Only the website serves the typefaces referenced by the public theme.
+  assets.set('style.css', ['style.css', 'published.css'].map(name =>
+    readFileSync(new URL('help/' + name, import.meta.url), 'utf8')).join('\n'))
+  assets.set('script.js', readFileSync(new URL('help/script.js', import.meta.url)))
   return assets
 }

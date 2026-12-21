@@ -5,6 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildGuide } from './feature-guide.mjs'
 import { buildPublishedHelp } from '../web/build-help.mjs'
+import { landing } from './docs/landing.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const read = file => readFileSync(join(root, file))
@@ -31,10 +32,17 @@ function emit(name, content) {
 
 try {
   emit('.nojekyll', '')
-  emit('index.html', read('scripts/docs/index.html').toString().replaceAll('{{version}}', version))
+  emit('index.html', landing({ version, base, read, emit }))
   emit('index.css', read('scripts/docs/index.css'))
+  emit('index.js', read('scripts/docs/index.js'))
+  emit('share.png', read('scripts/docs/share.png'))
+  for (const [family, name] of [['inter', 'Inter'], ['jetbrains-mono', 'JetBrainsMono']]) {
+    emit('fonts/' + name + '.woff2', read('web/node_modules/@fontsource-variable/' + family + '/files/' + family + '-latin-wght-normal.woff2'))
+    emit('fonts/' + name + '.txt', read('web/public/licenses/' + family + '.txt'))
+  }
   emit('mark.svg', read('web/public/mark.svg'))
-  emit('guide/index.html', html)
+  // The downloaded guide stays self-contained. The hosted edition links back to the product.
+  emit('guide/index.html', html.replace('href="#guide" class="brand"', 'href="../index.html" class="brand"'))
   emit('guide/script.js', script)
   for (const file of ['sprint-sample.html', 'thinking.html']) emit('examples/' + file, read('docs/' + file))
   // Also serve screenshots referenced from the operator manuals and verification report.

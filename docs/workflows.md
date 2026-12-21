@@ -5,7 +5,7 @@
 ## Connect your first project
 
 1. From the extracted Linux package, run `./scripts/subfloor trial desktop`. This opens the [Linux tray app](#use-the-linux-tray) alongside your existing installation. For a browser, run `./scripts/subfloor trial` and open the printed address. For a regular installation, see [Operate and upgrade the host](#operate-and-upgrade-the-host).
-2. Use **Setup guide** on Welcome to open the docs on GitHub in your browser, even if no model is connected. Open **Check connections**, sign in on the server and choose **Refresh**. DevOps can take over supported machine setup once Codex or Claude Code is connected.
+2. Use **Setup guide** on Welcome to open the public docs in your browser, even if no model is connected. Open **Check connections**, sign in on the server and choose **Refresh**. DevOps can take over supported machine setup once Codex or Claude Code is connected.
 3. Choose **Existing repo** and enter its absolute path on the server. For **New project**, enter a new folder name under an existing parent. Subfloor creates the initial Git commit.
 4. Start with **Solo** and **Local · this server**. Enter a trusted verification command if you have one. Choose **Add project** or **Create project**. If you’re bringing over records from v1, [transfer them](#transfer-v1-knowledge) before starting a chat.
 
@@ -105,8 +105,8 @@ Checks D18 D07 D05 D08 A06
 
 ## Open a feature’s docs
 
-1. Choose **Docs** beside a feature. For example, open **Mixed helpers → Docs**. The matching Markdown manual opens on GitHub in a browser. Read the section on what DEV shares, which accounts can be charged and how the usage reserve works.
-2. Sign in to GitHub with access to the repository. Follow the links or search in the manual for another section. The screenshots below show the local reference reader.
+1. Choose **Docs** beside a feature. For example, open **Mixed helpers → Docs**. The matching public manual opens in a browser. Read the section on what DEV shares, which accounts can be charged and how the usage reserve works.
+2. Follow the links or search the manual for another section. The screenshots below show the documentation reader.
 3. Return to the app. Your active dialog, selected models and draft are still there. Help links work the same from a shared server. For project documents, use the main **Docs** tab.
 
 Checks U12 Q04 M16
@@ -146,7 +146,7 @@ Checks W01 W02 W03 W15 W17
 ## Read an agent's answer
 
 1. Ask a role a question or give it an assignment. A short question can get a short answer. For a change, look for the result, what ran and anything still unverified.
-2. Look for the item’s number and display name together. Open the linked feature and spec to check the scope. A result link can open a run attachment. A help link opens the relevant section of the product docs on GitHub in your browser. Keep your chat draft open while you read.
+2. Look for the item’s number and display name together. Open the linked feature and spec to check the scope. A result link can open a run attachment. A help link opens the relevant section of the public product docs in your browser. Keep your chat draft open while you read.
 3. For a command, review the target and use **Copy**. A command in a reply is advice. When ADM acts, look for the separate host receipt and the result of the check.
 4. Save useful instructions to project Docs if others should be able to read them. Temporary evidence can expire. Record the important observation in words.
 
@@ -225,7 +225,7 @@ Checks V07 D12 D14 V05 V19
 ## Set up Live drive
 
 1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated workspace with private loopback networking. CI is optional.
-2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, enter two fees in an estimate and compare the displayed total with their sum.
+2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, compare the token totals in a running dashboard with the session records from two projects.
 3. Open **Docs** beside **Live drive script**. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects up to eight files totaling 8 MiB per round. Choose **Save changes**, then **Check** the environment.
 4. **Live drive** includes REV and automatic repairs. A repairable failed interaction goes back to DEV. The host checks and drives the new candidate on the same dev target. REV needs a passing drive to approve it.
 
@@ -341,7 +341,7 @@ Checks W19 W20
 ## Read the sprint report
 
 1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report.
-2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In the example, Firefox captured €360 for fees of €480 and €120. After one repair the form showed €600. The local interaction was real. The model replies and timing history were simulated.
+2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
 3. Choose **Save offline** while proof is available. Media expires after 24 hours. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.
 
@@ -656,7 +656,7 @@ Checks O02 O06 O07 O08 S01
 1. Open a Roadmap card. Look for its number and name together, especially when two cards have the same title. **Feature #2 · Filters / client & region (EU)** has a blocker with the same name and a different number.
 2. Open **Spec #1 · Team filter defaults**. Check its revision and the linked feature before asking REV to review it. An earlier review keeps the label and revision it reviewed.
 3. Use **#2** in Roadmap search to find the numbered card. In chat, **sprint. feature 2. go** targets that card in this project. A blocking dependency needs attention first.
-4. Builds and sprints have their own private numbers. The example report for **Sprint #10 · Two-line estimate totals** also names **Feature #1 · Estimate calculator**. It keeps the original title if someone renames the card.
+4. Builds and sprints have their own private numbers. The example report for **Sprint #1 · Count sessions per project** also names **Feature #1 · Subfloor Manager · Token analytics**. It keeps the original title if someone renames the card.
 
 Checks U14 P05 P06 P08 V11 W21
 
