@@ -144,7 +144,7 @@
                   </div>
                 {/if}
                 {#if summary && summary.toLowerCase() !== latest.status && summary !== state.label}
-                  <p class="summary">{#if item.question}<b>Question for you</b> · {/if}{summary}</p>
+                  <p class="summary">{summary}</p>
                 {/if}
                 {#if delivery}
                   {const pln = $derived(delivery.conclusion?.planner ?? delivery.plan?.planner ?? delivery.planner)}

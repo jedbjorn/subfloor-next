@@ -57,7 +57,7 @@
       <Status {state} label={words} size="heading" live={false} decorative/>
     {/if}
     <span>
-      <span>{words}</span>
+      {#if stale && run}Last known · {/if}<span class={{raw: !title}}>{title ?? status}</span>
       {#if progress}<span class="progress dim">{progress}</span>{/if}
     </span>
   </span>
@@ -69,5 +69,6 @@
 <style>
   .prominent { display: inline-flex; flex: 1; min-width: 0; gap: 12px; align-items: center; font-size: 13px; font-weight: 600; color: var(--ink) }
   .prominent > :global(.st), .prominent > :global(.sig) { margin-inline: 12px }
+  .raw { text-transform: capitalize }
   .progress { display: block; white-space: pre-wrap; font-weight: 400; margin-top: 2px }
 </style>

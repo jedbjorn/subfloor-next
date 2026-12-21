@@ -219,7 +219,7 @@
           <div class="row wrap">
             {const status = $derived(combine(
               entry.locked && data.state === 'ready' && ['you', 'Needs a value'],
-              checked && !entry.locked && [keyCheckStates[checked.status], checked.text + ' · ' + ago(entry.checked_at)],
+              checked && !entry.locked && [keyCheckStates[checked.status], checked.text, ago(entry.checked_at)],
               left !== null && left <= 0 ? ['blocked', 'Expired']
                 : left !== null && left < 14 && ['warning', 'Expires in ' + left + (left === 1 ? ' day' : ' days')]))}
             {#if checked && !entry.locked}

@@ -1,7 +1,7 @@
 // The one place the app's own state strings become states of the status
 // language (lib/ui/status). Screens ask here which state to draw; none of
 // them picks a glyph or a colour itself.
-import { mostSerious, type StatusState } from './lib/ui'
+import { mostSerious, type StatusState } from './lib/ui/status/states.ts'
 import type { JobSummary, ProjectBadge, Status as RunStatus } from './api'
 import type { Level } from './attention'
 
@@ -94,14 +94,17 @@ export const columnStates: Record<'Queued' | 'Running' | 'Needs attention' | 'Fi
 
 /**
  * One status per row. Of several facts about the same row the most serious is
- * drawn with its own words; the name carries the rest after them.
+ * drawn with its own words; the name carries the rest after them. A third
+ * part is detail, such as when: it is said in the name only, so a sign's
+ * label stays short.
  */
-export function combine(...items: ([StatusState, string] | undefined | null | false | '' | 0)[]) {
-  const list = items.filter(item => !!item) as [StatusState, string][]
+export function combine(...items: ([StatusState, string, string?] | undefined | null | false | '' | 0)[]) {
+  const list = items.filter(item => !!item) as [StatusState, string, string?][]
   const state = mostSerious(...list.map(([state]) => state))
   if (!state) return undefined
   const first = list.findIndex(item => item[0] === state)
-  return { state, label: list[first][1], name: [list[first], ...list.filter((_, i) => i !== first)].map(item => item[1]).join(' · ') }
+  return { state, label: list[first][1],
+    name: [list[first], ...list.filter((_, i) => i !== first)].map(item => item[2] ? item[1] + ' · ' + item[2] : item[1]).join(' · ') }
 }
 
 /** A provider CLI, the tailnet link or OpenCode on the server. */
