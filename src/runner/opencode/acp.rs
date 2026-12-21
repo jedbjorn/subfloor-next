@@ -178,11 +178,14 @@ fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<Str
     let error = frame["error"].as_object().filter(|_| {
         frame["jsonrpc"] == "2.0" && frame["id"] == id && frame.get("method").is_none()
     })?;
-    let name = error.get("data").and_then(|d| d["errorName"].as_str());
+    let data = error.get("data");
+    let name = data.and_then(|d| d["errorName"].as_str());
+    // Observed bad-key data is exactly `{}`. Anything richer stays generic.
+    let bare = data.is_none_or(|d| d.as_object().is_some_and(|o| o.is_empty()));
     let alias = model.split_once('/').map_or(model, |(alias, _)| alias);
     match (error.get("code")?.as_i64()?, name) {
         // ACP AUTH_REQUIRED. OpenCode sends it with empty data for a bad key.
-        (-32000, None) => Some(format!(
+        (-32000, None) if bare => Some(format!(
             "The provider rejected the API key. Check the saved key for {alias}"
         )),
         (-32603, Some("provider.transport")) if !host.is_empty() => Some(format!(
@@ -290,6 +293,21 @@ mod replay {
                 "{said}"
             );
         }
+        // Extra data, or data that is not an object, is not the observed bad-key frame.
+        for data in [
+            json!({"detail":SECRET}),
+            json!({"errorName":null}),
+            json!({"errorName":5}),
+            json!(SECRET),
+            json!([]),
+            json!(0),
+            Value::Null,
+        ] {
+            assert_eq!(explain(&fail(-32000, data, SECRET)), "generic");
+        }
+        assert!(explain(&fail(-32000, json!({}), SECRET)).starts_with("The provider rejected"));
+        let absent = json!({"jsonrpc":"2.0","id":4,"error":{"code":-32000,"message":SECRET}});
+        assert!(explain(&absent).starts_with("The provider rejected"));
         assert_eq!(explain(&hostile[3]), "generic");
         assert_eq!(explain(&hostile[5]), "generic");
         assert_eq!(explain(&hostile[7]), "generic");
@@ -532,7 +550,7 @@ pub(super) async fn prompt(
                     forms.send(cli, job, reply?).await?;
                     continue;
                 }
-                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && !forms.waiting() && forms.stopped.is_none()=>{
+                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && forms.steerable()=>{
                     queued=false;
                     if let Some(input)=inbox.unwrap().take().await? {
                         cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
@@ -572,8 +590,7 @@ pub(super) async fn prompt(
         // OpenCode 2.6.3 stops the prompt on decline. Checkpoint the
         // validated decision without issuing another session/prompt.
         let stopped = forms
-            .stopped
-            .take()
+            .stop()
             .filter(|_| response["stopReason"] == "cancelled");
         ensure!(
             response["sessionId"].is_null() || response["sessionId"] == sid,

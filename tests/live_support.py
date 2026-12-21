@@ -116,7 +116,7 @@ class Trial:
         self.started = False
         env = {k: v for k, v in os.environ.items()
                if k not in ("SF_STATE", "SF_PORT", "SF_DATABASE_URL", "SF_TRIAL_CLI", "SF_OPENCODE")
-               and not k.startswith("PG")}
+               and not k.startswith(("PG", "SF_LIVE_"))}
         env.update(XDG_STATE_HOME=str(directory), SF_TRIAL_PORT=str(port), **(extra_env or {}))
         self.env = env
         self.state = directory / "subfloor-next-trial"

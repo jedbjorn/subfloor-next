@@ -347,6 +347,16 @@ async fn claude_api_failures_map_to_fixed_messages() {
             claude::INCOMPLETE,
         ),
         ("error=unknown", claude::INCOMPLETE),
+        // The CLI recovered after the error frame. A later, unrelated failure
+        // must not be labelled with the stale cause.
+        (
+            "error=authentication_failed api_error=no_credential recovered",
+            claude::INCOMPLETE,
+        ),
+        (
+            "error=rate_limit api_error_status=429 recovered",
+            claude::INCOMPLETE,
+        ),
     ] {
         let mut job = f.job("ask", &format!("PROVIDER_FAULT {fault}"), None);
         job.provider = "claude".into();

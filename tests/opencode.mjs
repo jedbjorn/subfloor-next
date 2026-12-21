@@ -96,9 +96,9 @@ async function disabled() {
   assert.deepEqual(runs, [])
   console.log('✓ Disabled server hides OpenCode, blocks stale presets and restores defaults without spending a turn')
 }
-// fixture-claude reads these files from $HOME/.claude to answer `auth status`.
+// fixture-claude reads these files from the daemon's CLAUDE_CONFIG_DIR to answer `auth status`.
 async function claudeSignIn() {
-  const config = join(process.env.HOME, '.claude')
+  const config = process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, '.claude')
   mkdirSync(config, { recursive: true })
   const set = (name, text) => writeFileSync(join(config, name), text)
   const claude = page.getByRole('article', { name: 'Claude Code' })
@@ -116,6 +116,13 @@ async function claudeSignIn() {
     await reload()
     assert.equal(await claude.getByText(/Sign-in/).count(), 0)
     assert.equal(await signIn.count(), 0)
+    // The CLI's own status is the truth: a passed expiry never overrides it.
+    set('fixture-expires', new Date(Date.now() - 86400e3).toISOString())
+    await reload()
+    await claude.getByText('Connected', { exact: true }).waitFor()
+    await claude.getByText('Sign-in was due to end — if Claude turns fail, sign in again.').waitFor()
+    assert.equal(await claude.getByText('Signed out', { exact: true }).count(), 0)
+    await signIn.waitFor()
     set('fixture-expires', 'garbage')
     await reload()
     assert.equal(await claude.getByText(/Sign-in/).count(), 0)

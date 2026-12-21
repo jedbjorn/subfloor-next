@@ -220,11 +220,28 @@ pub async fn provider_probe(
     }
     let run = async {
         let mut child = cmd.stdout(Stdio::piped()).spawn()?;
-        let mut out = Vec::new();
-        if let Some(pipe) = child.stdout.take() {
-            pipe.take(64 * 1024).read_to_end(&mut out).await?;
-        }
-        Ok::<_, std::io::Error>((child.wait().await?, out))
+        // A grandchild may inherit stdout. Kill the whole group when the child
+        // exits, and on timeout or drop, so the read always reaches EOF.
+        let group = process::ProcessGroup(
+            child
+                .id()
+                .ok_or_else(|| std::io::Error::other("missing PID"))? as i32,
+        );
+        let pipe = child.stdout.take();
+        let read = async move {
+            let mut out = Vec::new();
+            if let Some(pipe) = pipe {
+                pipe.take(64 * 1024).read_to_end(&mut out).await?;
+            }
+            Ok::<_, std::io::Error>(out)
+        };
+        let wait = async move {
+            let status = child.wait().await?;
+            drop(group);
+            Ok::<_, std::io::Error>(status)
+        };
+        let (out, status) = tokio::try_join!(read, wait)?;
+        Ok::<_, std::io::Error>((status, out))
     };
     match timeout(Duration::from_secs(8), run).await {
         Ok(Ok((s, out))) if s.success() => ("connected", claude_expiry(&out)),
@@ -269,7 +286,14 @@ fn rfc3339(text: &str) -> Option<i64> {
     }
     let (y, m, d) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
     let (h, mi, s) = (digits(11, 2)?, digits(14, 2)?, digits(17, 2)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let month_days = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=12).contains(&m) || !(1..=month_days).contains(&d) || h > 23 || mi > 59 || s > 60 {
         return None;
     }
     let mut i = 19;
@@ -594,6 +618,8 @@ mod tests {
     fn reads_only_a_plausible_expiry() {
         assert_eq!(at(r#""2026-12-30T05:48:47.427Z""#), Some(1_798_609_727));
         assert_eq!(at(r#""2026-12-30T07:48:47+02:00""#), Some(1_798_609_727));
+        assert_eq!(at(r#""2028-02-29T00:00:00Z""#), Some(1_835_395_200));
+        assert_eq!(at(r#""2026-04-30T00:00:00Z""#), Some(1_777_507_200));
         assert_eq!(at("1798609727"), Some(1_798_609_727));
         assert_eq!(at("1798609727427"), Some(1_798_609_727));
         assert_eq!(claude_expiry(br#"{"loggedIn":true}"#), None);
@@ -602,6 +628,10 @@ mod tests {
         for bad in [
             r#""soon""#,
             r#""2026-13-30T05:48:47Z""#,
+            r#""2026-02-31T05:48:47Z""#,
+            r#""2027-02-29T05:48:47Z""#,
+            r#""2100-02-29T05:48:47Z""#,
+            r#""2026-04-31T05:48:47Z""#,
             r#""2026-12-30 05:48:47Z""#,
             r#""2026-12-30T05:48:47""#,
             r#""2026-12-30T05:48:47+0200""#,

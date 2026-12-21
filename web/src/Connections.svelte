@@ -73,25 +73,25 @@
 {#snippet serviceRow(key: keyof typeof services, reported: State)}
   {const service = $derived(services[key])}
   {const left = $derived(key === 'claude' && reported === 'connected' && typeof accounts?.claude_expires === 'number' ? accounts.claude_expires - Date.now() / 1000 : null)}
-  {const expired = $derived(left !== null && left <= 0)}
-  {const status = $derived(expired ? 'disconnected' : reported)}
+  {const lapsed = $derived(left !== null && left <= 0)}
+  {const status = $derived(reported)}
   {const soon = $derived(left !== null && left > 0 && left <= 7 * 86400)}
   {const days = $derived(left === null ? 0 : Math.max(1, Math.ceil(left / 86400)))}
   <article class="row wrap" aria-label={service.name}>
     <div class="grow">
       <h3>{service.name}</h3>
       {#if key === 'github'}<p>Server owner’s GitHub CLI.</p>{/if}
-      {#if expired}<small class="warn">Sign-in has ended — sign in again to keep unattended work running.</small>{/if}
+      {#if lapsed}<small>Sign-in was due to end — if Claude turns fail, sign in again.</small>{/if}
       {#if soon}<small class="warn">Sign-in ends in {days} {days === 1 ? 'day' : 'days'} — sign in again to keep unattended work running.</small>{/if}
       {#if status === 'missing'}
         <small>Install the CLI on the server and refresh.</small>
-      {:else if accounts?.local && service.command && (['disconnected', 'stopped', 'unavailable'].includes(status) || soon)}
+      {:else if accounts?.local && service.command && (['disconnected', 'stopped', 'unavailable'].includes(status) || soon || lapsed)}
         <code>{service.command}</code>
       {/if}
     </div>
     <div class="row wrap">
       <strong class={status === 'connected' ? 'good' : 'warn'}>{states[status]}</strong>
-      {#if accounts?.local && service.command && (['disconnected','stopped'].includes(status) || soon)}
+      {#if accounts?.local && service.command && (['disconnected','stopped'].includes(status) || soon || lapsed)}
         <button class="btn" aria-label={'Sign in to ' + service.name} onclick={() => open(key)} disabled={busy}>
           <ExternalLink size={14}/>{status === 'stopped' ? 'Connect' : 'Sign in'}
         </button>
