@@ -3,7 +3,6 @@
   import Plus from '@lucide/svelte/icons/plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Monitor from '@lucide/svelte/icons/monitor'
-  import Server from '@lucide/svelte/icons/server'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import { hasDraft, setupDraft } from './drafts'
   import Network from '@lucide/svelte/icons/network'
@@ -29,7 +28,7 @@
 
   let { view }: { view: EnvironmentView } = $props()
   const endpoint = '/projects/' + ws.project!.id + '/environments'
-  const icons = { local: Monitor, vm: Server, tailscale: Network }
+  const icons = { local: Monitor, tailscale: Network }
   let edit = $state.raw<ComponentProps<typeof EnvironmentEditor>['edit']>()
   let change = $state.raw<RequestChange>()
   let requests = $state.raw<Fleet['requests']>([])
@@ -337,7 +336,7 @@
               </div>
               {#if r.note}<p class="dim">{r.note}</p>{/if}
               {#if !r.matches.length}
-                <p class="warn">No additional {platforms[r.platform]} {kinds[r.kind]} machines match.</p>
+                <p class="warn">No additional {platforms[r.platform]} machines match.</p>
               {:else if comparing}
                 <p class="dim">{r.matches.length} matching {r.matches.length === 1 ? 'machine' : 'machines'} at last refresh. Sharing reserves no capacity.</p>
               {/if}
