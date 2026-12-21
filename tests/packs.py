@@ -28,7 +28,7 @@ request = json.loads(sys.stdin.buffer.readline())
 op = request["operation"]
 tools = ["windows","revit"] if windows else ["linux","postgres","pm2"]
 result = dict(protocol=1, machine=request["machine"], ready=True, platform="windows" if windows else "linux",
-              tools=tools, runner_version="1.0.0", setup_test=True, test_packs=tools,
+              tools=tools, runner_version="1.1.0", setup_test=True, test_packs=tools,
               pack_versions={p:2 if p == "windows" else 1 for p in tools}, revit_years=["2024","2025"] if windows else [])
 if fault == "legacy":
     for key in ["runner_version","pack_versions","setup_test","test_packs","revit_years"]:
@@ -38,7 +38,7 @@ elif fault == "missing":
 elif fault == "version":
     result["pack_versions"]["postgres"] = 2
 elif fault == "changed":
-    result["runner_version"] = "1.1.0"
+    result["runner_version"] = "1.2.0"
 if op == "test":
     assert set(request) == {"protocol","operation","machine","run","pack","version","revit_year"}
     assert sys.stdin.buffer.read() == b""
@@ -198,7 +198,7 @@ def exercise(h, project, fresh):
         assert readiness(vm, "postgres", status) == result
         assert "private-" not in json.dumps(call(endpoint, remote=h.USER))
     fault.write_text("changed")
-    assert test(vm, "postgres")["runner_version"] == "1.1.0"
+    assert test(vm, "postgres")["runner_version"] == "1.2.0"
     fault.unlink()
     call(check, {})
     readiness(vm, "postgres", "stale")
