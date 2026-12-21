@@ -200,6 +200,11 @@ def builds(commands):
     expect(run("--yes", commands=tagged, prepare=checkout(100, paired)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
         *tail])
+    # Paired beside another app on 443: the stored port is part of the address.
+    beside = '{"owner": "owner@example.test", "host": "box.tail0000.ts.net", "port": 8444}'
+    expect(run("--yes", commands=tagged, prepare=checkout(100, beside)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net:8444",
+        *tail])
     # Tailscale that is installed but signed out is the same as none: the tunnel line.
     out = {**commands, "tailscale": "echo '{\"BackendState\": \"NeedsLogin\"}'"}
     expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
