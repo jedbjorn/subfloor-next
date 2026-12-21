@@ -73,8 +73,8 @@ def check(previous, candidate, root):
         current = next(item for item in host.request(project + "/plan")["features"] if item["id"] == card["id"])
         host.request(project + "/features", {**current, "title": "Changed after close"})
         assert host.request(legacy + "report")["receipt"]["can_undo"]
-        launcher.install_running(new, env, state, trial=True)
-        print("✓ Trial install stopped the previous host and database before the cold backup", flush=True)
+        launcher.launch(old, "trial stop", prior_env)
+        print("✓ The previous trial stopped its host and database before the cold backup", flush=True)
 
     assert not (state / "postgres/postmaster.pid").exists()
     # Use the documented Linux copy, including permissions and socket nodes.

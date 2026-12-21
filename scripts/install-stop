@@ -87,7 +87,7 @@ class Process:
             refuse(f"{label} is still shutting down. Check its logs before retrying.")
 
 
-def clients(trial):
+def clients():
     # Old clients have no pidfile. Include hidden windows and in-place rebuilds.
     for proc in Path("/proc").iterdir():
         if not proc.name.isdecimal():
@@ -103,10 +103,7 @@ def clients(trial):
             continue
         if not client.matches() or not client.program("subfloor-desktop"):
             continue
-        if args != ([b"--trial"] if trial else []):
-            continue
-        if trial and any(client.env.get(f"XDG_{folder.upper()}_HOME") != str(state / "desktop" / folder)
-                         for folder in ("config", "cache", "data")):
+        if args:
             continue
         if client.env.get("SUBFLOOR_URL") == f"http://127.0.0.1:{port}/":
             yield client
@@ -232,14 +229,14 @@ def stop_when_idle(host):
 
 
 def main():
-    if not os.path.samestat(os.fstat(9), state.stat()) or sys.argv[1] not in ("trial", "local"):
-        refuse("Run scripts/subfloor install or scripts/subfloor trial install.")
+    if not os.path.samestat(os.fstat(9), state.stat()) or sys.argv[1] != "local":
+        refuse("Run scripts/subfloor install.")
     if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
         refuse("Choose a numeric SF_PORT from 1 to 65535.")
     recorded = read_pid(pidfile)
     host = host_process(recorded)
     db = database_process(host)
-    trays = list(clients(sys.argv[1] == "trial"))
+    trays = list(clients())
     if db:
         stop_when_idle(host)
     if read_pid(pidfile) != recorded:

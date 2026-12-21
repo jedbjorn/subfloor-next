@@ -132,19 +132,6 @@ def pilot(home):
             assert (home / name / "local.txt").read_text().startswith("Local notes")
         print("✓ Trial restart kept v1 decisions, private settings and identical HTML. Neither checkout changed", flush=True)
 
-        # Leave one provider turn in progress and a second waiting for it.
-        hold = host.request(solo_path + "/runs", {"kind": "ask", "prompt": "Long running"})
-        host.wait_for(hold, "running", one)
-        waiting = host.request(solo_path + "/runs", {"kind": "ask", "prompt": "Queued question"})
-        host.wait_for(waiting, "queued", one)
-        launcher.launch(Path.cwd(), "trial install", env, "busy")
-        assert host.request("status")["running"] == 2
-        assert not (home / ".local/share/applications/dev.subfloor.next.trial.desktop").exists()
-        for turn in (waiting, hold):
-            host.request("runs/" + turn["id"] + "/cancel", {})
-            host.wait_for(turn, "cancelled", one)
-        launcher.install_running(Path.cwd(), env, home / ".local/state/subfloor-next-trial", trial=True)
-        print("✓ Trial install preserved running and queued work and succeeded after cancellation", flush=True)
     finally:
         launch("stop")
         launcher.reap()
