@@ -45,7 +45,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   assert.doesNotMatch(await working.innerText(), /Check passed/)
   assert.match(await card('Format the print').innerText(), /1 ahead/)
   assert.match(await card('keyboard shortcut').innerText(), /2 ahead/)
-  assert.match(await card('Confirm rounding').innerText(), /REV stalled/)
+  await card('Confirm rounding').getByLabel('REV stalled').waitFor()
   assert.match(await card('Confirm rounding').innerText(), /Stopped at REV review/)
   assert.equal(await card('Private question').count(), 0)
   assert.equal(await page.locator('.board article').count(), 14)
@@ -238,7 +238,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await page.getByLabel('Message', { exact: true }).fill('Cover negative fees and finish now')
   await button('Steer agent').click()
   await button('Sprints').click()
-  await working.getByText('Sprint concluded').waitFor({ timeout: 15000 })
+  await working.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   assert.doesNotMatch(await working.innerText(), /run limit|Past .* estimate/)
   assert.equal(await bar.getAttribute('aria-valuenow'), '8')
   assert.equal(await working.getByRole('link', { name: 'Open report' }).getAttribute('href'), '/api/runs/' + active + '/report')
@@ -293,7 +293,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   const steer = await page.request.post(url + '/api/runs/' + id + '/steer',
     { data: { id: randomUUID(), body: 'finish now', stage: 'repair', round: 2 } })
   assert(steer.ok())
-  await waiting.getByText('Sprint concluded').waitFor({ timeout: 15000 })
+  await waiting.getByLabel('Sprint concluded').waitFor({ timeout: 15000 })
   await viewport(320, 740)
   console.log('✓ Pending repair freezes active time, answer adjusts finish and original windows remain visible')
 

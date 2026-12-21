@@ -125,7 +125,7 @@ export async function retries(page, url, project) {
   assert.equal(posts[0].body.repairs, 1)
   await resume()
   const card = page.locator('.board article').filter({ hasText: 'Recover one reviewed sprint' })
-  await card.locator('.status').filter({ hasText: /sprint concluded/i }).waitFor({ timeout: 20000 })
+  await card.locator('.status').and(page.getByLabel(/sprint concluded/i)).waitFor({ timeout: 20000 })
   assert.equal((await state()).sprints.filter(s => s.id === reviewed.id || s.prompt.startsWith('Recover one reviewed sprint')).length, 1)
 
   await intercept('offline', 'offline')
@@ -150,6 +150,6 @@ export async function retries(page, url, project) {
   assert.equal(posts[0].body.repairs, undefined)
   await resume()
   await page.locator('.board article').filter({ hasText: 'Adjust options while offline' })
-    .getByText('Check passed', { exact: true }).waitFor({ timeout: 20000 })
+    .getByLabel('Check passed', { exact: true }).waitFor({ timeout: 20000 })
   console.log('✓ Lost reviewed sprint response, explicit retry settings, fresh provider and review choice after disconnect')
 }

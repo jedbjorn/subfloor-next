@@ -90,7 +90,7 @@ try {
   const draft = phone.getByLabel('Message', {exact:true})
   await draft.fill('Keep this draft')
   await steer('Stream private samples')
-  await phone.getByText('Accepted by Codex', {exact:true}).waitFor()
+  await phone.getByLabel('Accepted by Codex', { exact: true }).waitFor()
   const seen = n => Promise.all([
     desktop.locator('.board .live').getByText('Private sample ' + n, {exact:true}).waitFor(),
     activity.filter({hasText:'Private sample ' + n}).waitFor(),
@@ -120,7 +120,7 @@ try {
   await api(local, 'preferences', {theme:'Light'})
   await phone.waitForFunction(() => document.documentElement.dataset.theme === 'Light')
   const releaseActivity = await hold(phone, '/activity', () => steer('Include tax in private samples'))
-  await phone.getByText('Accepted by Codex', {exact:true}).nth(1).waitFor()
+  await phone.getByLabel('Accepted by Codex', { exact: true }).nth(1).waitFor()
   for (const c of clients.slice(2)) assert.deepEqual(c.frames, [])
   await api(local, base + '/docs', {title:'Published calculation',kind:'doc',body:'Shared notes'})
   await shared.getByText(/^Doc #\d+ · Published calculation$/).first().waitFor()

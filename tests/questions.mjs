@@ -146,7 +146,7 @@ export async function questions(page, browser, url, { project, other, turn, batc
     await own(phone).nth(1).fill('Last quarter')
     await keyboard(own(phone).nth(1))
     await button(phone,'Back to chats').tap()
-    await phone.locator('.threads .item').filter({ hasText:'Live question' }).tap()
+    await phone.locator('.threads .item').filter({ has: phone.getByLabel('Live question', { exact: true }) }).tap()
     assert.equal(await own(phone).nth(1).inputValue(),'Last quarter')
     assert(await summary.isChecked())
     await phone.context().setOffline(true)
@@ -211,14 +211,19 @@ export async function questions(page, browser, url, { project, other, turn, batc
     assert(await button(page,'Steer agent').isDisabled())
     await button(page,'Use for this turn').click()
     await button(page,'Steer agent').click()
-    await page.getByText('Accepted by Codex').waitFor()
+    await page.getByLabel('Accepted by Codex').waitFor()
     await page.locator('.reply .markdown').getByText(/Applied Use the previous totals/).waitFor()
     assert.equal(posts.length,4)
     assert.equal(posts[3].path,'/api/runs/' + another.id + '/steer')
     const continued = (await state(turn.conversation_id)).runs
     assert.equal(continued.length,2)
     assert(continued[1].context_stats.resumed)
-    const log = await page.getByRole('log').innerText()
+    // The receipt's status is a glyph; its words are the accessible name.
+    const log = await page.getByRole('log').evaluate(el => {
+      const copy = el.cloneNode(true)
+      for (const mark of copy.querySelectorAll('[aria-label]')) mark.append(mark.getAttribute('aria-label'))
+      return copy.textContent
+    })
     assert(log.indexOf('Full details') < log.indexOf('Accepted by Codex'))
     console.log('✓ Keyboard answer, separate draft, continued steering and chronological transcript on the original turn')
 
@@ -288,7 +293,7 @@ export async function questions(page, browser, url, { project, other, turn, batc
     })
     await button(page,'Sprints').click()
     const mini = page.locator('.board article').filter({ hasText:'for invoices' })
-    await mini.getByText('Waiting for your answer').waitFor()
+    await mini.getByLabel('Waiting for your answer').waitFor()
     await mini.locator('.bar.paused').waitFor()
     assert(await button(mini,'Steer DEV').isHidden())
     await button(mini,'Review run').click()

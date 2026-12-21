@@ -162,7 +162,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await button('Cancel').waitFor()
   assert.equal(await selected.inputValue(), override.conversation_id)
   await click('Cancel')
-  await received(/^cancelled$/i)
+  await log.getByLabel(/^cancelled$/i).last().waitFor({ timeout: 15000 })
   await click('New chat')
   await page.getByText('What does this server need?').waitFor()
   assert.match(await button('Choose DevOps model').innerText(), /gpt-5.4/)

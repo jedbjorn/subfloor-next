@@ -134,7 +134,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await prompt.fill(update)
   await button('Steer agent').click()
   const active = log.locator('article').nth(1)
-  await log.getByText('Accepted by Codex').waitFor()
+  await log.getByLabel('Accepted by Codex').waitFor()
   await active.getByText('Session resumed').waitFor()
   await button('Send message').waitFor()
   assert.match(await lead.innerText(), /my-custom-planner.*high/)
