@@ -220,6 +220,11 @@ impl Command {
             }
             Some(_) => {}
             None => {
+                // Never pair blind: the port choice needs the current Serve config.
+                ensure!(
+                    serve["binding"] != "unknown",
+                    "Could not read Tailscale Serve. Run `tailscale serve status`."
+                );
                 let chosen = match self.port {
                     Some(p) if used.contains(&p) => {
                         bail!("Port {p} already serves something else. Choose another --port.")
