@@ -2013,6 +2013,13 @@ if __name__=="__main__":
         import one_server
         one_server.exercise()
         sys.exit(0)
+    if "--update" in sys.argv:
+        if len(sys.argv) != 2:
+            sys.exit("Run the update fixture separately.")
+        # Its own disposable installs, servers and fake release host.
+        import update
+        update.check()
+        sys.exit(0)
     setup_test = "--setup" in sys.argv
     if setup_test:
         if len(sys.argv) != 2:
@@ -2145,6 +2152,8 @@ if __name__=="__main__":
         # Add-on downloads never leave this machine: a closed loopback port
         # unless a fixture serves fake releases (--components, --browser-pack).
         env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
+        # Update checks, too: never a real release list or remote.
+        env["SF_UPDATES_UPSTREAM"]="http://127.0.0.1:9"
         if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
             import testbox
             testbox.install(sys.modules[__name__])
