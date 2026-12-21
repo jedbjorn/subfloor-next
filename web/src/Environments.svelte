@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { combine, machineState } from './statusMap'
   import { onMount, untrack, type ComponentProps } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -238,15 +240,16 @@
   {const dev = $derived(forDev(m))}
   <div class="health">
     <div class="row wrap">
-      <strong class={available ? 'good' : available === false ? 'warn' : 'dim'}>
-        {checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown'}
+      {const reach = $derived(checking === m.id ? 'Checking…' : available ? 'Available' : available === false ? 'Offline' : 'Unknown')}
+      {const setup = $derived(state && dev ? (state.ready ? (m.paused ? 'Setup ready' : 'Ready') : stale ? 'Check needed' : 'Not ready')
+        : m.paused && view === 'Server' && !comparison ? 'New work paused' : '')}
+      <!-- One status for the machine: the more serious of the two facts is drawn, both are written. -->
+      {const health = $derived(combine([machineState(available, checking === m.id), reach],
+        setup && [state?.ready && dev ? 'done' : 'warning', setup]))}
+      <strong class="st-written">
+        {#if health}<Status state={health.state} live={false} decorative/>{/if}
+        <span>{reach}</span>{#if setup}<span class="dim">·</span><span>{setup}</span>{/if}
       </strong>
-      {#if state && dev}
-        <span class="dim">·</span>
-        <strong class={state.ready ? 'good' : 'warn'}>{state.ready ? (m.paused ? 'Setup ready' : 'Ready') : stale ? 'Check needed' : 'Not ready'}</strong>
-      {:else if m.paused && view === 'Server' && !comparison}
-        <strong class="warn">· New work paused</strong>
-      {/if}
     </div>
     {#if dev}
       <span class="dim small">{state?.detail ?? (stale ? 'Refresh to check this machine.' : m.observation?.detail)}</span>

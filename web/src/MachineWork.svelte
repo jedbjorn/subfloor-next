@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { linkState, packState } from './statusMap'
   import { packStatus, type Assignments, type Pack, type ServerMachine } from './environments'
   import { workspace as ws } from './workspace.svelte'
 
@@ -38,7 +40,7 @@
           <th scope="row">
             <div class="row wrap">
               {p.name}
-              <small class={{accent: p.active, warn: !p.attached}}>{p.active ? 'Selected for dev' : p.attached ? 'Attached' : 'Detached'}</small>
+              <small><Status state={linkState(p.attached || p.active)} label={p.active ? 'Selected for dev' : p.attached ? 'Attached' : 'Detached'} size="dense" written/></small>
               {#if catalog && p.attached && p.packs.length}
                 <button class="link" aria-label={'Add-ons for ' + p.name + ' on ' + machine.name} onclick={() => addons(p.id)}>Add-ons</button>
               {/if}
@@ -47,7 +49,8 @@
               <div class="row wrap packs">
                 {#each p.packs as id}
                   {const status = $derived(packStatus(machine, p, id, now))}
-                  <small title={status.detail} class={{ warn: status.attention, good: status.state === 'passed' }}>
+                  <small title={status.detail} class="fact">
+                    <Status state={packState(status)} label={status.label} size="dense" decorative/>
                     {catalog.find(pack => pack.id === id)?.name ?? id}{id === 'revit' && p.revit_year ? ' ' + p.revit_year : ''} v{p.pack_versions[id]} · {status.label}
                   </small>
                 {/each}

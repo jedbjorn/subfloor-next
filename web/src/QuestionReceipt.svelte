@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
   import { timestamp, type LiveQuestion } from './api'
   import { providers } from './models.svelte'
@@ -31,7 +32,7 @@
       <MessageCircleQuestionMark size={14}/>{unit ?? batch.role}
       {#if batch.stage === 'repair' && batch.round} · Repair {batch.round - 1}{/if}
     </strong>
-    <span class={{ warn: missed, good: batch.status === 'sent' }}>{status}</span>
+    <Status state={missed ? 'warning' : batch.status === 'sent' ? 'done' : 'waiting'} label={status} size="dense" written/>
     <time datetime={at} title={timestamp(at, true)}>{timestamp(at)}</time>
   </div>
   {#each batch.fields as field, i}
@@ -52,7 +53,7 @@
     {/if}
     {#if draft?.trim()}
       <div class="row small">
-        <span class="warn">Unsent draft · This tab</span>
+        <Status state="warning" label="Unsent draft · This tab" size="dense" written/>
         <button class="link" aria-label="Copy unsent reply" disabled={ws.stale} onclick={() => copy(i, draft!)}>
           <span aria-live="polite">{copied === i ? 'Copied' : 'Copy'}</span>
         </button>

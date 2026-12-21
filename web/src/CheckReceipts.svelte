@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { checkStates } from './statusMap'
   import type { CheckReceipt } from './api'
   import { duration } from './timing'
 
@@ -16,9 +18,7 @@
       {const date = $derived(new Date(check.checked_ms))}
       <li>
         <bdi>{check.label}</bdi>
-        <strong class={{good: check.status === 'passed', bad: check.status === 'failed', warn: check.status === 'blocked'}}>
-          {labels[check.status]}
-        </strong>
+        <strong><Status state={checkStates[check.status]} label={labels[check.status]} size="dense" written/></strong>
         <span>{elapsed(check.duration_ms)}</span>
         <time datetime={date.toISOString()}>{date.toLocaleString()}</time>
       </li>

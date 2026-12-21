@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status as StatusMark } from './lib/ui'
   import { type Status, type WorkUnit } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
@@ -56,7 +57,7 @@
     {/each}
   </div>
   {#if stopped}
-    <span class="warn">Stopped at {phase(stopped, units)}</span>
+    <StatusMark state="warning" label={'Stopped at ' + phase(stopped, units)} size="dense" embedded written/>
   {/if}
   {#if live?.stage === 'jobs' && current}
     <span>Waiting for jobs · {interval(live.started_ms, current)}</span>
@@ -66,7 +67,7 @@
         {#if wait.paused}
           <strong>Estimate paused · {exceeded(forecast, current, wait.extra) ? 'Past estimate' : remaining(forecast, current, wait.extra) + ' AI time left'}</strong>
         {:else if exceeded(forecast, current, wait.extra)}
-          <strong class="warn">Past estimate · {finishWindow(forecast, current, wait.extra)}</strong>
+          <strong><StatusMark state="warning" label={'Past estimate · ' + finishWindow(forecast, current, wait.extra)} size="dense" embedded written/></strong>
         {:else}
           <strong class="accent">{forecast.wait_ms || wait.extra ? 'Adjusted finish' : 'Est. finish'} {finishWindow(forecast, current, wait.extra)}</strong>
         {/if}

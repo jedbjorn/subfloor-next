@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { connectionStates, linkState } from './statusMap'
   import { onMount } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Network from '@lucide/svelte/icons/network'
@@ -109,7 +111,7 @@
       {/if}
     </div>
     <div class="row wrap">
-      <strong class={status === 'connected' ? 'good' : 'warn'}>{states[status]}</strong>
+      <Status state={connectionStates[status]} label={states[status]}/>
       {#if accounts?.local && service.command && (['disconnected','stopped'].includes(status) || soon || lapsed)}
         <button class="btn" aria-label={'Sign in to ' + service.name} onclick={() => open(key)} disabled={busy}>
           <ExternalLink size={14}/>{status === 'stopped' ? 'Connect' : 'Sign in'}
@@ -154,11 +156,8 @@
           {/if}
         </div>
         <div class="row wrap">
-          {#if profile.status === 'configured'}
-            <strong class="good">Configured</strong>
-          {:else}
-            <strong class="warn">Unavailable</strong>
-          {/if}
+          <Status state={connectionStates[profile.status === 'configured' ? 'configured' : 'unavailable']}
+            label={profile.status === 'configured' ? 'Configured' : 'Unavailable'}/>
           {#if profile.legacy && accounts.local}
             <button class="btn" onclick={importKey} disabled={busy}>Import</button>
           {/if}
@@ -206,7 +205,7 @@
           <h3>Devices tagged tag:sf-operator</h3>
           {#if !serve.access.operators}<small>No access until <code>./scripts/subfloor cli tailnet --operators</code> turns it on.</small>{/if}
           {#each serve.operators ?? [] as device (device.name)}
-            <p class="row"><span class="grow">{device.name}</span><span class={device.online ? 'good' : 'dim'}>{device.online ? 'Online' : 'Offline'}</span></p>
+            <p class="row"><span class="grow">{device.name}</span><Status state={linkState(device.online)} label={device.online ? 'Online' : 'Offline'}/></p>
           {:else}
             <small>None on the tailnet. Tag your laptop or desktop in Tailscale.</small>
           {/each}
@@ -216,7 +215,7 @@
         <p class="warn">Disable public Funnel here before using private Serve.</p>
       {:else if serve.access.host}
         {#if serve.binding === 'connected'}
-          <p class="good">Private Serve route connected.</p>
+          <p><Status state="connected" label="Private Serve route connected." written/></p>
         {:else if serve.binding === 'missing'}
           <div class="setup">
             <h3>Finish connecting this server</h3>
@@ -269,7 +268,7 @@
   article + article, .pairing { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
   h2, p { overflow-wrap: anywhere }
   h2.row { flex-basis: max-content }
-  p, article strong { font-size: 13px }
+  p { font-size: 13px }
   h3 + p, small { color: var(--dim); margin-top: 4px }
   .alert, [role=status] { margin-bottom: 14px }
   .operators { display: grid; gap: 4px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }

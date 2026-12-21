@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ExternalLink from '@lucide/svelte/icons/external-link'
@@ -99,9 +100,8 @@
       {/if}
     </div>
     <div class="result row wrap">
-      <span class={{ good: ready, warn: item.state === 'blocked', accent: active(item) }}>
-        {item.state === 'integration' && !ready ? 'Recheck before integration' : states[item.state]}
-      </span>
+      <Status state={ready ? 'done' : item.state === 'blocked' ? 'blocked' : active(item) ? 'working' : 'waiting'} live={false} written
+        label={item.state === 'integration' && !ready ? 'Recheck before integration' : states[item.state]}/>
       {#if item.run_id && item.conversation_id}
         <a class="link" href={'?project=' + p.id + '&conversation=' + item.conversation_id + '&review=' + item.run_id}
           onclick={e => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
   import { api, message } from './api'
@@ -108,8 +109,9 @@
           {/each}
         </select>
       </label>
-      <span class={['chip', data.ready ? 'good' : 'warn']} role="status" aria-label="Research status">
-        {data.ready ? (data.backend === 'native' ? 'Ready · harness web tools' : 'Ready · ' + chosen?.label) : 'Not ready'}
+      <span class="state" role="status" aria-label="Research status">
+        <Status state={data.ready ? 'done' : 'warning'} written
+          label={data.ready ? (data.backend === 'native' ? 'Ready · harness web tools' : 'Ready · ' + chosen?.label) : 'Not ready'}/>
       </span>
     </div>
     {#if data.message}<p class="warn small">{data.message}</p>{/if}
@@ -159,7 +161,8 @@
       {#each leads.leads as lead (lead.id)}
         <li class="row">
           <span class="grow">{lead.label}{#if lead.available && (lead.resolved ?? lead.model)}<span class="dim">{' · ' + (lead.resolved ?? lead.model) + (lead.effort ? ' · ' + lead.effort : '')}</span>{/if}</span>
-          <span class={['state', leads.selected === lead.id ? 'good' : lead.available ? 'dim' : 'warn']}>{leadState(lead)}</span>
+          <span class="state">{#if leads.selected === lead.id || !lead.available}<Status state={lead.available ? 'done' : 'warning'}
+            label={leadState(lead)} size="dense" written/>{:else}<span class="dim">{leadState(lead)}</span>{/if}</span>
         </li>
       {/each}
     </ul>
@@ -172,7 +175,7 @@
   section { margin-bottom: var(--section-gap); max-width: 640px }
   .pick { align-items: flex-end; gap: 12px }
   .pick .field { min-width: 220px }
-  .chip { padding: 5px 9px; border-radius: 6px; font-size: 11px; font-weight: 550; background: var(--selection); white-space: nowrap; margin-bottom: 4px }
+  .state { white-space: nowrap; margin-bottom: 4px; font-size: 12px }
   .small { font-size: 13px }
   .keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px }
   .keys li { gap: 12px; padding-top: 8px; border-top: 1px solid var(--line) }

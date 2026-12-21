@@ -25,6 +25,7 @@
   import Decisions from './Decisions.svelte'
   import NavigationDrawer from './NavigationDrawer.svelte'
   import Badge from './Badge.svelte'
+  import { HeaderCount } from './lib/ui'
   import { levelLabels } from './attention'
   import { attention } from './attention.svelte'
 
@@ -75,6 +76,8 @@
   let checking = $state(false)
   let canCheck = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
   let questions = $derived(ws.stale ? 0 : ws.data?.questions ?? 0)
+  // The header count: what has stopped, then what waits on you. Warnings are not counted.
+  let stopped = $derived(ws.stale ? 0 : attention.items.filter(item => item.level === 'red').length)
   let chatView = $state(0)
   function trayCheckIn() {
     // Restoring a hidden window can put the workspace into reconnecting
@@ -185,11 +188,13 @@
     {/if}
     <div class="tools row">
       {#if canCheck}
+        <HeaderCount blocked={stopped} you={questions} blockedLabel={stopped + (stopped === 1 ? ' needs attention now' : ' need attention now')}
+          youLabel={questions + (questions === 1 ? ' question for you' : ' questions for you')}
+          onselect={kind => { if (kind === 'you') checking = true; else navigation = true }}/>
         <button class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
           <MessageCircleQuestionMark size={17}/> Check in
-          {#if questions}<span>{questions}</span>{/if}
         </button>
         <span hidden id="question-count">{questions} {questions === 1 ? 'question' : 'questions'}</span>
       {/if}
@@ -418,13 +423,6 @@
     color: var(--soft); font-size: 12.5px; font-weight: 500; gap: 6px;
   }
   .check-in:hover { background: var(--hover); color: var(--ink) }
-  /* Questions wait on the operator: the amber notification level. */
-  .check-in.waiting { color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent) }
-  .check-in.waiting:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent) }
-  .check-in span {
-    min-width: 17px; padding: 1px 4px; background: var(--amber); color: var(--canvas);
-    border-radius: 6px; font: 600 11px var(--mono);
-  }
   .pending { width: min(100%,520px); margin: auto }
   .pending p { font-size: 13px; margin: 8px 0 24px; overflow-wrap: anywhere }
   .menu {

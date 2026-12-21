@@ -1,5 +1,5 @@
 <script lang="ts">
-  import Check from '@lucide/svelte/icons/check'
+  import { Status } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -190,7 +190,7 @@
               {/if}
               {#if error}<p class="alert" role="alert">{error}</p>{/if}
               <div class="actions">
-                {#if saved && !changes.length}<span class="good small row" role="status"><Check size={15}/> Saved</span>{/if}
+                {#if saved && !changes.length}<span class="small row" role="status"><Status state="done" label="Saved" written/></span>{/if}
                 <button type="submit" class="btn" disabled={busy || !changes.length}>Save preferences</button>
               </div>
             </form>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import CheckSequence from './CheckSequence.svelte'
   import HelpLink from './HelpLink.svelte'
   import { describeLead } from './models.svelte'
@@ -114,7 +115,7 @@
     <div class="row wrap">
       <span class="dim">Last import</span>
       <a href={github(project, last)} target="_blank" rel="noopener noreferrer">{sourceLabel(project, last)}</a>
-      <strong class={{ warn: last.status === 'held' }}>{outcomes[last.status]}</strong>
+      <strong><Status state={last.status === 'held' ? 'warning' : last.status === 'queued' ? 'waiting' : 'done'} label={outcomes[last.status]} size="dense" written/></strong>
       <time class="dim" datetime={new Date(last.at_ms).toISOString()}>
         {new Date(last.at_ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
       </time>
@@ -126,7 +127,6 @@
 <style>
   summary { color: var(--dim); cursor: pointer; font-size: 12px }
   summary:hover, details[open] summary, strong { color: var(--ink) }
-  strong.warn { color: var(--amber) }
   .usage { margin-inline-start: 16px }
   .fields { gap: 10px; margin-top: 10px }
   .options { gap: 10px 16px }

@@ -1,8 +1,8 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { onMount, untrack } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import FileUp from '@lucide/svelte/icons/file-up'
-  import CircleCheck from '@lucide/svelte/icons/circle-check'
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { readKnowledge, transfer, type Knowledge, type Report } from './legacy'
@@ -136,7 +136,7 @@
       <p class="dim">Refresh to check import status.</p>
     {:else if !report || report.state === 'undone'}
       {#if report}
-        <p class="good row wrap" role="status"><CircleCheck size={16}/> Import undone · {report.source.name} · {timestamp(report.undone_at!, true)}</p>
+        <p class="row wrap" role="status"><Status state="done" decorative/> Import undone · {report.source.name} · {timestamp(report.undone_at!, true)}</p>
       {/if}
       <section class="surface record">
         <div class="row wrap">
@@ -170,7 +170,7 @@
         <div class="row wrap">
           <div class="grow row wrap heading">
             <h2 class="grow row" aria-live="polite">
-              {#if preview}Preview{:else}<CircleCheck class="good" size={18}/> Import complete{/if}
+              {#if preview}Preview{:else}<Status state="done" size="heading" decorative/> Import complete{/if}
             </h2>
           </div>
           {#if preview}

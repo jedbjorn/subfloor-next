@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -129,7 +130,7 @@
         {#if admin && item.status === 'proposed' && pickable.length > 1}
           <input type="checkbox" aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
         {/if}
-        <span class={item.status === 'active' ? 'good' : 'warn'}>{item.status === 'active' ? 'Active' : 'Proposed'}</span>
+        <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
         <span class="truncate">{item.author}</span>
         <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
         <span class="grow"></span>

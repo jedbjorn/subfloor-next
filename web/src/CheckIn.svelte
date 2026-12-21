@@ -2,10 +2,10 @@
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
-  import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
   import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status } from './lib/ui'
   import QuestionTime from './QuestionTime.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
@@ -79,7 +79,7 @@
     {const total = $derived(items.totals[group.key])}
     <section aria-label={group.title}>
       <h3 class="row">
-        {#if group.key === 'questions'}<MessageCircleQuestionMark size={17} class="accent"/>{/if}
+        {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
         {group.title} <span class="mono dim">{total}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
@@ -125,7 +125,7 @@
               <button class="link aside" title="Hide this question here and keep it in chat" disabled={!!saving}
                 onclick={() => setAside(item.id)}>{saving === item.id ? 'Saving…' : 'Set aside'}</button>
             {:else}
-              <Status status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
+              <RunStatus status={item.status} label={item.cancel_requested ? 'Stopping…' : undefined}/>
               <button class="link open" onclick={() => visit(item, review)}>
                 {review ? 'Review' : 'Open chat'} <ArrowRight size={14}/>
               </button>
@@ -145,7 +145,7 @@
           <h4>{researchTitle(run)}</h4>
           <p class="small dim">{counts(run.counts.searches, run.counts.fetches)}</p>
           <div class="row actions">
-            <Status status={run.status} label={statusLabels[run.status]}/>
+            <RunStatus status={run.status} label={statusLabels[run.status]}/>
             <button class="link open" onclick={() => research(run.number)}>Open <ArrowRight size={14}/></button>
           </div>
         </article>
@@ -183,6 +183,8 @@
   .link { min-height: 34px }
   .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
   .link:not(.open) { position: relative }
+  /* Above the card-wide link, so the pointer reaches the sign. */
+  .actions :global(.sig), .actions :global(.st) { position: relative; z-index: 1 }
   .aside { margin-left: auto; color: var(--dim) }
   @media (max-width: 600px) {
     .link { min-height: 40px }

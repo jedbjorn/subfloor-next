@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
@@ -70,7 +71,7 @@
                   <span class="row wrap small">
                     <strong class="accent">v{item.revision}</strong>
                     {#if item.revision !== Math.max(current?.revision ?? 0, result.revision)}
-                      <span class="warn">Historical</span>
+                      <Status state="warning" label="Historical" size="dense" written/>
                     {:else}<span class="dim">Current</span>{/if}
                     <span>{reviewStatus(item)}</span>
                   </span>

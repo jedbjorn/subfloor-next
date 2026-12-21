@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
@@ -144,7 +145,7 @@
           </div>
           <div class="row buttons">
             {#if saved === role}
-              <small class="good row" role="status"><Check size={14}/> Saved</small>
+              <small class="row" role="status"><Status state="done" label="Saved" size="dense" written/></small>
             {:else if !preset}
               <small class="dim source">Host defaults</small>
             {/if}

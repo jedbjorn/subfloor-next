@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { combine, keyCheckStates } from './statusMap'
   import { onDestroy, onMount } from 'svelte'
   import Plus from '@lucide/svelte/icons/plus'
   import KeyRound from '@lucide/svelte/icons/key-round'
@@ -55,9 +57,9 @@
     } catch (e) { error = message(e) } finally { busy = false }
   }
   const CHECKS = {
-    ok: { text: 'Key works', tone: 'good' },
-    rejected: { text: 'Rejected by provider', tone: 'bad' },
-    unreachable: { text: 'Could not reach provider', tone: 'warn' },
+    ok: { text: 'Key works', status: 'ok' },
+    rejected: { text: 'Rejected by provider', status: 'rejected' },
+    unreachable: { text: 'Could not reach provider', status: 'unreachable' },
   } as const
   function check(entry: Entry) {
     return entry.check_status && entry.check_status !== 'unsupported' ? CHECKS[entry.check_status] : undefined
@@ -215,10 +217,16 @@
             {#if reminder?.id === entry.id}<small class="warn" role="status">Old key ••{reminder.hint}: delete it at the provider.</small>{/if}
           </div>
           <div class="row wrap">
-            {#if entry.locked && data.state === 'ready'}<strong class="warn">Needs a value</strong>{/if}
-            {#if checked && !entry.locked}<span class={['chip', checked.tone]} role="status" aria-label={'Check ' + entry.name}>{checked.text} · {ago(entry.checked_at)}</span>{/if}
-            {#if left !== null && left <= 0}<strong class="warn">Expired</strong>
-            {:else if left !== null && left < 14}<strong class="warn">Expires in {left} {left === 1 ? 'day' : 'days'}</strong>{/if}
+            {const status = $derived(combine(
+              entry.locked && data.state === 'ready' && ['you', 'Needs a value'],
+              checked && !entry.locked && [keyCheckStates[checked.status], checked.text + ' · ' + ago(entry.checked_at)],
+              left !== null && left <= 0 ? ['blocked', 'Expired']
+                : left !== null && left < 14 && ['warning', 'Expires in ' + left + (left === 1 ? ' day' : ' days')]))}
+            {#if checked && !entry.locked}
+              <span role="status" aria-label={'Check ' + entry.name} class="state">{#if status}<Status {...status}/>{/if}</span>
+            {:else if status}
+              <Status {...status}/>
+            {/if}
             {#if entry.kind !== 'custom' && !entry.locked && data.state === 'ready'}
               <button class="btn compact" aria-label={'Test ' + entry.name} onclick={() => test(entry)} disabled={busy || testing[entry.id]}>{testing[entry.id] ? 'Testing…' : 'Test'}</button>
             {/if}
@@ -296,11 +304,11 @@
   article { gap: var(--section-gap) }
   article + article { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
   h2.row { flex-basis: max-content }
-  p, article strong { font-size: 13px }
+  p { font-size: 13px }
   h3 + p, small { display: block; color: var(--dim); margin-top: 4px }
   .empty p + p { margin-top: 6px; color: var(--dim) }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
-  .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; background: var(--selection); white-space: nowrap }
+  .state { display: inline-flex }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
   @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
 </style>

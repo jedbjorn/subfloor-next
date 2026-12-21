@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { onMount, type Snippet } from 'svelte'
   import UserPlus from '@lucide/svelte/icons/user-plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -85,7 +86,7 @@
             <strong>{person.login}</strong>
             <div class="dim small">{person.owner ? 'Server owner' : person.role === 'admin' ? 'Project admin' : 'User'}{person.self ? ' · You' : ''}</div>
           </div>
-          <small class={person.pending ? 'warn' : 'good'}>{person.pending ? 'Invited' : 'Joined'}</small>
+          <Status state={person.pending ? 'waiting' : 'done'} label={person.pending ? 'Invited' : 'Joined'}/>
           {#if !person.owner && !person.self}
             <button class="btn" aria-label={'Manage ' + person.login} onclick={() => open(person)}>Manage</button>
           {/if}

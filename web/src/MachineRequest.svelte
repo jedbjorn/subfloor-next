@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { askDraft, hasDraft } from './drafts'
   import { timestamp } from './api'
@@ -39,7 +40,7 @@
   <div class="body">
     <div>
       <div class="row wrap">
-        <strong class={request.status === 'blocked' ? 'warn' : 'accent'}>{status}</strong>
+        <strong><Status state={pending ? 'waiting' : request.status === 'blocked' ? 'blocked' : offered ? 'done' : 'stopped'} label={status} written/></strong>
         <span>{summary}</span>
       </div>
       {#if request.note}<p class="dim">{request.note}</p>{/if}

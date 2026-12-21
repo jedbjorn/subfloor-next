@@ -8,7 +8,9 @@
   import { reference, specLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status } from './lib/ui'
+  import { checkStates, unitStatus } from './statusMap'
   import Outputs from './Outputs.svelte'
   import Cancel from './Cancel.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
@@ -32,7 +34,7 @@
 <section class="surface" aria-label={title}>
   <div class="row wrap">
     <h3 class="grow">{title}</h3>
-    <Status {run} {...outcome(run, outdated)}/>
+    <RunStatus {run} {...outcome(run, outdated)} written/>
     {#if units.length && canSteer(run)}
       <button class="link" disabled={ws.stale} onclick={() => ws.openThread(run.conversation_id)}>Steer DEV</button>
     {/if}
@@ -142,7 +144,7 @@
             {reference({ number: unit.id, title: unit.title })}
             <small class="dim">{unit.kind === 'report' ? 'Read-only report' : 'Build'} · {prerequisites(unit, units)}</small>
           </span>
-          <small class={{good: state === 'Done', warn: state === 'Stopped', accent: state === 'Active'}}>{state}</small>
+          <Status state={unitStatus(state)} label={state} embedded live={false}/>
           <ChevronRight class="dim" size={14}/>
         </button>
       {/each}
@@ -210,7 +212,8 @@
   <article aria-label={'Round ' + number}>
     <div class="row wrap">
       <h4>Round {number} · {number === 1 ? units.length ? 'Combined candidate' : 'Original' : 'Repair ' + (number - 1)}</h4>
-      <span class={['grow', round.check === 'failed' ? 'bad' : 'dim']}>{checkLabel(round.check, active(run.status))}</span>
+      <span class="grow dim"><Status state={round.check === 'pending' && !active(run.status) ? 'stopped' : checkStates[round.check]}
+        label={checkLabel(round.check, active(run.status))} written/></span>
       {#if round.has_patch}
         <a href={'/api/runs/' + run.id + '/patch?round=' + number} download>
           <Download size={13}/> Round {number} patch

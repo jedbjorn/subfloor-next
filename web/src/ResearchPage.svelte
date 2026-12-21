@@ -7,7 +7,7 @@
     activeResearch, counts, leadLabel, researchMessage, researchTitle, statusLabels, type ResearchRun,
   } from './research'
   import ResearchReport from './ResearchReport.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
 
   let runs = $state.raw<ResearchRun[]>()
@@ -90,7 +90,7 @@
         <article class="surface" aria-label={researchTitle(run)}>
           <div class="row wrap top">
             <button class="link title grow" onclick={() => open(run)}>{researchTitle(run)}</button>
-            <Status status={run.status} label={statusLabels[run.status]}/>
+            <RunStatus status={run.status} label={statusLabels[run.status]}/>
           </div>
           <div class="row wrap small dim facts">
             <time datetime={new Date(run.created_at * 1000).toISOString()}>{timestamp(new Date(run.created_at * 1000).toISOString())}</time>

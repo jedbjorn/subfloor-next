@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { boxStates } from './statusMap'
   import { api, message } from './api'
   import { ops } from './ops.svelte'
   import { boxModes, boxState, boxCleanup, boxImages, lookWords, powerWords, resetReasons, type Machine } from './environments'
@@ -63,8 +65,8 @@
   <section class="box" aria-label={'Test box ' + machine.name}>
     <div class="row wrap">
       <span class="chip">Test box · {boxModes[box.mode]}</span>
-      <strong class={{ warn: box.state === 'needs_look', accent: box.state === 'in_use', dim: box.state === 'idle' }}>{boxState(box)}</strong>
-      {#if box.waiting}<span class="small warn">{box.waiting} waiting</span>{/if}
+      <strong><Status state={boxStates[box.state]} label={boxState(box)} live={false} written/></strong>
+      {#if box.waiting}<span class="small fact"><Status state="waiting" size="dense" decorative/>{box.waiting} waiting</span>{/if}
     </div>
     {#if box.mode === 'snapshots'}
       <div class="small dim">{[boxImages(box, now), box.power && powerWords[box.power]].filter(Boolean).join(' · ')}</div>

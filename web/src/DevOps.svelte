@@ -15,7 +15,7 @@
   import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
   import DevOpsPicker from './DevOpsPicker.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import Cancel from './Cancel.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
@@ -134,7 +134,7 @@
               <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>You</div>
               <div class="prompt">{turn.prompt}</div>
               <div class="meta row wrap">
-                <strong class="accent">DevOps</strong><Status status={turn.status}/>
+                <strong class="accent">DevOps</strong><RunStatus status={turn.status}/>
                 <span>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>

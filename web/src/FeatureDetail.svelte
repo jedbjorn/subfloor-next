@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Pencil from '@lucide/svelte/icons/pencil'
   import Plus from '@lucide/svelte/icons/plus'
@@ -6,8 +7,6 @@
   import Flag from '@lucide/svelte/icons/flag'
   import FileText from '@lucide/svelte/icons/file-text'
   import Lock from '@lucide/svelte/icons/lock'
-  import CirclePause from '@lucide/svelte/icons/circle-pause'
-  import CircleCheck from '@lucide/svelte/icons/circle-check'
   import { workspace as ws } from './workspace.svelte'
   import { destinations, featureFor, openDoc, openFeature, scopeIds, stages, statuses } from './planView'
   import { activeDocument, rulingText, type Feature, type FeatureStatus } from './planning'
@@ -170,7 +169,7 @@
               {const other = $derived(featureFor(id))}
               {#if other}
                 <button class="link item" onclick={() => openFeature(other.id)}>
-                  {#if other.status === 'shipped'}<CircleCheck size={14} class="good"/>{:else}<CirclePause size={14} class="warn"/>{/if}
+                  <Status state={other.status === 'shipped' ? 'done' : 'waiting'} size="dense" decorative/>
                   {featureLabel(other)} · {stages[other.status]}
                 </button>
               {/if}

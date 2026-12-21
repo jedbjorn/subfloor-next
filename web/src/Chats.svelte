@@ -18,7 +18,9 @@
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
   import Deferred from './Deferred.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status } from './lib/ui'
+  import { questionLabel } from './statusMap'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
 
@@ -49,7 +51,7 @@
 
 <WorkspacePage title="Chats" search="Search chats" bind:query panes detail={!inbox}>
   {#snippet info()}
-    {#if activeCount}<span class="accent">{activeCount} active</span>{/if}
+    {#if activeCount}<span class="fact"><Status state="working" size="dense" decorative/>{activeCount} active</span>{/if}
   {/snippet}
   {#snippet actions()}
     <button class="btn" aria-label="Background jobs" title="Background jobs" onclick={() => jobs = true}>
@@ -74,7 +76,8 @@
             {const list = $derived(ws.data!.conversations.filter(t => t.role === role))}
             <button class="role" aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
               <Icon size={16}/>{role}
-              {#if list.some(t => active(t.status))}<span title="Active"></span>{/if}
+              {#if !ws.stale && list.some(questionLabel)}<Status state="you" label="Question for you" size="dense" embedded/>
+              {:else if list.some(t => active(t.status))}<Status state="working" label="Active" size="dense" embedded/>{/if}
             </button>
           {/each}
           {#if ws.data!.is_owner}
@@ -113,13 +116,19 @@
               {const preview = $derived(t.question ?? chatPreview(t.preview))}
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
                 onclick={() => open(t.role, t.id)}>
-                <span>{t.work_ref ? workLabel(t) : t.title}</span>
+                <span class="row head">
+                  <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
+                  {#if questionLabel(t) && !ws.stale}
+                    <Status state="you" label={questionLabel(t)} embedded class={'status ' + t.status}/>
+                  {:else}
+                    <RunStatus status={t.status} embedded/>
+                  {/if}
+                </span>
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
                   {#if inbox}<b class="mono accent">{t.role}</b>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
-                  <Status status={t.status} label={t.live_question_id ? 'Live question' : undefined}/>
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
                 {#if preview && (inbox || t.question)}
@@ -211,7 +220,7 @@
   .role:hover { background: var(--raised) }
   .ops { margin-top: 8px; border-top: 1px solid var(--line) }
   .role[aria-pressed=true] { color: var(--accent); background: var(--selection) }
-  .role span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent) }
+  .role :global(.st), .role :global(.sig) { margin-left: auto }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--dim); font-size: 10px; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
   .mode:hover { color: var(--accent) }
   .history { flex: 1; background: var(--panel) }
@@ -236,6 +245,8 @@
   .item[aria-current] { border-color: var(--edge); background: var(--hover); color: var(--ink) }
   .item small { font-size: 11px; color: var(--dim); font-weight: 400; text-transform: capitalize }
   .item time { margin-left: auto; text-transform: none }
+  .head { align-items: flex-start; gap: 10px }
+  .head :global(.st), .head :global(.sig) { margin-top: 2px }
   .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--muted) }
   section { flex: 1 }
   .chat-info { flex: none }

@@ -18,7 +18,9 @@
   import OperationAnswer from './OperationAnswer.svelte'
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status } from './lib/ui'
+  import { deliveryStates, jobStates } from './statusMap'
   import SaveToDocs from './SaveToDocs.svelte'
   import RoleHandoff from './RoleHandoff.svelte'
   import { sourceReference, turnId } from './roleHandoff'
@@ -193,8 +195,8 @@
             <button class="link" onclick={() => review = run}>
               View {specLabel(source)}{source.feature_id || source.feature_ref ? ' · ' + featureLabel(source.feature_ref) : ''}
             </button>
-            {#if !current}<span class="warn">Historical · Document unavailable</span>
-            {:else if current.revision !== source.revision}<span class="warn">Historical · v{current.revision} is current</span>
+            {#if !current}<Status state="warning" label="Historical · Document unavailable" size="dense" written/>
+            {:else if current.revision !== source.revision}<Status state="warning" label={'Historical · v' + current.revision + ' is current'} size="dense" written/>
             {/if}
           </div>
         {/if}
@@ -209,10 +211,9 @@
               <div class="row wrap receipt">
                 <strong>{item.stage === 'repair' ? 'Repair update' : 'Live update'}
                   {item.stage === 'repair' && item.round ? '· DEV repair ' + (item.round - 1) : item.unit ? '· ' + unitLabel(item.unit, run.delivery?.units) : ''}</strong>
-                <span class={retry ? 'warn' : item.status === 'accepted' ? 'good' : 'dim'}>
-                  {{ pending: 'Queued for ' + provider, sending: 'Sending to ' + provider + '…',
-                    accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}
-                </span>
+                <Status state={deliveryStates[item.status]} live={false}
+                  label={{ pending: 'Queued for ' + provider, sending: 'Sending to ' + provider + '…',
+                    accepted: 'Accepted by ' + provider, missed: 'Not delivered', unconfirmed: 'Delivery unconfirmed' }[item.status]}/>
                 <time class="dim" datetime={at} title={(item.accepted_at ? 'Accepted ' : 'Submitted ') + timestamp(at, true)}>{timestamp(at)}</time>
               </div>
               {item.body}
@@ -231,7 +232,7 @@
           <div class="meta row wrap">
             <span class="row role"><Layers size={15}/>{ws.role}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
-            <Status {...status}/>
+            <RunStatus {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             {#if run.id === turn}<span class="accent">Linked result</span>{/if}
           </div>
         {/if}
@@ -256,7 +257,7 @@
           {const warning = $derived(run.progress.includes('Output warning'))}
           {#if pending}
             <div class="row wrap current">
-              <Status {run} {...status} prominent/>
+              <RunStatus {run} {...status} prominent/>
               <Cancel {run}/>
             </div>
           {:else if run.progress && (!run.answer || warning || ['failed','blocked'].includes(run.status))}
@@ -270,7 +271,8 @@
               {#each run.jobs as command (command.id)}
                 <button class="row" onclick={() => job = command.id} title="View log">
                   <Terminal size={14}/><span class="grow">{reference({ number: command.id, title: command.label }, 'Job')}</span>
-                  <span class={active(command.state) ? 'accent' : command.state === 'succeeded' ? 'good' : 'warn'}>{jobLabel(command)}</span>
+                  <Status state={command.state === 'running' && command.cancel_requested ? 'waiting' : jobStates[command.state]}
+                    label={jobLabel(command)} embedded live={false}/>
                 </button>
               {/each}
               {#if run.wake_on_jobs}<small class="dim">{wakeLabel[run.job_wake]}</small>{/if}
@@ -372,7 +374,6 @@
   .receipt { margin-bottom: 4px }
   .receipt time { margin-left: auto }
   .recovery { margin-top: 6px }
-  .good { color: var(--green) }
   .jobs { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px }
   .jobs button { text-align: left; font-size: 12px; color: var(--soft); border-radius: 7px; padding: 8px; background: var(--canvas); border: 1px solid var(--line) }
   .jobs button:hover { border-color: var(--blue-edge) }

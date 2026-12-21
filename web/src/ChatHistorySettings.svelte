@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import History from '@lucide/svelte/icons/history'
   import { api, historyStats, message } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -55,7 +56,7 @@
           <span>{history.turns} prior {history.turns === 1 ? 'turn' : 'turns'} · {history.compacted - omitted} excerpted · {omitted} omitted</span>
         {/if}
         <div class="row"><span class="grow">Native compaction</span>
-          <span class={{warn: history.native_compacted}}>{history.native_compacted ? 'Reported' : 'None reported'}</span>
+          {#if history.native_compacted}<Status state="warning" label="Reported" size="dense" written/>{:else}<span>None reported</span>{/if}
         </div>
         <div class="row"><span class="grow">Cached input tokens</span><strong>{last?.cached_input_tokens?.toLocaleString() ?? 'Unknown'}</strong></div>
       {:else}

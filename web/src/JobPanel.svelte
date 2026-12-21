@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { jobStates } from './statusMap'
   import { tick, untrack } from 'svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
@@ -167,7 +169,8 @@
 </Dialog>
 
 {#snippet badge(job: Job)}
-  <span class={['state small',active(job.state) ? 'accent' : job.state==='succeeded' ? 'good' : 'warn']}>{jobLabel(job)}</span>
+  <span class="state small"><Status state={job.state === 'running' && job.cancel_requested ? 'waiting' : jobStates[job.state]}
+    label={jobLabel(job)} size="dense" live={false} written/></span>
 {/snippet}
 
 <style>
