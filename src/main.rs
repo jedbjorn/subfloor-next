@@ -5,6 +5,7 @@ mod attention;
 mod auth;
 mod background;
 mod checkin;
+mod components;
 mod connections;
 mod delivery;
 mod diagnostics;
@@ -264,6 +265,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(admin::routes())
         .merge(attention::routes())
         .merge(background::routes())
+        .merge(components::routes())
         .merge(connections::routes())
         .merge(diagnostics::routes())
         .merge(environments::routes())
@@ -373,6 +375,7 @@ async fn daemon() -> Result<()> {
         "another Subfloor daemon controls this database"
     );
     sqlx::migrate!().run(&db).await?;
+    components::seed(&db).await?;
     // Sandboxes bind this copy, so rebuilding the checkout under a running
     // server leaves OpenCode and research working until the next restart.
     if let Err(e) = runner::opencode::pin(&cfg.state) {

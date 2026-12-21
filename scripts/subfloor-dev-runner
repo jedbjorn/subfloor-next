@@ -8,6 +8,7 @@ Never install this runner on a production host or a developer's personal account
 import base64
 import contextlib
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import stat
 import subprocess as sp
 import sys
@@ -30,12 +32,15 @@ SYSTEM = {"Linux": "linux", "Windows": "windows", "Darwin": "macos"}.get(platfor
 SHELL = (shutil.which("pwsh") or shutil.which("powershell")) if SYSTEM == "windows" else "/bin/sh"
 GIT = shutil.which("git")
 MAX_PACK = 64 * 1024 * 1024
-RUNNER_VERSION = "1.0.0"
+MAX_COMPONENT = 512 * 1024 * 1024
+RUNNER_VERSION = "1.1.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1},
-    "windows": {"windows": 1, "revit": 1},
+    "windows": {"windows": 2, "revit": 1},
 }
+VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}")
+DESKTOP_PORT = 8765
 
 
 def capabilities():
@@ -405,9 +410,145 @@ dotnet --version"""
         version = f"Xcode tools / Apple clang {match[1]}"
     if pack == "windows":
         version = f"PowerShell {match[1]} / Git {match[2]}"
+        if desktop_version():
+            version += f" / dos-win-mcp {desktop_version()}"
     if pack == "revit":
         version = f"Revit {revit.parent.name[-4:]} ({match[1]}) / .NET SDK {match[2]}"
     return version if len(version) <= 160 else ""
+
+
+# Desktop control (dos-win-mcp) on a Windows dev account. The server sends a
+# verified installer; this runner checks it again and runs setup in quiet
+# mode. Setup and the tool see only the account's own folders, and no text
+# they print is returned: only versions and fixed words.
+SIGNATURE = """$s = Get-AuthenticodeSignature -LiteralPath $env:SF_COMPONENT
+$s.Status.ToString()
+if ($s.SignerCertificate) {
+  $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+}"""
+
+
+def windows_child_env(root):
+    keep = ("SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "PATH", "LOCALAPPDATA", "APPDATA",
+            "USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "ProgramData", "ProgramFiles",
+            "ProgramFiles(x86)", "CommonProgramFiles", "PUBLIC", "OS", "PROCESSOR_ARCHITECTURE")
+    env = {k: os.environ[k] for k in keep if k in os.environ}
+    env.update(TEMP=str(root), TMP=str(root), POWERSHELL_TELEMETRY_OPTOUT="1", POWERSHELL_UPDATECHECK="Off")
+    return env
+
+
+def desktop_paths():
+    local = Path(os.environ["LOCALAPPDATA"])
+    return local / "dos-win-mcp" / "install.json", local / "Programs" / "dos-win-mcp" / "python" / "python.exe"
+
+
+def desktop_record():
+    """Setup's own record of the install: {"mode", "version", "app", "port"}."""
+    try:
+        record = json.loads(desktop_paths()[0].read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, KeyError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def desktop_version():
+    version = desktop_record().get("version")
+    return version if isinstance(version, str) and VERSION.fullmatch(version) else None
+
+
+def desktop_status(root):
+    """The installed version and whether its service runs, never its text."""
+    version = desktop_version()
+    if not version:
+        return None
+    entry = dict(version=version, desktop="missing", elevated=False)
+    python = desktop_paths()[1]
+    if not python.is_file():
+        return entry
+    command = [str(python), "-I", "-B", "-m", "dos_win_mcp", "service", "status", "--json"]
+    code, output = execute(command, root, windows_child_env(root), limit=16384, timeout=20)
+    lines = [line for line in output.splitlines() if line.startswith("{")]
+    with contextlib.suppress(ValueError, IndexError):
+        status = json.loads(lines[-1])
+        if isinstance(status, dict):
+            entry["desktop"] = "ready" if status.get("state") == "running" else "stopped"
+            entry["elevated"] = status.get("elevated") is True
+    return entry
+
+
+def setup_arguments(setup, log, port=None):
+    """Quiet mode: no tray, no self-update, the service starts at sign-in."""
+    argv = [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MODE=quiet", "/LOG=" + str(log)]
+    if port is not None:
+        argv.append(f"/PORT={int(port)}")
+    return argv
+
+
+def spare_port():
+    """None when the default port is free; otherwise a free loopback port."""
+    with socket.socket() as probe:
+        try:
+            probe.bind(("127.0.0.1", DESKTOP_PORT))
+            return None
+        except OSError:
+            pass
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def first_error(log):
+    with contextlib.suppress(OSError):
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "ERROR:" in line:
+                return line[line.index("ERROR:"):][:200]
+    return ""
+
+
+def install_component(request, root):
+    """Receive, verify and install one component. Never relays setup's text."""
+    result = dict(id=request["id"], version=request["version"])
+    setup = root / "dos-win-mcp-setup.exe"
+    digest = hashlib.sha256()
+    left = request["size"]
+    with setup.open("xb") as out:
+        while left:
+            chunk = sys.stdin.buffer.read(min(left, 1 << 20))
+            if not chunk:
+                break
+            digest.update(chunk)
+            out.write(chunk)
+            left -= len(chunk)
+    if left or sys.stdin.buffer.read(1):
+        return dict(result, outcome="failed", error="incomplete transfer")
+    if digest.hexdigest() != request["sha256"]:
+        return dict(result, outcome="checksum")
+    env = windows_child_env(root)
+    code, output = execute([SHELL, "-NoProfile", "-NonInteractive", "-Command", SIGNATURE], root,
+                           dict(env, SF_COMPONENT=str(setup)), limit=4096, timeout=60)
+    signed = output.strip().splitlines()
+    if code or len(signed) != 2 or signed[0].strip() != "Valid" or signed[1].strip() != request["signer"]:
+        return dict(result, outcome="signer")
+    log = root / "setup.log"
+    port = None if desktop_record() else spare_port()
+    code, _ = execute(setup_arguments(setup, log, port), root, env, limit=4096, timeout=900)
+    outcome = {0: "installed", 7: "busy"}.get(code, "failed")
+    if outcome == "failed":
+        result["error"] = first_error(log) or f"setup exit {code}"
+    entry = desktop_status(root) or {}
+    result.update(outcome=outcome, installed_version=entry.get("version"),
+                  desktop=entry.get("desktop", "missing"), elevated=entry.get("elevated", False))
+    return result
+
+
+def component_request(request):
+    require(SYSTEM == "windows" and set(request) == {
+        "protocol", "operation", "machine", "id", "version", "sha256", "size", "signer"})
+    require(request["id"] == "dos-win-mcp" and type(request["version"]) is str
+            and VERSION.fullmatch(request["version"]) and type(request["sha256"]) is str
+            and re.fullmatch(r"[0-9a-f]{64}", request["sha256"]) and type(request["size"]) is int
+            and 0 < request["size"] <= MAX_COMPONENT and type(request["signer"]) is str
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,&-]{0,99}", request["signer"]))
 
 
 def verify(request, revit, root):
@@ -504,7 +645,7 @@ def main():
     require(len(header)<=65536 and header.endswith(b"\n"))
     request=json.loads(header)
     require(request["protocol"]==1 and request["machine"]==PAIR.read_text().strip())
-    require(request["operation"] in ("status", "verify", "drive", "test"))
+    require(request["operation"] in ("status", "verify", "drive", "test", "component"))
     tools,installs=capabilities()
     versions = PACK_VERSIONS.get(SYSTEM, {})
     # macOS verification still supports both services. Setup tests need a
@@ -524,6 +665,8 @@ def main():
                 and request["pack"] in tests and request["pack"] in tools
                 and request["version"] == versions[request["pack"]])
         require(not sys.stdin.buffer.read(1))
+    if request["operation"] == "component":
+        component_request(request)
     with runner_slot() as free:
         scratch = recover_workspaces() if free else None
         ready=bool(free and SYSTEM and SHELL and GIT and shutil.disk_usage(scratch).free>256*1024*1024)
@@ -532,6 +675,13 @@ def main():
                 "busy":not free,"tools":tools,"live_drive":int(live),
                 "runner_version":RUNNER_VERSION,"pack_versions":versions,"named_checks":1,
                 "test_packs":tests,"setup_test":bool(tests),"revit_years":sorted(installs)}
+        if SYSTEM == "windows" and request["operation"] == "status" and ready:
+            with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
+                entry = desktop_status(Path(tmp))
+            result["components"] = {"dos-win-mcp": entry or dict(version=None, desktop="missing", elevated=False)}
+        if request["operation"] == "component" and ready:
+            with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
+                result["component"] = install_component(request, Path(tmp))
         if request["operation"] == "test" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch) as tmp:
                 observed = test_setup(request["pack"], revit, Path(tmp))

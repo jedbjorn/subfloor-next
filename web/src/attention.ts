@@ -48,6 +48,14 @@ export type Rollup = {
   server: Level
 }
 
+/** What the owner's Server badge describes: test boxes, add-on components or both. */
+export function serverLabel(items: AttentionItem[]) {
+  const server = items.filter(i => i.area === 'server')
+  const boxes = server.some(i => i.source.startsWith('test-box'))
+  const addons = server.some(i => i.source.startsWith('addon-'))
+  return boxes && addons ? 'Server needs a look' : addons ? 'Add-on needs a look' : 'Test box needs a look'
+}
+
 export function rollup(badges: Record<string, ProjectBadge>, items: AttentionItem[]): Rollup {
   const areas: Rollup['areas'] = { connections: 'none', vault: 'none', research: 'none' }
   const activity: Record<string, Level> = {}

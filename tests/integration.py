@@ -1455,6 +1455,10 @@ def exercise(root):
         import testbox
         testbox.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--components" in sys.argv:
+        import components
+        components.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--testbox-ui" in sys.argv:
         import testbox_ui
         testbox_ui.check(sys.modules[__name__], project, fresh)
@@ -1716,6 +1720,9 @@ if __name__=="__main__":
     packs_test = "--packs" in sys.argv or "--packs-ui" in sys.argv
     if packs_test and len(sys.argv) != 2:
         sys.exit("Run the disposable pack fixture separately.")
+    components_test = "--components" in sys.argv
+    if components_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable add-on component fixture separately.")
     diagnostics_test = "--diagnostics" in sys.argv or "--diagnostics-ui" in sys.argv
     if diagnostics_test and len(sys.argv) != 2:
         sys.exit("Run the disposable diagnostics fixture separately.")
@@ -1747,7 +1754,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -1799,12 +1806,18 @@ if __name__=="__main__":
             # window straddles the seven-minute delivery limit.
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
+        # Add-on downloads never leave this machine: a closed loopback port
+        # unless a fixture serves fake releases (--components).
+        env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
         if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
             import testbox
             testbox.install(sys.modules[__name__])
         if packs_test:
             import packs
             packs.install(sys.modules[__name__])
+        if components_test:
+            import components
+            components.install(sys.modules[__name__])
         if fake_maintenance:
             import dependabot
             env.update(SF_GH=str(Path(tmp)/"fixture-dependabot"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))

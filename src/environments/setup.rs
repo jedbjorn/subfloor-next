@@ -196,7 +196,7 @@ fn signature(p: &Pack, v: &Value) -> Value {
     ])
 }
 
-pub(super) async fn save(
+pub(crate) async fn save(
     tx: &mut Tx<'_>,
     machine: &Machine,
     probe: &Value,

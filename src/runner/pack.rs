@@ -79,6 +79,24 @@ pub(super) fn valid_observation(pack: &str, s: &str, year: &str) -> bool {
         ("windows", ["PowerShell", shell, "/", "Git", git]) => {
             version(shell) && version(&git.replace(".windows.", "."))
         }
+        // v2 also names the installed desktop control, when there is one.
+        (
+            "windows",
+            [
+                "PowerShell",
+                shell,
+                "/",
+                "Git",
+                git,
+                "/",
+                "dos-win-mcp",
+                desktop,
+            ],
+        ) => {
+            version(shell)
+                && version(&git.replace(".windows.", "."))
+                && crate::components::catalog::Version::parse(desktop).is_some()
+        }
         ("macos", ["Xcode", "tools", "/", "Apple", "clang", clang]) => version(clang),
         ("revit", ["Revit", found, build, "/", ".NET", "SDK", sdk]) => {
             super::dev::valid_year(found)
@@ -104,6 +122,21 @@ mod tests {
         assert!(valid_observation(
             "windows",
             "PowerShell 7.5.0 / Git 2.50.0.windows.1",
+            ""
+        ));
+        assert!(valid_observation(
+            "windows",
+            "PowerShell 7.5.0 / Git 2.50.0.windows.1 / dos-win-mcp 0.5.0",
+            ""
+        ));
+        assert!(!valid_observation(
+            "windows",
+            "PowerShell 7.5.0 / Git 2.50.0.windows.1 / dos-win-mcp 0.5.0-rc.1",
+            ""
+        ));
+        assert!(!valid_observation(
+            "windows",
+            "PowerShell 7.5.0 / Git 2.50.0.windows.1 / other 0.5.0",
             ""
         ));
         assert!(valid_observation(

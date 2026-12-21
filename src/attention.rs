@@ -165,6 +165,21 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
         .collect()
 }
 
+/// Amber: the installed version keeps working while an add-on component
+/// waits for the owner's Use, cannot be downloaded or was not installed.
+fn component_items(sources: &[&'static str]) -> Vec<Item> {
+    sources
+        .iter()
+        .map(|&source| Item {
+            area: "server",
+            source,
+            level: Level::Amber,
+            until: None,
+            project: None,
+        })
+        .collect()
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -192,6 +207,10 @@ async fn list(
     // Test boxes are the owner's; members see a box's state on its card.
     if owner && let Ok(reasons) = crate::environments::boxes::looks(&app).await {
         items.extend(box_items(&reasons));
+    }
+    // Add-on components are kept by the host; only the owner can act on them.
+    if owner && let Ok(sources) = crate::components::attention(&app).await {
+        items.extend(component_items(&sources));
     }
     Ok(Json(json!({ "items": items })))
 }
@@ -361,6 +380,18 @@ mod tests {
             ]
         );
         assert!(box_items(&[]).is_empty());
+    }
+
+    #[test]
+    fn add_on_components_are_amber() {
+        assert_eq!(
+            levels(&component_items(&["addon-update", "addon-download"])),
+            vec![
+                ("server", "addon-update", Level::Amber),
+                ("server", "addon-download", Level::Amber)
+            ]
+        );
+        assert!(component_items(&[]).is_empty());
     }
 
     #[test]
