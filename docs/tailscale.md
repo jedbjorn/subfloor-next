@@ -159,7 +159,7 @@ Automatic Linux installation pins the bundled executable. If a later server rele
 
 ## 4. Pair the dev runner
 
-Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. Project code runs under this account. Keep production credentials and private files off it.
+Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. The machine joins your tailnet tagged `tag:sf-test`; Subfloor refuses untagged and production devices. Project code runs under this account. Keep production credentials and private files off it.
 
 - On Linux or macOS, install the executable `scripts/subfloor-dev-runner` on the account's non-interactive SSH PATH.
 - On Windows, put both `scripts/subfloor-dev-runner` and `scripts/subfloor-dev-runner.cmd` in the same directory on PATH. Ensure `python`, Git and PowerShell are available.
