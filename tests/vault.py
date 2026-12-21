@@ -111,6 +111,7 @@ def check(h, project, fresh):
     clean(json.dumps(turned), "rotate")
     assert turned["version"] == 2 and turned["hint"] == OPENAI_NEW[-4:]
     assert turned["previous_hint"] == OPENAI[-4:] and turned["fingerprint"] != openai["fingerprint"]
+    assert turned["rotated_at"] == entry("OpenAI")["rotated_at"]
     error(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, 409)
     row = entry("OpenAI")
     assert row["version"] == 2 and row["rotated_at"] and row["previous_hint"] == OPENAI[-4:]

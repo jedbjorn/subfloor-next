@@ -229,7 +229,7 @@ impl Vault {
                 sealed=$2, hint=$3, fingerprint=$4, version=$5, rotated_at=now(),
                 check_status=NULL, checked_at=NULL
              WHERE id=$1
-             RETURNING rotated_at::text, previous_hint"
+             RETURNING to_jsonb(rotated_at), previous_hint"
         ))
         .bind(id)
         .bind(&sealed)
@@ -238,7 +238,7 @@ impl Vault {
         .bind(next)
         .fetch_one(&mut *tx)
         .await?;
-        let (rotated_at, previous_hint): (String, Option<String>) = (row.get(0), row.get(1));
+        let (rotated_at, previous_hint): (Value, Option<String>) = (row.get(0), row.get(1));
         event(&mut tx, Some(id), "rotate", remote).await?;
         tx.commit().await?;
         drop(guard);
