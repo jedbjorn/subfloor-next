@@ -406,7 +406,7 @@ def trial(candidate, home, first, old_pid, opener):
         assert not marker.exists() and api("state")["projects"][0]["id"] == project
         launch(candidate, "trial stop", env, "already contains other data")
         launch(candidate, "trial cli projects", env, "already contains other data")
-        assert json.loads(launch(candidate, "status", keep).stdout)["running"] == 0
+        assert json.loads(launch(candidate, "status --json", keep).stdout)["running"] == 0
         launch(candidate, "stop", keep)
         launch(candidate, "trial", env, "already contains other data")
         launch(candidate, "trial desktop", env, "already contains other data")
@@ -543,7 +543,7 @@ env -0 > "$HOME/client-env"''')
         launch(candidate, "desktop", dict(first, SF_TRIAL_PORT=second["SF_PORT"]))
         assert not (home / "client-flags").read_text().strip()
         assert (home / "client").read_text().strip() == f"http://127.0.0.1:{first['SF_PORT']}/"
-        assert json.loads(launch(candidate, "status", first).stdout)["running"] == 0
+        assert json.loads(launch(candidate, "status --json", first).stdout)["running"] == 0
         verify(candidate, first, current)
 
         # A port conflict must fail before even initializing a second database.

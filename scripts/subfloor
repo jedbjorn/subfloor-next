@@ -44,6 +44,7 @@ if [[ $action == trial ]]; then
     action=${2:-start}
     if [[ $action == cli ]]; then
         if [[ -z ${3:-} ]]; then echo 'Usage: scripts/subfloor trial cli COMMAND ...' >&2; exit 2; fi
+    elif [[ $action == status && ${3:-} == --json && $# == 3 ]]; then :
     elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|install|status|stop)$ ]]; then
         echo 'Usage: scripts/subfloor trial [start|desktop|install|status|stop] or trial cli COMMAND ...' >&2
         exit 2
@@ -121,13 +122,17 @@ PG
         # pg_ctl invokes a shell for -o, so pass the path via the environment.
         export SF_PG_SOCKET="$socket"
         started_db=true
-        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET"' -w start 9<&-
+        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET"' -w start 9<&- >/dev/null
     fi
     export PGHOST="$socket" PGPORT=5432 PGUSER="$(id -un)"
     export SF_DATABASE_URL="postgresql:///postgres"
 }
+stopped=()
 stop_db() {
-    if "$local_db" && pg_ctl -D "$pgdata" status &>/dev/null; then pg_ctl -D "$pgdata" -m fast -w stop; fi
+    if "$local_db" && pg_ctl -D "$pgdata" status &>/dev/null; then
+        pg_ctl -D "$pgdata" -m fast -w stop >/dev/null
+        stopped+=(database)
+    fi
 }
 pidfile="$SF_STATE/subfloord.pid"
 check_daemon() {
@@ -212,6 +217,7 @@ stop_daemon() {
         kill -TERM "$pid"
         for _ in {1..180}; do if [[ ! -e /proc/$pid/exe ]]; then break; fi; sleep .1; done
         if [[ -e /proc/$pid/exe ]]; then refuse "Still shutting down"; fi
+        stopped+=(host)
     fi
     if [[ -f "$pidfile" ]]; then unlink "$pidfile"; fi
 }
@@ -311,13 +317,31 @@ case "$action" in
     serve) start_db; exec "$SF_HOST" 9<&- ;;
     db) start_db ;;
     status)
-        if "$trial" || [[ -s "$pidfile" ]]; then check_daemon || refuse "Daemon is not running."; fi
-        status; echo ;;
+        what="Subfloor"
+        if "$trial"; then what="The trial"; fi
+        if "$trial" || [[ -s "$pidfile" ]]; then check_daemon || refuse "$what is not running."; fi
+        counts=$(status) || refuse "$what is not running."
+        # One line for people; --json keeps the activity counts for scripts.
+        if [[ ${!#} == --json ]]; then echo "$counts"; exit 0; fi
+        python3 -IS - "$counts" "http://127.0.0.1:$SF_PORT" "$what" <<'PY'
+import json, sys
+counts = json.loads(sys.argv[1])
+print(f"{sys.argv[3]} is running at {sys.argv[2]}: {counts['running']} running, {counts['action_needed']} need action.")
+PY
+        ;;
     stop)
         if "$trial" && ! check_daemon && [[ -s "$pgdata/postmaster.pid" ]]; then
             trial_port_free || refuse "Missing trial PID while port $SF_PORT is in use. Check $pidfile."
         fi
         stop_daemon
-        stop_db ;;
+        stop_db
+        what="Subfloor"
+        if "$trial"; then what="the trial"; fi
+        case "${stopped[*]}" in
+            "host database") echo "Stopped $what and its database." ;;
+            host) echo "Stopped $what." ;;
+            database) echo "Stopped $what's database." ;;
+            *) echo "${what^} was not running." ;;
+        esac ;;
     *) echo 'Usage: scripts/subfloor [setup|start|install|desktop|cli|serve|status|stop|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac
