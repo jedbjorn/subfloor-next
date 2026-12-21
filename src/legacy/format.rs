@@ -1,7 +1,7 @@
 //! Closed, versioned schema. Reject malformed or extra data even if the
 //! producer is a hand-edited copy, including missing nullable fields.
 use super::Rows;
-use crate::{Api, bad};
+use crate::{Api, ApiError, bad};
 use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
@@ -13,6 +13,25 @@ use uuid::Uuid;
 const MAX_ID: i64 = (1 << 53) - 1;
 const MAX_DOC: usize = 1024 * 1024;
 const MAX_NOTE: usize = 16 * 1024;
+const MAX_TITLE: usize = 240;
+const MAX_DATE: usize = 1024;
+// Room for Markdown in one document, leaving space for its heading and a
+// pointer to the next part.
+const ROOM: usize = MAX_DOC - 1024;
+// What the exporter or this importer changed so a v1 value fits Next.
+const CHANGES: [&str; 10] = [
+    "empty",
+    "shortened",
+    "spaces",
+    "renamed",
+    "replaced",
+    "as_text",
+    "reset",
+    "relinked",
+    "moved",
+    "split",
+];
+const KINDS: [&str; 6] = ["stream", "feature", "document", "decision", "flag", "task"];
 
 // serde's normal struct decoder also accepts positional arrays. Require
 // named keys, and bound each collection *during* decoding.
@@ -37,7 +56,17 @@ fn object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<T, D::
     Object(PhantomData).deserialize(d)
 }
 fn list<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Vec<T>, D::Error> {
-    struct List<T>(PhantomData<T>);
+    up_to(d, 10_000)
+}
+// Several changes can apply to one record, so this list may be longer.
+fn changes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Conversion>, D::Error> {
+    up_to(d, 100_000)
+}
+fn up_to<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+    max: usize,
+) -> Result<Vec<T>, D::Error> {
+    struct List<T>(PhantomData<T>, usize);
     impl<'de, T: Deserialize<'de>> Visitor<'de> for List<T> {
         type Value = Vec<T>;
         fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -46,7 +75,7 @@ fn list<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Vec<T>, 
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
             let mut rows = Vec::new();
             while let Some(row) = seq.next_element_seed(Object(PhantomData))? {
-                if rows.len() == 10_000 {
+                if rows.len() == self.1 {
                     return Err(de::Error::custom("Too many records"));
                 }
                 rows.push(row);
@@ -54,7 +83,7 @@ fn list<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Vec<T>, 
             Ok(rows)
         }
     }
-    d.deserialize_seq(List(PhantomData))
+    d.deserialize_seq(List(PhantomData, max))
 }
 
 #[derive(Deserialize)]
@@ -80,6 +109,18 @@ struct File {
     flags: Vec<Flag>,
     #[serde(deserialize_with = "list")]
     tasks: Vec<Task>,
+    // Optional: files from earlier exporters, or with nothing to report,
+    // have no list.
+    #[serde(default, deserialize_with = "changes")]
+    conversions: Vec<Conversion>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Conversion {
+    kind: String,
+    id: i64,
+    field: String,
+    change: String,
 }
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -117,7 +158,7 @@ struct Feature {
     title: String,
     summary: String,
     status: String,
-    sort_order: i32,
+    sort_order: i64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -250,24 +291,109 @@ impl Ids {
 fn bounded(value: &str, max: usize) -> bool {
     value.len() <= max && !value.contains('\0')
 }
+// Long text has no field limit of its own: the 16 MiB file bounds it, and
+// what does not fit a Next field moves to linked docs.
+fn clean(value: &str) -> bool {
+    !value.contains('\0')
+}
 fn title(value: &str) -> bool {
-    bounded(value, 240) && !value.trim().is_empty()
+    bounded(value, MAX_TITLE) && !value.trim().is_empty()
 }
 fn date(value: &Option<String>) -> bool {
-    value.as_ref().is_none_or(|v| bounded(v, 128))
+    value.as_ref().is_none_or(|v| bounded(v, MAX_DATE))
 }
-// Title within Next's 240-byte limit and Markdown body for a long flag.
-fn flag_text(id: i64, title: &str, text: &str) -> Api<(String, String)> {
-    let mut name = format!("V1 flag #{id} · {title}");
-    if name.len() > 240 {
-        name.truncate(name.floor_char_boundary(237));
-        name.push('…');
+const TITLE: &str = "title must be 1 to 240 bytes";
+// Name the record and what is wrong, never the text: it may be private.
+fn invalid(kind: &str, id: i64, problem: &str) -> ApiError {
+    bad(&format!(
+        "v1 {kind} #{id}: {problem}. Export again with the current subfloor-v1-export, or fix that record in the reviewed copy."
+    ))
+}
+fn need(ok: bool, kind: &str, id: i64, problem: &str) -> Api<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(invalid(kind, id, problem))
     }
-    let body = format!("# {name}\n\n{text}\n");
-    if body.len() > MAX_DOC {
-        return Err(bad(&format!("Flag #{id} exceeds the 1 MiB text limit.")));
+}
+// A title within Next's limit, ending with an ellipsis when cut.
+fn shorten(text: &str, room: usize) -> String {
+    if text.len() <= room {
+        return text.to_owned();
     }
-    Ok((body, name))
+    let mut cut = text[..text.floor_char_boundary(room - '…'.len_utf8())].to_owned();
+    cut.push('…');
+    cut
+}
+fn part_title(name: &str, part: usize, parts: usize) -> String {
+    if parts == 1 {
+        return shorten(name, MAX_TITLE);
+    }
+    let suffix = format!(" (part {part} of {parts})");
+    shorten(name, MAX_TITLE - suffix.len()) + &suffix
+}
+// Markdown in parts that fit one document, split at a line break where one
+// is near. Every part is a slice of the text, so nothing is lost.
+fn pages(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while rest.len() > ROOM {
+        let mut end = rest.floor_char_boundary(ROOM);
+        if let Some(line) = rest[..end].rfind('\n').filter(|&at| at >= end / 2) {
+            end = line + 1;
+        }
+        parts.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    parts.push(rest);
+    parts
+}
+fn next_part(title: &str) -> String {
+    format!("\n\n… Continued in \"{title}\".")
+}
+
+#[derive(Default)]
+struct Changes(HashMap<(String, i64), Vec<String>>);
+impl Changes {
+    fn add(&mut self, kind: &str, id: i64, field: &str, change: &str) {
+        let list = self.0.entry((kind.to_owned(), id)).or_default();
+        let entry = format!("{field}:{change}");
+        if !list.contains(&entry) {
+            list.push(entry);
+        }
+    }
+}
+
+impl Rows {
+    // Next keeps a flag, purpose, summary or decision within 16 KiB. Keep
+    // the complete text in linked docs. Return the shortened field and the
+    // number of docs added.
+    fn linked(&mut self, feature: Option<Uuid>, name: &str, text: &str) -> (String, usize) {
+        let parts = pages(text);
+        let titles: Vec<_> = (1..=parts.len())
+            .map(|n| part_title(name, n, parts.len()))
+            .collect();
+        for (n, part) in parts.iter().enumerate() {
+            let more = titles.get(n + 1).map(|t| next_part(t)).unwrap_or_default();
+            self.documents.push(
+                json!({"id":Uuid::new_v4(),"feature_id":feature,"title":titles[n],
+                "kind":"doc","revision":1,"body":format!("# {}\n\n{part}\n{more}", titles[n]),
+                "retired":false,"frozen":false}),
+            );
+        }
+        let note = if parts.len() == 1 {
+            format!("\n\n… Full v1 text in the document \"{}\".", titles[0])
+        } else {
+            format!(
+                "\n\n… Full v1 text in {} documents, starting with \"{}\".",
+                parts.len(),
+                titles[0]
+            )
+        };
+        let mut short = text[..text.floor_char_boundary(MAX_NOTE - note.len())].to_owned();
+        short.push_str(&note);
+        (short, parts.len())
+    }
 }
 
 pub(super) fn decode(bytes: &[u8], activate: bool, preview: bool) -> Api<Rows> {
@@ -313,7 +439,7 @@ impl File {
         let documents = Ids::new(self.documents.iter().map(|s| s.id), "document")?;
         let decisions = Ids::new(self.decisions.iter().map(|s| s.id), "decision")?;
         let flags = Ids::new(self.flags.iter().map(|s| s.id), "flag")?;
-        Ids::new(self.tasks.iter().map(|s| s.id), "task")?;
+        let tasks = Ids::new(self.tasks.iter().map(|s| s.id), "task")?;
         features.dag(
             self.blockers.iter().map(|b| (b.feature_id, b.blocker_id)),
             "blocker",
@@ -334,30 +460,64 @@ impl File {
             self.flags.iter().filter_map(|f| Some((f.id, f.parent_id?))),
             "flag parent",
         )?;
+        // The exporter's changes, checked against the records they describe.
+        let mut changes = Changes::default();
+        for c in &self.conversions {
+            let ids = [&streams, &features, &documents, &decisions, &flags, &tasks];
+            let known = KINDS
+                .iter()
+                .position(|k| *k == c.kind)
+                .is_some_and(|n| ids[n].0.contains_key(&c.id));
+            if !known
+                || !CHANGES.contains(&c.change.as_str())
+                || c.field.is_empty()
+                || c.field.len() > 32
+                || !c.field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            {
+                return Err(bad(
+                    "Invalid change list in the knowledge file. Export it again.",
+                ));
+            }
+            changes.add(&c.kind, c.id, &c.field, &c.change);
+        }
 
         let superseded: HashSet<_> = self.decisions.iter().filter_map(|d| d.supersedes).collect();
-        if self.decisions.len() - superseded.len() > 500 {
-            return Err(bad(
-                "Next can display up to 500 current decisions. Review the decision list before importing.",
-            ));
+        let current = self.decisions.len() - superseded.len();
+        if current > 500 {
+            return Err(bad(&format!(
+                "This file has {current} current decisions. Next takes up to 500 in one import. Retire or supersede some in v1 and export again."
+            )));
         }
         let mut rows = Rows::default();
         let mut names = HashSet::new();
         for s in &self.streams {
-            if !title(&s.name)
-                || !names.insert(s.name.trim().to_lowercase())
-                || !bounded(&s.purpose, MAX_NOTE)
-                || !bounded(&s.standing, MAX_NOTE)
-                || !matches!(s.status.as_str(), "active" | "inactive" | "paused")
-            {
-                return Err(bad(&format!("Invalid stream #{} or duplicate name.", s.id)));
-            }
+            let check = |ok, problem| need(ok, "stream", s.id, problem);
+            check(title(&s.name), "name must be 1 to 240 bytes")?;
+            check(
+                names.insert(s.name.trim().to_lowercase()),
+                "name repeats another stream's name",
+            )?;
+            check(
+                clean(&s.purpose) && clean(&s.standing),
+                "purpose or standing holds a NUL character",
+            )?;
+            check(
+                matches!(s.status.as_str(), "active" | "inactive" | "paused"),
+                "status must be active, inactive or paused",
+            )?;
             let mut purpose = s.purpose.clone();
             if s.status != "active" {
                 write!(purpose, "\n\nV1 status: {}", s.status).unwrap();
             }
             if !s.standing.is_empty() {
                 write!(purpose, "\n\nV1 standing (reference):\n{}", s.standing).unwrap();
+            }
+            if purpose.len() > MAX_NOTE {
+                let docs;
+                (purpose, docs) =
+                    rows.linked(None, &format!("V1 stream #{} · {}", s.id, s.name), &purpose);
+                rows.extra += docs;
+                changes.add("stream", s.id, "purpose", "moved");
             }
             let id = streams.get(s.id)?;
             rows.streams
@@ -372,9 +532,11 @@ impl File {
             rows.blockers.push(json!({"feature_id":features.get(b.feature_id)?,"blocker_id":features.get(b.blocker_id)?}));
         }
         for f in &self.features {
-            if !title(&f.title)
-                || !bounded(&f.summary, MAX_NOTE)
-                || !matches!(
+            let check = |ok, problem| need(ok, "feature", f.id, problem);
+            check(title(&f.title), TITLE)?;
+            check(clean(&f.summary), "summary holds a NUL character")?;
+            check(
+                matches!(
                     f.status.as_str(),
                     "brainstorm"
                         | "in_progress"
@@ -383,14 +545,28 @@ impl File {
                         | "long_term"
                         | "shipped"
                         | "retired"
-                )
-            {
-                return Err(bad(&format!("Invalid feature #{}.", f.id)));
-            }
+                ),
+                "status is not a roadmap horizon",
+            )?;
+            check(
+                (-MAX_ID..=MAX_ID).contains(&f.sort_order),
+                "sort order is out of range",
+            )?;
             let id = features.get(f.id)?;
+            let mut summary = f.summary.clone();
+            if summary.len() > MAX_NOTE {
+                let docs;
+                (summary, docs) = rows.linked(
+                    Some(id),
+                    &format!("V1 feature #{} · {}", f.id, f.title),
+                    &summary,
+                );
+                rows.extra += docs;
+                changes.add("feature", f.id, "summary", "moved");
+            }
             rows.features.push(
                 json!({"id":id,"stream_id":streams.link(f.stream_id)?,"title":f.title,
-                "summary":f.summary,"criteria":"","status":f.status,"revision":1}),
+                "summary":summary,"criteria":"","status":f.status,"revision":1}),
             );
             rows.items.push(json!({"id":id,"kind":"feature","source_id":f.id,"title":f.title,"status":f.status,
                 "stream_id":f.stream_id,"sort_order":f.sort_order,"blockers":blockers.remove(&f.id).unwrap_or_default()}));
@@ -398,24 +574,50 @@ impl File {
         let mut doc_features = HashMap::new();
         let mut lineages = HashSet::new();
         for d in &self.documents {
-            if !title(&d.title)
-                || !bounded(&d.body, MAX_DOC)
-                || !matches!(d.kind.as_str(), "spec" | "doc")
-                || !(1..=MAX_ID).contains(&d.seq)
-                || (d.feature_id.is_some() && !lineages.insert((d.feature_id, &d.kind, d.seq)))
-                || !date(&d.frozen_date)
-                || !date(&d.retired_date)
-                || (d.superseded_by.is_some() && !d.retired)
-            {
-                return Err(bad(&format!(
-                    "Invalid v1 document #{}. Check the status, version, title and 1 MiB Markdown limit.",
-                    d.id
-                )));
-            }
+            let check = |ok, problem| need(ok, "document", d.id, problem);
+            check(title(&d.title), TITLE)?;
+            check(clean(&d.body), "text holds a NUL character")?;
+            check(
+                matches!(d.kind.as_str(), "spec" | "doc"),
+                "kind must be spec or doc",
+            )?;
+            check(
+                (-MAX_ID..=MAX_ID).contains(&d.seq),
+                "sequence is out of range",
+            )?;
+            check(
+                d.feature_id.is_none() || lineages.insert((d.feature_id, &d.kind, d.seq)),
+                "sequence repeats another document's in the same feature",
+            )?;
+            check(
+                date(&d.frozen_date) && date(&d.retired_date),
+                "a date is over 1 KiB",
+            )?;
+            check(
+                d.superseded_by.is_none() || d.retired,
+                "has a successor but is not retired",
+            )?;
             let id = documents.get(d.id)?;
+            let feature = features.link(d.feature_id)?;
             doc_features.insert(d.id, d.feature_id);
-            rows.documents.push(json!({"id":id,"feature_id":features.link(d.feature_id)?,"title":d.title,"kind":d.kind,
-                "revision":1,"body":d.body,"retired":d.retired,"frozen":d.frozen}));
+            // Next edits and renders one document within 1 MiB. Longer v1
+            // Markdown continues in numbered parts with the same state.
+            let parts = pages(&d.body);
+            let titles: Vec<_> = (1..=parts.len())
+                .map(|n| part_title(&d.title, n, parts.len()))
+                .collect();
+            let more = |n: usize| titles.get(n + 1).map(|t| next_part(t)).unwrap_or_default();
+            rows.documents.push(json!({"id":id,"feature_id":feature,"title":titles[0],"kind":d.kind,
+                "revision":1,"body":format!("{}{}", parts[0], more(0)),"retired":d.retired,"frozen":d.frozen}));
+            for (n, part) in parts.iter().enumerate().skip(1) {
+                rows.documents.push(json!({"id":Uuid::new_v4(),"feature_id":feature,"title":titles[n],
+                    "kind":"doc","revision":1,"body":format!("# {}\n\n{part}{}", titles[n], more(n)),
+                    "retired":d.retired,"frozen":d.frozen}));
+            }
+            if parts.len() > 1 {
+                rows.extra += parts.len() - 1;
+                changes.add("document", d.id, "body", "split");
+            }
             let status = if d.retired {
                 "retired"
             } else if d.frozen {
@@ -430,21 +632,23 @@ impl File {
         // A run takes at most 20 linked active decisions within 16 KiB.
         let mut context = HashMap::<i64, (usize, usize)>::new();
         for d in &self.decisions {
-            if d.decision.trim().is_empty()
-                || !bounded(&d.decision, MAX_NOTE)
-                || !bounded(&d.rationale, MAX_NOTE)
-                || !matches!(d.priority.as_str(), "M" | "m")
-                || !bounded(&d.decision_date, 128)
-            {
-                return Err(bad(&format!("Invalid decision #{}.", d.id)));
-            }
+            let check = |ok, problem| need(ok, "decision", d.id, problem);
+            check(!d.decision.trim().is_empty(), "text is empty")?;
+            check(
+                clean(&d.decision) && clean(&d.rationale),
+                "text or rationale holds a NUL character",
+            )?;
+            check(
+                matches!(d.priority.as_str(), "M" | "m"),
+                "priority must be M or m",
+            )?;
+            check(bounded(&d.decision_date, MAX_DATE), "date is over 1 KiB")?;
             documents.link(d.document_id)?;
             let doc_feature = d.document_id.and_then(|id| doc_features[&id]);
+            // v1 stores both links without comparing them. The named
+            // feature wins; the document link stays in the receipt.
             if d.feature_id.is_some() && doc_feature.is_some() && doc_feature != d.feature_id {
-                return Err(bad(&format!(
-                    "Decision #{} and its document refer to different features.",
-                    d.id
-                )));
+                changes.add("decision", d.id, "feature_id", "relinked");
             }
             // A document-only decision inherits its document's feature.
             // Retain both the original and the effective link in the map.
@@ -461,6 +665,12 @@ impl File {
             let mut body = d.decision.clone();
             if !d.rationale.is_empty() {
                 write!(body, "\n\nRationale: {}", d.rationale).unwrap();
+            }
+            if body.len() > MAX_NOTE {
+                let docs;
+                (body, docs) = rows.linked(feature, &format!("V1 decision #{}", d.id), &body);
+                rows.extra += docs;
+                changes.add("decision", d.id, "decision", "moved");
             }
             if let Some(fid) = linked_feature
                 && !superseded.contains(&d.id)
@@ -491,15 +701,20 @@ impl File {
         }
         let mut overflow = 0;
         for f in &self.flags {
-            if !title(&f.title)
-                || !bounded(&f.body, MAX_DOC)
-                || !bounded(&f.resolution_notes, MAX_DOC)
-                || !matches!(f.priority.as_str(), "High" | "Medium" | "Low")
-                || !bounded(&f.created_date, 128)
-                || !date(&f.resolved_date)
-            {
-                return Err(bad(&format!("Invalid flag #{}.", f.id)));
-            }
+            let check = |ok, problem| need(ok, "flag", f.id, problem);
+            check(title(&f.title), TITLE)?;
+            check(
+                clean(&f.body) && clean(&f.resolution_notes),
+                "text or resolution notes hold a NUL character",
+            )?;
+            check(
+                matches!(f.priority.as_str(), "High" | "Medium" | "Low"),
+                "priority must be High, Medium or Low",
+            )?;
+            check(
+                bounded(&f.created_date, MAX_DATE) && date(&f.resolved_date),
+                "a date is over 1 KiB",
+            )?;
             let id = flags.get(f.id)?;
             let feature = features.link(f.feature_id)?;
             let mut body = f.body.clone();
@@ -509,15 +724,11 @@ impl File {
             if body.len() > MAX_NOTE {
                 // v1 flags can hold pasted logs. Next edits a flag within
                 // 16 KiB, so the complete text moves to a linked document.
-                let (doc, name) = flag_text(f.id, &f.title, &body)?;
-                let note = format!("\n\n… Full v1 text in the document \"{name}\".");
-                body.truncate(body.floor_char_boundary(MAX_NOTE - note.len()));
-                body.push_str(&note);
-                rows.documents.push(
-                    json!({"id":Uuid::new_v4(),"feature_id":feature,"title":name,
-                    "kind":"doc","revision":1,"body":doc,"retired":false,"frozen":false}),
-                );
-                overflow += 1;
+                let docs;
+                (body, docs) =
+                    rows.linked(feature, &format!("V1 flag #{} · {}", f.id, f.title), &body);
+                overflow += docs;
+                changes.add("flag", f.id, "body", "moved");
             }
             rows.flags
                 .push(json!({"id":id,"feature_id":feature,"title":f.title,
@@ -530,39 +741,53 @@ impl File {
             );
         }
         let titles: HashMap<_, _> = self.documents.iter().map(|d| (d.id, &d.title)).collect();
-        let mut checklists = BTreeMap::new();
+        // Per source document: checklist title, Markdown, and where each
+        // task's entry starts, so a split list still links every task.
+        let mut checklists = BTreeMap::<i64, (String, String, Vec<(usize, usize)>)>::new();
         let mut positions = HashSet::new();
         self.tasks.sort_by_key(|t| (t.document_id, t.seq, t.id));
         for t in &self.tasks {
-            if doc_features.get(&t.document_id) != Some(&Some(t.feature_id))
-                || !title(&t.title)
-                || !positions.insert((t.document_id, t.seq))
-                || !(0..=MAX_ID).contains(&t.seq)
-                || !bounded(&t.description, MAX_NOTE)
-                || !bounded(&t.resolution_notes, MAX_NOTE)
-                || !matches!(
+            let check = |ok, problem| need(ok, "task", t.id, problem);
+            check(
+                doc_features.contains_key(&t.document_id),
+                "document is not in the file",
+            )?;
+            features.get(t.feature_id)?;
+            check(title(&t.title), TITLE)?;
+            check(
+                (-MAX_ID..=MAX_ID).contains(&t.seq),
+                "sequence is out of range",
+            )?;
+            check(
+                positions.insert((t.document_id, t.seq)),
+                "sequence repeats another task's in the same document",
+            )?;
+            check(
+                clean(&t.description) && clean(&t.resolution_notes),
+                "description or resolution notes hold a NUL character",
+            )?;
+            check(
+                matches!(
                     t.status.as_str(),
                     "pending" | "in_progress" | "done" | "cancelled"
-                )
-                || !date(&t.completed_date)
-            {
-                return Err(bad(&format!(
-                    "Invalid task #{}. Check the linked document and feature.",
-                    t.id
-                )));
+                ),
+                "status must be pending, in_progress, done or cancelled",
+            )?;
+            check(date(&t.completed_date), "completion date is over 1 KiB")?;
+            // v1 stores both links without comparing them. The checklist
+            // follows the document; the task's feature stays in the receipt.
+            if doc_features[&t.document_id] != Some(t.feature_id) {
+                changes.add("task", t.id, "feature_id", "relinked");
             }
-            let (id, _, body) = checklists.entry(t.document_id).or_insert_with(|| {
-                let mut title = format!(
+            let (_, body, starts) = checklists.entry(t.document_id).or_insert_with(|| {
+                let title = format!(
                     "Tasks from v1 document #{} · {}",
                     t.document_id, titles[&t.document_id]
                 );
                 let body = format!("# {title}\n");
-                if title.len() > 240 {
-                    title.truncate(title.floor_char_boundary(237));
-                    title.push('…');
-                }
-                (Uuid::new_v4(), title, body)
+                (title, body, Vec::new())
             });
+            starts.push((rows.items.len(), body.len()));
             let check = match t.status.as_str() {
                 "done" => "[x] ",
                 "cancelled" => "",
@@ -580,26 +805,57 @@ impl File {
             if !t.resolution_notes.is_empty() {
                 writeln!(body, "\nResolution: {}", t.resolution_notes).unwrap();
             }
-            if body.len() > MAX_DOC {
-                return Err(bad(&format!(
-                    "Checklist for document #{} exceeds 1 MiB.",
-                    t.document_id
-                )));
-            }
-            rows.items.push(json!({"id":id,"kind":"task","source_id":t.id,"title":t.title,"status":t.status,
+            rows.items.push(json!({"id":null,"kind":"task","source_id":t.id,"title":t.title,"status":t.status,
                 "feature_id":t.feature_id,"document_id":t.document_id,"seq":t.seq,"completed_date":t.completed_date}));
         }
-        for (doc, (id, title, body)) in &checklists {
-            rows.documents.push(
-                json!({"id":id,"feature_id":features.link(doc_features[doc])?,
-                "title":title,"kind":"doc",
-                "revision":1,"body":body,"retired":false,"frozen":false}),
-            );
+        let mut lists = 0;
+        for (doc, (title, body, starts)) in &checklists {
+            let feature = features.link(doc_features[doc])?;
+            let parts = pages(body);
+            let names: Vec<_> = (1..=parts.len())
+                .map(|n| part_title(title, n, parts.len()))
+                .collect();
+            let mut ids = Vec::new();
+            let mut end = 0;
+            for (n, part) in parts.iter().enumerate() {
+                let id = Uuid::new_v4();
+                let more = names.get(n + 1).map(|t| next_part(t)).unwrap_or_default();
+                // The first part already starts with the list's heading.
+                let head = if n == 0 {
+                    String::new()
+                } else {
+                    format!("# {}\n", names[n])
+                };
+                rows.documents.push(json!({"id":id,"feature_id":feature,"title":names[n],"kind":"doc",
+                    "revision":1,"body":format!("{head}{part}{more}"),"retired":false,"frozen":false}));
+                end += part.len();
+                ids.push((end, id));
+            }
+            for (item, start) in starts {
+                let part = ids.partition_point(|(end, _)| end <= start);
+                rows.items[*item]["id"] = json!(ids[part].1);
+            }
+            if parts.len() > 1 {
+                changes.add("document", *doc, "tasks", "split");
+            }
+            lists += parts.len();
         }
         if rows.items.is_empty() {
             return Err(bad(
                 "No project knowledge in this export. Check the backup and selected project.",
             ));
+        }
+        let mut changed = 0;
+        for item in &mut rows.items {
+            let key = (
+                item["kind"].as_str().unwrap().to_owned(),
+                item["source_id"].as_i64().unwrap(),
+            );
+            if let Some(mut list) = changes.0.remove(&key) {
+                list.sort();
+                item["changes"] = json!(list);
+                changed += 1;
+            }
         }
         if preview {
             for item in &mut rows.items {
@@ -620,7 +876,7 @@ impl File {
                 "decisions":self.decisions.len(),"superseded":superseded.len(),
                 "flags":self.flags.len(),"open_flags":self.flags.iter().filter(|f|!f.resolved).count(),
                 "tasks":self.tasks.len(),"unfinished_tasks":self.tasks.iter().filter(|t| matches!(t.status.as_str(),"pending"|"in_progress")).count(),
-                "checklists":checklists.len(),"flag_documents":overflow,
+                "checklists":lists,"flag_documents":overflow,"extra_documents":rows.extra,"changed":changed,
                 "crowded_features":context.values().filter(|(n,b)| *n>20 || *b>16384).count()}});
         Ok(rows)
     }
@@ -694,8 +950,131 @@ mod tests {
         assert_eq!(rows.summary["counts"]["flag_documents"], 1);
         assert_eq!(rows.summary["counts"]["documents"], 0);
         assert_eq!(rows.summary["counts"]["crowded_features"], 0);
-        let huge = "x".repeat(MAX_DOC + 1);
-        assert!(decode(&file(json!([flag(9, huge, "")])), false, true).is_err());
+        assert_eq!(rows.summary["counts"]["changed"], 1);
+        let flag_item = rows.items.iter().find(|i| i["kind"] == "flag").unwrap();
+        assert_eq!(flag_item["changes"], json!(["body:moved"]));
+        // Past Next's 1 MiB document limit, the text continues in parts.
+        let huge = "log line ü\n".repeat(MAX_DOC / 8);
+        let Ok(rows) = decode(&file(json!([flag(9, huge.clone(), "")])), false, true) else {
+            panic!("a long flag is kept, not refused");
+        };
+        assert_eq!(rows.summary["counts"]["flag_documents"], 2);
+        let parts: Vec<_> = rows
+            .documents
+            .iter()
+            .map(|d| d["body"].as_str().unwrap())
+            .collect();
+        assert!(parts.iter().all(|b| b.len() <= MAX_DOC));
+        assert!(parts[0].starts_with("# V1 flag #9 · Pasted log (part 1 of 2)\n\n"));
+        assert!(parts[0].ends_with("… Continued in \"V1 flag #9 · Pasted log (part 2 of 2)\"."));
+        let joined: String = parts
+            .iter()
+            .map(|b| {
+                let text = &b[b.find("\n\n").unwrap() + 2..];
+                let text = text.split("\n\n… Continued").next().unwrap();
+                text.strip_suffix('\n').unwrap()
+            })
+            .collect();
+        assert_eq!(joined, huge);
+    }
+
+    fn task(id: i64, feature: i64, document: i64, title: &str, description: String) -> Value {
+        json!({"id":id,"feature_id":feature,"document_id":document,"seq":id,"title":title,
+            "description":description,"status":"pending","completed_date":null,"resolution_notes":""})
+    }
+
+    // v1 has no limits of its own. What does not fit one Next record is
+    // kept in numbered parts, every task still links to its list, and each
+    // change is listed on the record it touched.
+    #[test]
+    fn long_v1_text_is_split_without_loss() {
+        let mut input: Value = serde_json::from_slice(&file(json!([]))).unwrap();
+        input["features"].as_array_mut().unwrap().push(
+            json!({"id":2,"stream_id":null,"title":"Other","summary":"s".repeat(MAX_NOTE + 1),
+                "status":"next","sort_order":-5}),
+        );
+        let body = "spec line\n".repeat(MAX_DOC / 4);
+        input["documents"] = json!([{"id":3,"feature_id":1,"kind":"spec","seq":0,"title":"Long spec",
+            "body":body,"frozen":true,"frozen_date":null,"retired":false,"retired_date":null,"superseded_by":null}]);
+        let long = "step\n".repeat(120_000);
+        input["tasks"] = json!([
+            task(1, 1, 3, "First", long.clone()),
+            task(2, 1, 3, "Second", long.clone()),
+            task(3, 2, 3, "Elsewhere", String::new()),
+        ]);
+        input["conversions"] = json!([{"kind":"task","id":1,"field":"title","change":"shortened"}]);
+        let Ok(rows) = decode(&serde_json::to_vec(&input).unwrap(), false, false) else {
+            panic!("valid synthetic export");
+        };
+        let docs = &rows.documents;
+        assert!(
+            docs.iter()
+                .all(|d| d["body"].as_str().unwrap().len() <= MAX_DOC)
+        );
+        let spec: Vec<_> = docs
+            .iter()
+            .filter(|d| d["title"].as_str().unwrap().starts_with("Long spec"))
+            .collect();
+        assert_eq!(spec.len(), 3);
+        assert!(spec.iter().all(|d| d["frozen"] == true));
+        assert_eq!(spec[0]["kind"], "spec");
+        assert_eq!(spec[0]["title"], "Long spec (part 1 of 3)");
+        let summary = docs
+            .iter()
+            .find(|d| d["title"] == "V1 feature #2 · Other")
+            .unwrap();
+        assert!(
+            summary["body"]
+                .as_str()
+                .unwrap()
+                .contains(&"s".repeat(MAX_NOTE + 1))
+        );
+        assert!(rows.features[1]["summary"].as_str().unwrap().len() <= MAX_NOTE);
+        let lists: Vec<_> = docs
+            .iter()
+            .filter(|d| d["title"].as_str().unwrap().starts_with("Tasks from v1"))
+            .collect();
+        assert_eq!(lists.len(), 2);
+        let task_ids: Vec<_> = rows
+            .items
+            .iter()
+            .filter(|i| i["kind"] == "task")
+            .map(|i| i["id"].clone())
+            .collect();
+        assert_eq!(task_ids[0], lists[0]["id"]);
+        assert_eq!(
+            task_ids[1], lists[0]["id"],
+            "the entry starts in the first part"
+        );
+        assert_eq!(task_ids[2], lists[1]["id"]);
+        let changes = |kind: &str, id: i64| {
+            rows.items
+                .iter()
+                .find(|i| i["kind"] == kind && i["source_id"] == id)
+                .unwrap()["changes"]
+                .clone()
+        };
+        assert_eq!(changes("document", 3), json!(["body:split", "tasks:split"]));
+        assert_eq!(changes("feature", 2), json!(["summary:moved"]));
+        assert_eq!(changes("task", 1), json!(["title:shortened"]));
+        assert_eq!(changes("task", 3), json!(["feature_id:relinked"]));
+        assert_eq!(rows.summary["counts"]["changed"], 4);
+        assert_eq!(rows.summary["counts"]["checklists"], 2);
+        assert_eq!(rows.summary["counts"]["extra_documents"], 3);
+        let bad = |change: Value| {
+            let mut copy = input.clone();
+            copy["conversions"] = json!([change]);
+            decode(&serde_json::to_vec(&copy).unwrap(), false, true).is_err()
+        };
+        assert!(bad(
+            json!({"kind":"task","id":9,"field":"title","change":"empty"})
+        ));
+        assert!(bad(
+            json!({"kind":"task","id":1,"field":"title","change":"lost"})
+        ));
+        assert!(bad(
+            json!({"kind":"task","id":1,"field":"Title","change":"empty"})
+        ));
     }
 
     fn decision(id: i64, rationale: &str, supersedes: Option<i64>) -> Value {
