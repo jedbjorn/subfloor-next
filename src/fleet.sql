@@ -31,7 +31,7 @@ WITH work AS (
            END AS missing,
            NOT s.paused AND coalesce(t.in_flight+t.queued+t.follow_ups,0)=0 AS idle
     FROM machine_request_details r
-    JOIN dev_machines m ON m.kind=r.kind AND m.platform=r.platform
+    JOIN dev_machines m ON m.kind<>'local' AND m.platform=r.platform
     JOIN machine_maintenance s ON s.machine_id=m.id
     LEFT JOIN totals t ON t.machine_id=m.id
     WHERE r.status='pending' AND NOT EXISTS (

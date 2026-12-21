@@ -16,6 +16,8 @@ const MARK: &str = "# subfloor-dev";
 const LIMIT: u64 = 64 * 1024;
 const INVALID: &str =
     "Check the subfloor-dev marker and its dedicated Host block in dev_ssh_config.";
+const TAILNET: &str =
+    "Use tailscale and the device’s full tailnet name in each subfloor-dev marker.";
 const PRIVATE: &str =
     "Keep dev_ssh_config as a private 0600 file in the server’s private state directory.";
 
@@ -172,16 +174,16 @@ fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
             _ => bail!(INVALID),
         };
         ensure!(!install || *platform == "linux", INVALID);
+        // Every dev machine is a tailnet device reached by its tailnet name.
         ensure!(
-            identifier(runner)
-                && matches!(*platform, "linux" | "macos" | "windows")
-                && match *kind {
-                    "vm" => identifier(address),
-                    "tailscale" =>
-                        host(address)
-                            && (address.contains('.') || address.parse::<IpAddr>().is_ok()),
-                    _ => false,
-                },
+            *kind == "tailscale"
+                && host(address)
+                && address.contains(['.', ':'])
+                && crate::runner::dev::tailnet_address(address),
+            TAILNET
+        );
+        ensure!(
+            identifier(runner) && matches!(*platform, "linux" | "macos" | "windows"),
             INVALID
         );
         let header: Vec<_> = lines
@@ -241,7 +243,7 @@ fn parse(body: &str, pin: [u8; 32]) -> Result<Vec<Target>> {
             }
         }
         let hostname = hostname.context(INVALID)?;
-        ensure!(*kind != "tailscale" || hostname == *address, INVALID);
+        ensure!(hostname == *address, TAILNET);
         ensure!(
             targets.len() < 64
                 && targets.iter().all(|t: &Target| {

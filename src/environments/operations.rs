@@ -242,7 +242,7 @@ impl Session<'_> {
             && matches!(action, Action::Setup(_) | Action::Attach { .. })
         {
             self.request = requests
-                .find(|(_, q)| q.kind == choice.kind() && q.platform == choice.platform())
+                .find(|(_, q)| choice.kind() != "local" && q.platform == choice.platform())
                 .map(|(_, q)| q);
         }
         let mut proposed = None;
@@ -272,7 +272,7 @@ impl Session<'_> {
             }
             Action::Offer { note, .. } => {
                 let q = self.request.as_ref().ok_or_else(denied)?;
-                if q.kind != choice.kind() || q.platform != choice.platform() {
+                if choice.kind() == "local" || q.platform != choice.platform() {
                     return Err(bad("Choose a device matching the request."));
                 }
                 requests::validate_note(note)?;

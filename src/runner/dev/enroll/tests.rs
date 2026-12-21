@@ -4,9 +4,10 @@ use std::{
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
 };
 
-const CONFIG: &str = "# subfloor-dev dev-builder vm linux builder-01 install name=Builder
+const CONFIG: &str =
+    "# subfloor-dev dev-builder tailscale linux guest.example.ts.net install name=Builder
 Host dev-builder
-    HostName 192.168.122.44
+    HostName guest.example.ts.net
     User sfdev
     IdentityFile ~/.ssh/dev
     IdentitiesOnly yes
@@ -37,12 +38,25 @@ fn config_uses_only_exact_private_literal_grants() {
         CONFIG.replace("Host dev-builder", "Host different"),
         CONFIG.replace("dev-builder", "-oProxyCommand=x"),
         CONFIG.replace("dev-builder", "sf-prod"),
-        CONFIG.replace("builder-01", "production"),
-        CONFIG.replace("builder-01", "a;b"),
-        CONFIG.replace(" vm ", " unsupported "),
+        CONFIG.replace("guest.example", "prod.example"),
+        CONFIG.replace("guest.example.ts.net", "a;b"),
+        CONFIG.replace(" tailscale ", " unsupported "),
+        // Only tailnet devices: no libvirt domain, private or short address.
+        CONFIG.replace(" tailscale ", " vm "),
+        CONFIG.replace(
+            " tailscale linux guest.example.ts.net ",
+            " vm linux builder-01 ",
+        ),
+        CONFIG.replace("guest.example.ts.net", "guest.example.com"),
+        CONFIG.replace("guest.example.ts.net", "192.0.2.10"),
+        CONFIG.replace("guest.example.ts.net", "guest"),
+        CONFIG.replace("HostName guest.example.ts.net", "HostName 192.0.2.10"),
+        CONFIG.replace(
+            "HostName guest.example.ts.net",
+            "HostName other.example.ts.net",
+        ),
         CONFIG.replace("linux", "macos"),
         CONFIG.replace("linux", "windows"),
-        CONFIG.replace(" vm linux ", " tailscale linux "),
         CONFIG.replace("sfdev", "root"),
         CONFIG.replace("sfdev", "sfdev\n    User other"),
         CONFIG.replace("sfdev", "sfdev\n    ProxyCommand arbitrary"),
@@ -50,9 +64,9 @@ fn config_uses_only_exact_private_literal_grants() {
         CONFIG.replace("sfdev", "sfdev\n    Port 0"),
         CONFIG.replace("~/.ssh/dev", "../../other"),
         CONFIG.replace("~/.ssh/dev", "~/.ssh/%h"),
-        CONFIG.replace("192.168.122.44", "127.0.0.1"),
+        CONFIG.replace("guest.example.ts.net", "127.0.0.1"),
         CONFIG.replace("name=Builder", "name=dev-builder"),
-        CONFIG.replace("name=Builder", "name=builder-01"),
+        CONFIG.replace("name=Builder", "name=guest.example.ts.net"),
         CONFIG.replace("name=Builder", "name=Local"),
         CONFIG.replace("name=Builder", "name=Injected arg"),
         CONFIG.replace("install", "install install"),
@@ -65,6 +79,12 @@ fn config_uses_only_exact_private_literal_grants() {
     }
     write(&config, CONFIG, 0o644);
     assert!(read().is_err());
+    write(
+        &config,
+        CONFIG.replace("guest.example.ts.net", "100.64.0.7"),
+        0o600,
+    );
+    assert_eq!(read().unwrap()[0].address, "100.64.0.7");
     write(&config, CONFIG, 0o600);
     let old = read().unwrap().remove(0);
     assert_eq!(old.name.as_deref(), Some("Builder"));
@@ -122,7 +142,6 @@ async fn isolated_enrollment() {
             ])
             .env_clear()
             .env("ENROLL_FIXTURE", tmp.path())
-            .env("SF_VIRSH", &executable)
             .env("SF_DEV_SSH", &executable)
             .env("SF_TAILSCALE", &executable)
             .status()
@@ -132,7 +151,7 @@ async fn isolated_enrollment() {
     }
     let dir = std::env::var_os("ENROLL_FIXTURE").unwrap();
     let state = Path::new(&dir);
-    for var in ["SF_DEV_SSH", "SF_VIRSH", "SF_TAILSCALE"] {
+    for var in ["SF_DEV_SSH", "SF_TAILSCALE"] {
         assert_eq!(program(var, ""), state.join("fixture"));
     }
     assert_eq!(fs::read_to_string(state.join("fixture")).unwrap(), FAKE);
@@ -143,7 +162,12 @@ async fn isolated_enrollment() {
     let binary = root.join("bin/subfloor-dev-runner");
     let pairing = root.join("dev-machine");
     let contact = state.join("contact");
-    let vm = state.join("vm");
+    // The device is reached only by its tailnet name.
+    let inventory = |tags: Value, os: &str, online: bool| {
+        write(&state.join("tailnet"), json!({
+        "BackendState":"Running", "Peer":{"a":{"Online":online, "OS":os, "DNSName":"guest.example.ts.net.", "Tags":tags}}
+    }).to_string(), 0o600)
+    };
     fs::create_dir(&home).unwrap();
     write(&config, CONFIG, 0o600);
     let id = Uuid::new_v4();
@@ -159,11 +183,11 @@ async fn isolated_enrollment() {
     m.address = t.address.clone();
     t.bind(&mut m).unwrap();
     assert!(m.bound());
-    write(&vm, "shut off", 0o600);
+    inventory(json!(["tag:sf-test"]), "linux", false);
     assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
     assert_eq!(m.inspect(state).await["runner"], false);
     assert!(!contact.exists() && !root.exists());
-    write(&vm, "running", 0o600);
+    inventory(json!(["tag:sf-test"]), "linux", true);
     assert!(
         t.install(state, &m, async { bail!("Grant revoked") })
             .await
@@ -215,34 +239,26 @@ async fn isolated_enrollment() {
     assert!(!contact.exists() && !config.exists());
     fs::remove_file(state.join("remove")).unwrap();
 
-    let tail = CONFIG
-        .replace(
-            "vm linux builder-01",
-            "tailscale linux guest.example.ts.net",
-        )
-        .replace("192.168.122.44", "guest.example.ts.net");
-    write(&config, &tail, 0o600);
+    write(&config, CONFIG, 0o600);
     let t = trusted_targets(state).unwrap().remove(0);
     let mut m = machine(&t, id);
     t.bind(&mut m).unwrap();
-    let inventory = |tags: Value, os: &str| {
-        write(&state.join("tailnet"), json!({
-        "BackendState":"Running", "Peer":{"a":{"Online":true, "OS":os, "DNSName":"guest.example.ts.net.", "Tags":tags}}
-    }).to_string(), 0o600)
-    };
+    // The retired tag:sf-dev and any production tag are refused.
     for tags in [
         json!([]),
-        json!(["tag:sf-dev2"]),
-        json!(["tag:sf-dev", "tag:sf-prod"]),
+        json!(["tag:sf-dev"]),
+        json!(["tag:sf-test2"]),
+        json!(["tag:sf-test", "tag:sf-prod"]),
+        json!(["tag:sf-test", "tag:prod-db"]),
     ] {
-        inventory(tags, "linux");
+        inventory(tags, "linux", true);
         assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
         assert_eq!(m.inspect(state).await["runner"], false);
     }
-    inventory(json!(["tag:sf-dev"]), "windows");
+    inventory(json!(["tag:sf-test"]), "windows", true);
     assert_eq!(m.inspect(state).await["runner"], false);
     assert!(!contact.exists());
-    inventory(json!(["tag:sf-dev"]), "linux");
+    inventory(json!(["tag:sf-test"]), "linux", true);
     assert_eq!(m.inspect(state).await["runner"], true);
     write(&binary, "private file", 0o700);
     assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
@@ -258,7 +274,7 @@ async fn isolated_enrollment() {
     write(&state.join("bin/subfloor-dev-runner"), RUNNER, 0o700);
     assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
     assert!(!binary.exists());
-    write(&config, tail.replace(" install", ""), 0o600);
+    write(&config, CONFIG.replace(" install", ""), 0o600);
     let manual = trusted_targets(state).unwrap().remove(0);
     let mut m = machine(&manual, id);
     manual.bind(&mut m).unwrap();

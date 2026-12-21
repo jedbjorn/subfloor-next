@@ -65,10 +65,9 @@ pub enum Machine {
         target: MachineRef,
         #[arg(long)]
         name: Option<String>,
-        #[arg(long, value_parser = ["vm", "tailscale"])]
-        kind: Option<String>,
         #[arg(long, value_parser = ["linux", "windows", "macos"])]
         platform: Option<String>,
+        /// The device's Tailscale name or tailnet IP
         #[arg(long)]
         address: Option<String>,
         /// SSH alias or an empty string to remove it
@@ -88,7 +87,6 @@ struct Inventory {
 struct Connection {
     id: Uuid,
     name: String,
-    kind: String,
     platform: String,
     address: String,
     runner: String,
@@ -137,7 +135,6 @@ impl Machine {
             Self::Edit {
                 target,
                 name,
-                kind,
                 platform,
                 address,
                 runner,
@@ -153,7 +150,7 @@ impl Machine {
                     .context("Machine unavailable. Refresh with machine list.")?;
                 client.post(format!("{url}/{machine}")).json(&json!({
                     "revision":revision, "registration":{
-                        "name":name.unwrap_or(saved.name), "kind":kind.unwrap_or(saved.kind),
+                        "name":name.unwrap_or(saved.name), "kind":"tailscale",
                         "platform":platform.unwrap_or(saved.platform), "address":address.unwrap_or(saved.address),
                         "runner":runner.unwrap_or(saved.runner)
                     }
@@ -213,6 +210,7 @@ pub enum Env {
         /// Current request_revision from env list, even after cancellation
         #[arg(long)]
         revision: i64,
+        /// vm asks for a VM, tailscale for any other machine. Both join the tailnet
         #[arg(long, value_parser = ["vm", "tailscale"])]
         kind: String,
         #[arg(long, value_parser = ["linux", "windows", "macos"])]
@@ -240,15 +238,14 @@ pub enum Env {
         #[arg(long)]
         machine_revision: i64,
     },
-    /// Register and attach a new remote machine as server owner
+    /// Register and attach a new remote machine, a tailnet device, as server owner
     Register {
         project: Uuid,
         #[arg(long)]
         name: String,
-        #[arg(long, value_parser = ["vm", "tailscale"])]
-        kind: String,
         #[arg(long, value_parser = ["linux", "windows", "macos"])]
         platform: String,
+        /// The device's Tailscale name or tailnet IP
         #[arg(long)]
         address: String,
         /// SSH alias for the paired runner
@@ -333,13 +330,12 @@ impl Env {
             Self::Register {
                 project,
                 name,
-                kind,
                 platform,
                 address,
                 runner,
             } => return Ok(client.post(url(project)).json(&json!({
                 "action":"register", "machine":{
-                    "name":name,"kind":kind,"platform":platform,"address":address,"runner":runner
+                    "name":name,"kind":"tailscale","platform":platform,"address":address,"runner":runner
                 }
             }))),
             Self::Attach { project, machine } => {
