@@ -7,3 +7,8 @@
 </script>
 
 <Working variant={compact ? 'list' : 'line'} class={['thinking', { compact }]}/>
+
+<style>
+  /* On the thinking line the mark keeps the width of the phase icons it trades places with. */
+  :global(.sf-working.thinking:not(.compact)) { margin-inline: 12px }
+</style>

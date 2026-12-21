@@ -562,7 +562,7 @@
   .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
   .box:focus-within { border-color: var(--blue-edge) }
   .box.live { border-color: var(--blue-edge) }
-  .steer { min-height: 34px; border-radius: 9px }
+  .steer { min-height: 34px }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
   .controls { gap: 12px; margin-top: 8px }
   .send { width: 34px; min-height: 34px; padding: 0; margin-left: auto }
