@@ -204,10 +204,13 @@ class ExportTest(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".subfloor-v1-export-*")))
 
     def test_no_read_from_sidecars_or_symlinks(self):
-        for suffix in ("-wal", "-shm", "-journal"):
+        for suffix in ("-wal", "-journal"):
             sidecar = Path(str(self.backup) + suffix)
-            sidecar.touch()
-            self.reject("sidecar")
+            sidecar.write_bytes(b"pending pages")
+            self.reject("sidecar has data")
+            sidecar.unlink()
+            sidecar.symlink_to(self.backup)
+            self.reject("sidecar has data")
             sidecar.unlink()
         alias = self.root / "alias.db"
         alias.symlink_to(self.backup)
@@ -235,6 +238,25 @@ class ExportTest(unittest.TestCase):
         result = invoke(copied, "--output", self.output)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(copied.read_bytes(), before)
+
+    def test_empty_sidecars_left_by_a_read_only_look(self):
+        # v1 backups keep a WAL header. Merely opening one read-only (as v1's
+        # own backup folders show) leaves an empty -wal and a -shm behind.
+        copied = self.root / "inspected.db"
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(copied) as dest:
+            source.execute("PRAGMA journal_mode=WAL")
+            source.backup(dest)
+        look = sqlite3.connect(copied.as_uri() + "?mode=ro", uri=True)
+        look.execute("SELECT count(*) FROM documents").fetchone()
+        look.close()
+        wal, shm = Path(str(copied) + "-wal"), Path(str(copied) + "-shm")
+        self.assertTrue(wal.exists() and shm.exists())
+        self.assertEqual(wal.stat().st_size, 0)
+        before = copied.read_bytes()
+        result = invoke(copied, "--output", self.output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(copied.read_bytes(), before)
+        self.assertEqual(len(json.loads(self.output.read_bytes())["documents"]), 77)
 
     def test_missing_table_or_partial_migration(self):
         self.mutate("ALTER TABLE documents DROP COLUMN retired_date")

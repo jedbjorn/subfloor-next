@@ -88,9 +88,16 @@ def safe_path(raw, *, parent_only=False):
 
 
 def check_sidecars(path):
-    for suffix in ("-wal", "-shm", "-journal"):
-        require(not os.path.lexists(str(path) + suffix),
-                "SQLite journal or WAL sidecar found. Supply a completed standalone backup.")
+    # A backup made with SQLite's backup API keeps a WAL-mode header, so any
+    # look at it (even read-only) leaves an empty -wal and a -shm index behind.
+    # Those hold no data and are never opened here. A WAL or rollback journal
+    # with content means the file is incomplete or still in use.
+    for suffix in ("-wal", "-journal"):
+        sidecar = str(path) + suffix
+        if os.path.lexists(sidecar):
+            info = os.lstat(sidecar)
+            require(stat.S_ISREG(info.st_mode) and info.st_size == 0,
+                    "SQLite journal or WAL sidecar has data. Supply a completed standalone backup.")
 
 
 def signature(info):

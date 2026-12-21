@@ -310,7 +310,7 @@ The server owner can transfer reviewed knowledge from the original v1 database i
 ./scripts/subfloor-v1-export BACKUP --source-name "Legacy project" --output knowledge.json
 ```
 
-The first command validates and prints counts. The second writes a new private file. The supplied backup must be a standalone regular file (no WAL, SHM or journal sidecars). The export is bounded to 16 MiB and retains original content and source IDs from supported knowledge tables. Remove secrets and outdated instructions from the reviewable copy. Keep the original archive intact.
+The first command validates and prints counts. The second writes a new private file. The supplied backup must be a standalone regular file. An empty `-wal` or `-shm` file beside it is fine; one with data is refused. The export is bounded to 16 MiB and retains original content and source IDs from supported knowledge tables. Remove secrets and outdated instructions from the reviewable copy. Keep the original archive intact.
 
 1. Open the desired Git repository in a clean Next project before chats, jobs, invitations, sharing, skills or planning records exist. Keep v1's runtime paused for the project during transfer.
 2. Open **Admin → Import from v1 → Choose JSON**. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.
