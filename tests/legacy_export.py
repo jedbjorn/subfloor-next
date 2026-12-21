@@ -367,6 +367,19 @@ class ExportTest(unittest.TestCase):
         self.mutate("UPDATE documents SET body=? WHERE document_id BETWEEN 6 AND 25", ("x" * (1024 * 1024),))
         self.reject("16 MiB")
 
+    def test_long_flag_text_is_exported_whole(self):
+        # Real flags hold pasted logs past 16 KiB. Next moves such text to a
+        # linked document, so the exporter must not refuse or cut it.
+        log = "trace line ü\n" * 2000
+        self.mutate("UPDATE flags SET description=?, resolution_notes=? WHERE flag_id=2", (log, log))
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        flag = json.loads(self.output.read_bytes())["flags"][1]
+        self.assertEqual((flag["body"], flag["resolution_notes"]), (log, log))
+        self.output.unlink()
+        self.mutate("UPDATE flags SET description=? WHERE flag_id=2", ("x" * (1024 * 1024 + 1),))
+        self.reject("oversized flag description")
+
     def test_too_many_rows_is_not_truncated(self):
         with sqlite3.connect(self.backup) as con:
             con.executemany("INSERT INTO documents(document_id,kind,title,body) VALUES(?,'doc','Reference','Text')",

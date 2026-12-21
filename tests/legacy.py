@@ -222,7 +222,8 @@ def check(host, project, fresh, root):
     assert preview["counts"] == {"streams": 2, "features": 4, "blockers": 2, "documents": 77,
                                  "frozen": 2, "retired": 2, "drafts": 74, "decisions": 3,
                                  "superseded": 1, "flags": 2, "open_flags": 1, "tasks": 4,
-                                 "unfinished_tasks": 2, "checklists": 1}
+                                 "unfinished_tasks": 2, "checklists": 1,
+                                 "flag_documents": 0}
     assert all(item["id"] is None and "next" not in item for item in preview["items"])
     assert len([item for item in preview["items"] if item["status"] == "proposed" and item["text"]]) == 2
     token = preview["token"]

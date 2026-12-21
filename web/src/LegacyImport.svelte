@@ -216,6 +216,7 @@
             <code>Backup SHA-256 {report.source.sha256}</code>
             <code>JSON SHA-256 {report.file_sha256}</code>
             <p>Frozen and retired counts can overlap. Tasks become checklist documents.</p>
+            {#if report.counts.flag_documents}<p>{report.counts.flag_documents} long {report.counts.flag_documents === 1 ? 'flag keeps its' : 'flags keep their'} full text in a linked doc.</p>{/if}
             <div class="row wrap">
               {#each Object.entries(report.skipped) as [key, count]}<span>{count} {key.replaceAll('_', ' ')}</span>{/each}
             </div>

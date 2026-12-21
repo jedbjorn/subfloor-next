@@ -375,12 +375,14 @@ class Snapshot:
             self.add("flags", {
                 "id": ident, "feature_id": self.link(row["feature_id"], "flag feature", feature_ids),
                 "title": title(row["display_name"], "flag title", f"Legacy flag #{ident}"),
-                "body": optional_text(row["description"], "flag description"),
+                # Real flags carry pasted logs past 16 KiB. Next keeps the
+                # full text in a linked document when it exceeds a flag's limit.
+                "body": optional_text(row["description"], "flag description", MAX_BODY),
                 "priority": choice(row["priority"], "flag priority", ("High", "Medium", "Low")),
                 "resolved": boolean(row["resolved"], "resolved flag marker"),
                 "created_date": date(row["created_date"], "flag creation date", nullable=False),
                 "resolved_date": date(row["resolved_date"], "flag resolution date"),
-                "resolution_notes": optional_text(row["resolution_notes"], "flag resolution notes"),
+                "resolution_notes": optional_text(row["resolution_notes"], "flag resolution notes", MAX_BODY),
                 "parent_id": self.link(row["parent_flag_id"], "flag parent",
                                        kept, excluded, "links_to_excluded_flags"),
             })
