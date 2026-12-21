@@ -4,7 +4,6 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import ArrowUp from '@lucide/svelte/icons/arrow-up'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { api, ApiError } from './api'
@@ -134,8 +133,7 @@
       {#if draft}
         <div>
           <h3>{ws.project!.name} · Private, read-only chat</h3>
-          <p>Send only redacted text. Model fees may apply. Sent text stays in private chat.
-            <HelpLink page="admin" section="bring-in-a-production-health-summary"/></p>
+          <p>Send only redacted text. Model fees may apply. Sent text stays in private chat.</p>
         </div>
         <label class="field">Message to ADM
           <textarea rows="18" bind:value={draft.prompt} disabled={!!pending} spellcheck="false" autocomplete="off"></textarea>
@@ -208,8 +206,7 @@
           <p role="status">{cleared ? 'Summary cleared.' : 'No imported summary in the last 24 hours.'}</p>
         {/if}
         <div class="import">
-          <p>Import redacted totals only. No logs, credentials or personal data.
-            <HelpLink page="admin" section="bring-in-a-production-health-summary"/></p>
+          <p>Import redacted totals only. No logs, credentials or personal data.</p>
           <div class="row wrap" aria-live="polite">
             <button class="link" onclick={() => copy(report!, 'command')}>
               {copied === 'command' ? 'Command copied' : 'Copy import command'}
@@ -219,7 +216,7 @@
             </button>
           </div>
           {#if copied === 'failed'}
-            <p class="warn" role="status">Copy failed. See Docs.</p>
+            <p class="warn" role="status">Copy failed. Use the values below.</p>
             <p>Project · <code>{project}</code></p>
             <p>Revision · <code>{report.revision}</code></p>
           {/if}

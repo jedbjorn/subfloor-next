@@ -4,7 +4,6 @@
   import { unitLabel, workLabel } from './delivery'
   import { draftScope, workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
-  import HelpLink from './HelpLink.svelte'
   import QuestionTime from './QuestionTime.svelte'
 
   let { batch, run }: { batch: LiveQuestion; run: Run } = $props()
@@ -104,7 +103,6 @@
   <footer>
     <div class="row small dim">
       <span class="grow">No approvals or secrets here.</span>
-      <HelpLink page="delivery" section="answer-a-live-question"/>
     </div>
     {#if draft.error || tooLong}
       <p class="small bad" role="alert">{draft.error || 'Shorten your answers to 16 KiB total.'}</p>

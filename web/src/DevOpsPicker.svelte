@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import { models, describeLead, type Lead, type Provider } from './models.svelte'
@@ -17,7 +16,6 @@
 </script>
 
 <Dialog title="DevOps model" {close}>
-  {#snippet actions()}<HelpLink page="models" section="history-and-provider-changes"/>{/snippet}
   <div class="fields">
     <div class="small dim">New chats · {describeLead(saved)}</div>
     <LeadFields role="OPS" search bind:provider bind:model bind:effort inherited={models.host(provider)} source="the server"/>

@@ -3,7 +3,6 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { openHelp, helpUrl } from './help.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
 const { project, other, guest, repo, revision, second } = JSON.parse(data)
@@ -145,10 +144,7 @@ try {
   assert(await button('Send to ADM').isDisabled())
   const edited = draft + '\nWhich test should I start with?'
   await preview.fill(edited)
-  const docs = 'admin.html#bring-in-a-production-health-summary'
-  const guide = await openHelp(page, dialog.locator('a[href="' + helpUrl(docs) + '"]'), docs)
-  await guide.getByText(/cli diagnostics import/).first().waitFor()
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert.equal(await preview.inputValue(), edited)
   assert.equal(attempts.length, 0)
   assert(calls.every(request => request.method() === 'GET'))

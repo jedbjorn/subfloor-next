@@ -17,6 +17,8 @@ function* helpLinks(node: unknown): Generator<AST.Component> {
 
 function targets(component: AST.Component, key: string) {
   const prop = component.attributes.find(a => a.type === 'Attribute' && a.name === key)
+  // A link without a section opens the whole page.
+  if (!prop && key === 'section') return ['']
   assert(prop?.type === 'Attribute' && prop.value !== true)
   const value = prop.value
   if (Array.isArray(value)) {
@@ -41,14 +43,16 @@ test('every HelpLink and its conditional choices lead to shipped headings', t =>
     for (const component of helpLinks(parse(code, { modern: true }).fragment)) {
       count++
       for (const page of targets(component, 'page')) for (const section of targets(component, 'section')) {
-        const target = page + '.html#' + section
-        assert(assets.get(page + '.html')?.includes('id="' + section + '"'), path + ' → ' + target)
+        const target = page + '.html' + (section ? '#' + section : '')
+        assert(section ? assets.get(page + '.html')?.includes('id="' + section + '"') : assets.has(page + '.html'), path + ' → ' + target)
         links.add(target)
       }
     }
   }
   assert(links.has('tailscale.html#1-set-up-access-in-tailscale'))
   assert(links.has('tailscale.html#let-devops-enroll-a-trusted-dev-machine'))
+  // Help links belong beside multistep setup only. Ask DevOps or ADM for the rest.
+  assert(count <= 14, count + ' help links')
   t.diagnostic(count + ' controls, ' + links.size + ' distinct destinations')
 })
 

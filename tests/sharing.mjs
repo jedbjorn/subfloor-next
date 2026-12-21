@@ -81,8 +81,8 @@ export async function sharing(page, browser, path, shot) {
   await button('Connections').click()
   await page.getByText('Configured by host').waitFor()
   await shot('connections')
-  const guide = await openHelp(page, page.getByRole('link',{name:'Device tagging guide'}),
-    'tailscale.html#1-set-up-access-in-tailscale')
+  const guide = await openHelp(page, page.getByRole('link',{name:'How remote access works'}),
+    'tailscale.html#pair-the-host-and-use-official-sign-in')
   await guide.getByRole('heading', { name: 'Connect devices to Subfloor Next' }).waitFor()
   assert.equal(new URL(page.url()).searchParams.get('guide'), null)
   assert.equal(await guide.getByRole('link',{name:/^Machines/}).getAttribute('href'),'https://login.tailscale.com/admin/machines')

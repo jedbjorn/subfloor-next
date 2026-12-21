@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import HelpLink from './HelpLink.svelte'
   import Dialog from './Dialog.svelte'
   import DevSetup from './DevSetup.svelte'
   import { devSetup } from './devSetup.svelte'
@@ -53,7 +52,6 @@
 </script>
 
 <Dialog title="Delivery defaults" close={() => { if (!busy) close() }}>
-  {#snippet actions()}<HelpLink page="delivery" section="delivery-defaults"/>{/snippet}
   <div class="fields" inert={busy}>
     <p>Your defaults for <strong>{ws.project!.name}</strong>. Direct runs saved checks. Quality requires a check and REV.</p>
     <button class="link both" onclick={() => { style('quick', true); style('medium', true) }}>Use Quality for quick and medium</button>

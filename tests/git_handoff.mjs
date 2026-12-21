@@ -44,8 +44,8 @@ async function guideLoading() {
   await draft.fill('Keep this private draft')
   await button('Settings').click()
   await button('Connections').click()
-  const link = page.getByRole('link', { name: 'Device tagging guide' })
-  const target = 'tailscale.html#1-set-up-access-in-tailscale'
+  const link = page.getByRole('link', { name: 'How remote access works' })
+  const target = 'tailscale.html#pair-the-host-and-use-official-sign-in'
   assert.equal(await link.getAttribute('href'), helpUrl(target))
   const before = await page.evaluate(() => performance.timeOrigin)
   const context = page.context()
@@ -88,11 +88,11 @@ async function guideLoading() {
   await bookmark.context().route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort())
   await serveDocs(bookmark.context())
   await bookmark.goto(projectURL + '&guide=tailscale')
-  await bookmark.waitForURL(helpUrl(target))
+  await bookmark.waitForURL(helpUrl('tailscale.html#1-set-up-access-in-tailscale'))
   await bookmark.locator('main :target').waitFor()
   assert.deepEqual(api, [])
   await bookmark.close()
-  console.log('✓ Device guide tolerates delayed requests, retries after an outage, preserves the draft and opens from an old bookmark.')
+  console.log('✓ Remote access help tolerates delayed requests, retries after an outage, preserves the draft and opens from an old bookmark.')
 }
 
 try {
@@ -158,10 +158,7 @@ try {
   await shot('phone-git-handoff')
   await page.setViewportSize({ width: 320, height: 740 })
   await fits()
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'delivery.html#take-an-approved-result-into-git')
-  await guide.getByText(/git bundle verify/).first().waitFor()
-  await guide.getByText(/cli bundle RUN_ID --output NEW_FILENAME/).waitFor()
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   await bundle.waitFor()
   await fits()
   assert((await page.request.post(url + '/api/preferences', { data: { theme: 'Light' } })).ok())

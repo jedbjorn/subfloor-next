@@ -3,7 +3,6 @@
   import { devSetup } from './devSetup.svelte'
   import { repairLimit } from './deliveryDefaults'
   import { featureLabel } from './references'
-  import HelpLink from './HelpLink.svelte'
   import Dialog from './Dialog.svelte'
   import DeliveryFields, { initialReview } from './DeliveryFields.svelte'
   import { models, type Selection } from './models.svelte'
@@ -40,7 +39,6 @@
 </script>
 
 <Dialog title="Review this build" {close}>
-  {#snippet actions()}<HelpLink page="delivery" section="live-drive-on-dev"/>{/snippet}
   <div class="fields">
     {#if linked}<h3>{featureLabel(feature)}</h3>{/if}
     <DeliveryFields {project} pause={() => ({review: { ...choice, editingRev: false }})} bind:choice {mixed}>

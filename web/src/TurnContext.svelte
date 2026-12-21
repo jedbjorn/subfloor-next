@@ -1,6 +1,5 @@
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
-  import HelpLink from './HelpLink.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import { historyStats, type Run } from './api'
   import { describeLead } from './models.svelte'
@@ -47,7 +46,6 @@
           {/each}
         </div>
       {/if}
-      {#if stats}<HelpLink page="models" section="history-and-provider-changes" label="History docs"/>{/if}
     </div>
   </details>
 {/if}

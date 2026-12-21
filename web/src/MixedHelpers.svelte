@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { workloads, type Lead } from './models.svelte'
   import { helperChoices, helperLabel, fallbackLabel, matchesGrant, sameChoice, type HelperChoice, type HelperGrant } from './mixed'
@@ -24,9 +23,6 @@
 </script>
 
 <Dialog title="Mixed helpers" {close}>
-  {#snippet actions()}
-    <HelpLink page="models" section="consult-other-models-during-a-build"/>
-  {/snippet}
   <div class="fields small">
     <h3>DEV · {helperLabel(initial.lead)}</h3>
     {#if switching}

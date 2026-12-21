@@ -109,6 +109,8 @@ fn setup_goal(role: &str, prompt: &str) -> bool {
             "provider account",
             "provider login",
             "ssh",
+            "v1",
+            "legacy project",
         ]);
     (product || setup)
         && has(&[
@@ -232,9 +234,19 @@ mod tests {
                 "admin#live-drive",
             ),
             ("$subfloor-docs", "workspace#ask-an-agent-to-use-the-docs"),
+            (
+                "Walk me through setup. $subfloor-docs first run",
+                "first run",
+            ),
         ] {
             assert_eq!(explicit(input), Some(expected));
         }
+        // The DevOps welcome example names the first-run guide for any provider.
+        let guide = requested("Walk me through setup. $subfloor-docs first run").unwrap();
+        assert_eq!(
+            guide.receipt["section"],
+            "workspace#start-the-server-and-connect-an-account"
+        );
         for input in [
             "$subfloor-docs-extra",
             "$subfloor-docs_other",
@@ -267,6 +279,10 @@ mod tests {
         }
         assert!(setup_goal("ADM", "Set up local dev."));
         assert!(setup_goal("OPS", "Help me connect a Linux dev VM."));
+        // The project admin chat walks the owner through a v1 transfer.
+        assert!(setup_goal("ADM", "How do I import my v1 project?"));
+        assert!(setup_goal("ADM", "Help me onboard a legacy project."));
+        assert!(!setup_goal("DEV", "How do I import my v1 project?"));
         assert!(continuation("The machine is paired. Continue."));
         assert!(!continuation("Continue the billing edit."));
     }

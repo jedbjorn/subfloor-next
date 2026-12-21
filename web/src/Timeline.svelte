@@ -6,7 +6,6 @@
   import { workspace as ws } from './workspace.svelte'
   import { beyondLimit, clockRange, duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, runLimit, stepTime, type Timing } from './timing'
   import Progress from './Progress.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { run, timing, inspect }: { run: Run; timing: Timing; inspect: (id: number) => void } = $props()
   let live = $derived(timing.steps.find(s => s.state === 'active'))
@@ -97,7 +96,6 @@
           <p class="dim">{run.status === 'queued' ? 'Estimates start at dispatch.' : 'No initial estimate.'}</p>
         {/if}
         <p class="dim">{timing.wait_ms || wait.paused ? 'AI time excludes queue, background and answer waits.' : 'Execution excludes queue and background waits.'}</p>
-        <HelpLink page="delivery" section="progress-and-private-timing" label="Timing docs"/>
         {#if run.job_followup || run.job_parent}
           <button class="link" onclick={() => ws.openThread(run.conversation_id, run.job_followup?.id ?? run.job_parent!)}>
             {run.job_parent ? 'Original assignment' : 'Review job follow-up'}

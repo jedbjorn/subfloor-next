@@ -3,7 +3,6 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { openHelp } from './help.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
@@ -46,7 +45,6 @@ const ready = row.getByText('Ready for integration', {exact:true})
 const review = page.getByRole('region', {name:'Build review'})
 const start = button('Check integration on dev', dialog)
 const merged = dialog.getByLabel('Merged PR number')
-const guide = 'delivery.html#verify-a-dependabot-pr'
 const align = locator => locator.evaluate(el => el.scrollIntoView({block:'start'}))
 
 async function shot(name, anchor, view = page) {
@@ -118,8 +116,7 @@ async function hold() {
   assert((await dialog.innerText()).includes(head.slice(0,10)))
   await short(dialog.locator('p').filter({hasText:'paid'}))
   await shot('confirm-320-dark')
-  const help = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), guide)
-  await help.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   await button('Cancel', dialog).click()
   assert(!posts.some(p => p.operation === 'verify_pr'))
   await verify.click()
@@ -310,12 +307,7 @@ async function optin() {
     await short(events.getByText(scope))
     await events.getByText(/one paid Build per project per UTC day/).waitFor()
     assert.equal(posts.length, value === 'verify_pr' ? 0 : 2)
-    if (value === 'verify_pr') {
-      const help = await openHelp(page, events.getByRole('link', {name:'Docs'}).last(),
-        'delivery.html#respond-to-events-from-github')
-      await help.close()
-      assert.equal(await action.inputValue(), value)
-    }
+    if (value === 'verify_pr') assert.equal(await action.inputValue(), value)
     await shot(value === 'verify_pr' ? 'events-320-light' : 'combined-320-light', summary)
     await enable.click()
     await summary.getByText(label, {exact:true}).waitFor()

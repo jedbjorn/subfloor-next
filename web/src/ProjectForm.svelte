@@ -10,7 +10,6 @@
   import { workspace as ws } from './workspace.svelte'
   import MachineFields from './MachineFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { registration, kinds, platforms, type Fleet, type ServerMachine } from './environments'
 
   let { project, cancel }: { project?: Project; cancel?: () => void } = $props()
@@ -100,8 +99,7 @@
     {#if create}
       <small>Enter a new absolute path on the server. Subfloor initializes Git.</small>
     {:else if !project}
-      <small>Absolute path on the server. Builds use committed files.
-        <HelpLink page="admin" section="transfer-v1-project-knowledge" label="Import from v1"/></small>
+      <small>Absolute path on the server. Builds use committed files.</small>
     {/if}
   </div>
   <label class="field">
@@ -121,8 +119,7 @@
         </button>
       </div>
     </div>
-    <small>{mode === 'solo' ? 'Chat with DEV and ADM.' : 'Adds PLN, REV and sprints.'}
-      <HelpLink page="workspace" section="add-a-project"/></small>
+    <small>{mode === 'solo' ? 'Chat with DEV and ADM.' : 'Adds PLN, REV and sprints.'}</small>
   </div>
   {#if project}
     <div class="field">

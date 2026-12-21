@@ -10,7 +10,6 @@
   import Blocks from '@lucide/svelte/icons/blocks'
   import WorkspacePage from './WorkspacePage.svelte'
   import AdminNav from './AdminNav.svelte'
-  import GuideLink from './GuideLink.svelte'
   import HelpLink from './HelpLink.svelte'
   import MachineWork from './MachineWork.svelte'
   import PackCard from './PackCard.svelte'
@@ -262,7 +261,7 @@
   {#if m.kind !== 'local'}
     <details class="small">
       <summary>Runner setup</summary>
-      <p>Run as the dev account on this machine. <HelpLink page="tailscale" section="4-pair-the-dev-runner"/></p>
+      <p>Run as the dev account on this machine. <HelpLink page="tailscale" section="4-pair-the-dev-runner" label="How to pair the runner"/></p>
       <code>subfloor-dev-runner --pair {m.id}</code>
     </details>
   {/if}
@@ -301,7 +300,7 @@
     {#if !error}<p class="page-note">Loading environments…</p>{/if}
   {:else if view === 'Server'}
     <div class="row wrap page-note">
-      <span class="grow">Manage dev machines and requests. <HelpLink page="admin" section="give-devops-a-server-goal"/></span>
+      <span class="grow">Manage dev machines and requests.</span>
       <button class="btn" onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</button>
     </div>
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
@@ -344,9 +343,7 @@
     {/if}
     <div class="page-note reading">
       <span role="status">Assignments as of <time datetime={asOf}>{new Date(asOf).toLocaleString()}</time></span>
-      <span>All Subfloor operators. Check outside use separately.
-        <HelpLink page="admin" section="prepare-a-machine-for-maintenance" label="Counts"/></span>
-      <GuideLink/>
+      <span>All Subfloor operators. Check outside use separately.</span>
     </div>
     {#each fleet as machine (machine.id)}
       {const match = $derived(choices.get(machine.id))}
@@ -386,8 +383,7 @@
     {#if owner}<OutputStorage/>{/if}
   {:else if view === 'Environments'}
     <div class="row wrap page-note">
-      <span class="grow">Builds and sprints use the active target. <HelpLink page="admin" section="choose-a-dev-environment"/></span>
-      <GuideLink/>
+      <span class="grow">Builds and sprints use the active target.</span>
       <button class="btn" onclick={() => setupDraft('')}>
         <MessagesSquare size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Manage with ADM'}
       </button>
@@ -451,10 +447,6 @@
       <div class="row wrap small dim">
         <div class="grow">
           {ws.project!.name} · Shared test results expire in 5 minutes.
-          <div class="row wrap">
-            <HelpLink page="admin" section="add-ons" label="Add-ons"/>
-            <HelpLink page="admin" section="test-a-shared-setup" label="Setup tests"/>
-          </div>
         </div>
         {@render setup(selected)}
       </div>

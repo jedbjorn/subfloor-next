@@ -8,7 +8,6 @@
   import { workspace as ws } from './workspace.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
   import FamilyRefresh from './FamilyRefresh.svelte'
-  import HelpLink from './HelpLink.svelte'
   import RepoLink from './RepoLink.svelte'
   import { now as serverNow } from './clock.svelte'
   import { currentUsage } from './usage'
@@ -92,7 +91,6 @@
           <h2>Status</h2>
           {#if showUsage}{@render connectionIndicator()}{/if}
         </div>
-        {#if showUsage}<HelpLink page="models" section="read-usage"/>{/if}
         <button class="icon" aria-label="Close" onclick={close}><X size={18}/></button>
       </div>
       <div class="body">

@@ -85,7 +85,7 @@
     </button>
   </div>
   <p class="dim">Checks and updates run when the server is idle.
-    <HelpLink page="models" section="update-a-shared-cli"/></p>
+    <HelpLink page="models" section="update-a-shared-cli" label="How CLI updates work"/></p>
   {#if error || readError}<p class="alert" role="alert">{error || readError}</p>{/if}
   {#if data}
     {#if data.paused}
@@ -147,8 +147,7 @@
       {:else if running}
         <p class="warn" role="status">Wait for the current CLI check or update to finish.</p>
       {:else}
-        <p>Affects <strong>every project on this server</strong>. Stop other clients using this CLI. Runs when idle.
-          <HelpLink page="models" section="update-a-shared-cli"/></p>
+        <p>Affects <strong>every project on this server</strong>. Stop other clients using this CLI. Runs when idle.</p>
       {/if}
       <div class="actions">
         <button class="btn" data-focus onclick={() => confirming = undefined}>Cancel</button>
