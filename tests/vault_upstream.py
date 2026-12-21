@@ -1,5 +1,6 @@
 """Fake provider for the vault Test probe, on 127.0.0.1 only. Answers by the
-presented key: `ok` keys get 200, `rejected` keys 401, anything else 500.
+presented key: `ok` keys get 200, `rejected` keys 401 (422 on Brave's search
+path, as Brave does), anything else 500.
 Every body carries PROVIDER_TEXT, which must never reach Subfloor's output."""
 import json
 import threading
@@ -15,9 +16,11 @@ class Upstream:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                key = self.headers.get("x-api-key") or (self.headers.get("authorization") or "").removeprefix("Bearer ")
+                key = (self.headers.get("x-api-key") or self.headers.get("x-subscription-token")
+                       or (self.headers.get("authorization") or "").removeprefix("Bearer "))
                 fake.seen.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
-                status = 200 if key in fake.ok else 401 if key in fake.rejected else 500
+                refused = 422 if self.path.startswith("/res/v1/") else 401
+                status = 200 if key in fake.ok else refused if key in fake.rejected else 500
                 body = json.dumps({"message": PROVIDER_TEXT, "key": key}).encode()
                 self.send_response(status)
                 self.send_header("content-type", "application/json")
@@ -51,6 +54,6 @@ def route(env, origin, closed=()):
     """Point every built-in upstream at `origin` (kinds in `closed` at a dead
     port) for the daemon, so no probe ever leaves loopback."""
     dead = closed_origin()
-    for kind in ("openai", "anthropic", "deepseek", "ollama-cloud", "github", "cloudflare"):
+    for kind in ("openai", "anthropic", "deepseek", "ollama-cloud", "github", "cloudflare", "brave", "tavily"):
         var = "SF_VAULT_UPSTREAM_" + kind.upper().replace("-", "_")
         env[var] = dead if kind in closed else origin

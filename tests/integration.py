@@ -26,7 +26,7 @@ ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
-def request(path, data=None, *, status=200, remote=None, headers=None, raw=False):
+def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     hdr = {"content-type": "application/json", **(headers or {})}
     if remote:
@@ -34,7 +34,7 @@ def request(path, data=None, *, status=200, remote=None, headers=None, raw=False
         conn.sock.settimeout(5)
         conn.sock.connect(str(state / "serve.sock"))
         hdr.update({"host": HOST, "tailscale-user-login": remote})
-    conn.request("GET" if data is None else "POST", "/api/" + path,
+    conn.request(method or ("GET" if data is None else "POST"), "/api/" + path,
                  json.dumps(data) if data is not None else None, hdr)
     res = conn.getresponse()
     body = res.read()
@@ -1040,6 +1040,10 @@ def exercise(root):
         import vault_ui
         vault_ui.check(sys.modules[__name__], project, fresh)
         return
+    if "--research-ui" in sys.argv:
+        import research_ui
+        research_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--attention-ui" in sys.argv:
         import attention_ui
         attention_ui.check(sys.modules[__name__], project, fresh)
@@ -1276,7 +1280,7 @@ if __name__=="__main__":
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
-    vault_test = "--vault" in sys.argv or "--vault-ui" in sys.argv or "--attention-ui" in sys.argv
+    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research-ui"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
