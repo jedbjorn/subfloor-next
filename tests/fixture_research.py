@@ -68,6 +68,7 @@ def run():
     reply(receive("config/read"), config={
         "web_search": web, "tools": None, "features": features,
         "sandbox_workspace_write": {"writable_roots": [], "network_access": False},
+        "agents": {"enabled": "agents.enabled=false" not in sys.argv},
         "mcp_servers": {"untrusted": {"command": "ignored"}}})
     reply(receive("skills/list"), data=[{"skills": [{"path": "/private/skill"}]}])
     frame = receive("thread/start")
