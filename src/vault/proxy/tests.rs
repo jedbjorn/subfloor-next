@@ -1049,3 +1049,120 @@ async fn revoking_or_expiring_a_lease_cuts_its_stream() {
         drop(tx);
     }
 }
+
+#[tokio::test]
+async fn research_route_takes_only_its_own_lease_kind() {
+    use crate::research::{child::Child, web};
+    let r = rig().await;
+    r.add("deepseek", None, None, KEY);
+    let ttl = Duration::from_secs(60);
+    let child = Arc::new(Child::client(web::Run::new(None).unwrap()));
+    let weak = || Arc::downgrade(&child);
+    assert!(
+        r.proxy
+            .research_lease("someone@example.test", weak(), ttl)
+            .is_none()
+    );
+    let research = r.proxy.research_lease(LOCAL, weak(), ttl).unwrap();
+    let provider = r.lease("deepseek", None, None);
+    let token = research.token().expose().to_owned();
+    assert!(token.starts_with("sfr_") && token.len() == 47);
+    assert!(!research.listed() && !provider.listed());
+    let mcp = |bearer: Option<&str>, body: &str| {
+        let req = r.request(Method::POST, RESEARCH_PATH).body(body.to_owned());
+        match bearer {
+            Some(t) => req.bearer_auth(t),
+            None => req,
+        }
+        .send()
+    };
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    // No token, a provider token or a malformed one: nothing but the fixed 401.
+    for bearer in [None, Some(provider.token().expose()), Some("sfr_short")] {
+        fixed(mcp(bearer, list).await.unwrap(), 401, BAD_RESEARCH_TOKEN).await;
+    }
+    // A research token is never a provider key.
+    let resp = r
+        .request(Method::POST, "/deepseek/chat/completions")
+        .bearer_auth(&token)
+        .body(r#"{"stream":true}"#)
+        .send()
+        .await
+        .unwrap();
+    fixed(resp, 401, BAD_TOKEN).await;
+    assert_eq!(r.hits(), 0);
+    assert!(!research.listed());
+    let json = |resp: reqwest::Response| async move {
+        assert_eq!(resp.status(), 200);
+        resp.json::<serde_json::Value>().await.unwrap()
+    };
+    // As OpenCode 2.6.3 connects: discover probe, initialize, initialized, the
+    // event stream, then the tool list.
+    let discover = json(mcp(Some(&token), r#"{"jsonrpc":"2.0","id":"server-discover-probe-1","method":"server/discover","params":{}}"#).await.unwrap()).await;
+    assert_eq!(discover["error"]["code"], -32601);
+    let init = json(mcp(Some(&token), r#"{"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"opencode","version":"2.6.3"}},"jsonrpc":"2.0","id":0}"#).await.unwrap()).await;
+    assert_eq!(init["result"]["serverInfo"]["name"], "subfloor-research");
+    let note = mcp(
+        Some(&token),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(note.status(), 202);
+    assert!(note.bytes().await.unwrap().is_empty());
+    let stream = r
+        .request(Method::GET, RESEARCH_PATH)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    fixed(stream, 405, MCP_METHOD).await;
+    assert!(!research.listed());
+    let tools = json(mcp(Some(&token), list).await.unwrap()).await;
+    let names: Vec<_> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["web_search", "web_fetch"]);
+    assert!(research.listed());
+    let call = json(mcp(Some(&token), r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_search","arguments":{"query":"rust"}}}"#).await.unwrap()).await;
+    assert_eq!(call["result"]["content"][0]["text"], web::NO_CLIENT);
+    let bad = mcp(Some(&token), "not json").await.unwrap();
+    assert_eq!(bad.status(), 400);
+    assert_eq!(
+        bad.json::<serde_json::Value>().await.unwrap()["error"]["code"],
+        -32700
+    );
+    let big = "x".repeat(MAX_MCP_BODY + 1);
+    fixed(mcp(Some(&token), &big).await.unwrap(), 413, MCP_BODY).await;
+    // A browser page cannot drive it, and the Host must be the sandbox's.
+    let resp = r
+        .request(Method::POST, RESEARCH_PATH)
+        .bearer_auth(&token)
+        .header("origin", "http://evil.example")
+        .body(list)
+        .send()
+        .await
+        .unwrap();
+    fixed(resp, 403, REFUSED).await;
+    // The route dies with the lease.
+    drop(research);
+    fixed(
+        mcp(Some(&token), list).await.unwrap(),
+        401,
+        BAD_RESEARCH_TOKEN,
+    )
+    .await;
+    // And with the run itself.
+    let again = r.proxy.research_lease(LOCAL, weak(), ttl).unwrap();
+    let token = again.token().expose().to_owned();
+    drop(child);
+    fixed(
+        mcp(Some(&token), list).await.unwrap(),
+        401,
+        BAD_RESEARCH_TOKEN,
+    )
+    .await;
+}
