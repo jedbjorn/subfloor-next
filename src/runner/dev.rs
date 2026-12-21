@@ -285,6 +285,13 @@ fn tailnet(
     if production(peer) {
         return (Some(false), "Production devices cannot be used for dev.");
     }
+    // tag:sf-test is the server's permission to work on any device.
+    if !peer["Tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == super::boxes::TEST_TAG))
+    {
+        return (Some(false), "The device must carry tag:sf-test.");
+    }
     if let Some(os) = required_os {
         let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
         let address = dns.eq_ignore_ascii_case(name)
@@ -862,9 +869,18 @@ mod tests {
     use super::*;
     #[test]
     fn checks_only_the_named_dev_peer() {
-        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.70.1.1"],"Online":true},
-            "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true}}});
+        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.70.1.1"],"Online":true,"Tags":["tag:sf-test"]},
+            "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true},
+            "three":{"HostName":"untagged","Online":true},
+            "four":{"HostName":"retired","Online":true,"Tags":["tag:sf-dev"]}}});
         assert_eq!(tailnet(&state, "work", None).0, Some(true));
+        // Every remote machine needs tag:sf-test, paired by hand or not.
+        for name in ["untagged", "retired"] {
+            assert_eq!(
+                tailnet(&state, name, None),
+                (Some(false), "The device must carry tag:sf-test.")
+            );
+        }
         assert_eq!(tailnet(&state, "100.70.1.1", None).0, Some(true));
         assert_eq!(tailnet(&state, "release", None).0, Some(false));
         assert_eq!(tailnet(&state, "other", None).0, None);
@@ -909,6 +925,14 @@ mod tests {
                 &overview(json!(["tag:sf-dev"])),
                 "box.example.ts.net",
                 Some("linux")
+            ),
+            (refused, "The device must carry tag:sf-test.")
+        );
+        assert_eq!(
+            tailnet(
+                &overview(json!(["tag:sf-test"])),
+                "box.example.ts.net",
+                Some("windows")
             ),
             (
                 refused,
