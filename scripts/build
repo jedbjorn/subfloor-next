@@ -18,7 +18,13 @@ if [[ $only != web ]] && ! command -v cargo >/dev/null; then
     exit 1
 fi
 if stage web; then
-    npm --prefix web ci --no-fund --no-audit
+    # Skip the install while node_modules matches the lockfile it was made from.
+    lock=$(sha256sum web/package-lock.json | cut -d' ' -f1)
+    stamp=web/node_modules/.subfloor-lock
+    if [[ ! -r $stamp || $(<"$stamp") != "$lock" ]]; then
+        npm --prefix web ci --no-fund --no-audit
+        echo "$lock" > "$stamp"
+    fi
     npm --prefix web run check
     node scripts/feature-guide.mjs
     npm --prefix web run build
