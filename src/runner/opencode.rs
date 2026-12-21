@@ -4,6 +4,7 @@ mod acp;
 mod forms;
 pub(crate) mod forward;
 mod profile;
+mod research;
 mod sandbox;
 
 use super::{Job, Progress, Reply, process};
@@ -44,6 +45,9 @@ fn resume(directory: &Path, scope: &Value) -> Result<String> {
 }
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    if let Some(child) = &job.research {
+        return research::invoke(job, child, cwd, progress).await;
+    }
     let launch = job
         .opencode
         .as_ref()

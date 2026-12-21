@@ -258,14 +258,12 @@ pub async fn run(
         (job.kind == "research") == job.research.is_some(),
         "Invalid research permissions"
     );
-    // Codex and Claude Code have a research posture; OpenCode not yet.
-    ensure!(
-        job.research.is_none() || matches!(job.provider.as_str(), "codex" | "claude"),
-        "Research runs on Codex or Claude Code only in this version"
-    );
     if job.provider == "opencode" {
+        // Research is OpenCode's one isolated kind, with its own posture.
         ensure!(
-            !job.isolated() && job.background.is_none() && job.effort.is_none(),
+            (!job.isolated() || job.research.is_some())
+                && job.background.is_none()
+                && job.effort.is_none(),
             "OpenCode requires a manual development lead without helpers or effort settings"
         );
     }

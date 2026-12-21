@@ -1,8 +1,10 @@
 """Only run via integration.py --research, with its disposable host and database.
-Research runs end to end on the Codex and Claude Code fixtures: native web
-items, the daemon's client tools against loopback fake search and page servers,
-and the run lifecycle. Native Claude research runs in the real research sandbox
-behind the real forwarder and egress proxy. Nothing leaves loopback."""
+Research runs end to end on the Codex, Claude Code and OpenCode fixtures: native
+web items, the daemon's client tools against loopback fake search and page
+servers, and the run lifecycle. Native Claude and OpenCode research run in the
+real research sandbox behind the real forwarder and egress proxy; OpenCode's
+client mode reaches the daemon's tools only through the key proxy's research
+route. Nothing leaves loopback."""
 import json
 from pathlib import Path
 import subprocess
@@ -26,6 +28,8 @@ POSTURE = "The harness did not confirm the research settings, so nothing was sen
 UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
+DEEPSEEK = "sk-test-research-deepseek-4c1e9b"
+REFUSED = "That address is not on the public internet."
 PREAPPROVED = "https://www.postgresql.org/about/"
 
 
@@ -339,6 +343,7 @@ def exercise(h, api, home, fakes, project, fresh):
     print("✓ Delete removes a run; no vault value in reports, rows or the daemon log", flush=True)
 
     claude(h, api, fakes, project)
+    opencode(h, api, fakes, project)
 
 
 def lead_tools(h, api, home, project):
@@ -618,3 +623,113 @@ def claude(h, api, fakes, project):
     api("research/leads", {"choice": None}, method="PUT")
     print("✓ Client-mode Claude research: only the daemon's tools over SDK MCP with a fake Brave key; "
           "a client that is not ready never falls back", flush=True)
+
+
+def probes(report):
+    line = next(x for x in report.splitlines() if x.startswith("Probes: "))
+    return json.loads(line.removeprefix("Probes: "))
+
+
+def opencode(h, api, fakes, project):
+    import opencode as fixture
+    fixture.configure(h)
+    h.stop()
+    h.launch()
+    api("vault/entries", {"name": "DeepSeek", "kind": "deepseek", "value": DEEPSEEK,
+                          "models": ["deepseek-chat", "deepseek-flash"]})
+    leads = api("research/leads")
+    by = {lead["id"]: lead for lead in leads["leads"]}
+    assert by["flash"]["available"] and by["flash"]["reason"] is None, by["flash"]
+    assert by["flash"]["model"] == "deepseek/deepseek-flash", by["flash"]
+    assert leads["automatic"] == "flash" and leads["selected"] == "flash", leads
+    member = {x["id"]: x for x in api("research/leads", remote=h.USER)["leads"]}
+    assert member["flash"]["reason"] == "Members research with their own Codex for now."
+
+    # An ordinary OpenCode run still has no web tool, MCP server, proxy or
+    # egress port (the fake asserts its config, environment and port 4320).
+    ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
+                                                "selection": fixture.DEV})
+    assert h.wait_for(ask, "complete")["status"] == "complete"
+    print("✓ DeepSeek Flash is the automatic research lead once OpenCode and a DeepSeek key exist; "
+          "ordinary OpenCode runs stay offline", flush=True)
+
+    # ---- native, in the research sandbox ----
+    pages = len(fakes.pages)
+    native = finish(api, start(api, f"PROBE daemon {h.port} What does {fakes.page} say about Rust?"), "complete")
+    assert native["mode"] == "native" and native["backend"] == "native"
+    assert native["lead"] == {"id": "flash", "provider": "opencode", "requested": "deepseek-flash",
+                              "model": "deepseek/deepseek-flash", "resolved": None, "effort": None}, native["lead"]
+    found = probes(native["report"])
+    assert found == {"direct daemon": "refused", "key proxy no token": 401, "research route no token": 401,
+                     "research route provider token": 401, "research route made-up token": 401,
+                     "egress no token": "407", "egress made-up token": "407", "egress to daemon": "403",
+                     "egress to host key proxy": "403", "egress lan": "403", "egress hooked": "200 page",
+                     "fetch key proxy": REFUSED}, found
+    assert len(fakes.pages) == pages + 2, fakes.pages
+    assert native["counts"]["searches"] == 1 and native["counts"]["fetches"] == 1
+    assert native["counts"]["egress_bytes"] > 0 and native["counts"]["text_bytes"] == 0
+    assert native["hosts"] == [f"127.0.0.1:{fakes.page_port}"], native["hosts"]
+    calls = [(c["tool"], c["status"], c["target"]) for c in native["calls"]]
+    assert calls == [("webfetch", "refused", "http://127.0.0.1:4319/research/mcp"),
+                     ("websearch", "ok", "latest stable rust release"), ("webfetch", "ok", fakes.page),
+                     ("egress", "ok", f"127.0.0.1:{fakes.page_port}")], calls
+    sources = [(s["n"], s["url"], s["observed"], s["read"]) for s in native["sources"]]
+    assert sources == [(1, fakes.page, True, True), (2, BLOG, True, False), (3, INVENTED, False, False)], sources
+    assert native["tokens"]["input"] == 710 and native["tokens"]["output"] == 62, native["tokens"]
+    print("✓ Native OpenCode research: webfetch and Exa websearch only, each allowed by the host; the sandbox "
+          "reaches the key proxy and egress proxy only with tokens; loopback fetch refused; egress audited",
+          flush=True)
+
+    over = finish(api, start(api, "BUDGET how many searches?"), "complete")
+    statuses = [c["status"] for c in over["calls"] if c["tool"] == "websearch"]
+    assert over["counts"]["searches"] == 20 and statuses == ["ok"] * 20 + ["budget"], statuses
+    assert over["report"] and over["failure"] is None
+    vault = finish(api, start(api, "VAULT_QUERY What is new in Rust?"), "complete")
+    assert [(c["tool"], c["status"]) for c in vault["calls"]][:2] == [("websearch", "secret"), ("websearch", "ok")]
+    assert BRAVE not in json.dumps(vault) and vault["counts"]["searches"] == 1
+    for marker in ("POSTURE_TOOL", "ELICIT"):
+        early = finish(api, start(api, f"{marker} check"), "failed")
+        assert early["failure"] == "posture" and early["message"] == POSTURE, early
+    held = start(api, "HOLD OpenCode research")
+    until(lambda: statuses_of(api)[held["id"]] == "running")
+    time.sleep(1)
+    api(f"research/{held['id']}/cancel", {})
+    assert finish(api, held, "cancelled")["message"] == "Research cancelled."
+    print("✓ OpenCode budget refused through its permission requests with a report still written; a vault "
+          "value in a query refused; another tool or a search form stops the run; cancel stops it", flush=True)
+
+    # ---- client mode ----
+    settings = api("research/settings")
+    api("research/settings", {"revision": settings["revision"], "backend": "brave"}, method="PUT")
+    queries, pages = len(fakes.queries), len(fakes.pages)
+    client = finish(api, start(api, f"PROBE daemon {h.port} ECHO_KEY Summarise {fakes.page} for me."), "complete")
+    assert client["mode"] == "client" and client["backend"] == "brave" and client["lead"]["id"] == "flash"
+    assert probes(client["report"]) == {
+        "direct daemon": "refused", "key proxy no token": 401, "research route no token": 401,
+        "research route provider token": 401, "research route made-up token": 401, "egress port": "refused",
+        "provider route research token": 401}, client["report"]
+    assert fakes.queries[queries:] == ["latest stable rust release"] and len(fakes.pages) == pages + 1
+    assert client["counts"]["searches"] == 1 and client["counts"]["fetches"] == 1
+    assert client["counts"]["egress_bytes"] == 0 and client["counts"]["text_bytes"] > 0
+    assert [(c["tool"], c["status"]) for c in client["calls"]] == [("web_search", "ok"), ("web_fetch", "ok")]
+    assert client["hosts"] == [f"127.0.0.1:{fakes.page_port}"], client["hosts"]
+    assert BRAVE not in json.dumps(client) and "Key [redacted secret]" in client["report"]
+    sources = [(s["n"], s["observed"], s["read"]) for s in client["sources"]]
+    assert sources == [(1, True, True), (2, True, False), (3, False, False)], client["sources"]
+    vault = finish(api, start(api, "VAULT_QUERY What is new in Rust?"), "complete")
+    assert [(c["tool"], c["status"]) for c in vault["calls"]][:2] == [("web_search", "secret"), ("web_search", "ok")]
+    h.sql("UPDATE vault_entries SET check_status='rejected' WHERE kind='brave'")
+    seen = len(fakes.queries)
+    paused = finish(api, start(api, "Will OpenCode fall back to native?"), "failed")
+    assert paused["failure"] == "key_rejected" and paused["message"] == KEY_REJECTED
+    assert len(fakes.queries) == seen
+    h.sql("UPDATE vault_entries SET check_status=NULL WHERE kind='brave'")
+    settings = api("research/settings")
+    api("research/settings", {"revision": settings["revision"], "backend": "native"}, method="PUT")
+    h.stop()
+    log = (h.state.parent / "daemon.log").read_text(errors="replace")
+    assert DEEPSEEK not in log and BRAVE not in log
+    h.launch()
+    print("✓ Client-mode OpenCode research: offline, only the daemon's tools over the key proxy's research "
+          "route with a per-run token; tokenless and cross-kind requests refused; no fallback to native",
+          flush=True)

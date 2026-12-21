@@ -235,7 +235,12 @@ impl Launch {
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
-fn settings(account: &Account, model: &str, ask: bool, interactive: bool) -> Result<Value> {
+pub(super) fn settings(
+    account: &Account,
+    model: &str,
+    ask: bool,
+    interactive: bool,
+) -> Result<Value> {
     let (provider, name) = model
         .split_once('/')
         .context("Choose an OpenCode provider/model")?;
