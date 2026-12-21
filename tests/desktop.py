@@ -183,14 +183,11 @@ def interact(executable):
         x11("key", "Escape")
         click(workspace, 895, 29)
         shot("settings", workspace)
-        click(workspace, 310, 87)
+        # The circled i beside the Settings title opens the manual.
+        click(workspace, 118, 87)
         opened = Path(os.environ["HOME"]) / "opened-urls"
         wait_until(lambda: opened.exists() and opened.read_text().strip())
-        assert opened.read_text().splitlines() == [docs_url("guide/index.html")]
-        click(workspace, 170, 87)
-        wait_until(lambda: len(opened.read_text().splitlines()) >= 2)
-        assert opened.read_text().splitlines() == [docs_url(path)
-                                                   for path in ("guide/index.html", "help/workspace.html")]
+        assert opened.read_text().splitlines() == [docs_url("help/workspace.html")]
         click(workspace, 85, 29)
         x11("mousemove", "--window", workspace, 820, 420)
         shot("menu", workspace)

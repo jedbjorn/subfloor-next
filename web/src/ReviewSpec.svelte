@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import Send from '@lucide/svelte/icons/arrow-up'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { initialSelection, models } from './models.svelte'
@@ -49,9 +48,6 @@
 </script>
 
 <Dialog title="Review spec" close={() => { if (!busy) close() }}>
-  {#snippet actions()}
-    <HelpLink page="delivery" section="review-a-spec-or-recover-an-edit"/>
-  {/snippet}
   <div class="fields" inert={busy}>
     {#if pending}
       <RetrySubmission request={pending} disabled={busy || !!issue} changed={false} retry={send}

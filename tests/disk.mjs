@@ -2,7 +2,6 @@
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { openHelp } from './help.mjs'
 import { collaborator } from './sharing.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -86,8 +85,7 @@ try {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.locator('[data-theme=Light]').waitFor()
   await shot('disk-phone-light')
-  const help = await openHelp(page, report.getByRole('link', { name: 'Docs', exact: true }), 'admin.html#check-disk-usage')
-  await help.close()
+  assert.equal(await report.locator('.help-link').count(), 0)
   await button('Show bytes').click()
   for (const n of [...allocated, disk.database_bytes, disk.state_available_bytes]) {
     await report.getByText(bytes(n), { exact: true }).first().waitFor()

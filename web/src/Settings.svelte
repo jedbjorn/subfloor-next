@@ -3,7 +3,6 @@
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
-  import ExternalLink from '@lucide/svelte/icons/external-link'
   import WorkspacePage from './WorkspacePage.svelte'
   import PresetEditor from './PresetEditor.svelte'
   import Skills from './Skills.svelte'
@@ -14,7 +13,6 @@
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
-  import { docsUrl } from './documentation'
   import { api, message } from './api'
   import { profiles, styles } from './converter/options'
   import { workspace as ws } from './workspace.svelte'
@@ -97,12 +95,7 @@
           <ArrowLeft size={14}/>{ws.project ? 'Back to project' : 'Back'}
         </button>
       {:else}
-        <a class="btn" href={docsUrl('help/workspace.html')} aria-label="Subfloor Help" target="_blank" rel="noopener noreferrer">
-          <span><span class="product">Subfloor&nbsp;</span>Help</span> <ExternalLink size={14}/>
-        </a>
-        <a class="btn" href={docsUrl('guide/index.html')} target="_blank" rel="noopener noreferrer">
-          Feature guide <ExternalLink size={14}/>
-        </a>
+        <HelpLink page="workspace" label="Subfloor help"/>
       {/if}
     {/snippet}
     {#if global}
@@ -159,7 +152,7 @@
               </label>
               <div>
                 <h3>MD Converter</h3>
-                <p class="dim small">Your defaults across projects. <HelpLink page="workspace" section="md-converter"/></p>
+                <p class="dim small">Your defaults across projects.</p>
               </div>
               <div class="pair">
                 <label class="field">Preset profile
@@ -221,8 +214,6 @@
   .direct { line-height: 1.4; font-weight: 400; cursor: pointer }
   .direct input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0 }
   @media (max-width: 600px) {
-    .product { display: none }
-    a.btn { padding-inline: 8px }
     .segments { width: 100%; flex-wrap: wrap }
     .segments button { padding: 7px 5px; font-size: 11.5px; flex: 1 1 30% }
   }

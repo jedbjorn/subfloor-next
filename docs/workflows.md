@@ -5,13 +5,13 @@
 ## Connect your first project
 
 1. From the extracted Linux package, run `./scripts/subfloor trial desktop`. This opens the [Linux tray app](#use-the-linux-tray) alongside your existing installation. For a browser, run `./scripts/subfloor trial` and open the printed address. For a regular installation, see [Operate and upgrade the host](#operate-and-upgrade-the-host).
-2. Use **Setup guide** on Welcome to open the public docs in your browser, even if no model is connected. Open **Check connections**, sign in on the server and choose **Refresh**. DevOps can take over supported machine setup once Codex or Claude Code is connected.
+2. Open **Check connections**, sign in on the server and choose **Refresh**. Then choose **Ask DevOps** on Welcome. DevOps walks you through the rest of setup and can take over supported machine setup once Codex or Claude Code is connected.
 3. Choose **Existing repo** and enter its absolute path on the server. For **New project**, enter a new folder name under an existing parent. Subfloor creates the initial Git commit.
 4. Start with **Solo** and **Local · this server**. Enter a trusted verification command if you have one. Choose **Add project** or **Create project**. If you’re bringing over records from v1, [transfer them](#transfer-v1-knowledge) before starting a chat.
 
 Checks I01 I02 A01 D01 U04 U05
 
-![Setup guide](preview/setup-welcome.png)
+![Welcome](preview/setup-welcome.png)
 ![First project on a phone](preview/setup-welcome-phone.png)
 ![Connections](preview/connections.png)
 ![First chat](preview/new.png)
@@ -80,7 +80,7 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 ## Onboard a machine with DevOps
 
 1. As server owner, open **DevOps** on the welcome screen or **Chats → OPS** after adding a project. You can also use `sf ops` on the server. For local dev, go straight to [project setup](#set-up-a-project-with-adm).
-2. Ask “How do I onboard my Linux VM?” Open **Machine setup** for the one-time steps. Provide a dedicated dev account and verify the host key on the server. Keep credentials out of chat.
+2. Ask “How do I onboard my Linux VM?” DevOps lists the one-time steps. Provide a dedicated dev account and verify the host key on the server. Keep credentials out of chat.
 3. Once the trusted entry exists, send “Enroll Builder and check it.” Look for the host’s receipt showing pairing, availability and installed tools. **Advice only** means the model gave instructions without running an operation.
 4. Ask DevOps to offer the machine to a requesting project. Projects using it keep their own checks. The owner can ask what else uses the machine before pausing assignments.
 
@@ -104,11 +104,11 @@ Checks D18 D07 D05 D08 A06
 ![Verified dev target](preview/adm-receipt.png)
 ![Read the result on a phone](preview/adm-receipt-phone.png)
 
-## Open a feature’s docs
+## Open the manual
 
-1. Choose **Docs** beside a feature. For example, open **Mixed helpers → Docs**. The matching public manual opens in a browser. Read the section on what DEV shares, which accounts can be charged and how the usage reserve works.
-2. Follow the links or search the manual for another section. The screenshots below show the documentation reader.
-3. Return to the app. Your active dialog, selected models and draft are still there. Help links work the same from a shared server. For project documents, use the main **Docs** tab.
+1. Ask DevOps or ADM first. Both read this manual and answer with the real steps and a link.
+2. Where setup takes several steps, choose the circled **i** beside it. For example, open **Settings → Connections → Remote access → i**. The matching public manual opens in a browser. The circled **i** beside the **Settings** title opens the whole manual.
+3. Follow the links or search the manual for another section. Return to the app. Your active dialog and draft are still there. Help links work the same from a shared server. For project documents, use the main **Docs** tab.
 
 Checks U12 Q04 M16
 
@@ -227,7 +227,7 @@ Checks V07 D12 D14 V05 V19
 
 1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated workspace with private loopback networking. CI is optional.
 2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, compare the token totals in a running dashboard with the session records from two projects.
-3. Open **Docs** beside **Live drive script**. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects up to eight files totaling 8 MiB per round. Choose **Save changes**, then **Check** the environment.
+3. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects up to eight files totaling 8 MiB per round. Choose **Save changes**, then **Check** the environment.
 4. **Live drive** includes REV and automatic repairs. A repairable failed interaction goes back to DEV. The host checks and drives the new candidate on the same dev target. REV needs a passing drive to approve it.
 
 Checks D12 D14 V07 V08 V14
@@ -557,7 +557,7 @@ Checks M02 M07 M08 M19 W07 U07
 
 ## Update a shared CLI
 
-1. On the server, open **Settings → Connections → CLI updates**. Open **Docs** for setup instructions. Both providers start off. Enable only the native Linux installations you trust. Manage other installations yourself.
+1. On the server, open **Settings → Connections → CLI updates**. The circled **i** has setup instructions. Both providers start off. Enable only the native Linux installations you trust. Manage other installations yourself.
 2. **Check version** inspects the installed version and CLI capabilities without a model turn. Stop other clients sharing the installation. **Update when idle → Confirm update** requests one native update for the whole server. Choose **Cancel request** while it is waiting.
 3. Review the outcome. The examples below show an offline fixture changing its version. After a real change, check your provider connection and refresh available models. If the result is unknown, inspect the installation and use **Check version** again before resuming.
 4. To opt into updates after restarts, enable **SF_STARTUP_HARNESS_UPDATES** on the host. A previously verified installation gets at most one attempt in 24 hours, when idle after startup. User profile settings are outside the updater’s sandbox. Manage a custom release channel separately.
@@ -697,7 +697,7 @@ Checks P06 P07 P08
 
 ## Share a project
 
-1. On the host, open **Settings → Connections → Remote access**. Read **Device tagging guide**. Pair the trusted owner through **Pair Tailscale** and follow the private Serve instructions. Keep the local operator port private.
+1. On the host, open **Settings → Connections → Remote access**. The circled **i** explains pairing. Pair the trusted owner through **Pair Tailscale** and follow the private Serve instructions. Keep the local operator port private.
 2. A project admin chooses **Settings → Members → Invite member**. Enter the exact Tailscale login, select User or Admin and choose **Create invitation**. Share the server address separately. Subfloor sends no email.
 3. The invitee opens the server on an untagged personal device and selects **Join project**. The first accepted invitation changes Personal to Shared. Use **Manage** to change a role or remove access. Removing a member stops their active work on this project.
 4. For another server, choose the **server address** in the project drawer or the desktop tray’s **Switch server**. Each server keeps its own queue. Give each trusted collaborator a separate CLI profile. Provider processes still share the host OS account.
@@ -768,7 +768,7 @@ Checks S07 D06 D07 A06
 
 ## Compare production health summaries
 
-1. On the host, open **Admin → Services → Production health**. Only the local server owner with project admin access has this option. Use **Copy example** to see the expected fields and **Docs** for instructions.
+1. On the host, open **Admin → Services → Production health**. Only the local server owner with project admin access has this option. Use **Copy example** to see the expected fields.
 2. Use your existing monitoring system to export only the requested version, observation window, availability, coverage and five error counts. Choose **Copy import command** and run it with the export on standard input. Keep raw logs and credentials off the host.
 3. Refresh the summary. Compare complete, consecutive windows of equal length. An increase can have several causes. The reported version comes from your export. Subfloor has no production connection.
 4. **Ask ADM** opens an editable draft for a private read-only chat. Check the text and provider before **Send to ADM**. Summaries expire after 24 hours. **Clear summary** discards both snapshots. Text already sent stays in your chat.

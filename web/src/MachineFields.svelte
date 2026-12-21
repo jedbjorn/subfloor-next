@@ -1,7 +1,6 @@
 <script lang="ts">
   import { platforms, type Registration } from './environments'
   import { api, message } from './api'
-  import GuideLink from './GuideLink.svelte'
   import HelpLink from './HelpLink.svelte'
 
   let { machine = $bindable(), existing = false, fixedKind = false }: {
@@ -42,7 +41,7 @@
       {#if !existing}
         <button class="btn" type="button" disabled={busy} onclick={discover}>{busy ? 'Looking…' : 'Find tagged devices'}</button>
       {/if}
-      <GuideLink/>
+      <HelpLink page="tailscale" section="1-set-up-access-in-tailscale" label="How to tag a device"/>
     </div>
     {#if error}<small role="alert">{error}</small>
     {:else if devices?.length}
@@ -78,8 +77,7 @@
   <label class="field">Dev runner SSH alias (optional)
     <input class="mono" maxlength="200" placeholder="dev-builder" bind:value={machine.runner} spellcheck="false" autocapitalize="off"/>
   </label>
-  <small>Dev machines only. Use an alias from <code>dev_ssh_config</code>.
-    <HelpLink page="tailscale" section="4-pair-the-dev-runner"/></small>
+  <small>Dev machines only. Use an alias from <code>dev_ssh_config</code>.</small>
 </div>
 
 <style>

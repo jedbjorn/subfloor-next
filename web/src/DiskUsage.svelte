@@ -28,7 +28,6 @@
   import { onDestroy } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { api, ApiError, timestamp } from './api'
   import { workLabel } from './delivery'
   import { fileDate, fileSize } from './output'
@@ -93,7 +92,6 @@
 {#if busy || error || report}
   <Dialog title="Disk usage" {close}>
     {#snippet actions()}
-      <HelpLink page="admin" section="check-disk-usage"/>
       <button class="icon" aria-label="Refresh disk usage" title="Refresh disk usage" disabled={busy} onclick={check}>
         <RefreshCw size={15} class={busy ? 'spin' : ''}/>
       </button>

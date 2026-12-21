@@ -8,7 +8,6 @@
   import { matchesItem, reference } from './references'
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import Markdown from './Markdown.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
@@ -66,7 +65,6 @@
   {/snippet}
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
-    <HelpLink page="workspace" section="decisions-and-documents"/>
   </p>
   {#each items as item (item.id)}
     <article class={['surface record',{ selected: item.id === ws.route.decision }]} id={'decision-' + item.id}>

@@ -1,6 +1,5 @@
 <script lang="ts">
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { api, message, timestamp, type Output } from './api'
   import { fileDate, fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
@@ -67,9 +66,6 @@
 {#if confirmation}
   {const original = $derived(confirmation)}
   <Dialog title="Release kept file?" close={cancel}>
-    {#snippet actions()}
-      <HelpLink page="delivery" section="keep-a-finished-output"/>
-    {/snippet}
     <div class="fields">
       <div>
         <h3>{original.name}</h3>

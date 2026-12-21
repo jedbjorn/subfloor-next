@@ -1,5 +1,4 @@
 import { strict as assert } from 'node:assert'
-import { openHelp } from './help.mjs'
 import { collaborator } from './sharing.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
 
@@ -46,10 +45,8 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
       await shot(screenshot)
     }
   }
-  async function help(target) {
-    const docs = await openHelp(page, dialog.getByRole('link', { name: 'Docs' }), 'models.html#' + target)
-    await docs.close()
-    assert(await dialog.isVisible())
+  async function help() {
+    assert.equal(await dialog.locator('.help-link').count(), 0)
   }
   async function send(text, index) {
     await prompt.fill(text)
@@ -98,7 +95,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   await effort.selectOption('xhigh')
   await size(390, 844, 'model-picker-phone')
   await size(320, 568, 'model-picker-320')
-  await help('choose-a-lead')
+  await help()
   assert.equal(await search.inputValue(), 'codex listed')
   assert.equal(await effort.inputValue(), 'xhigh')
   await apply.click()
@@ -196,7 +193,7 @@ export async function selectModel(page, browser, url, { project, other, repo, gu
   assert.doesNotMatch(await dialog.innerText(), /OpenCode|demo\/|project-lead|my-custom-planner|backup/)
   await size(390, 844, 'ops-model-phone')
   await size(320, 568)
-  await help('history-and-provider-changes')
+  await help()
   assert.equal(await field('Message DevOps').inputValue(), 'Keep this server draft.')
   assert(!await field('Also use for new DevOps chats').isChecked())
   await page.keyboard.press('Escape')

@@ -4,7 +4,6 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { settings, checks = [], saved, cancel }: {
     settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
@@ -45,7 +44,6 @@
 <section class="fields" aria-label="Project CI">
   <div class="row wrap">
     <h3 class="grow">Project CI</h3>
-    {#if cancel}<HelpLink page="delivery" section="check-a-github-pull-request"/>{/if}
     <div class="segments" role="group" aria-label="CI mode">
       {#each Object.entries(modes) as [key, label]}
         <button aria-pressed={ci === key} disabled={busy} onclick={() => ci = key as typeof ci}>{label}</button>

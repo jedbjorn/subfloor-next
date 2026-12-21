@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, dirname } from 'node:path'
 import { collaborator } from './sharing.mjs'
-import { openHelp } from './help.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
@@ -275,8 +274,7 @@ async function github() {
   assert.equal(readFileSync(log, 'utf8'), calls)
   if (phase === 'required') {
     await dialog.getByText(/Check · App 15368/).first().waitFor()
-    const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'delivery.html#verify-the-integrated-commit-on-dev')
-    await guide.close()
+    assert.equal(await dialog.locator('.help-link').count(), 0)
     assert.equal(await pr.inputValue(), '42')
     await shot('required-preview-light')
     await page.setViewportSize(phone)

@@ -78,7 +78,7 @@ try {
   const claude = panel(page).getByRole('group', {name:'Claude Code CLI'})
   assert(await button(claude, 'Check version').isDisabled())
   assert(await button(claude, 'Update when idle').isDisabled())
-  const guide = await openHelp(page, panel(page).getByRole('link', {name:'Docs'}), 'models.html#update-a-shared-cli')
+  const guide = await openHelp(page, panel(page).getByRole('link', {name:'How CLI updates work'}), 'models.html#update-a-shared-cli')
   await guide.getByText('SF_STARTUP_HARNESS_UPDATES', {exact:true}).waitFor()
   await guide.close()
   await shot(page, 'setup')
