@@ -64,6 +64,28 @@ fn classify(error: &anyhow::Error) -> Failure {
     }
 }
 
+/// The distinct hosts whose pages were read, in first-read order.
+fn hosts(seen: &[report::Seen]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in seen.iter().filter(|s| s.read) {
+        let Some(rest) = s.url.split_once("://").map(|(_, r)| r) else {
+            continue;
+        };
+        let host = rest
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !host.is_empty() && !out.contains(&host) && out.len() < 100 {
+            out.push(host);
+        }
+    }
+    out
+}
+
 fn clip(s: &str, max: usize) -> &str {
     let mut end = s.len().min(max);
     while !s.is_char_boundary(end) {
@@ -256,6 +278,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         Err(e) => ("failed", Some(classify(&e)), None, (None, None)),
     };
     let calls = DbJson(&summary.calls);
+    let hosts = DbJson(hosts(&summary.seen));
     let sources = built
         .as_ref()
         .map(|b| json!(b.sources))
@@ -267,7 +290,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
             report=CASE WHEN cancel_requested THEN NULL ELSE $4 END,
             sources=CASE WHEN cancel_requested THEN '[]'::jsonb ELSE $5 END,
             calls=$6, searches=$7, fetches=$8, text_bytes=$9,
-            input_tokens=$10, output_tokens=$11, finished_at=now()
+            input_tokens=$10, output_tokens=$11, hosts=$12, finished_at=now()
          WHERE id=$1 AND status='running'",
     )
     .bind(id)
@@ -281,6 +304,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     .bind(i64::try_from(summary.text_bytes).unwrap_or(i64::MAX))
     .bind(tokens.0)
     .bind(tokens.1)
+    .bind(hosts)
     .execute(&app.db)
     .await?;
     Ok(())
@@ -289,6 +313,23 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_are_the_read_pages_hosts() {
+        let seen = |url: &str, read| report::Seen {
+            url: url.into(),
+            title: String::new(),
+            read,
+        };
+        let list = [
+            seen("https://Blog.rust-lang.org/a", true),
+            seen("https://blog.rust-lang.org/b?x", true),
+            seen("https://listed.example/", false),
+            seen("http://127.0.0.1:8080/page", true),
+            seen("not a url", true),
+        ];
+        assert_eq!(hosts(&list), ["blog.rust-lang.org", "127.0.0.1:8080"]);
+    }
 
     #[test]
     fn runner_errors_map_to_fixed_failures() {

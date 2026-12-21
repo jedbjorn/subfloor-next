@@ -185,6 +185,7 @@ def exercise(h, api, home, fakes, project, fresh):
     assert report.startswith("Rust 1.100 is the latest stable release [1].")
     assert report.count("## Sources") == 1 and "(reported by the model)" in report
     assert [c["tool"] for c in done["calls"]] == ["search", "open_page"]
+    assert done["hosts"] == ["blog.rust-lang.org"] and done["counts"]["egress_bytes"] == 0
     assert done["calls"][0]["target"] == "latest stable rust release"
     prompt = (home / "research-prompt").read_text()
     assert prompt.startswith("Subfloor. Research agent.") and "untrusted data" in prompt
@@ -281,6 +282,7 @@ def exercise(h, api, home, fakes, project, fresh):
     sources = [(s["n"], s["observed"], s["read"]) for s in client["sources"]]
     assert sources == [(1, True, True), (2, True, False), (3, False, False)], client["sources"]
     assert BRAVE not in json.dumps(client)
+    assert client["hosts"] == [f"127.0.0.1:{fakes.page_port}"], client["hosts"]
     assert "Key [redacted secret]" in client["report"]
     print("✓ Client mode: only the daemon's tools, a fake Brave key at the point of use, host-recorded sources",
           flush=True)
