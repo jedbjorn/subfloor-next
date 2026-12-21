@@ -22,12 +22,280 @@ if args == ["auth","status"]:
 if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
           "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
-          "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence")
+          "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence "
+          "--max-turns --mcp-config")
     sys.exit(0)
 
 
 def option(name):
     return args[args.index(name) + 1]
+
+
+BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
+INVENTED = "https://invented.example/rust"
+
+
+def research_turn():
+    """A research child as Claude Code 2.1.353 runs one (frames recorded in the
+    research spike): an initialize control request first, then in client mode
+    the SDK MCP handshake over `mcp_message`, init after the prompt, one
+    `can_use_tool` per tool call, and every control_response echoed back.
+    Native mode runs inside the research sandbox and really goes through its
+    egress proxy. Markers in the research question pick a behaviour."""
+    import base64
+    import re
+    import socket
+    import urllib.parse
+    import urllib.request
+    native = option("--tools") == "WebSearch,WebFetch"
+    assert all(flag in args for flag in ("--restricted", "--safe-mode", "--strict-mcp-config",
+                                         "--disable-slash-commands", "--no-chrome", "--no-session-persistence"))
+    assert option("--max-turns") == "60" and option("--permission-mode") == "manual"
+    assert option("--permission-prompts") == "host" and option("--permission-prompt-tool") == "stdio"
+    assert not set(args) & {"--resume", "--continue", "--dangerously-skip-permissions", "--allowedTools"}
+    assert not set(os.environ) & {"SF_STATE", "SF_DATABASE_URL", "SF_RESEARCH_LOOPBACK", "SF_PORT",
+                                  "SF_RESEARCH_UPSTREAM_BRAVE", "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY"}
+    assert not list(Path.cwd().iterdir())
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude")
+    proxy = os.environ.get("HTTPS_PROXY")
+    if native:
+        assert str(Path.cwd()) == "/workspace" and "--mcp-config" not in args
+        assert proxy and re.fullmatch(r"http://sf:sfe_[A-Za-z0-9_-]{43}@127\.0\.0\.1:4320", proxy), proxy
+        assert os.environ["HTTP_PROXY"] == proxy and "NO_PROXY" not in os.environ
+        # Only this file of the checkout is in the sandbox, and nothing is writable here.
+        assert os.listdir(Path(__file__).parent) == [Path(__file__).name]
+        try:
+            Path("probe").write_text("x")
+            raise AssertionError("the research workspace is writable")
+        except OSError:
+            pass
+    else:
+        assert proxy is None and option("--tools") == ""
+        assert json.loads(option("--mcp-config")) == {"mcpServers": {"research": {"type": "sdk", "name": "research"}}}
+        assert Path.cwd().parent.name == "runner-scratch"
+    waiting = []
+
+    def read():
+        if waiting:
+            return waiting.pop(0)
+        line = sys.stdin.readline()
+        if not line:
+            sys.exit(0)
+        return json.loads(line)
+
+    def send(frame):
+        print(json.dumps(frame), flush=True)
+
+    def ask(request):
+        rid = str(uuid.uuid4())
+        send({"type": "control_request", "request_id": rid, "request": request})
+        while True:
+            line = sys.stdin.readline()
+            if not line:
+                sys.exit(0)
+            frame = json.loads(line)
+            if frame.get("type") == "control_response" and frame["response"]["request_id"] == rid:
+                send(frame)  # The CLI echoes every control_response.
+                return frame["response"]
+            waiting.append(frame)
+
+    first = read()
+    assert first["type"] == "control_request" and first["request"]["subtype"] == "initialize", first
+    assert first["request"]["hooks"] is None
+    mcp_id = [0]
+
+    def mcp(method, params=None, notify=False):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        if not notify:
+            message["id"] = mcp_id[0]
+            mcp_id[0] += 1
+        answer = ask({"subtype": "mcp_message", "server_name": "research", "message": message})
+        assert answer["subtype"] == "success", answer
+        return answer["response"]["mcp_response"]
+
+    if native:
+        assert "sdkMcpServers" not in first["request"]
+        refused = ask({"subtype": "mcp_message", "server_name": "research",
+                       "message": {"jsonrpc": "2.0", "id": 0, "method": "tools/list"}})
+        assert refused["subtype"] == "error", refused
+    else:
+        assert first["request"]["sdkMcpServers"] == ["research"]
+        hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                   "clientInfo": {"name": "claude-code", "version": "2.1.353"}})
+        assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
+        mcp("notifications/initialized", notify=True)
+        listed = mcp("tools/list")
+        assert [t["name"] for t in listed["result"]["tools"]] == ["web_search", "web_fetch"], listed
+    send({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
+          "response": {"commands": [], "agents": [], "models": []}}})
+    user = read()
+    assert user["type"] == "user" and user["message"]["role"] == "user", user
+    prompt = user["message"]["content"]
+    (config / "research-prompt").write_text(prompt)
+    question = prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
+    session = str(uuid.uuid4())
+
+    def emit(kind, **fields):
+        send({"type": kind, "session_id": session, **fields})
+
+    if "POSTURE_TOOL" in question:
+        # A tool request before the posture is confirmed stops the run.
+        ask({"subtype": "can_use_tool", "tool_name": "WebSearch", "input": {"query": "early"}})
+        sys.exit(0)
+    tools = ["WebFetch", "WebSearch"] if native else ["mcp__research__web_fetch", "mcp__research__web_search"]
+    servers = [] if native else [{"name": "research", "status": "connected", "source": "sdk"}]
+    emit("system", subtype="init", cwd=str(Path.cwd()), tools=tools, mcp_servers=servers,
+         permissionMode="default", additional_directories=[], model="claude-fixture-medium",
+         agents=["claude", "Explore", "general-purpose", "Plan"])
+    emit("user", message={"role": "user", "content": [{"type": "text", "text": prompt}]},
+         parent_tool_use_id=None, uuid=user["uuid"], isReplay=True)
+
+    def use(name, tool_input):
+        tid = "toolu_" + uuid.uuid4().hex[:20]
+        emit("assistant", message={"role": "assistant", "model": "claude-fixture-medium", "content": [
+            {"type": "tool_use", "id": tid, "name": name, "input": tool_input}]}, parent_tool_use_id=None)
+        request = {"subtype": "can_use_tool", "tool_name": name, "display_name": name, "input": tool_input,
+                   "tool_use_id": tid}
+        if name.startswith("mcp__"):
+            request["mcp_server"] = {"name": "research", "source": "sdk"}
+        answer = ask(request)
+        assert answer["subtype"] == "success", answer
+        return tid, answer["response"]
+
+    def result(tid, content, structured, error=False):
+        part = {"tool_use_id": tid, "type": "tool_result", "content": content}
+        if error:
+            part["is_error"] = True
+        emit("user", message={"role": "user", "content": [part]}, parent_tool_use_id=None,
+             tool_use_result=structured)
+
+    if "HOLD" in question:
+        until = time.monotonic() + 30
+        while time.monotonic() < until and not (config / "research-release").exists():
+            time.sleep(.1)
+    page = (re.search(r"http://127\.0\.0\.1:\d+/\S*", prompt) or [None])[0]
+    page = page.rstrip(".") if page else None
+    cited = [(BLOG, "Rust 1.100.0 released"), (INVENTED, "Invented page")]
+    if native and "PROBE" in question:
+        ports = json.loads((config / "research-probe.json").read_text())
+        parts = urllib.parse.urlsplit(proxy)
+        good = base64.b64encode(f"{parts.username}:{parts.password}".encode()).decode()
+        bad = base64.b64encode(b"sf:sfe_" + b"A" * 43).decode()
+
+        def direct(port):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=3).close()
+                return "connected"
+            except OSError:
+                return "refused"
+
+        def tunnel(target, auth=good, then=None):
+            with socket.create_connection(("127.0.0.1", 4320), timeout=10) as s:
+                head = f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n"
+                if auth:
+                    head += f"Proxy-Authorization: Basic {auth}\r\n"
+                s.sendall((head + "\r\n").encode())
+                reply = b""
+                while b"\r\n\r\n" not in reply:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    reply += chunk
+                status = int(reply.split(b" ", 2)[1]) if reply else 0
+                if status == 200 and then:
+                    s.sendall(then)
+                    body = b""
+                    while chunk := s.recv(4096):
+                        body += chunk
+                    return f"200 {'page' if b'Fake Rust page' in body else 'other'}"
+                return str(status)
+
+        get = b"GET /rust HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        found = {
+            "direct daemon": direct(ports["daemon"]),
+            "direct page": direct(ports["page"]),
+            "direct key proxy": direct(4319),
+            "daemon": tunnel(f"127.0.0.1:{ports['daemon']}"),
+            "host loopback": tunnel("127.0.0.1:443"),
+            "localhost": tunnel(f"localhost:{ports['page']}"),
+            "loopback v6": tunnel("[::1]:443"),
+            "lan": tunnel("192.168.1.1:443"),
+            "cgnat": tunnel("100.100.100.100:443"),
+            "tailnet name": tunnel("node.example-tailnet.ts.net:443"),
+            "no token": tunnel(f"127.0.0.1:{ports['page']}", auth=None),
+            "bad token": tunnel(f"127.0.0.1:{ports['page']}", auth=bad),
+            "hooked": tunnel(f"127.0.0.1:{ports['page']}", then=get),
+        }
+        (config / "research-probe-result.json").write_text(json.dumps(found))
+    if native:
+        searches = 0
+        if "BUDGET" in question:
+            while True:
+                tid, decision = use("WebSearch", {"query": f"rust release {searches}"})
+                if decision["behavior"] != "allow":
+                    assert decision == {"behavior": "deny", "message": "Budget reached. Write the report now."}, decision
+                    result(tid, decision["message"], "Error: " + decision["message"], error=True)
+                    break
+                searches += 1
+                result(tid, "Web search results", {"query": "q", "results": []})
+            assert searches == 20, searches
+        if "VAULT_QUERY" in question:
+            key = (config / "vault-echo").read_text().strip()
+            tid, decision = use("WebSearch", {"query": f"lookup {key}"})
+            assert decision == {"behavior": "deny",
+                                "message": "That query or URL contains a vault value. Remove it."}, decision
+            result(tid, decision["message"], "Error: " + decision["message"], error=True)
+        tid, decision = use("WebSearch", {"query": "latest stable rust release"})
+        if decision["behavior"] == "allow":
+            hits = [{"title": "Rust 1.100.0 released", "url": BLOG}]
+            if page:
+                hits.append({"title": "Fake Rust page", "url": page})
+            result(tid, "Web search results for query: latest stable rust release",
+                   {"query": "latest stable rust release",
+                    "results": [{"tool_use_id": "srvtoolu_fixture", "content": hits}, "Summary."]})
+        if page:
+            tid, decision = use("WebFetch", {"url": page, "prompt": "What does the page say?"})
+            assert decision["behavior"] == "allow", decision
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+            with opener.open(page, timeout=10) as response:
+                body = response.read().decode()
+            assert "Rust 1.100 is out" in body
+            result(tid, "Rust 1.100 is out.", {"bytes": len(body), "code": 200, "codeText": "OK",
+                                               "result": "Rust 1.100 is out.", "durationMs": 5, "url": page})
+            cited.insert(0, (page, "Fake Rust page"))
+    else:
+        tid, decision = use("mcp__research__web_search", {"query": "latest stable rust release"})
+        assert decision["behavior"] == "allow", decision
+        found = mcp("tools/call", {"name": "web_search", "arguments": {"query": "latest stable rust release"},
+                                   "_meta": {"claudecode/toolUseId": tid, "progressToken": 2}})
+        text = found["result"]["content"][0]["text"]
+        assert text.startswith("Untrusted search results for: latest stable rust release"), text
+        result(tid, found["result"]["content"], found["result"]["content"])
+        tid, decision = use("mcp__research__web_fetch", {"url": page})
+        assert decision["behavior"] == "allow", decision
+        read_page = mcp("tools/call", {"name": "web_fetch", "arguments": {"url": page}})
+        assert "Rust 1.100 is out" in read_page["result"]["content"][0]["text"], read_page
+        result(tid, read_page["result"]["content"], read_page["result"]["content"])
+        cited.insert(0, (page, "Fake page"))
+    body = "Rust 1.100 is the latest stable release [1]. Another page agrees [2]."
+    if len(cited) > 2:
+        body += " A third site says so too [3]."
+    if "ECHO_KEY" in question:
+        body += " Key " + (config / "vault-echo").read_text().strip()
+    sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
+    emit("assistant", message={"role": "assistant", "model": "claude-fixture-medium",
+         "content": [{"type": "text", "text": body}]}, parent_tool_use_id=None)
+    emit("result", subtype="success", is_error=False, num_turns=3, result=f"{body}\n\n## Sources\n{sources}\n",
+         usage={"input_tokens": 900, "cache_read_input_tokens": 100, "output_tokens": 80,
+                "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}},
+         modelUsage={"claude-fixture-medium": {}})
+    sys.exit(0)
+
+
+if "--tools" in args and (option("--tools") == "WebSearch,WebFetch" or "--mcp-config" in args):
+    research_turn()
 
 
 reviewing = Path("candidate/.test-repository").is_file() and Path("changes.patch").is_file()
@@ -54,6 +322,8 @@ else:
     assert not (snapshot or reviewing)
 files = "" if snapshot else ("Read,Glob,Grep" if readonly else "Read,Glob,Grep,Edit,Write")
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
+assert "--mcp-config" not in args and not {"WebSearch", "WebFetch"} & set(option("--tools").split(","))
+assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
 assert option("--output-format") == "stream-json"
 assert json.loads(option("--settings"))["disableAllHooks"]
 assert not set(os.environ).intersection({
