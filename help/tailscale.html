@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Tailscale and devices · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html" aria-current="page">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section data-current><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="connect-devices-to-subfloor-next" tabindex="-1">Connect devices to Subfloor Next</h1>
+<p><strong>Leave the laptop or phone you sign in from untagged.</strong> A device tag replaces its Tailscale user identity. Subfloor uses that identity to match your invitation. Tag the dedicated dev machine instead.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Device</th>
+<th>Identity</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Your laptop, desktop or phone</td>
+<td>Your Tailscale login</td>
+<td>Open a server and join projects</td>
+</tr>
+<tr>
+<td>Subfloor on your own workstation</td>
+<td>Your Tailscale login</td>
+<td>Pair from Settings → Connections</td>
+</tr>
+<tr>
+<td>Dedicated Subfloor server</td>
+<td>Optional <code>tag:sf-operator</code></td>
+<td>Host the runtime with an explicitly configured human owner</td>
+</tr>
+<tr>
+<td>Dedicated dev box or VM on Tailscale</td>
+<td><code>tag:sf-dev</code></td>
+<td>Find it in Admin and pair its dev runner</td>
+</tr>
+<tr>
+<td>Production</td>
+<td>Keep separate, including <code>tag:sf-prod</code></td>
+<td>Keep out of Subfloor dev environments</td>
+</tr>
+</tbody>
+</table></div>
+<p>Local verification and libvirt VM availability checks work without Tailscale. For a VM reached by Tailscale, choose <strong>Tailscale device</strong> as the connection.</p>
+<h2 id="1-set-up-access-in-tailscale" tabindex="-1">1. Set up access in Tailscale</h2>
+<p>Ask a tailnet administrator to review <a href="https://tailscale.com/docs/features/tags" target="_blank" rel="noopener noreferrer">device tags</a> and <a href="https://tailscale.com/docs/reference/syntax/grants" target="_blank" rel="noopener noreferrer">access grants</a>. Tagging changes access immediately. Use a dedicated test device first.</p>
+<ol>
+<li>In <a href="https://login.tailscale.com/admin/acls" target="_blank" rel="noopener noreferrer">Access controls</a>, define <code>tag:sf-dev</code> in <code>tagOwners</code>. Choose who can apply it. Define <code>tag:sf-operator</code> if you have a separate, managed Subfloor server.</li>
+<li>On <a href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">Machines</a>, find the dedicated dev device, check its full name, open the <strong>…</strong> menu, select <strong>Edit tags</strong>, add <code>tag:sf-dev</code> and save.</li>
+<li>Allow the Subfloor server to connect to the dev machine on the SSH port you use, normally TCP 22. For a shared server allow the intended people to reach Serve over HTTPS on TCP 443. Review existing broad grants too. Adding a narrow grant leaves broader access in place.</li>
+<li>Keep production off these routes. An SSH alias must point to the dev device you register. Check your tailnet policy and host firewall independently.</li>
+</ol>
+<p>This example covers an operator's workstation and a dev runner. Replace the example login with the server owner's exact Tailscale login. Merge the relevant entries into the existing policy and run the policy tests before saving. For a dedicated tagged server use <code>tag:sf-operator</code> in the grant's source instead of the login.</p>
+<pre><code class="language-json">{
+  &quot;tagOwners&quot;: {
+    &quot;tag:sf-dev&quot;: [&quot;admin@example.com&quot;]
+  },
+  &quot;grants&quot;: [
+    {
+      &quot;src&quot;: [&quot;admin@example.com&quot;],
+      &quot;dst&quot;: [&quot;tag:sf-dev&quot;],
+      &quot;ip&quot;: [&quot;tcp:22&quot;]
+    }
+  ]
+}
+</code></pre>
+<p>A user selector includes that person's user-owned devices. Use a dedicated server identity when you need access limited to one server. This example uses ordinary OpenSSH over Tailscale. Tailscale SSH has additional <a href="https://tailscale.com/docs/features/tailscale-ssh" target="_blank" rel="noopener noreferrer">SSH policy requirements</a>.</p>
+<h2 id="2-connect-people-to-the-server" tabindex="-1">2. Connect people to the server</h2>
+<h3 id="pair-the-host-and-use-official-sign-in" tabindex="-1">Pair the host and use official sign-in</h3>
+<p>On the local host, open <strong>Check connections</strong> on the welcome page or <strong>Settings → Connections</strong>. Install the relevant official CLIs, then use <strong>Refresh</strong> to inspect their sign-in state. The local <strong>Sign in</strong> buttons launch the original tools in a graphical terminal. Complete each provider's authentication there and refresh. Run the corresponding command in the server terminal if the button cannot open a terminal.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Account</th>
+<th>Official CLI command or setup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Codex</td>
+<td><code>codex login</code></td>
+</tr>
+<tr>
+<td>Claude Code</td>
+<td>Manage credentials in the official Claude Code CLI (<code>claude auth login</code>). Use API or supported cloud credentials for integrations according to your provider configuration.</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td><code>gh auth login --hostname github.com --web --skip-ssh-key</code></td>
+</tr>
+<tr>
+<td>Tailscale</td>
+<td><code>tailscale up</code> or the installed Tailscale app.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Connections reads status from the official tools. Keep authorization codes and credentials inside those tools. GitHub sign-in checks the operator's GitHub CLI access. For project membership use the separate Subfloor invitation flow.</p>
+<p>For remote access, sign in to Tailscale on the server, verify the displayed device name and owner, then select <strong>Pair Tailscale</strong> and confirm. This assigns full server owner access to that human login. It maps to the existing local owner, including their projects, private records and provider setup.</p>
+<p>Run the exact Serve command shown by Subfloor in a terminal on that host. It routes HTTPS to a private Unix socket (<code>unix:$SF_STATE/serve.sock</code>). Some installations require administrator privileges for a Unix socket. Check <code>tailscale serve status</code> before making changes and preserve existing routes. Keep the loopback operator port private and use private Serve with Funnel disabled.</p>
+<p>For a dedicated tagged server, set <code>SF_TAILNET_HOST</code> to its full DNS name without a scheme, port or trailing dot, and set <code>SF_OWNER</code> to the human owner's login before starting the host. Pairing from the UI uses a user-owned server. Both methods use the same private socket. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.</p>
+<h3 id="invite-collaborators" tabindex="-1">Invite collaborators</h3>
+<p>Open <strong>Settings → Members → Invite member</strong>, enter the person's exact Tailscale login, choose <strong>User</strong> or <strong>Admin</strong> and select <strong>Create invitation</strong>. From the server CLI, <code>./scripts/subfloor cli member PROJECT_ID LOGIN user</code> or <code>admin</code> creates the same invitation or changes an existing membership. Give the invitee the HTTPS origin. They sign in to Tailscale on their own untagged device, then open the address in a browser or saved desktop server. They choose <strong>Join project</strong> from <strong>Project invitations</strong>, or open <strong>Invitations</strong> in the project drawer under the Subfloor logo if they already belong to another project.</p>
+<p>A user can work on the project and propose decisions. A project admin manages shared settings, decisions and membership. The server owner controls machine registration, local sign-in and the server itself. Members can manage their personal presets, histories, usage and own jobs. A project admin can revoke invitations or remove access from <strong>Members</strong>. The matching CLI action is <code>./scripts/subfloor cli member PROJECT_ID LOGIN remove</code>. Removing a member revokes their project access and stops associated active work and pending wakes. Access relies on both the Tailscale identity and Subfloor membership.</p>
+<p>Membership removal blocks access and stops queued work. The server retains the member's existing records and kept outputs, which still count against storage. For planned departures, have the member download or <a href="delivery.html#keep-a-finished-output">release finished files</a> first.</p>
+<h3 id="connect-a-members-provider-account" tabindex="-1">Connect a member's provider account</h3>
+<p>After joining at least one project, the collaborator opens <strong>Settings → Connections</strong> to check their own model accounts. The server owner assists with official CLI authentication on the server, using the accepted member's profile. From the local server terminal, run</p>
+<pre><code class="language-sh">./scripts/subfloor cli profile colleague@example.com
+</code></pre>
+<p>This returns a JSON object with the private <code>home</code> path for that login. Sign-in must run under the server's runtime account with the profile-specific environment. Use the actual path returned by the command in place of <code>/absolute/private/profile/path</code>. Open a terminal with the collaborator to complete their chosen provider's official flow. For example, with Codex installed and available on PATH, use</p>
+<pre><code class="language-sh">profile_home=/absolute/private/profile/path
+env -i PATH=&quot;$PATH&quot; TERM=&quot;${TERM:-xterm}&quot; HOME=&quot;$profile_home&quot; \
+    CODEX_HOME=&quot;$profile_home/.codex&quot; \
+    CLAUDE_CONFIG_DIR=&quot;$profile_home/.claude&quot; XDG_CONFIG_HOME=&quot;$profile_home/.config&quot; \
+    XDG_CACHE_HOME=&quot;$profile_home/.cache&quot; XDG_STATE_HOME=&quot;$profile_home/.local/state&quot; \
+    codex login
+</code></pre>
+<p>Follow the login prompts and use the browser link from the terminal if needed. Use the same profile environment for <code>claude auth login</code> or the supported provider credential setup. For service credentials, configure the official CLI within that profile. The host starts providers with a limited environment. The owner should preserve the profile directory and private permissions. Refresh Connections as the member to check sign-in. Agent assignments require that member's connected provider. Member usage checks, native sessions and credentials use the profile directories. All provider processes run under the server OS account, so this is application-level privacy and account separation for trusted collaborators. Use separate servers and accounts where OS isolation is required. Protect the server and keep production credentials outside it.</p>
+<p>For a server with manual OpenCode enabled, use the same member's <code>home</code> as the profile root and follow <a href="models.html#configure-opencode">Configure OpenCode</a>. Its private <code>opencode/account.json</code> stays on the server.</p>
+<h3 id="switch-between-shared-servers" tabindex="-1">Switch between shared servers</h3>
+<p>Select the Subfloor logo and choose the current address under <strong>Server</strong>, or select <strong>Switch server…</strong> from the desktop tray. In the server chooser use <strong>Add server</strong>, name it, enter its trusted HTTPS origin and <strong>Save server</strong>. Use <strong>Switch</strong> in the desktop chooser or <strong>Open</strong> in the browser chooser. The browser remembers its server list for that site. The desktop stores its selection on this device. Projects, invites, profiles, model presets and jobs belong to their original server. See <a href="desktop.html">desktop</a>.</p>
+<h2 id="3-add-a-dev-machine" tabindex="-1">3. Add a dev machine</h2>
+<ol>
+<li>As server owner, open <strong>Admin → Environments → Add environment</strong>. Choose an existing machine or register a new <strong>Tailscale device</strong>.</li>
+<li>Select <strong>Find tagged devices</strong>. Choose a device to fill in its address and operating system. Confirm both. You can also enter a dedicated dev device's full name or Tailscale IP manually.</li>
+<li>Save the environment. <strong>Available</strong> means the device is online. <strong>Ready</strong> also needs a paired runner, the required tools and a saved verification command. A run becomes <strong>Verified</strong> after the actual check passes on the unchanged candidate with matching dev settings.</li>
+<li>Reuse an existing connection for another project. Each project keeps its own commands and add-ons. See <a href="admin.html#share-a-machine-across-projects">Admin</a>.</li>
+</ol>
+<h2 id="let-devops-enroll-a-trusted-dev-machine" tabindex="-1">Let DevOps enroll a trusted dev machine</h2>
+<p>Use this route once per dedicated machine if you want agents to handle setup. A <strong>Local</strong> project skips it entirely. Sharing an enrolled machine with a second project uses the existing identity.</p>
+<h3 id="what-a-person-does-once" tabindex="-1">What a person does once</h3>
+<ol>
+<li>Prepare and start an isolated dev VM or dev box. Give it a dedicated, unprivileged account, Git, an SSH service and the tools the project needs. For automatic Linux installation include <code>/usr/bin/python3</code>, <code>/bin/sh</code> and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.</li>
+<li>For Tailscale, choose a <a href="https://tailscale.com/docs/features/tags" target="_blank" rel="noopener noreferrer">dev tag and grant</a>. The server must see the exact peer online with <code>tag:sf-dev</code>, no production tag and the expected OS. For libvirt, verify that the running dev domain corresponds to the SSH endpoint you choose.</li>
+<li>Configure a dedicated SSH key and verify the host key independently through a trusted channel. Enroll that verified key in the server account’s <a href="https://man.openbsd.org/ssh#VERIFYING_HOST_KEYS" target="_blank" rel="noopener noreferrer">known hosts</a>. Confirm that this account can use the dedicated key without a password prompt. Subfloor uses <a href="https://man.openbsd.org/ssh_config#StrictHostKeyChecking" target="_blank" rel="noopener noreferrer">strict host key checking</a> and disables forwarding. Keep keys, private addresses and SSH configuration out of chat.</li>
+<li>As the Subfloor server account, add a marked block to <code>$SF_STATE/dev_ssh_config</code>. The usual path is <code>~/.local/state/subfloor-next/dev_ssh_config</code>. Keep it outside all checkouts, as a regular file owned by the account with mode <code>0600</code> under the private <code>0700</code> state directory. Preserve any other entries.</li>
+</ol>
+<p>This example names a libvirt domain <code>builder-01</code> and gives the agent a short display name, <strong>Builder</strong>. Replace the domain, SSH endpoint, account and key path with your dedicated dev configuration.</p>
+<pre><code class="language-text"># subfloor-dev dev-builder vm linux builder-01 install name=Builder
+Host dev-builder
+    HostName 192.168.122.44
+    User sfdev
+    IdentityFile ~/.ssh/subfloor-dev
+    IdentitiesOnly yes
+</code></pre>
+<p>For Tailscale, use <code>tailscale</code> in place of <code>vm</code> and the same full device DNS name or tailnet IP in both the marker and <code>HostName</code>.</p>
+<ul>
+<li>The line starting with <code># subfloor-dev</code> grants the host permission to use this specific connection for agent-operated dev work. An ordinary SSH entry, a tag or an agent suggestion cannot grant that authority.</li>
+<li><strong>install</strong> allows the Linux host to place the bundled runner privately on a new Linux dev account and pair it on an authorized enrollment request. It will refuse a different pairing or an existing conflicting binary. Leave out <strong>install</strong> to use an existing manually installed runner on PATH. Windows and macOS use that manual route. The OS values are <code>linux</code>, <code>windows</code> and <code>macos</code>.</li>
+<li>Use one literal SSH alias immediately after each marker. The block accepts <code>HostName</code>, <code>User</code>, <code>IdentityFile</code>, optional <code>Port</code> and optional <code>IdentitiesOnly yes</code>. The identity path starts with <code>/</code> or <code>~/</code> and contains no spaces or variables. Use a short unique display name distinct from the host, address and alias. The file supports up to 64 marked entries and 64 KiB.</li>
+</ul>
+<h3 id="what-the-agents-can-take-over" tabindex="-1">What the agents can take over</h3>
+<p>Tell DevOps “Enroll Builder and check it.” For a manually installed runner, use the machine ID it returns to pair the account once. After a missing prerequisite is in place, continue in the same chat. For an owner working inside a project, ADM can handle enrollment as part of the project setup goal.</p>
+<p>Tell ADM “Use Builder for this project, enable PostgreSQL and prove the test suite.” Check the receipt for the machine, commit, completed checks and active target. A failed baseline leaves the previous active dev settings in place. Use the same display name for another project with its own checks and add-ons.</p>
+<h3 id="upgrading-an-installed-runner" tabindex="-1">Upgrading an installed runner</h3>
+<p>Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at <code>~/.config/subfloor-next/bin/subfloor-dev-runner</code> on the dev account with the new trusted file, mode <code>0700</code>. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable.</p>
+<h2 id="4-pair-the-dev-runner" tabindex="-1">4. Pair the dev runner</h2>
+<p>Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. Project code runs under this account. Keep production credentials and private files off it.</p>
+<ul>
+<li>On Linux or macOS, install the executable <code>scripts/subfloor-dev-runner</code> on the account's non-interactive SSH PATH.</li>
+<li>On Windows, put both <code>scripts/subfloor-dev-runner</code> and <code>scripts/subfloor-dev-runner.cmd</code> in the same directory on PATH. Ensure <code>python</code>, Git and PowerShell are available.</li>
+<li>Expand <strong>Runner setup</strong> in the environment. Copy its exact <code>subfloor-dev-runner --pair</code> command and run it once on the target as the dev account. Pair once per machine, even when projects share it.</li>
+<li>On the Subfloor server, create <code>$SF_STATE/dev_ssh_config</code> with mode <code>0600</code>. Use a separate SSH identity for the runner. Verify its host key through a trusted channel and enroll that key in the server account's known hosts. An example entry follows.</li>
+</ul>
+<pre><code class="language-text">Host dev-builder
+    HostName devbox.example.ts.net
+    User subfloor-dev
+    IdentityFile ~/.ssh/subfloor-dev
+    IdentitiesOnly yes
+</code></pre>
+<p>Enter <code>dev-builder</code> as the <strong>Dev runner SSH alias</strong> under <strong>Admin → Server → Edit machine</strong>. Return to <strong>Environments</strong>, select <strong>Check</strong>, configure the project's verification command, enable any required <strong>Add-ons</strong>, then choose <strong>Use for dev</strong>. A VM uses the same SSH contract with its appropriate host alias.</p>
+<h2 id="troubleshooting" tabindex="-1">Troubleshooting</h2>
+<ul>
+<li><strong>No devices listed</strong> — check <code>tailscale status</code> on the server. Confirm the peer has <code>tag:sf-dev</code>, is visible to the server, and has a supported OS. Discovery excludes production-tagged devices. Changes to tags may take a moment to appear.</li>
+<li><strong>Permission denied</strong> — check the login, invitation and server address. Tagged clients lack user identity headers. To return a personal device to a user identity, reauthenticate it as the intended person in Tailscale. Review the <a href="https://tailscale.com/docs/features/tailscale-serve" target="_blank" rel="noopener noreferrer">Serve identity documentation</a>.</li>
+<li><strong>Available with incomplete setup</strong> — verify the SSH alias and key, runner ID, non-interactive PATH, saved check and required tools. Refresh after changing a machine. The assigned remote runner must pass the saved check for a remote result to be verified.</li>
+<li><strong>Remote access no longer needed</strong> — choose <strong>Disable access</strong> in local Connections. If configured through environment variables, remove the host setting and restart when idle. Review the matching <a href="https://tailscale.com/docs/reference/tailscale-cli/serve" target="_blank" rel="noopener noreferrer">Serve route</a> separately.</li>
+</ul>
+<p>The repository's integration tests exercise Serve identity routing using a proxy fixture and remote verification using disposable paired runners. Confirm your own tailnet routing, platform and project verification after setup.</p>
+</main>
+  </div>
+</body>
+</html>

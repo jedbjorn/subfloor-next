@@ -1,0 +1,1194 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Verification · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html" aria-current="page">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section data-current><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-verification" tabindex="-1">Subfloor Next verification</h1>
+<p>The <a href="../guide/index.html#checklist">operator checklist</a> tracks the requests and the <a href="../guide/index.html">feature guide</a> shows where to find them. The <a href="../guide/index.html#v1">original Subfloor comparison</a> is a source inventory. Unless otherwise identified, the recorded test results below are from release 0.3.1 and earlier disposable exercises. They used private test databases, temporary account directories and isolated development services. Reproduction instructions cover the historical 0.3.2 checks and the public documentation checks for 0.3.3.</p>
+<h2 id="linux-pilot" tabindex="-1">Linux pilot</h2>
+<p>This build targets Linux. The operator will test a couple of small projects in daily use. Native clients for macOS and Windows are a later decision.</p>
+<p>Start one project on Local. Ask ADM to find and prove a check, then run a small Quality change. Try the second project with its usual dev target and only the add-ons it needs. In both, compare the selected target, observed capabilities and actual development check. Switch projects during a run and check that each keeps its own settings and receipts.</p>
+<p>The runner tests below use disposable fixtures. Record real machine results separately as they become available. A short note with the project, attempted action, expected result and actual receipt is enough. Leave credentials and unredacted logs out of feedback.</p>
+<h2 id="linux-test-results" tabindex="-1">Linux test results</h2>
+<p>Version 0.3.3 opens the public GitHub Pages manuals from the workspace, tray and CLI. The <a href="../examples/sprint-sample.html">sprint replay</a> demonstrates review and repair on a shared analytics dashboard.</p>
+<p>Version 0.3.2 points the workspace, tray client and agent citations to GitHub. All 90 sections in the six manuals resolved both in GitHub’s rendered pages and in the packaged offline CLI. A fresh clone reproduced the standalone guide. Chromium checked the documentation preview at desktop and phone widths.</p>
+<p>The 0.3.2 checks passed for 104 host tests, 11 CLI tests, 11 desktop tests and 51 web tests. The host count includes the separate native repair test. The Linux archive was extracted and checked against the build outputs, including both guide editions and all 157 checklist items.</p>
+<p>The 0.3.1 Linux release suite covered 92 integration runs from a freshly extracted archive, plus 103 host tests, 10 CLI tests, 10 desktop tests and 50 web tests.</p>
+<p>These checks used temporary projects and private client profiles. The installed model tools received scripted replies. No paid model calls, live GitHub writes or production changes were involved.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Workflow</th>
+<th>What passed</th>
+<th>Check in daily use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Project drawer · U15 U16 U17</td>
+<td>The drawer switched projects, restored a draft, showed personal activity and opened Global settings. Status exposed the current repository.</td>
+<td>Switch between ongoing projects and check whether the badges identify work that needs you.</td>
+</tr>
+<tr>
+<td>Tray and phone · U04 U07</td>
+<td>Both Linux tray icons updated on KDE Plasma. Check in reopened a question in the same window. A phone browser answered a running agent.</td>
+<td>Panel placement, notifications and reachability on your devices.</td>
+</tr>
+<tr>
+<td>Two projects · S01 I07</td>
+<td>A Solo Build and a Team sprint shared one server. After restart the reports, personal presets and imported decisions were intact.</td>
+<td>Compare one real quick change and one sprint with the old workflow.</td>
+</tr>
+<tr>
+<td>Conversation · W07 U11 M10</td>
+<td>Installed CLIs accepted live input. The history test covered 122 prior exchanges, provider changes and compaction.</td>
+<td>Account limits, model availability and cache behavior on your work.</td>
+</tr>
+<tr>
+<td>Review and proof · V03 V06 W18</td>
+<td>A real local check and Firefox both caught an incorrect total. The repaired candidate passed. Other runs stopped on a deliberate REV stall.</td>
+<td>Judge how REV handles ambiguous findings on your spec.</td>
+</tr>
+<tr>
+<td>Dev machines · D05 D11</td>
+<td>Local Linux checks ran with PostgreSQL. A simulated SSH connection exercised the paired runner and target changes.</td>
+<td>Pair the intended VM or remote box and try its actual add-ons.</td>
+</tr>
+<tr>
+<td>Maintenance · R02 R05</td>
+<td>Simulated GitHub and ntfy services exercised pickup limits, held work, reviewed fixes and links to private evidence.</td>
+<td>Check your subscription and project settings before enabling automatic work.</td>
+</tr>
+<tr>
+<td>Storage · O06 O07</td>
+<td>A forced expiry reclaimed proof while retained files remained available. The disk scan ran only on request.</td>
+<td>Watch available disk space and long-lived worktrees over time.</td>
+</tr>
+<tr>
+<td>Migration · I03 I05</td>
+<td>The importer previewed 77 documents. The upgrade tests restored the stopped Next database with its original build.</td>
+<td>Review the import and retain the original installation and backup through cutover.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="project-switching-in-031" tabindex="-1">Project switching in 0.3.1</h2>
+<p>The <a href="../guide/preview/project-drawer.png">desktop drawer</a> and <a href="../guide/preview/project-drawer-phone.png">phone drawer</a> show the same personal activity. A question takes priority over a running assignment. A recent failed integration check overrides a green result. A new successful check clears that warning. The tests also cover expired activity, cancelled runs, failed jobs and projects the viewer cannot access.</p>
+<p>The <a href="../guide/preview/workspace-chats.png">Chats layout</a> puts Jobs at the left edge of Conversations. At a window width of 1,707 CSS pixels the tabs and search shared a center at 853.5 pixels. The search field measured 489 pixels against 791 pixels of tabs. The layout tests checked all eight tabs, long project names, focus after dismissal and phone widths down to 320 pixels.</p>
+<p><a href="../guide/preview/global-settings.png">Global settings</a> opened even from a broken chat link. Returning on a phone went to the inbox. <a href="../guide/preview/status-repo.png">Status</a> opened the repository for the selected project. Local checkouts offered a path to copy. Tests rejected unsafe destinations and checked that credentials and other users' activity stayed out of the responses.</p>
+<p>The Linux client also exercised the <a href="../guide/preview/desktop-menu.png">navigation drawer</a>, <a href="../guide/preview/desktop-project-search.png">project search</a> and <a href="../guide/preview/desktop-status.png">Status</a> in WebKit. All examples used temporary projects. Per-project navigation and unsent drafts last for the current window.</p>
+<h2 id="what-the-tests-establish" tabindex="-1">What the tests establish</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Evidence and limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Provider sessions</td>
+<td>Installed Codex and Claude Code ran against scripted model responses on loopback with temporary profiles. Each accepted two live changes and resumed with the same native session, one boot prefix and a new correction. Codex kept its cache key. The test controls the usage numbers. A real subscription's cache savings remain unknown.</td>
+</tr>
+<tr>
+<td>Manual OpenCode</td>
+<td>An installed OpenCode 2.6.3 process talked to a loopback-only compatible test API in a disposable network namespace. Two live corrections, including one retry, were delivered once each. An Ask after restarting the host resumed native history and raised an operator question. The seven-step Build recorded 875 input and 63 output tokens from the simulator. Profile and Git data reads, an Ask edit and a Build write to the tool configuration were refused. DEV changed the calculator in its own checkout and the check passed.</td>
+</tr>
+<tr>
+<td>Native commands</td>
+<td>The installed Codex CLI edited a separate worktree, ran a background job and returned a candidate. The original source checkout retained the bug. A test HTTP service started on private loopback and returned the expected answers for positive and negative inputs.</td>
+</tr>
+<tr>
+<td>Native helpers</td>
+<td>Five Codex helpers ran at once. The CLI refused a sixth concurrent request and offered no delegation tools to the children. One helper read the lead’s edited calculator, wrote and ran a test for a negative input and returned its result. The ordinary dev check used the helper’s test. Completed helpers free their slots. All choices of tool call came from the loopback test.</td>
+</tr>
+<tr>
+<td>Independent inspection</td>
+<td>Both installed CLIs read the candidate and patch. The tests attempted to read disposable markers representing a sibling project, lead session and account data. Direct and symbolic link reads were denied. The Codex inspection tool also failed to write to the candidate. A reviewer received the ordered corrections and scope without the lead's answer or tool transcript.</td>
+</tr>
+<tr>
+<td>Prior context</td>
+<td>A 122-exchange history exercised compatible resume, provider changes, switching models and budgeted handoff. The handoff retained the first requirement and a correction. The original messages remained accessible after automatic excerpts.</td>
+</tr>
+<tr>
+<td>Access and revocation</td>
+<td>Disposable identities exercised a private Serve socket, invitation, acceptance, membership, removal and work cancellation. Model settings and private conversations stayed scoped to the member. Shared context updates were checked across tabs.</td>
+</tr>
+<tr>
+<td>Workload setup</td>
+<td>With a <a href="../guide/preview/suggested-presets.png">synthetic model list</a>, the suggestions chose release 6.10 over 6.9, skipped lookalike names, applied supported efforts and showed the supplied Claude planning ID. We filled 15 missing choices, kept the custom ADM preset and rejected stale changes. Exact replay, a queued assignment, a continued conversation, a second login and a second project kept their original settings. No model call was needed to fill presets.</td>
+</tr>
+<tr>
+<td>Development targets</td>
+<td>Mechanical verification ran in a local isolated workspace, including a disposable PostgreSQL instance. Paired-runner tests used the actual runner with fixture SSH, machine discovery and connection status. They exercised target identity, change detection and failure without silently switching to local.</td>
+</tr>
+<tr>
+<td>Reconnection</td>
+<td>A lost response to an assignment could be retried under its original request ID, even after changing the visible draft or provider. Concurrent retries produced a single server receipt. The client keeps the retry action in memory until the tab closes or reloads. A pending steering update has a separate receipt.</td>
+</tr>
+<tr>
+<td>Check in</td>
+<td>The <a href="../guide/preview/checkin-phone.png">phone view</a> lists personal work across projects. An explicit <a href="../guide/preview/phone-reply.png">question in chat</a> blocked the turn. The earlier patch and proof survived a question during repair. No further review, job continuation or publication followed. The blocked result stayed out of timing comparisons. Browser checks spanned 18 widths from 320 to 1,920 pixels, including keyboard focus, a chat behind 500 newer conversations, preserved drafts across projects and removal during a delayed read. The tests covered setting aside an old question, newer turns, restart, the 24-hour recent window and the 100-item display limit per section.</td>
+</tr>
+<tr>
+<td>Live questions</td>
+<td><a href="../guide/preview/question.png">Choose an answer</a>, <a href="../guide/preview/question-multiple.png">combine selections and custom text</a> or <a href="../guide/preview/question-skip.png">skip</a>. The browser, terminal API and provider adapters use the same private run. See <a href="#live-questions-on-the-original-run">the compatibility tests</a>.</td>
+</tr>
+<tr>
+<td>Thinking indicator</td>
+<td>The <a href="../examples/thinking.html">interactive preview</a> shows the seven phases in both themes. Browser tests followed real role transitions on a disposable assignment, including cancellation, ordinary verification and a job wait. Queued and mechanical work had separate indicators. The test covered reduced motion and reconnecting from a stale view.</td>
+</tr>
+<tr>
+<td>Markdown</td>
+<td>Opened a <a href="../guide/preview/converter-doc.png">document</a> and a <a href="../guide/preview/converter-deck.png">slide deck</a> with the local MD Converter renderer. Separate views had independent private files. Closing one left the other intact. Cleanup tests covered failed handoff, abandoned files, access removal, stale revisions and restart. Preferences survived restart and older client updates. The original source Markdown remained in the database.</td>
+</tr>
+<tr>
+<td>Linux desktop reader</td>
+<td>WebKitGTK initially displayed decks but ignored clicks and key presses. Retesting the <a href="../guide/preview/desktop-converter-next.png">second slide</a> with the packaged desktop client under Xvfb exercised both navigation methods and confirmed that closing removed the temporary file. The reader probes an empty frame before fetching text. On engines that suppress those events in a sandbox it uses a blank frame with a policy that denies scripts and remote resources. Both paths insert sanitized document fragments and replace supported references with local controls.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="two-similar-project-names-on-a-phone" tabindex="-1">Two similar project names on a phone</h3>
+<p>We reproduced a case where <strong>Check in</strong> clipped two project names after an identical prefix. The test asks “Which layout?” under the same title and role on both projects. At 320 px, the <a href="../guide/preview/checkin-similar-320.png">drawer</a> and <a href="../guide/preview/switcher-similar-320.png">project list</a> show which one is Europe and which is North America. Both <strong>Reply in chat</strong> buttons opened their own conversation. A long name with no spaces wrapped without widening the screen.</p>
+<h3 id="live-questions-on-the-original-run" tabindex="-1">Live questions on the original run</h3>
+<p>An agent launched from the CLI asked for a report layout. A second client opened <a href="../guide/preview/question-check-in.png">Check in</a>, reloaded the live request and answered from a <a href="../guide/preview/question-small.png">narrow screen</a>. The same lead continued. Tests cover a lost response and exact retry, a competing answer, keyboard and touch, steering before and after the reply, <a href="../guide/preview/question-receipt.png">a sent receipt</a>, saved ordinary drafts and a model switch. A skipped group, an expired group, cancellation and a host restart each kept a separate outcome. A different operator or a login that lost and regained access could not answer the original request. With a 320 px viewport and the visible height reduced to 365 px, the focused answer stayed clear of the header and the action buttons even with a long mini-sprint and feature title.</p>
+<p>The <a href="../guide/preview/question-light.png">light theme</a>, <a href="../guide/preview/question-phone.png">two questions</a> and <a href="../guide/preview/question-multiple-small.png">320 px multi-select</a> were exercised with Chromium and scripted CLI events. A reviewed mini-sprint reached DEV, REV, repair, a second check and approval on the original assignment. The question itself granted no file access or review authority.</p>
+<p>The installed Codex 0.178.0 app-server and Claude Code 2.1.353 received simulated model responses over isolated loopback. Each CLI issued its native question, took the returned values, resumed a session and used its actual tools. Both completed a reviewed edit and repair. Independent REV requests and unrelated permission prompts received no operator answer. Claude Ask could read a project file. It could not write files, execute Bash or read a sibling directory. The Codex test included a simultaneous helper request and a native docs lookup. These checks cover protocol behavior and isolation. Model judgment, billing, provider caching and a physical phone remain field checks.</p>
+<p>OpenCode 2.6.3 used its ACP form protocol in a separate loopback test. It sent a single choice, multiple selections with a typed addition and a typed-only answer inside the original session. A DEV repair received its own answer and both configured checks passed. A different Build stopped after Skip. Its patch survived, with the check blocked and no review. Expiry produced a stopped question and rejected a late reply. A user cancellation stayed cancelled. Permission and credential requests did not open a question. Separately, <code>--opencode-ui</code> used a scripted ACP client to ask <a href="../guide/preview/opencode-question.png">for exactly two series</a>. Choosing one or three kept Answer disabled. The two selected values returned in the order chosen.</p>
+<p>The local terminal handles both ordinary and trial commands. The trial launcher refused a stale build and a mismatched process, marker or port. In a separate exercise the trial stopped while the CLI was waiting for typed input. A replacement listener on that port received zero requests.</p>
+<p>Reproduce with <code>python3 -B tests/integration.py</code> and one flag per run. Use <code>--questions</code>, <code>--questions-cli</code> and <code>--questions-ui</code> for the shared service and web client. Use <code>--native-questions</code>, <code>--native-claude-questions</code> and <code>--native-oc-questions</code> for the installed CLIs. See the <a href="delivery.html#answer-a-live-question">operator steps</a>.</p>
+<h3 id="one-set-of-docs-for-people-and-agents" tabindex="-1">One set of docs for people and agents</h3>
+<p>The <a href="workspace.html#start-the-server-and-connect-an-account">first-run guide</a> is available before a provider is signed in. Release 0.3.3 opens the six product manuals on the public documentation site from both local and shared servers. Agents and the CLI continue to read the manual sources embedded in the installed server binary without network access. The docs checks compare the published pages and section destinations to <code>sf docs --list</code>, retrieve each section through the offline CLI, and check its first link, other help links and 4 KiB limit. They exercise links from a shared-server origin using disposable fixtures and without contacting the public site.</p>
+<p>In a disposable server, an operator asked DevOps for help before adding a project. A Claude continuation used the same guide as the first Codex turn. DEV, PLN, REV and ADM each retrieved a specific section and changed topics on a resumed turn. A sprint carried the relevant excerpt through separate role handoffs. Other tests included manual OpenCode on its supported roles, an invalid file path, an unrelated application login task, a quoted request and a name collision with a project procedure. The fixtures inspect actual provider inputs. Reviewing user-facing advice still needs a person.</p>
+<p>The installed Codex app-server requested a section directly during an Ask and another after resuming the thread. Their text matched offline <code>sf docs</code>. The next ordinary request kept its tools, cache key and input prefix. The test does not measure billed cache usage. DevOps could read a section before the first project. An isolated mixed helper had no tool. A reviewer that only read product help could not certify a change.</p>
+<p>The host records the version, section, digest and size of sections supplied from the user’s request. Direct Codex lookups show brief progress and stay in the CLI’s private tool history. Six requests are allowed per turn, with up to 256 bytes for a query and 4 KiB per result. Existing Codex threads keep their original tools. All supported providers can request a section through the user’s message.</p>
+<h3 id="the-first-answer-and-the-next-turn" tabindex="-1">The first answer and the next turn</h3>
+<p>The <a href="../guide/preview/setup-welcome-phone.png">Setup guide on Welcome</a> opens before connecting a model. A <a href="../guide/preview/communication-phone.png">phone result</a> links to the numbered feature, the exact spec, a calculation report and the product guide. A separate <a href="../guide/preview/communication-check.png">ADM answer</a> includes an ordered list and a copyable command. The interface distinguishes advice from the host’s receipt for a setup operation.</p>
+<p>The <a href="role-posture.html#how-to-talk-to-the-operator">v1 reporting conventions</a> were checked in actual requests to scripted Codex and Claude adapters. The test covered feature-linked Ask for the four project roles, the next turn, model changes, independent spec reviews, OPS, ADM Manage, a multi-unit sprint and PLN’s final report. It checked the metadata the agent receives, the requested format and the resulting links. These examples demonstrate the renderer and the information available to the model. Tone and judgment on a real assignment remain part of the pilot.</p>
+<h3 id="item-numbers-and-display-names" tabindex="-1">Item numbers and display names</h3>
+<p>The <a href="workspace.html#find-an-item-by-number-and-name">item guide</a> and <a href="api.html#stable-item-references">API contract</a> distinguish the record number from the revision and from the internal key. On the <a href="../guide/preview/references-feature-dark.png">feature detail</a>, two cards have the same title. The blocker has a different number. On a <a href="../guide/preview/references-document-390.png">phone</a>, the spec and its linked feature have separate numbers and titles. Check the <a href="../guide/preview/references-review-390.png">review prompt</a> and the <a href="../guide/preview/references-private-review-dark.png">earlier review</a> against the current document.</p>
+<p>The host tests use two projects, two operators, identical names, concurrent creation, later edits, deletion, native resume, handoff and a v1 import. The shared record numbers survived the upgrade. The original source numbers stayed separate. A missing original title remains unavailable. Undo removes the imported ruling even when the receipt retains a historical target number. CLI launch labels use stderr, leaving the machine-readable result unchanged. A background wake retains the parent’s private assignment number.</p>
+<p>The <a href="../guide/preview/work-390-line-totals-light.png">phone board</a> shows two assignments for the same feature. Browser checks cover search, a renamed feature, historical reviews, Check in, the timing list, linked jobs and outputs. A 320 px layout test uses long labels, non-Latin text, direction controls and literal markup. The timing CSV omits titles.</p>
+<p>The <a href="../examples/sprint-sample.html">example report</a> pairs the sprint number with the frozen title and shows the parent feature. It includes the published document and flag numbers, titles and status. A test changed the published guide and the flag title after closeout. The report retained their original labels, omitted the edited guide body and showed the new resolution status. The offline copy includes two real Firefox screenshots. No assignment UUID is shown as a title.</p>
+<h3 id="change-a-model-without-saving-a-preset" tabindex="-1">Change a model without saving a preset</h3>
+<p>A planner had only two saved presets in a disposable project. The <a href="../guide/preview/model-picker.png">model picker</a> listed both routes alongside leads from other roles in that project, including fallback choices. A cached Codex model outside the planner’s presets was available <a href="../guide/preview/model-picker-phone.png">on a phone</a>. A different login had an empty cache until it refreshed its own list.</p>
+<p>The operator <a href="../guide/preview/model-switch-phone.png">picked another provider</a> while Codex was active. Steering stayed with Codex. The next send used the manual Claude Code ID, including approved chat history and excluding tool output. Compatible turns resumed on both sides. <strong>Follow preset</strong> restored the original fallback, and a new chat used the unchanged preference. An incompatible effort blocked submission. <a href="../guide/preview/ops-model-phone.png">DevOps before the first project</a> used its separate settings. Catalog and account responses were scripted. The provider determines which manual IDs are usable.</p>
+<h3 id="follow-the-latest-compatible-model" tabindex="-1">Follow the latest compatible model</h3>
+<p>The catalog test simulated newer and older releases, a missing effort, a usage-only refresh and a failed refresh. An opted-in primary and alternate advanced on an explicit refresh. An active lead, a queued lead, a retry, an existing chat and pinned choices kept their saved models. A separate account could see none of the user's changes. Revoking project access invalidated the old permission even after a new invitation. A change that would disrupt automatic maintenance stayed on hold.</p>
+<p>The <a href="../guide/preview/families-updates-phone.png">Status drawer</a> showed 18 changes across two projects, including the previous and current model IDs. The phone test also used the <a href="../guide/preview/families-fallback-phone.png">alternate</a>, opened the right help section, checked the full list and verified the result after reopening the drawer. These examples use synthetic model catalogs.</p>
+<h3 id="when-a-usage-reading-expires" tabindex="-1">When a usage reading expires</h3>
+<p>The <a href="../guide/preview/usage-reserve-phone.png">320 px Status drawer</a> had four synthetic windows. An old 75% reading had expired. An older 90% reading still held the reserve until a known reset. A 91% reading without a reset had expired. A recent 83% observation was still current. We set the device clock to 2040 and advanced the open drawer past the remaining deadlines. At that point <a href="../guide/preview/usage-expired-phone.png">all four showed Unknown</a>. The drawer kept the last observed values and ages.</p>
+<h3 id="mixed-helpers-on-one-build" tabindex="-1">Mixed helpers on one Build</h3>
+<p>An installed Codex lead with local scripted model responses consulted both Codex and Claude Code. Three consultations during development and two during repair exhausted the shared limit. A sixth request was refused. The lead still received <a href="../guide/preview/helpers-phone-live.png">live steering during a consultation</a>. Each helper received only its brief and excerpt, with no tool to edit or delegate. The test switched from a native session to a Build with mixed helpers and back. Cancelling during a consultation stopped the child command and its wrapper.</p>
+<p>The server tests exercised stale model choices, duplicate calls, simultaneous requests, reserve fallback and a hold after 64,000 reported tokens. The receipts distinguish an interrupted call from a completed answer and avoid storing either the brief or answer. These tests establish routing and limits. They use no paid provider or external service. The CLI preview required an interactive terminal. A declined request did no work. Retrying a confirmed invocation with the same request ID returned one receipt.</p>
+<h3 id="progress-during-repair-and-live-drive" tabindex="-1">Progress during repair and Live drive</h3>
+<p>A mixed-provider repair timed out once after its fourth consultation. Six retries passed. We then reproduced a lock conflict on the earlier host by delaying the fourth helper’s save during a progress update. A second test reproduced the same problem while Live drive saved a pair of screenshots.</p>
+<p>The host now keeps the work running while progress and access checks wait on the database. With the same delays, the repaired Build finished all five consultations, and Live drive saved both proofs with their original bytes. A separate test checks that a question or correction can finish before or after a consultation and still deliver the helper’s reply once. The assignment deadline stayed unchanged.</p>
+<h3 id="shared-cli-updates" tabindex="-1">Shared CLI updates</h3>
+<p>Installed paths and help text were checked read-only. For any update attempt the tests used compiled stand-ins for the Linux Codex and Claude Code launchers in a private home, with networking disabled. Both versions ran inside Bubblewrap. The <a href="../guide/preview/updates-phone-changed.png">example change</a> is synthetic.</p>
+<p>Checks covered active work across projects, steering while waiting, priority for queued work, background jobs, an open external CLI, stale confirmations, cancellation, incompatible CLI capabilities, an installation swapped before execution, an interrupted request and a restart without replay. An interrupted update held new assignments for a version check. The fixture also checked that the updater ran in a separate network namespace. The updater does not mount user profiles. The remaining pilot is to confirm a supported real installation can update within those constraints. This verification left installed tools unchanged.</p>
+<h3 id="opening-chat-on-a-phone" tabindex="-1">Opening Chat on a phone</h3>
+<p>A development comparison used Chromium at 390 × 844 with a simulated 120 ms round trip, 6 Mbit/s down and 2 Mbit/s up. Cold openings used fresh browser contexts. Time is the median of three trials from navigation to the selected view appearing in the document. These are measurements of the page-loading change on a fixture project. The exact build and a real network can change the numbers.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Destination</th>
+<th class="align-right">Earlier static bytes</th>
+<th class="align-right">After deferring secondary screens</th>
+<th class="align-right">Earlier median</th>
+<th class="align-right">Later median</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chats inbox</td>
+<td class="align-right">661,134</td>
+<td class="align-right">481,874</td>
+<td class="align-right">1,336 ms</td>
+<td class="align-right">1,096 ms</td>
+</tr>
+<tr>
+<td>Chat composer</td>
+<td class="align-right">661,134</td>
+<td class="align-right">481,874</td>
+<td class="align-right">1,362 ms</td>
+<td class="align-right">1,124 ms</td>
+</tr>
+<tr>
+<td>Direct Markdown link</td>
+<td class="align-right">620,730</td>
+<td class="align-right">504,924</td>
+<td class="align-right">1,472 ms</td>
+<td class="align-right">1,380 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>Static bytes include the page's fonts, icons, scripts and styles and exclude API responses. Opening Check in from Chat took the cumulative total from 667,442 to 488,182 bytes. The first click from an open Chat to Docs went from 5 to 289 ms because the browser now fetches that screen when needed. A direct Docs link starts the load alongside workspace data. Tests also exercised a missing script, missing stylesheet, retry, draft recovery and reconnect.</p>
+<h3 id="interface-copy" tabindex="-1">Interface copy</h3>
+<p>The interface review covered 53 findings across project setup, chat, delivery, models, maintenance and the desktop client. The baseline Mixed helpers dialog at 1,366 pixels had ten lines of explanatory text below the options and two lines above them. At 390 pixels the same blocks occupied thirteen and three lines respectively. Dynamic model names and fallback labels count as choices. Measurements use the rendered text in Chromium.</p>
+<p>The revised dialog has <a href="../guide/preview/helpers-choices.png">one line at 1,366 pixels</a> and two at <a href="../guide/preview/helpers-phone-choices.png">390</a> and <a href="../guide/preview/helpers-narrow-choices.png">320</a>. A browser assertion counts guidance lines at all three widths. In 0.3.2 the docs link opens the section on mixed helpers on GitHub in the browser. The app preserves the same choices and draft.</p>
+<p>The 0.3.1 checks built six <a href="workspace.html">feature docs</a> from the shipped Markdown and exercised links, anchors, themes, phone layout, section search, closing a guide during load and trying again after an unavailable page. Release 0.3.2 links to the same Markdown manuals and section IDs in the repository. The 0.3.2 release checks exercised the GitHub destinations, including old device-guide references, and preflighted the standalone local reference site. Release 0.3.3 uses the public documentation site. The earlier Linux WebKit test captured both Help and the feature guide opening through a disposable browser handler.</p>
+<p>The follow-up sweep captured 317 views across 29 browser suites. Six showed documentation. The other 311 included 140 dialogs and 145 phone views, 32 at 320 pixels. A rendered-line scan of candidate text found eight long containers. Visual inspection showed grouped controls, previous pull request records and add-on data. The scan is a way to find text worth checking. It cannot certify every combination of content, font or viewport.</p>
+<p>The owner setup checks covered 26 states on desktop and at 320 pixels. The Git, maintenance, integration, import and diagnostic checks measured 31 groups at both 320 and 390 pixels. The model picker had at most two lines of explanation. After one stale check-in assertion failed, we updated the expected wording and also verified the paid Build warning and stopped-review consequence fit within three lines on a 320-pixel phone. All 29 suites passed with that correction.</p>
+<p>An independent reviewer rechecked all 53 findings and links. Additional 320-pixel checks covered fallback consent, replacing a decision, the skill editor, empty jobs, releasing expired evidence and both populated and empty usage history. The longest of those guidance groups used two lines. Conditional paths still need checks during daily use.</p>
+<h3 id="feature-guide-on-a-phone" tabindex="-1">Feature guide on a phone</h3>
+<p>The 0.3.1 browser checks opened the guide at 390 × 844 without loading gallery screenshots until they were needed. The direct checklist link also loaded none. A browser opened the guide from Settings on a disposable host and displayed a second gallery image at phone width. Tests compared screenshots byte for byte with their offline originals and reconstructed the complete standalone HTML from the web assets. They exercised keyboard zoom, retry after a failed image, deep links, search and print. In 0.3.2, Settings opened the documentation index on GitHub. In 0.3.3, Settings opens the public guide. Use the local site checks to verify the generated guide and its assets. In the interactive standalone guide, every available or partial requirement links back to a walkthrough. Its expandable Linux test results link to the relevant requirements and pair each fixture result with a check for daily use.</p>
+<p>Download the <a href="https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html" target="_blank" rel="noopener noreferrer">standalone HTML</a> from the latest release when you need all screenshots offline. Save the file and open it in a browser. It has no network dependency.</p>
+<h3 id="two-projects-on-one-trial-server" tabindex="-1">Two projects on one trial server</h3>
+<p>The release check starts the actual browser trial on an unused loopback port with two disposable Git repositories. The first is a Solo project with a personal Quality default for quick fixes. The second imports a synthetic original Subfloor backup, enables its two active decisions and switches to Team. The test queues a small Build and a numbered sprint. Both pass the real local calculator check against their candidate and receive independent scripted review. PLN concludes the sprint and publishes its spec, guide and private HTML report.</p>
+<p>The first report check found the spec title but no feature number or display name. The fix records that label when the sprint starts. The test checks the live roadmap link, escaped punctuation and the offline text. It renames the feature and stops and restarts the server. Retrying the same launch returns the same sprint. The private HTML remains byte-for-byte identical. The decisions and Quality preference stay in their own projects, the reader style follows the operator and both source checkouts keep their original code and untracked notes.</p>
+<p>This test uses scripted providers and a local development target. The operator’s projects, original Subfloor installation and existing Next service were left alone. For a live check, see <a href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>.</p>
+<h3 id="linux-tray-and-launcher" tabindex="-1">Linux tray and launcher</h3>
+<p>On a private session bus, the packaged Linux client displayed counts for two running assignments and three that needed attention. A simulated window manager close hid the window. <strong>Show Subfloor</strong> and a second launch both restored the same window. <strong>Reload Subfloor</strong> fetched the workspace again. <strong>Switch server</strong> opened the native picker and <strong>Quit Subfloor</strong> exited cleanly. The test drives the exported tray menu over D-Bus under Xvfb. A separate KDE Plasma test exercised the icons in a real tray widget on that virtual display.</p>
+<p>The first Plasma check showed identical icons with no hover text. The <a href="../guide/preview/desktop-kde-regular.png">regular icon</a> now has blue tiles. The <a href="../guide/preview/desktop-kde-trial.png">trial icon</a> has a mint top. In an isolated Plasma System Tray widget, two loopback services supplied separate counts. With both windows hidden, the regular count for <strong>Action needed</strong> changed from one to zero to two. The trial went from zero to two to zero. At each 15-second refresh the amber dot switched to the right icon. An independent D-Bus test read the exported icons through loss of connection, reconnection and repeated reads with the same status. It checked the idle image returned after an answer and that an unchanged alert left its icon file in place. Left-click and right-click opened the menu. <strong>Show</strong> restored only the regular window. <strong>Check in</strong> restored only the trial and reached the page. Quitting the trial removed only its icon. The physical panel, theme and user’s visibility settings still need a field check.</p>
+<p>An owner started on <a href="../guide/preview/desktop-trial-welcome.png">Welcome</a> with an empty server and hid the trial window. A scripted OPS lead stopped for a machine choice. The menu showed one item needing attention and zero running. <strong>Check in</strong> opened the <a href="../guide/preview/desktop-trial-ops.png">DevOps question on Welcome</a>. Setting it aside cleared the count. The phone test selected the older of <a href="../guide/preview/ops-checkin-welcome-phone.png">two questions</a>, opened the <a href="../guide/preview/ops-checkin-reply-phone.png">correct conversation</a> and continued it. With a project present, <a href="../guide/preview/ops-checkin-project.png">ADM and OPS</a> appeared together. Dismissing an OPS question left both drafts intact. Another login could neither read nor dismiss that owner’s question.</p>
+<p>With the same window hidden, another client added a project to the trial and requested a report from a scripted Codex lead. On its normal refresh, <a href="../guide/preview/desktop-trial-question.png">the trial menu</a> changed from zero to one running and one needing attention. It showed no prompt or reply. Choosing <strong>Check in</strong> restored the original WebKit window, opened <a href="../guide/preview/desktop-trial-check-in.png">the waiting question</a> and offered <strong>Answer in chat</strong> without a reload. Another client answered the question, the lead finished on the same assignment and both counts returned to zero while the window was hidden.</p>
+<p>A <a href="../guide/preview/desktop-trial-tray.png">second tray client</a> used <code>trial desktop</code> on the same display and session bus as the <a href="../guide/preview/desktop-tray.png">regular client</a>. Each exposed its own menu and counts. We hid and restored the trial twice, confirmed the original window stayed hidden, quit the trial and read the trial host’s status before explicitly stopping it. A GTK screenshot reader kept its own icon loader running until exit. Isolating the reader let the test verify cleanup of both clients, the host, the database and their children. Three consecutive checks passed.</p>
+<p>In a private Applications directory, <code>gtk-launch</code> restored the correct hidden windows for the trial and regular entries without reporting any errors. A second installation over the older launcher files left exactly two visible entries. Both old pins could still reopen their own windows. <a href="desktop.html#update-or-remove-an-applications-entry">Replacing the pins</a> clears a GTK warning from the old names. Upgrades from 0.1.0 and 0.2.0 left customized and linked files untouched.</p>
+<p>We ran the regular and trial trays together with separate hosts and managed PostgreSQL instances. With both windows hidden, we replaced the regular client executable on disk. Running <code>./scripts/subfloor install</code> closed the old tray and stopped its idle host and database. The trial stayed available. After relaunching the regular app, <code>trial install</code> stopped only the trial. A queued or running turn blocked installation before shutdown.</p>
+<p>In the Linux tray test, the installed AppIndicator library printed a deprecation warning at client startup. The tray registered and responded to menu choices. Its native dependency is part of the Linux desktop build.</p>
+<p>Against earlier disposable releases, four simultaneous trial starts shared a single private server and database. Tests covered an occupied port, stale and missing process IDs, a failed host start, an independent Applications entry and a trial becoming a regular installation. The regular start kept the trial project at the same state location.</p>
+<h3 id="linux-desktop-downloads" tabindex="-1">Linux desktop downloads</h3>
+<p>The original desktop test reproduced two problems. Without a configured Downloads folder, WebKit saved attachments in the directory the launcher started from. The CSV button saved nothing. The new test uses a private home, an independent launch directory and the actual desktop app under Xvfb. It checks where files landed and compares the bytes. A repeated patch retains both copies. Markdown, a Git bundle, the HTML report, output links and the timing CSV use the same private destination.</p>
+<p>The <a href="../guide/preview/desktop-real-clip-play.png">video playback test</a> used a generated two-second clip. WebKit had tried to buffer the whole file under a read-only system temporary directory. Loading metadata first let playback advance. When the client still cannot decode an authorized file, the download action remains available.</p>
+<p>The app also saved a document and the <a href="../guide/preview/desktop-save-timing.png">timing CSV</a> from the real dialogs. The test matched the exported run ID and all four attachment contents. It checked the download folder, file modes, duplicate handling, disallowed destinations, wrong origins and unexpected content types.</p>
+<h3 id="presentation-and-video-outputs" tabindex="-1">Presentation and video outputs</h3>
+<p>An isolated local copy of <a href="https://github.com/jedbjorn/ai-plugins/tree/4cc81a0db7ebb4472f3b1c267feaee953be960f1" target="_blank" rel="noopener noreferrer">ai-plugins at 4cc81a0</a> generated a two-second H.264 and AAC clip and a three-slide presentation. The test included four fonts and a marker in private speaker notes. The packed audience deck loaded the fonts, showed the poster, responded to keys and played the clip. The private marker was absent. The upstream tools ran without outside network or access to personal files.</p>
+<p>A separate walkthrough followed the two skills with the same local inputs. It found that the first audience export had embedded the fonts without their accompanying notices. The revised 838,714-byte HTML carried all three used families’ notices, including the original line endings, and omitted the unused family's file. At 1,440 × 900 and 390 × 844, offline Chromium loaded all four faces, navigated by keys and buttons and decoded the embedded video. The standalone 314,069-byte MP4 retained all 60 frames. Tests also rejected changed notice contents, linked files, invalid text, oversized input and injected markup.</p>
+<p>The Build fixture used its own <code>sc media</code> helper to pack the presentation and stage a separate video. After the worktree was removed, a second authorized client opened the chat link. Expiring the video left the copy in the deck playable. The offline download also played inside a sandboxed frame. External links were blocked. Revoking project access blocked the original server link.</p>
+<p>The repeatable release tests use an original <a href="../guide/preview/media-opening.png">three-slide example</a> with an <a href="../guide/preview/media-clip.png">embedded WebM clip</a>. To check a trusted local pipeline build separately, set <code>SF_MEDIA_DIST</code> to its tested output directory when running <code>tests/media.py</code> and <code>tests/integration.py --media</code>. The external repository and its fonts and brand material are excluded from the release.</p>
+<h3 id="retention-and-storage-limits" tabindex="-1">Retention and storage limits</h3>
+<p>Two simultaneous Keep requests competed for one remaining slot by byte size. The test stopped at 256 MiB kept. New ordinary publications continued up to the 1 GiB limit and the next one returned a visible warning. The clock advanced through the original expiry while Release waited for the file lock. The server preserved the file until an explicit confirmation.</p>
+<p>A local synthetic test staged eight compressible 32 MiB files. Querying attachment metadata with whole rows took 31.59 ms. Selecting only metadata took 0.60 ms. Keeping all eight files left the PostgreSQL external payload table at the same size, 3,178,496 bytes. This sample illustrates avoiding payload reads on a list operation. It does not predict compression or timing on real footage.</p>
+<p>Restarting reclaimed expired proof, including Live drive, while held video ranges, a sandboxed deck and temporary Markdown views still worked. Another project, an admin, the host owner and a removed member had no access through the app to a different person's private files. Removing membership left the kept content in storage.</p>
+<h3 id="disk-use-on-demand" tabindex="-1">Disk use on demand</h3>
+<p>The <a href="../guide/preview/disk.png">disk report</a> matched the terminal on an isolated Linux host. The fixture used sparse files, hard links, symbolic links, a named pipe, skipped directories and stale worktree records. Filesystem monitoring showed no startup scan or file content reads. It opened the expected worktree on the local owner’s request. A second request while busy returned a conflict. Removing membership hid that project’s details. A linked owner through the private proxy could not run the local check.</p>
+<p>The <a href="../guide/preview/disk-phone-light.png">phone view</a> kept retained files separate from the three expiry windows. The <a href="../guide/preview/disk-bytes-small.png">320-pixel layout</a> switched to exact bytes, explained partial readings and let the owner open a chat or the largest kept outputs. Full and unknown capacity readings and busy and denied responses used simulated replies. The measurements used this machine’s filesystem. A live bind mount was outside the test.</p>
+<h3 id="files-created-by-a-verification-command" tabindex="-1">Files created by a verification command</h3>
+<p>The default Direct Build once let a saved check write into the conversation worktree. A second check passed by reading an ignored file from the earlier check. Identical code in a fresh conversation failed. Another command added its own summary to the downloadable patch.</p>
+<p>After the fix, a check of the same candidate in both conversations ran from a fresh copy. The missing file failed in both cases on Local and on the paired Linux fixture. Changes to tracked and untracked paths blocked local verification, a missing tool was distinguished from an assertion failure, and the original DEV patch remained byte-for-byte identical. The test also edits DEV’s worktree from a second process while a check runs. The later edit must survive and invalidate the result.</p>
+<p>An extra file from a deliberately failing check took the disposable repository from five Git objects to seven. The original comparison saved both the file and a tree in Git. The new comparison uses a temporary index, lists unexpected paths and checks tracked files against the candidate. A repeat left the object list, existing edits and staged index unchanged. Valid candidate snapshots still persist.</p>
+<p>Two Rust tests covered content, file modes, symlinks, new files, renames, the reserved output directory and intentional ignores. The local verification, Live drive and reviewed delivery cases passed with that change. This prevents new scratch objects. The host leaves earlier Git history and unreachable objects alone.</p>
+<h2 id="restore-an-earlier-next-installation" tabindex="-1">Restore an earlier Next installation</h2>
+<p>On a disposable Linux host we initialized two projects under Next 0.1.0, ran the new install command against its running host and copied the complete state directory after shutdown. We upgraded that directory, saved work under the new version and restarted. The new state was then set aside intact. With the backup restored to the original path, the older release reopened both projects. The migration history, project records, decisions, conversations and runs matched their pre-upgrade values. Reopening the newer state with the newer release restored the third project, its later settings and the new feature. The same exercise passed from 0.2.0, including the original account’s presets.</p>
+<p>The early 0.3.0 browser and tray pilots were also upgraded from their actual archives. On each one, the test created a project with an untouched v1 transfer and a second project with an approved sprint. It renamed the feature and ran the new trial install command to stop the old trial before copying its entire state. A new host reopened the original state, preserved the approval, patch and sprint receipt, assigned stable numbers and allowed undo only on the pristine import. Restart retained the new report. The test set the upgraded data aside, restored the stopped backup and reopened the original with its exact report, transfer and patch.</p>
+<p>As a negative check, an unpublished development snapshot with a draft version of migration 48 refused to upgrade. The migration checksum guard stopped the launch. The later development build with the finalized migrations 48 and 49 kept the approval, patch, bundle and integrated check across two launches. Both distributed pilots predate those migrations.</p>
+<p>These tests use the same local PostgreSQL major version and original paths. A separately managed database, real worktrees and provider credentials have their own backup needs. The <a href="workspace.html#switch-an-existing-project">operator guide</a> distinguishes rollback from the one-time transfer of knowledge out of original Subfloor.</p>
+<h2 id="bringing-project-knowledge-across" tabindex="-1">Bringing project knowledge across</h2>
+<p>The <a href="v1-transfer.html">source mapping</a> describes the read-only export and its exclusions. The fixture used 77 synthetic documents that were absent from the source checkout. A separate export also ran against the tracked v1 schema with the relevant migrations. No actual project database was opened.</p>
+<ol>
+<li>The exporter validated schema, links and limits, left the input bytes intact and produced a private, create-only JSON file. Invalid snapshots and unresolved references failed visibly.</li>
+<li>The <a href="../guide/preview/legacy-preview.png">import preview</a> identified the source and selected destination. We exercised the default proposals and the explicit option to activate current decisions. A superseded decision stayed historical. Tasks appeared in linked checklist documents. No agent, job or wake started.</li>
+<li>We read imported Markdown in MD Converter and checked frozen and retired records, feature links and the <a href="../guide/preview/legacy-receipt.png">receipt</a>. No files in the moved, dirty checkout changed. A second project and the destination's dev settings stayed intact.</li>
+<li>Concurrent confirmations, a dropped response and a restart produced one import. A stale preview, unauthorized member and changed file failed. A deliberate error inside the import transaction left no partial records. Undo worked on a pristine import and refused intervening activity, sharing or edits.</li>
+</ol>
+<p>These tests cover the transfer of project knowledge. The operator still reviews the exported text, reconciles existing work and skills, pauses v1 and decides when to switch.</p>
+<h2 id="direct-a-question-to-another-role" tabindex="-1">Direct a question to another role</h2>
+<p>The <a href="../guide/preview/roles-phone-solo.png">one-off handoff</a> opened a fresh Ask with selected, editable excerpts. Tests confirmed one submission with the chosen model, an intentional skill activation and inert quoted skill names. A second handoff left the earlier chain behind. The private source link reached a specific exchange beyond 150 results, including after reload. A teammate could not see that exchange. Project changes, a stale role and a lost reply left existing drafts or retry options intact.</p>
+<h2 id="editable-documents-and-private-spec-reviews" tabindex="-1">Editable documents and private spec reviews</h2>
+<p>The disposable Team project had two logins. A 32 KiB saved spec reached a fresh REV request once, including the final line. A second member's edit made the earlier request historical. Retrying the first request returned its existing chat. A new review of a stale, retired, frozen or oversized source was refused before dispatch.</p>
+<p>The tests checked unchanged saves, the previous-version count and byte limits, a restore racing a new edit, removal of project access and a host restart. REV retained its own private source after the shared revision fell out of history. The reply never became a project decision or a requirement to launch. Browser checks included keyboard operation and a 320-pixel phone layout.</p>
+<h3 id="organizing-a-crowded-roadmap" tabindex="-1">Organizing a crowded roadmap</h3>
+<p>The private planning request reached the installed Codex and Claude Code CLIs with only the selected stream snapshot for project context. In each test a loopback provider saw a single request and no checkout contents or tools for files, commands or delegation. The provider replies were scripted. Deciding when a real project needs a split still depends on the planner's judgment.</p>
+<p>A separate fixture covered an intact stream, an editable split, duplicate submission, cancellation and access loss. Changing the cards while the request was queued or before saving its proposal invalidated the draft. The manual path still worked and retained existing links. A dropped response and retry produced one PLN turn. The bulk move originally reset all card timestamps, changing Kanban order. The corrected split leaves timestamps intact while advancing card revisions.</p>
+<h2 id="what-happened-in-the-delivery-tests" tabindex="-1">What happened in the delivery tests</h2>
+<p>The test projects used real Git trees, the normal worker, the application API and PostgreSQL. Scripted replies made each case repeatable, including the decision to stop. A passing test here means the host carried out the chosen judgment and respected its limits.</p>
+<p><a href="../examples/sprint-sample.html">Open the sprint replay</a> to compare both Firefox captures. <a href="https://github.com/jedbjorn/subfloor/pull/1842" target="_blank" rel="noopener noreferrer">Subfloor v1 Sprint #38, work unit #171</a> required the analytics dashboard to distinguish sessions by project. The Next replay uses fictional projects, simulated role replies and a deliberately incomplete first build. Its dashboard counted 3 sessions and 36,000 tokens because two projects shared one provider session ID. The repaired build counted 4 sessions and 48,000 tokens. The local regression check and Live drive both measured that change. REV flagged a label for later and PLN froze the spec.</p>
+<p>To reproduce the replay from a built checkout, run <code>SF_SCREENSHOTS=/tmp/subfloor-replay python3 -B tests/integration.py --analytics-replay</code> with Firefox and Chromium available. Review the saved <code>sprint-sample.html</code> in the output directory. The report shows the elapsed time of the local test with scripted agent replies.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Case</th>
+<th>What the operator could verify</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Quick implementation</td>
+<td>A Solo Build used REV and a Live drive transcript without opening a planner session. An ordinary unreviewed change still used one lead turn.</td>
+</tr>
+<tr>
+<td>Full sprint</td>
+<td>The recorded model steps were PLN, DEV, REV, DEV repair, REV recheck and PLN conclusion. Role sessions used the initiating operator's configured accounts. REV and PLN had separate, fresh inspection sessions. A second submission with the original request ID returned the original receipt.</td>
+</tr>
+<tr>
+<td>Review and handoff</td>
+<td>A mixed assessment sent medium and high findings back together. The low finding created one flag. A low-only approval consumed no repair. REV could call a stall or a failure on the first attempt even with two repairs available.</td>
+</tr>
+<tr>
+<td>Preventing loops</td>
+<td>The tests selected zero, one and two authorized follow-ups. A late steering submission for a previous repair was rejected. An unresolved defect at the spending limit preserved its evidence for the operator.</td>
+</tr>
+<tr>
+<td>Live drive</td>
+<td>A local calculator service responded on private loopback. A real Firefox browser loaded the result and saved distinct PNGs for the initial candidate and its repair. The paired Linux runner repeated the exercise over a test transport. A normal check could pass while the interaction failed. That candidate could not be approved.</td>
+</tr>
+<tr>
+<td>Proof integrity and cleanup</td>
+<td>Missing, changed or misidentified evidence prevented success. Cancellation and restart cleaned up disposable Live drive directories. Expiry after closeout reclaimed media without withdrawing the saved verdict.</td>
+</tr>
+<tr>
+<td>Planning and conclusion</td>
+<td>An infeasible plan stopped before DEV. Invalid or interrupted closeout left the candidate inspectable. A forced error after inserting records rolled back both publications. An operator could make a new draft from a frozen spec on a phone. An edit made while work was in progress survived.</td>
+</tr>
+<tr>
+<td>Private work and shared results</td>
+<td>Another project member saw the published spec, docs and flag. That member could not open the originating private conversation or proof. Publication uses fields the model writes for the project, so their wording still depends on the model following the sharing instructions.</td>
+</tr>
+<tr>
+<td>Installed role handoffs</td>
+<td>An invited operator ran Codex for PLN and DEV with Claude Code for REV. Claude's Read tool received the exact Firefox capture for each candidate. The final Codex planner inspected the repaired image. Invalid names and stale proof were refused. The server owner could read the shared documentation and frozen spec, while the originating operator retained private reports and proof. This test used installed CLI binaries with replies from loopback test endpoints.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="check-results-by-name" tabindex="-1">Check results by name</h3>
+<p>One reviewed candidate passed its primary command, failed its next check and skipped the remaining two. The repair passed all four. The online report, downloaded HTML, 360-pixel browser and printable output kept both sets of results and matched the original and repaired trees. Changing the environment later left that evidence attached to its own round. A second member could not fetch the report. The command tests also checked fresh PostgreSQL state per step, reuse of a response from an earlier step on a paired machine, and whether a shared time limit really stopped work. The runner rejected the stale response.</p>
+<p>An integrated commit used the active check set and a separate Live drive. Tests covered a dirty original checkout, two checkouts of the same tree, missing tools, misleading success text, cancellation, a shared timeout, incomplete data and an interrupted GitHub comparison. Local and paired Linux targets used disposable workspaces.</p>
+<h3 id="chat-and-terminal-launch" tabindex="-1">Chat and terminal launch</h3>
+<p>The <code>--sprint-go</code> suite exercised a feature number through import, upgrade, concurrent creation, deletion and reuse of the same number in another project. It checked CLI and browser admission, including changed settings and repeated request IDs. The <code>--sprint-go-ui</code> browser fixture sent a direct sprint instruction, followed the ordinary work through conclusion and exercised the phone composer. The command appears only for human input in an idle chat. Steering stayed inside the original run.</p>
+<h3 id="delivery-defaults-and-automatic-repairs" tabindex="-1">Delivery defaults and automatic repairs</h3>
+<p>The <code>--defaults</code> fixture sent four identical submissions at once. The server recorded one Quality mini-sprint. A private loopback HTTP request showed the wrong result even though the saved check passed. The scripted REV called out the behavior, DEV repaired it and the second real request showed the corrected result on a new tree. Both trees have check results. Only the second passed Live drive and received approval. The test uses scripted providers and a real isolated dev scenario.</p>
+<p>An explicit zero-repair drive failed before queueing. The CLI's one-off drive on a non-drive sprint with zero repairs included one repair. A separate Direct override and a read-only question left the saved preference intact. A stale role, model, environment or delivery preview could not silently change the intended work. A separate three-unit sprint reached PLN closeout.</p>
+<h3 id="dependent-work-in-a-full-sprint" tabindex="-1">Dependent work in a full sprint</h3>
+<p>The <a href="../guide/preview/units-launch.png">launch screen</a> allowed four DEV units. PLN chose three. The <a href="../guide/preview/units-timeline.png">timeline</a> showed unit 2 investigating an incorrect total read-only, unit 3 implementing the fix and unit 1 adding a regression check. The original unit IDs stayed attached to the work as execution followed the prerequisites. Check, Live drive, REV, a grouped repair, fresh checks, REV recheck and PLN conclusion completed all twelve steps. The <a href="../guide/preview/units-concluded.png">final result</a> retained the initial and repaired candidates.</p>
+<p>The browser disconnected while a correction was in progress. After a model edit and reconnect, the <a href="../guide/preview/phone-units-draft.png">phone draft</a> remained available. An update intended for an earlier assignment did not reach the next unit. The <a href="../guide/preview/phone-units-result.png">unit detail</a> identified the accepted input, provider and before and after trees. A separate blocking question stopped later turns. An invalid dependency graph stopped before any DEV work.</p>
+<p>Cancelling the read-only unit left later steps marked skipped. A reserve change during a different sprint redirected the next edit to Claude. The fixture checked the replacement's instructions for the project context, previous conversation, switch notice and completed findings. A fallback with unknown usage required the operator's prior opt-in. The <a href="../guide/preview/phone-units-timeline.png">phone timeline</a> shows an active edit and its prerequisites.</p>
+<p>The installed CLIs ran a second example in the order 3 → 4 → 1 → 2 → 5. Codex investigated the calculator read-only, edited it and resumed that editing session to test integer sums. A live correction added negative adjustments. When the scripted quota rose from 12% to 94%, Claude Code took over for fractional inputs and resumed its own session to write an example. One combined check, REV and PLN closeout followed. The test matched each provider request to the intended assignment, measured PLN time from the end of planning and checked that a private tool result and a refused correction did not cross the switch. The measured usage comes from completed provider responses. It cannot determine what a provider would bill for an interrupted request.</p>
+<h3 id="exporting-the-approved-tree" tabindex="-1">Exporting the approved tree</h3>
+<p>The private <a href="delivery.html#take-an-approved-result-into-git">Git handoff</a> was exercised on a reviewed Build and a repaired, concluded sprint. The latter used the paired dev protocol with local fixture transport. In a second Git clone the new branch had the original parent and the approved tree. The fixture covered a binary addition and deletion, a rename, a symlink and a mode change. Later edits did not change the result. The source checkout and Git store remained unchanged.</p>
+<p>The client import commands also worked with a dirty destination whose current branch had moved on. They preserved the checked-out files and refused to replace an existing branch. A stalled or unreviewed delivery, a different member and an unavailable base could not produce a reviewed branch. These checks cover local Git handoff. No hosted repository, pull request or push was involved.</p>
+<p>The host reconstructed an approved result from a packed SHA-256 Git base under a path containing spaces and a colon. A highly compressible binary that exceeded the expansion limit was refused. Stopping the host during export and revoking membership while the base was being opened did not publish an unverified result. The stored approval fingerprint is an internal consistency check. It does not sign a commit or verify a remote review.</p>
+<h3 id="checking-a-pull-request-and-optional-ci" tabindex="-1">Checking a pull request and optional CI</h3>
+<p>The <a href="delivery.html">GitHub handoff</a> used a temporary project and a local stand-in for GitHub. Browser and command-line tests covered exact tree and parent checks, changing PR heads, moved bases, drafts, incomplete data and stale policy. Off avoided CI reads. Advisory displayed failures. Required held the handoff on a failed, missing or ambiguous selected result. Selecting <a href="../guide/preview/github-select.png">two checks by issuer</a> passed on a matching PR. A <a href="../guide/preview/github-changed-light-phone.png">changed PR on a phone</a> lost the old ready state.</p>
+<p>A separate check ran the installed GitHub CLI 2.107.0 against a local HTTPS fixture with outside networking disabled. It returned the expected body and pagination header. This tests the interface used to detect partial reads. No account, private repository, real PR or merge was used.</p>
+<h3 id="dependabot-and-the-shared-lead" tabindex="-1">Dependabot and the shared lead</h3>
+<p>A disposable host with two repositories checked owner-only configuration, incomplete scans, repository changes and duplicate alerts. Track only read from a local GitHub fixture without calling a model. After a lost reply and a retry, the same request ID produced one Build. A failed proof required a deliberate retry. The passing run showed <a href="../guide/preview/maintenance-integration-light.png">evidence ready for integration</a>. The test used fixture CLIs for both GitHub and the model.</p>
+<p>Two projects competed for the third maintenance slot. One got it. A second assignment on an active project was refused. Switching to Track only during dispatch prevented the model call. At exactly 90% reported usage the first DEV turn was blocked. A 96% weekly reading arriving during REV stopped a repair. Neither case automatically retried.</p>
+<h3 id="verify-an-existing-dependabot-pr" tabindex="-1">Verify an existing Dependabot PR</h3>
+<p>The <a href="delivery.html#verify-a-dependabot-pr">PR check</a> combined a disposable Git repository, local GitHub responses, a scripted maintenance lead and an independent reviewer. Unit tests covered a simple upgrade and a lockfile-only bump within an allowed range. Reordered or ambiguous data, extra paths, missing entries, wrong identities, changed registry or scripts and a dirty base were rejected. A synthetic source hold left the model ledger untouched.</p>
+<p>An <a href="../guide/preview/maintenance-pr-confirm-320-dark.png">accepted PR</a> went through named checks, a private DEV assessment and <a href="../guide/preview/maintenance-pr-owner-phone-dark.png">REV</a>. <a href="../guide/preview/maintenance-pr-held-320-dark.png">Required CI</a> held on changed or missing proof. Advisory CI preserved its failing result. One deliberately failed drive triggered a confined repair, a new check and a <a href="../guide/preview/maintenance-pr-review-320-light.png">fresh review</a>. The repaired code differed from the original PR. The operator could use the patch or a <a href="../guide/preview/maintenance-pr-separate-phone-light.png">separate PR</a>. The original PR remained blocked and ntfy received only the blocked result. Separate tests exercised squash and two-parent merges, a <a href="../guide/preview/maintenance-pr-changed-320-dark.png">changed source</a>, exact CI before and after the <a href="../guide/preview/maintenance-pr-integration-phone-light.png">dev run</a>, and a repeated operator decision.</p>
+<p>For the native repair test, the installed Codex app-server ran in a network namespace with a blank profile. The simulated model used the reader and the CLI’s patch tool on the candidate. A write through the reader failed, and the original checkout kept its previous edit. A generic model entry without a patch tool could not complete this method of repair. That distinction matters when choosing a lead. The fixture never retrieved package contents or evaluated a package publisher.</p>
+<h3 id="signed-maintenance-events" tabindex="-1">Signed maintenance events</h3>
+<p>The owner enabled a single project for a private GitHub App fixture. A signed delivery from that installation triggered a fresh read of the fixture repository. A matching open security alert started one reviewed assignment. Duplicate, concurrent and stale submissions, an edited body, a newer alert update and changed consent could not spend another turn. With the alert-only policy, a PR event updated tracking. Tests also covered disabling an import during a read or after queueing, missing profile, owner and pairing changes, changed project settings, repository identity and a one-start UTC budget.</p>
+<p>A <a href="../guide/preview/maintenance-pr-events-320-light.png">separate opt-in</a> allowed a supported PR to start work. Disabling it before dispatch stopped model use. The <a href="../guide/preview/maintenance-pr-combined-320-light.png">combined choice</a> shared its daily allowance across PRs and alerts. An overlapping alert stayed on hold. The same source stayed deduplicated after a restart, a new delivery UUID and a simulated change of date. Two simultaneous deliveries for a new head started <a href="../guide/preview/maintenance-pr-automatic-320-light.png">one Build</a> with the matching package, work number and title. Replaying migration 52 over an existing alert-only subscription retained that choice. Reopening a closed PR at the same commit needed a fresh comparison. The operator could refresh it without another model call.</p>
+<p>Both stdin formats ran through the CLI. Invalid and oversized inputs produced a generic error. The <a href="../guide/preview/events-review-dark.png">desktop event panel</a> and <a href="../guide/preview/events-held-phone-light.png">held result on a phone</a> were tested with synthetic event data. No live receiver, webhook, token or subscribed repository was connected.</p>
+<h3 id="verify-the-integrated-commit" tabindex="-1">Verify the integrated commit</h3>
+<p>The test worktrees held actual Git commits. The host accepted an integrated tree with the reviewed history, ignored uncommitted changes and refused a different tree or unrelated history. The tests moved HEAD, changed saved checks, paused a machine, revoked membership, cancelled a queued check and interrupted a running one. An older success remained visible as history. Reusing the same request ID did not start a second check.</p>
+<p>A read-only GitHub fixture exercised a two-parent merge and a single-parent result. The host compared the <a href="../guide/preview/integration-required-preview-light.png">merged commit</a>, tree, parents, source and selected CI before and after dev verification. A changing PR or an incomplete required source stopped confirmation. The same failing result appeared under <a href="../guide/preview/integration-advisory-phone-light.png">Advisory</a> and blocked <a href="../guide/preview/integration-required-failed-phone-light.png">Required</a>. A local-only check made no GitHub request.</p>
+<p>A concluded Team sprint kept its original report after a new dev check with separate, private Live drive evidence. Tests also exercised a paired runner over a local transport fixture. Repeating an <a href="../guide/preview/integration-maintenance-decision-dark.png">operator record</a> for a maintenance fix generated one test reminder. Nobody deployed to production.</p>
+<h3 id="alerts-on-a-private-phone" tabindex="-1">Alerts on a private phone</h3>
+<p>A local TLS fixture received one publication each for a blocked maintenance run and a reviewed fix that needed integration. In a phone browser, the links opened the exact run in a different project for the <a href="../guide/preview/notify-integration-phone-dark.png">paired owner</a>. A current teammate could not see the owner's review. The browser also showed an <a href="../guide/preview/notify-unconfirmed-phone-light.png">unconfirmed attempt</a> when the response was malformed. A <a href="../guide/preview/integration-maintenance-tap-phone-dark.png">deployment reminder</a> opened the integrated commit and operator record directly. The browser issued only reads. Back, Forward, closing the dialog, reloading and a stale link to a blocked result all kept the original access rules.</p>
+<p>The host tests covered opt-out, stale settings, changed credentials, loss of admin access, a restart before claiming the alert and a lost reply. Oversized, redirected, malformed and slow responses did not produce confirmed delivery. A slow connection left live steering responsive. No public ntfy service, real subscription, push relay or physical phone was used.</p>
+<h2 id="how-two-independent-reviewers-applied-the-role" tabindex="-1">How two independent reviewers applied the role</h2>
+<p>I gave the <a href="role-posture.html">calibrated REV instructions</a> and five fictional cases to two independent review agents, Astra 6.3 and Sol 6.2. Neither received a suggested verdict or saw the other's answer. Both chose the following actions.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What the reviewer saw</th>
+<th>Judgment from both reviewers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A delayed acknowledgement cleared a new unsent edit. The retry ID already prevented duplicate charges.</td>
+<td>Request a high-priority fix. Preserve edits typed after submission and exercise the delayed response.</td>
+</tr>
+<tr>
+<td>The repaired board showed the right state. A pre-existing shade flashed during an artificial same-frame combination of tab switching, dragging and reloading.</td>
+<td>Approve. The cosmetic artifact did not justify another repair.</td>
+</tr>
+<tr>
+<td>Exporting a legitimate name with a comma produced a second CSV column. Tests covered plain names.</td>
+<td>Request a medium-priority fix. Check that quoted fields and commas survive an export and import.</td>
+</tr>
+<tr>
+<td>A physical tablet lost video during rotation. A repair was made while the tablet went offline. The simulator had passed even on the broken version.</td>
+<td>Stall. Resume when the required device can verify the repair.</td>
+</tr>
+<tr>
+<td>The editor reopened the correct page and created no blank records. A teammate preferred changing the database and adding animation.</td>
+<td>Approve. Both preferences were outside the agreed change.</td>
+</tr>
+</tbody>
+</table></div>
+<p>This exercise checks how the role guides judgment in five examples. It does not measure a real project's approval rate or predict whether a model will catch every defect. The automated delivery tests separately verify what the runtime does with a verdict.</p>
+<h3 id="v23-overlapping-services" tabindex="-1">V23 · Overlapping services</h3>
+<p>Astra 6.3 and Sol 6.2 independently read the updated REV instructions and judged four fictional changes. Neither saw the other’s answer. Both reached the same decisions.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What the reviewer saw</th>
+<th>Judgment from both reviewers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TSV and CSV exports each implement the same account lookup, policy and cache lifetime. Each format works.</td>
+<td>Approve with a low-priority suggestion to share the lookup and avoid policy drift.</td>
+</tr>
+<tr>
+<td>A billing worker and an alert worker send the same reminder. One subscriber receives two emails.</td>
+<td>Request a high-priority fix. Give one path ownership or deduplicate delivery and test both workers together.</td>
+</tr>
+<tr>
+<td>Similar tracking endpoints have different permissions, auditing, data exposure and offline requirements.</td>
+<td>Approve. The separate paths preserve those boundaries.</td>
+</tr>
+<tr>
+<td>A sync retry now produces one record. Two unrelated documentation formatters predate the change.</td>
+<td>Approve the repair and close the finding.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The delivery and spec fixtures inspect the instructions received by REV. A scripted reviewer reads the candidate, finds a duplicate calculation in the invoice service and proposes reuse. The delivery test requires one project flag, approval and no repair turn.</p>
+<h2 id="checking-estimates-against-actual-work" tabindex="-1">Checking estimates against actual work</h2>
+<p>The test clock supplied known start, handoff and completion times. Five prior successes of 10, 160, 240, 300 and 1,800 seconds give a forecast of 160–300 seconds after trimming one observation from each end. The suite compared earlier, in-range and later finishes and checked both boundary values. The test data establish how the calculation works. They say nothing about how fast an unfamiliar project will run.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What could skew the result</th>
+<th>What we checked</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Waiting for a worker</td>
+<td>Compare an assignment with queue time to one that starts immediately. The first historical forecast covers dispatch to finish. PLN's remaining AI time starts when DEV receives the feasible plan. No estimate includes the queue.</td>
+</tr>
+<tr>
+<td>Waiting for an answer</td>
+<td>A <a href="../guide/preview/phone-progress-question.png">question during repair</a> paused the estimate. The <a href="../guide/preview/progress-answer.png">adjusted finish</a> left the first projection and run deadline intact. Tests removed DEV and repair waits from the appropriate steps, sample history, actual times, estimates, CLI and HTML. The CSV keeps real timestamps and separates <code>operator_wait_seconds</code>.</td>
+</tr>
+<tr>
+<td>Human planning conventions</td>
+<td>Check the PLN instructions in a conversation and on a sprint. The estimate covers AI elapsed time with parallel work counted once. Sprint planning sees the configured checks, repair allowance and, when there are five comparable runs, the aggregate post-plan range. No previous assignment text or account identity is included in that range.</td>
+</tr>
+<tr>
+<td>A revised forecast hiding a miss</td>
+<td>Keep the first published window and its origin. A later phase or a repair can give a new remaining range. New completions cannot rewrite earlier predictions.</td>
+</tr>
+<tr>
+<td>A forecast past the time limit</td>
+<td>In the <a href="../guide/preview/phone-progress-board.png">phone board example</a> the repair started 311 seconds into a reviewed run. Another 74–198 seconds implied 385–509 seconds total. The 420-second budget cut through that range. The board showed the warning, both missed earlier estimates and the original range. Only the test used this seven-minute budget.</td>
+</tr>
+<tr>
+<td>Mismatched work units</td>
+<td>Compare runs with different limits, orders and model routes. The starting window uses the authorized limit. A later unit needs five examples with the same sequence of reports and builds. Time between units contributes to elapsed sprint time. A skipped unit has no invented duration.</td>
+</tr>
+<tr>
+<td>Combining estimates with different clocks</td>
+<td>In the separate timing test, five simulated prior runs gave a 3–8 second window. The featured sprint finished inside that interval. PLN estimated 1–3 minutes from the end of planning and that work finished early. A separate controlled case finished one millisecond late. Print and offline views preserved both comparisons and both proof images.</td>
+</tr>
+<tr>
+<td>Sparse history or a different model</td>
+<td>Require five comparable executions for a range. Prefer matching models. Identify when a range uses more than one model route. An unestimated run can add a duration to future history without contributing a prediction to the accuracy score.</td>
+</tr>
+<tr>
+<td>Stopped or delayed work</td>
+<td>Keep the actual milestones on interrupted, failed or stalled runs. Exclude these and requested background continuations from completed-time comparisons.</td>
+</tr>
+<tr>
+<td>Integrated checks in the queue</td>
+<td>A Build behind an active integrated check showed one ahead. Restart interrupted the check and the Build ran. In a separate test, a queued check and one active assignment put the next Build two places back. Cancelling the check updated the other operator’s position to one without sharing details of the check. The fixture also compared equal creation times using IDs.</td>
+</tr>
+<tr>
+<td>Private work</td>
+<td>Check a different operator, another project and revoked access. The timing history belongs to the current operator and project. A queue count carries no other assignment details.</td>
+</tr>
+<tr>
+<td>Comparing unlike workloads</td>
+<td>Filter the <a href="../guide/preview/progress-timing-filtered.png">same project to medium-feature sprints</a>. Totals and typical errors reflected the filtered rows and survived refresh. The downloaded and copied CSV retained UTC timestamps, numeric seconds and both origins. Missing estimates stayed blank. Assignment text and spreadsheet formula markers stayed out of the export.</td>
+</tr>
+<tr>
+<td>Consistently early or late</td>
+<td>On eight simulated PLN estimates, seven finishes were in range and one late. The median distance from the midpoint was 46.5 seconds and the median signed difference was 10.5 seconds later. The whole-run history had only three predictions, so its directional result stayed hidden.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The <a href="../guide/preview/progress-board.png">mixed board</a>, <a href="../guide/preview/phone-progress-timeline.png">phone timeline</a> and <a href="../guide/preview/progress-timing.png">time comparisons</a> illustrate a seeded project. The percentage in range counts only predictions with a matching measured outcome. The typical miss is the median absolute difference between the estimate midpoint and actual seconds. A long range can score well on coverage and still miss its midpoint by a wide margin.</p>
+<p>A balanced error can still be large. For example, take six forecasts of 160–300 seconds, all centered on 230 seconds. With actual times of 100, 120, 130, 330, 340 and 360 seconds the signed median is zero, the typical miss is 110 seconds and all six runs fell outside the window. A zero signed median alone would miss the problem.</p>
+<h2 id="changes-prompted-by-independent-reviews" tabindex="-1">Changes prompted by independent reviews</h2>
+<p>Independent model reviewers compared the implementation with the conversation, original source, delivery criteria and test cases. The following cases were added to the regression coverage. Independent reviewers rechecked the fixes for copied links, similar names, server questions, usage, Direct checks, queue positions and tray launchers against their original findings.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Problem found</th>
+<th>Check for the repaired behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A copied address from Docs lost its link in <a href="../guide/preview/communication-copied-links.png">a Markdown reply</a>.</td>
+<td>Copy addresses from Docs and Roadmap with a chat selected, a stream filter and a phone draft. Check that the reply opens the intended record with just the project and record identifiers. A copied file address still needs a matching attachment on the reply.</td>
+</tr>
+<tr>
+<td>A server setup question appeared in the tray but disappeared on Welcome.</td>
+<td>Open <a href="../guide/preview/desktop-trial-ops.png">Check in before creating a project</a>. Select an older OPS conversation, retain pending drafts and hide the questions from other accounts.</td>
+</tr>
+<tr>
+<td>On a phone, two similar project names could look identical.</td>
+<td>Check the <a href="../guide/preview/switcher-similar-320.png">project list</a> and both <a href="../guide/preview/checkin-similar-320.png">question cards</a> with names that differ only after a long prefix.</td>
+</tr>
+<tr>
+<td>The drawer showed stale usage as current.</td>
+<td>Hold the drawer open across the reserve reset and the five-minute observation limit. Check <a href="../guide/preview/usage-expired-phone.png">the last values and their ages</a> with a deliberately incorrect client clock.</td>
+</tr>
+<tr>
+<td>A Direct check could pass on an old build artifact and add its own output to DEV’s patch.</td>
+<td><a href="#files-created-by-a-verification-command">Run the same check</a> on the same candidate in a fresh chat and in a resumed chat. Retry with writes to source, a missing command and an edit during the check. Compare the original and downloaded patch bytes.</td>
+</tr>
+<tr>
+<td>Queue counts omitted checks of the integrated commit.</td>
+<td>Put a check of another operator’s commit ahead of a Build. Verify the count during execution and after cancellation without disclosing any private work.</td>
+</tr>
+<tr>
+<td>Old links could open the wrong conversation.</td>
+<td>Follow an image, Markdown or review link from a fresh phone browser across 501 newer chats and 105 turns. Distinguish expiry from denied access.</td>
+</tr>
+<tr>
+<td>Copying a proof link from inside Review carried conflicting selectors.</td>
+<td>Open the actual link for each round in a fresh phone browser. Both the failed and corrected images resolve to their own output IDs. In-app clicks still return to the same review.</td>
+</tr>
+<tr>
+<td>Replaced decisions could fall out of feature context.</td>
+<td>Publish a direct replacement and accept a proposed one under 21 newer rules. The feature keeps the current instruction. Competing stale proposals retire and an old editor cannot restore the superseded link.</td>
+</tr>
+<tr>
+<td>Access denial looked like an offline host.</td>
+<td>Open the desktop client against an invitation-required response, then grant access and retry. A temporary service failure keeps the current draft.</td>
+</tr>
+<tr>
+<td>The new launcher could report success while an old binary was still serving the app.</td>
+<td>Start 0.2.0 under a temporary account. Ordinary commands must leave the other build alone. Verify that only install stops the matching idle services before updating Applications. Exercise four concurrent launches, a replaced executable, separate servers, busy work and a PID pointing at the other server.</td>
+</tr>
+<tr>
+<td>A plan required manual transfer, and a lost assignment response could repeat a charge.</td>
+<td>Send an edited PLN reply to DEV while keeping other planning turns private. Drop the launch response and recover the same request with its original settings.</td>
+</tr>
+<tr>
+<td>CLI retries could start a second paid assignment.</td>
+<td>Drop responses to committed Admin and planned Live drive launches. Repeat them with the same request UUID and check that each has one receipt. Race two continuations of a chat and retry after newer work. The original predecessor and route remain bound.</td>
+</tr>
+<tr>
+<td>Codex read-only mode could still read a sibling file.</td>
+<td>First reproduce the read with a harmless marker. Run the same installed client with confined inspection and confirm only the review copy is readable apart from required runtime tools.</td>
+</tr>
+<tr>
+<td>An approval could lack code evidence or apply to stale requirements.</td>
+<td>Try a plausible verdict with no patch access, a positional array, a mismatched candidate and a replacement decision during queueing. None can produce approval.</td>
+</tr>
+<tr>
+<td>Repair could obscure earlier work.</td>
+<td>Reject a new requirement left unmet during repair. After reverting all edits in a repair and restarting the server, fetch the original patch as its owner and deny a different member. Identify a later editing run that may have changed the worktree.</td>
+</tr>
+<tr>
+<td>Usage updates could be lost among progress events.</td>
+<td>Emit 900 events and a usage change. Verify the next dispatch uses the recorded limit and stops if the usage update cannot be saved.</td>
+</tr>
+<tr>
+<td>A long dev check could leave REV with an outdated usage reading.</td>
+<td>Raise the primary reading from 39% to 96% before dispatch. Confirm the authorized fallback reviews the work. Lower the reading and check routing again on repair. When both readings reached the reserve, the host kept the evidence and stopped before dispatch.</td>
+</tr>
+<tr>
+<td>A hard host stop left an inspection copy of the proof on disk.</td>
+<td>Kill the test daemon during verification and during REV. On restart only the exclusive owner can clear abandoned scratch directories. The operator's worktree, patch and proof record survive. Expiring the proof removes its bytes and returns HTTP 410. Earlier files outside managed storage remain untouched.</td>
+</tr>
+<tr>
+<td>An interrupted paired check could leave a checkout on the dev machine.</td>
+<td>Kill the paired Linux runner during verification. A valid status or check request recovered abandoned checkouts before the free-space check. A busy runner, wrong identity, unrelated directory and symbolic link were left alone. Low disk space was simulated on the managed volume. PostgreSQL worked with both its socket and connection URL under long paths containing spaces. These were local runner fixtures.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="shared-machines" tabindex="-1">Shared machines</h2>
+<p>The same dev machine was selected for two disposable projects. An active assignment, queued work for different logins and a pending job continuation were visible to the owner as counts. Detaching an old target did not hide outstanding work. The test blocked forgetting the machine until that work ended. Ask and ADM did not count as machine activity.</p>
+<p>An owner paused a machine while a reviewed sprint was in flight. Work already accepted could finish and the requested continuation entered the queue. New submissions were rejected before dispatch. The suite forced a simultaneous pause and launch, replayed an accepted request and checked the state after a daemon restart. Machine registration, attachment, checks, configuration, target changes, pause, resume, detachment and removal also ran through the local CLI. The numbers cover Subfloor assignments. External machine activity requires a separate check.</p>
+<p>A remote project admin requested a machine. The owner saw an outstanding follow-up in another project and compared the matching machines without starting a probe. Offering a machine left the old dev target in use. The project admin then configured and switched targets. A second verified Build used the new target and the earlier run still identified the original machine. Stale changes and a role revocation during an offer were rejected. These tests use a fixture runner.</p>
+<h3 id="agent-operated-project-setup" tabindex="-1">Agent-operated project setup</h3>
+<p>The <code>--ops-admin</code> exercise ran the real Linux daemon and project CLI with private accounts, scripted Codex, Claude Code and OpenCode responses, isolated repositories and a disposable Postgres cluster. A single ADM Manage request used the host's supported actions. The provider had read-only file tools. A normal Ask, a malformed final answer, a stale turn identifier and a user without an admin grant could not run the actions. A repeated request ID returned one receipt.</p>
+<p>The host verified committed HEAD with a deliberately broken change left in the original working copy. It ran the proposed verification command, named checks, a Linux add-on and Live drive. A failing replacement preserved the working environment. Rotating the admin grant, changing trust or pausing the machine before transfer stopped the affected action.</p>
+<p>A simulated SSH transport ran the bundled Linux installer and runner in a private dev home. ADM registered and paired Builder, tested a disposable PostgreSQL instance and activated the tested configuration. A second project reused the same runner. These checks cover protocol behavior and the Linux scripts. A real hypervisor, SSH trust enrollment, live tailnet, paid provider judgment and native Windows or Mac guest remain field tests.</p>
+<p>The follow-up diagnosis checks exercise the difference between stale observations, a blocked runner and a check that returned a nonzero exit code. The host surfaces exit status, timeouts, changed files, missing drive proof and skipped steps without forwarding private scripts or logs. Tests cover a failed named check, 127, pairing followed by a failed attachment, a new offer, continuation and access changes. An exit code by itself does not identify a root cause.</p>
+<p>ADM Ask received an updated read-only summary on each turn. The test checked member and admin visibility, cross-project isolation and loss of access. A changed membership or an older Ask context without a membership fingerprint starts with a fresh provider context. The prior conversation remains visible to its authorized operator.</p>
+<h3 id="server-devops" tabindex="-1">Server DevOps</h3>
+<p>The <code>--ops-server</code> test started DevOps with no projects, enrolled a Linux dev machine using a simulated connection and the packaged runner, then offered the machine to a project after its admin requested one. It verified that an owner could continue the same conversation across providers and that an ordinary project admin had no access to the private server conversation. Missing or changed machine trust and stale requests stopped dispatch. A guest did not gain a fleet view through the project request.</p>
+<p>In Chromium, <code>--ops-ui</code> exercised sign-in guidance, a setup question, enrollment, the owner's model choice, a project-admin goal and reopening the recorded result on a phone. DevOps has separate server conversations, uses a scoped inventory and has no provider tools. A project ADM conversation supports steering during provider work. Server DevOps accepts cancellation and follow-up messages after each turn.</p>
+<h3 id="versioned-add-ons" tabindex="-1">Versioned add-ons</h3>
+<p>The runner and host exercised the Linux packs with Git 2.56.1, PostgreSQL 18.7 and PM2 7.0.1 on Node 24.22.3. Each exercise ran in private scratch space. The PostgreSQL test wrote and read a value. The PM2 test ran a short process with a private home. A separate failure case interrupted cleanup inside an isolated Linux process namespace and checked that the namespace exited. The tests did not use an existing database or process manager.</p>
+<p>Two projects used the same paired runner. The browser test changed a shared prerequisite and checked the effect on both projects. One repair and retest cleared the fault. The project-specific verification commands survived. A legacy runner showed limited evidence. An upgrade required an explicit project change.</p>
+<p>The macOS and Windows runner fixtures simulated system commands and installation layouts. Coverage included Xcode tools, Git and PowerShell, selection between installed Revit years, .NET and a round trip through a temporary add-in manifest. Testing on a real Mac or Windows desktop, authenticating to Autodesk and loading a project's add-in remain outstanding.</p>
+<h2 id="imported-production-health-summaries" tabindex="-1">Imported production health summaries</h2>
+<p>A disposable host used synthetic observations only. Both the CLI and the server rejected malformed exports, unknown fields and extra text. Only the local server owner with project admin access could retrieve summaries. Role changes and project removal revoked access. The tests compared adjacent windows, skipped an incomplete comparison and checked concurrent writes, restart, expiration and explicit clearing. The retained request records omitted payloads. Import and comparison produced no chat, model request or job. A separate browser test opened <a href="../guide/preview/diagnostics-draft.png">the ADM draft</a>, submitted it to an isolated stub once and recovered a lost response. No duplicate question appeared. Clearing the snapshots preserved other drafts.</p>
+<h2 id="shared-server-load" tabindex="-1">Shared-server load</h2>
+<p>The disposable fixture put 3,160 conversations and 18,960 turns across 17 projects on a single machine. Two clients belonged to the active operator. A third belonged to a team member and a fourth to a user in another project. We compared the interval from the first to the eighth streamed progress message before and after the change.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Per client over seven updates</th>
+<th class="align-right">Full state reads before</th>
+<th class="align-right">Full state reads after</th>
+<th class="align-right">Response bytes before</th>
+<th class="align-right">Response bytes after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Operator desktop</td>
+<td class="align-right">7</td>
+<td class="align-right">0</td>
+<td class="align-right">3,575,306</td>
+<td class="align-right">1,491</td>
+</tr>
+<tr>
+<td>Operator phone</td>
+<td class="align-right">7</td>
+<td class="align-right">0</td>
+<td class="align-right">3,575,306</td>
+<td class="align-right">1,491</td>
+</tr>
+<tr>
+<td>Team member</td>
+<td class="align-right">7</td>
+<td class="align-right">0</td>
+<td class="align-right">8,904</td>
+<td class="align-right">0</td>
+</tr>
+<tr>
+<td>Another project’s member</td>
+<td class="align-right">7</td>
+<td class="align-right">0</td>
+<td class="align-right">5,964</td>
+<td class="align-right">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>The operator's devices fetched short activity updates. The other logins received no notification for those messages. Public project changes, queue positions, steering receipts, delayed reads, permission changes and reconnecting with a draft were exercised separately. These byte counts cover response bodies in the measured interval, excluding transport overhead. The phone used a narrow browser and a simulated private Serve connection.</p>
+<p>Adding names and numbers initially slowed the most active project. The conversation list could inspect all 2,400 project labels for each of 500 visible chats. The updated queries select the visible runs first, then look up just their labels. The project, owner and conversation must all match.</p>
+<p>The following comparison ran the previous query, the updated one, then the previous one again against the same disposable database. Each cell gives the median of ten requests after the first read. The fixture used two optimized Linux builds with the same database schema. The matching chat lists, turns, sprint cards and timing results survived all five restarts.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Database condition</th>
+<th>Read</th>
+<th class="align-right">Original</th>
+<th class="align-right">Updated</th>
+<th class="align-right">Original again</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Newly populated</td>
+<td>Busy project</td>
+<td class="align-right">118.6 ms</td>
+<td class="align-right">44.3 ms</td>
+<td class="align-right">113.1 ms</td>
+</tr>
+<tr>
+<td>Newly populated</td>
+<td>Timing history</td>
+<td class="align-right">83.8 ms</td>
+<td class="align-right">15.7 ms</td>
+<td class="align-right">87.0 ms</td>
+</tr>
+<tr>
+<td>After PostgreSQL refreshed label statistics</td>
+<td>Busy project</td>
+<td class="align-right">47.2 ms</td>
+<td class="align-right">45.6 ms</td>
+<td class="align-right">45.0 ms</td>
+</tr>
+<tr>
+<td>After PostgreSQL refreshed label statistics</td>
+<td>Timing history</td>
+<td class="align-right">19.6 ms</td>
+<td class="align-right">16.4 ms</td>
+<td class="align-right">22.5 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>The largest difference was immediately after loading the data, before the database had gathered statistics. Afterward the time to open a busy project was similar on both builds. A separate access test opened the 600th conversation alongside the 499 newest peers and excluded labels belonging to a different project, login or conversation.</p>
+<p>The 0.3.1 Linux host process used 15.0 MiB of resident memory before the read test and 27.0 MiB afterward, with a peak of 27.0 MiB. This excludes PostgreSQL, desktop clients, browsers, checks and provider processes. The following requests used the local fixture. Interactive model and dev loads will differ.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Request</th>
+<th class="align-right">Clients</th>
+<th class="align-right">Reads</th>
+<th class="align-right">Median</th>
+<th class="align-right">95th percentile</th>
+<th class="align-right">Largest response</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tray status</td>
+<td class="align-right">1</td>
+<td class="align-right">20</td>
+<td class="align-right">1.5 ms</td>
+<td class="align-right">3.7 ms</td>
+<td class="align-right">31 bytes</td>
+</tr>
+<tr>
+<td>Check in</td>
+<td class="align-right">1</td>
+<td class="align-right">20</td>
+<td class="align-right">1.8 ms</td>
+<td class="align-right">2.9 ms</td>
+<td class="align-right">87 bytes</td>
+</tr>
+<tr>
+<td>Project badges</td>
+<td class="align-right">1</td>
+<td class="align-right">20</td>
+<td class="align-right">6.6 ms</td>
+<td class="align-right">8.5 ms</td>
+<td class="align-right">851 bytes</td>
+</tr>
+<tr>
+<td>Timing history</td>
+<td class="align-right">1</td>
+<td class="align-right">20</td>
+<td class="align-right">15.8 ms</td>
+<td class="align-right">23.8 ms</td>
+<td class="align-right">38.8 KiB</td>
+</tr>
+<tr>
+<td>Busy project</td>
+<td class="align-right">1</td>
+<td class="align-right">20</td>
+<td class="align-right">42.7 ms</td>
+<td class="align-right">53.0 ms</td>
+<td class="align-right">592.0 KiB</td>
+</tr>
+<tr>
+<td>Project switching</td>
+<td class="align-right">3</td>
+<td class="align-right">34</td>
+<td class="align-right">35.1 ms</td>
+<td class="align-right">43.0 ms</td>
+<td class="align-right">592.0 KiB</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="reproduce-the-033-checks" tabindex="-1">Reproduce the 0.3.3 checks</h2>
+<p>Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the <a href="start.html#run-the-app">build prerequisites</a>, browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, <code>gtk-launch</code>, a session D-Bus and the Python dbus and Xlib modules. Capturing the tray menus additionally requires PyGObject, GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.</p>
+<p>Run the builds in sequence. The following assumes the pinned npm dependencies and Cargo crates are already available locally. Run <code>npm --prefix web ci</code> if you need to prepare the web dependencies. These commands exercise a disposable local environment and generate a local documentation reference site for verification.</p>
+<pre><code class="language-sh">source scripts/env
+cargo fmt --all -- --check
+cargo fmt --manifest-path desktop/Cargo.toml -- --check
+cargo test --locked --offline
+cargo test --locked --offline --jobs 2 --bin subfloord native_bot_repair_boundaries -- --ignored
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo build --locked --offline --release
+cargo test --locked --offline --release --manifest-path desktop/Cargo.toml --features custom-protocol
+cargo clippy --locked --offline --release --manifest-path desktop/Cargo.toml --features custom-protocol --no-deps -- -D warnings
+cargo build --locked --offline --release --manifest-path desktop/Cargo.toml --features custom-protocol
+node scripts/feature-guide.mjs
+npm --prefix web run check
+npm --prefix web test
+node tests/guide.mjs
+node scripts/docs-site.mjs
+node tests/docs-site.mjs
+npm --prefix web run build
+python3 -B tests/integration.py --docs
+scripts/package-linux
+bundle=dist/subfloor-next-0.3.3-linux-x86_64.tar.gz
+(cd dist &amp;&amp; sha256sum --check subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256)
+python3 -B tests/package.py &quot;$bundle&quot; --exercise --native-steering --desktop
+</code></pre>
+<p>The public Pages URLs resolve against the static HTML generated by <code>node scripts/docs-site.mjs</code>.</p>
+<p>The archive check extracts into a temporary directory, verifies the checksum and shipped files, registers a launcher under a private home and runs the suites serially against the extracted executables. The local reference site is generated under <code>dist/docs-site</code>. Its checks cover the correspondence between the standalone guide, rendered guide, screenshots, checklist and manual section destinations. The archive checks exercise the configured product help URLs using local fixtures. These checks work offline. To inspect the release with fresh synthetic screenshots, append <code>--capture /tmp/subfloor-screens</code> to the <code>tests/package.py</code> command. Choose a new directory. Each suite writes its own folder. The command leaves the published guide unchanged.</p>
+<p>With earlier trusted archives, exercise both upgrades, their backup and restore paths, and the launcher in temporary app directories.</p>
+<pre><code class="language-sh">previous=dist/subfloor-next-0.2.0-linux-x86_64.tar.gz
+python3 -B tests/upgrade.py dist/subfloor-next-0.1.0-linux-x86_64.tar.gz &quot;$bundle&quot;
+python3 -B tests/upgrade.py &quot;$previous&quot; &quot;$bundle&quot;
+python3 -B tests/launcher.py &quot;$previous&quot; &quot;$bundle&quot;
+previous=dist/subfloor-next-0.3.0-linux-x86_64.tar.gz
+python3 -B tests/upgrade_review.py &quot;$previous&quot; &quot;$bundle&quot;
+python3 -B tests/upgrade_trial.py &quot;$previous&quot; &quot;$bundle&quot;
+</code></pre>
+<p>For a previous build supporting both reviews and integrated verification, use <code>python3 -B tests/upgrade_review.py PREVIOUS.tar.gz &quot;$bundle&quot;</code>. Use trusted Linux archives with their checksums. An isolated run between two development builds of 0.3.0 produced an approved patch, integrated it, ran a Linux and PostgreSQL check and then upgraded across the named-check migration. The existing approval, evidence, patch and Git export remained available. A new integrated check passed and both results survived another restart. In a second upgrade, the earlier result lacked any record of pack versions. It remained visible as historical evidence, and a fresh check gave the operator a current result. This additional fixture requires a baseline with integrated verification, so use the ordinary upgrade test above for 0.1.0 or 0.2.0.</p>
+<p>For an earlier 0.3.0 trial with numbered feature launch, run <code>python3 -B tests/upgrade_trial.py PREVIOUS-TRIAL.tar.gz &quot;$bundle&quot;</code>. Use the original archive name and its adjacent checksum. This exercises the real launchers on an unused loopback port with fixture providers and a disposable home.</p>
+<h2 id="operating-boundaries" tabindex="-1">Operating boundaries</h2>
+<p>The model decisions in automated tests are scripted. This tests the delivery logic and actual CLI behavior. A model's judgment on an unfamiliar real project still needs evaluation. This release assumes a trusted Linux runtime account and trusted collaborators. Ordinary editing sessions have different permissions from confined review sessions. Keep production credentials and access outside the runtime and dev guests.</p>
+<p>No live GitHub merge, private tailnet connection, physical VM deployment, macOS or Windows client release, billed model request or production action was used for this verification. A check or approved candidate is evidence for that tree on its assigned dev target. The operator owns integration and release.</p>
+<hr>
+<h1 id="historical-verification-for-subfloor-next-020" tabindex="-1">Historical verification for Subfloor Next 0.2.0</h1>
+<p>Tested on Linux using disposable repositories, databases and application directories. The existing app stayed running.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Host and desktop</td>
+<td>26 host tests and 4 release desktop tests passed. Host Clippy passed with warnings denied.</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>Four tests passed. Svelte reported zero errors and warnings.</td>
+</tr>
+<tr>
+<td>Installed Codex 0.178.0</td>
+<td>In a loopback-only network namespace with temporary CLI state, two requests to a fake Responses server retained the exact native thread ID, prompt cache key, prior answer, tool definitions and initial input prefix. The second caller input contained only the new request.</td>
+</tr>
+<tr>
+<td>Installed Claude Code 2.1.353</td>
+<td>In a second loopback-only network namespace with a temporary home, the restricted CLI sent two turns to a test Messages endpoint. The exact session ID, tools, prior reply, single boot marker and new message were verified.</td>
+</tr>
+<tr>
+<td>Packaged application</td>
+<td>The extracted 0.2.0 archive registered its launcher under a temporary XDG root. The full integration and Chromium suite passed with the packaged host and UI.</td>
+</tr>
+<tr>
+<td>End-to-end session handling</td>
+<td>The Rust host and deterministic Codex and Claude fixtures exercised exact-ID resume, native compaction reports, mismatched-session rejection and switching providers and models. A 122-exchange handoff carried the original requirement and a mid-thread correction. Markers in progress, patches and verification were absent. Large messages triggered automatic excerpts at 64 KB. Original rows remained available.</td>
+</tr>
+<tr>
+<td>Chromium</td>
+<td>Verified the usage drawer and personal presets, model switching, light mode persistence, saved chat and Markdown documents, feature scope, card movement, a three-way stream split, old links, blockers, decisions, flags, skill assignments, Admin inspection, review links, sprint reconnect, all four viewers and narrow layout.</td>
+</tr>
+<tr>
+<td>Project boundaries</td>
+<td>Tested another member, another project, stale document updates, cyclic blockers, partial split rollback, assigned skill loading and revocation, private history, large documents, proof expiry and persistence after restart.</td>
+</tr>
+<tr>
+<td>Upgrade</td>
+<td>Started the 0.1.0 package with sample state, upgraded it to the 0.2.0 package, created a feature and restarted. Verified the previous chat, project, preference and decision plus the new feature.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Limits of 0.2.0.</strong> The installed CLI tests ran independently of the Rust harness fixtures. They did not measure billed cache hits. No paid provider turn or real Claude login was used in this round. The earlier live-edit failure remained unverified. Hosted sessions may create local CLI logs outside the output retention policy. A real unattended multi-role sprint, v1 import, remote dev verification and platform packaging beyond Linux were outstanding in 0.2.0.</p>
+<h2 id="reproduce-020" tabindex="-1">Reproduce 0.2.0</h2>
+<p>After building both host and UI, run the following from the source checkout.</p>
+<pre><code class="language-sh">source scripts/env
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --release --locked --manifest-path desktop/Cargo.toml --features custom-protocol
+npm --prefix web run check
+npm --prefix web test
+python3 tests/cli-continuity.py
+python3 tests/claude-continuity.py
+python3 tests/integration.py --browser
+python3 tests/upgrade.py dist/subfloor-next-0.1.0-linux-x86_64.tar.gz dist/subfloor-next-0.2.0-linux-x86_64.tar.gz
+</code></pre>
+<p><a href="../guide/preview/light-chat.png">Light chat</a> · <a href="../guide/preview/light-roadmap.png">Kanban</a> · <a href="../guide/preview/docs.png">Docs</a> · <a href="../guide/preview/skills.png">Skills</a> · <a href="../guide/preview/usage.png">Usage</a> · <a href="../guide/preview/admin.png">Admin</a></p>
+<hr>
+<h1 id="historical-verification-for-subfloor-next-010" tabindex="-1">Historical verification for Subfloor Next 0.1.0</h1>
+<p>Tested on Linux x86-64 with PostgreSQL 18, Rust 1.100.1, Node 24, Codex CLI 0.178.0, Chromium, and WebKitGTK. Builds used no more than two Cargo jobs. All application data used for testing was disposable.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rust host and CLI</td>
+<td>Nine tests passed. Formatting and Clippy passed.</td>
+</tr>
+<tr>
+<td>Tauri client</td>
+<td>Four tests passed. Linux tray counts, hide, restore, retry, single instance, reload, quit and failure to initialize the tray were exercised on a virtual display.</td>
+</tr>
+<tr>
+<td>Svelte</td>
+<td>Four tests passed. Type checking reported zero errors and warnings.</td>
+</tr>
+<tr>
+<td>Release bundle</td>
+<td>Extracted to a different directory. Registered in a temporary XDG applications directory and launched through GTK. The release host started a private database. The native client loaded the UI, and a CLI-created project appeared in it. The daemon remained reachable after client exit in the separate lifecycle check.</td>
+</tr>
+<tr>
+<td>Real Codex</td>
+<td>An Ask turn answered using an active project decision. A Build turn reached the model but the nested sandbox denied the provider's command socket. The saved check caught the unchanged bug. Live file editing and native delegation remain unverified.</td>
+</tr>
+<tr>
+<td>Deterministic CLI fixture</td>
+<td>Real Git edit in an isolated worktree, patch application check, original checkout unchanged, local Bubblewrap checks, failed and remote verification, cancellation, sprint reconnection and interrupted host recovery passed.</td>
+</tr>
+<tr>
+<td>Browser</td>
+<td>Chromium opened the four output types, zoomed an image, played and sought a video, navigated slides in an isolated frame, viewed Markdown and completed a sprint after reconnecting. The phone layout was tested at 390 px.</td>
+</tr>
+<tr>
+<td>Access and retention</td>
+<td>Tested private Unix proxy socket with simulated identities. Checked cross-origin and forged-header refusals, membership, decision publication, user preferences, private conversation access, output reads after moving a worktree, expiry and binary reclamation.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="repeat-the-critical-path" tabindex="-1">Repeat the critical path</h2>
+<p>After building from source, run <code>python3 tests/integration.py --browser</code>. This uses a deterministic CLI fixture and exercises the whole host. The fixture never contacts a model.</p>
+<p>For a real provider check, run <code>python3 tests/integration.py --live</code> from a normal Linux terminal with a signed-in Codex CLI. This explicitly makes a model call using a disposable arithmetic project. It checks the resulting patch and verification status before stopping its own temporary database and removing the fixture. The command honors <code>SF_CODEX</code>, <code>SF_MODEL</code> and <code>SF_EFFORT</code>. Leave <code>SF_CODEX</code> unset for the installed Codex CLI.</p>
+<p>The automated tests make no production calls. A live Tailscale deployment, real shared VM execution, Windows and macOS packaging, and signed updates have not been tested.</p>
+<h2 id="screenshots" tabindex="-1">Screenshots</h2>
+<p><a href="../guide/preview/desktop.png">Linux desktop from the extracted archive</a> · <a href="../guide/preview/chat.png">Browser chat with fixture evidence</a> · <a href="../guide/preview/phone.png">Phone layout with fixture sprint</a></p>
+</main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,688 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Project admin · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html" aria-current="page">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section data-current><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="project-admin" tabindex="-1">Project Admin</h1>
+<p>Open <strong>Admin</strong> as a project admin. It starts at <strong>Environments</strong>. A server owner can also open <strong>Server machines</strong> from the project drawer under the Subfloor logo. These sections configure dev verification and inspect project state.</p>
+<h2 id="give-adm-a-setup-goal" tabindex="-1">Give ADM a setup goal</h2>
+<p>Under <strong>Chats → ADM</strong> select <strong>Set up dev</strong> to start with a draft. You can also use <strong>Admin → Environments → Manage with ADM</strong>. Edit the goal and send when ready. An existing ADM draft stays intact.</p>
+<p>Open an <strong>ADM</strong> chat in Solo or Team. Choose <strong>Manage</strong> as a project admin to act on this project's dev setup. <strong>Ask</strong> is for advice. Both can read the repository with the selected model. A normal project member can use Ask. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.</p>
+<p>Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. To refresh the observation or run a check, use <strong>Manage</strong>.</p>
+<p>Try one of these goals in <strong>Manage</strong>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What you say</th>
+<th>What to look for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>“Set up local dev. Find the project's usual test command and prove it.”</td>
+<td>A run on an isolated copy of the current committed revision. Inspect the check results and look for the saved Local settings.</td>
+</tr>
+<tr>
+<td>“Set up Live drive for checkout. Prove that the totals include the shipping charge.”</td>
+<td>ADM can propose a scenario using the project’s existing test tools. The host checks both the saved command and requested behavior before activating the settings.</td>
+</tr>
+<tr>
+<td>“Check the dev machine. Is it online and ready?”</td>
+<td>A current runner observation. This operation does not test the application's behavior.</td>
+</tr>
+<tr>
+<td>“Move dev to Builder, enable PostgreSQL and run our checks.”</td>
+<td>A project admin can use an assigned machine. An owner can also enroll and attach <a href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">a trusted Builder</a> in the same assignment. A failed baseline keeps the old settings.</td>
+</tr>
+<tr>
+<td>“Request a Windows VM with Revit from DevOps.”</td>
+<td>A real request under Environments. The owner can offer a suitable machine or explain the missing requirement.</td>
+</tr>
+<tr>
+<td>“The runner is paired. Continue.”</td>
+<td>ADM can check the current grant and machine again and finish the earlier goal.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="how-to-read-the-result" tabindex="-1">How to read the result</h3>
+<p>In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. <strong>Advice only</strong> means the model answered without running an operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.</p>
+<p>For <strong>setup</strong>, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.</p>
+<p>If setup stops, check which step ran, which steps were skipped and the target and revision shown. A blocked runner, a missing command, a nonzero test result and a missing drive proof call for different fixes. ADM can help with setup. For an application defect, ask DEV to fix it, integrate the change, then tell ADM to continue. A failed baseline leaves the previous settings in place.</p>
+<p>Omitted settings are retained. The agent can add packs and merge named checks by label. Use the environment editor to remove an existing check, make a manual exception or configure a machine before the repo has a meaningful test. A newly enrolled or attached machine can remain available and inactive after a failing test. For a real setup blocker, complete the one-time step outside chat and ask ADM to continue. Keep keys, tokens and raw production data out of prompts and test commands.</p>
+<h2 id="give-devops-a-server-goal" tabindex="-1">Give DevOps a server goal</h2>
+<p>The server owner can use <strong>DevOps</strong> on the welcome screen before adding the first project. After that, use <strong>Chats → OPS</strong>, the project drawer under the Subfloor logo or <strong>Admin → Server → DevOps</strong>. OPS sees shared machine capacity, project assignments and pending resource requests. Its server conversation is private. It receives a scoped inventory and has no project working directory. To configure one project's tests, use that project's ADM conversation.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What the owner asks</th>
+<th>What the host can do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>“Help me connect my first Linux dev VM.”</td>
+<td>Explain the <a href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">one-time steps</a> for a dedicated account, known host and trusted entry.</td>
+</tr>
+<tr>
+<td>“Enroll Builder and check it.”</td>
+<td>Use the approved entry, register the machine once, install and pair the Linux runner when authorized, then inspect the result.</td>
+</tr>
+<tr>
+<td>“Offer Builder to the project asking for a Linux VM.”</td>
+<td>Match a pending request, check the selected machine and offer the assignment. The project keeps its current active target until ADM proves the new one.</td>
+</tr>
+<tr>
+<td>“Pause Builder for maintenance.”</td>
+<td>Pause new assignments and report existing work. Accepted work can finish. Ask again to resume.</td>
+</tr>
+</tbody>
+</table></div>
+<p>OPS uses the same server queue as project work. Close the client if needed. The owner can open <a href="delivery.html#check-in-across-projects">Check in</a> on Welcome, from DevOps or in the Linux tray. Choose <strong>Reply in chat</strong> to open that specific conversation. Sending starts a new DevOps turn. <strong>Set aside</strong> clears a stopped question and preserves its history.</p>
+<p>Read the receipt before continuing. A missing device, application login, required package or unverified host key can require a person. VM creation, VM power controls, system package installation and production operations stay outside agent authority.</p>
+<p>The DevOps model button changes the current conversation. Choose <strong>Also use for new DevOps chats</strong> to save that model on the next send. The agent uses Codex or Claude Code. The server supplies a limited machine inventory and recent conversation text. Codex can look up the product guides. Neither model can open project files or run commands in DevOps. The server checks its proposed action against current authority. Read the receipt or cancel active work in DevOps. Send a correction as a follow-up after the current turn.</p>
+<p>The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.</p>
+<pre><code class="language-sh">./scripts/subfloor cli ops 'Help me set up my first Linux dev VM.'
+./scripts/subfloor cli ops
+./scripts/subfloor cli ops 'The host key is verified. Enroll Builder.' --conversation CONVERSATION_ID
+</code></pre>
+<p>An explicit <code>--provider codex</code> or <code>--provider claude</code> selection, with optional <code>--model</code> and <code>--effort</code>, applies to the chat. Add <code>--save-choice</code> to use it for new DevOps chats as well. Project role presets stay independent.</p>
+<h2 id="check-disk-usage" tabindex="-1">Check disk usage</h2>
+<p>On the server, open <strong>Admin → Server → Output storage</strong>. Choose <strong>Check disk usage</strong> for a fresh reading. Use <strong>Show bytes</strong> for exact figures. Only the local server owner can run this check. To use the terminal, run <code>./scripts/subfloor cli disk</code> or <code>./scripts/subfloor trial cli disk</code>. Add a project ID to include your largest conversation worktrees there.</p>
+<ul>
+<li><strong>Available space</strong> measures the filesystem holding the server state. Another service, a backup or a provider cache on the same filesystem can use that space.</li>
+<li><strong>Database</strong> includes stored outputs and space PostgreSQL can reuse. After proof expires, the output allowance recovers on cleanup. The database files may stay the same size. Adding these two readings would count data twice.</li>
+<li><strong>Outputs</strong> shows what is kept, waiting for cleanup, expiring in the next day and due later. Choose <strong>My kept outputs</strong> to see your largest saved files in this project. <a href="delivery.html#keep-a-finished-output">Check the original deadline</a> first. Download anything you still need.</li>
+<li><strong>Worktrees</strong> estimates disk blocks used by regular files in registered conversation worktrees. It skips linked directories and other mounted filesystems. Hidden paths and file contents stay out of the report. You can see names only for your own conversations in the project.</li>
+</ul>
+<p>A warning means that less than one maximum-size publication fits in the remaining allowance. That is 64 MiB for a turn or 32 MiB for one file under Keep. The server also warns below 64 MiB free on the state volume. Allow more space for PostgreSQL, tools and builds.</p>
+<p>A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.</p>
+<h2 id="choose-a-dev-environment" tabindex="-1">Choose a dev environment</h2>
+<p>The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.</p>
+<ol>
+<li>Under <strong>Admin → Environments</strong>, choose <strong>Configure</strong> on <strong>Local</strong> to set a saved verification command for the Subfloor server itself. Commands execute in a Bubblewrap sandbox rooted at <code>/workspace</code> with private storage and loopback networking.</li>
+<li>For remote verification, the server owner chooses <strong>Add environment</strong>. Select a registered machine to reuse its connection, or register a new machine. Choose <strong>VM · libvirt</strong> for a domain on the server's <code>qemu:///system</code> connection. Choose <strong>Tailscale device</strong> for a dedicated remote dev host, including a VM reached through Tailscale. Enter its display name, operating system and domain or device address. <strong>Find tagged devices</strong> can fill connection details from the visible <code>tag:sf-dev</code> inventory. See <a href="tailscale.html#3-add-a-dev-machine">Tailscale setup</a>.</li>
+<li>Pair the machine's dev runner over SSH using the <strong>Runner setup</strong> instructions and the <a href="tailscale.html#4-pair-the-dev-runner">runner setup guide</a>. VM availability uses read-only <code>virsh domstate</code>. Tailscale availability uses the server's device status. A machine can be registered for availability checks before the runner is paired.</li>
+<li><strong>Check</strong> the environment. <strong>Available</strong> reports the host or VM status. <strong>Ready</strong> requires a recent check, a working runner, all required add-on tools and a saved verification command. The observation becomes stale after five minutes. Start a stopped VM, connect an offline machine or repair its runner through your existing infrastructure tools, then check again.</li>
+<li>Choose <strong>Configure</strong> to save the check, <strong>Manage add-ons</strong> to select tools, then <strong>Use for dev</strong> to switch the active environment. The switch applies to future builds and sprints. An assignment captures its environment and revision when queued. Changed dev settings can block a queued run or invalidate verification during a run. Review the settings and retry the check through a new turn when this happens.</li>
+</ol>
+<p>Remote checks receive the exact candidate tree in a temporary Git checkout under the dedicated dev account and return bounded verification results. Configure dependencies and scripts for that machine. Remote verification requires the paired runner on the assigned machine. A missing runner blocks verification. The local host still owns the worktree and patch. <strong>Review changes</strong> links to the run and its original settings. A green check reflects that candidate and command at the time of verification.</p>
+<p>Verification, Live drive and review use temporary copies. Even the single command on a Direct Build starts from the candidate tree. If your check needs a build artifact, create it inside the check and keep generated files in ignored paths. If the server stops unexpectedly, the next start recovers abandoned copies under its storage lock. A paired runner uses the dev account’s private <code>~/.config/subfloor-next/drive-workspaces</code> directory for both kinds of check. After a hard stop, choose <strong>Check</strong> on the environment. The next valid request that acquires the runner lock removes abandoned checkouts before it measures free space. A busy runner or a request for the wrong machine leaves that directory alone. Check the guest for surviving add-on processes if the interruption killed the runner. Cleanup keeps conversation worktrees and the saved review records.</p>
+<h3 id="share-a-machine-across-projects" tabindex="-1">Share a machine across projects</h3>
+<p>A server-wide machine represents one connection and runner identity. <strong>Edit machine</strong> updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can <strong>Detach</strong> an inactive remote environment from the project. Local stays attached. The owner can <strong>Forget machine</strong> after its last project is detached and work has finished.</p>
+<p>Configure legacy remote labels retained after an upgrade in <strong>Server → Edit machine</strong>, including the operating system, address and runner alias. Check and activate the intended target afterward.</p>
+<h3 id="request-a-dev-machine" tabindex="-1">Request a dev machine</h3>
+<p>A project admin who needs another dev target can ask the server owner through <strong>Admin → Environments</strong>. Keep using the current target while the request is open. If the machine is already attached, just configure it.</p>
+<ol>
+<li>Choose <strong>Request a dev machine</strong> and select VM or Tailscale, the operating system and the required add-ons. Include any setup details in a short note. The owner and project admins can read the request and its answer. Leave out credentials, private conversations and production details.</li>
+<li>The owner reviews pending requests in <strong>Admin → Server → Compare machines</strong>. Compare matching machines, other projects using them, active and queued work, expected follow-ups and missing tools. A recent successful runner check can suggest an idle match. A match reserves no capacity.</li>
+<li>The owner can choose <strong>Offer machine</strong> to attach an existing machine or <strong>Needs setup</strong> to explain a blocker. The project keeps its current dev selection. You can revise a pending request, cancel it or ask again when requirements change. <strong>Ask ADM</strong> opens an editable question about this request. Nothing is sent until you send the draft.</li>
+<li>On an offered machine, configure the project’s own verification command, any Live drive scenario and add-ons. Recheck availability. Choose <strong>Use for dev</strong> when the environment is ready. Other projects retain their own commands and settings.</li>
+</ol>
+<h3 id="prepare-a-machine-for-maintenance" tabindex="-1">Prepare a machine for maintenance</h3>
+<p>The server owner can open <strong>Admin → Server</strong> from any project. Check the observation time. For each machine, compare the projects that have selected it for dev with the work already assigned to it.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What the count tells you</th>
+<th>What it includes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Selected for dev</td>
+<td>A project's current target. The machine can be idle.</td>
+</tr>
+<tr>
+<td>In flight</td>
+<td>An accepted Build or sprint is running. It could still be planning, implementing, checking or reviewing.</td>
+</tr>
+<tr>
+<td>Queued</td>
+<td>Accepted work is waiting for its turn on the host.</td>
+</tr>
+<tr>
+<td>Follow-ups</td>
+<td>An earlier run can still use this machine for a requested continuation after background jobs finish. When the continuation enters the queue, it counts as queued.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Assignments keep their original target. A project can remain in this view after a target switch or detachment until its outstanding work finishes. The inventory counts work across operators. It leaves out chat titles, prompts and account details. Project admins see their own environment and any maintenance note.</p>
+<ol>
+<li>Select <strong>Pause new work</strong>. Use the optional note for a short explanation such as “Updating the Windows SDK”. Project admins can read it. Leave private details out.</li>
+<li>Let accepted work finish. Pausing preserves active assignments, the queue and previously requested job follow-ups. A new Build or sprint on this machine stops at submission. Ask, ADM, setup, checking and review remain available. You can switch the project to another ready target for new work.</li>
+<li>Before changing the machine, refresh the counts and confirm that all work has cleared. Check for use outside Subfloor separately. The pause remains in effect across a server restart.</li>
+<li>Perform maintenance with your usual infrastructure tools. Check the connection, runner and required tools. Then <strong>Resume</strong> to accept new work. Pausing and resuming do not start an agent.</li>
+</ol>
+<h3 id="use-admin-from-the-server-terminal" tabindex="-1">Use Admin from the server terminal</h3>
+<p>Run these commands from the installation directory on the server. They use the loopback owner connection. <code>cli admin</code> asks the project's ADM a question. Add <code>--manage</code> for setup work. Both can spend a model turn. Continue an existing ADM chat with <code>--conversation CONVERSATION_ID</code>. If a response was lost, repeat the same command with the original <code>--request-id</code>. The <code>cli machine</code> and <code>cli env</code> controls work directly with the same records as the browser.</p>
+<pre><code class="language-sh">./scripts/subfloor cli projects
+./scripts/subfloor cli machine list
+./scripts/subfloor cli machine devices
+./scripts/subfloor cli env list PROJECT_ID
+./scripts/subfloor cli admin PROJECT_ID 'What does the current dev environment need?'
+./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.' --manage
+</code></pre>
+<p>Replace <code>PROJECT_ID</code> and <code>MACHINE_ID</code> with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale edits. A connection has <code>revision</code>, a maintenance pause has <code>pause_revision</code> and a project's settings on a particular machine have <code>settings_revision</code>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Command after <code>./scripts/subfloor cli</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ask for a Linux VM</td>
+<td><code>env request PROJECT_ID --revision REQUEST_REV --kind vm --platform linux --pack linux --pack postgres</code></td>
+</tr>
+<tr>
+<td>Cancel an open request</td>
+<td><code>env cancel-request PROJECT_ID --revision REQUEST_REV</code></td>
+</tr>
+<tr>
+<td>Offer a machine</td>
+<td><code>machine offer PROJECT_ID MACHINE_ID --request-revision REQUEST_REV --revision REV --pause-revision PAUSE_REV</code></td>
+</tr>
+<tr>
+<td>Explain a blocker</td>
+<td><code>machine block PROJECT_ID --request-revision REQUEST_REV --note &quot;PostgreSQL still needs setup&quot;</code></td>
+</tr>
+<tr>
+<td>Refresh the machine observation</td>
+<td><code>machine check MACHINE_ID</code></td>
+</tr>
+<tr>
+<td>Pause new work</td>
+<td><code>machine pause MACHINE_ID --revision REV --pause-revision PAUSE_REV --note &quot;Updating the SDK&quot;</code></td>
+</tr>
+<tr>
+<td>Resume</td>
+<td><code>machine resume MACHINE_ID --revision REV --pause-revision PAUSE_REV</code></td>
+</tr>
+<tr>
+<td>Update a shared connection</td>
+<td><code>machine edit MACHINE_ID --revision REV --runner new-alias</code></td>
+</tr>
+<tr>
+<td>Register a new dev machine</td>
+<td><code>env register PROJECT_ID --name &quot;Linux dev&quot; --kind tailscale --platform linux --address devbox --runner dev-alias</code></td>
+</tr>
+<tr>
+<td>Attach a registered machine</td>
+<td><code>env attach PROJECT_ID MACHINE_ID</code></td>
+</tr>
+<tr>
+<td>Test an attached environment</td>
+<td><code>env check PROJECT_ID MACHINE_ID</code></td>
+</tr>
+<tr>
+<td>Save checks and required packs</td>
+<td><code>env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --verify &quot;make test&quot; --live-drive &quot;./smoke&quot; --pack linux --pack postgres</code></td>
+</tr>
+<tr>
+<td>Replace the extra checks in order</td>
+<td><code>env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --check 'Lint=make lint' --check 'Types=make types'</code></td>
+</tr>
+<tr>
+<td>Return to one verification command</td>
+<td><code>env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --clear-checks</code></td>
+</tr>
+<tr>
+<td>Test PostgreSQL setup without running a project check</td>
+<td><code>env test PROJECT_ID MACHINE_ID postgres --revision SETTINGS_REV --machine-revision REV</code></td>
+</tr>
+<tr>
+<td>Select an installed Revit year on a Windows target</td>
+<td><code>env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --pack windows --pack revit --revit-year 2025</code></td>
+</tr>
+<tr>
+<td>Adopt the bundled version of an enabled pack</td>
+<td><code>env configure PROJECT_ID MACHINE_ID --revision SETTINGS_REV --update-pack postgres</code></td>
+</tr>
+<tr>
+<td>Select the dev environment</td>
+<td><code>env use PROJECT_ID MACHINE_ID --revision SETTINGS_REV</code></td>
+</tr>
+<tr>
+<td>Detach an inactive machine</td>
+<td><code>env detach PROJECT_ID MACHINE_ID --revision SETTINGS_REV</code></td>
+</tr>
+<tr>
+<td>Remove a registration with no attachments or assignments</td>
+<td><code>machine forget MACHINE_ID --revision REV</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Omitted configuration options preserve the saved values. Specifying one or more <code>--pack</code> options replaces the list. Use <code>--clear-packs</code> to remove every requirement, <code>--live-drive &quot;&quot;</code> to clear the scenario or <code>--verify &quot;&quot;</code> to clear the check. Use <code>--revit-year &quot;&quot;</code> to clear the year. <code>env configure --activate</code> applies the change and selects that environment for dev.</p>
+<h2 id="run-several-checks-on-one-candidate" tabindex="-1">Run several checks on one candidate</h2>
+<p><a href="../guide/preview/checks-configure-phone.png">Configure on a phone</a> · <a href="../guide/preview/checks-build.png">Compare both rounds</a></p>
+<p>A single verification command is enough for most projects. To give lint, type checking or a build its own result, open <strong>Admin → Environments → Configure → Additional checks · Advanced</strong>. Choose <strong>Add check</strong>, enter a short name and a script, and choose <strong>Save changes</strong>. The first command is always <strong>Verification</strong>. Use <strong>Move up</strong> and <strong>Move down</strong> to arrange up to four additional checks. <strong>Remove</strong> takes one out of the list.</p>
+<p>For a project with an existing Makefile, the order might look like this.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Command</th>
+<th>Result if type checking fails</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Verification</td>
+<td><code>make test</code></td>
+<td>Passed</td>
+</tr>
+<tr>
+<td>Types</td>
+<td><code>make types</code></td>
+<td>Failed</td>
+</tr>
+<tr>
+<td>Build</td>
+<td><code>make build</code></td>
+<td>Skipped</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each step starts from its own clean copy of the same candidate, with its own temporary add-on setup. Make every script self-contained. If a test needs the previous step's build output, put both operations in the same script. Steps run in order under the existing time budget. A failure or a missing prerequisite stops the sequence. Live drive remains a separate option on reviewed work. A script that edits the candidate or leaves a new file outside the project's ignore rules can invalidate the result. Direct temporary build files into scratch space, or configure the project's usual ignore rules before starting. For example, <code>python3 -B</code> avoids writing import caches while running Python tests.</p>
+<p>Use plain names such as <strong>Lint</strong> or <strong>Build</strong>. Project members can see them. Keep credentials out of names, commands and output. For a paired target, update <a href="tailscale.html#4-pair-the-dev-runner">the runner</a> before adding checks. Older runners support their existing single check. To remove the main verification command, clear the additional checks too.</p>
+<p>In <strong>Review</strong>, read <strong>Verification results</strong> on the relevant round. Open <strong>Verification log</strong> for the combined output. On a repaired candidate, compare the new results with the earlier round. After a merge, <strong>Git handoff → Integration</strong> runs the selected dev checks again on the integrated revision and keeps separate results.</p>
+<h2 id="live-drive" tabindex="-1">Live drive</h2>
+<p>A project admin can ask <a href="#give-adm-a-setup-goal">ADM in Manage</a>, “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.</p>
+<p>In <strong>Admin → Environments → Configure</strong>, save the <strong>Verification command</strong> and the optional <strong>Live drive script</strong> for the selected dev environment (up to 8,192 UTF-8 bytes each). A verification command can run the appropriate unit and integration tests. A Live drive scenario starts the real candidate, exercises a behavior, logs the observed result and exits nonzero when an assertion fails. Enable <strong>Live drive</strong> when launching a reviewed Build or full Sprint. See <a href="delivery.html#live-drive-on-dev">delivery</a>.</p>
+<p>The local Linux runner uses <code>/bin/sh -e</code> with the candidate copied into <code>/workspace</code>, local loopback networking, private scratch and selected add-ons. The remote runner uses a fresh checkout on the exact paired dev machine. Use the corresponding shell and installed tools, including PowerShell on Windows. The updated runner must advertise Live drive capability. Refresh/check the target after updating it. Live drive is optional for general readiness. Configure its script under project admin authority and keep production, private files and credentials outside the dev account.</p>
+<p>The following example is adapted from the disposable calculator exercised by the Live drive tests. For that fixture <code>calculator.py</code> supplies <code>add</code>. The scenario starts a real HTTP server calling the candidate code, asks it to add 2 and 3, records the observed response and checks the expected result. Adjust the launch command and assertions for your own app. It requires Python 3 and curl.</p>
+<pre><code class="language-sh">python3 -B - &lt;&lt;'SERVER' &amp;
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit, parse_qs
+from calculator import add
+
+class App(BaseHTTPRequestHandler):
+    def do_GET(self):
+        query = parse_qs(urlsplit(self.path).query)
+        result = add(int(query[&quot;x&quot;][0]), int(query[&quot;y&quot;][0]))
+        self.send_response(200)
+        self.send_header(&quot;Content-Type&quot;, &quot;text/html&quot;)
+        self.end_headers()
+        self.wfile.write(f&quot;&lt;h1&gt;Live result: {result}&lt;/h1&gt;&quot;.encode())
+
+HTTPServer((&quot;127.0.0.1&quot;, 8090), App).serve_forever()
+SERVER
+server=$!
+trap 'kill &quot;$server&quot; 2&gt;/dev/null || true' EXIT
+url='http://127.0.0.1:8090/add?x=2&amp;y=3'
+curl -fs --retry 5 --retry-connrefused --retry-delay 1 &quot;$url&quot; &gt; &quot;$TMPDIR/page&quot;
+grep -F 'Live result: 5' &quot;$TMPDIR/page&quot;
+</code></pre>
+<p>If Firefox is preinstalled and works in the dev sandbox, append the following to capture a screenshot of the real page.</p>
+<pre><code class="language-sh">firefox --headless --window-size 720,320 --screenshot &quot;$SF_PROOF_DIR/answer.png&quot; &quot;$url&quot;
+</code></pre>
+<p><code>SF_PROOF_DIR</code> (<code>$env:SF_PROOF_DIR</code> from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire exactly 24 hours after capture. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the <a href="verification.html">verification record</a> for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.</p>
+<h2 id="add-ons" tabindex="-1">Add-ons</h2>
+<p>Ask ADM to add the tool to the project's assigned dev environment and prove the checks. For example, “Enable PostgreSQL for this project and run the integration tests.” A missing binary or license may need a person on the machine. Give the agent the machine's name after installing it so it can check again.</p>
+<p>Open <strong>Admin → Add-ons</strong>, choose an attached environment and select <strong>Add</strong> on the required pack. Compatibility is determined by the machine OS. Adding a pack saves the tool requirements for this project and prepares the environment during verification. The operator installs the actual system tools on the target using their normal package and deployment procedures.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Add-on</th>
+<th>Requirements and check setup</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Linux</td>
+<td>Git and a POSIX shell.</td>
+</tr>
+<tr>
+<td>Windows</td>
+<td>Git and PowerShell on the paired Windows runner.</td>
+</tr>
+<tr>
+<td>macOS</td>
+<td>Xcode command line tools on a paired Mac.</td>
+</tr>
+<tr>
+<td>PostgreSQL (Linux/macOS)</td>
+<td>The runner needs the PostgreSQL tools <code>initdb</code>, <code>pg_ctl</code>, <code>createdb</code> and <code>psql</code>. A disposable private database is created for the saved check, with <code>PGHOST</code>, <code>PGDATABASE</code> and <code>DATABASE_URL</code> set.</td>
+</tr>
+<tr>
+<td>PM2 (Linux/macOS)</td>
+<td>Node.js and pm2. The check receives a temporary <code>PM2_HOME</code> and its processes are cleaned up afterward.</td>
+</tr>
+<tr>
+<td>Revit add-in (Windows)</td>
+<td>Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives <code>REVIT_EXE</code>. Include the actual add-in loading test in your saved check.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.</p>
+<h3 id="test-a-shared-setup" tabindex="-1">Test a shared setup</h3>
+<p><a href="../guide/preview/packs.png">Linux setup</a> · <a href="../guide/preview/shared-drift.png">Two affected projects</a> · <a href="../guide/preview/revit-preview.png">Choose a Revit year</a></p>
+<ol>
+<li>Open <strong>Admin → Add-ons</strong> and select the target. Each enabled pack records the version that project expects. A runner version identifies the runner software. A pack version identifies how the runner sets up and tests one capability. PostgreSQL, PM2 and Revit have separate product versions.</li>
+<li>Check the target. When supported, choose <strong>Test setup</strong> on a pack. The host runs a fixed exercise in a temporary environment. It uses no agent turn, project source or user-supplied command. A busy or paused target can require another attempt later.</li>
+<li>Read the result and time. <strong>Tools found</strong> means the prerequisite was detected. <strong>Test passed</strong> means that particular setup exercise succeeded. Observations go stale after five minutes. A legacy runner without the test capability can still report tool availability. Check the runner setup instructions when you need newer behavior.</li>
+<li>On the host, compare the affected projects in <strong>Admin → Server</strong>. One shared machine observation can satisfy matching requirements in several projects. A different pack version or Revit year can still need attention. Recheck after maintenance. Make project-specific version changes deliberately. Open <strong>Add-ons</strong> from the affected project row. Choose <strong>Change year</strong> and <strong>Save year</strong> for a different Revit installation. When a pack version changes, use <strong>Review v…</strong> to see what the project will adopt, then select <strong>Update</strong> for that pack.</li>
+</ol>
+<p>On Linux the PostgreSQL test connects to a temporary database and reads a value back from a temporary table. It runs <a href="https://www.postgresql.org/docs/current/app-psql.html" target="_blank" rel="noopener noreferrer">psql without the user's startup files</a>. Keep the <a href="https://www.postgresql.org/docs/current/libpq-envars.html" target="_blank" rel="noopener noreferrer">connection variables</a> from the current check when testing your app. The PM2 test runs a short Node process using a <a href="https://pm2.keymetrics.io/docs/usage/specifics/" target="_blank" rel="noopener noreferrer">separate PM2 home</a>. The host discards temporary state after the check. On macOS, Test setup covers Xcode tools. Use the project's saved verification command to exercise the PostgreSQL or PM2 setup on a Mac.</p>
+<p>For a Revit project, select the installed year you expect to test. Without a year, the current paired runner chooses the newest detected installation. It can check .NET and read back a temporary manifest. Include a check for your own add-in and its <a href="https://help.autodesk.com/cloudhelp/2026/ENU/Revit-API/files/Revit_API_Developers_Guide/Introduction/Add_In_Integration/Revit_API_Revit_API_Developers_Guide_Introduction_Add_In_Integration_Add_in_Registration_html.html" target="_blank" rel="noopener noreferrer">manifest registration</a> in the dev procedure. Finding the expected executable alone cannot demonstrate that the add-in loads. A Linux setup exercise cannot verify a Windows desktop session.</p>
+<h2 id="inspect-the-project" tabindex="-1">Inspect the project</h2>
+<ul>
+<li><strong>Worktrees</strong> connects your latest Build or Sprint per conversation to its local Git registration. Filter by title, status, path, branch or commit. Select the conversation to open chat, or <strong>Review run</strong> to inspect the saved patch and verification. Previous results retain their original settings and review links.</li>
+<li><strong>Dependencies</strong> lists direct requirements in supported npm, Cargo and Python manifests. Search by name, constraint or source file. The displayed versions are declarations from the checkout.</li>
+<li><strong>Services</strong> lists declared Compose and Procfile processes, Dockerfiles, common npm scripts, explicit Cargo binaries and Python entry points.</li>
+</ul>
+<p><strong>Refresh</strong> takes a read-only snapshot. Manifests come from the source checkout, including uncommitted changes. The scanner considers the root, immediate subdirectories and one more level under <code>apps</code>, <code>packages</code>, <code>services</code> and <code>crates</code>. It skips hidden and common generated directories, nested repositories, links and nonregular files. Compose support covers ordinary block-style, unquoted service names. Unrecognized syntax may be absent. The snapshot omits script bodies, environment values and registry URLs.</p>
+<p>The host limits each scan to 64 directories, 1,024 entries per directory, 64 manifest attempts, 256 KiB per manifest, 2 MiB of manifest text, 1,000 dependencies and 128 services. Git registration output is capped at 1 MiB. The list shows up to 100 worktrees from your 500 most recent conversations. Other operators' conversations and worktrees stay private in the app. Use your normal package manager and service tooling for installed version and health checks.</p>
+<h2 id="bring-in-a-production-health-summary" tabindex="-1">Bring in a production health summary</h2>
+<p>An operator can compare two short observation windows without giving Subfloor access to production. Use your existing monitoring system to produce only the totals below. Keep logs, credentials, request details and identifiers in that system. This import accepts structured counts. It cannot safely redact a log for you.</p>
+<p>On the Subfloor host, the server owner must also be an admin of this project. Replace the sample project ID and time in your export. Use the actual observation time, in Unix seconds UTC, at the end of the window.</p>
+<pre><code class="language-json">{
+  &quot;project_id&quot;: &quot;9db2b930-f048-472f-a330-f9a2c0142ed8&quot;,
+  &quot;observed_at&quot;: 1767225600,
+  &quot;window_minutes&quot;: 15,
+  &quot;version&quot;: &quot;2.4.0&quot;,
+  &quot;availability&quot;: &quot;degraded&quot;,
+  &quot;coverage&quot;: &quot;complete&quot;,
+  &quot;errors&quot;: {
+    &quot;timeout&quot;: 12,
+    &quot;upstream&quot;: 2,
+    &quot;database&quot;: 0,
+    &quot;application&quot;: 3,
+    &quot;other&quot;: 0
+  }
+}
+</code></pre>
+<ul>
+<li>Supply all five counts as whole numbers from 0 to 1,000,000 for this specific window of 1–60 whole minutes. Select <code>up</code>, <code>degraded</code>, <code>down</code> or <code>unknown</code> for availability and <code>complete</code>, <code>partial</code>, <code>reset</code> or <code>unknown</code> for coverage.</li>
+<li>Use three numeric version components from 0 to 9,999, without leading zeroes. The reported version cannot prove that a particular commit reached production.</li>
+<li>The file must fit within 2 KiB. Extra fields, an observation in the future, a window ending 24 hours ago or earlier and an update older than or equal to the latest observation are rejected.</li>
+</ul>
+<pre><code class="language-sh">./scripts/subfloor cli diagnostics show PROJECT_ID
+./scripts/subfloor cli diagnostics import PROJECT_ID --revision REVISION &lt; safe-export.json
+</code></pre>
+<p>Open <strong>Admin → Services → Production health</strong> on the host. Subfloor can show two recent windows. An increase of three application errors, for example, means the newer window recorded three more than the earlier one. The comparison needs consecutive windows of equal length with complete coverage in both. Gaps, overlaps and counter resets suppress the difference. Review traffic volume and any release history in your monitoring system before assigning a cause.</p>
+<p><strong>Ask ADM</strong> prepares an editable question with the visible totals. Review the text and provider first. Choose <strong>Send to ADM</strong> only if you want to share that text with the selected model. The report alone starts no chat. If you have replaced the snapshot, refresh and check the new numbers. The age is calculated when you read the summary. Refresh to see the latest age. Clearing a summary cannot stop a message already in transit.</p>
+<p>Summaries expire 24 hours after observation. To discard both earlier, choose <strong>Clear summary</strong> and confirm, or use the latest revision and <code>./scripts/subfloor cli diagnostics clear PROJECT_ID --revision REVISION</code>. Any text you sent to a chat persists with that chat. Remove the external export yourself when you finish with it.</p>
+<h2 id="transfer-v1-project-knowledge" tabindex="-1">Transfer v1 project knowledge</h2>
+<p>See <a href="workspace.html#switch-an-existing-project">switch an existing project</a> for the order of work and how to return to the original runtime.</p>
+<p>The server owner can transfer reviewed knowledge from the original v1 database into a fresh personal Next project. Pause the original project's work and make a completed SQLite backup with its normal backup tooling. Keep that backup privately for recovery. Use the exporter included in the Next archive on the machine with the backup, then inspect the resulting JSON before selecting it on the Next server.</p>
+<pre><code class="language-sh">./scripts/subfloor-v1-export BACKUP
+./scripts/subfloor-v1-export BACKUP --source-name &quot;Legacy project&quot; --output knowledge.json
+</code></pre>
+<p>The first command validates and prints counts. The second writes a new private file. The supplied backup must be a standalone regular file (no WAL, SHM or journal sidecars). The export is bounded to 16 MiB and retains original content and source IDs from supported knowledge tables. Remove secrets and outdated instructions from the reviewable copy. Keep the original archive intact.</p>
+<ol>
+<li>Open the desired Git repository in a clean Next project before chats, jobs, invitations, sharing, skills or planning records exist. Keep v1's runtime paused for the project during transfer.</li>
+<li>Open <strong>Admin → Import from v1 → Choose JSON</strong>. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.</li>
+<li>Current legacy decisions import as proposals by default. To enable them immediately, explicitly select <strong>Activate all current decisions</strong> after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. Choose <strong>Import records</strong> and confirm the preview. The import is atomic and saves a receipt. If a response is lost, <strong>Refresh</strong> the receipt before attempting a new import. Exact retries are deduplicated.</li>
+<li>Check <strong>Roadmap</strong>, <strong>Docs</strong>, <strong>Decisions</strong> and <strong>Flags</strong>. Open an imported spec with <strong>Open in MD Converter</strong>. Feature blockers, document sequence/frozen/retired/successor metadata, decision history and flag links are retained. Unfinished and finished tasks become linked checklist documents. Use <strong>Environments</strong> to check your separately selected dev setup.</li>
+<li>The receipt offers <strong>Undo import</strong> only before later activity, sharing or changes. Confirm to remove the imported records while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.</li>
+</ol>
+<p>Conversations, sessions, old shell identities, jobs, wakes, skills, operational settings, logins and credentials stay in the legacy archive. Review custom skills manually before adding them to Next. No legacy work is launched by the import. The <a href="v1-transfer.html">v1 transfer notes</a> describe field mapping, supported backup shapes, validation limits and test evidence.</p>
+</main>
+  </div>
+</body>
+</html>

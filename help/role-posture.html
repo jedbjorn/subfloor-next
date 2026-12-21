@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Role posture · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html" aria-current="page">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section data-current><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="role-posture-preserved-from-original-subfloor" tabindex="-1">Role posture preserved from original Subfloor</h1>
+<p>This change adapts the role guidance of original Subfloor at <code>43a9c9f399bbbeb8de6bca246014bfcc444c0b62</code>. Original paths below are repository-relative under <code>.super-coder/</code>. The source was inspected using <code>git show</code> only. Tracked instructions establish intended behavior. They are evidence of the tuned posture, with live reasoning quality assessed separately.</p>
+<h2 id="role-posture-in-next" tabindex="-1">Role posture in Next</h2>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Original principle and source</th>
+<th>Next implementation</th>
+<th>Reason for retaining or adapting it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PLN thinks before the team builds and scopes objectives into proportionate specs and sequenced plans. <code>templates/shells/planner.json</code>, <code>planner.md:1–35</code></td>
+<td><code>src/delivery/planner.md</code>, PLN Ask guidance in <code>src/jobs.rs</code>, <code>skills/plan-feature/SKILL.md</code></td>
+<td>Preserve project context and decisions, practical ambiguity resolution and design before implementation. Quick questions remain conversations.</td>
+</tr>
+<tr>
+<td>Acceptance feasibility evaluates a real seat, action, observable pass condition, timing, prerequisites, direct proof versus inference and post-Sprint acceptance. <code>templates/shells/planner.md:37–94</code></td>
+<td><code>src/delivery/planner.md</code>, planning skill and existing <code>src/delivery/planning.rs</code> feasibility context</td>
+<td>Keep the original practicality and judgment about cost of proof. Use a proportionate spec and explicitly surface unavailable proof. The actual environment and verification choices accompany the plan.</td>
+</tr>
+<tr>
+<td>DEV reads before writing, makes the smallest complete change, uses flat code and neighborhood patterns, avoids speculative extra work and reconsider diagnosis when the fix needs a fix. <code>templates/shells/dev.json</code>, <code>dev.md:89–104</code></td>
+<td><code>src/delivery/developer.md</code> and stable Build guidance in <code>src/jobs.rs</code></td>
+<td>Preserve recognizable original code craft for quick work and Sprint work. Keep role lane and project context in scope.</td>
+</tr>
+<tr>
+<td>DEV runs the smallest affected checks that prove behavior and realistic failure paths. Actual failed assertions require correction and unavailable infrastructure has different evidence. <code>templates/shells/dev.md:38–61</code>, <code>sprint_dev:38–47,67–133</code></td>
+<td>DEV guidance, <code>skills/deliver-sprint/SKILL.md</code></td>
+<td>Preserve meaningful verification without imposing the original GitHub-only merge gate or duplicating trustworthy suites. Next's actual runner and saved command provide host evidence.</td>
+</tr>
+<tr>
+<td>REV judges consequential claims independently. Review skepticism and depth fit the risk and posture. Inspect tests, trace code, distinguish defect and preference. A focused recheck is warranted where evidence would materially improve. <code>templates/shells/reviewer.json</code>, <code>reviewer.md:6–39</code>, <code>sprint_rev:68–98</code></td>
+<td><code>src/delivery/reviewer.md</code>, stable REV Ask guidance, <code>skills/review-change/SKILL.md</code></td>
+<td>Retain reasoning and materiality, including the ability to approve sound work. Gate only real problems. The runtime supplies the tested candidate and independent context.</td>
+</tr>
+<tr>
+<td>Original severity defines Critical/Major/Medium/Low and expects a finding's precise invariant, evidence, reproducible consequence and fix boundary. <code>sprint_rev:53–66,97–98</code></td>
+<td>Reviewer persona maps Critical and Major to high and keeps original substance of Medium and Low</td>
+<td>New user requests high and medium repairs, low flags. Explicit examples preserve calibration. Loss of saved data is high, a reproducible ordinary retry duplicating work is medium, harmless cleanup/polish is low. Unlikely interaction patterns, such as three actions in a second, are judged by actual likelihood and consequence. Even rare serious harm can warrant correction. Severity is an inference decision, never a count of conditions.</td>
+</tr>
+<tr>
+<td>Original REV recommends pause/replan/abort and owns conformance. The Planner acts on Reviewer decisions. A hard eight-round safety ceiling and three integrated re-entry escalation existed. <code>sprint_rev:31–51,144–154</code>, <code>scripts/sprint_review_loop.py:247–290</code>, <code>sprint_pln:74–91</code></td>
+<td><code>src/delivery/reviewer.md</code> explicitly supports approve, grouped fixes, stall and fail under the launch-time repair ceiling</td>
+<td>User now asks REV to be the judge of if and when further work is worthwhile. The role may stop immediately for uncertainty or nonconvergence even with budget remaining. Preserve the operational resource boundary, with no arbitrary target number of rounds.</td>
+</tr>
+<tr>
+<td>Original live verification can use project-specific dev tooling, browser/VM driving and evidence according to acceptance needs. <code>templates/shells/planner.md:37–94</code>, <code>drive_browser</code>, <code>sprint_rev:133–160</code></td>
+<td>Planner feasibility and Reviewer live-drive judgment</td>
+<td>Requested optional Live drive uses the assembled dev scenario receipts and media in the read-only REV context. Reviewer judges the actual interaction and its limitations. The model role does not invent an arbitrary host command or acquire a browser login.</td>
+</tr>
+<tr>
+<td>General Planner owns frozen spec and the feature doc based on shipped code. <code>templates/shells/planner.md:123–144</code>, <code>dev.md:38–48</code>, <code>flag_sweep</code></td>
+<td><code>src/delivery/conclusion.md</code>, <code>skills/write-project-doc/SKILL.md</code></td>
+<td>Explicit user change assigns successful Sprint conclusion to PLN. Preserve actual behavior, current accepted deviations and evidence, with private operator narrative and safe shared docs. Host owns publication and freeze transaction.</td>
+</tr>
+<tr>
+<td>Admin owns maintenance and precise diagnosis, prioritizing recovery while preserving foreign worktrees. <code>templates/shells/admin.json</code>, <code>admin.md:1–48</code></td>
+<td>ADM Ask and Manage guidance in <code>src/jobs.rs</code>, <code>skills/configure-dev/SKILL.md</code> and <code>src/environments/operations.rs</code></td>
+<td>Keep advice read-only. In Manage the host applies scoped dev setup with the initiating operator’s grant and verifies the exact committed revision. Additional machines need the server owner's trust. Original broad root and branch privileges stay outside the role.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="how-to-talk-to-the-operator" tabindex="-1">How to talk to the operator</h2>
+<p>A second reading of original Subfloor at <code>2031cd0ae6f2dd6b3fa0958b7eccd78a57389f5e</code> covered the reporting conventions the operator asked to retain. The <a href="interaction-posture.html#speak-to-the-person-doing-the-work">interaction standard</a> applies them across roles.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>When</th>
+<th>Original source under <code>.super-coder/</code></th>
+<th>What the operator needs in Next</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Starting a task</td>
+<td><code>templates/boot.md</code> lines 97–104 and 210–229</td>
+<td>Use the assignment, decisions and available resources. Check the applicable guide. Act within the role and ask only when the answer changes the work.</td>
+</tr>
+<tr>
+<td>Referring to an item</td>
+<td><code>templates/boot.md</code> lines 106–110 and the operator’s broader rule for Next</td>
+<td>Always give the number and display name together. For a spec, include the document number, exact title and revision plus the linked feature number and title. Use real records and do not guess an identifier or association.</td>
+</tr>
+<tr>
+<td>Reporting a result</td>
+<td><code>assets/skills/cli_orchestration/SKILL.md</code> lines 16–29, 90–96, 155–156 and 181–195</td>
+<td>Lead with what happened. When verification matters, say what was tried, where and what was observed. Identify inference, pending checks and real limits. Give evidence links a descriptive name. Keep the key observation readable after temporary proof expires.</td>
+</tr>
+<tr>
+<td>Asking for help</td>
+<td><code>templates/boot.md</code> lines 210–229</td>
+<td>Name the missing fact, permission or capability and what it blocks. Give the shortest action that lets work continue. A different target or a reduced verification plan needs an explicit choice.</td>
+</tr>
+<tr>
+<td>Choosing a format</td>
+<td><code>assets/skills/themed_markdown/SKILL.md</code> lines 44–74 and 152–165</td>
+<td>A short answer can stay a sentence. Use an ordered list for a sequence, a small table for comparison, inline code for literals and fenced code for commands. Use MD Converter for a longer document or deck. Keep the chat readable in both themes and on a phone.</td>
+</tr>
+</tbody>
+</table></div>
+<p>These rules describe the intent of a reply. A user asking “Which check failed?” should get the failed check and its consequence. A completed sprint warrants a report, the evidence and any remaining action. A role returning a structured proposal still uses the required host protocol. The operator gets the host’s account of what actually ran.</p>
+<p>The original renderer in <code>ui/app.js</code> lines 42–77, 4089–4136 and 5299–5307 informs the treatment of chat Markdown, code copy and activity. In Next, the role can cite the current feature or document through its exact record link and a product procedure through a validated Help link. The <a href="../guide/preview/communication-phone.png">phone example</a> shows an ordinary completed answer. A live answer can use Markdown as it arrives. Links and code copy become active on completion. Operator steering and raw host receipts stay plain. The document converter keeps its own sandbox and styling.</p>
+<h2 id="explicitly-adjusted-delivery-behavior" tabindex="-1">Explicitly adjusted delivery behavior</h2>
+<ul>
+<li>Separate decisions from the mechanical boundary. The runtime owns active permissions, exact candidate checks, a small outcome contract, reliable handoffs and records. Role guidance explains how to reach a judgment about evidence, severity, feasibility and proportional effort. It leaves meaningful decisions with the appointed role.</li>
+<li>Original standalone Reviewer normally requested operator approval for follow-up, and original automatic Sprint conformance was Reviewer-authored and Reviewer-closed. Next's explicit launch authorizes its selected automated sequence. The operator requests the final approved Sprint synthesis and docs/freeze from PLN. REV retains the quality decision.</li>
+<li>Original low findings were report prose and a former conformance follow-up queue was dropped in migration <code>0280_remove_sprint_followups.sql</code>. Current Next publishes explicit low findings as shared-safe deduplicated Flags through the reviewed delivery. Ordinary Review Ask remains read-only and supplies recommendations.</li>
+<li>Original <code>0253_reseed_sprint_review_flexibility.sql</code> reduced review friction and permitted innocuous rebases. <code>0193_retire_sprint_liveness_acceptance.sql</code> retired autonomous liveness adjudication. Keep useful event/receipt boundaries and recognize when fresh evidence actually matters. Avoid status-poll model turns, fixed review obligations, and instructions to use old <code>sc sprint</code> or inbox commands. Role prompts reference only the current assigned context and host verification.</li>
+<li>PLN estimates remaining AI execution in wall-clock minutes. The estimate includes expected commands, checks, interaction, handoffs, plausible authorized repairs and conclusion. It excludes planning already spent, queue delay, human schedules and manual deployment. Before DEV starts, PLN sees the selected steps and repair limit. With at least five comparable successful runs, it also sees the frozen range from DEV through conclusion in seconds, sample count and whether model routes varied. The aggregate informs PLN's own judgment. Estimates can be omitted and do not gate delivery.</li>
+</ul>
+<h2 id="session-and-role-boundaries" tabindex="-1">Session and role boundaries</h2>
+<p>The four delivery persona files guide planning, development, review, repair and conclusion. Ordinary Ask uses the current role in the stable <code>jobs::context</code> instructions. Direct and reviewed work share the same stable DEV guidance for each task type. Compatible sessions reuse the native prefix, so reviewed turns only add the current verification command, Live drive scenario and PLN spec to the usual work context. A fresh repair gets the DEV guidance with its findings. A change to the stable instructions can refresh a session through the existing compatibility check. These instructions add no provider requests and leave tool, file, network and production permissions unchanged.</p>
+<p>A skill supplements the role with the current task's procedures. The runtime still enforces the current read and write permissions. A prompt cannot authorize edits from an Ask or production operations. Fixture tests cover the instructions, request paths, evidence and rendered examples. Only a live evaluation can assess the judgment of a particular model.</p>
+</main>
+  </div>
+</body>
+</html>

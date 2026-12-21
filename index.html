@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Subfloor Next · A self-hosted workspace for coding agents</title>
+  <meta name="description" content="Work across Git projects with Codex, Claude Code and OpenCode. Start a fix or a sprint, steer it from your phone and review the evidence on your own Linux server.">
+  <link rel="canonical" href="https://jedbjorn.github.io/subfloor-next/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Subfloor Next · Your coding team, on your server.">
+  <meta property="og:description" content="One Linux workspace for your repos, coding agents and development checks.">
+  <meta property="og:image" content="https://jedbjorn.github.io/subfloor-next/share.png">
+  <meta property="og:image:alt" content="Subfloor Next, a self-hosted workspace for coding agents">
+  <meta property="og:url" content="https://jedbjorn.github.io/subfloor-next/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#070b14">
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" href="fonts/Inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="index.css">
+  <script defer src="index.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="mark.svg" width="31" height="31" alt="">Subfloor <span>Next</span></a>
+      <nav aria-label="Main" id="nav">
+        <a href="#tour">Product tour</a>
+        <a href="#sprint">Sprint example</a>
+        <a href="help/start.html#run-the-app">Docs <svg class="icon icon-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+      </nav>
+      <div class="end">
+        <a class="github" href="https://github.com/jedbjorn/subfloor-next" aria-label="GitHub repository"><svg class="icon icon-github" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path stroke="none" fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.63 22.42c.58.1.79-.25.79-.56v-2.2c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.71.08-.71 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.56-.3-5.25-1.28-5.25-5.7 0-1.27.45-2.3 1.19-3.12-.12-.29-.52-1.47.11-3.07 0 0 .97-.31 3.17 1.19a10.9 10.9 0 0 1 5.78 0c2.2-1.5 3.17-1.19 3.17-1.19.64 1.6.24 2.78.12 3.07.74.82 1.18 1.85 1.18 3.12 0 4.43-2.7 5.4-5.26 5.69.42.36.78 1.06.78 2.14v3.23c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/></svg><span>GitHub</span></a>
+        <a class="button small" href="#download">Get started <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        <button id="menu" aria-label="Navigation" aria-expanded="false" aria-controls="nav" hidden><svg class="icon icon-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <div class="sky">
+      <section class="wrap hero" aria-labelledby="headline">
+        <div class="hero-copy">
+          <a class="release" href="https://github.com/jedbjorn/subfloor-next/releases/tag/v0.3.3">
+            <span class="dot"></span>Linux preview <span class="version">v0.3.3</span> <svg class="icon icon-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <h1 id="headline">Your coding team,<br><span>on your server.</span></h1>
+          <p>Run Codex, Claude Code and OpenCode across your repos. Start a quick fix or a full sprint, close the app and check in from your phone.</p>
+          <div class="actions">
+            <a class="button primary" href="#download"><svg class="icon icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg> Download for Linux</a>
+            <a class="button secondary" href="#tour">Explore the app <svg class="icon icon-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+          </div>
+        </div>
+        <div class="art"><svg class="stack" viewBox="-417 -327 834 665" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="sf-vignette"><stop offset=".25" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="sf-fade"><ellipse cy="-58" rx="579" ry="420" fill="url(#sf-vignette)"/></mask>
+    <pattern id="sf-grid" x="0" y="0" width="60" height="30" patternUnits="userSpaceOnUse">
+      <path d="M0 0L60 30M60 0L0 30" stroke="#4481e2" stroke-opacity=".27" stroke-width=".8"/>
+    </pattern>
+    <pattern id="sf-points" x="0" y="0" width="120" height="60" patternUnits="userSpaceOnUse">
+      <path d="M55 30h10m-5 -3v6" stroke="#86c5ff" stroke-width=".9" opacity=".65"/>
+    </pattern>
+    <pattern id="sf-lines" x="0" y="0" width="30" height="15" patternUnits="userSpaceOnUse">
+      <path d="M0 0L30 15M30 0L0 15" stroke="#dcf7ff" stroke-opacity=".34" stroke-width=".55"/>
+    </pattern>
+    <linearGradient id="sf-glass" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#93d5ff"/><stop offset=".25" stop-color="#459cff"/><stop offset=".6" stop-color="#1b5ffd"/><stop offset="1" stop-color="#3e9afa"/>
+    </linearGradient>
+    <linearGradient id="sf-mid" x2=".28" y2="1"><stop stop-color="#0e33c2"/><stop offset=".64" stop-color="#102664"/><stop offset="1" stop-color="#2062dd"/></linearGradient>
+    <linearGradient id="sf-sheen" x1=".2" x2=".85" y1=".9" y2=".1">
+      <stop stop-color="#66d3ff" stop-opacity=".12"/><stop offset=".44" stop-color="#fff" stop-opacity=".19"/><stop offset=".445" stop-color="#fff" stop-opacity=".01"/><stop offset=".53" stop-color="#fff" stop-opacity="0"/><stop offset=".9" stop-color="#65efff" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="sf-side">
+      <stop stop-color="#b5ecff"/><stop offset=".025" stop-color="#247dff"/><stop offset=".17" stop-color="#1830a5"/><stop offset=".32" stop-color="#195bfa"/><stop offset=".46" stop-color="#318dff"/><stop offset=".495" stop-color="#81d3ff"/><stop offset=".501" stop-color="#388af9"/><stop offset=".59" stop-color="#0a51e4"/><stop offset=".8" stop-color="#0a1e73"/><stop offset=".97" stop-color="#2356ed"/><stop offset="1" stop-color="#96dcff"/>
+    </linearGradient>
+    <linearGradient id="sf-streak">
+      <stop stop-color="#84dbff" stop-opacity=".6"/><stop offset=".25" stop-color="#173edb" stop-opacity=".18"/><stop offset=".49" stop-color="#95edff" stop-opacity=".6"/><stop offset=".54" stop-color="#2abfff" stop-opacity=".5"/><stop offset=".94" stop-color="#191fe9" stop-opacity=".1"/><stop offset="1" stop-color="#adfbff" stop-opacity=".76"/>
+    </linearGradient>
+    <linearGradient id="sf-rim"><stop stop-color="#f8fdff"/><stop offset=".34" stop-color="#81e9ff"/><stop offset=".5" stop-color="#fff"/><stop offset=".78" stop-color="#69bcff"/><stop offset="1" stop-color="#d5fbff"/></linearGradient>
+    <radialGradient id="sf-spark"><stop stop-color="#83e9ff"/><stop offset=".22" stop-color="#439fff" stop-opacity=".65"/><stop offset="1" stop-color="#1054ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="sf-glow"><stop stop-color="#1aa2ff"/><stop offset=".54" stop-color="#1257fa" stop-opacity=".52"/><stop offset="1" stop-color="#0a43ff" stop-opacity="0"/></radialGradient>
+    <filter id="sf-bloom" x="-35%" y="-35%" width="170%" height="170%"><feGaussianBlur stdDeviation="9"/></filter>
+  </defs>
+  <g transform="translate(0 90)">
+    <g mask="url(#sf-fade)">
+      <rect x="-610" y="-480" width="1220" height="940" fill="url(#sf-grid)"/>
+      <rect x="-610" y="-480" width="1220" height="940" fill="url(#sf-points)"/>
+      <g fill="none" stroke="#528bff" stroke-width="1" stroke-opacity=".48"><path d="M-585 -58l150 75 82 -41 225 112"/><path d="M-490 153l68 -34h95l177 -88"/><path d="M-500 206l204 -102 72 36 165 -82"/><path d="M-352 248l90 -45v-26l161 -80"/><path d="M-230 267l136 -68v-40l68 -34"/><path d="M-14 297l-69 -35 152 -76v-85"/><path d="M525 199L334 103l-56 28 -156 -78"/><path d="M403 232L222 142v-38l-64 -32"/><path d="M491 96L404 52l-60 30 -126 -63"/><path d="M387 -44l-74 37 -59 -30 -112 56"/><path d="M478 -149L283 -51l-110 -55 -78 39"/><path d="M-397 -178l122 61v36l127 64"/></g>
+      <g fill="none" stroke="#90d5ff" stroke-width="1.6" stroke-dasharray="2 4 22 610">
+        <path class="pulses" d="M-585 -58l150 75 82 -41 225 112" stroke-dashoffset="0"/><path class="pulses" d="M-490 153l68 -34h95l177 -88" stroke-dashoffset="178"/><path class="pulses" d="M-500 206l204 -102 72 36 165 -82" stroke-dashoffset="356"/><path class="pulses" d="M-352 248l90 -45v-26l161 -80" stroke-dashoffset="534"/><path class="pulses" d="M-230 267l136 -68v-40l68 -34" stroke-dashoffset="74"/><path class="pulses" d="M-14 297l-69 -35 152 -76v-85" stroke-dashoffset="252"/><path class="pulses" d="M525 199L334 103l-56 28 -156 -78" stroke-dashoffset="430"/><path class="pulses" d="M403 232L222 142v-38l-64 -32" stroke-dashoffset="608"/><path class="pulses" d="M491 96L404 52l-60 30 -126 -63" stroke-dashoffset="148"/><path class="pulses" d="M387 -44l-74 37 -59 -30 -112 56" stroke-dashoffset="326"/><path class="pulses" d="M478 -149L283 -51l-110 -55 -78 39" stroke-dashoffset="504"/><path class="pulses" d="M-397 -178l122 61v36l127 64" stroke-dashoffset="44"/>
+      </g>
+    </g>
+    <path d="M-255 -4 L-8 -127
+    Q0 -131 8 -127 L255 -4
+    Q263 0 255 4 L8 127
+    Q0 131 -8 127 L-255 4
+    Q-263 0 -255 -4Z" fill="#060b17" fill-opacity=".72" stroke="#72bdff" stroke-opacity=".55" transform="translate(0 30)"/>
+    <g transform="translate(-353 -24)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="3" fill="#bdeaff"/></g><g transform="translate(-327 119)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(-224 140)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(-262 203)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="3" fill="#bdeaff"/></g><g transform="translate(69 186)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(222 142)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(344 82)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="3" fill="#bdeaff"/></g><g transform="translate(313 -7)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(283 -51)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(-275 -117)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="3" fill="#bdeaff"/></g><g transform="translate(277 131)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g><g transform="translate(-94 199)"><ellipse rx="15" ry="13" fill="url(#sf-spark)"/><circle r="2" fill="#bdeaff"/></g>
+    <ellipse rx="328" ry="197" cy="33" fill="url(#sf-glow)"/>
+    <path d="M-239 -7 L-14 -119
+    Q0 -126 14 -119 L239 -7
+    Q253 0 239 7 L14 119
+    Q0 126 -14 119 L-239 7
+    Q-253 0 -239 -7Z" transform="translate(0 30)" stroke="#398afa" fill="#09285a" stroke-dasharray="3 5"/>
+    <path d="M-228 -7 L-14 -114
+    Q0 -121 14 -114 L228 -7
+    Q242 0 228 7 L14 114
+    Q0 121 -14 114 L-228 7
+    Q-242 0 -228 -7Z" transform="translate(0 30)" fill="#040816" stroke="#4aa5ff" stroke-width="2"/>
+    </g>
+  <g fill="none" stroke="#398bff" stroke-width="1.1" stroke-dasharray="3 5" opacity=".8">
+    <path d="M-262 120v-272L0 -283l262 131v272M0 -283v76M-262 -152L0 -21l262 -131"/>
+  </g>
+  <g stroke="#81caff" stroke-width="1.1" fill="#459af7">
+    <g transform="translate(-262 120)"><path d="M-7 0H7M0 -7V7"/><circle r="2.6"/></g><g transform="translate(-262 -152)"><path d="M-7 0H7M0 -7V7"/><circle r="2.6"/></g><g transform="translate(0 -283)"><path d="M-7 0H7M0 -7V7"/><circle r="2.6"/></g><g transform="translate(262 -152)"><path d="M-7 0H7M0 -7V7"/><circle r="2.6"/></g><g transform="translate(262 120)"><path d="M-7 0H7M0 -7V7"/><circle r="2.6"/></g>
+  </g>
+  <g transform="translate(0 83)">
+    <g class="slab slab-2">
+      <ellipse rx="279" ry="144" cy="38" fill="url(#sf-glow)" opacity=".72"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" stroke="#00aeff" stroke-width="7" fill="#1429d4" transform="translate(0 26)" filter="url(#sf-bloom)"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v25
+    q0 3.5 -7 7 L14 132.5
+    Q0 139.5 -14 132.5 L-215 32
+    q-7 -3.5 -7 -7Z" fill="url(#sf-side)" stroke="#87caff" stroke-width="1"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v12
+    q0 3.5 -7 7 L14 119.5
+    Q0 126.5 -14 119.5 L-215 19
+    q-7 -3.5 -7 -7Z" fill="url(#sf-streak)" transform="translate(0 6)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#84e8ff" stroke-width="1.1" transform="translate(0 21)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#ceefff" stroke-opacity=".55" transform="translate(0 4)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="url(#sf-mid)" stroke="url(#sf-rim)" stroke-width="2.5"/>
+      <path d="M-204 -7 L-14 -102
+    Q0 -109 14 -102 L204 -7
+    Q218 0 204 7 L14 102
+    Q0 109 -14 102 L-204 7
+    Q-218 0 -204 -7Z" stroke="#d6f9ff" stroke-opacity=".46" stroke-width=".8" fill="url(#sf-lines)"/>
+      <path d="M-188 -7 L-14 -94
+    Q0 -101 14 -94 L188 -7
+    Q202 0 188 7 L14 94
+    Q0 101 -14 94 L-188 7
+    Q-202 0 -188 -7Z" fill="none" stroke="#effcff" stroke-opacity=".38" stroke-width=".85" stroke-dasharray="1 3"/>
+      <path d="M-156 -7 L-14 -78
+    Q0 -85 14 -78 L156 -7
+    Q170 0 156 7 L14 78
+    Q0 85 -14 78 L-156 7
+    Q-170 0 -156 -7Z" fill="url(#sf-mid)" stroke="#77bdff" stroke-width="1.6"/>
+      <path d="M-144 -7 L-14 -72
+    Q0 -79 14 -72 L144 -7
+    Q158 0 144 7 L14 72
+    Q0 79 -14 72 L-144 7
+    Q-158 0 -144 -7Z" fill="#0b37ca" stroke="#1b7eff" stroke-width="7" filter="url(#sf-bloom)"/>
+      <g fill="#eafbff" transform="matrix(1 .5 0 1 -184 36)"><rect x="0" y="0" width="3.2" height="4" rx="1"/><rect x="8" y="0" width="3.2" height="4" rx="1"/><rect x="16" y="0" width="3.2" height="4" rx="1"/></g>
+      <path d="M136 58l57 -28m-51 29l44 -22" stroke="#79caff" stroke-width="1.4" stroke-linecap="round"/>
+      <ellipse cx="0" cy="118" rx="9" ry="36" fill="url(#sf-spark)" opacity=".65"/>
+      <path d="M0 111v22" stroke="#e2faff" stroke-opacity=".74"/>
+      <path d="M-190 19l90 45M27 101L152 38" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>
+    </g>
+  </g><g transform="translate(0 -18)">
+    <g class="slab slab-1">
+      <ellipse rx="279" ry="144" cy="38" fill="url(#sf-glow)" opacity=".72"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" stroke="#00aeff" stroke-width="7" fill="#1429d4" transform="translate(0 26)" filter="url(#sf-bloom)"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v25
+    q0 3.5 -7 7 L14 132.5
+    Q0 139.5 -14 132.5 L-215 32
+    q-7 -3.5 -7 -7Z" fill="url(#sf-side)" stroke="#87caff" stroke-width="1"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v12
+    q0 3.5 -7 7 L14 119.5
+    Q0 126.5 -14 119.5 L-215 19
+    q-7 -3.5 -7 -7Z" fill="url(#sf-streak)" transform="translate(0 6)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#84e8ff" stroke-width="1.1" transform="translate(0 21)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#ceefff" stroke-opacity=".55" transform="translate(0 4)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="url(#sf-mid)" stroke="url(#sf-rim)" stroke-width="2.5"/>
+      <path d="M-204 -7 L-14 -102
+    Q0 -109 14 -102 L204 -7
+    Q218 0 204 7 L14 102
+    Q0 109 -14 102 L-204 7
+    Q-218 0 -204 -7Z" stroke="#d6f9ff" stroke-opacity=".46" stroke-width=".8" fill="url(#sf-lines)"/>
+      <path d="M-188 -7 L-14 -94
+    Q0 -101 14 -94 L188 -7
+    Q202 0 188 7 L14 94
+    Q0 101 -14 94 L-188 7
+    Q-202 0 -188 -7Z" fill="none" stroke="#effcff" stroke-opacity=".38" stroke-width=".85" stroke-dasharray="1 3"/>
+      <path d="M-156 -7 L-14 -78
+    Q0 -85 14 -78 L156 -7
+    Q170 0 156 7 L14 78
+    Q0 85 -14 78 L-156 7
+    Q-170 0 -156 -7Z" fill="url(#sf-mid)" stroke="#77bdff" stroke-width="1.6"/>
+      <path d="M-144 -7 L-14 -72
+    Q0 -79 14 -72 L144 -7
+    Q158 0 144 7 L14 72
+    Q0 79 -14 72 L-144 7
+    Q-158 0 -144 -7Z" fill="#0b37ca" stroke="#1b7eff" stroke-width="7" filter="url(#sf-bloom)"/>
+      <g fill="#eafbff" transform="matrix(1 .5 0 1 -184 36)"><rect x="0" y="0" width="3.2" height="4" rx="1"/><rect x="8" y="0" width="3.2" height="4" rx="1"/><rect x="16" y="0" width="3.2" height="4" rx="1"/></g>
+      <path d="M136 58l57 -28m-51 29l44 -22" stroke="#79caff" stroke-width="1.4" stroke-linecap="round"/>
+      <ellipse cx="0" cy="118" rx="9" ry="36" fill="url(#sf-spark)" opacity=".65"/>
+      <path d="M0 111v22" stroke="#e2faff" stroke-opacity=".74"/>
+      <path d="M-190 19l90 45M27 101L152 38" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>
+    </g>
+  </g><g transform="translate(0 -119)">
+    <g class="slab slab-0">
+      <ellipse rx="279" ry="144" cy="38" fill="url(#sf-glow)" opacity=".72"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" stroke="#00aeff" stroke-width="7" fill="#1429d4" transform="translate(0 26)" filter="url(#sf-bloom)"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v25
+    q0 3.5 -7 7 L14 132.5
+    Q0 139.5 -14 132.5 L-215 32
+    q-7 -3.5 -7 -7Z" fill="url(#sf-side)" stroke="#87caff" stroke-width="1"/>
+      <path d="M-222 0 Q-222 3.5 -215 7
+    L-14 107.5 Q0 114.5 14 107.5 L215 7
+    Q222 3.5 222 0 v12
+    q0 3.5 -7 7 L14 119.5
+    Q0 126.5 -14 119.5 L-215 19
+    q-7 -3.5 -7 -7Z" fill="url(#sf-streak)" transform="translate(0 6)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#84e8ff" stroke-width="1.1" transform="translate(0 21)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="none" stroke="#ceefff" stroke-opacity=".55" transform="translate(0 4)"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="url(#sf-glass)" stroke="url(#sf-rim)" stroke-width="2.5"/>
+      <path d="M-204 -7 L-14 -102
+    Q0 -109 14 -102 L204 -7
+    Q218 0 204 7 L14 102
+    Q0 109 -14 102 L-204 7
+    Q-218 0 -204 -7Z" stroke="#d6f9ff" stroke-opacity=".46" stroke-width=".8" fill="url(#sf-lines)"/>
+      <path d="M-188 -7 L-14 -94
+    Q0 -101 14 -94 L188 -7
+    Q202 0 188 7 L14 94
+    Q0 101 -14 94 L-188 7
+    Q-202 0 -188 -7Z" fill="none" stroke="#effcff" stroke-opacity=".38" stroke-width=".85" stroke-dasharray="1 3"/>
+      <path d="M-215 -7 L-14 -107.5
+    Q0 -114.5 14 -107.5 L215 -7
+    Q229 0 215 7 L14 107.5
+    Q0 114.5 -14 107.5 L-215 7
+    Q-229 0 -215 -7Z" fill="url(#sf-sheen)"/>
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-22 -36L-13 1L-78 1M9 22L67 -7" stroke="#1257f4" stroke-width="18" filter="url(#sf-bloom)"/>
+        <path d="M-22 -36L-13 1L-78 1M9 22L67 -7" stroke="#fff" stroke-width="12"/>
+      </g>
+      <g fill="#eafbff" transform="matrix(1 .5 0 1 -184 36)"><rect x="0" y="0" width="3.2" height="4" rx="1"/><rect x="8" y="0" width="3.2" height="4" rx="1"/><rect x="16" y="0" width="3.2" height="4" rx="1"/></g>
+      <path d="M136 58l57 -28m-51 29l44 -22" stroke="#79caff" stroke-width="1.4" stroke-linecap="round"/>
+      <ellipse cx="0" cy="118" rx="9" ry="36" fill="url(#sf-spark)" opacity=".65"/>
+      <path d="M0 111v22" stroke="#e2faff" stroke-opacity=".74"/>
+      <path d="M-190 19l90 45M27 101L152 38" stroke="#fff" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>
+    </g>
+  </g>
+  </svg></div>
+      </section>
+      <section class="wrap tour" id="tour" aria-labelledby="tour-title">
+        <h2 class="sr" id="tour-title">Explore the workspace</h2>
+        <div class="views" aria-label="Workspace previews" role="group"><a href="guide/preview/manager-board.png" data-view="0" aria-controls="view-0" aria-current="true"><svg class="icon icon-columns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="17" rx="2"/><path d="M9 4v16m6-16v16"/></svg>Sprints</a><a href="guide/preview/question.png" data-view="1" aria-controls="view-1"><svg class="icon icon-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M9 16H6l-3.5 3V6.5a3 3 0 0 1 3-3H15a3 3 0 0 1 3 3V8"/><path d="M14 11h5a2 2 0 0 1 2 2v8l-3-2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"/></svg>Chats</a><a href="guide/preview/checkin.png" data-view="2" aria-controls="view-2"><svg class="icon icon-question" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M21 11.5a9.5 9.5 0 0 1-13 9L3 22l1.5-5A9.5 9.5 0 1 1 21 11.5Z"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 .9-1 1.7M12 16.7v.1"/></svg>Check in</a><a href="guide/preview/sprint-summary.png" data-view="3" aria-controls="view-3"><svg class="icon icon-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 2h10l4 4v14a2 2 0 0 1-2 2H5ZM14 2v5h5m-11 5h7m-7 4h5"/></svg>Review</a><a href="guide/preview/project-drawer.png" data-view="4" aria-controls="view-4"><svg class="icon icon-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></svg>Projects</a></div>
+        <div class="screens"><a id="view-0" class="frame" href="guide/preview/manager-board.png" aria-label="Enlarge Sprints screenshot" data-caption="This sample board shows queued fixes, sprint progress and work that needs you.">
+      <picture><source media="(max-width: 640px)" srcset="guide/preview/manager-board-phone.png">
+      <img alt="Sprints workspace. This sample board shows queued fixes, sprint progress and work that needs you." src="guide/preview/manager-board.png" decoding="async" loading="lazy"></picture>
+      <span class="magnify"><svg class="icon icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span>
+    </a><a id="view-1" class="frame" href="guide/preview/question.png" aria-label="Enlarge Chats screenshot" data-caption="Answer a live question or send a correction while your agent is working." hidden>
+      <picture><source media="(max-width: 640px)" data-srcset="guide/preview/question-phone.png">
+      <img alt="Chats workspace. Answer a live question or send a correction while your agent is working." data-src="guide/preview/question.png" decoding="async" loading="lazy"></picture>
+      <span class="magnify"><svg class="icon icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span>
+    </a><a id="view-2" class="frame" href="guide/preview/checkin.png" aria-label="Enlarge Check in screenshot" data-caption="Find waiting questions and active work across projects without asking an agent for an update." hidden>
+      <picture><source media="(max-width: 640px)" data-srcset="guide/preview/checkin-phone.png">
+      <img alt="Check in workspace. Find waiting questions and active work across projects without asking an agent for an update." data-src="guide/preview/checkin.png" decoding="async" loading="lazy"></picture>
+      <span class="magnify"><svg class="icon icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span>
+    </a><a id="view-3" class="frame" href="guide/preview/sprint-summary.png" aria-label="Enlarge Review screenshot" data-caption="Read the verdict and inspect each round of checks before you decide what to ship." hidden>
+      <picture><source media="(max-width: 640px)" data-srcset="guide/preview/phone-sprint-summary.png">
+      <img alt="Review workspace. Read the verdict and inspect each round of checks before you decide what to ship." data-src="guide/preview/sprint-summary.png" decoding="async" loading="lazy"></picture>
+      <span class="magnify"><svg class="icon icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span>
+    </a><a id="view-4" class="frame" href="guide/preview/project-drawer.png" aria-label="Enlarge Projects screenshot" data-caption="Switch repos from the drawer. Each project keeps its own decisions, models and dev environment." hidden>
+      <picture><source media="(max-width: 640px)" data-srcset="guide/preview/project-drawer-phone.png">
+      <img alt="Projects workspace. Switch repos from the drawer. Each project keeps its own decisions, models and dev environment." data-src="guide/preview/project-drawer.png" decoding="async" loading="lazy"></picture>
+      <span class="magnify"><svg class="icon icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></span>
+    </a></div>
+        <div class="caption"><p id="description" aria-live="polite">This sample board shows queued fixes, sprint progress and work that needs you.</p>
+          <a class="jump" href="guide/index.html">View all workflows <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        </div>
+      </section>
+    </div>
+    <section class="wrap presets" id="presets" aria-labelledby="preset-title">
+      <div class="eyebrow">Project presets</div>
+      <h2 id="preset-title">How much help do you want?</h2>
+      <div class="levels">
+        <article>
+          <svg class="icon icon-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M9 16H6l-3.5 3V6.5a3 3 0 0 1 3-3H15a3 3 0 0 1 3 3V8"/><path d="M14 11h5a2 2 0 0 1 2 2v8l-3-2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2Z"/></svg>
+          <h3>Ask a question</h3>
+          <p>Find where a bug starts or walk through an unfamiliar repo. Ask is read-only.</p>
+          <a class="jump" href="help/workspace.html#find-the-right-conversation">Start a chat <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        </article>
+        <article>
+          <svg class="icon icon-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M14 2 3 14h7l-1 8 12-13h-8z"/></svg>
+          <h3>Build a fix</h3>
+          <p>DEV works in a separate Git checkout. Choose Quality to have a second agent review the patch and test results.</p>
+          <a class="jump" href="help/delivery.html#delivery-defaults">Set delivery defaults <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        </article>
+        <article>
+          <svg class="icon icon-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>
+          <h3>Run a sprint</h3>
+          <p>Pick a ready feature in Team mode. The planner writes the spec, DEV builds it and the reviewer judges the result.</p>
+          <a class="jump" href="help/delivery.html#start-a-sprint-from-chat">Launch from chat <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        </article>
+      </div>
+      <div class="models">
+        <svg class="icon icon-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 6h5m5 0h8M3 18h9m5 0h4"/><circle cx="10.5" cy="6" r="2.5"/><circle cx="14.5" cy="18" r="2.5"/></svg>
+        <p>Set a model and fallback for each role and workload. Override the lead in any chat.</p>
+        <a class="jump" href="help/models.html#set-up-the-four-workloads">Model presets <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+      </div>
+    </section>
+    <section class="replay" id="sprint" aria-labelledby="sprint-title">
+      <div class="wrap">
+        <div class="story">
+          <div class="eyebrow">Sprint replay &nbsp;/&nbsp; Subfloor Manager</div>
+          <h2 id="sprint-title">One session ID.<br> Two different repos.</h2>
+          <p>A usage dashboard dropped 12,000 tokens when two projects shared a session ID.</p>
+          <p>The reviewer sent the change back to DEV. Live drive ran the same browser check again and confirmed all 48,000 tokens were counted.</p>
+          <a class="jump" href="examples/sprint-sample.html">Open the full sprint report <svg class="icon icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+        </div>
+        <div class="evidence">
+          <div class="rounds" role="group" aria-label="Review round">
+            <button type="button" aria-pressed="true" data-round="1">01 &nbsp; First build</button>
+            <button type="button" aria-pressed="false" data-round="2">02 &nbsp; Repair</button>
+          </div>
+          <figure id="round-1">
+            <a href="examples/sprint-sample.html#round-1"><img src="examples/round-1.png" alt="The initial dashboard misses a session shared across projects" loading="lazy" decoding="async" width="940" height="440"></a>
+            <figcaption class="failed"><svg class="icon icon-cross" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m9 9 6 6m0-6-6 6"/></svg> <span>Changes requested</span> <span>3 sessions · 36,000 tokens</span></figcaption>
+          </figure>
+          <figure id="round-2" hidden>
+            <a href="examples/sprint-sample.html#round-2"><img src="examples/round-2.png" alt="The repaired dashboard counts both projects independently" loading="lazy" decoding="async" width="940" height="440"></a>
+            <figcaption class="passed"><svg class="icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m7.5 12 3 3 6-6"/></svg> <span>Approved</span> <span>4 sessions · 48,000 tokens</span></figcaption>
+          </figure>
+        </div>
+        <p class="source">Based on <a href="https://github.com/jedbjorn/subfloor/pull/1842">Subfloor v1 Sprint #38, work unit #171 <svg class="icon icon-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>. Simulated roles and sample data in Next, with real local checks and browser captures.</p>
+      </div>
+    </section>
+    <section class="wrap download" id="download" aria-labelledby="download-title">
+      <div>
+        <div class="eyebrow">Linux x86_64 &nbsp;/&nbsp; v0.3.3</div>
+        <h2 id="download-title">Try it on one repo.</h2>
+        <p>Start a separate trial on a trusted Linux machine. It uses its own database and your real files and provider accounts.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/jedbjorn/subfloor-next/releases/download/v0.3.3/subfloor-next-0.3.3-linux-x86_64.tar.gz"><svg class="icon icon-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg> Download .tar.gz</a>
+          <a class="jump" href="https://github.com/jedbjorn/subfloor-next/releases/download/v0.3.3/subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256">SHA-256 checksum <svg class="icon icon-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg></a>
+        </div>
+        <div class="needs"><a href="help/start.html#run-the-app">System requirements</a><span>·</span><a href="https://github.com/jedbjorn/subfloor-next/releases/tag/v0.3.3">Release notes</a></div>
+      </div>
+      <div class="quickstart">
+        <div class="switch" aria-label="Trial client" role="group">
+          <button type="button" aria-pressed="true" data-command="desktop"><svg class="icon icon-screen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg> Tray app</button>
+          <button type="button" aria-pressed="false" data-command="browser"><svg class="icon icon-browser" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20M6 5.5h.2M9 5.5h.2"/></svg> Browser</button>
+          <button id="copy" aria-label="Copy trial commands" title="Copy trial commands" hidden><svg class="icon icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg> <span aria-live="polite">Copy</span></button>
+        </div>
+        <p>Save both files in the same folder. From that folder, run</p>
+        <pre tabindex="0"><code id="commands">sha256sum -c subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256 &amp;&amp;
+tar -xzf subfloor-next-0.3.3-linux-x86_64.tar.gz &amp;&amp;
+cd subfloor-next-0.3.3-linux-x86_64 &amp;&amp;
+./scripts/subfloor trial<span id="suffix"> desktop</span></code></pre>
+        <p id="tip" aria-live="polite">Choose <b>Check connections</b>, sign in and add an existing repo. Try a read-only question first.</p>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap footer">
+      <div>
+        <a class="brand" href="#top"><img src="mark.svg" width="28" height="28" alt="">Subfloor <span>Next</span></a>
+        <a href="https://github.com/jedbjorn/subfloor-next/blob/main/LICENSE">Apache 2.0</a>
+      </div>
+      <div>
+        <h3>Get started</h3>
+        <a href="help/start.html#run-the-app">Install and update</a>
+        <a href="help/workspace.html">Workspace and chats</a>
+        <a href="help/desktop.html">Linux tray app</a>
+        <a href="help/admin.html#transfer-v1-project-knowledge">Migrate from v1</a>
+      </div>
+      <div>
+        <h3>Guides</h3>
+        <a href="guide/index.html">Feature guide</a>
+        <a href="help/delivery.html">Delivery and review</a>
+        <a href="help/admin.html">Admin and DevOps</a>
+        <a href="help/tailscale.html">Tailscale and devices</a>
+      </div>
+      <div>
+        <h3>Project</h3>
+        <a href="https://github.com/jedbjorn/subfloor-next">GitHub <svg class="icon icon-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="https://github.com/jedbjorn/subfloor-next/issues">Report an issue <svg class="icon icon-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
+        <a href="help/verification.html">Verification results</a>
+        <a href="guide/index.html#checklist">Feature checklist</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

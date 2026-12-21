@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Subfloor Next • Activity preview</title>
+<style>
+svg.svelte-jg15rz { flex: 0 0 auto; width: 44px; height: 44px; display: block; }
+.compact.svelte-jg15rz { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  .plate.svelte-jg15rz, .glint.svelte-jg15rz { animation: svelte-jg15rz-lift 2.6s ease-in-out var(--delay) infinite; }
+  .glint.svelte-jg15rz { animation-name: svelte-jg15rz-sweep; }
+  .paused.svelte-jg15rz .plate:where(.svelte-jg15rz), .paused.svelte-jg15rz .glint:where(.svelte-jg15rz) { animation-play-state: paused; }
+}
+@keyframes svelte-jg15rz-lift {
+  0%, 68%, 100% { transform: translateY(0px); }
+  30% { transform: translateY(-5px); }
+}
+@keyframes svelte-jg15rz-sweep {
+  0%, 6% { transform: translate(0px); }
+  56%, 100% { transform: translate(91px); }
+}
+*{box-sizing:border-box}
+body{margin:0;display:grid;min-height:100vh;min-height:100svh;place-items:center;padding:clamp(16px,4vw,36px);
+font:15px/1.5 system-ui,sans-serif;background:var(--canvas);color:var(--ink);color-scheme:dark;accent-color:var(--accent);
+--ink:#ebebf0;--accent:#7cb2ff;--muted:#a2a3b2;--edge:#34343e;--canvas:#101013;--panel:#1a1a1f;--select:#202c40;--blue-edge:#344967}
+body:has(#light:checked){color-scheme:light;--ink:#1b2030;--accent:#205eba;--muted:#59647a;--edge:#dce0ea;--canvas:#f5f6fa;--panel:#fff;--select:#e9f1ff;--blue-edge:#b7cff5}
+main{width:min(100%,560px);min-width:0}
+header,footer,.brand,.caps,.pause,.exampleBox{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+header{margin-bottom:40px}
+.brand{font-size:18px;font-weight:650;letter-spacing:-.6px}
+.brand b{color:var(--muted);font-weight:450}
+label{cursor:pointer;min-height:36px;font-size:13px}
+input{margin:0;flex:none}
+header label,footer label{color:var(--muted)}
+h1,p,fieldset{margin:0}
+h1{font-size:26px;letter-spacing:-.85px}
+.hint{color:var(--muted);margin:7px 0 25px;font-size:14px}
+.speech{display:grid;gap:20px}
+.user{border:1px solid var(--blue-edge);background:var(--select);border-radius:12px 4px 12px 12px;padding:12px 16px;justify-self:end;max-width:90%;font-size:14px}
+.exampleBox{border:1px solid var(--edge);background:var(--panel);border-radius:4px 12px 12px 12px;padding:14px 18px;gap:16px;min-height:106px;width:min(100%,410px);flex-wrap:nowrap}
+.icon{display:grid;place-items:center;color:var(--accent);min-width:60px}
+.icon svg.thinking{width:60px;height:60px}
+.icon .lucide{width:32px;height:32px}
+.exampleBox strong{color:var(--accent);font-weight:600}
+.exampleBox p{color:var(--muted);margin-top:3px;font-size:14px}
+fieldset{border:0;display:flex;flex-wrap:wrap;gap:6px;margin-top:30px;padding:0}
+legend{text-transform:uppercase;letter-spacing:1.6px;font-size:11px;font-weight:650;color:var(--muted);padding:0 0 10px}
+.choice{position:relative;display:grid;flex:1}
+.choice input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.choice span{display:grid;place-items:center;font-weight:500;min-width:57px;padding:0 8px;border:1px solid var(--edge);border-radius:8px}
+.choice input:checked + span{background:var(--select);border-color:var(--blue-edge);color:var(--accent)}
+.choice input:hover + span{border-color:var(--blue-edge)}
+.choice input:focus-visible + span{outline:2px solid var(--accent);outline-offset:3px}
+footer{color:var(--muted);margin-top:22px;border-top:1px solid var(--edge);padding-top:12px;gap:4px 18px;font-size:13px}
+.reduced,.example,.icon .lucide{display:none}
+main:has(#planning:checked) .planning {display:block}
+main:has(#development:checked) .development {display:block}
+main:has(#checking:checked) .checking {display:block}
+main:has(#driving:checked) .driving {display:block}
+main:has(#review:checked) .review {display:block}
+main:has(#repair:checked) .repair {display:block}
+main:has(#concluding:checked) .concluding {display:block}
+main:has(#checking:checked) .lucide-terminal,main:has(#driving:checked) .lucide-monitor-play{display:block}
+main:has(#checking:checked,#driving:checked) svg.thinking{display:none}
+main:has(#pause:checked) svg *{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.pause{display:none}.reduced{display:inline}}
+@media(max-width:480px){header{margin-bottom:24px}.exampleBox{gap:12px;padding:12px;min-height:126px}.icon{min-width:44px}.icon svg.thinking{width:44px;height:44px}.choice{flex-basis:21%}}
+</style></head>
+<body><main>
+<header>
+<div class="brand"><svg width="25" height="25" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <path d="M1 23l5-2.5 10 5 10-5 5 2.5-15 7.5z" fill="#4886e1"/>
+  <path d="M1 16l5-2.5 10 5 10-5 5 2.5-15 7.5z" fill="#7cb2ff"/>
+  <path d="M1 9l15-7.5L31 9l-15 7.5z" fill="#a2caff"/>
+</svg>
+<span>Subfloor <b>Next</b></span></div>
+<label class="caps"><input type="checkbox" id="light">Light theme</label>
+</header>
+<h1>Activity preview</h1>
+<p class="hint">The stack lifts while an agent works. Checks and Live drive have their own icons.</p>
+<div class="speech">
+<p class="user">Show the correct total on two-line estimates.</p>
+<div class="exampleBox" aria-live="polite">
+<div class="icon"><svg viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke-linejoin="round" class="thinking svelte-jg15rz"><defs class="svelte-jg15rz"><linearGradient x2=".8" y2="1" class="svelte-jg15rz" id="c1-glass"><stop stop-color="#bfe0ff" class="svelte-jg15rz"></stop><stop offset="1" stop-color="#5296ef" class="svelte-jg15rz"></stop></linearGradient><linearGradient class="svelte-jg15rz" id="c1-light"><stop stop-color="white" stop-opacity="0" class="svelte-jg15rz"></stop><stop offset=".65" stop-color="white" stop-opacity=".5" class="svelte-jg15rz"></stop><stop offset="1" stop-color="white" stop-opacity="0" class="svelte-jg15rz"></stop></linearGradient><clipPath class="svelte-jg15rz" id="c1-cap"><path d="M5 20 32 6.5 59 20 32 33.5Z" class="svelte-jg15rz"></path></clipPath></defs><path d="M6 48 32 35 58 48 32 61Z" fill="#326ac4" opacity=".22" class="svelte-jg15rz"></path><g class="svelte-jg15rz" transform="translate(0 24)"><g class="plate svelte-jg15rz" style="--delay: -440ms;"><path d="M5 20 32 33.5 59 20v4L32 37.5 5 24Z" fill="#204b91" class="svelte-jg15rz"></path><path d="M5 20 32 33.5v4L5 24Z" fill="#326bba" class="svelte-jg15rz"></path><path d="M5 20 32 6.5 59 20 32 33.5Z" class="svelte-jg15rz" fill="#3878d2" stroke="#89c2ff"></path><path d="M32 33.5v4" stroke="#90caff" class="svelte-jg15rz"></path><g class="svelte-jg15rz" clip-path="url(#c1-cap)"><path class="glint svelte-jg15rz" d="M-21 6H5l-10 28h-26Z" fill="url(#c1-light)"></path></g></g></g><g class="svelte-jg15rz" transform="translate(0 12)"><g class="plate svelte-jg15rz" style="--delay: -220ms;"><path d="M5 20 32 33.5 59 20v4L32 37.5 5 24Z" fill="#204b91" class="svelte-jg15rz"></path><path d="M5 20 32 33.5v4L5 24Z" fill="#326bba" class="svelte-jg15rz"></path><path d="M5 20 32 6.5 59 20 32 33.5Z" class="svelte-jg15rz" fill="#61a4ff" stroke="#89c2ff"></path><path d="M32 33.5v4" stroke="#90caff" class="svelte-jg15rz"></path><g class="svelte-jg15rz" clip-path="url(#c1-cap)"><path class="glint svelte-jg15rz" d="M-21 6H5l-10 28h-26Z" fill="url(#c1-light)"></path></g></g></g><g class="svelte-jg15rz" transform="translate(0 0)"><g class="plate svelte-jg15rz" style="--delay: 0ms;"><path d="M5 20 32 33.5 59 20v4L32 37.5 5 24Z" fill="#204b91" class="svelte-jg15rz"></path><path d="M5 20 32 33.5v4L5 24Z" fill="#326bba" class="svelte-jg15rz"></path><path d="M5 20 32 6.5 59 20 32 33.5Z" class="svelte-jg15rz" fill="url(#c1-glass)" stroke="#c1e2ff"></path><path d="M32 33.5v4" stroke="#90caff" class="svelte-jg15rz"></path><path d="M27 15.5 28 21 18 20.5m14 4 9-4.5" stroke="white" stroke-width="2.2" stroke-linecap="round" class="svelte-jg15rz"></path><g class="svelte-jg15rz" clip-path="url(#c1-cap)"><path class="glint svelte-jg15rz" d="M-21 6H5l-10 28h-26Z" fill="url(#c1-light)"></path></g></g></g></svg><svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-terminal lucide-icon" aria-hidden="true"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></svg><svg xmlns="http://www.w3.org/2000/svg" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-monitor-play lucide-icon" aria-hidden="true"><path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"></path><path d="M12 17v4"></path><path d="M8 21h8"></path><rect x="2" y="3" width="20" height="14" rx="2"></rect></svg></div>
+<div class="example planning"><strong>PLN planning </strong><p>PLN is checking the scope and test environment</p></div>
+<div class="example development"><strong>DEV working </strong><p>Updating project files</p></div>
+<div class="example checking"><strong>Checking candidate </strong><p>Running the saved check for REV</p></div>
+<div class="example driving"><strong>Live drive </strong><p>Exercising this candidate on the dev target for REV</p></div>
+<div class="example review"><strong>REV reviewing </strong><p>Inspecting files in the read-only review copy</p></div>
+<div class="example repair"><strong>DEV repair 1 </strong><p>DEV is addressing the findings</p></div>
+<div class="example concluding"><strong>PLN concluding </strong><p>REV approved. Preparing PLN closeout.</p></div>
+</div></div>
+<fieldset>
+<legend>Choose a sprint step</legend>
+<label class="choice"><input type="radio" name="phase" id="planning" ><span>Plan</span></label>
+<label class="choice"><input type="radio" name="phase" id="development" checked><span>Build</span></label>
+<label class="choice"><input type="radio" name="phase" id="checking" ><span>Check</span></label>
+<label class="choice"><input type="radio" name="phase" id="driving" ><span>Drive</span></label>
+<label class="choice"><input type="radio" name="phase" id="review" ><span>Review</span></label>
+<label class="choice"><input type="radio" name="phase" id="repair" ><span>Repair</span></label>
+<label class="choice"><input type="radio" name="phase" id="concluding" ><span>Conclude</span></label>
+</fieldset>
+<footer><span>Offline example · No active run</span>
+<label class="pause"><input type="checkbox" id="pause">Pause motion</label>
+<span class="reduced">Reduced motion</span>
+</footer></main></body></html>

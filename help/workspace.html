@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Workspace · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html" aria-current="page">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section data-current><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="work-with-subfloor" tabindex="-1">Work with Subfloor</h1>
+<h2 id="start-the-server-and-connect-an-account" tabindex="-1">Start the server and connect an account</h2>
+<p><strong>Joining an existing server?</strong> Open its address and accept your <a href="tailscale.html#invite-collaborators">project invitation</a>. Ask its owner about <a href="tailscale.html#connect-a-members-provider-account">your provider account</a>. You can also <a href="tailscale.html#switch-between-shared-servers">switch servers</a>.</p>
+<p><strong>Starting your own server?</strong> Use a trusted Linux dev machine. The account running Subfloor needs Git, PostgreSQL server tools, curl, Python 3, Bubblewrap with user namespaces and the official CLI for each provider you intend to use. The desktop app needs GTK 3, WebKitGTK 4.1, a session D-Bus and a panel with AppIndicator support. To keep an existing installation running, <a href="#try-next-on-two-small-projects">start a separate trial</a>. To replace it, follow the <a href="start.html#updating-an-existing-subfloor-next-installation">upgrade and backup steps</a> first.</p>
+<ol>
+<li>Extract the Linux package to a permanent directory. Run <code>./scripts/subfloor install</code> and open <strong>Subfloor Next</strong> from your applications. For browser access on the server, run <code>./scripts/subfloor start</code> and open <code>http://127.0.0.1:39170</code>. Local access acts as server owner.</li>
+<li>On Welcome, the <strong>Setup guide</strong> opens the public documentation in a browser. Choose <strong>Check connections</strong>. <a href="tailscale.html#pair-the-host-and-use-official-sign-in">Sign in to Codex or Claude Code</a> on the host. Refresh until your chosen provider shows a connection. Keep passwords, tokens and login codes out of chat.</li>
+<li>For a first local project, <a href="#add-a-project">add the repository</a> and ask ADM to prepare its checks. For a shared dev machine, you can start in <strong>DevOps</strong> even before adding a project. Try “Help me connect a Linux dev VM and tell me what you need from me.”</li>
+</ol>
+<p>Leave the server running during unattended work. Closing the desktop window hides it in the tray. The tray icon is blue for the regular app and has a mint top for the trial. An amber dot means <strong>Action needed</strong>. Open the menu for counts or a connection warning. Choose <strong>Check in</strong> for waiting questions across your projects. Choose <strong>Answer in chat</strong> to reply. A waiting lead counts in both <strong>Running</strong> and <strong>Action needed</strong>. Check <strong>Jobs</strong> for failed background commands. Check the host with <code>./scripts/subfloor status</code> in the installation directory.</p>
+<h2 id="try-next-on-two-small-projects" tabindex="-1">Try Next on two small projects</h2>
+<p>Run <code>./scripts/subfloor trial desktop</code> from the extracted Linux package. Use <code>./scripts/subfloor trial install</code> to add <strong>Subfloor Next Trial</strong> to Applications. Closing hides the trial window. Choosing it in Applications restores it.</p>
+<p>For browser access, run <code>./scripts/subfloor trial</code> and open the address it prints. The default is <code>http://127.0.0.1:39171</code>. The trial has its own tray, browser profile for the desktop client and database. Your existing app launcher, tray window and ordinary CLI still point to their configured server. Use <code>./scripts/subfloor trial status</code> to check the trial. Use <code>./scripts/subfloor trial cli</code> in place of <code>./scripts/subfloor cli</code> for commands against that running trial. Quit the trial tray to close that client. When work is idle, <code>./scripts/subfloor trial stop</code> stops it and keeps its data.</p>
+<p>Start with one real change that you know how to verify. Use another project to check what the shared server should remember and what must stay separate. Your files and provider accounts are real. Use a separate clone or pause the old runtime for this project. A task can spend provider usage.</p>
+<ol>
+<li>For the first project, start on Local and ask <a href="admin.html#give-adm-a-setup-goal">ADM</a> to find and prove a check on the current commit. Set <a href="delivery.html#delivery-defaults">Quality</a> for quick and medium work. Ask DEV for a small fix. Check the actual result, open the proof and send a follow-up.</li>
+<li>On the other project, choose the actual dev environment. If it needs a machine, start with <a href="admin.html#give-devops-a-server-goal">DevOps</a>. Ask ADM to verify the target and required <a href="admin.html#test-a-shared-setup">add-ons</a>. Confirm a passing project check before relying on the machine.</li>
+<li>Switch projects while DEV works. Check that project decisions, target and presets stay with their project. On a server you’ve already connected to your phone, open <strong>Check in</strong> there. On a loopback trial, use another browser tab. Try steering a running assignment or answering a question. Your MD Converter style should follow you.</li>
+<li>For a larger test, use Team and <a href="delivery.html#start-a-sprint-from-chat">launch one ready feature from chat</a>. Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.</li>
+</ol>
+<p>If a task feels harder than it did before, keep the prompt, the result you expected and the actual receipt. A screenshot or a short example helps. Keep credentials and raw logs private.</p>
+<p>To continue using those projects, restart the trial from the same directory. To keep the trial data as your regular installation, follow <a href="start.html#keep-using-a-trial-project">Keep using a trial project</a>. It keeps the database at the same path. There is no automatic merge with another server.</p>
+<h2 id="switch-an-existing-project" tabindex="-1">Switch an existing project</h2>
+<p><strong>From original Subfloor.</strong> Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. <a href="admin.html#transfer-v1-project-knowledge">Preview and transfer selected knowledge</a> before starting chats, jobs or sharing. Review the counts and sample a decision, spec and parent feature. Undo is available only while the project remains pristine.</p>
+<p>Set the dev target, account and presets in Next. Recreate any local workflows you still need, including trusted runner setup and useful project skills. Old sessions, background jobs and hooks need separate attention. Only one runtime should direct an active checkout. Move the next project when the checks and review process are satisfactory.</p>
+<p>To return to v1, let active Next work finish or stop it deliberately. Preserve candidate changes, proof and any new decisions you need. Check the repository and worktrees before restarting the original runtime. New work in Next does not sync back automatically.</p>
+<p><strong>From an earlier Next release.</strong> Save drafts and let work finish. From the new directory, run <code>./scripts/subfloor install</code> for the regular app or <code>./scripts/subfloor trial install</code> for a trial. Install closes the matching tray and stops its idle local host and managed database. If it reports active work, wait and retry. Back up the stopped state before opening the app. Follow the <a href="start.html#updating-an-existing-subfloor-next-installation">backup and rollback steps</a>. Never point an old binary at a migrated database.</p>
+<h2 id="switch-projects" tabindex="-1">Switch projects</h2>
+<p>Select the <strong>Subfloor logo</strong> at the top left. Search by name or checkout path, then choose a project. In the same window, returning to a project brings back its last page and selected chat or draft. Save anything important before reloading or quitting.</p>
+<p>The drawer summarizes your work on this server. When several things are happening, the first matching indicator wins.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Indicator</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Yellow exclamation</td>
+<td>An agent needs an answer or a recent issue needs attention. Open <a href="delivery.html#check-in-across-projects">Check in</a> for the exact chat. Check <strong>Jobs</strong> for a failed command and <strong>Review</strong> for integration check results.</td>
+</tr>
+<tr>
+<td>Blue activity</td>
+<td>Work is running or queued. You can switch projects and let it continue.</td>
+</tr>
+<tr>
+<td>Green check</td>
+<td>Work finished successfully within the last 24 hours. Review the result before you deploy.</td>
+</tr>
+<tr>
+<td>No badge</td>
+<td>No current work or recent result to show.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Open the <strong>Status</strong> gauge for the current project's repository. <strong>Repository</strong> opens the linked remote. For a local checkout without a supported web address, choose <strong>Copy path</strong> to copy its path on the server.</p>
+<p>Choose <strong>Global settings</strong> in the drawer to change your theme, Markdown defaults, <a href="models.html#history-and-provider-changes">chat history budget</a> or connections across projects on this server. Use the project's <strong>Settings</strong> tab for model presets, members and skills.</p>
+<h2 id="find-the-right-conversation" tabindex="-1">Find the right conversation</h2>
+<p>In <strong>Chats</strong>, choose a role and select <strong>New chat</strong>. Each chat keeps its own history. Use <strong>Jobs</strong> beside the title for background work. Open the <strong>Status</strong> gauge for your connection and model usage. The server keeps working if you close the app. <strong>Check in</strong> shows active work and questions across your projects. Choose <a href="delivery.html#answer-a-live-question">Answer in chat</a> for a waiting lead or <strong>Reply in chat</strong> if it already stopped.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>What you need</th>
+<th>Where to start</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An explanation or investigation</td>
+<td><strong>Ask</strong> in the relevant role</td>
+</tr>
+<tr>
+<td>A small change</td>
+<td>DEV, then <a href="delivery.html#delivery-defaults">your usual delivery preset</a></td>
+</tr>
+<tr>
+<td>A planned feature</td>
+<td>Discuss it with PLN in Team, then <a href="delivery.html#start-a-sprint-from-chat">launch the sprint</a></td>
+</tr>
+<tr>
+<td>A second opinion</td>
+<td>REV in Team, or <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a></td>
+</tr>
+<tr>
+<td>A working dev target</td>
+<td><a href="admin.html#give-adm-a-setup-goal">ADM → Manage</a> as a project admin</td>
+</tr>
+<tr>
+<td>A shared machine</td>
+<td><a href="admin.html#give-devops-a-server-goal">DevOps</a> as the server owner</td>
+</tr>
+</tbody>
+</table></div>
+<p>Use the model name by the composer for a <a href="models.html#choose-a-lead">one-off change</a>. <strong>Settings → Model presets</strong> is where you set a lasting preference. These choices belong to your account in this project.</p>
+<h2 id="find-an-item-by-number-and-name" tabindex="-1">Find an item by number and name</h2>
+<p>Open <strong>Roadmap</strong> and search for the full number, such as <strong>#2</strong>, or a name. If titles match, compare the numbers. A number stays with the record when its name or stream changes. A revision identifies one save. <strong>Spec #1 · Team filter defaults · revision 2</strong> links to <strong>Feature #2 · Filters / client &amp; region (EU)</strong>.</p>
+<p>An agent can link a saved document or feature in a Markdown reply. Links copied from the address bar can include a chat, draft or stream selection. Opening a supported record link from the reply takes you to the item without carrying that context. Links to files in the reply use the private output viewer.</p>
+<p>Each project numbers its own features, documents, flags, streams and decisions. Specs and docs share one sequence. Keep the project and record type in mind when sharing a number. During <a href="admin.html#transfer-v1-project-knowledge">v1 transfer</a>, use the Next number from the receipt after import.</p>
+<p>Builds and sprints share a private sequence within your project. A job continuation keeps the original assignment number. For a common reference with another member, use the shared feature or spec. Agents receive the number and display name together. If an earlier record lacks its original name, check its history before relying on a newer one.</p>
+<h2 id="add-a-project" tabindex="-1">Add a project</h2>
+<p>The server owner can add a project. Choose <strong>Existing repo</strong> and enter its path on the server. For <strong>New project</strong>, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.</p>
+<p>Coming from original Subfloor? <a href="admin.html#transfer-v1-project-knowledge">Transfer your selected project knowledge</a> before starting a conversation.</p>
+<p><strong>Solo</strong> includes DEV, ADM, direct work and independent Build review. <strong>Team</strong> adds PLN and REV chats and full sprints, even for one person. As a project admin, choose <strong>Settings → General → Project mode → Team → Save changes</strong>. On desktop, select <strong>Solo</strong> at the bottom of the role list to open project settings.</p>
+<p>Choose <strong>Local</strong> to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask <a href="admin.html#give-adm-a-setup-goal">ADM to find and test it</a> after adding the project.</p>
+<h2 id="share-a-project" tabindex="-1">Share a project</h2>
+<p>A project is personal until you add another member. A project admin can invite a specific account in <strong>Settings → Members</strong>. The invited person joins through <strong>Project invitations</strong>. Follow the <a href="tailscale.html#2-connect-people-to-the-server">connection steps</a> if they cannot reach the server.</p>
+<p>Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.</p>
+<h2 id="decisions-and-documents" tabindex="-1">Decisions and documents</h2>
+<p>Use <strong>Decisions</strong> for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under <strong>Roadmap → Edit feature</strong>. A preference for one chat can stay in your request.</p>
+<p>Use <strong>Save to Docs</strong> to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a> before committing to the work.</p>
+<h2 id="ask-an-agent-to-use-the-docs" tabindex="-1">Ask an agent to use the docs</h2>
+<p>Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” For a supported setup action, use <strong>Manage</strong> and say what to configure. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.</p>
+<p>For a specific lookup, put <code>$subfloor-docs</code> and a topic or section on a line of their own. You can add the goal on the next line.</p>
+<pre><code class="language-text">$subfloor-docs admin#live-drive
+Check what this project still needs before I can drive the checkout flow.
+</code></pre>
+<p>All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section of the public Subfloor Next documentation. This works from a shared server as well as a local installation, without a GitHub account. The app supplies only the manual destination, without project records or account information. Project <strong>Docs</strong> holds your own specs and records separately. Looking up instructions grants no new access.</p>
+<p>In new Codex sessions, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. With Claude Code, OpenCode or an older Codex chat, put the lookup in your message. <strong>Continue</strong> can reuse a previous section the server selected for your request. For a different procedure, name the new topic.</p>
+<p>From the Linux installation directory you can read the manual without signing in, starting the server, accessing the internet or spending model usage.</p>
+<pre><code class="language-sh">./scripts/subfloor cli docs
+./scripts/subfloor cli docs &quot;mixed helpers&quot;
+./scripts/subfloor cli docs admin#live-drive
+./scripts/subfloor cli docs --list
+</code></pre>
+<h2 id="skills" tabindex="-1">Skills</h2>
+<p>Type <code>$skill-name</code> in a request to apply an available procedure. For example, include <code>$make-presentation</code> in a Build and describe the audience and result. Open <strong>Settings → Skills</strong> to read the instructions. The completed turn lists which skills were included.</p>
+<p>Project admins can create a skill for everyone or selected members. Choose <strong>Manual</strong> to invoke it by name, or choose <strong>Ask</strong>, <strong>Build</strong>, <strong>Sprint</strong> or <strong>Every prompt</strong> for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.</p>
+<p>Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.</p>
+<h2 id="appearance-and-motion" tabindex="-1">Appearance and motion</h2>
+<p>For light mode, choose <strong>Settings → General → Appearance → App theme → Light</strong>, then <strong>Save preferences</strong>. Choose <strong>Dark</strong> or <strong>System</strong> the same way. The setting follows your account across projects on this server.</p>
+<p>The thinking animation follows the active role. The label tells you whether work is running, waiting or finished. Turn on reduced motion in the operating system to keep the indicator still. Use the sprint board for measured progress and timing.</p>
+<h2 id="md-converter" tabindex="-1">MD Converter</h2>
+<p>Choose <strong>Settings → General → Appearance → MD Converter</strong>. Use <strong>Document</strong> for reading and <strong>Deck</strong> for slides. Choose a style and select <strong>Save preferences</strong>. The same account uses these choices across projects on this server.</p>
+<p>Enable <strong>Open Markdown files from chat directly in MD Converter</strong> if you usually want that view. Otherwise you can open a file normally and choose the converter when you need it. <strong>Quick preview</strong> has separate reading preferences. Opening or styling a Markdown file leaves the original content intact.</p>
+<p>Project documents remain in <strong>Docs</strong>. Run attachments have their own <a href="delivery.html#keep-a-finished-output">retention rules</a>.</p>
+</main>
+  </div>
+</body>
+</html>

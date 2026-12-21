@@ -1,0 +1,197 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fcfcfe, #141417);
+  --ink: light-dark(#171b26, #f3f3f8);
+  --text: light-dark(#363c48, #d2d3df);
+  --dim: light-dark(#616877, #aaaab9);
+  --line: light-dark(#dce0e9, #32323b);
+  --panel: light-dark(#f1f3f7, #1d1d23);
+  --selected: light-dark(#e7effd, #202c40);
+  --accent: light-dark(#1857ac, #87baff);
+  --gap: clamp(18px, 3.8vw, 64px);
+  --bar: 62px;
+  --menu: 0px;
+  font: 16px/1.65 Inter, system-ui, sans-serif;
+  scroll-padding-top: calc(var(--bar) + var(--menu) + 24px);
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box }
+[hidden], summary { display: none }
+body { margin: 0; color: var(--text); background: var(--bg); overflow-wrap: anywhere }
+button, input { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 7px }
+a { color: inherit; text-decoration: none }
+a:hover { color: var(--accent) }
+button, summary { cursor: pointer }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+[tabindex="-1"]:focus { outline: none }
+.skip { position: fixed; top: -150%; left: 10px; padding: 8px; z-index: 3; background: var(--bg) }
+.skip:focus { top: 10px }
+header, details { position: sticky; top: 0; background: var(--bg); z-index: 2 }
+header { border-bottom: 1px solid var(--line) }
+.bar, .layout { max-width: 1330px; margin-inline: auto; padding-inline: var(--gap) }
+.bar, .brand, button { display: flex; align-items: center }
+.bar { gap: 14px; height: calc(var(--bar) - 1px); font-size: .9rem; font-weight: 550 }
+.brand { gap: 5px; margin-right: auto; font-size: 1.15rem; font-weight: 680; color: var(--ink); letter-spacing: -.035em }
+.brand img { margin-right: 4px }
+.brand span { color: var(--dim); font-weight: 450 }
+button { width: 38px; height: 38px; justify-content: center }
+button:hover, nav a:hover { background: var(--panel) }
+.layout {
+  display: grid;
+  grid-template-columns: minmax(245px, 26%) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--gap);
+  padding-top: 32px;
+}
+details { top: calc(var(--bar) + 24px); z-index: 1; border-right: 1px solid var(--line); padding-right: 18px }
+nav, nav input { width: 100% }
+nav { display: flex; flex-direction: column; max-height: calc(100dvh - var(--bar) - 42px); padding: 5px; font-size: .9rem }
+nav input { flex: none; border: 1px solid var(--line); background: var(--panel); padding: 8px 12px; margin-bottom: 14px }
+nav input::placeholder { color: var(--dim) }
+nav a { display: block; padding: 7px 10px; border-radius: 6px; line-height: 1.4 }
+nav a[aria-current] { color: var(--accent); background: var(--selected) }
+.topics { flex: none; font-weight: 570; color: var(--ink); margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line) }
+.sections { position: relative; overflow: auto; scrollbar-width: thin; margin-inline: -5px; padding: 0 5px 5px; scroll-padding-block: 5px }
+section { border-top: 1px solid var(--line); margin-block: 14px 0; padding-top: 14px }
+.topics:not([hidden]) ~ .sections section { margin: 0; border-top: 0; padding: 0 }
+nav h2 { font-size: .7rem; font-weight: 650; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; margin: 0 10px 8px }
+nav .h3 { padding-left: 24px }
+main { max-width: 82ch; min-width: 0; padding: 2px 0 5rem }
+main a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px }
+main a[target=_blank]::after { content: ' ↗'; font-size: .8em }
+main :is(h1,h2,h3), strong, th { font-weight: 640; color: var(--ink) }
+main :is(h1,h2,h3) { line-height: 1.25; letter-spacing: -.026em; margin: 1.65em 0 .58em }
+main h1 { font-size: clamp(1.9rem, 3.3vw, 2.65rem); margin-top: 0; letter-spacing: -.04em }
+main h2 { font-size: clamp(1.4rem, 2.1vw, 1.75rem); border-top: 1px solid var(--line); padding-top: 1.05em }
+main h3 { font-size: 1.18rem }
+li + li { margin-top: .5em }
+ul, ol { padding-left: 1.6em }
+code { font: .9em/1.6 ui-monospace, 'DejaVu Sans Mono', monospace }
+pre, :not(pre) > code { background: var(--panel); border-radius: 5px }
+:not(pre) > code { padding: .1em .28em }
+pre, .table { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; margin: 1.35em 0 }
+pre { padding: 14px 18px }
+table { width: 100%; border-collapse: collapse; font-size: .94rem }
+th { background: var(--panel); text-align: left }
+.align-left { text-align: left }
+.align-right { text-align: right }
+.align-center { text-align: center }
+td, th { padding: 10px 13px; vertical-align: top; min-width: 8em }
+td { border-top: 1px solid var(--line) }
+@media (min-width: 801px) and (min-height: 541px) {
+  .published .topics { max-height: 45dvh; overflow-y: auto; scrollbar-width: thin }
+}
+@media (max-width: 800px), (max-height: 540px) {
+  nav { display: block; overflow: auto; scrollbar-width: thin; scroll-padding-top: 56px }
+  nav input { position: sticky; top: 0; z-index: 1 }
+  .sections { overflow: visible }
+}
+@media (max-width: 800px) {
+  :root { --bar: 54px; --menu: 42px }
+  .layout { display: block; padding-top: 0 }
+  .bar { gap: 8px; font-size: .83rem }
+  .brand { font-size: 1rem }
+  details { top: var(--bar); padding: 0; border-right: none; border-bottom: 1px solid var(--line) }
+  summary { display: list-item; height: calc(var(--menu) - 1px); line-height: var(--menu); font-size: .9rem; font-weight: 550 }
+  nav { max-height: 54dvh; padding-bottom: 12px }
+  nav input { font-size: 1rem }
+  nav a { padding-block: 10px }
+  main { padding-top: 20px }
+  td, th { padding: 9px }
+}
+@media (max-width: 360px) {
+  .brand img { display: none }
+}
+@media print {
+  :root { color-scheme: light !important }
+  header, details, .skip { display: none }
+  .layout { display: block; padding: 0 }
+  pre { white-space: pre-wrap }
+  td, th { min-width: 0 }
+}
+
+/* The public documentation uses the same local typefaces as the landing page. */
+@font-face {
+  font-family: Subfloor Inter;
+  src: url("../fonts/Inter.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Subfloor Mono;
+  src: url("../fonts/JetBrainsMono.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+}
+.public-help {
+  --bg: light-dark(#f8faff, #11151e);
+  --ink: light-dark(#162033, #f3f6fc);
+  --text: light-dark(#344154, #cdd6e3);
+  --dim: light-dark(#5f6e82, #9eacc2);
+  --line: light-dark(#dce4ef, #2b3649);
+  --panel: light-dark(#edf2f9, #1a2231);
+  --selected: light-dark(#e1edff, #192e4e);
+  --accent: light-dark(#1855c6, #8cb8ff);
+  --surface: light-dark(#fff, #151c29);
+  font-family: Subfloor Inter, Inter, system-ui, sans-serif;
+}
+.public-help header { background: var(--surface) }
+.public-help .bar { gap: clamp(12px, 2.4vw, 32px); font-weight: 570 }
+.public-help .bar > a[aria-current] { color: var(--accent) }
+.public-help .bar button { border: 1px solid var(--line); border-radius: 9px }
+.public-help .layout { grid-template-columns: minmax(230px, 264px) minmax(0, 1fr); gap: clamp(24px, 4vw, 70px); padding-top: 40px }
+.public-help details { top: calc(var(--bar) + 32px) }
+.public-help nav { padding-top: 0; max-height: calc(100dvh - var(--bar) - 48px) }
+.public-help .search-wrap { position: relative; flex: none; margin-bottom: 12px }
+.public-help nav input { margin-bottom: 0; height: 42px; border-radius: 8px; padding-right: 35px; background: var(--surface) }
+.public-help kbd { position: absolute; right: 12px; top: 10px; min-width: 22px; border: 1px solid var(--line); border-radius: 4px; color: var(--dim); background: var(--panel); font: 12px/20px Subfloor Mono, monospace; text-align: center; pointer-events: none }
+.public-help .search-wrap:focus-within kbd, .public-help .search-wrap:has(input:not(:placeholder-shown)) kbd { display: none }
+.public-help .topics { padding-inline: 1px; margin-inline: -1px; padding-bottom: 12px }
+.public-help .topic-group + .topic-group { margin-top: 16px }
+.public-help nav h2 { font-size: .68rem; letter-spacing: .085em }
+.public-help nav a { border-radius: 5px; font-size: .85rem }
+.public-help nav a[aria-current] { box-shadow: inset 3px 0 var(--accent); font-weight: 650 }
+.public-help .sections { flex: 1 1 auto }
+.public-help .topics[hidden] + .toc-label,
+.public-help .topics:not([hidden]) ~ .sections h2 { display: none }
+.public-help :is(.topics,.sections) { scrollbar-color: var(--line) transparent }
+.public-help main { padding-top: 0; max-width: 82ch }
+.public-help main h1 { font-size: clamp(2rem, 3.2vw, 2.9rem); font-weight: 700; line-height: 1.15; letter-spacing: -.05em }
+.public-help main h2 { font-weight: 660; letter-spacing: -.03em }
+.public-help main h3 { font-weight: 640 }
+.public-help main :is(h1, h2, h3):target { color: var(--accent) }
+.public-help main a { text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent) }
+.public-help main a:hover { text-decoration-color: var(--accent) }
+.public-help main code { font-family: Subfloor Mono, ui-monospace, monospace }
+.public-help pre { background: var(--surface); padding: 18px 20px; border-radius: 9px }
+.public-help .table { background: var(--surface) }
+.public-help main blockquote { border-left: 3px solid var(--accent); margin: 1.25em 0; padding: 0 1.1em; color: var(--dim) }
+@media (min-width: 801px) and (min-height: 541px) {
+  .public-help .topics { max-height: 48dvh; overflow-y: auto; scrollbar-gutter: stable }
+}
+@media (max-width: 800px), (max-height: 540px) {
+  .search-wrap { position: sticky; top: 0; z-index: 1; background: var(--bg) }
+  .search-wrap input { position: static }
+  .public-help .search-wrap { position: sticky; top: 0; padding-bottom: 4px }
+}
+@media (max-width: 800px) {
+  .public-help .layout { padding-top: 0 }
+  .public-help .bar { gap: 12px }
+  .public-help details { top: var(--bar) }
+  .public-help nav { max-height: 54dvh }
+  .public-help main { padding-top: 28px }
+  .public-help main h1 { font-size: clamp(1.78rem, 6vw, 2.45rem) }
+  .public-help .bar button { flex-shrink: 0 }
+  .public-help nav a { font-size: .9rem }
+}
+@media (max-width: 400px) {
+  .public-help .bar { gap: 9px; font-size: .77rem }
+  .public-help .search-wrap input { padding-right: 12px }
+  .public-help .search-wrap kbd { display: none }
+}
+@media print {
+  .public-help main { padding: 0; max-width: none }
+}

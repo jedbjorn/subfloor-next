@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>API reference · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html" aria-current="page">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section hidden><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section data-current><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-030-client-contract" tabindex="-1">Subfloor Next · 0.3.0 client contract</h1>
+<p>The daemon serves versioned assets and a same-origin HTTP API under <code>/api</code>. Use JSON POSTs unless indicated. IDs are UUID strings except numeric background job IDs and numeric legacy source IDs. Ordinary timestamps are ISO UTC strings, while <code>*_ms</code> values in timing records are integer Unix epoch milliseconds. Errors use <code>{&quot;error&quot;:&quot;message&quot;}</code>. Changes can return 409 for stale revisions or conflicting requests.</p>
+<p>The local loopback API is the server owner. Remote clients use the private Tailscale Serve socket with the authenticated login. Current project membership governs access. Private runs, outputs, timing, jobs and reports require the originating operator as well. See <a href="tailscale.html">Tailscale</a> and <a href="delivery.html">delivery</a>. The API and project IDs belong to one selected server.</p>
+<h2 id="stable-item-references" tabindex="-1">Stable item references</h2>
+<p>Use the UUID for identity and authorization. Show the type, human number and display name together. For example, <strong>Spec #1 · Count sessions per project · revision 1</strong> belongs to <strong>Feature #1 · Subfloor Manager · Token analytics</strong>. Numbers are positive and stable within their scope. Treat unknown historical values as unavailable.</p>
+<ul>
+<li>Each project has separate sequences for streams, features, documents, flags and decisions. Specs and docs share one sequence. The short decision title comes from the first line of the ruling. An active decision can include <code>previous</code> for the one it supersedes. A feature can include <code>decision_refs</code> even for linked decisions outside the main state window.</li>
+<li>A saved document’s <code>feature_ref</code> identifies its current parent. Prior document versions and saved spec reviews use the reference captured with that version. A split proposal identifies its stream at launch. A reference is <code>{id,number,title}</code>. Stream records use <code>name</code>. Render all text as data.</li>
+<li>Builds and sprints use one sequence per project and operator. Their private <code>work_ref</code> identifies the root run, including on a job continuation. An ordinary Ask has no work number. Scoped runs can carry <code>feature_ref</code> from launch, including Ask. Both references can also appear on conversation summaries, Check in, the sprint board and private timing records. They do not authorize a lookup across operators.</li>
+<li>Detailed delivery turns can include <code>delivery_documents</code> with <code>spec</code> and <code>doc</code>, and <code>delivery_flags</code>. Use the original published titles, plus the frozen spec revision. Migrated rows may lack an original title or a historical parent. The private HTML report pairs the sprint number with the frozen spec title so the export can omit private prompt text.</li>
+<li>Recent model usage for a named unit can include <code>unit_title</code> beside the <code>unitN</code> step. A maintenance item or latest event linked to a known assignment can include its <code>work_ref</code>. Only matched alerts with recorded facts can supply the latest event’s package and ecosystem.</li>
+</ul>
+<h2 id="state-and-conversations" tabindex="-1">State and conversations</h2>
+<p><code>GET /api/project-badges</code> returns one value per accepted project membership, keyed by project UUID. In descending priority the values are <code>attention</code>, <code>running</code>, <code>finished</code> and <code>idle</code>. Results cover the signed-in operator. Unresolved questions persist until answered or set aside. Recent failures and completions use a 24-hour window. The client requests this summary while the project drawer is open.</p>
+<p><code>GET /api/projects/{id}/repository</code> returns <code>{&quot;url&quot;: string | null}</code> to members. A configured GitHub repository takes precedence over a supported Git origin. The host reads only local repository metadata. The URL excludes user information, query and fragment. If the result is null, use the project's checkout path from state.</p>
+<p><code>GET /api/state?project={id}&amp;conversation={id}&amp;review={run_id}</code> accepts optional selectors. It defaults to the first accessible project and most recently updated conversation. The selected conversation returns up to 50 runs oldest first. <code>review</code> can retrieve a specific authorized run via <code>linked_run</code> outside the current page. <code>GET /api/conversations/{id}/turns?before={run_id}</code> fetches the previous 50 turns in chronological order.</p>
+<p>Open one <code>WS /api/events</code> connection per page. Refetch selected state on <code>refresh</code> and after reconnect. A login that loses access to the server receives <code>access-changed</code> and disconnects. Membership removal can invalidate one project while leaving access to other projects intact.</p>
+<p>Optionally send the text <code>activity</code> on connection. The server then also sends two kinds of notification. Neither contains identifiers or message content.</p>
+<ul>
+<li><code>activity</code> tells the owner's clients that the active run's text may have changed. Read <code>GET /api/runs/{id}/activity</code> for the running assignment, identified by the run itself or the conversation’s <code>running_id</code>. This returns only <code>id</code>, <code>conversation_id</code>, <code>input_open</code>, <code>progress</code> and <code>live_message</code>. The caller must still own the run and belong to the project. Refresh full state on a mismatch or if the run has stopped.</li>
+<li><code>revalidate</code> signals an access change or a missed event. Discard outstanding reads and request fresh state before displaying newer activity.</li>
+</ul>
+<pre><code class="language-ts">type Kind = 'ask' | 'build' | 'sprint'
+type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
+type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
+type Project = {
+  id:string, name:string, path:string, mode:'solo'|'team', role:'admin'|'user', shared:boolean,
+  dev:string, machine_id:string, environment_revision:number, verify:string, live_drive:string,
+  plan_revision:number, active_jobs:number
+}
+type Thread = { id:string, title:string, updated_at:string, role:Role, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
+type State = {
+  server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
+  projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
+  conversations:Thread[], conversation_id:string|null, runs:Run[], linked_run:Run|null,
+  sprints:Run[], mini_sprints:Run[], decisions:object[], preferences:Preferences
+}
+type Preferences = {
+  profile:string, style:string, theme:'Light'|'Dark'|'System', history_kib:64|128|256|512,
+  converter_profile:'doc'|'deck', converter_style:string, converter_direct:boolean
+}
+type Run = {
+  id:string, request_id:string|null, conversation_id:string, kind:Kind, feature_id:string|null,
+  status:Status, created_at:string, finished_at:string|null, progress:string, live_message:string,
+  prompt:string, answer:string, diff:string, diff_truncated:boolean, verification:string, question?:string, questions?:LiveQuestion[],
+  provider:'codex'|'claude'|'opencode', workload:string|null, model:string|null, effort:string|null,
+  model_override:boolean, lead_policy:{primary:Lead,fallback:Fallback}|null, route_reason:string|null,
+  skills:string[], cached_input_tokens:number|null, context_stats:object|null,
+  worktree:string, worktree_may_be_newer:boolean, git_handoff?:boolean, dev:string, machine_id:string,
+  environment_revision:number, verify:string, packs:string[], cancel_requested:boolean,
+  input_open:boolean, inputs:LiveInput[], delivery:Delivery|null, timing:Timing|null,
+  outputs:Output[], jobs:JobSummary[], wake_on_jobs:boolean,
+  job_wake:'off'|'pending'|'queued'|'skipped', job_parent:string|null,
+  job_followup:Pick&lt;Run,'id'|'status'|'progress'|'input_open'|'live_message'|'timing'|'cancel_requested'&gt;|null
+}
+</code></pre>
+<p><code>sprints</code> and <code>mini_sprints</code> each return up to 50 parent assignments of their kind, prioritizing pending wakes, active and blocked work before finished work. Board records omit or truncate large fields, including prompt, reply, diff, findings, verification and drive logs. Use the private run for exact details. Ask has no timing projection. Automatic job follow-ups are represented with the source run.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Request and result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET <code>/status</code></td>
+<td><code>{running:number,action_needed:number}</code> for the operator's active/attention counts, including jobs.</td>
+</tr>
+<tr>
+<td>GET <code>/check-in</code></td>
+<td>Returns <code>{questions,active,recent,totals}</code> for the operator’s latest turns across current memberships. The server owner also receives their private DevOps turns before or after creating a project. Each list has up to 100 entries with run, project and conversation IDs, project name, title, role, kind, status, progress, optional question, update time and cancellation request. For <code>role=OPS</code>, <code>project_id</code> and <code>project_name</code> are absent. Use the <code>conversation_id</code> with <code>/ops</code>. The totals cover all matches. Recent issues cover the last 24 hours.</td>
+</tr>
+<tr>
+<td>POST <code>/runs/{id}/set-aside</code></td>
+<td><code>{}</code> hides this operator’s stopped question on the named run, including an owner’s OPS turn. Idempotent. It keeps the original message and does not affect a newer question or dispatch work.</td>
+</tr>
+<tr>
+<td>GET <code>/questions</code></td>
+<td>Lists this operator’s pending live questions with project, conversation and server time. <a href="#live-questions">Answering a live question</a> keeps the original assignment.</td>
+</tr>
+<tr>
+<td>POST <code>/runs/{id}/questions/{batch}</code></td>
+<td>Submit one answer group or skip the group, with an idempotency key.</td>
+</tr>
+<tr>
+<td>POST <code>/projects</code></td>
+<td>Server owner. <code>{path,name?,mode?,create?,verify?,target_id?,registration?}</code>. Absolute existing repository path or explicit creation in a missing directory. Defaults to Solo and Local. Returns the project.</td>
+</tr>
+<tr>
+<td>POST <code>/projects/{id}</code></td>
+<td>Project admin. <code>{name,mode,verify,environment_revision?,dev?}</code>. The environment editor handles registered targets. Returns updated project.</td>
+</tr>
+<tr>
+<td>POST <code>/preferences</code></td>
+<td>Partial <code>Preferences</code> changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent.</td>
+</tr>
+<tr>
+<td>GET <code>/projects/{id}/members</code></td>
+<td>Admin roster including invitations and current members.</td>
+</tr>
+<tr>
+<td>POST <code>/projects/{id}/members</code></td>
+<td>Admin only `{login,role:'admin'</td>
+</tr>
+<tr>
+<td>POST <code>/invitations/{id}</code></td>
+<td>Invitee `{action:'join'</td>
+</tr>
+<tr>
+<td>POST <code>/runs/{id}/cancel</code></td>
+<td><code>{}</code> requests cancellation.</td>
+</tr>
+<tr>
+<td>GET <code>/runs/{id}/patch</code></td>
+<td>Cumulative Git patch for latest saved candidate. <code>?round=1</code> etc chooses an individual reviewed candidate (one-based).</td>
+</tr>
+<tr>
+<td>GET <code>/runs/{id}/bundle</code></td>
+<td>Download the approved final candidate as <code>subfloor-{id}.bundle</code> when the full run has <code>git_handoff:true</code>. The branch <code>refs/heads/subfloor-reviewed</code> has the final round's tree and requires its base commit. No round selector or remote operation. Access requires the original operator and active project membership. See <a href="delivery.html#take-an-approved-result-into-git">Git instructions</a>.</td>
+</tr>
+<tr>
+<td>GET <code>/outputs/{id}</code></td>
+<td>Authorized media/Markdown/HTML download with range support for media. Expired bytes return 410.</td>
+</tr>
+<tr>
+<td>GET <code>/projects/{id}/outputs</code></td>
+<td>A page of the caller's live files in this project, with personal totals and upcoming expiry.</td>
+</tr>
+<tr>
+<td>POST <code>/outputs/{id}/keep</code></td>
+<td>Preserve a finished private output or release an existing hold.</td>
+</tr>
+<tr>
+<td>GET <code>/outputs/usage</code></td>
+<td>Host owner only. Aggregate bytes and ceilings across projects.</td>
+</tr>
+<tr>
+<td>POST <code>/outputs/disk</code></td>
+<td>On-demand disk report for the local server owner. Include a project ID for the owner’s largest worktrees there.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="submit-work-and-select-models" tabindex="-1">Submit work and select models</h2>
+<p><code>POST /api/projects/{id}/runs</code> returns <code>{id,conversation_id}</code>. With the optional request header <code>X-Subfloor-References: 1</code> the receipt also supplies known <code>work_ref</code> and <code>feature_ref</code> values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. <code>conversation_id:null</code> opens a new chat. Only DEV can Build or Sprint, and Sprint requires Team mode. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.</p>
+<pre><code class="language-ts">type Lead = {provider:'codex'|'claude'|'opencode', model:string|null, effort:string|null}
+type Fallback = Lead &amp; {allow_unknown:boolean}
+type BuildSlot = 'quick'|'medium'|'big'
+type DeliveryPolicy = {
+  review:boolean, repairs:0|1|2, live_drive:boolean, max_units:1|2|3|4|5, helpers:BuildSlot[]
+}
+type DeliveryDefaults = Record&lt;BuildSlot,DeliveryPolicy&gt; &amp; {
+  grant:string, sprint:DeliveryPolicy|null
+}
+type Selection = {
+  workload:'question'|'quick'|'medium'|'big', provider?:Lead['provider'], model?:string|null,
+  effort?:string|null, expected_provider?:Lead['provider'], expected?:Lead,
+  expected_fallback?:Fallback|null, continue_from?:string
+}
+type RunRequest = {
+  request_id?:string, conversation_id?:string|null, prompt:string, kind:Kind, role?:Role,
+  feature_id?:string, selection?:Selection, reviewer?:Selection, planner?:Selection,
+  setup?:boolean, spec_review?:{ document_id:string, revision:number },
+  launch?:{project:string, user:string, grant:string, timeout_seconds:number,
+           expected:DeliveryPolicy|null, override?:boolean, from_run?:string} |
+          {use_current:true, drive?:boolean},
+  sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
+             {number:number, use_current:true},
+  mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
+  live_drive?:boolean, repairs?:0|1|2, max_units?:1|2|3|4|5, wake_on_jobs?:boolean,
+  expected_environment_revision?:number, expected_plan_revision?:number
+}
+</code></pre>
+<p>An optional <code>request_id</code> binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.</p>
+<p>A reviewer requires a saved check. Reviewed assignments default to one grouped repair. Without Live drive, <code>repairs</code> can be 0, 1 or 2. <code>planner</code> requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit <code>repairs</code> for the default. An explicit zero with <code>live_drive:true</code> is rejected before queueing. <code>wake_on_jobs</code> requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See <a href="delivery.html">delivery options</a>.</p>
+<p><code>max_units</code> defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most <code>max_units + 3 + 2 * repairs</code> role turns.</p>
+<p>Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send <code>continue_from</code> with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use host defaults. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the personal history budget. Native sessions resume when compatible.</p>
+<ul>
+<li><code>GET /models</code> reads host lead defaults, recent usage and the operator's last provider readings. <code>POST /models/refresh {}</code> probes that operator's Codex account. It starts no model generation. The POST returns <code>{ok:true,family_refresh}</code>. GET includes the most recent explicit receipt or null. A receipt contains <code>checked_at</code>, <code>catalog_available</code>, <code>following</code>, <code>held</code> and <code>changed</code> with <code>{project,name,role,workload,slot,before,after,effort}</code> per update. It covers the caller's enrolled presets across current project grants. A quota probe at launch leaves the catalog and receipt alone.</li>
+<li><code>GET /state</code>, <code>GET /connections</code> and <code>GET /models</code> also include <code>opencode</code>. This is null when disabled, otherwise <code>{status:&quot;configured&quot;|&quot;unavailable&quot;,models:string[]}</code> for the current operator. Use an explicit selection such as <code>{&quot;workload&quot;:&quot;quick&quot;,&quot;provider&quot;:&quot;opencode&quot;,&quot;model&quot;:&quot;office/fast&quot;}</code>. DEV and ADM can use this route. ADM on Manage keeps the same read-only file tools. Select one listed model, no effort, no fallback, no job wake and at most one DEV work unit. REV and PLN still require Codex or Claude Code. See <a href="models.html#configure-opencode">manual configuration</a>.</li>
+<li><code>POST /projects/{id}/presets</code> uses <code>{role,workload,provider,model,effort,fallback?:Fallback|null,follow_latest?:boolean}</code> to save the authenticated member's per-project preset. To enroll or edit a <a href="models.html#follow-the-latest-compatible-model">followed model</a>, include <code>preview</code> with the inspected choices and <code>follow_latest</code> on the top-level preset. It applies to the Codex primary or the Codex alternate. <code>continue_from</code> refers to previous chat selection, while a new workload uses the current preset. Reserve routing takes place before authorized model dispatch. See <a href="models.html">models</a> for unknown and stale readings.</li>
+<li><code>POST /projects/{id}/presets/fill</code> takes <code>{preview:{project,user,presets},additions}</code>. Use <code>project_id</code>, <code>user</code> and <code>presets</code> from the last state as the preview. The additions must cover exactly the missing role and workload combinations. The host checks membership, rejects a changed preview with 409 and inserts all new choices atomically. New fallbacks require <code>allow_unknown:false</code>. Added choices start with following off. The response is <code>{added:number}</code>, including zero on exact replay. The single-preset endpoint also accepts <code>preview</code> to guard the edited slot against concurrent changes.</li>
+</ul>
+<h3 id="personal-delivery-settings" tabindex="-1">Personal delivery settings</h3>
+<p><code>GET /api/state</code> includes <code>delivery_defaults</code> for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate <code>sprint</code> slot starts as null. A saved sprint uses PLN and REV and can authorize up to five DEV units. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with <code>live_drive:true</code> requires review and a positive repair allowance. The CLI's one-off <code>--live-drive</code> includes one repair if the saved non-drive sprint specified zero.</p>
+<p>Use <code>POST /api/projects/{id}/delivery-defaults</code> with <code>{project,user,expected,defaults}</code>. Send the original and new complete <code>DeliveryDefaults</code> with the same membership identifier. Treat <code>grant</code> as an opaque value from state. A successful response is <code>{ok:true}</code>. An identical retry is safe. A concurrent change can return 409. Save only intentional defaults. Picking a model for this conversation, removing a review for one Build or answering a question leaves this endpoint untouched.</p>
+<p>For browser submissions, send <code>launch</code> alongside the ordinary work options and a fresh <code>request_id</code>. Include the actual role, each selected role's lead and fallback preview, and the appropriate environment and plan revisions. Send <code>launch.expected</code> with the original selected policy, including null for Ask or an untouched sprint. For an existing conversation, include <code>launch.from_run</code> with its most recent idle run. The separate source chat for a numbered feature is bound by <code>sprint_go.from_run</code>. A one-off delivery change sets <code>launch.override:true</code>. The host still checks the preview, role access, current model choices, scope and dev requirements. A supplied helper list authorizes those choices for the assignment only. A changed draft needs a fresh submission. Retry a lost receipt with its original payload.</p>
+<p>The local CLI can use <code>launch:{use_current:true}</code> on a new Build or numbered sprint to resolve current personal settings during admission. A sprint can additionally set <code>drive</code> explicitly. Requests without <code>launch</code> keep their previous behavior. Admin setup, special review and planning requests and automatic work use their own explicit controls.</p>
+<h3 id="manage-project-dev-setup" tabindex="-1">Manage project dev setup</h3>
+<p>Use the <a href="admin.html#give-adm-a-setup-goal">ADM Manage workflow</a> with <code>setup:true</code>, <code>kind:&quot;ask&quot;</code>, an explicit <code>request_id</code> and either <code>role:&quot;ADM&quot;</code> or an existing ADM conversation. Current admin membership is required. Omit <code>setup</code> for a read-only question. The server binds the initiating membership grant on enqueue. A change of role or removal and rejoining invalidates the grant. Use <code>setup</code> from the last conversation or turn to distinguish modes. A lost acknowledgment uses the same retry protocol as ordinary chat.</p>
+<p>A fresh inventory and one-use turn identity bound the available actions. The host checks the final typed proposal independently of the model. Advice has no effects. The setup path can register and attach an authorized target for an owner, test proposed checks and packs on committed HEAD and save settings only after success. The result uses the ordinary turn status, answer and progress fields. Partial receipts are retained. A client cannot supply an operation object to the chat API to bypass authorization or use the agent as a general host shell.</p>
+<h3 id="server-devops" tabindex="-1">Server DevOps</h3>
+<p>The <a href="admin.html#give-devops-a-server-goal">owner's OPS conversation</a> is independent of projects. It uses the same queue and has no repository. The owner can use it with an empty project list.</p>
+<ul>
+<li><code>GET /api/ops</code> returns the default <code>choice</code> for new chats, conversation summaries, selected <code>conversation_id</code> and recent <code>turns</code>. Select a conversation by query parameter <code>conversation_id</code>. Add <code>before</code> with a run UUID to request older turns.</li>
+<li><code>POST /api/ops/runs</code> takes <code>{prompt,request_id,conversation_id?,choice?,save_choice?,expected_choice?,expected_default?}</code> and returns <code>{id,conversation_id}</code>. A choice has <code>provider</code> set to <code>codex</code> or <code>claude</code>, optional <code>model</code> and <code>effort</code>. An existing chat continues its last lead. A supplied choice overrides it. Only <code>save_choice:true</code> changes the default for new chats. The expectation fields protect the choices shown by a client. Reuse an identical submission with the original request UUID after a lost response.</li>
+<li><code>POST /api/runs/{id}/cancel</code> uses the ordinary cancellation path. OPS has no project conversation entry, steering channel or live model text. Follow the run status and read the returned answer and operation receipts.</li>
+</ul>
+<h3 id="launch-a-numbered-feature" tabindex="-1">Launch a numbered feature</h3>
+<p>Each card in <code>GET /api/projects/{id}/plan</code> has a stable, positive <code>number</code> within this project. See <a href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>. Only a structured <code>sprint_go</code> submission starts this action. The host builds the request from the saved title, summary and criteria. It never interprets Ask text as a command.</p>
+<p>Use a fresh <code>request_id</code>, <code>kind:&quot;sprint&quot;</code>, <code>role:&quot;DEV&quot;</code>, <code>conversation_id:null</code> and <code>prompt:&quot;&quot;</code>. A browser preview binds the number and feature UUID, user and timeout from state, project plan and environment revisions and the three expected big workload selections. Include <code>from_run</code> for the latest run in an idle source chat. Send each displayed allowance and the <a href="#personal-delivery-settings">personal launch policy</a>. Earlier clients omitting <code>launch</code> specify <code>repairs:1</code>, one unit and optional <code>live_drive</code>. The CLI variant uses the current choices in the same transaction. Omit the feature UUID, revisions and role selections with <code>use_current:true</code>. A fresh request for a feature with an active sprint is rejected. An exact retry with the same request ID returns the existing receipt.</p>
+<h3 id="optional-mixed-helpers" tabindex="-1">Optional mixed helpers</h3>
+<p>For one DEV Build with a Codex lead, include <code>request_id</code>, a pinned selection with <code>expected</code> and one to three distinct <code>mixed_helpers</code> slots. Each choice must match a saved DEV workload in the same project and login. The primary and alternate must use Codex or Claude Code. The lead cannot have automatic fallback or <code>wake_on_jobs</code> in this mode. Omit the field for ordinary work.</p>
+<p>The operator's run includes <code>mixed_helpers:{choices,calls}</code>. Each call carries <code>workload,phase,status,provider,model,effort,reason,input_tokens,output_tokens</code>. Its phase is <code>lead</code>, <code>repair</code> or <code>repair2</code>. Status is <code>running</code>, <code>complete</code>, <code>held</code>, <code>failed</code> or <code>cancelled</code>. The receipt omits the private excerpt and answer. See <a href="models.html#consult-other-models-during-a-build">limits and session behavior</a>.</p>
+<h2 id="live-questions" tabindex="-1">Live questions</h2>
+<p>The full conversation carries each run’s question history. Check in and the active conversation summary use <code>live_question_id</code> for a pending question. Check in also gives the first prompt and <code>expires_ms</code>. Use the live endpoint only while that batch is pending. A stopped lead uses the separate final-question path.</p>
+<pre><code class="language-ts">type QuestionField = {
+  header:string, question:string, options:{label:string,description:string}[],
+  multiple:boolean, custom:boolean, min:number, max:number
+}
+type Answer = {choices:number[], text:string}
+type LiveQuestion = {
+  id:string, run_id:string, role:Role, provider:string,
+  stage:string|null, round:number|null, unit:number|null,
+  status:'pending'|'submitted'|'sent'|'skipped'|'expired'|'interrupted',
+  fields:QuestionField[], answers:Answer[]|null,
+  created_ms:number, expires_ms:number, submitted_ms:number|null, sent_ms:number|null
+}
+</code></pre>
+<p><code>GET /api/questions</code> adds <code>project_id</code>, <code>project_name</code>, <code>conversation_id</code>, <code>title</code>, <code>kind</code>, <code>server_ms</code> and nullable <code>work_ref</code>, <code>feature_ref</code> and <code>unit_ref</code>. The last is <code>{number,title}</code> for the active DEV unit. A repair keeps the work reference and clears the unit. Times use Unix milliseconds. Display provider text as plain text. The question group belongs to the active invocation, run owner and membership grant.</p>
+<p><code>POST /api/runs/{id}/questions/{batch}</code> accepts exactly <code>{id,answers}</code> or <code>{id,skip:true}</code>. Supply a fresh client UUID for <code>id</code>. Provide one answer per field, in order. Use distinct zero-based choice indexes. Include both <code>choices</code> and <code>text</code>, using an empty list or string for unused input. A custom answer counts toward the field’s selection limit. The server validates available choices, custom input, shape, deadline and current access. The human-readable <code>cli questions</code> list and <code>cli answer</code> command use one-based choice numbers. <code>cli questions --json</code> preserves the API response. See <a href="delivery.html#answer-a-live-question">the CLI example</a>.</p>
+<p>An identical retry may repeat the submission key and original request. The response gives the batch <code>id</code> and current <code>status</code>. Only a successful provider pipe write counts as sent. Another client may already have answered. Refresh before retrying a conflict. The operator can still cancel a run. Steering waits for a pending exchange to clear. A reply is input to the current assignment and cannot grant permission or start work by itself.</p>
+<h2 id="live-steering-and-reviewed-delivery" tabindex="-1">Live steering and reviewed delivery</h2>
+<p><code>POST /runs/{id}/steer</code> takes <code>{id,body,stage?,round?,unit?}</code> with a client-generated UUID. For integrated DEV updates, stage is <code>development</code> or <code>repair</code> and the one-based round identifies the candidate (first build is 1). During a split build, include the current <code>active_unit</code> ID as <code>unit</code> when an editing turn has input open. Report units are read-only. Omit the unit during repair. Repair requires a round when two repairs are authorized. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is <code>pending</code>. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With <code>X-Subfloor-References: 1</code> a unit-specific receipt can include <code>unit_ref</code> with <code>number</code> and <code>title</code>, including on a retry. The CLI writes the unit label to stderr.</p>
+<pre><code class="language-ts">type LiveInput = {
+  id:string, body:string, stage?:'development'|'repair'|null, round?:number|null, unit?:number|null,
+  provider?:Lead['provider']|null, status:'pending'|'sending'|'accepted'|'missed'|'unconfirmed',
+  created_at:string, accepted_at:string|null
+}
+type Finding = {severity:'high'|'medium'|'low',title:string,body:string}
+type DriveReceipt = {
+  passed:boolean, log?:string, omitted:boolean,
+  proofs:{id:string,name:string,kind:string,sha256:string}[]
+}
+type Round = {
+  developer?:Lead, dev_route_reason?:string|null, base:string, tree:string, has_patch?:boolean,
+  binary_omitted?:boolean, check:'pending'|'passed'|'failed'|'blocked', verification?:string,
+  drive?:DriveReceipt|null, reviewer?:Lead|null, route_reason?:string|null,
+  verdict?:'approved'|'changes_requested'|'inconclusive'|'stalled'|'failed',
+  findings?:Finding[], flags?:string[], evidence?:string, gaps?:string
+}
+type WorkUnit = {
+  id:number, order:number, kind:'build'|'report', title:string, task?:string, requires:number[],
+  state:'pending'|'active'|'done'|'stopped', developer?:Lead|null, route_reason?:string|null,
+  before?:string|null, after?:string|null, summary?:string|null, resumed?:boolean,
+  started_ms?:number|null, ended_ms?:number|null
+}
+type Delivery = {
+  stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
+        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
+  repairs?:0|1|2, timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
+  max_units?:number, active_unit?:number|null, units?:WorkUnit[],
+  reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
+  planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],
+  plan?:{planner:Lead, route_reason?:string|null, tree:string, feasible:boolean, spec?:string,
+         reason?:string, estimate_minutes?:[number,number]}|null,
+  conclusion?:{planner:Lead, route_reason?:string|null, summary?:string, spec_id:string,doc_id:string}|null
+}
+</code></pre>
+<p>Use terminal <code>Run.status</code> as well as <code>delivery.stage</code> and the final round's actual check, drive and verdict before labeling a result. An earlier green round cannot represent approval of a later changed tree. Only the server's committed concluded full Sprint has an HTML report. <code>GET /runs/{id}/report</code> serves private printable HTML. <code>?download=true</code> returns a standalone attachment with unexpired, attested round media embedded. Private work membership and author are checked on each open. Stalled, failed and incomplete results remain inspectable through Review. A changed target or later worktree has warnings. Old reports retain their original evidence and links when accessible. See <a href="delivery.html#inspect-and-close">delivery</a>.</p>
+<h2 id="private-progress-and-timing" tabindex="-1">Private progress and timing</h2>
+<p><code>server_ms</code> anchors the client display clock. Timestamps use epoch milliseconds. Durations use seconds except for <code>wait_ms</code>, the elapsed milliseconds spent waiting for a live answer since that run, step or forecast began. UI steps count finished durable phases, including attempts added on repair. A <code>done</code> phase means it ended. Consult the delivery and run status for outcome. The clock stops at finish and excludes queue time. While queued, <code>ahead</code> counts the running turn or integrated check plus earlier work in both queues. The server orders by creation time and ID. An exact tie between a turn and a check puts the check first. Outside the queue <code>ahead</code> is null. A stopped/restarted run can have incomplete timestamps. <code>initial</code> and <code>planner</code> forecasts preserve their original origin and range for calibration. <code>refined</code> is a newer comparable-stage forecast. A later forecast cannot overwrite the original. <code>mixed_routes</code> marks a broader model-route sample. See <a href="delivery.html#progress-and-private-timing">timing</a>.</p>
+<p>During a pending question, <code>waiting_at_ms</code> records the snapshot through which the server counted the wait. <code>waiting_until_ms</code> caps any client-side extension at expiry. Keep the original estimate. Add waiting time to its projected finish. The run deadline stays fixed.</p>
+<pre><code class="language-ts">type Forecast = {at_ms:number,wait_ms?:number,low_seconds:number,high_seconds:number,samples:number,
+  mixed_routes:boolean,actual_seconds:number|null,result:'early'|'within'|'late'|null}
+type Step = {stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|'jobs'|'followup',
+  round:number,unit?:number,kind?:'build'|'report',state:'done'|'active'|'pending'|'stopped'|'skipped',
+  started_ms:number|null,ended_ms:number|null,wait_ms?:number}
+type Timing = {queued_ms:number,started_ms:number|null,ended_ms:number|null,interrupted:boolean,
+  wait_ms?:number,waiting_at_ms?:number,waiting_until_ms?:number,
+  ahead:number|null,steps:Step[],samples:number,mixed_routes:boolean,last_seconds:number|null,
+  initial:Forecast|null,planner:Forecast|null,refined:Forecast|null}
+</code></pre>
+<p><code>GET /projects/{id}/timing</code> returns <code>{runs:TimedRun[]}</code> with up to 50 most recent eligible successes of each kind. Each row has <code>id</code>, <code>conversation_id</code>, <code>kind</code>, <code>workload</code>, <code>title</code>, <code>started_ms</code>, <code>ended_ms</code>, <code>seconds</code>, <code>initial</code>, <code>planner</code> and optional <code>wait_ms</code>, <code>work_ref</code>, <code>feature_ref</code>. Both <code>seconds</code> and forecast <code>actual_seconds</code> exclude answer waits after their respective origins. It uses the authenticated operator and selected project. The sampling excludes queue wait, cancelled/failed/stalled/interrupted work, separate continuations and missing timestamps. Samples and calibration cannot be read across memberships or from someone else's private work.</p>
+<h2 id="shared-project-records-and-environment" tabindex="-1">Shared project records and environment</h2>
+<p>The following paths are relative to <code>/api/projects/{id}</code>. Project members can read and edit planning records according to role, and shared decisions require an admin to publish or accept them. Create a record without an ID or revision. For updates submit both and the edited record. Source types in the checkout are <code>web/src/planning.ts</code> and <code>web/src/environments.ts</code>. Frozen specs stay read-only, with editable successor drafts created as new records.</p>
+<p>A Team member can start a fresh read-only consultation with <code>POST /runs</code> under this project. Send <code>kind:&quot;ask&quot;</code>, <code>role:&quot;REV&quot;</code>, an empty <code>prompt</code>, a <code>request_id</code>, the usual REV <code>selection</code> and <code>spec_review:{document_id, revision}</code>. Omit conversation and feature IDs. The server reads the exact saved, editable active spec (up to 32 KiB). Changed or inactive records are rejected. The original turn's <code>spec_review</code> marker points at the private review snapshot. Its source revision and reply stay readable after ordinary history pruning. Later replies use ordinary chat. This consultation has no effect on a delivery verdict.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET <code>/plan</code></td>
+<td>Streams, features, documents and flags plus private feature run references for the caller.</td>
+</tr>
+<tr>
+<td>GET <code>/docs/{doc_id}</code></td>
+<td>Single document including the body, freeze and retirement metadata.</td>
+</tr>
+<tr>
+<td>POST <code>/docs</code></td>
+<td>Save Markdown up to 1 MiB. Send the current revision when editing. An unchanged save preserves the revision. Frozen records reject edits.</td>
+</tr>
+<tr>
+<td>GET <code>/docs/{doc_id}/history</code></td>
+<td><code>{number,revision,history}</code> returns the current revision and prior metadata newest first, up to 20 previous saves and 4 MiB of previous bodies.</td>
+</tr>
+<tr>
+<td>GET <code>/docs/{doc_id}/history/{revision}</code></td>
+<td>Shared prior revision with body. Restore through an ordinary new save using the latest revision.</td>
+</tr>
+<tr>
+<td>GET <code>/docs/{doc_id}/reviews</code></td>
+<td>Current revision and up to 50 spec review attempts by the current operator, newest first.</td>
+</tr>
+<tr>
+<td>GET <code>/spec-reviews/{run_id}</code></td>
+<td>The operator’s exact reviewed version and answer, with the current revision when available.</td>
+</tr>
+<tr>
+<td>POST <code>/features</code></td>
+<td>Save a card including blockers and decision links. Cycles rejected.</td>
+</tr>
+<tr>
+<td>POST <code>/flags</code></td>
+<td>Create, update, resolve or reopen an issue.</td>
+</tr>
+<tr>
+<td>POST <code>/streams</code></td>
+<td>Save a stream with name and purpose.</td>
+</tr>
+<tr>
+<td>POST <code>/split</code></td>
+<td>Parent ID and children with name, purpose and feature ID array under <code>features</code>. Transaction moves every card once.</td>
+</tr>
+<tr>
+<td>GET <code>/stream-splits/{run_id}</code></td>
+<td>The requesting operator’s planning result with <code>stream_id,number,name,stale,children</code>. A null draft leaves the recommendation in chat.</td>
+</tr>
+<tr>
+<td>POST <code>/decisions</code></td>
+<td><code>{body,supersedes?}</code>. Admin publishes, user proposes. <code>POST /api/decisions/{id}/accept {}</code> accepts a proposal as admin.</td>
+</tr>
+<tr>
+<td>GET or POST <code>/skills</code></td>
+<td>Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only.</td>
+</tr>
+<tr>
+<td>GET <code>/admin/overview</code></td>
+<td>Admin-only <a href="admin.html">local inventory</a>.</td>
+</tr>
+<tr>
+<td>GET <code>/environments</code></td>
+<td>Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog.</td>
+</tr>
+<tr>
+<td>POST <code>/environments</code></td>
+<td>Register/attach (server owner), configure/detach (project admin). See actions below.</td>
+</tr>
+<tr>
+<td>POST <code>/environments/{machine_id}/check</code></td>
+<td><code>{}</code> refreshes the selected machine observation.</td>
+</tr>
+<tr>
+<td>POST <code>/environments/{machine_id}/test</code></td>
+<td><code>{pack,revision,machine_revision}</code> runs one built-in setup check for an enabled pack. Use the project's current settings revision. An occupied, paused or changed target can return 409.</td>
+</tr>
+</tbody>
+</table></div>
+<p>To request a split suggestion in Team, send <code>POST /runs</code> under the project with <code>kind:&quot;ask&quot;</code>, <code>role:&quot;PLN&quot;</code>, empty <code>prompt</code>, a UUID <code>request_id</code>, PLN <code>selection</code>, <code>expected_plan_revision</code> and <code>stream_split:{stream_id}</code>. Check the original run’s <code>stream_split.proposed</code> before opening the draft. Confirm the edited proposal through <code>POST /split</code> with <code>proposal_run_id</code> set to the original run UUID. A changed stream or changed card can invalidate the draft. A manual split requires no prior model call.</p>
+<p>Environment mutations use <code>{action:'register',machine:Registration}</code>, <code>{action:'attach',id}</code>, <code>{action:'detach',id,revision}</code> or <code>{action:'configure',id,revision,verify,named_checks?,live_drive?,packs,activate,revit_year?,update_pack?}</code>. Machine registration includes <code>kind:'vm'|'tailscale'</code>, <code>name</code>, <code>platform</code>, <code>address</code>, <code>runner</code> (SSH alias). Active settings change the project's environment revision. Omitted <code>live_drive</code> preserves existing settings. Saved check and scenario each have an 8 KiB text limit. <code>GET /api/machines</code> lists the owner-only fleet and bindings. <code>POST /api/machines/{id}</code> changes it with <code>{registration,revision,remove}</code>. <code>POST /api/machines/{id}/check {}</code> probes it. See <a href="admin.html">Admin</a>.</p>
+<p>Connection endpoints include <code>GET /api/connections</code> (redacted status), local <code>POST /api/connections/open {service}</code>, local <code>POST /api/connections/serve {enable,host,login}</code>, local <code>POST /api/connections/profile {login}</code> for accepted member CLI homes, and owner <code>GET /api/connections/devices</code> for visible dev-tagged machines. See <a href="tailscale.html#2-connect-people-to-the-server">account setup</a>.</p>
+<h3 id="additional-dev-checks" tabindex="-1">Additional dev checks</h3>
+<p><code>named_checks</code> holds up to four ordered <code>{label,script}</code> entries after the existing <code>verify</code> command. Include the current list when editing a configured environment, even if you are changing an unrelated field. Send <code>[]</code> to remove the additional steps. A nonempty list requires a primary verification command. A label must be unique ignoring case, 1–40 characters after trimming, and begin with a letter or digit. Letters, digits, spaces and <code>._+-()/</code> are accepted. Verification and Live drive are reserved. Each script is nonempty and at most 8 KiB. Only use trusted scripts.</p>
+<p>Read <code>checks</code> on a direct run, a reviewed delivery round or an integration result. Each receipt has <code>label</code>, <code>status</code>, <code>checked_ms</code>, <code>duration_ms</code> and <code>tree</code>. The time is in milliseconds since the Unix epoch. Status can be <code>passed</code>, <code>failed</code>, <code>blocked</code> or <code>skipped</code>. A skipped check has no duration. The first result is Verification. Receipts share their parent target and round. A run with a single command or an interrupted sequence can have no additional receipts. Use the actual outcome and saved evidence. Output text cannot certify a pass. The combined log is capped at 64 KiB.</p>
+<h3 id="versioned-add-ons" tabindex="-1">Versioned add-ons</h3>
+<p>The environment and server catalogs include each pack's version and the behavior its setup check covers. Enabling a pack records a version for the selected project and machine. Pass a pack ID in <code>update_pack</code> when you intend to move that one requirement to the bundled version. For Revit use a four-digit year to choose an installed release or an empty string to remove the year. Inspect the result after configuring.</p>
+<p>Each enabled pack has a readiness state, detail and an optional setup result. States distinguish <code>unknown</code>, <code>stale</code>, <code>unsupported</code>, <code>missing</code>, <code>available</code>, <code>passed</code> and <code>failed</code>. A tool found on PATH can be available without a passing setup check. An older runner may omit version or test capabilities. Refresh the environment and machine lists after a check. The machine observation is shared. Each project retains its own version requirements.</p>
+<p><code>readiness[pack]</code> includes <code>state</code>, <code>detail</code> and an optional <code>test</code>. The test result includes <code>status</code>, <code>checked_at</code>, <code>machine_revision</code>, <code>version</code>, <code>runner_version</code>, <code>observed</code> and <code>detail</code>. Check the status even after a successful HTTP request. A probe that could not confirm the setup can return <code>unknown</code>. Baseline availability and the last setup result each have five minutes of freshness. Recheck after maintenance. The runner advertises its capabilities separately from the tools it detected.</p>
+<h3 id="harness-updates" tabindex="-1">Harness updates</h3>
+<p><code>GET /api/harness-updates</code> returns the local owner's saved status, with <code>busy,paused,providers</code>. Each provider includes its opaque revision, eligibility and reason, last known version and outcome, startup preference and any dispatch hold. A read launches no process.</p>
+<p><code>POST /api/harness-updates</code> accepts <code>{provider,action,revision}</code> for Codex or Claude. Use <code>check</code>, <code>update</code> or <code>cancel</code>. The host supplies the exact executable, flags and installation policy. A change returns the updated inventory. Reload on conflict. No account or model catalog is returned by this API. See <a href="models.html#update-a-shared-cli">server setup</a>.</p>
+<h3 id="requests-for-a-dev-machine" tabindex="-1">Requests for a dev machine</h3>
+<p>Project admins read <code>request_revision</code> and <code>request</code> in the project environment inventory. A project can have one current request. The server owner sees pending requests in <code>GET /api/machines</code>. Neither read probes a machine.</p>
+<p>Use <code>POST /api/projects/{id}/environments/request</code>. Supply <code>revision</code> from the request or the inventory's <code>request_revision</code> (initially 0). Success returns <code>{ok:true}</code>. Refresh after a change or conflict. Optional notes are single lines of at most 300 characters.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Who</th>
+<th>Additional fields</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>request</code></td>
+<td>Project admin</td>
+<td><code>kind</code> (<code>vm</code> or <code>tailscale</code>), <code>platform</code> (<code>linux</code>, <code>windows</code> or <code>macos</code>), <code>packs</code>, optional <code>note</code>. Replaces an earlier request.</td>
+</tr>
+<tr>
+<td><code>cancel</code></td>
+<td>Project admin</td>
+<td>None. Applies to a pending request.</td>
+</tr>
+<tr>
+<td><code>offer</code></td>
+<td>Server owner</td>
+<td>Machine <code>id</code>, <code>machine_revision</code>, <code>pause_revision</code>, optional <code>note</code>. Attaches a matching existing machine with the requested packs.</td>
+</tr>
+<tr>
+<td><code>block</code></td>
+<td>Server owner</td>
+<td><code>note</code> explaining what is missing.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The project sees the latest status, answer and offered machine ID when available. Owner-only <code>matches</code> use the machine ID, missing add-on IDs (null when unknown) and a recommendation from recent observations and observed work. A recommendation reserves no capacity. A shared connection leaves the current dev selection and commands untouched. An earlier offer can refer to an environment the project has since detached.</p>
+<h3 id="shared-dev-machines" tabindex="-1">Shared dev machines</h3>
+<p>The following paths are for the server owner. Project admins see their own request and attached environment data above. Members get <code>dev_paused</code> for their project's selected machine.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET <code>/api/machines</code></td>
+<td>Returns <code>{as_of,machines,requests,packs}</code>. Each machine includes its connection and pause revisions, <code>paused</code>, <code>pause_note</code>, <code>selected</code> project count, <code>in_flight</code>, <code>queued</code>, <code>follow_ups</code> and <code>projects</code>. Project rows give <code>attached</code>, <code>active</code> for selected dev, packs and the same three work counts. An earlier assignment can outlive a project attachment.</td>
+</tr>
+<tr>
+<td>POST <code>/api/machines/{id}/pause</code></td>
+<td>Send <code>{revision,pause_revision,paused,pause_note?}</code>. A single-line note may have up to 200 characters. Stale versions return 409. Resume with <code>paused:false</code> to clear the note. Read the inventory again after a change.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Pausing blocks new Builds and sprints with HTTP 409. Previously accepted work can finish, including requested background job continuations. Repeating an accepted request with the same ID returns its receipt. A pause changes neither connection nor project revisions. See <a href="admin.html#prepare-a-machine-for-maintenance">machine maintenance</a>.</p>
+<h2 id="github-handoff-and-ci" tabindex="-1">GitHub handoff and CI</h2>
+<p>All reads of the local API use the current membership. Opening settings or a receipt reads only local state. Subfloor reads GitHub on an explicit check.</p>
+<ul>
+<li><code>GET /projects/{id}/github</code> returns <code>{revision,repository,ci,required,can_bind,can_edit}</code>. The server owner can connect a repository by <code>owner/repo</code>. A project admin can edit CI on a connected project. <code>POST</code> to the same route with the saved <code>revision</code>, <code>repository</code>, <code>ci</code> and <code>required</code>. Set the repository to an empty string, CI to off and requirements to an empty array to disconnect.</li>
+<li>CI modes are <code>off</code>, <code>advisory</code> and <code>required</code>. Required mode takes 1–16 distinct entries in <code>required</code>, otherwise leave it empty. Each has <code>source:&quot;check&quot;|&quot;status&quot;</code>, numeric <code>issuer</code> (app or creator ID) and exact <code>name</code>.</li>
+<li><code>GET /runs/{id}/github</code> returns <code>{settings,base,tree,receipt,previous}</code> to the owner of the approved run. Base and tree are the approved local IDs. The last checked PR and an earlier one, when present, are private receipts.</li>
+<li><code>POST /runs/{id}/github</code> accepts <code>{revision,number,expected}</code> with the project settings revision, PR number and displayed receipt ID (null on first use). Check or replace a PR explicitly. Refresh on a conflict. Receipts include <code>id,number,checked_ms,stale,ready,result,head,tree,base,ci,checks</code>. The time is in Unix milliseconds. Treat an old or interrupted check as historical. Readiness is an observation at the recorded time. It grants no merge authority.</li>
+</ul>
+<h2 id="production-health-summaries" tabindex="-1">Production health summaries</h2>
+<p>The local server owner with current project admin access can request <code>GET /projects/{id}/diagnostics</code>. It returns <code>project_id,revision,server_time,age_seconds,source,current,previous,comparison,delta</code> with Unix seconds and source <code>imported</code>. Each nonempty snapshot follows the <a href="admin.html#bring-in-a-production-health-summary">strict aggregate schema</a>. A signed difference in counts exists only when <code>comparison</code> is <code>comparable</code>. Other comparisons are <code>empty</code>, <code>first</code>, <code>coverage</code>, <code>duration</code>, <code>gap</code> or <code>overlap</code>.</p>
+<p>Use the local CLI for import. Clear both stored snapshots with <code>POST /projects/{id}/diagnostics/clear</code> and the current <code>{revision}</code>. A stale write requires a fresh read. Clearing summaries cannot remove copies a person already sent to a chat. The host keeps a maximum of 256 request records for up to seven days. The records cover the login, project, time, local connection flag, operation and outcome. They omit the input and the summaries.</p>
+<h2 id="verify-the-integrated-commit" tabindex="-1">Verify the integrated commit</h2>
+<p>These routes belong to the operator who ran the approved Build or sprint and still has project access. The original review remains intact. No request in this group asks a model to merge, deploy or approve work.</p>
+<ul>
+<li><code>GET /runs/{id}/acceptance</code> previews the local HEAD, reviewed base and tree, saved dev target, GitHub configuration and up to 20 recent checks. The opaque <code>revision</code> pins the inputs. A nonempty <code>blocked</code> explains why a new check is unavailable. Reading the preview never contacts GitHub.</li>
+<li><code>POST /runs/{id}/acceptance</code> takes <code>{revision,commit,number,request_id}</code> for the displayed HEAD, a merged PR number or null and a fresh UUID. A local-only check omits the GitHub read. Required CI needs a PR. Choosing a PR authorizes reads of the merged result and any selected checks before and after the dev run. Retry the same request after a lost response. Refresh after a conflict.</li>
+<li><code>POST /runs/{id}/acceptance/cancel</code> takes <code>{id}</code> for a specific check. A cancelled check cannot provide current proof.</li>
+<li><code>POST /runs/{id}/acceptance/decision</code> records <code>{revision,commit,id,decision,request_id}</code> against the current successful check. Choose <code>needed</code>, <code>none</code> or <code>released</code>. This is a timestamped statement by the operator. A release entry alone gives no independent proof of a production deployment.</li>
+</ul>
+<p>The check shows its own target, state, log, optional PR and CI snapshot, optional Live drive evidence and operator decisions. Check <code>current</code> before using a passing receipt. A historical receipt can still describe a successful check of a different version. The job statuses are <code>queued</code>, <code>running</code>, <code>passed</code>, <code>cancelled</code>, <code>blocked</code> and <code>failed</code>. See <a href="delivery.html#verify-the-integrated-commit-on-dev">the operator workflow</a>.</p>
+<h2 id="dependency-maintenance" tabindex="-1">Dependency maintenance</h2>
+<p>Only the server owner on loopback can use this API. Check <code>can_maintain</code> in state. Projects must also have the owner as an admin. See <a href="delivery.html#maintain-dependencies-across-projects">the operator workflow</a>.</p>
+<ul>
+<li><code>GET /maintenance</code> returns the saved <code>{revision,lead,projects}</code> without contacting GitHub. <code>POST /maintenance</code> takes the displayed revision and an explicit <code>lead:{provider,model,effort}</code> for Codex or Claude. This sets the shared DEV. REV follows the project's preset.</li>
+<li>Projects carry <code>id,name,repository,revision,github_revision,environment_revision,mode,dev,verify,live_drive,paused,pr_local,ci,checked_ms,alerts,prs,items</code>. Source coverage for <code>alerts</code> and <code>prs</code> is independently <code>never</code>, <code>complete</code> or <code>incomplete</code>. Old evidence can remain visible during a failed scan.</li>
+<li>Items have <code>id,source,number,checked_ms,state,can_prepare,can_verify,hold</code> and optional alert or PR facts, <code>run_id</code> and <code>conversation_id</code>. States are <code>open,queued,running,blocked,integration,closed,tracked</code>. Integration means a reviewed candidate. For a bot PR the current snapshot must also match. Closed means an item left a complete list of open records.</li>
+<li>On a linked PR, <code>bot_pr</code> carries <code>number,package,from,to,base,head,tree,local,receipt</code>. The version pair describes the locked dependency. <code>local</code> marks a repair with a different tree. A missing or stale receipt cannot establish readiness for the original PR. See <a href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>.</li>
+<li><code>POST /projects/{id}/maintenance</code> includes the displayed project <code>revision,github_revision,environment_revision</code>, the shared <code>model_revision</code>, a UUID <code>request_id</code> and one <code>operation</code>. Use <code>set</code> with <code>mode</code> of <code>off</code>, <code>track</code>, <code>prepare</code> or <code>drive</code>. Use <code>sync</code> for one read. Operations <code>prepare</code> for a security alert, <code>verify_pr</code> for one PR and <code>pickup</code> for an eligible alert authorize a fresh read and at most one reviewed Build. The first two need the selected <code>item</code> UUID. An unsupported PR can return a dashboard with a <code>hold</code> reason and no new assignment. Never retry under a new ID after a lost response. Reload the dashboard on a conflict.</li>
+<li>Successful posts return the current dashboard. A successful response alone does not establish complete GitHub coverage or a queued run. Check the returned project and item.</li>
+</ul>
+<h3 id="maintenance-events" tabindex="-1">Maintenance events</h3>
+<p><code>GET /maintenance</code> includes each project's <code>events</code> object with an opaque <code>revision</code>, profile <code>availability</code>, <code>action</code>, installation and repository IDs, count for the UTC day and the last receipt when present. Profile states are <code>unconfigured</code>, <code>invalid</code>, <code>changed</code> or <code>ready</code>. Reading the dashboard makes no GitHub request.</p>
+<p><code>POST /projects/{id}/maintenance/events</code> takes the displayed <code>revision</code> and <code>action</code>. Use <code>off</code> to disable. Choose <code>sync</code> to track, <code>prepare</code> to allow eligible alert fixes, <code>verify_pr</code> for supported PRs or <code>prepare_and_verify</code> for both. The automatic choices share one assignment per project per UTC day. To enable any of these, also provide the decimal ID strings <code>repository_id</code> and <code>installation_id</code>. Re-read the dashboard after any conflict. The IDs are verified against the approved local profile and GitHub repository.</p>
+<p>The owner's CLI sends <code>POST /maintenance/import</code> over loopback with <code>X-SF-Import: 1</code>. No Origin, browser fetch metadata, forwarding or URI query is accepted. Supply a JSON object with <code>delivery</code> (canonical lowercase UUID), <code>event</code> (<code>dependabot_alert</code> or <code>pull_request</code>), <code>signature</code> (<code>sha256=</code> followed by the lowercase signature) and <code>body_base64</code> (standard padded Base64 of the signed body). Only the header values and body from the same delivery belong together. The server verifies the original bytes and independently checks the authoritative source. Keep all raw input out of access logs. Neither event headers nor the webhook secret belong in a URL.</p>
+<p>The receipt reports a status and a short reason. The CLI writes just the status (<code>synced</code>, <code>queued</code>, <code>held</code> or <code>duplicate</code>) in JSON. Inspect the new project state to see a queued assignment. <a href="delivery.html#respond-to-events-from-github">Operator instructions</a> explain setting up the local receiver and limits.</p>
+<h3 id="private-maintenance-notifications" tabindex="-1">Private maintenance notifications</h3>
+<p>The local owner's project entry in <code>GET /maintenance</code> includes <code>notify:{revision,enabled,availability,last}</code>. The profile, credential, destination and subscription are outside the API. <code>availability</code> is one of <code>unconfigured,unpaired,invalid,changed,ready</code>. Ready describes local setup. It makes no network request. An enabled destination can be paused if eligibility changes.</p>
+<p><code>POST /projects/{id}/maintenance/notify</code> takes the opaque notification <code>revision</code> and an <code>enabled</code> boolean. On success it returns the dashboard. Reload on conflict. Only eligible projects can enable delivery. Turning it off remains possible after configuration changes. The optional last attempt includes <code>kind,at_ms,status</code> with kind <code>integration</code>, <code>blocked</code> or <code>deployment</code> and status <code>accepted</code> or <code>unconfirmed</code>. An accepted publication cannot prove phone receipt. See <a href="delivery.html#get-a-private-ntfy-alert">server setup</a>.</p>
+<h2 id="media-and-md-converter" tabindex="-1">Media and MD Converter</h2>
+<p><code>Output</code> includes <code>id</code>, <code>name</code>, <code>kind:'image'|'video'|'markdown'|'deck'</code>, authorized <code>url</code>, original <code>expires_at</code>, <code>expired</code>, byte <code>size</code> (0 after expiry), <code>kept_at</code> and <code>drive_round</code> (both nullable), <code>can_keep</code> and <code>deadline_passed</code>. Use <code>expired</code> to decide if the file is gone. A kept file can outlive its original deadline. The default lifetime is 24 hours for images and video, seven days for Markdown and standalone decks. The browser sanitizes Markdown and runs decks in a network-disabled iframe. Live drive keeps a strict 24-hour limit on up to 8 supported files totaling 8 MiB per round. See <a href="admin.html#live-drive">Admin</a>.</p>
+<p><code>GET /projects/{id}/outputs</code> accepts optional <code>kind</code>, <code>status=kept|expiring|day</code>, <code>sort=recent|expires|size</code>, <code>offset</code> and <code>limit</code> (1–50, default 40). Omit status for all live files. Expiring covers all unkept files and day covers the next 24 hours. Results default to most recent run first. Other orders start with the next deadline or largest file.</p>
+<ul>
+<li><code>items</code> extends each output with <code>run_id</code>, <code>conversation_id</code>, <code>run_kind</code> and <code>created_at</code> (run time). <code>total</code> is the filtered count before paging.</li>
+<li><code>usage</code> covers the caller's whole selected project before filtering. It includes <code>count</code>, <code>bytes</code>, <code>kept_count</code>, <code>kept_bytes</code>, <code>day_count</code>, <code>day_bytes</code> and <code>next_expiry</code> (nullable).</li>
+<li><code>GET /outputs/usage</code> returns <code>bytes</code>, <code>limit</code>, <code>kept_bytes</code> and <code>kept_limit</code> across the server. These include stored bytes waiting for the next cleanup.</li>
+<li><code>POST /outputs/disk</code> accepts <code>{}</code> or <code>{&quot;project_id&quot;:&quot;uuid&quot;}</code> from the local server owner. A remote request returns 403 even for a linked owner. A simultaneous scan returns 409. It reports the same totals plus <code>checked_at</code>, <code>count</code>, <code>kept_count</code>, <code>next_expiry</code> and the unkept groups <code>due</code>, <code>day</code> and <code>later</code> with <code>_bytes</code> and <code>_count</code> suffixes. These cover elapsed deadlines, the next 24 hours and later. Expired bytes count until the sweep. The next deadline, database allocation (<code>database_bytes</code>) and free space (<code>state_available_bytes</code>) can be null.</li>
+<li>The report's <code>worktrees</code> object gives registered <code>count</code>, <code>measured</code>, regular-file allocated <code>bytes</code> and a <code>partial</code> flag. The scan budget covers 256 recent worktrees, 50,000 entries, 32 levels and 500 ms. Without a project, <code>largest</code> is empty. With one it lists up to five measured conversations belonging to this user in the requested project, each with <code>conversation_id</code>, <code>title</code>, <code>bytes</code> and <code>partial</code>. See <a href="admin.html#check-disk-usage">Check disk usage</a>.</li>
+</ul>
+<p>Use <code>POST /outputs/{id}/keep</code> with <code>{&quot;keep&quot;:true}</code> for a live, finished, non-drive output. To release it, set <code>keep</code> to false and supply the exact saved <code>kept_at</code>. Beyond the original deadline, first confirm with the operator that release immediately removes the file. Only then include <code>confirm_expired:true</code>. A deadline crossed in transit returns 409 and keeps the file. Success returns updated output metadata. Missing or inaccessible files return 404, expired files cannot be recovered (410) and conflicting state or quota returns 409.</p>
+<p><code>POST /markdown/views</code> accepts exactly <code>{document_id,revision}</code> for a shared document or <code>{output_id}</code> for a private Markdown output. Returns <code>{id,text}</code> from a private temporary <code>.md</code> handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. <code>POST /markdown/views/{id}/close {}</code> releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user <code>converter_profile</code>, <code>converter_style</code> and <code>converter_direct</code>. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are <code>editorial</code>, <code>bauhaus</code>, <code>terminal</code>, <code>atelier</code>, <code>dossier</code>, <code>risograph</code>, <code>almanac</code>, <code>neongrid</code>, <code>manuscript</code>, <code>expose</code>, <code>drafting</code>, <code>canopy</code>, <code>sorbet</code>, <code>riviera</code>.</p>
+<h2 id="background-jobs" tabindex="-1">Background jobs</h2>
+<p><code>GET /projects/{id}/jobs</code> lists up to 100 recent owned jobs. Local-only <code>POST /projects/{id}/jobs</code> accepts <code>{label,argv:string[],timeout,request_key}</code> for a command on committed HEAD and returns the job. Agent-started jobs use the private chat-local command mailbox and current candidate snapshot. <code>GET /jobs/{id}</code> reads status and log, and <code>POST /jobs/{id}/kill {}</code> requests cancellation. Each record includes <code>id</code>, <code>label</code>, <code>state</code>, <code>exit_code</code>, <code>cancel_requested</code>, <code>tree</code>, <code>project_id</code>, optional <code>conversation_id</code> and <code>source_run</code>, timestamps, <code>timeout_seconds</code>, <code>log</code>, <code>expired</code>, <code>wake</code>, <code>follow_up</code> and <code>follow_up_status</code>. Job state is <code>queued</code>, <code>running</code>, <code>succeeded</code>, <code>failed</code>, <code>cancelled</code>, <code>timed_out</code> or <code>lost</code>. Logs retain up to 32 KiB, expiring 24 hours after finish. See <a href="jobs.html">jobs</a> for commands, execution boundaries and wake authorization.</p>
+<h2 id="v1-knowledge-transfer" tabindex="-1">v1 knowledge transfer</h2>
+<p>Owner and project admin only. A clean personal project is required. Consult <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a> and <a href="v1-transfer.html">format and field mapping</a>.</p>
+<p>A receipt can include <code>next</code> with the target number and original title, plus the initial revision for a document or task checklist. Keep it separate from the v1 source number. A preview has no target yet. After undo, earlier numbers remain historical. Removed decisions no longer expose a ruling through the receipt.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Method and path</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST <code>/projects/{id}/legacy/preview?activate=false</code></td>
+<td>Reviewed raw JSON file bytes, <code>Content-Type: application/json</code>, up to 16 MiB. Returns preview report and token. <code>activate=true</code> opts in to making current legacy decisions active.</td>
+</tr>
+<tr>
+<td>POST <code>/projects/{id}/legacy/import?activate=false</code></td>
+<td>Same bytes, same activate choice and <code>X-Legacy-Preview</code> token. Returns durable receipt. Exact retries are deduplicated. A changed project or payload requires a new preview.</td>
+</tr>
+<tr>
+<td>GET <code>/projects/{id}/legacy/report</code></td>
+<td>`{receipt:Report</td>
+</tr>
+<tr>
+<td>POST <code>/projects/{id}/legacy/undo</code></td>
+<td><code>{id}</code> of receipt. Removes imported records while still pristine and returns an undone receipt.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Report includes <code>state:'preview'|'imported'|'undone'</code>, receipt <code>id</code>, preview-only <code>token</code>, <code>imported_at</code>, <code>undone_at</code>, <code>activate</code>, <code>can_undo</code>, <code>project</code> identity, <code>source</code> label and backup SHA-256, <code>file_sha256</code>, <code>bytes</code>, <code>counts</code>, <code>skipped</code> and <code>items</code> for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported. Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.</p>
+</main>
+  </div>
+</body>
+</html>

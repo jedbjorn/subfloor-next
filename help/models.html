@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en" class="public-help">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Models · Subfloor Help</title>
+  <link rel="icon" href="../mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="script.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header><div class="bar">
+    <a class="brand" href="../index.html"><img src="../mark.svg" alt="" width="27" height="27">Subfloor <span>Next</span></a>
+    <a href="start.html#run-the-app" aria-current="true">Docs</a>
+    <a href="../guide/index.html">Feature guide</a>
+    <button id="theme" hidden aria-label="Toggle light and dark themes" title="Toggle light and dark themes">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+    </button>
+  </div></header>
+  <div class="layout">
+    <details open>
+      <summary>Contents</summary>
+      <nav aria-label="Help topics" class="published">
+        <div class="search-wrap"><input hidden type="search" aria-label="Search sections" placeholder="Search sections…" autocomplete="off"><kbd hidden aria-hidden="true">/</kbd></div>
+        <div class="topics"><div class="topic-group"><h2>Get started</h2><a href="start.html">Getting started</a>
+<a href="desktop.html">Desktop client</a>
+<a href="tailscale.html">Tailscale and devices</a></div>
+<div class="topic-group"><h2>Use Subfloor</h2><a href="workspace.html">Workspace</a>
+<a href="models.html" aria-current="page">Models</a>
+<a href="delivery.html">Delivery</a>
+<a href="jobs.html">Background jobs</a>
+<a href="admin.html">Project admin</a></div>
+<div class="topic-group"><h2>Reference</h2><a href="api.html">API reference</a>
+<a href="verification.html">Verification</a>
+<a href="interaction-posture.html">Interaction principles</a>
+<a href="capabilities.html">Capability map</a>
+<a href="role-posture.html">Role posture</a>
+<a href="v1-transfer.html">v1 transfer mapping</a></div></div>
+        <h2 class="toc-label">On this page</h2>
+        <div class="sections"><section hidden><h2>Getting started</h2><a class="h1" href="start.html#getting-started-with-subfloor-next" hidden>Getting started with Subfloor Next</a>
+<a class="h2" href="start.html#workspace-navigation">Workspace navigation</a>
+<a class="h2" href="start.html#run-the-app">Run the app</a>
+<a class="h3" href="start.html#try-it-alongside-another-installation">Try it alongside another installation</a>
+<a class="h3" href="start.html#update-an-existing-trial">Update an existing trial</a>
+<a class="h3" href="start.html#keep-using-a-trial-project">Keep using a trial project</a>
+<a class="h3" href="start.html#install-the-regular-launcher">Install the regular launcher</a>
+<a class="h3" href="start.html#updating-an-existing-subfloor-next-installation">Updating an existing Subfloor Next installation</a>
+<a class="h2" href="start.html#connect-accounts-and-collaborators">Connect accounts and collaborators</a>
+<a class="h2" href="start.html#try-it">Try it</a>
+<a class="h2" href="start.html#steer-while-work-is-running">Steer while work is running</a>
+<a class="h2" href="start.html#host-configuration">Host configuration</a>
+<a class="h3" href="start.html#boundaries">Boundaries</a>
+<a class="h2" href="start.html#release-scope">Release scope</a>
+<a class="h2" href="start.html#cli-and-checks">CLI and checks</a>
+<a class="h3" href="start.html#check-documentation">Check documentation</a></section>
+<section hidden><h2>Workspace</h2><a class="h1" href="workspace.html#work-with-subfloor" hidden>Work with Subfloor</a>
+<a class="h2" href="workspace.html#start-the-server-and-connect-an-account">Start the server and connect an account</a>
+<a class="h2" href="workspace.html#try-next-on-two-small-projects">Try Next on two small projects</a>
+<a class="h2" href="workspace.html#switch-an-existing-project">Switch an existing project</a>
+<a class="h2" href="workspace.html#switch-projects">Switch projects</a>
+<a class="h2" href="workspace.html#find-the-right-conversation">Find the right conversation</a>
+<a class="h2" href="workspace.html#find-an-item-by-number-and-name">Find an item by number and name</a>
+<a class="h2" href="workspace.html#add-a-project">Add a project</a>
+<a class="h2" href="workspace.html#share-a-project">Share a project</a>
+<a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
+<a class="h2" href="workspace.html#skills">Skills</a>
+<a class="h2" href="workspace.html#appearance-and-motion">Appearance and motion</a>
+<a class="h2" href="workspace.html#md-converter">MD Converter</a></section>
+<section data-current><h2>Models</h2><a class="h1" href="models.html#models-conversation-history-and-usage" hidden>Models, conversation history and usage</a>
+<a class="h2" href="models.html#choose-a-lead">Choose a lead</a>
+<a class="h2" href="models.html#update-a-shared-cli">Update a shared CLI</a>
+<a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
+<a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
+<a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#read-usage">Read usage</a>
+<a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
+<section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
+<a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
+<a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
+<a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
+<a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
+<a class="h2" href="delivery.html#keep-roadmap-streams-specific">Keep roadmap streams specific</a>
+<a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
+<a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
+<a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
+<a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
+<a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
+<a class="h2" href="delivery.html#answer-a-live-question">Answer a live question</a>
+<a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
+<a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
+<a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
+<a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
+<a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
+<a class="h2" href="delivery.html#verify-a-dependabot-pr">Verify a Dependabot PR</a>
+<a class="h3" href="delivery.html#supported-updates">Supported updates</a>
+<a class="h3" href="delivery.html#request-a-pr-check-in-the-terminal">Request a PR check in the terminal</a>
+<a class="h2" href="delivery.html#respond-to-events-from-github">Respond to events from GitHub</a>
+<a class="h3" href="delivery.html#connect-an-existing-receiver">Connect an existing receiver</a>
+<a class="h3" href="delivery.html#pass-one-signed-delivery-to-the-cli">Pass one signed delivery to the CLI</a>
+<a class="h2" href="delivery.html#get-a-private-ntfy-alert">Get a private ntfy alert</a>
+<a class="h2" href="delivery.html#keep-a-finished-output">Keep a finished output</a>
+<a class="h2" href="delivery.html#create-a-presentation-or-video">Create a presentation or video</a>
+<a class="h2" href="delivery.html#local-server-cli">Local server CLI</a></section>
+<section hidden><h2>Background jobs</h2><a class="h1" href="jobs.html#background-jobs" hidden>Background jobs</a>
+<a class="h2" href="jobs.html#start-a-job">Start a job</a>
+<a class="h2" href="jobs.html#inspect-jobs-and-request-a-continuation">Inspect jobs and request a continuation</a>
+<a class="h2" href="jobs.html#execution-boundaries">Execution boundaries</a></section>
+<section hidden><h2>Project admin</h2><a class="h1" href="admin.html#project-admin" hidden>Project Admin</a>
+<a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
+<a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
+<a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
+<a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
+<a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
+<a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
+<a class="h3" href="admin.html#use-admin-from-the-server-terminal">Use Admin from the server terminal</a>
+<a class="h2" href="admin.html#run-several-checks-on-one-candidate">Run several checks on one candidate</a>
+<a class="h2" href="admin.html#live-drive">Live drive</a>
+<a class="h2" href="admin.html#add-ons">Add-ons</a>
+<a class="h3" href="admin.html#test-a-shared-setup">Test a shared setup</a>
+<a class="h2" href="admin.html#inspect-the-project">Inspect the project</a>
+<a class="h2" href="admin.html#bring-in-a-production-health-summary">Bring in a production health summary</a>
+<a class="h2" href="admin.html#transfer-v1-project-knowledge">Transfer v1 project knowledge</a></section>
+<section hidden><h2>Tailscale and devices</h2><a class="h1" href="tailscale.html#connect-devices-to-subfloor-next" hidden>Connect devices to Subfloor Next</a>
+<a class="h2" href="tailscale.html#1-set-up-access-in-tailscale">1. Set up access in Tailscale</a>
+<a class="h2" href="tailscale.html#2-connect-people-to-the-server">2. Connect people to the server</a>
+<a class="h3" href="tailscale.html#pair-the-host-and-use-official-sign-in">Pair the host and use official sign-in</a>
+<a class="h3" href="tailscale.html#invite-collaborators">Invite collaborators</a>
+<a class="h3" href="tailscale.html#connect-a-members-provider-account">Connect a member's provider account</a>
+<a class="h3" href="tailscale.html#switch-between-shared-servers">Switch between shared servers</a>
+<a class="h2" href="tailscale.html#3-add-a-dev-machine">3. Add a dev machine</a>
+<a class="h2" href="tailscale.html#let-devops-enroll-a-trusted-dev-machine">Let DevOps enroll a trusted dev machine</a>
+<a class="h3" href="tailscale.html#what-a-person-does-once">What a person does once</a>
+<a class="h3" href="tailscale.html#what-the-agents-can-take-over">What the agents can take over</a>
+<a class="h3" href="tailscale.html#upgrading-an-installed-runner">Upgrading an installed runner</a>
+<a class="h2" href="tailscale.html#4-pair-the-dev-runner">4. Pair the dev runner</a>
+<a class="h2" href="tailscale.html#troubleshooting">Troubleshooting</a></section>
+<section hidden><h2>Desktop client</h2><a class="h1" href="desktop.html#subfloor-desktop" hidden>Subfloor desktop</a>
+<a class="h2" href="desktop.html#try-the-linux-app">Try the Linux app</a>
+<a class="h3" href="desktop.html#read-the-tray">Read the tray</a>
+<a class="h2" href="desktop.html#launch">Launch</a>
+<a class="h2" href="desktop.html#update-or-remove-an-applications-entry">Update or remove an Applications entry</a>
+<a class="h2" href="desktop.html#save-files-on-linux">Save files on Linux</a>
+<a class="h2" href="desktop.html#switch-servers">Switch servers</a>
+<a class="h2" href="desktop.html#connection-behavior">Connection behavior</a>
+<a class="h2" href="desktop.html#build-and-package">Build and package</a></section>
+<section hidden><h2>API reference</h2><a class="h1" href="api.html#subfloor-next-030-client-contract" hidden>Subfloor Next · 0.3.0 client contract</a>
+<a class="h2" href="api.html#stable-item-references">Stable item references</a>
+<a class="h2" href="api.html#state-and-conversations">State and conversations</a>
+<a class="h2" href="api.html#submit-work-and-select-models">Submit work and select models</a>
+<a class="h3" href="api.html#personal-delivery-settings">Personal delivery settings</a>
+<a class="h3" href="api.html#manage-project-dev-setup">Manage project dev setup</a>
+<a class="h3" href="api.html#server-devops">Server DevOps</a>
+<a class="h3" href="api.html#launch-a-numbered-feature">Launch a numbered feature</a>
+<a class="h3" href="api.html#optional-mixed-helpers">Optional mixed helpers</a>
+<a class="h2" href="api.html#live-questions">Live questions</a>
+<a class="h2" href="api.html#live-steering-and-reviewed-delivery">Live steering and reviewed delivery</a>
+<a class="h2" href="api.html#private-progress-and-timing">Private progress and timing</a>
+<a class="h2" href="api.html#shared-project-records-and-environment">Shared project records and environment</a>
+<a class="h3" href="api.html#additional-dev-checks">Additional dev checks</a>
+<a class="h3" href="api.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h3" href="api.html#harness-updates">Harness updates</a>
+<a class="h3" href="api.html#requests-for-a-dev-machine">Requests for a dev machine</a>
+<a class="h3" href="api.html#shared-dev-machines">Shared dev machines</a>
+<a class="h2" href="api.html#github-handoff-and-ci">GitHub handoff and CI</a>
+<a class="h2" href="api.html#production-health-summaries">Production health summaries</a>
+<a class="h2" href="api.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h2" href="api.html#dependency-maintenance">Dependency maintenance</a>
+<a class="h3" href="api.html#maintenance-events">Maintenance events</a>
+<a class="h3" href="api.html#private-maintenance-notifications">Private maintenance notifications</a>
+<a class="h2" href="api.html#media-and-md-converter">Media and MD Converter</a>
+<a class="h2" href="api.html#background-jobs">Background jobs</a>
+<a class="h2" href="api.html#v1-knowledge-transfer">v1 knowledge transfer</a></section>
+<section hidden><h2>Verification</h2><a class="h1" href="verification.html#subfloor-next-verification" hidden>Subfloor Next verification</a>
+<a class="h2" href="verification.html#linux-pilot">Linux pilot</a>
+<a class="h2" href="verification.html#linux-test-results">Linux test results</a>
+<a class="h2" href="verification.html#project-switching-in-031">Project switching in 0.3.1</a>
+<a class="h2" href="verification.html#what-the-tests-establish">What the tests establish</a>
+<a class="h3" href="verification.html#two-similar-project-names-on-a-phone">Two similar project names on a phone</a>
+<a class="h3" href="verification.html#live-questions-on-the-original-run">Live questions on the original run</a>
+<a class="h3" href="verification.html#one-set-of-docs-for-people-and-agents">One set of docs for people and agents</a>
+<a class="h3" href="verification.html#the-first-answer-and-the-next-turn">The first answer and the next turn</a>
+<a class="h3" href="verification.html#item-numbers-and-display-names">Item numbers and display names</a>
+<a class="h3" href="verification.html#change-a-model-without-saving-a-preset">Change a model without saving a preset</a>
+<a class="h3" href="verification.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
+<a class="h3" href="verification.html#when-a-usage-reading-expires">When a usage reading expires</a>
+<a class="h3" href="verification.html#mixed-helpers-on-one-build">Mixed helpers on one Build</a>
+<a class="h3" href="verification.html#progress-during-repair-and-live-drive">Progress during repair and Live drive</a>
+<a class="h3" href="verification.html#shared-cli-updates">Shared CLI updates</a>
+<a class="h3" href="verification.html#opening-chat-on-a-phone">Opening Chat on a phone</a>
+<a class="h3" href="verification.html#interface-copy">Interface copy</a>
+<a class="h3" href="verification.html#feature-guide-on-a-phone">Feature guide on a phone</a>
+<a class="h3" href="verification.html#two-projects-on-one-trial-server">Two projects on one trial server</a>
+<a class="h3" href="verification.html#linux-tray-and-launcher">Linux tray and launcher</a>
+<a class="h3" href="verification.html#linux-desktop-downloads">Linux desktop downloads</a>
+<a class="h3" href="verification.html#presentation-and-video-outputs">Presentation and video outputs</a>
+<a class="h3" href="verification.html#retention-and-storage-limits">Retention and storage limits</a>
+<a class="h3" href="verification.html#disk-use-on-demand">Disk use on demand</a>
+<a class="h3" href="verification.html#files-created-by-a-verification-command">Files created by a verification command</a>
+<a class="h2" href="verification.html#restore-an-earlier-next-installation">Restore an earlier Next installation</a>
+<a class="h2" href="verification.html#bringing-project-knowledge-across">Bringing project knowledge across</a>
+<a class="h2" href="verification.html#direct-a-question-to-another-role">Direct a question to another role</a>
+<a class="h2" href="verification.html#editable-documents-and-private-spec-reviews">Editable documents and private spec reviews</a>
+<a class="h3" href="verification.html#organizing-a-crowded-roadmap">Organizing a crowded roadmap</a>
+<a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
+<a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
+<a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
+<a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
+<a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
+<a class="h3" href="verification.html#dependabot-and-the-shared-lead">Dependabot and the shared lead</a>
+<a class="h3" href="verification.html#verify-an-existing-dependabot-pr">Verify an existing Dependabot PR</a>
+<a class="h3" href="verification.html#signed-maintenance-events">Signed maintenance events</a>
+<a class="h3" href="verification.html#verify-the-integrated-commit">Verify the integrated commit</a>
+<a class="h3" href="verification.html#alerts-on-a-private-phone">Alerts on a private phone</a>
+<a class="h2" href="verification.html#how-two-independent-reviewers-applied-the-role">How two independent reviewers applied the role</a>
+<a class="h3" href="verification.html#v23-overlapping-services">V23 · Overlapping services</a>
+<a class="h2" href="verification.html#checking-estimates-against-actual-work">Checking estimates against actual work</a>
+<a class="h2" href="verification.html#changes-prompted-by-independent-reviews">Changes prompted by independent reviews</a>
+<a class="h2" href="verification.html#shared-machines">Shared machines</a>
+<a class="h3" href="verification.html#agent-operated-project-setup">Agent-operated project setup</a>
+<a class="h3" href="verification.html#server-devops">Server DevOps</a>
+<a class="h3" href="verification.html#versioned-add-ons">Versioned add-ons</a>
+<a class="h2" href="verification.html#imported-production-health-summaries">Imported production health summaries</a>
+<a class="h2" href="verification.html#shared-server-load">Shared-server load</a>
+<a class="h2" href="verification.html#reproduce-the-033-checks">Reproduce the 0.3.3 checks</a>
+<a class="h2" href="verification.html#operating-boundaries">Operating boundaries</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-020">Historical verification for Subfloor Next 0.2.0</a>
+<a class="h2" href="verification.html#reproduce-020">Reproduce 0.2.0</a>
+<a class="h2" href="verification.html#historical-verification-for-subfloor-next-010">Historical verification for Subfloor Next 0.1.0</a>
+<a class="h2" href="verification.html#repeat-the-critical-path">Repeat the critical path</a>
+<a class="h2" href="verification.html#screenshots">Screenshots</a></section>
+<section hidden><h2>Interaction principles</h2><a class="h1" href="interaction-posture.html#how-subfloor-should-feel" hidden>How Subfloor should feel</a>
+<a class="h2" href="interaction-posture.html#tell-the-agent-the-goal-once">Tell the agent the goal once</a>
+<a class="h2" href="interaction-posture.html#keep-four-decisions-separate">Keep four decisions separate</a>
+<a class="h2" href="interaction-posture.html#onboard-through-the-agent-and-the-docs">Onboard through the agent and the docs</a>
+<a class="h2" href="interaction-posture.html#let-each-role-finish-its-work">Let each role finish its work</a>
+<a class="h2" href="interaction-posture.html#ask-only-when-the-answer-changes-the-work">Ask only when the answer changes the work</a>
+<a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
+<a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
+<a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-033-mvp-capability-map" hidden>Subfloor Next 0.3.3 MVP capability map</a>
+<a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
+<section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
+<a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
+<a class="h2" href="role-posture.html#how-to-talk-to-the-operator">How to talk to the operator</a>
+<a class="h2" href="role-posture.html#explicitly-adjusted-delivery-behavior">Explicitly adjusted delivery behavior</a>
+<a class="h2" href="role-posture.html#session-and-role-boundaries">Session and role boundaries</a></section>
+<section hidden><h2>v1 transfer mapping</h2><a class="h1" href="v1-transfer.html#v1-project-knowledge-transfer" hidden>v1 project knowledge transfer</a>
+<a class="h2" href="v1-transfer.html#source-evidence">Source evidence</a>
+<a class="h2" href="v1-transfer.html#field-mapping">Field mapping</a>
+<a class="h2" href="v1-transfer.html#bounds-and-review">Bounds and review</a>
+<a class="h2" href="v1-transfer.html#verification">Verification</a></section></div>
+        <p hidden role="status">No matching sections</p>
+      </nav>
+    </details>
+    <main id="main" tabindex="-1"><h1 id="models-conversation-history-and-usage" tabindex="-1">Models, conversation history and usage</h1>
+<h2 id="choose-a-lead" tabindex="-1">Choose a lead</h2>
+<p>From an empty DEV chat, pick <strong>Quick fix</strong>, <strong>Medium feature</strong> or <strong>Something big</strong> on a card marked <strong>Build</strong> to prepare an implementation. The card shows the <a href="delivery.html#delivery-defaults">delivery default</a> for that workload. <strong>Ask a question</strong> stays read-only. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.</p>
+<p>Select the model beside the composer. <strong>Search models</strong> can find a provider, model ID, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, local Codex catalog entries, Claude Code aliases and compatible <a href="#configure-opencode">OpenCode choices</a>. For Codex and Claude Code, you can also enter a model ID manually. Your installed harness and account determine which choices work.</p>
+<p>Select the effort where supported. <strong>Apply to chat</strong> pins the explicit model for subsequent sends and disables automatic fallback for this choice. <strong>Follow preset</strong> restores the latest saved route. <strong>Apply to sprint</strong> changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.</p>
+<p>Open <strong>Settings → Model presets</strong>, pick a workload, then choose <strong>Edit</strong> beside DEV, ADM, REV or PLN. Select the lead and effort, and <strong>Save preset</strong>. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. <strong>Use host defaults</strong> resets the selected role and workload to Codex host settings.</p>
+<p>The host resolves the selection when a run is queued. Explicit overrides inherit compatible fields from the preset, then the host defaults. <code>SF_MODEL</code> and <code>SF_EFFORT</code> apply to Codex. Claude Code uses its own defaults unless you choose a model or effort. The installed CLI checks support at turn startup.</p>
+<p>Local CLI assignments use <code>--workload question|quick|medium|big</code> and accept <code>--provider codex|claude|opencode</code>, <code>--model</code> and <code>--effort</code>. With a conversation ID and no new lead options, the CLI continues the previous selection.</p>
+<h2 id="update-a-shared-cli" tabindex="-1">Update a shared CLI</h2>
+<p>Each server uses the same installed harness across projects. An update affects everyone on that server. The server owner can opt into native updates for <a href="https://developers.openai.com/codex/cli/reference/" target="_blank" rel="noopener noreferrer">Codex</a> and <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noopener noreferrer">Claude Code</a>. OpenCode, package manager installs and unsupported layouts stay under the operator's usual update procedure.</p>
+<ol>
+<li>Choose a trusted installation owned by the account that runs the server. Check the launcher and its target independently. The Linux pilot recognizes the native standalone layouts under that account's home. A matching path or version report alone cannot establish who published a binary. Version and capability checks currently cover Codex 0.x from 0.178.0 and Claude Code 2.x from 2.1.353. Other major versions need a compatibility review.</li>
+<li>In the server's environment, set <code>SF_ALLOW_HARNESS_UPDATES</code> to <code>codex</code>, <code>claude</code> or <code>codex,claude</code>. Name the exact absolute launcher path in <code>SF_CODEX</code> or <code>SF_CLAUDE</code>. The usual native launchers are under <code>$HOME/.local/bin</code>. Expand the home path before passing it. Restart Subfloor when work is idle to apply a configuration change.</li>
+<li>At the server, use <strong>Settings → Connections → CLI updates</strong>. Check the selected CLI's eligibility. <strong>Check version</strong> probes its version and capabilities. <strong>Update when idle</strong> requests one run of its own updater. The host waits for work across projects. You can cancel a pending request. Stop other clients sharing that installation first.</li>
+<li>Read the observed version and outcome. <strong>Unchanged</strong> means the reported version stayed the same. A failed or interrupted update can require manual repair and another <strong>Check version</strong>. After a change, check the login in Connections and refresh the models in your project presets. Account access and model availability are separate checks.</li>
+</ol>
+<p>For optional automatic updates at startup, also set <code>SF_STARTUP_HARNESS_UPDATES</code> to the allowed providers you want to include. After a successful manual check or update of the same installation, the server can request an update on the first idle opportunity following a restart, at most once per 24 hours. An installation or configuration change can require a new check. Remove this variable and restart when idle to stop startup updates. Native updater activity outside Subfloor is independent.</p>
+<p>The native updater runs with a restricted view of the filesystem. It can write the installation, the account’s entire <code>~/.local/bin</code> launcher directory and temporary files. Use a dedicated runtime account. Version and help checks each have eight seconds. An update has 90 seconds. It cannot read per-account preferences or project profiles. Use your existing update procedure if your organization pins a release channel through user settings. The offline checks used local test programs at both expected launcher paths. No published release was installed during testing.</p>
+<p>To inspect the same local controls from a terminal, run <code>./scripts/subfloor cli harness-updates</code>. For one explicit action, use <code>harness-updates check codex --revision REV</code>, <code>harness-updates update codex --revision REV</code> or <code>harness-updates cancel codex --revision REV</code> after the same CLI prefix. Replace <code>REV</code> with that provider's current revision. Inspect the result before requesting another action.</p>
+<h2 id="configure-opencode" tabindex="-1">Configure OpenCode</h2>
+<p>This opt-in Linux route uses <a href="https://opencode.ai/docs/cli/acp/" target="_blank" rel="noopener noreferrer">OpenCode ACP</a> and a manually selected <a href="https://opencode.ai/docs/providers/" target="_blank" rel="noopener noreferrer">OpenAI-compatible endpoint</a>. The server creates a restricted configuration for each launch. Each login supplies one provider and an explicit model list. Use a trusted endpoint that may receive project work.</p>
+<ol>
+<li>Install a supported standalone Linux executable on the server. Use OpenCode 2.x with ACP 1 and session resume. We tested 2.6.3. Set <code>SF_OPENCODE</code> to the absolute path of that executable in the server's environment before starting the host. Leaving it unset disables this integration.</li>
+<li>As the runtime account, use <code>$SF_STATE/profiles/local</code> for the local owner. The default <code>SF_STATE</code> is <code>${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next</code>. For another member, use the exact <code>home</code> returned by <a href="tailscale.html#connect-a-members-provider-account">the profile command</a>. Inside the selected profile, create an <code>opencode</code> directory with mode 0700. Keep it outside every project.</li>
+<li>Create <code>opencode/account.json</code> with mode 0600. The runtime account must own both. Enter the key privately on the host. Keep it out of chat, the repository, command history and screenshots. Use an alias of your choosing and supply the actual API URL and model IDs. The following example uses a dummy local endpoint.</li>
+</ol>
+<pre><code class="language-json">{
+  &quot;provider&quot;: &quot;office&quot;,
+  &quot;base_url&quot;: &quot;http://127.0.0.1:12345/v1&quot;,
+  &quot;api_key&quot;: &quot;local-example&quot;,
+  &quot;models&quot;: [&quot;fast&quot;, &quot;large&quot;]
+}
+</code></pre>
+<ol start="4">
+<li>Use HTTPS for a remote endpoint. Plain HTTP is limited to loopback. Keep authentication in the private key field. Use a provider alias of up to 32 lowercase letters, digits or hyphens starting with a letter. Model IDs can include subpaths.</li>
+<li>Check <strong>Settings → Connections</strong>. Configured means the server can read the executable and profile. Checking configuration spends no model turn. Pick the full ID, for example <code>office/fast</code>, under a supported chat lead or project preset. To submit an actual Ask from the local CLI, adapt this command.</li>
+</ol>
+<pre><code class="language-sh">./scripts/subfloor cli run PROJECT_ID ask 'Where are totals calculated?' --provider opencode --model office/fast
+</code></pre>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Use</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ask</td>
+<td>Read-only DEV and ADM. Native session continuation, steering and <a href="delivery.html#answer-a-live-question">live questions</a> are supported.</td>
+</tr>
+<tr>
+<td>ADM Manage</td>
+<td>The same read-only repository tools. On an explicit admin goal the host can execute a scoped <a href="admin.html#give-adm-a-setup-goal">dev setup operation</a>.</td>
+</tr>
+<tr>
+<td>Build and single-unit Team sprint</td>
+<td>DEV can edit files in the conversation checkout. The host still runs the saved check. Independent review, planning and Live drive use their usual routes with Codex or Claude Code for REV and PLN.</td>
+</tr>
+<tr>
+<td>Other modes</td>
+<td>Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex.</td>
+</tr>
+<tr>
+<td>Usage</td>
+<td>A manual ID has no effort selection or automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route.</td>
+</tr>
+</tbody>
+</table></div>
+<p>OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in <strong>Check in</strong>. Continue with an explicit follow-up.</p>
+<p>The server uses a dedicated OpenCode session profile and <a href="https://opencode.ai/docs/permissions/" target="_blank" rel="noopener noreferrer">restricted file tools</a>. Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Keep provider files outside the checkout. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the <a href="#history-and-provider-changes">handoff rules</a>.</p>
+<h2 id="set-up-the-four-workloads" tabindex="-1">Set up the four workloads</h2>
+<ol>
+<li>If you use Codex, open <strong>Status → Refresh Codex</strong> first to get the model list for your account. The suggestions use the latest cached list and make no provider requests on their own.</li>
+<li>Open <strong>Settings → Model presets → Suggested presets</strong> in the project. The action appears while any choices are missing. Choose <strong>Codex</strong>, <strong>Claude Code</strong> or <strong>Both · 90% reserve</strong>. Check your login and the project name. <a href="../guide/preview/suggested-presets.png">See the preview</a>.</li>
+<li>Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. With Claude Code, check the Opus and Sonnet aliases and supply an exact Fable ID if your account supports it. A blank field inherits that provider’s default. The installed harness checks support at launch.</li>
+<li>Review the primary, effort and optional alternate in each cell. For <strong>Something big</strong> with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. Codex effort can change to match reported support. Check the preview before saving.</li>
+<li>Choose <strong>Fill missing presets</strong>. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked <strong>Kept</strong> stay intact. If another tab changed a choice, review the updated preview first.</li>
+</ol>
+<p>The setup leaves Solo or Team mode as it was. It starts no work and never changes queued work or the lead pinned to an existing chat. Reset or edit an individual slot at any time. The starter choices keep their concrete IDs unless you opt into <a href="#follow-the-latest-compatible-model">following a compatible model</a>. Provider aliases and inherited defaults can resolve differently as the provider or server changes.</p>
+<h2 id="follow-the-latest-compatible-model" tabindex="-1">Follow the latest compatible model</h2>
+<p>Open <strong>Settings → Model presets</strong> in the project. Edit a role and workload, then choose a numbered Codex model and an explicit effort. You can follow a compatible release for the primary or the Codex alternate. The option starts off. Saving keeps today's ID until you request a refresh.</p>
+<p>Choose <strong>Refresh Codex</strong> in <strong>Status</strong> or in an empty model catalog. From the server CLI, <code>./scripts/subfloor cli usage --refresh</code> does the same. Refresh checks your enrolled presets across projects on this server. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.</p>
+<p>Only a newer numbered Astra, Sol or Luna in the same family qualifies. The account's returned model list must include your chosen effort. If the CLI returns only quota windows, the last model list keeps its original timestamp. Missing lists, older versions, unrelated models and releases with a different supported effort leave the choice in place. If an upgrade would interrupt automatic maintenance, the preset stays put. Check <strong>Admin → Maintenance</strong> before changing the reviewer.</p>
+<p>New work can use the refreshed choice. Queued work, active assignments, saved retries and an existing chat's lead keep their original selections. A usage check at dispatch cannot promote a model. To keep the current ID, turn off following and save the preset. To use a different model for this chat, <a href="#choose-a-lead">choose a lead</a>.</p>
+<h2 id="optional-90-reserve" tabindex="-1">Optional 90% reserve</h2>
+<p>When editing a preset, enable <strong>Switch to [alternate provider] at 90% usage</strong> and choose its model and effort. Enable <strong>Allow fallback with unknown usage</strong> only if you want to proceed even when the alternate allowance is unavailable. The permission applies to new turns and authorizes sharing the chat's bounded history and project context with the alternate provider. Each provider needs a connected account under your login on this server.</p>
+<p>The host checks applicable reported quota windows at dispatch, including common provider windows and model-specific windows. It attempts a fresh Codex probe for presets using reserve routing. Readings less than five minutes old can establish available capacity. A window already at or above 90% is reserved until its reported reset, or for five minutes if it has no reset timestamp. Expired windows require fresh observations.</p>
+<p>On each review round, the server rechecks the operator's account and captured reserve policy after the dev check and optional Live drive. If neither provider is eligible, the patch and available proof remain accessible and no review verdict is recorded for that round. A later change in usage cannot recall a turn already sent to a provider.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Primary usage</th>
+<th>Result with reserve enabled</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Below 90%</td>
+<td>Use primary.</td>
+</tr>
+<tr>
+<td>Unknown</td>
+<td>Keep the chosen primary and record that the reading was unavailable.</td>
+</tr>
+<tr>
+<td>At or above 90%</td>
+<td>Use the alternate if a recent applicable reading is below 90%. When alternate usage is unknown, the explicit unknown-usage option decides whether to proceed.</td>
+</tr>
+<tr>
+<td>Both at or above 90%, or primary reserved and alternate usage unknown with the option disabled</td>
+<td>Block with a reason visible in chat and recent usage.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Job-enabled turns and automatic job follow-ups require Codex. If their Codex primary reaches the reserve, the host blocks the turn so you can inspect usage and continue manually. An explicit chat override bypasses reserve routing for that selection. A blocked request offers <strong>Use as draft</strong> in chat to recover the text when available. Choose a lead manually or wait for a reset, refresh usage and send again. Quota readings are advisory snapshots and the provider still enforces its actual allowance. Provider failures or quota errors during an active turn require inspecting that turn and deciding how to continue.</p>
+<h2 id="history-and-provider-changes" tabindex="-1">History and provider changes</h2>
+<p>For a cross-provider switch, open <a href="#choose-a-lead">Choose a lead</a>, pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use <a href="#consult-other-models-during-a-build">Mixed helpers</a>.</p>
+<p><a href="admin.html#give-devops-a-server-goal">DevOps</a> is a separate server conversation. Choose Codex or Claude Code for the chat. The optional <strong>Also use for new DevOps chats</strong> setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.</p>
+<p>Open <strong>Settings → General → Chat history</strong> from the selected chat to inspect its last dispatch. The same panel is in <strong>Global settings</strong> under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. A cache hit depends on the provider.</p>
+<p>Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.</p>
+<p>Changing provider or model starts a fresh session. Scope changes such as switching from Ask to Build can also require a fresh session. The handoff includes saved operator prompts, accepted live updates, <a href="delivery.html#answer-a-live-question">live questions</a> with replies sent to the agent and final answers from answered turns in the chat. The native session files and their tool traces stay in the provider profile on the server. An interrupted or unsuccessful native dispatch may require starting fresh with saved text.</p>
+<p>In a <a href="delivery.html#split-a-larger-build-into-work-units">planned sprint with several DEV units</a>, compatible editing assignments can reuse the same native session. A read-only investigation has its own inspection session. If the primary reaches the reserve during the sprint, a permitted fallback receives a clean handoff, the current spec and the completed units’ findings. Use each unit’s detail to check the actual lead and any accepted correction.</p>
+<p>Set <strong>History budget</strong> to 64, 128, 256 or 512 KB (1,024 bytes per KB). The default is 256 KB. This applies to your future handoffs across projects on this server. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.</p>
+<h2 id="read-usage" tabindex="-1">Read usage</h2>
+<p>Choose the <strong>Status</strong> gauge beside <strong>Check in</strong> to see your server connection and account usage. <strong>Refresh Codex</strong> checks the CLI for your account on this server using the documented <a href="https://learn.chatgpt.com/docs/app-server" target="_blank" rel="noopener noreferrer">app-server model and rate-limit methods</a>. It runs a bounded status probe (ten-second timeout) without initiating a generation. One refresh can run at a time on the host. A failed refresh retains earlier readings. <strong>Your usage limits</strong> shows Codex five-hour and weekly windows, additional reported windows and any Claude Code limit observations from session events. The age beneath each value comes from the server clock. Usage turns amber at 75% and red at 90%. Missing, stale or elapsed readings show <strong>Unknown</strong>. When the drawer shows <strong>Last</strong>, that percentage is historical. Check <a href="#optional-90-reserve">the reserve rules</a> for the five-minute window and known reset times.</p>
+<p><strong>Your recent usage</strong> shows up to ten usage entries from finished assignments in your own chats in projects you can access. Reviewed assignments can contribute separate DEV, REV and PLN entries. Each displays the requested lead, any routing decision, reported model and effort, and provider token counts. A reported zero remains zero. Missing counts show <strong>Unknown</strong>. Cached reads have provider-specific semantics.</p>
+<p>The ledger stores selected structured telemetry and limit fields. It is separate from billing information, credentials and native CLI transcripts. Member profiles have separate usage records. The same account configured in two profiles can still share a provider allowance, so use separate authorized accounts when configuring a reserve.</p>
+<h2 id="consult-other-models-during-a-build" tabindex="-1">Consult other models during a Build</h2>
+<p>For cross-provider help during a Build, allow a pinned Codex lead to consult models from your project's DEV presets. In the composer open <strong>Mixed helpers</strong>. Select one or more of <strong>Quick fix</strong>, <strong>Medium feature</strong> and <strong>Something big</strong>. Each slot fixes a model, effort and any configured fallback for the assignment. Review those choices and select <strong>Allow for this Build</strong>. To undo the choice before sending, reopen <strong>Mixed helpers → Turn off</strong>. Each consultation can spend usage on a connected account.</p>
+<p>To use the same helper workloads on future changes, set them once under <a href="delivery.html#delivery-defaults">Delivery defaults</a>. At launch the server checks the current lead, selected presets and fallback settings. A launch authorizes helper requests for that assignment only.</p>
+<p>The lead chooses among authorized slots. Each helper receives a focused brief and optional text excerpt supplied by DEV, in a fresh session with no file or tool access. It returns advice to the lead. DEV owns the edits and the normal verification steps still apply. The limit is five requests total across the original work and any repairs. Only one consultation runs at a time. Held and failed requests count too. The host never automatically retries them. At 90% reported usage it checks your <a href="#optional-90-reserve">reserve policy</a>.</p>
+<p>A consultation allows 2 KiB for the question, 8 KiB for an excerpt, 8 KiB for the answer and 60 seconds including connection checks. The provider has up to 45 seconds within that limit. Once completed consultations report 64,000 input and output tokens in total, the host holds further requests for this Build. Token counts can arrive late or be missing. One call can take the reported total above the threshold. This guard cannot guarantee a quota or a bill. The usual model reserve applies at dispatch. Open <strong>Mixed helpers</strong> in Chat, Review or <strong>Status</strong> for the <a href="../guide/preview/helpers-phone-receipt.png">private receipt</a>.</p>
+<p>This option replaces native delegation for that Build. It preserves live steering and starts a fresh lead session with clean handoff history. An ordinary Codex Build keeps the usual native helpers. The two paths have different cache and usage costs. If the lead has an automatic fallback, explicitly choose Codex for this assignment first. Leave automatic job continuation off.</p>
+<p>On an interactive terminal, choose an explicit Codex model and effort. The CLI previews the saved helper choices and asks you to type <code>yes</code> before submission. Replace the sample project and model IDs.</p>
+<pre><code class="language-sh">./scripts/subfloor cli run PROJECT_ID build 'Check the date parser with a second model and fix it.' \
+  --provider codex --model MODEL_ID --effort medium --consult quick,medium
+</code></pre>
+<h2 id="native-helpers-and-independent-review" tabindex="-1">Native helpers and independent review</h2>
+<p>For standard Codex work, Subfloor enables native delegation if the installed CLI reports support and limits it to five concurrent helpers, one level deep. The installed-CLI loopback test exercised five concurrent helpers editing and checking a shared candidate, a refused sixth request and child-level delegation disabled. Completed helpers free slots. Model choice and integration within native delegation belong to the lead and CLI. Each independent REV/PLN handoff is a separate host-controlled turn with its own configured provider. Cross-provider native helper routing and quota control inside provider sessions remain longer-term capabilities.</p>
+<p>Independent REV and PLN use fresh inspection sessions with read-only candidate access, the agreed scope and evidence. This route disables native helpers, project/account skills in the Codex inspection session and wide tool access. Codex requires an inspection-compatible global profile. A global <code>AGENTS.md</code> can still be loaded by the native CLI. If Codex reports account instructions at inspection startup, the host withholds the prompt and blocks that step. Use a dedicated Codex profile without global <code>AGENTS.md</code> or explicitly select Claude Code for that inspection role. Connect the dedicated profile on the server through the official authentication flow described in <a href="tailscale.html#connect-a-members-provider-account">Tailscale</a>. Use the built-in role settings and project skills for ordinary chat. See <a href="role-posture.html">the calibrated role guidance</a>.</p>
+<p>Claude Code uses restricted file tools in Ask, and adds file edits in Build. It has no shell or native delegation in this integration. The host runs its verification and any authorized Live drive using the configured target independently. Read-only inspection supports the available specialized tools on each provider. Both require compatible installed CLI versions. If a role is blocked by its profile, quota or a missing provider, review the saved evidence, refresh account status or choose a compatible lead and explicitly launch the next assignment. See <a href="delivery.html">delivery</a> and <a href="verification.html">verification</a> for the exercised boundaries.</p>
+</main>
+  </div>
+</body>
+</html>
