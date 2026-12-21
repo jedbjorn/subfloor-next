@@ -7,6 +7,7 @@
   import Mail from '@lucide/svelte/icons/mail'
   import Plus from '@lucide/svelte/icons/plus'
   import Search from '@lucide/svelte/icons/search'
+  import Telescope from '@lucide/svelte/icons/telescope'
   import X from '@lucide/svelte/icons/x'
   import type { Project } from './api'
   import { highest, levelLabels } from './attention'
@@ -32,7 +33,7 @@
   let statusError = $derived(!!user && (ws.stale || attention.failed))
 
   function selected(project: Project) {
-    return !ws.route.global && !ws.route.ops && ws.project?.id === project.id
+    return !ws.route.global && !ws.route.ops && !ws.route.research && ws.project?.id === project.id
   }
 
   function switchTo(project: Project) {
@@ -43,6 +44,11 @@
   function goGlobal() {
     close()
     ws.navigate({ global: '1' })
+  }
+
+  function research() {
+    close()
+    ws.navigate({ research: '1', run: undefined })
   }
 
   function serverMachines() {
@@ -65,6 +71,9 @@
         <Badge kind="settings" level={levels.settings} decorative/>
         <span id="global-settings-status" hidden>{levelLabels[levels.settings]}</span>
       {/if}
+    </button>
+    <button class="entry" aria-current={ws.route.research ? 'page' : undefined} onclick={research}>
+      <Telescope size={17}/><span class="grow">Research</span>
     </button>
     <section>
       <div class="row heading">
@@ -131,6 +140,7 @@
 
 <style>
   .navigation { display: grid; gap: 20px; min-width: 0 }
+  .navigation > .entry + .entry { margin-top: -18px }
   section { min-width: 0 }
   .entry, .project {
     display: flex; align-items: center; justify-content: flex-start;

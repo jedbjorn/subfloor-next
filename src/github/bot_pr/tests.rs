@@ -318,6 +318,7 @@ fn job(root: &Path) -> Job {
         remote: None,
         packs: vec![],
         research: None,
+        lead_research: None,
         provider: String::new(),
         session: None,
         codex: PathBuf::new(),

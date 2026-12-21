@@ -668,6 +668,9 @@ Host dev evidence: {evidence}
         if job.provider != "codex" {
             job.prompt += jobs::FILE_TOOLS;
         }
+        if crate::research::tool::offered(job).is_some() {
+            job.prompt += crate::research::GUIDANCE;
+        }
         if self.plan.bot_pr.is_some() {
             job.prompt += "Repair only the private candidate. Preserve the requested dependency update. Never fetch dependencies or execute package scripts. Identify the local edits and any remaining gaps. The operator must integrate a changed tree separately.\n";
         }

@@ -10,14 +10,21 @@
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
   import { featureLabel } from './references'
+  import Telescope from '@lucide/svelte/icons/telescope'
+  import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
 
-  let { visit }: { visit: (item: CheckItem, review?: boolean) => void } = $props()
+  let { visit, research }: {
+    visit: (item: CheckItem, review?: boolean) => void
+    /** Opens a research run's report on the Research page. */
+    research: (number: number) => void
+  } = $props()
   const groups: { key: CheckGroup; title: string; empty: string }[] = [
     { key: 'questions', title: 'Questions for you', empty: 'No questions waiting.' },
     { key: 'active', title: 'Active', empty: 'No runs in progress.' },
     { key: 'recent', title: 'Recent issues', empty: 'No blocked or failed runs.' },
   ]
   let items = $state.raw<CheckIn>()
+  let running = $state.raw<ResearchRun[]>([])
   let error = $state('')
   let saving = $state('')
   let failure = $state('')
@@ -33,6 +40,9 @@
     }
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)])
+    api<{ runs: ResearchRun[] }>('/research?active=true', undefined, signal).then(result => {
+      if (!controller.signal.aborted) running = result.runs
+    }).catch(() => {})
     api<CheckIn>('/check-in', undefined, signal).then(result => {
       if (controller.signal.aborted) return
       items = result
@@ -127,6 +137,21 @@
       {/each}
     </section>
   {/each}
+  {#if running.length}
+    <section aria-label="Research">
+      <h3 class="row"><Telescope size={16} class="accent"/> Research <span class="mono dim">{running.length}</span></h3>
+      {#each running as run (run.id)}
+        <article class="surface">
+          <h4>{researchTitle(run)}</h4>
+          <p class="small dim">{counts(run.counts.searches, run.counts.fetches)}</p>
+          <div class="row actions">
+            <Status status={run.status} label={statusLabels[run.status]}/>
+            <button class="link open" onclick={() => research(run.number)}>Open <ArrowRight size={14}/></button>
+          </div>
+        </article>
+      {/each}
+    </section>
+  {/if}
 {:else if error}
   <p class="alert" role="alert">{error}</p>
   <button class="btn" onclick={() => ws.refresh()}>Try again</button>

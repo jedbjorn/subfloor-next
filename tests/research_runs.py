@@ -143,6 +143,9 @@ def exercise(h, api, home, fakes, project, fresh):
     assert leads["selected"] == "sol" and leads["automatic"] == "sol" and leads["choice"] is None
     assert not by["flash"]["available"] and by["flash"]["reason"] == OPENCODE_OFF
     assert by["sol"]["available"] and by["sol"]["model"] == "gpt-6.2-sol" and by["sol"]["effort"] == "medium"
+    assert by["sol"]["models"] == [{"id": "gpt-6.2-sol", "efforts": ["low", "medium", "high"]},
+                                   {"id": "gpt-6.1-sol", "efforts": ["low", "medium", "high"]}], by["sol"]
+    assert by["flash"]["models"] == []
     # Sonnet waits for Claude Code's model list (read in the Claude section).
     assert by["sonnet"]["reason"] in (None, "Claude Code lists no Sonnet model."), by["sonnet"]
     assert api("research/leads", {"choice": {"lead": "flash"}}, method="PUT", status=400)["error"] == OPENCODE_OFF
@@ -227,6 +230,8 @@ def exercise(h, api, home, fakes, project, fresh):
     start(api, "q", status=400, follow_up=99)
     start(api, "q", status=400, follow_up="not a run")
     print("✓ A follow-up is seeded from the earlier report and sources", flush=True)
+
+    lead_tools(h, api, home, project)
 
     # ---- budget, posture, failures ----
     over = finish(api, start(api, "BUDGET how many searches?"), "failed")
@@ -331,6 +336,93 @@ def exercise(h, api, home, fakes, project, fresh):
     print("✓ Delete removes a run; no vault value in reports, rows or the daemon log", flush=True)
 
     claude(h, api, fakes, project)
+
+
+def lead_tools(h, api, home, project):
+    """research and research_result on the Codex fixture, in an Ask and a Build."""
+    runs = f"projects/{project['id']}/runs"
+    release = home / "research-release"
+
+    def turn(prompt, kind="ask", status="complete", **extra):
+        started = api(runs, {"kind": kind, "prompt": prompt, **extra})
+        return started, h.wait_for(started, status, timeout=90)
+
+    def mine(run_id):
+        return [r for r in api("research")["runs"] if r["parent_run_id"] == run_id]
+
+    # An Ask: research, then research_result on the number it returned.
+    started, row = turn("RESEARCH_LEAD Is our Rust toolchain current?")
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    assert run["status"] == "complete" and run["conversation_id"] == started["conversation_id"]
+    assert run["project_id"] == project["id"] and run["context"] == "Calculator project upgrade"
+    key = h.sql(f"SELECT request_key FROM research_runs WHERE id='{run['id']}'")
+    assert key == f"tool:{started['id']}:lead-71", key
+    [receipt] = row["research"]
+    assert receipt["lead"]["id"] == "sol" and receipt["lead"]["model"] == "gpt-6.2-sol", receipt
+    assert {k: v for k, v in receipt.items() if k != "lead"} == {
+        "id": run["id"], "number": run["number"], "status": "complete", "mode": "native",
+        "title": "What changed in the latest stable Rust release?", "searches": 1, "fetches": 1}, receipt
+    # The tools come with their guidance; a later turn resumes the session.
+    cid = started["conversation_id"]
+    _, again = turn("require resume", conversation_id=cid)
+    assert again["context_stats"]["resumed"] and "research" not in again
+    # A chat from before the tools existed hands off once to a fresh session.
+    h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
+    _, handoff = turn("require fresh", conversation_id=cid)
+    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, after = turn("require resume", conversation_id=cid)
+    assert after["context_stats"]["resumed"]
+    print("✓ A Codex Ask calls research then research_result: wrapped report with sources, receipt on the turn, "
+          "one clean session handoff", flush=True)
+
+    # A Build: the same tools with editing work.
+    started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified")
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    assert [r["number"] for r in row["research"]] == [run["number"]]
+    print("✓ A Codex Build uses the research tools and is still verified", flush=True)
+
+    # Three starts per turn; a replayed call id gets its first answer.
+    started, row = turn("RESEARCH_LIMIT three at most")
+    runs_started = mine(started["id"])
+    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
+    assert row["answer"].endswith("Three researched.")
+    print("✓ At most three research starts per lead turn; a replay is answered from the first result", flush=True)
+
+    # REV is never offered the tools, and a call is declined.
+    path = f"projects/{project['id']}"
+    api(path, {**project, "mode": "team"})
+    try:
+        _, row = turn("RESEARCH_REFUSED", role="REV")
+    finally:
+        api(path, {**project, "mode": "solo"})
+    assert row["answer"].endswith("No research tool.") and "research" not in row
+    print("✓ REV gets no research tools and a call from it is declined", flush=True)
+
+    # The lead's turn ends; its research keeps running.
+    assert not release.exists()
+    started, row = turn("RESEARCH_DETACH")
+    [run] = mine(started["id"])
+    assert run["status"] == "running" and row["research"][0]["status"] == "running"
+    release.touch()
+    try:
+        finish(api, run, "complete")
+    finally:
+        release.unlink()
+    row = h.wait_for(started, "complete")
+    assert row["research"][0]["status"] == "complete"
+    print("✓ Research keeps running after the lead's turn ends", flush=True)
+
+    # Cancelling the conversation's turn cancels its research.
+    started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD"})
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    api(f"runs/{started['id']}/cancel", {})
+    h.wait_for(started, "cancelled", timeout=30)
+    [run] = mine(started["id"])
+    assert finish(api, run, "cancelled")["message"] == "Research cancelled."
+    print("✓ Cancelling the conversation cancels its research", flush=True)
 
 
 def claude(h, api, fakes, project):
