@@ -52,9 +52,10 @@ export async function layout(page, shot) {
       nav: strip, navOverflow: nav.scrollWidth > nav.clientWidth + 1,
       launcher: rect(shell.querySelector('#workspace-home')),
       status: rect(shell.querySelector('.tools [aria-label="Status"]')),
-      headerActions: [...shell.querySelectorAll('.tools button, .tools a')].map(el => el.getAttribute('aria-label')),
+      // The count signs come and go with the work; the two controls are always there.
+      headerActions: [...shell.querySelectorAll('.tools button:not(.sig), .tools a')].map(el => el.getAttribute('aria-label')),
       collisions: [
-        ...collisions(shell.querySelectorAll('#workspace-home, nav, .tools > button, .tools > a')),
+        ...collisions(shell.querySelectorAll('#workspace-home, nav, .tools > button, .tools > a, .tools .sig')),
         ...collisions(bar.querySelectorAll('h1, .search, .filters, .info, .page-actions > *')),
       ],
       jobs: rect(bar.querySelector('[aria-label="Background jobs"]')),

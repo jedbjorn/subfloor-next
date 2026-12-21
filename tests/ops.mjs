@@ -12,7 +12,8 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     window.dispatchEvent(new Event('subfloor:check-in'))
     return new Promise(requestAnimationFrame)
   })
-  const count = n => button('Check in').getByText(String(n), { exact: true }).waitFor()
+  // The header count: the sign that waits on the operator carries the number.
+  const count = n => page.locator('.shell > header [data-count=you]').getByText(String(n), { exact: true }).waitFor()
   const selected = page.getByLabel('DevOps conversations')
   const ops = page.getByLabel('Message DevOps', { exact: true })
   const prompt = page.getByLabel('Message', { exact: true })
@@ -362,7 +363,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
     await received(/No operation ran/)
     assert.equal(await selected.inputValue(), issue.conversation_id)
     unlinkSync(offline)
-    assert.equal(await button('Check in', member).locator('span').count(), 0)
+    assert.equal(await member.locator('.shell > header [data-count=you]').count(), 0)
     await button('Check in', member).click()
     await member.getByText('No questions waiting.').waitFor()
     await member.getByText('No blocked or failed runs.').waitFor()

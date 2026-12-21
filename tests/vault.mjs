@@ -144,7 +144,7 @@ try {
   // Test: the daemon asks the provider (a loopback fake here) and keeps only the outcome.
   const chip = row('OpenAI').getByRole('status', { name: 'Check OpenAI' })
   await button('Test OpenAI').click()
-  await chip.getByLabel(/^Rejected by provider · (just now|\d+ min ago)/).waitFor()
+  await chip.getByLabel(/^Rejected by provider · (just now|\d+ min ago) · Expires in [45] days$/).waitFor()
   await chip.locator('[data-status=blocked]').waitFor()
   await shot(page, 'test-rejected')
   await button('Rotate OpenAI').click()
@@ -156,8 +156,9 @@ try {
   await clean(page)
   assert.equal(await chip.count(), 0)
   await button('Test OpenAI').click()
-  await chip.getByLabel(/^Key works · (just now|\d+ min ago)/).waitFor()
-  await chip.locator('[data-status=done]').waitFor()
+  // One status per key: the expiry warning is drawn, and the passed check follows it in the name.
+  await chip.getByLabel(/^Expires in [45] days · Key works · (just now|\d+ min ago)$/).waitFor()
+  assert.equal(await chip.locator('[data-status=blocked]').count(), 0)
   await button('Test OpenAI').waitFor()
   await shot(page, 'list')
   console.log('✓ Integrated key is write-only with hint, expiry badge and old-key reminder; Test shows the outcome')

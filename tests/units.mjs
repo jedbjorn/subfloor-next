@@ -39,7 +39,7 @@ export async function units(page, browser, url, { project, title, question }, sh
   assert.equal(await review.locator('.units').count(), 0)
   await button('Sprints').click()
   const stopped = card('Handle refunds')
-  await stopped.getByText(/Question for you/).waitFor()
+  await stopped.getByLabel('Question for you', { exact: true }).waitFor()
   assert((await stopped.innerText()).includes(question))
   assert.match(await bar(stopped, 2, 7), /DEV unit #3 · Restore accurate totals · stopped.*DEV unit #1 · Cover fractional inputs · skipped.*Check · skipped/)
   assert.equal(await button('Steer DEV', stopped).count(), 0)

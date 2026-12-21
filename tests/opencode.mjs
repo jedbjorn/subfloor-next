@@ -190,7 +190,7 @@ async function unavailable() {
     const remote = 'https://subfloor.example.ts.net/?project=' + project
     await member.goto(remote + '&tab=settings&settings=connections')
     const row = member.getByRole('article', { name: 'OpenCode' })
-    await row.getByText('Unavailable').waitFor()
+    await row.getByLabel('Unavailable').waitFor()
     await row.getByText(/the server owner's vault keys and is not yet available to collaborators/).waitFor()
     assert.doesNotMatch(await row.innerText(), /demo|Vault ·|Import/)
     await member.goto(remote + '&draft=DEV')

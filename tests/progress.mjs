@@ -35,7 +35,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   await page.goto(board)
   await working.getByText('Past initial and PLN estimates').waitFor()
   await working.getByText('Part of window exceeds 7 min run limit').waitFor()
-  assert.match(await working.innerText(), /DEV repair 1/)
+  await working.getByLabel(/DEV repair 1/).waitFor()
   assert.match(await working.innerText(), /Est. finish/)
   assert.match(await working.innerText(), /Across model routes/)
   const bar = working.getByRole('progressbar')
