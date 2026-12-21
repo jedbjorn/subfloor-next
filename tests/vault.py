@@ -1,0 +1,276 @@
+"""Only run via integration.py --vault, with its disposable host and database."""
+import json
+import os
+import subprocess
+from datetime import date, timedelta
+
+LOCKED = "Restore vault.key or reset the vault key and re-enter values."
+# Obviously fake values. None may appear anywhere but the reveal route.
+STASH = "sk-test-stash-7f3a9c1e5d"
+CLOUD = "cf-test-token-0b8e2d4a6c"
+CLOUD_NEW = "cf-test-token-rot-5a1c3e"
+OPENAI = "sk-test-openai-4d2c8a1f9e"
+OPENAI_NEW = "sk-test-openai-rot-6e1b3f"
+COMPAT = "sk-test-compat-2b4d6f8a0c"
+PROJECT = "sk-test-project-9a7c5e3b1f"
+GITHUB = "ghp_test_1a2b3c4d5e6f7a8b"
+CLI = "sk-test-cli-3c5e7a9b1d"
+CLI_NEW = "sk-test-cli-rot-8f6d4b2a0c"
+AFTER_RESET = "sk-test-after-reset-0d9c8b"
+DOOMED = "sk-test-cascade-1e2d3c4b"
+VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
+          CLI, CLI_NEW, AFTER_RESET, DOOMED]
+KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
+         "github", "cloudflare", "custom"}
+
+
+def clean(text, where):
+    found = [v for v in VALUES if v in text]
+    assert not found, (where, found)
+
+
+def check(h, project, fresh):
+    api, sql = h.request, h.sql
+    pid, other = project["id"], fresh["id"]
+    key = h.state / "vault.key"
+
+    def get(path="vault", **kw):
+        data = api(path, **kw)
+        clean(json.dumps(data), path)
+        return data
+
+    def entry(name, project=None):
+        path = "vault" + (f"?project={project}" if project else "")
+        return next(e for e in get(path)["entries"] if e["name"] == name)
+
+    def error(path, body, status, **kw):
+        data = api(path, body, status=status, **kw)
+        clean(json.dumps(data), path)
+        return data["error"]
+
+    empty = get()
+    assert empty["state"] == "empty" and empty["entries"] == [] and empty["local"]
+    assert {k["kind"] for k in empty["kinds"]} == KINDS
+    assert {k["kind"] for k in empty["kinds"] if k["revealable"]} == {"custom", "cloudflare"}
+    assert not key.exists()
+    assert not get(remote=h.OWNER)["local"]
+    for path, body in (("vault", None), ("vault/entries", {"name": "x", "kind": "custom", "value": STASH}),
+                       ("vault/reset", {"confirm": "reset"}), (f"vault?project={pid}", None)):
+        api(path, body, remote=h.USER, status=403)
+    print("✓ Empty vault, owner-only listing and kinds", flush=True)
+
+    stash = api("vault/entries", {"name": "Deploy notes", "kind": "custom", "value": STASH,
+                                  "note": "ops runbook"})
+    meta = key.stat()
+    assert meta.st_mode & 0o777 == 0o600 and meta.st_size == 32 and meta.st_nlink == 1
+    assert stash["hint"] is None and len(stash["fingerprint"]) == 12 and stash["version"] == 1
+    clean(json.dumps(stash), "create")
+    cloud = api("vault/entries", {"name": "Cloudflare DNS", "kind": "cloudflare", "value": CLOUD},
+                remote=h.OWNER)
+    assert cloud["hint"] is None
+    openai = api("vault/entries", {"name": "OpenAI", "kind": "openai", "value": OPENAI,
+                                   "models": ["gpt-5", "o4-mini"]}, remote=h.OWNER)
+    assert openai["hint"] == OPENAI[-4:]
+    # One per kind and scope; names unique per scope, case-insensitive.
+    error("vault/entries", {"name": "OpenAI 2", "kind": "openai", "value": OPENAI_NEW}, 409)
+    error("vault/entries", {"name": "deploy NOTES", "kind": "custom", "value": STASH}, 409)
+    # Validation never echoes the value.
+    for body in ({"name": "Bad", "kind": "openai", "value": "sk-test with space"},
+                 {"name": "Bad", "kind": "anthropic", "value": "short"},
+                 {"name": "", "kind": "custom", "value": STASH},
+                 {"name": "Bad", "kind": "nope", "value": STASH},
+                 {"name": "Bad", "kind": "claude-token", "value": OPENAI},
+                 {"name": "Bad", "kind": "github", "value": GITHUB},
+                 {"name": "Bad", "kind": "custom", "value": STASH, "models": ["gpt-5"]},
+                 {"name": "Bad", "kind": "custom", "value": STASH, "expires_at": "2001-01-01"},
+                 {"name": "Bad", "kind": "custom", "value": STASH, "alias": "x", "base_url": "https://x.test"},
+                 {"name": "Bad", "kind": "openai-compatible", "value": COMPAT, "alias": "openai",
+                  "base_url": "https://llm.example.test/v1"},
+                 {"name": "Bad", "kind": "openai-compatible", "value": COMPAT, "alias": "local-llm",
+                  "base_url": "http://llm.example.test/v1"},
+                 {"name": "Bad", "kind": "custom", "value": 12}):
+        error("vault/entries", body, 400)
+    compat_body = {"name": "Local LLM", "kind": "openai-compatible", "value": COMPAT,
+                   "alias": "local-llm", "base_url": "http://127.0.0.1:9/v1", "models": ["qwen3"]}
+    error("vault/entries", compat_body, 403, remote=h.OWNER)
+    compat = api("vault/entries", compat_body)
+    listed = get()
+    assert [e["name"] for e in listed["entries"]] == ["Cloudflare DNS", "Deploy notes", "Local LLM", "OpenAI"]
+    by = {e["name"]: e for e in listed["entries"]}
+    assert by["OpenAI"]["integrated"] and not by["OpenAI"]["revealable"]
+    assert by["Deploy notes"]["revealable"] and by["Cloudflare DNS"]["revealable"]
+    assert by["OpenAI"]["models"] == ["gpt-5", "o4-mini"] and by["Local LLM"]["alias"] == "local-llm"
+    assert all(not e["locked"] for e in listed["entries"])
+    print("✓ Create global stash and integrated entries, scope and value rules, key file 0600", flush=True)
+
+    # Rotate: the one rotate spot, optimistic version, previous hint kept.
+    error(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 7}, 409)
+    error(f"vault/entries/{openai['id']}/rotate", {"value": "bad value", "version": 1}, 400)
+    api(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, remote=h.USER, status=403)
+    turned = api(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, remote=h.OWNER)
+    clean(json.dumps(turned), "rotate")
+    assert turned["version"] == 2 and turned["hint"] == OPENAI_NEW[-4:]
+    assert turned["previous_hint"] == OPENAI[-4:] and turned["fingerprint"] != openai["fingerprint"]
+    error(f"vault/entries/{openai['id']}/rotate", {"value": OPENAI_NEW, "version": 1}, 409)
+    row = entry("OpenAI")
+    assert row["version"] == 2 and row["rotated_at"] and row["previous_hint"] == OPENAI[-4:]
+    assert sql(f"SELECT previous IS NOT NULL AND previous_until > now() + interval '6 days' "
+               f"FROM vault_entries WHERE id='{openai['id']}'") == "t"
+    api(f"vault/entries/{cloud['id']}/rotate", {"value": CLOUD_NEW, "version": 1})
+    print("✓ Rotate with stale-version 409, previous hint and grace window, remote owner allowed", flush=True)
+
+    # Reveal: stash kinds, physical loopback, owner only.
+    assert api(f"vault/entries/{stash['id']}/reveal", {})["value"] == STASH
+    assert api(f"vault/entries/{cloud['id']}/reveal", {})["value"] == CLOUD_NEW
+    assert entry("Deploy notes")["revealed_at"]
+    error(f"vault/entries/{openai['id']}/reveal", {}, 403)
+    error(f"vault/entries/{compat['id']}/reveal", {}, 403)
+    error(f"vault/entries/{stash['id']}/reveal", {}, 403, remote=h.OWNER)
+    error(f"vault/entries/{stash['id']}/reveal", {}, 403, remote=h.USER)
+    api("vault/entries/00000000-0000-0000-0000-000000000000/reveal", {}, status=404)
+    print("✓ Reveal only stash values on loopback; integrated, Serve and member denied", flush=True)
+
+    # Metadata edits; base URL and delete are loopback-only.
+    soon = (date.today() + timedelta(days=10)).isoformat()
+    api(f"vault/entries/{stash['id']}", {"name": "Deploy runbook", "note": "", "expires_at": soon}, remote=h.OWNER)
+    row = entry("Deploy runbook")
+    assert row["expires_at"].startswith(soon) and row["note"] == "" and row["version"] == 1
+    api(f"vault/entries/{stash['id']}", {"expires_at": ""})
+    assert entry("Deploy runbook")["expires_at"] is None
+    error(f"vault/entries/{stash['id']}", {"expires_at": "2001-01-01"}, 400)
+    error(f"vault/entries/{stash['id']}", {"base_url": "https://llm.example.test/v1"}, 400)
+    error(f"vault/entries/{compat['id']}", {"base_url": "https://llm.example.test/v1"}, 403, remote=h.OWNER)
+    api(f"vault/entries/{compat['id']}", {"base_url": "https://llm.example.test/v1"})
+    assert entry("Local LLM")["base_url"] == "https://llm.example.test/v1"
+    error(f"vault/entries/{openai['id']}", {"models": ["bad model"]}, 400)
+    api(f"vault/entries/{openai['id']}", {"models": ["gpt-5"]}, remote=h.OWNER)
+    assert entry("OpenAI")["models"] == ["gpt-5"]
+    error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.OWNER)
+    error(f"vault/entries/{compat['id']}/delete", {"version": 1}, 403, remote=h.USER)
+    error(f"vault/entries/{compat['id']}/delete", {"version": 4}, 409)
+    api(f"vault/entries/{compat['id']}/delete", {"version": 1})
+    assert "Local LLM" not in [e["name"] for e in get()["entries"]]
+    print("✓ Metadata edits over Serve; base URL changes and delete stay on loopback", flush=True)
+
+    # Project scope: visible only with that project; same names allowed per scope.
+    repo = api("vault/entries", {"name": "Deploy notes", "kind": "custom", "value": PROJECT, "project_id": pid})
+    gh = api("vault/entries", {"name": "GitHub", "kind": "github", "value": GITHUB, "project_id": pid},
+             remote=h.OWNER)
+    assert gh["hint"] == GITHUB[-4:]
+    override = api("vault/entries", {"name": "OpenAI", "kind": "openai", "value": OPENAI, "project_id": pid})
+    error("vault/entries", {"name": "OpenAI 2", "kind": "anthropic", "value": OPENAI, "project_id": pid,
+                            "models": ["claude"]}, 400)
+    error("vault/entries", {"name": "Nope", "kind": "custom", "value": PROJECT,
+                            "project_id": "00000000-0000-0000-0000-000000000000"}, 404)
+    scoped = get(f"vault?project={pid}")
+    assert sorted(e["name"] for e in scoped["entries"]) == ["Deploy notes", "GitHub", "OpenAI"]
+    assert all(e["project_id"] == pid for e in scoped["entries"])
+    assert "GitHub" not in [e["name"] for e in get()["entries"]]
+    assert get(f"vault?project={other}")["entries"] == []
+    assert api(f"vault/entries/{repo['id']}/reveal", {})["value"] == PROJECT
+    api(f"vault?project={pid}", remote=h.USER, status=403)
+    assert override["hint"] == OPENAI[-4:]
+    print("✓ Project entries, project override of a global kind, per-scope names and isolation", flush=True)
+
+    # The CLI reads values from stdin only and never prints them except reveal.
+    def sf(*args, data=None, status=0):
+        proc = subprocess.run(["scripts/subfloor", "cli", "vault", *args], env=h.env, input=data,
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == status, (args, proc.returncode, proc.stderr[-400:])
+        if args[0] != "reveal":
+            clean(proc.stdout + proc.stderr, "sf vault " + args[0])
+        return proc.stdout
+    added = json.loads(sf("add", "CLI token", "--kind", "custom", "--note", "from a pipe", data=CLI + "\n"))
+    assert added["hint"] is None
+    sf("add", "Empty", "--kind", "custom", data="", status=1)
+    listing = json.loads(sf("list"))
+    assert "kinds" not in listing and "CLI token" in [e["name"] for e in listing["entries"]]
+    assert sf("reveal", "cli TOKEN") == CLI
+    sf("rotate", "CLI token", data=CLI_NEW)
+    assert sf("reveal", added["id"]) == CLI_NEW
+    assert json.loads(sf("list", "--project", pid))["entries"][0]["project_id"] == pid
+    assert sf("reveal", "Deploy notes", "--project", pid) == PROJECT
+    sf("rm", "CLI token")
+    sf("reveal", "CLI token", status=1)
+    sf("reset", status=1)
+    print("✓ sf vault add, list, rotate, reveal and rm through a pipe", flush=True)
+
+    # A database dump holds ciphertext, names and hints, never value bytes.
+    dump = subprocess.run(["pg_dump", "--no-owner", "postgres"], capture_output=True, check=True,
+                          env={**h.env, "PGHOST": str(h.state / "pg")}).stdout
+    assert b"vault_entries" in dump and b"Deploy runbook" in dump
+    for value in VALUES:
+        assert value.encode() not in dump, value
+    rows = sql("SELECT row_to_json(e)::text FROM vault_entries e; SELECT row_to_json(k)::text FROM vault_keys k")
+    assert "sealed" in rows
+    clean(rows, "SELECT *")
+    assert sql("SELECT string_agg(action || ':' || remote, ',' ORDER BY id) FROM vault_events").startswith(
+        "create:false,create:true,create:true,create:false,rotate:true,rotate:false,reveal:false,reveal:false")
+    print("✓ pg_dump and raw rows contain no value bytes; audit events recorded", flush=True)
+
+    # Missing, replaced or loosened key file: locked, metadata still listed.
+    aside = h.state.parent / "vault.key.aside"
+    h.stop()
+    key.rename(aside)
+    h.launch()
+    locked = get()
+    assert locked["state"] == "locked" and all(e["locked"] for e in locked["entries"])
+    assert "Deploy runbook" in [e["name"] for e in locked["entries"]]
+    assert error(f"vault/entries/{stash['id']}/reveal", {}, 409) == LOCKED
+    assert error("vault/entries", {"name": "New", "kind": "custom", "value": STASH}, 409) == LOCKED
+    assert error(f"vault/entries/{stash['id']}/rotate", {"value": STASH, "version": 1}, 409) == LOCKED
+    assert not key.exists()
+    for swap in ("other", "loose"):
+        h.stop()
+        if swap == "other":
+            fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, os.urandom(32))
+            os.close(fd)
+        else:
+            key.unlink()
+            aside.rename(key)
+            key.chmod(0o644)
+        h.launch()
+        assert get()["state"] == "locked", swap
+    h.stop()
+    key.chmod(0o600)
+    h.launch()
+    assert get()["state"] == "ready"
+    assert api(f"vault/entries/{stash['id']}/reveal", {})["value"] == STASH
+    print("✓ Missing, foreign or loose key file locks the vault; restoring it unlocks", flush=True)
+
+    # Reset: new key, values gone, metadata kept, re-entry through rotate.
+    old = key.read_bytes()
+    error("vault/reset", {"confirm": "reset"}, 403, remote=h.OWNER)
+    error("vault/reset", {"confirm": "yes"}, 400)
+    assert api("vault/reset", {"confirm": "reset"})["state"] == "ready"
+    assert key.read_bytes() != old and key.stat().st_mode & 0o777 == 0o600
+    after = get()
+    assert after["state"] == "ready" and all(e["locked"] for e in after["entries"])
+    assert sorted(e["name"] for e in after["entries"]) == ["Cloudflare DNS", "Deploy runbook", "OpenAI"]
+    assert all(e["fingerprint"] == "" for e in after["entries"])
+    assert sql("SELECT count(*) FROM vault_entries WHERE sealed IS NOT NULL OR previous IS NOT NULL") == "0"
+    assert error(f"vault/entries/{stash['id']}/reveal", {}, 409) == LOCKED
+    version = entry("Deploy runbook")["version"]
+    redo = api(f"vault/entries/{stash['id']}/rotate", {"value": AFTER_RESET, "version": version})
+    assert redo["previous_hint"] is None
+    assert api(f"vault/entries/{stash['id']}/reveal", {})["value"] == AFTER_RESET
+    assert not entry("Deploy runbook")["locked"]
+    h.stop()
+    h.launch()
+    assert api(f"vault/entries/{stash['id']}/reveal", {})["value"] == AFTER_RESET
+    assert sql("SELECT count(*) FROM vault_events WHERE action='reset'") == "1"
+    print("✓ Reset keeps metadata, drops values, survives restart and re-entry works by rotate", flush=True)
+
+    # Deleting a project removes its entries.
+    doomed = api("vault/entries", {"name": "Short lived", "kind": "custom", "value": DOOMED, "project_id": other})
+    sql(f"DELETE FROM projects WHERE id='{other}'")
+    assert sql(f"SELECT count(*) FROM vault_entries WHERE id='{doomed['id']}'") == "0"
+    print("✓ Project deletion cascades to its entries", flush=True)
+
+    h.stop()
+    log = (h.state.parent / "daemon.log").read_text(errors="replace")
+    assert "Token vault locked. " + LOCKED in log
+    clean(log, "daemon.log")
+    h.launch()
+    print("✓ No value in the daemon log", flush=True)
