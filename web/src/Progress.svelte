@@ -57,7 +57,8 @@
     {/each}
   </div>
   {#if stopped}
-    <StatusMark state="warning" label={'Stopped at ' + phase(stopped, units)} size="dense" embedded written/>
+    <!-- Where it stopped is a fact. The row's own status says that it stopped. -->
+    <span>Stopped at {phase(stopped, units)}</span>
   {/if}
   {#if live?.stage === 'jobs' && current}
     <span>Waiting for jobs · {interval(live.started_ms, current)}</span>
@@ -67,17 +68,17 @@
         {#if wait.paused}
           <strong>Estimate paused · {exceeded(forecast, current, wait.extra) ? 'Past estimate' : remaining(forecast, current, wait.extra) + ' AI time left'}</strong>
         {:else if exceeded(forecast, current, wait.extra)}
-          <strong><StatusMark state="warning" label={'Past estimate · ' + finishWindow(forecast, current, wait.extra)} size="dense" embedded written/></strong>
+          <strong><StatusMark state="warning" label={'Past estimate · ' + finishWindow(forecast, current, wait.extra)} size="dense" written/></strong>
         {:else}
           <strong class="accent">{forecast.wait_ms || wait.extra ? 'Adjusted finish' : 'Est. finish'} {finishWindow(forecast, current, wait.extra)}</strong>
         {/if}
         <div>{source}{#if forecast.samples} · {modelHistory(forecast.samples, forecast.mixed_routes)}{/if}</div>
-        {#if warning}<div class="warn">{warning}</div>{/if}
+        {#if warning}<div><StatusMark state="warning" label={warning} size="dense" written/></div>{/if}
         {const initialMissed = $derived(timing.initial && timing.initial !== forecast && exceeded(timing.initial, current, wait.extra))}
         {const plannerMissed = $derived(timing.planner && timing.planner !== forecast && exceeded(timing.planner, current, wait.extra))}
         {#if initialMissed || plannerMissed}
-          <div class="warn">{initialMissed && plannerMissed ? 'Past initial and PLN estimates' :
-            initialMissed ? 'Past initial estimate' : 'Past PLN estimate'}</div>
+          <div><StatusMark state="warning" size="dense" written label={initialMissed && plannerMissed ? 'Past initial and PLN estimates' :
+            initialMissed ? 'Past initial estimate' : 'Past PLN estimate'}/></div>
         {/if}
       </div>
     {:else if followup}
