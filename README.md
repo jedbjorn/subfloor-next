@@ -32,12 +32,12 @@ Use a trusted Linux x86_64 dev machine and your provider CLI. From a clone or th
    sha256sum -c subfloor-next-0.3.3-linux-x86_64.tar.gz.sha256 &&
    tar -xzf subfloor-next-0.3.3-linux-x86_64.tar.gz &&
    cd subfloor-next-0.3.3-linux-x86_64 &&
-   ./scripts/subfloor trial desktop
+   ./scripts/subfloor setup
    ```
 
-3. Choose **Check connections**, sign in and add an **Existing repo**. Start in **Solo**. Ask DEV *“Where does this app start, and how do I run its tests?”*
+3. Open the app from Applications or the address setup prints. Choose **Check connections**, sign in and add an **Existing repo**. Start in **Solo**. Ask DEV *“Where does this app start, and how do I run its tests?”*
 
-For browser access, use `./scripts/subfloor trial` instead of the last command and open the address it prints. The trial keeps its own database. Your repositories and provider accounts are real. Use an idle checkout and dev credentials. When work is idle, run `./scripts/subfloor trial stop`.
+To try it beside another installation, use `./scripts/subfloor trial desktop` instead of setup, or `./scripts/subfloor trial` for a browser. The trial keeps its own database. Your repositories and provider accounts are real. Use an idle checkout and dev credentials. When work is idle, run `./scripts/subfloor trial stop`.
 
 ## Choose how much review you want
 

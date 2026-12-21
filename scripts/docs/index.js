@@ -66,10 +66,10 @@ let reset
 for (const button of $$('[data-command]')) {
   button.onclick = () => {
     for (const item of $$('[data-command]')) item.setAttribute('aria-pressed', String(button === item))
-    const desktop = button.dataset.command === 'desktop'
-    $('#suffix').textContent = desktop ? ' desktop' : ''
-    if (desktop) $('#tip').innerHTML = initial
-    else $('#tip').textContent = 'Open the address printed in the terminal. Check connections, sign in and add an existing repo.'
+    const setup = button.dataset.command === 'setup'
+    $('#suffix').textContent = setup ? 'setup' : 'trial desktop'
+    if (setup) $('#tip').innerHTML = initial
+    else $('#tip').textContent = 'The trial keeps its own database beside your existing install. Use trial instead of trial desktop for a browser.'
     label.textContent = 'Copy'
   }
 }
