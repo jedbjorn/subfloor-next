@@ -25,8 +25,11 @@ def exercise(h, project, fresh):
     assert policy()["action"] == "off"
     browser("sync")
     log = h.state.parent / "dependabot.log"
+    # GitHub reads only. The drawer's GET /api/attention also runs `gh auth status`
+    # (a local sign-in check, logged as "github.com") on its own schedule.
+    reads = lambda: [line for line in log.read_text().splitlines() if line != "github.com"]
     # One deliberately wrong ID and one approved ID. No scans on page load or reload.
-    assert log.read_text().splitlines() == ["/repos/" + events.REPO] * 2
+    assert reads() == ["/repos/" + events.REPO] * 2
     assert policy()["action"] == "sync" and events.send(h, 7)["status"] == "synced"
     assert h.sql("SELECT count(*) FROM model_usage") == "0"
     browser("enable")
@@ -39,11 +42,11 @@ def exercise(h, project, fresh):
     browser("review", run=item["run_id"], conversation=item["conversation_id"])
     h.request("preferences", {"theme": "Light"})
     assert events.send(h, 18)["status"] == "held" and policy()["today"] == 1
-    before = log.read_text()
+    before = reads()
     browser("held")
     path = events.profile(h)
     path.rename(path.with_suffix(".removed"))
     browser("paused")
     assert policy()["action"] == events.state(h, fresh["id"])["events"]["action"] == "off"
     assert h.sql("SELECT count(*) FROM maintenance_attempts") == "1"
-    assert log.read_text() == before
+    assert reads() == before
