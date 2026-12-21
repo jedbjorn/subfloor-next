@@ -15,6 +15,8 @@ use tokio::{
     time::timeout,
 };
 
+pub mod hypervisor;
+
 const SCRIPT: &str = include_str!("boxes/fingerprint.sh");
 pub const TEST_TAG: &str = "tag:sf-test";
 

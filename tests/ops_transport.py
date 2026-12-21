@@ -1,13 +1,169 @@
 #!/usr/bin/python3 -I
 """Private virsh, Tailscale and SSH fixture shared by Rust and archive tests."""
+import fcntl
+import json
 import os
 from pathlib import Path
 import shlex
+import shutil
+import signal
 import sys
+import time
 
 state = Path(__file__).parent
 args = sys.argv[1:]
-if args[0] == "--readonly":
+LIBVIRT = state / "libvirt"
+
+
+def libvirt(args):
+    """A fake qemu:///system: domains with power state and internal snapshots.
+
+    State lives in libvirt/domains.json. A domain may name a folder ("root")
+    that acts as its disk: a snapshot copies it and a revert restores it. A
+    domain may also name a marker file ("offline") that exists while it is not
+    running, so a fake tailnet can show the guest offline. libvirt/inject.json
+    maps an operation to "refuse", "unknown" (done, then the connection
+    drops), "kill" (done, then the client dies), "hang" or "ignore" (shutdown
+    accepted, guest keeps running); each injection is used once. Every call is
+    appended to libvirt/calls.log."""
+    with (LIBVIRT / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with (LIBVIRT / "calls.log").open("a") as log:
+            log.write(json.dumps(args) + "\n")
+        domains = json.loads((LIBVIRT / "domains.json").read_text())
+        readonly = args[0] == "--readonly"
+        if readonly:
+            assert args[:3] == ["--readonly", "--connect", "qemu:///system"], args
+            words = args[3:]
+        else:
+            assert args[:2] == ["-c", "qemu:///system"], args
+            words = args[2:]
+        verb, rest = words[0], words[1:]
+        options = {}
+        flags = []
+        i = 0
+        while i < len(rest):
+            assert rest[i].startswith("--"), rest
+            if rest[i] in ("--all", "--atomic") or (rest[i] == "--name" and verb != "snapshot-create-as"):
+                flags.append(rest[i])
+                i += 1
+            else:
+                assert not rest[i + 1].startswith("-"), rest
+                options[rest[i]] = rest[i + 1]
+                i += 2
+        inject = {}
+        injections = LIBVIRT / "inject.json"
+        if injections.exists():
+            inject = json.loads(injections.read_text())
+        effect = inject.pop(verb, None)
+        if effect:
+            injections.write_text(json.dumps(inject))
+
+        def fail(message):
+            print("error: " + message, file=sys.stderr)
+            sys.exit(1)
+
+        def save():
+            (LIBVIRT / "domains.json").write_text(json.dumps(domains, indent=1))
+
+        if verb == "list":
+            assert flags == ["--all", "--name"] and not options
+            print("\n".join(sorted(domains)) + "\n")
+            return
+        name = options.get("--domain")
+        dom = domains.get(name)
+        if dom is None:
+            if readonly and verb == "domstate":
+                print("shut off")
+                return
+            fail(f"failed to get domain '{name}'")
+        assert not readonly or verb == "domstate", args
+        if effect == "refuse":
+            fail("internal error: the fixture refused " + verb)
+        if effect == "hang":
+            lock.close()
+            time.sleep(600)
+        snaps = dom.setdefault("snapshots", {})
+        store = LIBVIRT / "snapshots" / name
+
+        def power(value):
+            dom["state"] = value
+            marker = dom.get("offline")
+            if marker:
+                if value == "running":
+                    Path(marker).unlink(missing_ok=True)
+                else:
+                    Path(marker).parent.mkdir(parents=True, exist_ok=True)
+                    Path(marker).touch()
+
+        def snapshot(key):
+            snap = snaps.get(options.get(key))
+            if snap is None:
+                fail(f"Domain snapshot not found: no domain snapshot with matching name '{options.get(key)}'")
+            return options[key], snap
+
+        if verb == "domstate":
+            print(dom["state"])
+        elif verb == "start":
+            if dom["state"] == "running":
+                fail("Requested operation is not valid: domain is already running")
+            power("running")
+        elif verb == "shutdown":
+            if dom["state"] != "running":
+                fail("Requested operation is not valid: domain is not running")
+            if effect != "ignore":
+                power("shut off")
+            print(f"Domain '{name}' is being shutdown")
+        elif verb == "destroy":
+            if dom["state"] != "running":
+                fail("Requested operation is not valid: domain is not running")
+            power("shut off")
+        elif verb == "snapshot-list":
+            assert flags == ["--name"]
+            print("\n".join(sorted(snaps, key=lambda s: snaps[s]["created"])) + "\n")
+        elif verb == "snapshot-dumpxml":
+            key, snap = snapshot("--snapshotname")
+            disk = "internal" if snap.get("location", "internal") == "internal" else "external"
+            memory = "no" if snap["state"] == "shutoff" else "internal"
+            print(f"<domainsnapshot>\n  <name>{key}</name>\n  <state>{snap['state']}</state>\n"
+                  f"  <creationTime>{snap['created']}</creationTime>\n  <memory snapshot='{memory}'/>\n"
+                  f"  <disks>\n    <disk name='vda' snapshot='{disk}'/>\n  </disks>\n"
+                  f"  <domain type='kvm'><name>{name}</name><devices><disk type='file' device='disk'/>"
+                  f"</devices></domain>\n</domainsnapshot>")
+        elif verb == "snapshot-create-as":
+            key = options["--name"]
+            assert flags == ["--atomic"], flags
+            if key in snaps:
+                fail(f"operation failed: domain snapshot '{key}' already exists")
+            if dom["state"] != "shut off":
+                fail("Operation not supported: live snapshot is not supported with this CPU")
+            if dom.get("root"):
+                shutil.copytree(dom["root"], store / key, symlinks=True)
+            snaps[key] = {"state": "shutoff", "created": int(time.time()), "location": "internal"}
+        elif verb == "snapshot-revert":
+            key, snap = snapshot("--snapshotname")
+            if dom.get("root"):
+                root = Path(dom["root"])
+                shutil.rmtree(root)
+                shutil.copytree(store / key, root, symlinks=True)
+            power("running" if snap["state"] == "running" else "shut off")
+        elif verb == "snapshot-delete":
+            key, _ = snapshot("--snapshotname")
+            del snaps[key]
+            shutil.rmtree(store / key, ignore_errors=True)
+        else:
+            fail("unknown command " + verb)
+        save()
+        if effect == "unknown":
+            fail("Disconnected from qemu:///system due to end of file")
+        if effect == "kill":
+            sys.stdout.flush()
+            os.kill(os.getpid(), signal.SIGKILL)
+
+
+if (args[:2] == ["-c", "qemu:///system"] or args[:1] == ["--readonly"]) and LIBVIRT.is_dir():
+    libvirt(args)
+elif args[0] == "--readonly":
     assert args == ["--readonly", "--connect", "qemu:///system", "domstate", "--domain", "builder-01"]
     if (state / "remove").exists():
         (state / "dev_ssh_config").unlink()
