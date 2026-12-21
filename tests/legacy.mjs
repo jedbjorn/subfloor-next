@@ -117,6 +117,12 @@ try {
   await page.getByLabel('Record status').selectOption('frozen')
   await page.getByText('Saved views reference').waitFor()
   await page.getByText('Search prototype').waitFor()
+  // The untitled v1 document is named by its number, and says so.
+  await page.getByText(/^1 record changed to fit Next, with no text lost\./).waitFor()
+  await page.getByLabel('Record status').selectOption('changed')
+  await page.locator('article').filter({ hasText: 'v1 Doc #77 · Legacy document #77' })
+    .getByText('Title was empty, so it has a numbered name').waitFor()
+  assert.equal(await page.locator('article').count(), 1)
   await record(/4 Features/).click()
   await page.getByText(/Blocked by v1 Feature #1 · Search and navigation/).waitFor()
   await record(/4 Tasks/).click()

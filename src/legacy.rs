@@ -42,6 +42,8 @@ struct Rows {
     flags: Vec<Value>,
     blockers: Vec<Value>,
     links: Vec<Value>,
+    // Docs added to hold long v1 text, beyond flags and checklists.
+    extra: usize,
 }
 
 pub fn routes() -> Router<App> {
