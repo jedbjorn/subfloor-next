@@ -114,19 +114,20 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.arg("--resume").arg(id.to_string());
     }
     let mut session = process::Interactive::spawn(&mut cmd)?;
-    let (event, compacted, review_read) =
+    let (event, compacted, review_read, fault) =
         stream(&mut session, job, cwd, progress, tools, mode).await?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }
-    session.finish().await?;
     // Error text, usage metadata and permission failures may include prompt
     // or tool data. Expose only fixed messages and allowlisted metric fields.
     if event["type"] != "result" || event["subtype"] != "success" || event["is_error"] != false {
-        bail!(
-            "Claude Code did not complete the request. Check the selected model, effort and the runtime account's claude auth login."
-        );
+        // The CLI reports API and sign-in failures, then exits non-zero. The
+        // reported cause is more useful than the exit status.
+        let _ = session.close().await;
+        bail!(failure(&fault, &event, job.model.as_deref()));
     }
+    session.finish().await?;
     if event["permission_denials"]
         .as_array()
         .is_some_and(|denials| {
@@ -158,6 +159,67 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     })
 }
 
+pub(super) const SIGNED_OUT: &str = "Claude Code is not signed in for this account on the server. Run claude auth login on the server as the runtime account or member profile, then check Settings → Connections.";
+pub(super) const LIMITED: &str = "Claude Code reached a rate or usage limit for this account. Wait for the limit to reset, or choose another model or account.";
+pub(super) const BILLING: &str = "The Claude account has a billing problem or no remaining credits. Check its plan or credit balance, then retry.";
+pub(super) const OVERLOADED: &str = "Anthropic's API is overloaded. Retry in a few minutes.";
+pub(super) const DENIED: &str = "The Claude account is not permitted to make this request. Check its organization access and the selected model.";
+pub(super) const UNAVAILABLE: &str =
+    "Anthropic's API reported a server error. Retry in a few minutes.";
+pub(super) const INCOMPLETE: &str = "Claude Code did not complete the request. Check the selected model, effort and the runtime account's claude auth login.";
+
+// Keep only the machine-readable codes of an API error frame. Never its text.
+fn fault_fields(event: &Value) -> Value {
+    json!({
+        "error": event["error"],
+        "api_error": event["api_error"],
+        "api_error_status": event["api_error_status"],
+        "api_error_type": event["api_error_type"],
+    })
+}
+
+// Choose a fixed message from allowlisted codes only. Provider text can echo
+// prompt or tool data. The model ID comes from this host's own request.
+fn failure(fault: &Value, result: &Value, model: Option<&str>) -> String {
+    let field = |name: &str| {
+        Some(&fault[name])
+            .filter(|v| !v.is_null())
+            .unwrap_or(&result[name])
+    };
+    let code = fault["error"].as_str().unwrap_or_default();
+    let status = field("api_error_status").as_u64().unwrap_or_default();
+    let kind = field("api_error_type").as_str().unwrap_or_default();
+    let cause = field("api_error").as_str().unwrap_or_default();
+    if code == "authentication_failed" || cause == "no_credential" || status == 401 {
+        SIGNED_OUT.into()
+    } else if code == "model_not_found" || (status == 404 && kind == "not_found_error") {
+        let name = model
+            .filter(|m| {
+                m.len() <= 128
+                    && m.bytes().all(|c| {
+                        c.is_ascii_alphanumeric()
+                            || matches!(c, b'.' | b'-' | b'_' | b':' | b'/' | b'[' | b']' | b'@')
+                    })
+            })
+            .map_or("the default model".into(), |m| format!("the model {m}"));
+        format!(
+            "Claude Code cannot use {name}. It may not exist or this account may lack access. Choose another model in the preset or conversation settings."
+        )
+    } else if code == "billing_error" || status == 402 {
+        BILLING.into()
+    } else if status == 529 || kind == "overloaded_error" {
+        OVERLOADED.into()
+    } else if code == "rate_limit" || status == 429 || kind == "rate_limit_error" {
+        LIMITED.into()
+    } else if status == 403 || kind == "permission_error" {
+        DENIED.into()
+    } else if code == "server_error" || (500..600).contains(&status) || kind == "api_error" {
+        UNAVAILABLE.into()
+    } else {
+        INCOMPLETE.into()
+    }
+}
+
 async fn user(session: &mut process::Interactive, id: Uuid, body: &str) -> Result<()> {
     session
         .send(
@@ -174,8 +236,9 @@ async fn stream(
     progress: &Progress,
     tools: &str,
     mode: &str,
-) -> Result<(Value, bool, bool)> {
+) -> Result<(Value, bool, bool, Value)> {
     let mut seen = job.session;
+    let mut fault = Value::Null;
     let mut compacted = false;
     let mut review_read = false;
     let mut open = false;
@@ -347,6 +410,7 @@ async fn stream(
                     }
                 }
             }
+            Some("assistant") => fault = fault_fields(&event),
             Some("control_response") => {
                 let response = &event["response"];
                 if let Some(input) = &interrupt
@@ -380,6 +444,7 @@ async fn stream(
                         "Claude stopped before the update could be delivered"
                     );
                     user(server, update.native_id, &update.body).await?;
+                    fault = Value::Null;
                     requests.active_message = false;
                     current = update.native_id.to_string();
                     awaiting = Some(update.id);
@@ -389,7 +454,7 @@ async fn stream(
                     awaiting.is_none(),
                     "Claude did not acknowledge the live update. Inspect the conversation before retrying."
                 );
-                return Ok((event, compacted, review_read));
+                return Ok((event, compacted, review_read, fault));
             }
             _ => {}
         }

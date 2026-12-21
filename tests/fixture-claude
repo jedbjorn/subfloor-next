@@ -99,6 +99,21 @@ session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
 permissions = dict(cwd=str(Path.cwd()), tools=[] if snapshot else option("--tools").split(","),
                    permissionMode="default" if mode == "manual" else mode, mcp_servers=[], additional_directories=[])
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if request.startswith("PROVIDER_FAULT"):
+    # Mirror Claude Code 2.1.353: a synthetic assistant frame carries the error
+    # code, a result reports is_error with subtype success, then exit 1.
+    fault = dict(pair.split("=", 1) for pair in request.split()[1:])
+    if "api_error_status" in fault:
+        fault["api_error_status"] = int(fault["api_error_status"])
+    text = "secret provider text echoing the prompt"
+    emit("assistant", message={"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":text}]},
+         parent_tool_use_id=None, user_message_uuid=key, user_message_uuids=[key], is_api_error_message=True,
+         **fault)
+    emit("result", subtype="success", is_error=True, result=text, num_turns=1, stop_reason="stop_sequence",
+         terminal_reason="api_error", user_message_uuids=[key], api_error_status=fault.get("api_error_status"),
+         api_error_type=fault.get("api_error_type"), api_error=fault.get("api_error"))
+    print("[claude-code:fault] secret stderr", file=sys.stderr, flush=True)
+    sys.exit(1)
 if "Choose report sections" in request:
     assert interactive
     fields = [dict(header="Sections", question="Which sections should the report include?",

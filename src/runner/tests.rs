@@ -302,6 +302,64 @@ async fn hide_provider_errors() {
     assert!(err.contains("login") && !err.contains("secret"));
 }
 
+// Claude Code reports API failures in-band, then exits 1. Each allowlisted
+// code selects a fixed message. Provider text and stderr never surface.
+#[tokio::test]
+async fn claude_api_failures_map_to_fixed_messages() {
+    let f = Fixture::new();
+    let repo = f.0.path().join("test repo");
+    fs::write(repo.join(".test-repository"), "Subfloor integration test").unwrap();
+    git(&repo, &["add", ".test-repository"]);
+    git(&repo, &["commit", "-qm", "marker"]);
+    let model = "Claude Code cannot use the model sample.";
+    for (fault, expected) in [
+        (
+            "error=authentication_failed api_error=no_credential",
+            claude::SIGNED_OUT,
+        ),
+        (
+            "api_error_status=401 api_error_type=authentication_error",
+            claude::SIGNED_OUT,
+        ),
+        (
+            "error=model_not_found api_error_status=404 api_error_type=not_found_error",
+            model,
+        ),
+        (
+            "error=rate_limit api_error_status=429 api_error_type=rate_limit_error",
+            claude::LIMITED,
+        ),
+        ("error=billing_error api_error_status=400", claude::BILLING),
+        (
+            "error=server_error api_error_status=529 api_error_type=overloaded_error",
+            claude::OVERLOADED,
+        ),
+        (
+            "api_error_status=403 api_error_type=permission_error",
+            claude::DENIED,
+        ),
+        (
+            "error=server_error api_error_status=500 api_error_type=api_error",
+            claude::UNAVAILABLE,
+        ),
+        (
+            "error=invalid_request api_error_status=400 api_error_type=invalid_request_error",
+            claude::INCOMPLETE,
+        ),
+        ("error=unknown", claude::INCOMPLETE),
+    ] {
+        let mut job = f.job("ask", &format!("PROVIDER_FAULT {fault}"), None);
+        job.provider = "claude".into();
+        job.claude = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixture-claude");
+        let err = perform(job).await.unwrap_err().to_string();
+        assert!(err.starts_with(expected), "{fault}: {err}");
+        assert!(
+            !err.contains("secret") && !err.contains("exited"),
+            "{fault}: {err}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn sandbox_error_overrides_successful_turn() {
     let f = Fixture::new();
