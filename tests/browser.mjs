@@ -155,6 +155,7 @@ try {
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
   else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--select-model') await (await import('./select_model.mjs')).selectModel(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--model-list') await (await import('./model_list.mjs')).modelList(page, url, JSON.parse(verification), shot)
   else if (path === '--ops-ui') await (await import('./ops.mjs')).operations(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--units-ui') await (await import('./units.mjs')).units(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--converter-ui') await converter(page, url, JSON.parse(verification), shot)

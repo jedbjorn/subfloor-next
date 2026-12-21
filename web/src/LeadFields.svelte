@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onMount, tick } from 'svelte'
   import type { Role } from './api'
   import { models, providers, supportsOpenCode, type Provider, type Workload } from './models.svelte'
+  import { optionText, updatedAgo } from './modelList'
   import { efforts } from './leadChoices'
   import LeadSearch from './LeadSearch.svelte'
   let { role, provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate = false,
@@ -8,19 +10,60 @@
     { role: Role | 'OPS'; provider: Provider; model: string; effort: string; inherited?: { model: string; effort: string };
       source?: string; alternate?: boolean; reviewed?: boolean; search?: boolean; workload?: Workload; chat?: boolean } = $props()
   const id = $props.id()
+  // Never a valid model ID, so it cannot collide with a listed one.
+  const OTHER = ' other'
   let profile = $derived(!reviewed && role !== 'OPS' && supportsOpenCode(role) ? models.opencode : null)
   let available = $derived(profile?.status === 'configured')
   let ids = $derived(profile?.models ?? [])
   let issue = $derived(role === 'OPS' ? undefined : models.issue(role, provider, model))
-  let catalog = $derived(provider === 'codex' ? models.data?.cache?.data?.models ?? [] : [])
-  let levels = $derived(efforts(provider, model.trim() || inherited?.model || ''))
+  let list = $derived(models.list(provider))
+  let listed = $derived(list?.models ?? [])
+  let trimmed = $derived(model.trim())
+  let typing = $state(false)
+  let custom = $derived(typing || (!!trimmed && !listed.some(m => m.id === trimmed)))
+  let shown = $derived(models.listed(provider, custom ? '' : trimmed || inherited?.model || ''))
+  let levels = $derived(efforts(provider, trimmed || inherited?.model || ''))
   let inherit = $derived(inherited && (inherited.effort === 'default' || levels.includes(inherited.effort)))
+  let loading = $derived(provider !== 'opencode' && models.listing[provider])
+  let input = $state<HTMLInputElement>()
+
+  onMount(() => { void models.loadAvailable() })
+  // A provider change from outside, such as the fallback slot, starts over.
+  let typedFor = provider
+  $effect.pre(() => {
+    if (provider !== typedFor) {
+      typedFor = provider
+      typing = false
+    }
+  })
 
   function choose(next: Provider, id = '', level = '') {
     provider = next
     model = id
     effort = level
+    typing = false
   }
+
+  function first() {
+    if (!inherited) return 'Choose a model'
+    if (inherited.model === providers[provider] + ' default') return inherited.model
+    const known = listed.find(m => m.id === inherited.model)
+    return 'Inherit · ' + (known ? optionText(known) : inherited.model)
+  }
+
+  async function pick(value: string) {
+    if (value === OTHER) {
+      typing = true
+      await tick()
+      input?.focus()
+      return
+    }
+    typing = false
+    // A new ID needs a fresh effort choice, as when typing one.
+    if (value !== trimmed) effort = ''
+    model = value
+  }
+
 </script>
 
 {#if search}
@@ -41,7 +84,7 @@
   {/if}
   {#if provider === 'opencode'}
     {#if available}
-      <label class="field model">Model ID
+      <label class="field model opencode">Model ID
         <select required aria-label="Model ID" bind:value={model}>
           <option value="" disabled>Choose provider/model</option>
           {#each ids as value}<option value={value}>{value}</option>{/each}
@@ -56,20 +99,38 @@
       <p class="small dim">No shell, job wake or fallback.</p>
     {/if}
   {:else}
-    <label class="field model">
-      <span>Model ID{#if inherited && !model.trim() && source}<small> · From {source}</small>{/if}</span>
-      <input list={search ? undefined : id} placeholder={inherited?.model ?? 'Enter a model ID'} required={!inherited} maxlength="128" bind:value={model}
-        aria-label={alternate ? 'Fallback model ID' : 'Model ID'}
-        autocapitalize="off" autocomplete="off" spellcheck="false"
-        onkeydown={e => { if (e.key === 'Enter') e.preventDefault() }}
-        oninput={() => { effort = '' }}/>
-      {#if !search}
-        <datalist {id}>
-          {#each catalog as m}<option value={m.id}></option>{/each}
-        </datalist>
+    <div class="field model">
+      <label for={id + '-model'}>Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}</label>
+      <select id={id + '-model'} aria-label={alternate ? 'Fallback model' : 'Model'} required={!inherited}
+        value={custom ? OTHER : trimmed} onchange={e => pick(e.currentTarget.value)}>
+        <option value="" disabled={!inherited}>{first()}</option>
+        {#each listed as m (m.id)}<option value={m.id}>{optionText(m)}</option>{/each}
+        <option value={OTHER}>Other…</option>
+      </select>
+      {#if custom}
+        <input bind:this={input} placeholder="Enter a model ID" required={!inherited} maxlength="128" bind:value={model}
+          aria-label={alternate ? 'Fallback model ID' : 'Model ID'}
+          autocapitalize="off" autocomplete="off" spellcheck="false"
+          onkeydown={e => { if (e.key === 'Enter') e.preventDefault() }}
+          oninput={() => { effort = '' }}/>
+        {#if trimmed.length > 24}<small>{trimmed}</small>{/if}
+      {:else if shown?.description}
+        <small>{shown.description}</small>
       {/if}
-      {#if (model.trim() || inherited?.model || '').length > 24}<small>{model.trim() || inherited?.model}</small>{/if}
-    </label>
+      <div class="status small" role="status">
+        <span>
+          {#if loading}Reading models from {providers[provider]}…
+          {:else if !list}Model list not loaded.
+          {:else if list.status === 'live'}From {providers[provider]} · {updatedAgo(models.age(list))}
+          {:else if list.status === 'cached'}{list.reason} From {providers[provider]} · {updatedAgo(models.age(list))}
+          {:else}{list.reason}{/if}
+        </span>
+        {#if !loading}
+          <button class="link" type="button" aria-label={'Refresh ' + providers[provider] + ' models'}
+            onclick={() => models.refreshAvailable(provider as 'claude' | 'codex')}>Refresh</button>
+        {/if}
+      </div>
+    </div>
     <label class="field">Reasoning effort
       <select bind:value={effort} required={!inherit} aria-label={alternate ? 'Fallback effort' : 'Reasoning effort'}>
         <option value="" disabled={!inherit}>{inherit ? 'Inherit · ' + inherited!.effort : 'Choose effort'}</option>
@@ -86,9 +147,12 @@
 
 <style>
   small { overflow-wrap: anywhere }
+  .model label small { color: var(--dim); font-weight: 400 }
+  .status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--dim); line-height: 1.5 }
+  .status .link { font-size: 12px; padding: 0 }
   .search { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px 12px }
-  .search .model, .search p, .search:has(.model select) .field { grid-column: 1 / -1 }
-  .search .model { grid-row: 2 }
+  .search .model, .search p, .search:has(.opencode) .field { grid-column: 1 / -1 }
+  .search .model { grid-row: 2; gap: 4px }
   .search .field { gap: 4px }
   .search select { padding-inline: 5px }
   @media (max-width: 600px) {

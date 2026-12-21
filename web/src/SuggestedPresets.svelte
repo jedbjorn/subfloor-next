@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message, roles, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -15,6 +15,7 @@
   // Freeze both the cached list and the saved choices the operator reviewed.
   const cache = models.data?.cache
   const catalog = cache?.data?.models ?? []
+  onMount(() => { void models.loadAvailable() })
   let preview = $state.raw(untrack(() => snapshot()))
   let ids = $state(suggestedIds(catalog))
   let choice = $state<Choice>('codex')
@@ -89,14 +90,20 @@
           {#each families[key] as family}
             <label>{family}
               <input aria-label={family + ' model ID'} bind:value={ids[family]} maxlength="128" disabled={busy}
-                list={key === 'codex' ? list : undefined} placeholder={models.host(key).model}
+                list={list + key} placeholder={models.host(key).model}
                 autocapitalize="off" autocomplete="off" spellcheck="false"/>
             </label>
           {/each}
         </div>
       {/if}
     {/each}
-    <datalist id={list}>{#each catalog as m}<option value={m.id}></option>{/each}</datalist>
+    <!-- Suggestions only. Each harness's own list, with its display names. -->
+    <datalist id={list + 'codex'}>
+      {#each catalog as m}<option value={m.id} label={models.listed('codex', m.id)?.label}></option>{/each}
+    </datalist>
+    <datalist id={list + 'claude'}>
+      {#each models.list('claude')?.models ?? [] as m}<option value={m.id} label={m.label}></option>{/each}
+    </datalist>
     <p class="small dim">
       {#if choice !== 'claude'}
         {catalog.length && cache?.checked_at ? 'Codex list from ' + timestamp(cache.checked_at, true) + '.' : 'No cached models. Use Refresh Codex.'}

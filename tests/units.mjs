@@ -1,5 +1,6 @@
 // Run through integration.py --units-ui. Both browser contexts use the disposable host.
 import { strict as assert } from 'node:assert'
+import { pickModel, modelValue } from './model_field.mjs'
 
 export async function units(page, browser, url, { project, title, question }, shot) {
   const board = url + '/?tab=sprints&project=' + project
@@ -79,7 +80,7 @@ export async function units(page, browser, url, { project, title, question }, sh
   for (const role of ['PLN', 'REV']) {
     await button('Choose ' + role + ' model').click()
     await dialog.getByLabel('Provider').selectOption('claude')
-    await dialog.getByLabel('Model ID').fill('sonnet')
+    await pickModel(dialog, 'sonnet')
     await button('Apply to sprint').click()
   }
   await fits()

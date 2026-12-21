@@ -229,7 +229,7 @@ def verify(archive, args):
                            ["--event-intake"], ["--event-intake-ui"],
                            ["--sprint-go"], ["--sprint-go-ui"],
                            ["--ops-admin"], ["--ops-server"], ["--ops-ui"],
-                           ["--defaults"], ["--defaults-ui"], ["--select-model"],
+                           ["--defaults"], ["--defaults-ui"], ["--select-model"], ["--model-list"],
                            ["--communication"], ["--communication-ui"], ["--docs"],
                            ["--questions"], ["--questions-ui"], ["--questions-cli"],
                            ["--references"], ["--references-ui"], ["--work-labels"], ["--work-labels-ui"],

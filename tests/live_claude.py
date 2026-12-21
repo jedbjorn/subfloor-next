@@ -7,13 +7,14 @@ repository and runs a handful of tiny Haiku turns. It costs about a cent of your
 usage. It never touches the ordinary installation or its port.
 
     python3 tests/live_claude.py [--root CHECKOUT] [--port N] [--strict] [--keep]
-                                 [--model haiku] [--timeout SECONDS]
+                                 [--model haiku] [--timeout SECONDS] [--listed]
 
 --root     built checkout to test (target/debug/subfloord and web/dist/<version> must exist).
            Defaults to the checkout containing this script.
 --strict   also FAIL when (a) a failed run only says "The provider exited unsuccessfully" and
            (b) no Claude rate/limit reading was recorded. Default mode reports both.
 --keep     leave the trial running (and its state) and print how to stop it.
+--listed   only read the model lists and run one Ask with the listed model (one Haiku turn).
 Exit status: 0 all steps passed, 1 a step failed.
 """
 import argparse
@@ -55,6 +56,23 @@ def main(args):
             ls.git_repo(repo, {"calculator.py": ls.CALCULATOR})
             S["pid"] = trial.api("projects", {"path": str(repo), "verify": ls.CHECK})["id"]
             return f"project {S['pid'][:8]} at {repo}"
+
+        def listed():
+            # The picker's source: what each CLI lists, read without a model turn.
+            data = trial.api("models/available")
+            claude, codex = data["claude"], data["codex"]
+            if claude["status"] != "live" or not claude["models"]:
+                raise Fail(f"Claude Code list is {claude['status']}: {claude['reason']!r}")
+            ids = [m["id"] for m in claude["models"]]
+            if args.model not in ids:
+                raise Fail(f"{args.model!r} is not listed; Claude Code lists {ids}")
+            efforts = next(m for m in claude["models"] if m["id"] == args.model).get("efforts") or [EFFORT]
+            if EFFORT not in efforts:
+                raise Fail(f"{args.model} does not list effort {EFFORT}: {efforts}")
+            default = (claude["default"] or {}).get("label", "none")
+            names = ", ".join(m["label"] for m in claude["models"])
+            return (f"Claude Code lists {names} (default {default!r}); Codex {codex['status']} with "
+                    f"{len(codex['models'])} models; the Ask uses listed id {args.model!r}")
 
         def ask():
             run = trial.run(S["pid"], "ask", "Does add() add or subtract? Answer in one word.", selection)
@@ -135,9 +153,12 @@ def main(args):
 
         rep.step("1 start trial", start)
         rep.step("2 connections", connections)
+        rep.step("2b listed models", listed)
         rep.step("3 add project", project)
         rep.step("4 ask", ask)
-        if "conv" not in S:
+        if args.listed:
+            pass
+        elif "conv" not in S:
             rep.bad("5-6 build and follow-ups skipped: the first Ask did not create a conversation")
         else:
             rep.step("5 build", build)
@@ -145,8 +166,9 @@ def main(args):
                 rep.step("6a follow-up ask after build", follow_up)
                 if "follow_session" in S:
                     rep.step("6b second follow-up reuses native session", resume)
-        rep.step("7 error surfacing (bogus model)", bogus)
-        rep.step("8 usage reading", usage)
+        if not args.listed:
+            rep.step("7 error surfacing (bogus model)", bogus)
+            rep.step("8 usage reading", usage)
     except Abort:
         pass
     finally:
@@ -166,4 +188,5 @@ if __name__ == "__main__":
     parser.add_argument("--keep", action="store_true", help="leave the trial running")
     parser.add_argument("--model", default="haiku")
     parser.add_argument("--timeout", type=int, default=240, help="seconds to wait for each run")
+    parser.add_argument("--listed", action="store_true", help="only the model lists and one Ask")
     sys.exit(ls.run_script(main, parser.parse_args()))

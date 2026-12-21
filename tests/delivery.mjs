@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { pickModel, modelValue } from './model_field.mjs'
 
 // Runs after the linked calculator spec and the Team project have been set up.
 // All model activity here is handled by fixture-codex and fixture-claude.
@@ -60,7 +61,7 @@ export async function delivery(page, browser, shot) {
     await button('Choose REV model').click()
     assert(await dialog.getByRole('button', { name: 'Start sprint' }).isDisabled())
     await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
-    await field('Model ID').fill('sonnet')
+    await pickModel(page, 'sonnet')
     await field('Reasoning effort').selectOption('medium')
     await button('Apply to sprint').click()
     await shot('delivery-launch')

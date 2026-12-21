@@ -66,6 +66,18 @@ interface Models {
   }[]
 }
 
+// Read from each harness by the host. See src/models/catalog.rs.
+export interface ListedModel { id: string; label: string; description?: string; efforts?: string[] }
+export interface Listing {
+  status: 'live' | 'cached' | 'fallback' | 'unavailable'
+  fetched_at: number | null
+  reason: string | null
+  default: (Omit<ListedModel, 'id'> & { id?: string }) | null
+  models: ListedModel[]
+}
+type Listed = 'claude' | 'codex'
+interface Available { now: number; claude?: Listing; codex?: Listing }
+
 function storageKey(role: Role) {
   return ['subfloor.workload', ws.data?.user, ws.project?.id, role].join('/')
 }
@@ -90,7 +102,60 @@ class ModelSettings {
   data = $state.raw<Models>()
   error = $state('')
   refreshing = $state(false)
+  available = $state.raw<Available>()
+  listing = $state<Record<Listed, boolean>>({ claude: false, codex: false })
   private version = 0
+  private loaded = 0
+  private skew = 0
+
+  // One read per page view, or again after an hour, or after a minute while
+  // a list is missing, as after signing in. The host answers from its cache
+  // and reads a CLI only when its list is old or changed.
+  async loadAvailable() {
+    const incomplete = !this.available?.claude?.models.length || !this.available?.codex?.models.length
+    if (this.listing.claude || this.listing.codex || Date.now() - this.loaded < (incomplete ? 60_000 : 3_600_000)) return
+    this.loaded = Date.now()
+    this.listing = { claude: true, codex: true }
+    try {
+      this.setAvailable(await api<Available>('/models/available'))
+    } catch {
+      this.loaded = 0
+    } finally {
+      this.listing = { claude: false, codex: false }
+    }
+  }
+
+  async refreshAvailable(provider: Listed) {
+    if (this.listing[provider]) return
+    this.listing[provider] = true
+    try {
+      this.setAvailable(await api<Available>('/models/available', { provider }))
+      if (provider === 'codex') await this.read()
+    } catch { /* The previous list stays. */ } finally {
+      this.listing[provider] = false
+    }
+  }
+
+  private setAvailable(next: Available) {
+    this.skew = Date.now() / 1000 - next.now
+    this.available = { ...this.available, ...next }
+  }
+
+  list(provider: Provider) {
+    return provider === 'opencode' ? undefined : this.available?.[provider]
+  }
+
+  /** Seconds since the host read this list, by the host's clock. */
+  age(listing: Listing) {
+    return listing.fetched_at === null ? null : Math.max(0, Date.now() / 1000 - this.skew - listing.fetched_at)
+  }
+
+  /** A listed model, or the harness default for an empty or default ID. */
+  listed(provider: Provider, id: string) {
+    const list = this.list(provider)
+    if (!id || id === providers[provider] + ' default') return list?.default ?? undefined
+    return list?.models.find(m => m.id === id)
+  }
 
   async read() {
     const version = ++this.version

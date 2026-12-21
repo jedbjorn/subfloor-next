@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { openHelp } from './help.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, repo, owner, repository, scenario, extra } = JSON.parse(payload)
@@ -129,20 +130,19 @@ async function setup() {
 async function settings() {
   await button('Set lead').click()
   const provider = dialog.getByLabel('Provider')
-  const model = dialog.getByLabel('Model ID')
   const effort = dialog.getByLabel('Reasoning effort')
   const save = button('Save lead', dialog)
   assert.deepEqual(await provider.locator('option').allTextContents(), ['Codex', 'Claude Code'])
   assert(await save.isDisabled())
   await provider.selectOption('claude')
-  await model.fill('sonnet')
+  await pickModel(dialog, 'sonnet')
   await effort.selectOption('max')
   await provider.selectOption('codex')
-  assert.equal(await model.inputValue(), '')
-  await model.fill('--bad')
+  assert.equal(await modelValue(dialog), '')
+  await pickModel(dialog, '--bad')
   await effort.selectOption('high')
   assert(await save.isDisabled())
-  await model.fill('maintenance')
+  await pickModel(dialog, 'maintenance')
   assert(await save.isDisabled())
   await effort.selectOption('high')
   await shot('lead')

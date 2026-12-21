@@ -1,6 +1,8 @@
 //! Lead requests, host quota readings and per-operator reported usage.
 //! The drawer reads PostgreSQL. Explicit refresh and opted-in reserve checks
 //! can query the operator’s own Codex CLI without starting a model turn.
+//! The catalog lists each harness's models for the lead pickers.
+mod catalog;
 mod presets;
 mod probe;
 pub(crate) mod reserve;
@@ -20,6 +22,10 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/models", get(read))
         .route("/api/models/refresh", post(refresh))
+        .route(
+            "/api/models/available",
+            get(catalog::read).post(catalog::refresh),
+        )
         .route("/api/projects/{id}/presets", post(presets::save))
         .route("/api/projects/{id}/presets/fill", post(presets::fill))
 }
