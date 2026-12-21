@@ -22,7 +22,7 @@ test('project activity maps into the shared levels', () => {
 
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
-  assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none' },
+  assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
     activity: { a: 'none', b: 'none' }, projectSettings: {}, server: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
@@ -31,19 +31,19 @@ test('the drawer rolls up projects and settings', () => {
   const running = rollup({ a: 'running' }, [soon])
   assert.equal(running.drawer, 'amber')
   assert.equal(running.settings, 'amber')
-  assert.deepEqual(running.areas, { connections: 'amber', vault: 'none', research: 'none' })
+  assert.deepEqual(running.areas, { connections: 'amber', vault: 'none', research: 'none', server: 'none' })
 
   const now: AttentionItem = { area: 'vault', source: 'vault-expiry', level: 'red', until: 1 }
   const broken = rollup({ a: 'attention' }, [soon, now])
   assert.equal(broken.drawer, 'red')
   assert.equal(broken.settings, 'red')
-  assert.deepEqual(broken.areas, { connections: 'amber', vault: 'red', research: 'none' })
+  assert.deepEqual(broken.areas, { connections: 'amber', vault: 'red', research: 'none', server: 'none' })
 
   const paused: AttentionItem = { area: 'research', source: 'research-not-ready', level: 'amber' }
   const waiting = rollup({}, [paused])
   assert.equal(waiting.settings, 'amber')
   assert.equal(waiting.drawer, 'amber')
-  assert.deepEqual(waiting.areas, { connections: 'none', vault: 'none', research: 'amber' })
+  assert.deepEqual(waiting.areas, { connections: 'none', vault: 'none', research: 'amber', server: 'none' })
   assert.equal(broken.activity.a, 'amber')
 })
 
@@ -59,7 +59,7 @@ test('project tokens stay with their project, out of Global settings', () => {
   const token: AttentionItem = { area: 'tokens', source: 'vault-expiry', level: 'red', project: 'a' }
   const result = rollup({ a: 'finished', b: 'idle' }, [token, { ...token, level: 'amber' }])
   assert.equal(result.settings, 'none')
-  assert.deepEqual(result.areas, { connections: 'none', vault: 'none', research: 'none' })
+  assert.deepEqual(result.areas, { connections: 'none', vault: 'none', research: 'none', server: 'none' })
   assert.deepEqual(result.projectSettings, { a: 'red' })
   assert.equal(result.drawer, 'red')
 })
@@ -69,10 +69,17 @@ test('the Server badge names what needs a look', () => {
   assert.equal(serverLabel([item('test-box-changes', 'red')]), 'Test box needs a look')
   assert.equal(serverLabel([item('addon-update', 'amber')]), 'Add-on needs a look')
   assert.equal(serverLabel([item('addon-download', 'amber'), item('test-box-reset', 'red')]), 'Server needs a look')
-  assert.equal(serverLabel([item('server-update', 'amber')]), 'Update available')
-  assert.equal(serverLabel([item('server-update', 'amber'), item('addon-update', 'amber')]), 'Server needs a look')
-  assert.equal(rollup({}, [item('server-update', 'amber')]).server, 'amber')
+  assert.equal(serverLabel([item('server-update', 'amber'), item('addon-update', 'amber')]), 'Add-on needs a look')
   const rolled = rollup({}, [item('addon-install', 'amber')])
   assert.equal(rolled.server, 'amber')
   assert.equal(rolled.settings, 'none')
+})
+
+test('a newer server version leads to Global settings → Server, which needs no project', () => {
+  const update: AttentionItem = { area: 'server', source: 'server-update', level: 'amber' }
+  const result = rollup({}, [update])
+  assert.equal(result.server, 'none')
+  assert.equal(result.settings, 'amber')
+  assert.equal(result.areas.server, 'amber')
+  assert.equal(result.drawer, 'amber')
 })

@@ -38,35 +38,40 @@ export type Rollup = {
   drawer: Level
   /** The Global settings entry: items without a project. */
   settings: Level
-  /** Global settings segments. */
-  areas: Record<'connections' | 'vault' | 'research', Level>
+  /** Global settings segments; server is a newer server version (Global settings → Server). */
+  areas: Record<'connections' | 'vault' | 'research' | 'server', Level>
   /** Project activity, per project. */
   activity: Record<string, Level>
   /** Project-scoped settings items (tokens), per project. */
   projectSettings: Record<string, Level>
-  /** The owner's Server machines: test boxes that need a look. */
+  /** The owner's Server machines: test boxes and add-ons that need a look. */
   server: Level
 }
 
-/** What the owner's Server badge describes: test boxes, add-on components, a newer server version, or several. */
+/** A newer server version: shown with the version card in Global settings, which needs no project. */
+const update = (item: AttentionItem) => item.source === 'server-update'
+
+/** What the owner's Server machines badge describes: test boxes, add-on components, or both. */
 export function serverLabel(items: AttentionItem[]) {
-  const server = items.filter(i => i.area === 'server')
+  const server = items.filter(i => i.area === 'server' && !update(i))
   const boxes = server.some(i => i.source.startsWith('test-box'))
   const addons = server.some(i => i.source.startsWith('addon-'))
-  const update = server.some(i => i.source === 'server-update')
-  if (Number(boxes) + Number(addons) + Number(update) > 1) return 'Server needs a look'
-  return update ? 'Update available' : addons ? 'Add-on needs a look' : 'Test box needs a look'
+  if (boxes && addons) return 'Server needs a look'
+  return addons ? 'Add-on needs a look' : 'Test box needs a look'
 }
 
 export function rollup(badges: Record<string, ProjectBadge>, items: AttentionItem[]): Rollup {
-  const areas: Rollup['areas'] = { connections: 'none', vault: 'none', research: 'none' }
+  const areas: Rollup['areas'] = { connections: 'none', vault: 'none', research: 'none', server: 'none' }
   const activity: Record<string, Level> = {}
   const projectSettings: Record<string, Level> = {}
   let settings: Level = 'none'
   let server: Level = 'none'
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
   for (const item of items) {
-    if (item.area === 'server') {
+    if (update(item)) {
+      areas.server = highest(areas.server, item.level)
+      settings = highest(settings, item.level)
+    } else if (item.area === 'server') {
       server = highest(server, item.level)
     } else if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
