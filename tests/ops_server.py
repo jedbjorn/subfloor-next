@@ -325,7 +325,7 @@ def exercise(h, root):
         assert not item["resumed"]
         for secret in ("Private admin request", "Private request note", "New note", "calculator.py",
                        str(root), str(h.state), h.OWNER, h.USER, "dev-builder", "builder-01",
-                       "192.168.122.44", "IdentityFile", "sfdev", "sample-access-key"):
+                       "guest.example.ts.net", "IdentityFile", "sfdev", "sample-access-key"):
             assert secret not in item["prompt"], secret
     assert api("status")["running"] == 0
     print("✓ Real member ADM request, stale offer refused, shared pairing reused and private data excluded from OPS", flush=True)

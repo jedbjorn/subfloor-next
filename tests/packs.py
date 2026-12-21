@@ -75,7 +75,7 @@ def register(h, project, name, platform, address, runner):
     config = h.state / "dev_ssh_config"
     config.write_text("fixture only")
     config.chmod(0o600)
-    return h.cli("env", "register", project["id"], "--name", name, "--kind", "vm",
+    return h.cli("env", "register", project["id"], "--name", name,
                  "--address", address, "--platform", platform, "--runner", runner)["id"]
 
 

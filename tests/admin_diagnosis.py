@@ -13,7 +13,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     env = path + "/environments"
     contact = h.state / "contact"
     forbidden = (h.CHECK, "diagnosis-private", "dev-builder", "builder-01", "IdentityFile",
-                 "192.168.122.44", "sfdev", h.USER, h.OWNER, str(h.state), str(root), vm, "Other only")
+                 "guest.example.ts.net", "sfdev", h.USER, h.OWNER, str(h.state), str(root), vm, "Other only")
 
     def send(goal, response="Advice.", *, manage=False, guest=False, thread=None, status="complete"):
         extra = {"conversation_id": thread} if thread else {}
@@ -36,7 +36,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
 
     def inactive(name, address):
         return api(f"projects/{other}/environments", {"action": "register", "machine": {
-            "name": name, "kind": "vm", "platform": "linux", "address": address,
+            "name": name, "platform": "linux", "address": address,
             "runner": "diagnosis-private-" + address}})["id"]
 
     inactive("Other only", "elsewhere")
@@ -49,7 +49,7 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     chat = first["conversation_id"]
     assert facts()["project_role"] == "admin" and facts()["server_owner"]
     active, spare = facts()["assigned"]
-    assert active["label"] == "Builder" and active["kind"] == "vm" and active["platform"] == "linux"
+    assert active["label"] == "Builder" and active["kind"] == "tailscale" and active["platform"] == "linux"
     assert active["observation"] == "fresh" and active["available"] and active["runner"]
     assert active["setup_ready"] and active["packs"]["postgres"]["state"] == "passed"
     assert active["named_checks"] == ["Clean checkout"] and active["verification_saved"]

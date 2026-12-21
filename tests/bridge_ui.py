@@ -10,7 +10,7 @@ def exercise(h, project, fresh):
     previous = h.wait_for(h.cli("run", pid, "build", "Verify private baseline"), "verified")
 
     def machine(name, address):
-        return h.cli("env", "register", other, "--kind", "vm", "--platform", "linux",
+        return h.cli("env", "register", other, "--platform", "linux",
                      "--name", name, "--address", address, "--runner", "runner-fixture" if address == "linux-dev" else address)["id"]
 
     vm = machine("Shared Linux", "linux-dev")

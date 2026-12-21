@@ -75,7 +75,7 @@ try {
   await button('Check Shared Linux').click()
   await machine.getByText(/PostgreSQL v1 · Missing prerequisites/).first().waitFor()
   assert.equal(await rows('PostgreSQL v1 · Missing prerequisites').count(), 2)
-  await page.getByLabel('Filter by connection').selectOption('vm')
+  await page.getByLabel('Filter by connection').selectOption('tailscale')
   await shot('shared-drift')
   await page.setViewportSize(phone)
   await shot('phone-shared-drift')

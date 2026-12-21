@@ -97,7 +97,7 @@ try {
   console.log('✓ Member denial, local owner request, remote cancellation and stale editor protection.')
 
   await button(admin, 'Request a dev machine').click()
-  await draft.getByLabel('Connection').selectOption('tailscale')
+  await draft.getByLabel('Machine type').selectOption('tailscale')
   await draft.getByLabel('Operating system').selectOption('windows')
   await draft.getByLabel('Revit add-in').check()
   assert(await draft.getByRole('checkbox', { name: /Windows/ }).isChecked())
@@ -138,7 +138,7 @@ try {
   console.log('✓ Compatible dependencies, audience disclosure, blocked response and unsent, editable ADM draft.')
 
   await button(panel, 'Ask again').click()
-  await draft.getByLabel('Connection').selectOption('vm')
+  await draft.getByLabel('Machine type').selectOption('vm')
   await draft.getByLabel('Operating system').selectOption('linux')
   await draft.getByRole('checkbox', { name: 'Linux' }).check()
   await draft.getByLabel(/Setup note/).fill('For tests')
@@ -177,7 +177,7 @@ try {
   await owner.clock.setFixedTime(new Date())
   await button(recommended, 'Offer machine').click()
   await api('machines/' + spare, { revision: 1, registration: {
-    name: 'New lab', kind: 'vm', platform: 'linux', address: 'build-lab', runner: 'build-lab' } })
+    name: 'New lab', kind: 'tailscale', platform: 'linux', address: 'build-lab', runner: 'build-lab' } })
   await stale(owner, 'Offer machine')
   await card(owner, 'New lab').getByText(/Check needed/).waitFor()
   assert.equal((await api(env)).environments.length, 1)

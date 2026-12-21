@@ -56,11 +56,13 @@ export async function admin(page, shot) {
   await button('Add PostgreSQL').waitFor()
   await button('Environments').click()
   await button('Add environment').click()
-  await dialog.getByLabel('Connection',{exact:true}).selectOption('tailscale')
   await button('Find tagged devices').click()
   const picker = dialog.getByLabel('Tagged devices')
   await picker.selectOption('devbox.example.ts.net')
-  assert.equal(await picker.locator('option').count(),2)
+  // tag:sf-test devices are offered; production devices are listed but cannot be chosen.
+  assert.equal(await picker.locator('option').count(),7)
+  assert.deepEqual(await picker.locator('option:disabled').allTextContents(),
+    ['records · Linux · Production','release · Linux · Production'])
   await dialog.getByLabel('Machine name').fill('Browser dev')
   const guide = await openHelp(page, dialog.getByRole('link', {name:'How to tag a device'}),
     'tailscale.html#1-set-up-access-in-tailscale')
