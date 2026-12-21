@@ -5,7 +5,7 @@
   import { reference } from './references'
   import { matches } from './search'
   import type { Entry, Report } from './legacy'
-  import { Checkbox } from './lib/ui'
+  import { Button, Card, Checkbox } from './lib/ui'
 
   let { report }: { report: Report } = $props()
   let counts = $derived(report.counts)
@@ -88,7 +88,7 @@
   }
 </script>
 
-<section class="surface" aria-label="Import records">
+<Card as="section" aria-label="Import records">
   <div class="categories" role="group" aria-label="Record type">
     {#each sections as [kind, name, count, detail]}
       <button aria-pressed={kind === selected} disabled={!count} onclick={() => select(kind)}>
@@ -135,9 +135,9 @@
     <p class="empty">No records match these filters.</p>
   {/each}
   {#if results.length > limit}
-    <footer><button class="btn" onclick={() => limit += batch}>Show more ({results.length - limit} remaining)</button></footer>
+    <footer><Button onclick={() => limit += batch}>Show more ({results.length - limit} remaining)</Button></footer>
   {/if}
-</section>
+</Card>
 
 <style>
   .categories { display: grid; grid-template-columns: minmax(0,1.35fr) repeat(4,minmax(0,1fr)) minmax(0,1.3fr) }

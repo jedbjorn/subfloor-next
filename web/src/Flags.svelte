@@ -11,7 +11,7 @@
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
   import type { Flag } from './planning'
-  import { Button, Field, Segmented } from './lib/ui'
+  import { Button, Card, Field, Segmented } from './lib/ui'
 
   let { items }: { items: Flag[] } = $props()
   let flagId = $derived(ws.route.flag)
@@ -66,7 +66,7 @@
   {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
   {#each items.filter(f => f.resolved === resolved) as flag (flag.id)}
     {const feature = $derived(featureFor(flag.feature_id))}
-    <article class="surface record">
+    <Card as="article" pad>
       <div class="row">
         <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
         <button class="grow name" onclick={() => ws.navigate({ flag: flag.id })}>{reference(flag, 'Flag')}</button>
@@ -81,7 +81,7 @@
           {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
         </Button>
       </div>
-    </article>
+    </Card>
   {:else}
     <div class="empty">
       <FlagIcon size={30}/>
@@ -120,7 +120,7 @@
   .fields { overflow-wrap: anywhere }
   .name { text-align: left; justify-content: flex-start; font-weight: 580 }
   .name:hover { color: var(--accent) }
-  article .feature { white-space: normal; text-align: left; max-width: 100%; justify-content: flex-start }
+  .feature { white-space: normal; text-align: left; max-width: 100%; justify-content: flex-start }
   @media (max-width: 540px) {
     .feature { flex-basis: 100%; order: -1 }
   }

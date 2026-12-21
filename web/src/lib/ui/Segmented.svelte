@@ -4,20 +4,22 @@
 
   // The switch: two or three choices, the chosen one is blue. Give it `options` and a `value`,
   // or put your own `<button aria-pressed>` children inside when a choice needs more than a label.
-  // For more than three choices, or for the sections of a page, use Tabs.
+  // For more than three choices, or for the sections of a page, use Tabs. `fill` is for a dialog or
+  // a form: the choices share the full width and stand 32 px high.
   type Option = { value: T; label: string; icon?: Component<{ size?: number }>; title?: string; disabled?: boolean }
-  let { label, options, value = $bindable(), onchange, disabled = false, class: klass, children, ...rest }: Omit<HTMLAttributes<HTMLDivElement>, 'class' | 'onchange'> & {
+  let { label, options, value = $bindable(), onchange, disabled = false, fill = false, class: klass, children, ...rest }: Omit<HTMLAttributes<HTMLDivElement>, 'class' | 'onchange'> & {
     label: string
     options?: Option[]
     value?: T
     onchange?: (value: T) => void
     disabled?: boolean
+    fill?: boolean
     class?: ClassValue
     children?: Snippet
   } = $props()
 </script>
 
-<div class={['segments', klass]} role="group" aria-label={label} {...rest}>
+<div class={['segments', fill && 'fill', klass]} role="group" aria-label={label} {...rest}>
   {#if options}
     {#each options as option (option.value)}
       {const Icon = $derived(option.icon)}

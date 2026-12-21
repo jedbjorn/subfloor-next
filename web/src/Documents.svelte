@@ -20,6 +20,7 @@
   import Dialog from './Dialog.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
+  import { Button } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
   let kind = $state('all')
@@ -106,15 +107,15 @@
         </div>
         <div class="tools row wrap">
           {#if !full.frozen}
-            <button class="btn" onclick={() => panel = {doc: full!, launch: false}}><History size={14}/> History</button>
+            <Button onclick={() => panel = {doc: full!, launch: false}}><History size={14}/> History</Button>
             {#if full.kind === 'spec' && !full.retired && ws.project!.mode === 'team'}
-              <button class="btn" onclick={() => panel = {doc: full!, launch: true}}>Review spec</button>
+              <Button onclick={() => panel = {doc: full!, launch: true}}>Review spec</Button>
             {/if}
           {/if}
           <OpenConverter onclick={() => converter = true}/>
           <button class="icon" data-blob-download="md" title="Download Markdown" aria-label="Download Markdown" onclick={() => full && download(full)}><Download size={16}/></button>
           {#if !full.frozen}
-            <button class="btn" onclick={() => edit = {doc: full!}}><Pencil size={14}/> Edit</button>
+            <Button onclick={() => edit = {doc: full!}}><Pencil size={14}/> Edit</Button>
           {/if}
         </div>
       </div>
@@ -125,7 +126,7 @@
             <strong>{frozenLabel(full)}</strong>
             <p class="dim">Read-only · Excluded from future sprints</p>
           </div>
-          <button class="btn" onclick={() => edit = {doc: full!}}><Copy size={14}/> New draft</button>
+          <Button onclick={() => edit = {doc: full!}}><Copy size={14}/> New draft</Button>
         </div>
       {/if}
       {#key key}
@@ -142,7 +143,7 @@
     {:else if ws.route.doc && !chosen || error}
       <div class="empty">
         <h3>{error || 'This document is unavailable.'}</h3>
-        <button class="btn" onclick={() => ws.navigate({doc: undefined})}>Back to documents</button>
+        <Button onclick={() => ws.navigate({doc: undefined})}>Back to documents</Button>
       </div>
     {:else if chosen}
       <div class="empty">Loading document…</div>
@@ -213,10 +214,10 @@
   }
   @media (max-width: 460px) {
     .tools { gap: 5px }
-    .tools .btn { padding-inline: 8px; font-size: 12px }
+    .tools :global(.btn) { padding-inline: 8px; font-size: 12px }
     .tools :global(button[aria-label="Open in MD Converter"] span) { display: none }
   }
   @media (max-width: 354px) {
-    .tools .btn :global(svg) { display: none }
+    .tools :global(.btn svg) { display: none }
   }
 </style>

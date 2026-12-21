@@ -28,6 +28,7 @@
   import { compact, fitChat } from './viewport.svelte'
   import { initialSelection, models, providers, type Selection, type Workload } from './models.svelte'
   import JobWake from './JobWake.svelte'
+  import { Button, Segmented } from './lib/ui'
 
   let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
   let reviewOptions = $state(!!devSetup.paused?.review)
@@ -332,18 +333,18 @@
       {#if !compact.current || !draft.prompt.trim()}
         <div class="examples row wrap">
           {#if unset}
-            <button class="btn primary" onclick={() => setupDraft()}>
+            <Button variant="primary" onclick={() => setupDraft()}>
               <Shield size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev with ADM'}
-            </button>
+            </Button>
           {/if}
-          <button class="btn" onclick={example} disabled={!!draft.prompt.trim()}>
+          <Button onclick={example} disabled={!!draft.prompt.trim()}>
             <MessageCircleQuestionMark size={15} class="accent"/>
             {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit', PLN: 'Plan a change' }[ws.role]}
-          </button>
+          </Button>
           {#if canManage}
-            <button class="btn" onclick={() => manage(true)} disabled={busy || !!pending || !!draft.prompt.trim()}>
+            <Button onclick={() => manage(true)} disabled={busy || !!pending || !!draft.prompt.trim()}>
               <Shield size={15} class="accent"/> Set up dev
-            </button>
+            </Button>
           {/if}
         </div>
       {/if}
@@ -445,18 +446,18 @@
               <span class="dim">{latest?.status === 'queued' ? 'Waiting for an agent' : latest && stage ? outcome(latest).label + ' · Input closed' : 'Live input unavailable'}</span>
             {/if}
           </div>
-          <button class="btn primary steer" disabled={disabled || !live} onclick={send}
-            aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></button>
+          <Button variant="primary" disabled={disabled || !live} onclick={send}
+            aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></Button>
         {:else if preview}
           {#if preview.request || (preview.presetIssue && preview.presetIssue === preview.issue && preview.feature)}
             <button class="link small" disabled={busy || changed || ws.stale}
               onclick={() => sprint = { feature: preview!.feature, drive: preview!.drive, pin: preview!.pin }}>Customize</button>
             <span class="mode dim">New DEV chat</span>
           {/if}
-          <button class="btn primary launch" aria-label="Send message" title="Start sprint (Enter)"
-            {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</button>
+          <Button variant="primary" class="launch" aria-label="Send message" title="Start sprint (Enter)"
+            {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</Button>
         {:else}
-        <div class="segments" role="group" aria-label="Chat mode">
+        <Segmented label="Chat mode">
           <button aria-pressed={draft.kind === 'ask' && !setup} onclick={ask} disabled={(!canBuild && !canManage && !lostAdmin) || busy || !!pending}
             title="Investigate without making changes"><MessageCircleQuestionMark size={14}/> Ask</button>
           {#if canBuild}
@@ -466,17 +467,17 @@
             <button aria-pressed={setup} disabled={busy || !!pending} onclick={() => manage()}
               title="Allow ADM to change and verify dev settings"><Shield size={14}/> Manage</button>
           {/if}
-        </div>
+        </Segmented>
         <small class="mode dim grow">{setup ? 'Can change dev settings' : draft.kind === 'ask' ? 'Read-only' : 'Separate worktree'}</small>
         {#if canBuild && team}
-          <button class="btn compact" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
+          <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
             <Play size={12}/><span>Start sprint</span>
-          </button>
+          </Button>
         {/if}
-        <button class="btn primary send" aria-label="Send message" title="Send message (Enter)"
+        <Button variant="primary" round class="send" aria-label="Send message" title="Send message (Enter)"
           disabled={disabled || !!pending} onclick={send}>
           <Send size={20} strokeWidth={2.2}/>
-        </button>
+        </Button>
         {/if}
       </div>
     </div>
@@ -551,8 +552,6 @@
   .intro p { color: var(--dim); margin: 10px 0 20px; font-size: 13.5px }
   .preset-note { justify-content: space-between; margin: 8px 0 20px }
   .examples { justify-content: center; gap: 10px }
-  .examples .btn { font-weight: 450; padding: 0 13px; height: 34px }
-  .examples .btn:not(.primary) { background: var(--panel) }
   .composer { padding: 8px var(--gutter) 14px; overflow-y: auto }
   .notice .link, .live-status { max-width: 100%; overflow-wrap: anywhere; white-space: normal; text-align: left }
   .moved .grow { flex-basis: 100% }
@@ -562,12 +561,9 @@
   .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
   .box:focus-within { border-color: var(--blue-edge) }
   .box.live { border-color: var(--blue-edge) }
-  .steer { min-height: 34px }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
   .controls { gap: 12px; margin-top: 8px }
-  .send { width: 34px; min-height: 34px; padding: 0; margin-left: auto }
-  .send:disabled { opacity: .6 }
-  .launch { margin-left: auto; min-height: 34px }
+  .controls :global(.send), .controls :global(.launch) { margin-left: auto }
   .meta { font-size: 11px; color: var(--faint); padding: 5px 2px 0; gap: 5px }
   .meta.build { justify-content: space-between; flex-wrap: wrap }
   .extras { column-gap: 14px; row-gap: 1px }
@@ -575,7 +571,8 @@
   .helpers[aria-pressed=true] { border-radius: 6px; background: var(--selection); padding-inline: 8px }
   .shortcut { flex: none; margin-left: auto }
   .mode { font-size: 11.5px }
-  .segments button:disabled { opacity: 1 }
+  /* The mode stays readable while a turn is in flight: only the choice is locked. */
+  .controls :global(.segments button:disabled) { opacity: 1 }
   @media (max-height: 760px) {
     .art { display: none }
     .intro { padding: 8px 0 }
@@ -584,17 +581,17 @@
     .mode, .shortcut { display: none }
     .live-status { flex-wrap: wrap; row-gap: 2px }
     .mode.interrupt { display: block; flex-basis: 100% }
-    .controls .btn.compact { margin-left: auto }
-    .btn.compact + .send { margin-left: 0 }
+    .controls :global(.sprint) { margin-left: auto }
+    .controls :global(.sprint + .send) { margin-left: 0 }
   }
   @media (max-width: 600px) {
     textarea { font-size: 16px }
-    .controls .btn.compact { display: none }
-    .controls .btn.compact + .send { margin-left: auto }
+    .controls :global(.sprint) { display: none }
+    .controls :global(.sprint + .send) { margin-left: auto }
     .composer { padding-bottom: max(8px,env(safe-area-inset-bottom)) }
     .box { padding: 9px }
     .controls { gap: 7px }
-    .segments button { padding: 6px 8px }
+    .controls :global(.segments button) { padding: 6px 8px }
     .intro p { max-width: 290px; margin: 8px auto 16px }
     .art { width: 125px }
     .intro:has(.preset-note) .art { display: none }
@@ -609,6 +606,6 @@
   }
   @media (max-width: 365px) {
     .extras .link { font-size: 11px }
-    .controls .btn.compact :global(svg), .segments button :global(svg) { display: none }
+    .controls :global(.sprint svg), .controls :global(.segments button svg) { display: none }
   }
 </style>

@@ -9,7 +9,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
   import RunStatus from './RunStatus.svelte'
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import { checkStates, unitStatus } from './statusMap'
   import Outputs from './Outputs.svelte'
   import Cancel from './Cancel.svelte'
@@ -31,7 +31,7 @@
   }
 </script>
 
-<section class="surface" aria-label={title}>
+<Card as="section" class="delivery-review" aria-label={title}>
   <div class="row wrap">
     <h3 class="grow">{title}</h3>
     <RunStatus {run} {...outcome(run, outdated)} written/>
@@ -80,8 +80,8 @@
       <p class="dim small">{describeLead(close.planner)}{close.route_reason ? ' · ' + close.route_reason : ''}</p>
     </div>
     <div class="row wrap">
-      <a class="btn primary" href={report} target="_blank" rel="noreferrer">Open report <ExternalLink size={14}/></a>
-      <a class="btn" href={report + '?download=true'} download><Download size={14}/> Save offline</a>
+      <Button variant="primary" href={report} target="_blank" rel="noreferrer">Open report <ExternalLink size={14}/></Button>
+      <Button href={report + '?download=true'} download><Download size={14}/> Save offline</Button>
     </div>
     <p class="small dim">Offline copies include private proof. You control release.</p>
     <div class="published">
@@ -206,7 +206,7 @@
     <p>Repair limit {delivery.repairs ?? 1} · Up to {turnLimit(delivery.repairs ?? 1, !!delivery.planner, delivery.max_units)} model turns
       {delivery.timeout_seconds ? ' · ' + timeLimit(delivery.timeout_seconds) + ' limit' : ''}</p>
   </details>
-</section>
+</Card>
 
 {#snippet roundDetails(round: DeliveryRound, number: number)}
   <article aria-label={'Round ' + number}>
@@ -286,8 +286,8 @@
 {/snippet}
 
 <style>
-  section, article, .scope, .people { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
-  section { padding: 16px; margin-bottom: 14px; overflow-wrap: anywhere; color: var(--soft) }
+  :global(.delivery-review), article, .scope, .people { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
+  :global(.delivery-review) { padding: 16px; margin-bottom: 14px; overflow-wrap: anywhere; color: var(--soft) }
   h3, h4 { color: var(--ink) }
   h3.grow, article .row > span.grow { flex-basis: max-content }
   p, code { white-space: pre-wrap }
@@ -311,11 +311,11 @@
   .units small { display: block }
   .published { display: grid; gap: 5px; justify-items: start }
   .link { text-align: left; white-space: normal; overflow-wrap: anywhere }
-  a[download]:not(.btn) { display: inline-flex; gap: 4px; align-items: center; color: var(--accent); text-decoration: none }
+  a[download] { display: inline-flex; gap: 4px; align-items: center; color: var(--accent); text-decoration: none }
   b { color: var(--soft); font: 600 12px var(--mono); margin-right: 5px }
   @media (min-width: 1050px) { .people { grid-template-columns: 1fr 1fr } }
   @media (max-width: 600px) {
-    section { padding: 12px }
+    :global(.delivery-review) { padding: 12px }
     summary, .link { padding-block: 6px }
   }
 </style>

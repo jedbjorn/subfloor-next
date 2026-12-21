@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, Status } from './lib/ui'
   import { integrationState } from './statusMap'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, ApiError, timestamp } from './api'
@@ -125,11 +125,11 @@
           <time class="dim small" datetime={when}>{timestamp(when, true)}</time>
         </div>
         {#if active}
-          <button class="btn danger" disabled={pending || latest.cancel_requested} onclick={() => submit('cancel')}>
+          <Button variant="danger" size="field" disabled={pending || latest.cancel_requested} onclick={() => submit('cancel')}>
             {latest.cancel_requested ? 'Stopping…' : 'Cancel check'}
-          </button>
+          </Button>
         {:else}
-          <button class="btn" onclick={() => refresh(true)}>Check again</button>
+          <Button size="field" onclick={() => refresh(true)}>Check again</Button>
         {/if}
       </div>
       <IntegrationProof check={latest}/>
@@ -147,7 +147,7 @@
               <option value={key} disabled={key === latest.decisions[0]?.decision}>{label}</option>
             {/each}
           </select>
-          <button class="btn" disabled={pending || !decision} onclick={() => submit('decision')}>Confirm record</button>
+          <Button size="field" disabled={pending || !decision} onclick={() => submit('decision')}>Confirm record</Button>
         </div>
         {#if decision === 'needed' && data.maintenance}
           <p class="small dim">With ntfy on, confirming sends a deployment reminder.</p>
@@ -202,8 +202,8 @@
       {/if}
       <div class="actions">
         {#if latest}<button class="link" onclick={() => refresh(false)}>Back to result</button>{/if}
-        <button class="btn primary" disabled={pending || changed || !valid || !data.commit || !!data.blocked}
-          onclick={() => submit('check')}>Check integration on dev</button>
+        <Button variant="primary" size="field" disabled={pending || changed || !valid || !data.commit || !!data.blocked}
+          onclick={() => submit('check')}>Check integration on dev</Button>
       </div>
     </section>
   {/if}
@@ -228,7 +228,6 @@
   .operator { background: var(--canvas); border: 1px solid var(--line); padding: 14px; border-radius: 9px }
   .operator select { background: var(--panel); min-width: 185px }
   h3:not(.good,.warn,.bad,.accent), strong { color: var(--ink) }
-  .btn { height: 38px }
   .link { min-height: 28px }
   .row :global(.field) { min-width: 130px }
   summary { cursor: pointer; color: var(--accent) }
@@ -236,7 +235,7 @@
   .earlier, .earlier .block { margin-top: 10px }
   @media (max-width: 560px) {
     .operator { padding: 11px }
-    .operator .btn, .actions .btn { flex: auto }
+    .operator :global(.btn), .actions :global(.btn) { flex: auto }
     .link { min-height: 32px }
   }
 </style>

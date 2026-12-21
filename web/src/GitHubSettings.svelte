@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Card, Field } from './lib/ui'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -50,7 +50,7 @@
 </script>
 
 <div class="panels">
-  <section class="surface record" aria-label="GitHub repository">
+  <Card as="section" pad aria-label="GitHub repository">
     <div class="row wrap">
       <h2 class="row grow"><GitPullRequest size={18} class="accent"/> GitHub pull requests</h2>
     </div>
@@ -98,9 +98,9 @@
     {/if}
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
     {#if notice}<p class="accent" role="status">{notice}</p>{/if}
-  </section>
+  </Card>
   {#if settings}
-    <section class="surface record">
+    <Card as="section" pad>
       {#if settings.repository && settings.can_edit}
         {#key settings.revision}
           <GitHubCI {settings} saved={next => { settings = next; notice = 'Project CI saved.' }}/>
@@ -108,14 +108,14 @@
       {:else}
         <h3>Project CI · Off</h3>
       {/if}
-    </section>
+    </Card>
   {/if}
 </div>
 
 <style>
   .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--section-gap) }
-  section { font-size: 13px; color: var(--soft) }
-  .record + .record { margin-top: 0 }
+  .panels > :global(.record) { font-size: 13px; color: var(--soft) }
+  .panels > :global(.record + .record) { margin-top: 0 }
   .link { margin-right: auto; min-height: 32px }
   h2, h3 { color: var(--ink) }
   code { color: var(--accent); user-select: all }

@@ -32,6 +32,7 @@
   import { workLabel } from './delivery'
   import { fileDate, fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { update }: { update: (usage: Storage) => void } = $props()
   const project = ws.project!.id
@@ -76,7 +77,7 @@
   }
 </script>
 
-<button class="btn" aria-haspopup="dialog" onclick={check}>Check disk usage</button>
+<Button aria-haspopup="dialog" onclick={check}>Check disk usage</Button>
 
 {#snippet size(bytes: number | null, partial = false)}
   <span class="size">
@@ -152,7 +153,7 @@
         <section aria-label="My storage in this project">
           <div class="row wrap">
             <h3>{ws.project!.name}</h3>
-            <button class="btn" onclick={kept}>My kept outputs</button>
+            <Button onclick={kept}>My kept outputs</Button>
           </div>
           {#if trees.largest.length}
             <h4 class="small dim">My largest worktrees</h4>

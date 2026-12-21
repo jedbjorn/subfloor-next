@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Segmented, Status } from './lib/ui'
   import Copy from '@lucide/svelte/icons/copy'
   import Download from '@lucide/svelte/icons/download'
   import type { Run, DeliveryRound } from './api'
@@ -52,13 +52,13 @@
     {/if}
     {#if run.feature_ref || run.feature_id}<span class="small dim">{featureLabel(run.feature_ref)}</span>{/if}
   </div>
-  <div class="segments" role="group" aria-label="Git handoff options">
+  <Segmented label="Git handoff options" fill>
     <button aria-pressed={tab === 'local'} onclick={() => tab = 'local'}>Local branch</button>
     <button aria-pressed={tab === 'github'} onclick={() => tab = 'github'}>GitHub PR</button>
     {#if canCheck}
       <button aria-pressed={tab === 'integration'} onclick={() => tab = 'integration'}>Integration</button>
     {/if}
-  </div>
+  </Segmented>
   {#if canCheck && tab === 'integration'}
     {#await import('./Integration.svelte')}
       <p class="dim" role="status">Opening integration details…</p>
@@ -79,7 +79,7 @@
     <section>
       <div class="row wrap">
         <h3 class="grow"><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
-        <a class="btn primary" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</a>
+        <Button variant="primary" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</Button>
       </div>
       <p>Keep the bundle private. Import into a clone with the parent commit.</p>
       {#if run.worktree_may_be_newer}<p class="warn">This bundle excludes later worktree edits.</p>{/if}
@@ -112,7 +112,6 @@
 <style>
   .panel, section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
   .panel { gap: 18px; font-size: 13px; overflow-wrap: anywhere; color: var(--soft) }
-  .segments button { flex: 1; min-height: 32px }
   h3.grow { min-width: max-content }
   dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 4px 0 0 }
   dt { color: var(--dim) }
@@ -120,10 +119,10 @@
   code { color: var(--ink); font-size: 12px; user-select: all }
   pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap }
   @media (max-width: 560px) {
-    .segments button { flex: 1 1 auto; padding-inline: 3px; min-height: 36px }
+    .panel :global(.segments button) { padding-inline: 3px; min-height: 36px }
     dl { display: block }
     dd + dt { margin-top: 6px }
-    .btn { flex: auto; height: 38px }
+    .panel :global(.btn) { flex: auto; height: 38px }
     .link { min-height: 32px }
   }
 </style>

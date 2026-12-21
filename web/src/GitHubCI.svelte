@@ -4,7 +4,7 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Field, Segmented } from './lib/ui'
 
   let { settings, checks = [], saved, cancel }: {
     settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
@@ -45,11 +45,11 @@
 <section class="fields" aria-label="Project CI">
   <div class="row wrap">
     <h3 class="grow">Project CI</h3>
-    <div class="segments" role="group" aria-label="CI mode">
+    <Segmented label="CI mode" class="mode">
       {#each Object.entries(modes) as [key, label]}
         <button aria-pressed={ci === key} disabled={busy} onclick={() => ci = key as typeof ci}>{label}</button>
       {/each}
-    </div>
+    </Segmented>
   </div>
   {#if ci === 'off'}
     <p>Skip CI when checking PRs.</p>
@@ -121,7 +121,7 @@
   .full, .manual :global(.full) { grid-column: 1 / -1 }
   summary { cursor: pointer; color: var(--accent) }
   @media (max-width: 600px) {
-    .segments { width: 100% }
-    .segments button { flex: 1; padding-inline: 5px; min-height: 32px }
+    .fields :global(.mode) { width: 100% }
+    .fields :global(.mode button) { flex: 1; padding-inline: 5px; min-height: 32px }
   }
 </style>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status as StatusMark } from './lib/ui'
+  import { Card, Status as StatusMark } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Terminal from '@lucide/svelte/icons/terminal'
   import Dialog from './Dialog.svelte'
@@ -79,7 +79,7 @@
   }
 </script>
 
-<section class="surface record" aria-label="CLI updates">
+<Card as="section" pad class="cli-updates" aria-label="CLI updates">
   <div class="row wrap">
     <h2 class="grow row"><Terminal size={18} class="accent"/> CLI updates</h2>
     <Button disabled={posting || reading} onclick={() => { error = ''; reload++ }}>
@@ -141,7 +141,7 @@
   {:else if !readError}
     <p class="dim" role="status">Reading update status…</p>
   {/if}
-</section>
+</Card>
 
 {#if confirming}
   <Dialog title={'Update ' + names[confirming.provider] + '?'} close={() => confirming = undefined}>
@@ -162,7 +162,7 @@
 {/if}
 
 <style>
-  section { margin-top: var(--section-gap); font-size: 13px }
+  :global(.cli-updates) { margin-top: var(--section-gap); font-size: 13px }
   h2 { flex-basis: max-content }
   .provider { border-top: 1px solid var(--line); padding-top: 12px }
   .provider > .grow { flex-basis: 290px }

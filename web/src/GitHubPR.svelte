@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Field, Status } from './lib/ui'
+  import { Button, Field, Status } from './lib/ui'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, message } from './api'
@@ -95,7 +95,7 @@
 
 {#if error}
   <p class="alert" role="alert">{error}</p>
-  <div><button class="btn" onclick={() => { error = ''; data = undefined; reload++ }}>Reload saved result</button></div>
+  <div><Button size="field" onclick={() => { error = ''; data = undefined; reload++ }}>Reload saved result</Button></div>
 {:else if busy}
   <p class="row" role="status"><RefreshCw size={15} class="spin"/> Checking GitHub…</p>
 {:else if !data || !settings}
@@ -105,13 +105,13 @@
     <h3>GitHub is off for this project</h3>
     <p>{settings.can_bind ? 'Connect a repository to compare PRs.' : 'Ask the server owner to connect a repository in Settings → GitHub.'}</p>
     {#if settings.can_edit}
-      <div><button class="btn" onclick={() => ws.navigate({ tab: 'Settings', settings: 'github' })}>GitHub settings</button></div>
+      <div><Button size="field" onclick={() => ws.navigate({ tab: 'Settings', settings: 'github' })}>GitHub settings</Button></div>
     {/if}
   </div>
 {:else if pinned && !acceptsPR(pinned, data, settings.repository, pinned.number)}
   <p class="warn">Reconnect the original repository to check this PR.</p>
   {#if settings.can_bind}
-    <div><button class="btn" onclick={() => ws.navigate({ tab: 'Settings', settings: 'github' })}>GitHub settings</button></div>
+    <div><Button size="field" onclick={() => ws.navigate({ tab: 'Settings', settings: 'github' })}>GitHub settings</Button></div>
   {/if}
 {:else if editing && settings.can_edit}
   {#key settings.revision}
@@ -132,11 +132,11 @@
         {/if}
       </div>
       {#if receipt && !replacing}
-        <button class="btn" onclick={() => check(receipt!.number)} disabled={ws.stale}>
+        <Button size="field" onclick={() => check(receipt!.number)} disabled={ws.stale}>
           <RefreshCw size={14}/> Refresh PR
-        </button>
+        </Button>
       {:else if pinned}
-        <button class="btn primary" onclick={() => check(pinned!.number)} disabled={ws.stale}>Check PR</button>
+        <Button variant="primary" size="field" onclick={() => check(pinned!.number)} disabled={ws.stale}>Check PR</Button>
       {/if}
     </div>
     {#if pinned && !receipt}
@@ -153,9 +153,9 @@
           <input bind:value={number} inputmode="numeric" placeholder={source ? 'Separate PR' : '42'} autocomplete="off"/>
         </Field>
         {#if replacing}
-          <button type="button" class="btn" onclick={() => { replacing = false; number = '' }}>Cancel</button>
+          <Button size="field" onclick={() => { replacing = false; number = '' }}>Cancel</Button>
         {/if}
-        <button class="btn primary" disabled={!valid || ws.stale}>{replacing ? 'Replace and check' : 'Check PR'}</button>
+        <Button type="submit" variant="primary" size="field" disabled={!valid || ws.stale}>{replacing ? 'Replace and check' : 'Check PR'}</Button>
       </form>
       {#if number && !valid}
         <p class="warn">{Number(number) === source?.number ? 'The original PR excludes the repair.'
@@ -228,7 +228,6 @@
   .snapshot { padding: 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--canvas) }
   form { align-items: end }
   form :global(.field) { min-width: 100px }
-  .btn { height: 38px }
   .link { min-height: 28px }
   dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 14px; margin: 0; font-size: 12px }
   dt { color: var(--dim) }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Card, Status } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { askDraft, hasDraft } from './drafts'
   import { timestamp } from './api'
@@ -28,7 +28,7 @@
   }
 </script>
 
-<section class="surface record" aria-label="Dev machine request">
+<Card as="section" pad class="machine-request" aria-label="Dev machine request">
   <div class="row wrap">
     <h3 class="grow">Dev machine request</h3>
     <div class="row when">
@@ -71,10 +71,10 @@
       {/if}
     </div>
   </div>
-</section>
+</Card>
 
 <style>
-  .record { padding-block: 10px 14px; border-color: var(--blue-edge); gap: 8px }
+  :global(.machine-request) { padding-block: 10px 14px; border-color: var(--blue-edge); gap: 8px }
   .row, .body { font-size: 13px; row-gap: 2px }
   .actions, .when { margin-left: auto }
   .body { display: grid; gap: 5px }

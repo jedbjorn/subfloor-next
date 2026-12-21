@@ -208,8 +208,8 @@
           }}></textarea>
         <div class="row">
           <span class="small dim grow">Server owner · Can change dev machines</span>
-          <button class="btn primary send" aria-label="Send message" title="Send message (Enter)"
-            disabled={disabled || !!retry} onclick={() => ops.send()}><Send size={20}/></button>
+          <Button variant="primary" round aria-label="Send message" title="Send message (Enter)"
+            disabled={disabled || !!retry} onclick={() => ops.send()}><Send size={20}/></Button>
         </div>
       </div>
       <button class="model" aria-label="Choose DevOps model" disabled={ops.busy || ops.loading || !!retry}
@@ -264,7 +264,6 @@
   .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
   .box:focus-within { border-color: var(--blue-edge) }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
-  .send { width: 34px; min-height: 34px; padding: 0 }
   .model { font-size: 12px; min-height: 32px; color: var(--dim); max-width: 100%; padding-inline: 5px }
   .model:hover { color: var(--ink) }
   .model strong { white-space: nowrap }
