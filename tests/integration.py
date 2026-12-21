@@ -645,7 +645,14 @@ def pair_serve():
     pairing = {"enable":True,"host":HOST,"login":OWNER}
     for mismatch in ({"login":USER},{"host":"other.ts.net"}):
         request("connections/serve",{**pairing,**mismatch},status=409)
-    request("connections/serve",pairing)
+    # The CLI pairs the signed-in device and routes Serve, with the same server checks.
+    refused=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True)
+    assert refused.returncode!=0 and "--yes" in refused.stderr and not (state/"serve.json").exists(),refused
+    paired=subprocess.run(["scripts/subfloor","cli","tailnet","--yes"],env=env,text=True,capture_output=True,check=True)
+    assert paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}"],paired
+    again=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True,check=True)
+    assert again.stdout.splitlines()==[f"Open https://{HOST}"],again
+    (state/"fixture-serve").unlink()
     assert request("state",remote=OWNER)["is_owner"]
     assert (state/"serve.json").stat().st_mode & 0o777 == 0o600
     stop()
