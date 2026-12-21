@@ -29,6 +29,7 @@ mod planning;
 mod progress;
 mod questions;
 mod report;
+mod research;
 mod runner;
 mod sharing;
 mod skills;
@@ -261,6 +262,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(ops::routes())
         .merge(outputs::routes())
         .merge(planning::routes())
+        .merge(research::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(vault::routes())

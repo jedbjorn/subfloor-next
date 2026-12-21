@@ -3,7 +3,7 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'tokens'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
@@ -39,7 +39,7 @@ export type Rollup = {
   /** The Global settings entry: items without a project. */
   settings: Level
   /** Global settings segments. */
-  areas: Record<'connections' | 'vault', Level>
+  areas: Record<'connections' | 'vault' | 'research', Level>
   /** Project activity, per project. */
   activity: Record<string, Level>
   /** Project-scoped settings items (tokens), per project. */
@@ -47,7 +47,7 @@ export type Rollup = {
 }
 
 export function rollup(badges: Record<string, ProjectBadge>, items: AttentionItem[]): Rollup {
-  const areas: Rollup['areas'] = { connections: 'none', vault: 'none' }
+  const areas: Rollup['areas'] = { connections: 'none', vault: 'none', research: 'none' }
   const activity: Record<string, Level> = {}
   const projectSettings: Record<string, Level> = {}
   let settings: Level = 'none'
@@ -55,7 +55,7 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   for (const item of items) {
     if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
-    } else if (item.area === 'connections' || item.area === 'vault') {
+    } else if (item.area === 'connections' || item.area === 'vault' || item.area === 'research') {
       areas[item.area] = highest(areas[item.area], item.level)
       settings = highest(settings, item.level)
     }

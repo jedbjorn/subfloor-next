@@ -387,11 +387,11 @@ export function timestamp(date: string, full = false) {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
-export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
   const response = await fetch('/api' + path, {
     signal,
     ...(body === undefined ? { cache: 'no-store' } : {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),

@@ -17,7 +17,7 @@ pub(super) enum Command {
     Add {
         name: String,
         /// openai, anthropic, deepseek, ollama-cloud, openai-compatible,
-        /// github, cloudflare or custom
+        /// github, brave, tavily, cloudflare or custom
         #[arg(long)]
         kind: String,
         #[arg(long)]

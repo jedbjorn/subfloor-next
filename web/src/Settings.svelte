@@ -10,6 +10,7 @@
   import Members from './Members.svelte'
   import Connections from './Connections.svelte'
   import Vault from './Vault.svelte'
+  import Research from './Research.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
@@ -22,7 +23,9 @@
   import { attention } from './attention.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  let globalSection = $state<'general' | 'connections' | 'vault'>('general')
+  let globalSection = $state<'general' | 'connections' | 'vault' | 'research'>('general')
+  /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
+  let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
   let areas = $derived({ ...attention.levels.areas,
     tokens: (ws.project && attention.levels.projectSettings[ws.project.id]) || 'none' } as Record<string, Level>)
@@ -109,9 +112,11 @@
           <button aria-pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</button>
           {#if ws.data!.is_owner}
-            <button aria-pressed={globalSection === 'vault'} onclick={() => globalSection = 'vault'}
+            <button aria-pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; globalSection = 'vault' }}
               aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</button>
           {/if}
+          <button aria-pressed={globalSection === 'research'} onclick={() => globalSection = 'research'}
+            aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</button>
         </div>
       </div>
     {:else}
@@ -130,7 +135,9 @@
     {:else if section === 'connections'}
       <Connections openVault={global && ws.data?.is_owner ? () => globalSection = 'vault' : undefined}/>
     {:else if section === 'vault' && ws.data?.is_owner}
-      <Vault/>
+      <Vault add={vaultAdd}/>
+    {:else if section === 'research' && global}
+      <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
     {:else}

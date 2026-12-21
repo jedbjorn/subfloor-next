@@ -130,6 +130,21 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
     items
 }
 
+/// A research client the owner chose but research cannot use (key missing,
+/// rejected or locked away). Amber: research waits, nothing else breaks.
+fn research_items(not_ready: bool) -> Vec<Item> {
+    if !not_ready {
+        return vec![];
+    }
+    vec![Item {
+        area: "research",
+        source: "research-not-ready",
+        level: Level::Amber,
+        until: None,
+        project: None,
+    }]
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -149,6 +164,10 @@ async fn list(
     // The vault is the owner's alone; members never learn it exists.
     if owner && let Some((locked, entries)) = crate::vault::notices().await {
         items.extend(vault_items(locked, &entries, now()));
+    }
+    // Only the owner can change the web switch or add its key.
+    if owner && let Ok(status) = crate::research::settings::status(&app.db).await {
+        items.extend(research_items(status.not_ready().is_some()));
     }
     Ok(Json(json!({ "items": items })))
 }
@@ -285,6 +304,16 @@ mod tests {
         let items = vault_items(false, &[scoped], NOW);
         assert_eq!(items[0].area, "tokens");
         assert_eq!(items[0].project, Some(project));
+    }
+
+    #[test]
+    fn research_not_ready_is_amber() {
+        assert!(research_items(false).is_empty());
+        assert_eq!(
+            levels(&research_items(true)),
+            vec![("research", "research-not-ready", Level::Amber)]
+        );
+        assert_eq!(research_items(true)[0].project, None);
     }
 
     #[test]

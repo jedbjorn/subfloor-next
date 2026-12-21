@@ -36,12 +36,21 @@ COMPAT_TEST = "sk-test-compat-probe-4e6a8c"
 IMPORT_BUILTIN = "sk-test-import-ollama-6c8e0a2b4d"
 IMPORT_COMPAT = "sk-test-import-compat-1a3c5e7b9d"
 IMPORT_KEPT = "sk-test-import-kept-0f2d4b6a8c"
+BRAVE = "BSA-test-brave-3e5a7c9b1d"
+BRAVE_BAD = "BSA-test-brave-bad-8d6b4f"
+TAVILY = "tvly-test-tavily-6b8d0f2a4c"
+TAVILY_BAD = "tvly-test-tavily-bad-1c3e"
+SEARCH_OLLAMA = "sk-test-search-ollama-7a9c1e"
 VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
           CLI, CLI_NEW, AFTER_RESET, DOOMED, ANTHROPIC, DEEPSEEK, OLLAMA, COMPAT_TEST,
-          IMPORT_BUILTIN, IMPORT_COMPAT, IMPORT_KEPT,
-          *REDACTION]
+          IMPORT_BUILTIN, IMPORT_COMPAT, IMPORT_KEPT, BRAVE, BRAVE_BAD, TAVILY, TAVILY_BAD,
+          SEARCH_OLLAMA, *REDACTION]
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
-         "github", "cloudflare", "custom"}
+         "github", "brave", "tavily", "cloudflare", "custom"}
+NEEDS_KEY = "Add this client's key in the Vault first."
+KEY_MISSING = "Research is paused until the chosen client's key is back in the Vault."
+KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."
+GLOBAL_ONLY = "Add this kind in Global settings."
 
 
 def clean(text, where):
@@ -249,6 +258,7 @@ def check(h, project, fresh):
     print("✓ sf vault add, list, rotate, reveal and rm through a pipe", flush=True)
 
     probe(h, get, entry, error, pid)
+    research(h, get, entry, error, pid)
 
     # A database dump holds ciphertext, names and hints, never value bytes.
     dump = subprocess.run(["pg_dump", "--no-owner", "postgres"], capture_output=True, check=True,
@@ -403,6 +413,150 @@ def import_legacy(h, get, error):
         assert value.encode() not in dump, value
     print("✓ Plaintext account.json import: built-in or alias mapping, never overwrites, owner on loopback only, "
           "file deleted, no key in responses or pg_dump", flush=True)
+
+
+def research(h, get, entry, error, pid):
+    """Brave and Tavily keys and the research web switch, on loopback fakes."""
+    api, sql = h.request, h.sql
+    fake = Upstream(ok={BRAVE, TAVILY}, rejected={BRAVE_BAD, TAVILY_BAD})
+    route(h.env, fake.origin)
+    h.stop()
+    h.launch()
+
+    def settings(**kw):
+        data = get("research/settings", **kw)
+        assert set(data) <= {"backend", "revision", "options", "ready", "message"}, data
+        return data
+
+    def put(body, status=200, **kw):
+        data = api("research/settings", body, status=status, method="PUT", **kw)
+        clean(json.dumps(data), "PUT research/settings")
+        return data["error"] if status != 200 else data
+
+    def keys(data):
+        return {o["id"]: o["key"] for o in data["options"]}
+
+    def research_items(**kw):
+        return [(i["area"], i["source"], i["level"]) for i in api("attention", **kw)["items"]
+                if i["area"] == "research"]
+
+    def sf(*args, data=None, status=0):
+        proc = subprocess.run(["scripts/subfloor", "cli", *args], env=h.env, input=data,
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == status, (args, proc.returncode, proc.stderr[-400:])
+        clean(proc.stdout + proc.stderr, "sf " + " ".join(args[:2]))
+        return proc
+
+    def test(eid, expected):
+        before = len(fake.seen)
+        out = api(f"vault/entries/{eid}/test", {})
+        assert out["check_status"] == expected and PROVIDER_TEXT not in json.dumps(out), out
+        assert len(fake.seen) == before + 1
+        return fake.seen[-1]
+
+    try:
+        start = settings()
+        assert start["backend"] == "native" and start["ready"] and "message" not in start
+        assert [(o["id"], o["label"]) for o in start["options"]] == [
+            ("native", "Native"), ("ollama", "Ollama"), ("brave", "Brave"), ("tavily", "Tavily")]
+        assert keys(start) == {"native": None, "ollama": "missing", "brave": "missing", "tavily": "missing"}
+        # Any signed-in login reads it; only the owner changes it.
+        assert settings(remote=h.USER)["backend"] == "native"
+        put({"revision": start["revision"], "backend": "native"}, 403, remote=h.USER)
+        assert put({"revision": start["revision"], "backend": "brave"}, 400) == NEEDS_KEY
+        assert put({"revision": start["revision"], "backend": "searxng"}, 400)
+        assert put({"revision": start["revision"], "backend": "brave", "extra": 1}, 400)
+        assert put({"revision": start["revision"] + 5, "backend": "native"}, 409)
+        assert research_items() == []
+
+        # Global only, one per scope, integrated with a last-4 hint.
+        for kind, value in (("brave", BRAVE), ("tavily", TAVILY)):
+            assert error("vault/entries", {"name": kind, "kind": kind, "value": value, "project_id": pid},
+                         400) == GLOBAL_ONLY
+        brave = api("vault/entries", {"name": "Brave Search", "kind": "brave", "value": BRAVE_BAD},
+                    remote=h.OWNER)
+        clean(json.dumps(brave), "create brave")
+        assert brave["hint"] == BRAVE_BAD[-4:]
+        error("vault/entries", {"name": "Brave 2", "kind": "brave", "value": BRAVE}, 409)
+        error("vault/entries", {"name": "Brave models", "kind": "brave", "value": BRAVE, "models": ["x"]}, 400)
+        out = sf("vault", "add", "Tavily", "--kind", "tavily", data=TAVILY_BAD + "\n")
+        tavily = json.loads(out.stdout)
+        assert tavily["hint"] == TAVILY_BAD[-4:]
+        sf("vault", "add", "Tavily project", "--kind", "tavily", "--project", pid, data=TAVILY + "\n", status=1)
+        listed = {e["name"]: e for e in get()["entries"]}
+        assert listed["Brave Search"]["integrated"] and not listed["Brave Search"]["revealable"]
+        error(f"vault/entries/{brave['id']}/reveal", {}, 403)
+
+        # Test: Brave's one-result search with its own header (422 = refused key),
+        # Tavily's free usage read with a bearer token.
+        seen = test(brave["id"], "rejected")
+        assert seen["path"] == "/res/v1/web/search?q=subfloor&count=1"
+        assert seen["headers"]["x-subscription-token"] == BRAVE_BAD and "authorization" not in seen["headers"]
+        api(f"vault/entries/{brave['id']}/rotate", {"value": BRAVE, "version": 1})
+        assert test(brave["id"], "ok")["headers"]["x-subscription-token"] == BRAVE
+        seen = test(tavily["id"], "rejected")
+        assert seen["path"] == "/usage" and seen["headers"]["authorization"] == "Bearer " + TAVILY_BAD
+        assert seen["headers"]["user-agent"].startswith("Subfloor/")
+        sf("vault", "rotate", "Tavily", data=TAVILY)
+        assert test(tavily["id"], "ok")["headers"]["authorization"] == "Bearer " + TAVILY
+        assert keys(settings()) == {"native": None, "ollama": "missing", "brave": "present", "tavily": "present"}
+        print("✓ Brave and Tavily keys: global only, one per scope, write-only with hints; Test probes on a "
+              "loopback fake classify ok and rejected (Brave 422) without provider text", flush=True)
+
+        # Choosing a client.
+        rev = settings()["revision"]
+        chosen = put({"revision": rev, "backend": "brave"}, remote=h.OWNER)
+        assert chosen["backend"] == "brave" and chosen["ready"] and chosen["revision"] == rev + 1
+        assert put({"revision": rev, "backend": "tavily"}, 409)
+        assert sql("SELECT backend FROM research_settings") == "brave"
+        assert sf("research", "web").stdout.strip() == "Brave"
+        assert sf("research", "web", "tavily").stdout.strip() == "Tavily"
+        sf("research", "web", "searxng", status=2)
+        assert research_items() == []
+
+        # A rejected key: the choice stays, research is not ready, amber notice.
+        version = entry("Tavily")["version"]
+        api(f"vault/entries/{tavily['id']}/rotate", {"value": TAVILY_BAD, "version": version})
+        test(tavily["id"], "rejected")
+        paused = settings()
+        assert paused["backend"] == "tavily" and not paused["ready"] and paused["message"] == KEY_REJECTED
+        assert keys(paused)["tavily"] == "rejected"
+        assert research_items() == [("research", "research-not-ready", "amber")]
+        assert research_items(remote=h.USER) == []
+        # Members read the same state but get no notice.
+        assert settings(remote=h.USER)["message"] == KEY_REJECTED
+
+        # The key is deleted: still Tavily, never a silent switch to Native.
+        api(f"vault/entries/{tavily['id']}/delete", {"version": entry("Tavily")["version"]})
+        gone = settings()
+        assert gone["backend"] == "tavily" and not gone["ready"] and gone["message"] == KEY_MISSING
+        assert keys(gone)["tavily"] == "missing"
+        assert research_items() == [("research", "research-not-ready", "amber")]
+        proc = sf("research", "web")
+        assert proc.stdout.strip() == "Tavily" and KEY_MISSING in proc.stderr
+        # Re-choosing it is refused; Native and a client with a key work.
+        assert put({"revision": gone["revision"], "backend": "tavily"}, 400) == NEEDS_KEY
+        assert put({"revision": gone["revision"], "backend": "native"})["ready"]
+        assert research_items() == []
+
+        # Ollama uses the one global ollama-cloud entry; a project entry does not count.
+        api("vault/entries", {"name": "Ollama project", "kind": "ollama-cloud", "value": SEARCH_OLLAMA,
+                              "project_id": pid})
+        assert keys(settings())["ollama"] == "missing"
+        ollama = api("vault/entries", {"name": "Ollama Cloud", "kind": "ollama-cloud", "value": SEARCH_OLLAMA})
+        rev = settings()["revision"]
+        assert put({"revision": rev, "backend": "ollama"})["ready"]
+        api(f"vault/entries/{ollama['id']}/delete", {"version": 1})
+        api(f"vault/entries/{entry('Ollama project', pid)['id']}/delete", {"version": 1})
+        assert settings()["message"] == KEY_MISSING
+        assert put({"revision": rev + 1, "backend": "native"})["backend"] == "native"
+        api(f"vault/entries/{brave['id']}/delete", {"version": entry("Brave Search")["version"]})
+        assert sql("SELECT count(*) FROM vault_entries WHERE kind IN ('brave','tavily')") == "0"
+        print("✓ Research web switch: owner-only PUT with revision, missing-key refusal, no fallback after a "
+              "rejected or deleted key, amber notice for the owner only, Ollama shares the OpenCode key, "
+              "sf research web", flush=True)
+    finally:
+        fake.close()
 
 
 def proxy_call(h, method, path, headers):
