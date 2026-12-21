@@ -1,0 +1,265 @@
+//! Owner token vault. Values are read from stdin only (a pipe, or a terminal
+//! with echo off), never from arguments, and only `reveal` prints one.
+use super::{Client, Context, Result, Uuid, Value, json, request};
+use anyhow::{bail, ensure};
+use std::io::{IsTerminal, Read, Write};
+use zeroize::Zeroizing;
+
+#[derive(clap::Subcommand)]
+pub(super) enum Command {
+    /// List entries and their status. Never prints values
+    List {
+        /// Project entries instead of global ones
+        #[arg(long)]
+        project: Option<Uuid>,
+    },
+    /// Add an entry. Pipe the value on stdin or type it with echo off
+    Add {
+        name: String,
+        /// openai, anthropic, deepseek, ollama-cloud, openai-compatible,
+        /// github, cloudflare or custom
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        project: Option<Uuid>,
+        #[arg(long, default_value = "")]
+        note: String,
+        /// OpenCode provider id for an openai-compatible entry
+        #[arg(long, requires = "base_url")]
+        alias: Option<String>,
+        #[arg(long, requires = "alias")]
+        base_url: Option<String>,
+        /// Model IDs without the provider prefix, e.g. gpt-5,o4-mini
+        #[arg(long, value_delimiter = ',')]
+        models: Vec<String>,
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        expires: Option<String>,
+    },
+    /// Replace an entry's value: the one rotate spot. Reads stdin
+    Rotate {
+        /// Entry name or ID
+        entry: String,
+        #[arg(long)]
+        project: Option<Uuid>,
+    },
+    /// Print a Cloudflare or Other value. Local terminal only
+    Reveal {
+        entry: String,
+        #[arg(long)]
+        project: Option<Uuid>,
+    },
+    /// Delete an entry. Local terminal only
+    Rm {
+        entry: String,
+        #[arg(long)]
+        project: Option<Uuid>,
+    },
+    /// Start a new key and drop every stored value. Names and notes stay
+    Reset {
+        /// Confirm that every value must be pasted again
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+/// Restores terminal echo on drop.
+struct Hidden(libc::termios);
+
+impl Hidden {
+    fn new() -> Result<Self> {
+        // SAFETY: termios is plain data; tcgetattr fills it for fd 0.
+        let mut term: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: fd 0 is a terminal (checked by the caller); term is valid.
+        ensure!(
+            unsafe { libc::tcgetattr(0, &mut term) } == 0,
+            "Could not read terminal settings. Pipe the value instead."
+        );
+        let saved = term;
+        term.c_lflag &= !libc::ECHO;
+        // SAFETY: term is a valid termios copied from the current settings.
+        ensure!(
+            unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &term) } == 0,
+            "Could not hide input. Pipe the value instead."
+        );
+        Ok(Self(saved))
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        // SAFETY: restores the settings read in `new`.
+        unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &self.0) };
+    }
+}
+
+fn read_value() -> Result<Zeroizing<String>> {
+    let stdin = std::io::stdin();
+    let mut value = Zeroizing::new(String::new());
+    if stdin.is_terminal() {
+        eprint!("Value (input hidden): ");
+        std::io::stderr().flush()?;
+        let hidden = Hidden::new()?;
+        stdin.read_line(&mut value)?;
+        drop(hidden);
+        eprintln!();
+    } else {
+        let mut bytes = Zeroizing::new(Vec::new());
+        stdin.lock().take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 64 * 1024, "The value is too long.");
+        value.push_str(std::str::from_utf8(&bytes).context("Use UTF-8 text.")?);
+    }
+    // One trailing line break belongs to the terminal or `echo`, not the value.
+    if value.ends_with('\n') {
+        value.pop();
+        if value.ends_with('\r') {
+            value.pop();
+        }
+    }
+    ensure!(!value.is_empty(), "Pipe the value on stdin or type it.");
+    Ok(value)
+}
+
+fn listing(project: Option<Uuid>, base: &str) -> String {
+    match project {
+        Some(id) => format!("{base}/vault?project={id}"),
+        None => format!("{base}/vault"),
+    }
+}
+
+async fn find(client: &Client, base: &str, project: Option<Uuid>, entry: &str) -> Result<Value> {
+    let list = request(client.get(listing(project, base)))
+        .await?
+        .json::<Value>()
+        .await?;
+    let found: Vec<_> = list["entries"]
+        .as_array()
+        .context("Vault unavailable")?
+        .iter()
+        .filter(|e| {
+            e["id"] == entry
+                || e["name"]
+                    .as_str()
+                    .is_some_and(|n| n.to_lowercase() == entry.to_lowercase())
+        })
+        .cloned()
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one.clone()),
+        [] if project.is_none() => {
+            bail!("No global entry named {entry}. Add --project for a project entry.")
+        }
+        [] => bail!("No entry named {entry} in this project."),
+        _ => bail!("Several entries match. Use the ID."),
+    }
+}
+
+impl Command {
+    pub(super) async fn execute(self, client: &Client, base: &str) -> Result<()> {
+        let body = match self {
+            Command::List { project } => {
+                let mut list = request(client.get(listing(project, base)))
+                    .await?
+                    .json::<Value>()
+                    .await?;
+                if let Some(fields) = list.as_object_mut() {
+                    fields.remove("kinds");
+                }
+                list
+            }
+            Command::Add {
+                name,
+                kind,
+                project,
+                note,
+                alias,
+                base_url,
+                models,
+                expires,
+            } => {
+                let value = read_value()?;
+                let body = json!({"name":name,"kind":kind,"project_id":project,"note":note,
+                    "alias":alias,"base_url":base_url,"models":models,"expires_at":expires,
+                    "value":value.as_str()});
+                request(client.post(format!("{base}/vault/entries")).json(&body))
+                    .await?
+                    .json()
+                    .await?
+            }
+            Command::Rotate { entry, project } => {
+                let found = find(client, base, project, &entry).await?;
+                let value = read_value()?;
+                let body = json!({"version":found["version"],"value":value.as_str()});
+                let mut receipt: Value = request(
+                    client
+                        .post(format!(
+                            "{base}/vault/entries/{}/rotate",
+                            found["id"].as_str().unwrap_or("")
+                        ))
+                        .json(&body),
+                )
+                .await?
+                .json()
+                .await?;
+                if let Some(old) = receipt["previous_hint"].as_str() {
+                    eprintln!("Old key ••{old}: delete it at the provider.");
+                }
+                if let Some(fields) = receipt.as_object_mut() {
+                    fields.remove("previous_hint");
+                }
+                receipt
+            }
+            Command::Reveal { entry, project } => {
+                let found = find(client, base, project, &entry).await?;
+                let id = found["id"].as_str().unwrap_or("");
+                let reply: Value = request(
+                    client
+                        .post(format!("{base}/vault/entries/{id}/reveal"))
+                        .json(&json!({})),
+                )
+                .await?
+                .json()
+                .await?;
+                let value = Zeroizing::new(
+                    reply["value"]
+                        .as_str()
+                        .context("Vault unavailable")?
+                        .to_owned(),
+                );
+                let mut out = std::io::stdout().lock();
+                out.write_all(value.as_bytes())?;
+                if out.is_terminal() {
+                    out.write_all(b"\n")?;
+                }
+                return Ok(out.flush()?);
+            }
+            Command::Rm { entry, project } => {
+                let found = find(client, base, project, &entry).await?;
+                let id = found["id"].as_str().unwrap_or("");
+                request(
+                    client
+                        .post(format!("{base}/vault/entries/{id}/delete"))
+                        .json(&json!({"version":found["version"]})),
+                )
+                .await?
+                .json()
+                .await?
+            }
+            Command::Reset { yes } => {
+                ensure!(
+                    yes,
+                    "Every stored value will need to be pasted again. Repeat with --yes."
+                );
+                request(
+                    client
+                        .post(format!("{base}/vault/reset"))
+                        .json(&json!({"confirm":"reset"})),
+                )
+                .await?
+                .json()
+                .await?
+            }
+        };
+        println!("{}", serde_json::to_string_pretty(&body)?);
+        Ok(())
+    }
+}

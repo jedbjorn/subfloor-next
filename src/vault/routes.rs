@@ -1,0 +1,551 @@
+//! Owner-only vault API. Members get the standard 403. Reveal, delete, reset
+//! and base URL changes need physical loopback; create, rotate and metadata
+//! edits also work for the owner over the Serve socket.
+//!
+//! Later slices add their routes (test, import) to `routes()` and keep the
+//! same checks: `owner()` first, then `loopback()` where the table says so.
+use super::{
+    Error, KEY_FILE, LOCKED, State as VaultState, UNREADABLE, Vault,
+    providers::{self, Provider, RESERVED_ALIASES},
+    store::{Edit, Failure, NewEntry, Refused},
+};
+use crate::{
+    Api, ApiError, App,
+    auth::{LOCAL, LocalConnection, Operator},
+    bad, conflict, denied, missing,
+};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Extension, Path, Query, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::json;
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/vault", get(list))
+        .route("/api/vault/entries", post(create))
+        .route("/api/vault/entries/{id}", post(edit))
+        .route("/api/vault/entries/{id}/rotate", post(rotate))
+        .route("/api/vault/entries/{id}/delete", post(delete))
+        .route("/api/vault/entries/{id}/reveal", post(reveal))
+        .route("/api/vault/reset", post(reset))
+}
+
+const DUPLICATE: &str = "This scope already has an entry with that name or kind.";
+const STALE: &str = "This token changed elsewhere. Reload and try again.";
+const FIELDS: &str = "Check the request fields.";
+
+type Caller = (Extension<Operator>, Extension<LocalConnection>);
+
+fn owner(login: &str) -> Api<()> {
+    if login == LOCAL {
+        Ok(())
+    } else {
+        Err(denied())
+    }
+}
+
+fn loopback(local: bool) -> Api<()> {
+    if local { Ok(()) } else { Err(denied()) }
+}
+
+fn vault() -> Api<&'static Vault> {
+    super::get().map(|v| &**v).ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Vault unavailable".to_owned(),
+        )
+    })
+}
+
+/// Parse a JSON body without ever echoing its contents in an error.
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Api<T> {
+    serde_json::from_slice(body).map_err(|_| bad(FIELDS))
+}
+
+fn failure(f: Failure) -> ApiError {
+    match f {
+        Failure::Vault(Error::Locked) => conflict(LOCKED),
+        Failure::Vault(Error::Unreadable) => conflict(UNREADABLE),
+        Failure::Vault(Error::KeyFile) => {
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, KEY_FILE.to_owned())
+        }
+        Failure::Vault(Error::Db(e))
+            if e.as_database_error()
+                .is_some_and(|db| db.is_unique_violation()) =>
+        {
+            conflict(DUPLICATE)
+        }
+        Failure::Vault(Error::Db(e)) => e.into(),
+        Failure::Refused(Refused::Stale) => conflict(STALE),
+        Failure::Refused(Refused::Invalid(msg)) => bad(msg),
+        Failure::Refused(Refused::WriteOnly) => ApiError(
+            StatusCode::FORBIDDEN,
+            "Integrated tokens are write-only.".to_owned(),
+        ),
+        Failure::Refused(Refused::Missing) => missing(),
+    }
+}
+
+fn find(kind: &str) -> Api<&'static Provider> {
+    providers::find(kind).ok_or_else(|| bad("Choose a supported kind."))
+}
+
+// ---- validators (no message ever contains the input) ----
+
+pub(super) fn name(raw: &str) -> Result<String, &'static str> {
+    let name = raw.trim();
+    let count = name.chars().count();
+    if (1..=80).contains(&count) && !name.chars().any(char::is_control) {
+        Ok(name.to_owned())
+    } else {
+        Err("Use a name of 1 to 80 characters.")
+    }
+}
+
+pub(super) fn note(raw: &str) -> Result<String, &'static str> {
+    let note = raw.trim();
+    if note.chars().count() <= 2000
+        && note
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+    {
+        Ok(note.to_owned())
+    } else {
+        Err("Keep the note under 2000 characters.")
+    }
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+pub(super) fn today() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64 / 86_400)
+}
+
+/// A calendar date (YYYY-MM-DD, UTC) after today and at most ten years out.
+pub(super) fn expiry(raw: &str, today: i64) -> Result<String, &'static str> {
+    const MSG: &str = "Choose an expiry date after today and within ten years.";
+    let parts: Vec<_> = raw.split('-').collect();
+    let [y, m, d] = parts.as_slice() else {
+        return Err(MSG);
+    };
+    if y.len() != 4 || m.len() != 2 || d.len() != 2 {
+        return Err(MSG);
+    }
+    let num = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<i64>().ok())
+            .flatten()
+    };
+    let (Some(y), Some(m), Some(d)) = (num(y), num(m), num(d)) else {
+        return Err(MSG);
+    };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&m) || d < 1 || d > days[m as usize - 1] {
+        return Err(MSG);
+    }
+    let day = days_from_civil(y, m, d);
+    if day <= today || day > today + 3653 {
+        return Err(MSG);
+    }
+    Ok(format!("{y:04}-{m:02}-{d:02}"))
+}
+
+/// An OpenCode provider id for an openai-compatible entry.
+pub(super) fn alias(raw: &str) -> Result<String, &'static str> {
+    let ok = (1..=32).contains(&raw.len())
+        && raw.as_bytes()[0].is_ascii_lowercase()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !RESERVED_ALIASES.contains(&raw);
+    ok.then(|| raw.to_owned())
+        .ok_or("Use a new lowercase provider id: letters, digits and dashes.")
+}
+
+fn base_url(raw: &str) -> Result<String, &'static str> {
+    crate::runner::opencode::endpoint(raw)
+        .then(|| raw.to_owned())
+        .ok_or("Use an HTTPS or local loopback base URL without credentials or query.")
+}
+
+pub(super) fn models(list: &[String], provider: &str) -> Result<Vec<String>, &'static str> {
+    let ok = list.len() <= 200
+        && list.iter().enumerate().all(|(i, m)| {
+            crate::runner::opencode::valid_model(&format!("{provider}/{m}"))
+                && !list[..i].contains(m)
+        });
+    ok.then(|| list.to_vec())
+        .ok_or("List up to 200 distinct model IDs without the provider prefix.")
+}
+
+fn optional_expiry(raw: Option<String>) -> Api<Option<String>> {
+    raw.filter(|s| !s.is_empty())
+        .map(|s| expiry(&s, today()))
+        .transpose()
+        .map_err(bad)
+}
+
+// ---- handlers ----
+
+#[derive(Deserialize)]
+struct ListQuery {
+    project: Option<Uuid>,
+}
+
+async fn list(
+    State(app): State<App>,
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Query(q): Query<ListQuery>,
+) -> Api {
+    owner(&login)?;
+    if let Some(pid) = q.project {
+        crate::api::access(&app, pid, &login, false).await?;
+    }
+    let v = vault()?;
+    let state = v.state().await;
+    let mut entries = v.list(q.project).await?;
+    for entry in &mut entries {
+        let p = entry["kind"].as_str().and_then(providers::find);
+        entry["integrated"] = json!(p.is_some_and(|p| p.integrated));
+        entry["revealable"] = json!(p.is_some_and(|p| p.revealable));
+        if state == VaultState::Locked {
+            entry["locked"] = json!(true);
+        }
+    }
+    Ok(Json(json!({
+        "state": state, "local": local, "entries": entries, "kinds": providers::kinds(),
+    })))
+}
+
+// No Debug: the body carries a value.
+#[derive(Deserialize)]
+struct CreateRequest {
+    name: String,
+    kind: String,
+    project_id: Option<Uuid>,
+    value: String,
+    #[serde(default)]
+    note: String,
+    expires_at: Option<String>,
+    #[serde(default)]
+    models: Vec<String>,
+    alias: Option<String>,
+    base_url: Option<String>,
+}
+
+async fn create(
+    State(app): State<App>,
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    let mut req: CreateRequest = parse(&body)?;
+    let value = Zeroizing::new(std::mem::take(&mut req.value));
+    let p = find(&req.kind)?;
+    if !p.scope.allows(req.project_id.is_some()) {
+        return Err(bad(if req.project_id.is_some() {
+            "Add this kind in Global settings."
+        } else {
+            "Add this kind in a project's settings."
+        }));
+    }
+    if let Some(pid) = req.project_id {
+        crate::api::access(&app, pid, &login, true).await?;
+    }
+    let (alias, base_url) = if p.kind == "openai-compatible" {
+        // Choosing where a key is sent is loopback-only.
+        loopback(local)?;
+        (
+            Some(alias(req.alias.as_deref().unwrap_or("")).map_err(bad)?),
+            Some(base_url(req.base_url.as_deref().unwrap_or("")).map_err(bad)?),
+        )
+    } else if req.alias.is_some() || req.base_url.is_some() {
+        return Err(bad(
+            "Only OpenAI-compatible entries take an alias and base URL.",
+        ));
+    } else {
+        (None, None)
+    };
+    let models = if req.models.is_empty() {
+        vec![]
+    } else {
+        let Some(ai) = &p.ai else {
+            return Err(bad("Only AI provider entries list models."));
+        };
+        if req.project_id.is_some() {
+            return Err(bad("Set models on the global entry."));
+        }
+        let id = alias.as_deref().unwrap_or(ai.opencode_id);
+        models(&req.models, id).map_err(bad)?
+    };
+    let new = NewEntry {
+        name: name(&req.name).map_err(bad)?,
+        note: note(&req.note).map_err(bad)?,
+        expires: optional_expiry(req.expires_at)?,
+        provider: p,
+        project: req.project_id,
+        models,
+        alias,
+        base_url,
+    };
+    vault()?
+        .create(new, &value, !local)
+        .await
+        .map(Json)
+        .map_err(failure)
+}
+
+#[derive(Deserialize)]
+struct EditRequest {
+    name: Option<String>,
+    note: Option<String>,
+    expires_at: Option<String>,
+    models: Option<Vec<String>>,
+    base_url: Option<String>,
+}
+
+async fn edit(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    let req: EditRequest = parse(&body)?;
+    let v = vault()?;
+    let (kind, project, alias) = v.scope(id).await?.ok_or_else(missing)?;
+    let p = find(&kind)?;
+    let base_url = match req.base_url {
+        Some(url) if p.kind == "openai-compatible" => {
+            loopback(local)?;
+            Some(base_url(&url).map_err(bad)?)
+        }
+        Some(_) => return Err(bad("Only OpenAI-compatible entries take a base URL.")),
+        None => None,
+    };
+    let models = match req.models {
+        Some(list) => {
+            let Some(ai) = &p.ai else {
+                return Err(bad("Only AI provider entries list models."));
+            };
+            if project.is_some() && !list.is_empty() {
+                return Err(bad("Set models on the global entry."));
+            }
+            Some(models(&list, alias.as_deref().unwrap_or(ai.opencode_id)).map_err(bad)?)
+        }
+        None => None,
+    };
+    let expires = match req.expires_at {
+        Some(raw) if raw.is_empty() => Some(raw),
+        raw => optional_expiry(raw)?,
+    };
+    let edit = Edit {
+        name: req.name.as_deref().map(name).transpose().map_err(bad)?,
+        note: req.note.as_deref().map(note).transpose().map_err(bad)?,
+        expires,
+        models,
+        base_url,
+    };
+    v.edit(id, edit).await.map_err(failure)?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct RotateRequest {
+    value: String,
+    version: i32,
+}
+
+async fn rotate(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    let mut req: RotateRequest = parse(&body)?;
+    let value = Zeroizing::new(std::mem::take(&mut req.value));
+    vault()?
+        .rotate(id, req.version, &value, providers::find, !local)
+        .await
+        .map(Json)
+        .map_err(failure)
+}
+
+#[derive(Deserialize)]
+struct VersionRequest {
+    version: i32,
+}
+
+async fn delete(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    loopback(local)?;
+    let req: VersionRequest = parse(&body)?;
+    vault()?
+        .delete(id, req.version, false)
+        .await
+        .map_err(failure)?;
+    Ok(Json(json!({})))
+}
+
+async fn reveal(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+) -> Api {
+    owner(&login)?;
+    loopback(local)?;
+    let secret = vault()?
+        .reveal(id, providers::find)
+        .await
+        .map_err(failure)?;
+    Ok(Json(json!({"value": secret.expose()})))
+}
+
+#[derive(Deserialize)]
+struct ResetRequest {
+    confirm: String,
+}
+
+async fn reset(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    body: Bytes,
+) -> Api {
+    owner(&login)?;
+    loopback(local)?;
+    let req: ResetRequest = parse(&body)?;
+    if req.confirm != "reset" {
+        return Err(bad("Type reset to confirm."));
+    }
+    vault()?.reset().await.map_err(failure)?;
+    Ok(Json(json!({"state": VaultState::Ready})))
+}
+
+impl From<Error> for ApiError {
+    fn from(e: Error) -> Self {
+        failure(Failure::Vault(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_notes() {
+        assert_eq!(name("  Deploy token ").unwrap(), "Deploy token");
+        assert!(name("").is_err() && name("   ").is_err());
+        assert!(name(&"n".repeat(80)).is_ok() && name(&"n".repeat(81)).is_err());
+        assert!(name(&"é".repeat(80)).is_ok());
+        assert!(name("tab\there").is_err() && name("line\nbreak").is_err());
+        assert_eq!(note("").unwrap(), "");
+        assert!(note("rotate monthly\n\tsee runbook").is_ok());
+        assert!(note(&"x".repeat(2000)).is_ok() && note(&"x".repeat(2001)).is_err());
+        assert!(note("esc\u{1b}[2J").is_err());
+    }
+
+    #[test]
+    fn expiry_bounds() {
+        let today = days_from_civil(2026, 12, 21);
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(expiry("2026-12-22", today).unwrap(), "2026-12-22");
+        assert!(expiry("2026-12-21", today).is_err());
+        assert!(expiry("2020-01-01", today).is_err());
+        assert!(expiry("2036-12-18", today).is_ok());
+        assert!(expiry("2036-12-31", today).is_err());
+        assert!(expiry("2028-02-29", today).is_ok());
+        assert!(expiry("2027-02-29", today).is_err());
+        assert!(expiry("2100-02-29", 0).is_err());
+        for bad in [
+            "",
+            "2027",
+            "2027-1-01",
+            "2027-13-01",
+            "2027-00-10",
+            "2027-04-31",
+            "27-01-01",
+            "2027-01-01T00:00",
+            "+027-01-01",
+            "2027-01-0a",
+            "2027/01/01",
+        ] {
+            assert!(expiry(bad, today).is_err(), "{bad}");
+        }
+        assert!(super::today() > days_from_civil(2025, 1, 1));
+    }
+
+    #[test]
+    fn aliases_and_models() {
+        assert_eq!(alias("my-proxy2").unwrap(), "my-proxy2");
+        for bad in [
+            "",
+            "Upper",
+            "2start",
+            "has space",
+            "slash/x",
+            "openai",
+            "ollama-cloud",
+        ] {
+            assert!(alias(bad).is_err(), "{bad}");
+        }
+        assert!(alias(&"a".repeat(33)).is_err());
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(models(&list(&["gpt-5", "o4-mini"]), "openai").is_ok());
+        assert!(models(&list(&["gpt-5", "gpt-5"]), "openai").is_err());
+        assert!(models(&list(&["has space"]), "openai").is_err());
+        assert!(models(&list(&[""]), "openai").is_err());
+        assert!(models(&vec!["m".to_owned(); 1], "openai").is_ok());
+        let many: Vec<_> = (0..201).map(|i| format!("m{i}")).collect();
+        assert!(models(&many, "openai").is_err());
+        assert!(base_url("https://llm.example.test/v1").is_ok());
+        assert!(base_url("http://127.0.0.1:8080/v1").is_ok());
+        assert!(base_url("http://llm.example.test/v1").is_err());
+        assert!(base_url("https://user:pw@llm.example.test/v1").is_err());
+    }
+
+    #[test]
+    fn bodies_never_echo_values() {
+        let secret = "sk-test-echo-check-123";
+        for body in [
+            format!(r#"{{"value":{secret:?},"version":"{secret}"}}"#),
+            format!(r#"{{"value":{secret:?}"#),
+            format!(r#"{{"value":{secret:?},"version":1,"x":"#),
+        ] {
+            let err = parse::<RotateRequest>(body.as_bytes()).err().unwrap();
+            assert_eq!(err.1, FIELDS);
+            assert!(!err.1.contains("sk-test"));
+        }
+    }
+}

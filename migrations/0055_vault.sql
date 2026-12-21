@@ -1,0 +1,47 @@
+-- Owner-only token vault. Values are sealed with a key file outside the
+-- database; a dump holds ciphertext, names, notes and integrated last-4 hints.
+CREATE TABLE vault_keys (
+    id smallint PRIMARY KEY CHECK (id = 1),
+    key_id bytea NOT NULL,                       -- binds this database to one key file
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE vault_entries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id uuid REFERENCES projects ON DELETE CASCADE,   -- NULL = global
+    kind text NOT NULL CHECK (kind IN ('openai','anthropic','deepseek','ollama-cloud',
+        'openai-compatible','github','cloudflare','custom')),
+    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+    note text NOT NULL DEFAULT '' CHECK (length(note) <= 2000),
+    alias text,
+    base_url text,                                -- only openai-compatible
+    models text[] NOT NULL DEFAULT '{}',          -- AI kinds, global entries only
+    sealed bytea,                                 -- nonce || ciphertext || tag; NULL after a key reset
+    previous bytea,                               -- kept for the scrubber's grace window
+    previous_until timestamptz,
+    previous_hint text,
+    hint text,                                    -- last 4 characters, integrated kinds only
+    fingerprint text NOT NULL,                    -- keyed HMAC prefix, useless without the key file
+    version int NOT NULL DEFAULT 1,
+    expires_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    rotated_at timestamptz,
+    last_used_at timestamptz,
+    revealed_at timestamptz,
+    check_status text CHECK (check_status IN ('ok','rejected','unreachable','unsupported')),
+    checked_at timestamptz,
+    CHECK ((kind = 'openai-compatible') = (alias IS NOT NULL AND base_url IS NOT NULL)),
+    CHECK (kind IN ('openai','anthropic','deepseek','ollama-cloud','openai-compatible') OR models = '{}'),
+    CHECK (project_id IS NULL OR models = '{}')
+);
+CREATE UNIQUE INDEX vault_one_per_kind ON vault_entries
+    (coalesce(project_id, '00000000-0000-0000-0000-000000000000'), kind, coalesce(alias, ''))
+    WHERE kind <> 'custom';
+CREATE UNIQUE INDEX vault_names ON vault_entries
+    (coalesce(project_id, '00000000-0000-0000-0000-000000000000'), lower(name));
+CREATE TABLE vault_events (
+    id bigserial PRIMARY KEY,
+    entry_id uuid,
+    action text NOT NULL CHECK (action IN ('create','rotate','reveal','delete','import','reset')),
+    remote boolean NOT NULL,
+    at timestamptz NOT NULL DEFAULT now()
+);

@@ -42,7 +42,7 @@ pub(crate) fn valid_model(id: &str) -> bool {
         })
 }
 
-fn endpoint(raw: &str) -> bool {
+pub(crate) fn endpoint(raw: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(raw) else {
         return false;
     };
