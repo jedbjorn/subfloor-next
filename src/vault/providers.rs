@@ -240,7 +240,9 @@ pub(crate) static PROVIDERS: &[Provider] = &[
     },
 ];
 
-/// OpenCode ids an openai-compatible alias may not take.
+/// OpenCode ids an openai-compatible alias may not take: the vault's own AI
+/// kinds and OpenCode's other built-in providers, so a custom alias cannot
+/// shadow one.
 pub(crate) const RESERVED_ALIASES: &[&str] = &[
     "openai",
     "anthropic",
@@ -248,7 +250,24 @@ pub(crate) const RESERVED_ALIASES: &[&str] = &[
     "ollama-cloud",
     "opencode",
     "google",
+    "google-vertex",
+    "vertex",
     "openrouter",
+    "groq",
+    "mistral",
+    "xai",
+    "azure",
+    "bedrock",
+    "amazon-bedrock",
+    "together",
+    "togetherai",
+    "fireworks",
+    "fireworks-ai",
+    "cerebras",
+    "perplexity",
+    "cohere",
+    "github-copilot",
+    "github-models",
 ];
 
 pub(crate) fn find(kind: &str) -> Option<&'static Provider> {

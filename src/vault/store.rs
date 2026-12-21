@@ -1,8 +1,9 @@
 //! SQL for vault entries. Every value write seals inside the key read guard,
-//! so a key reset cannot interleave with a create or rotate.
-use super::{Error, Keyring, Secret, Vault, crypto, providers::Provider};
+//! so a key reset cannot interleave with a create, rotate or base URL change.
+//! Lock order everywhere: the key guard first, then row locks.
+use super::{Error, Keyring, Lock, Secret, Vault, crypto, crypto::Binding, providers::Provider};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// Scrub grace window for a rotated-out value.
@@ -19,7 +20,48 @@ pub(super) struct Candidate {
     pub sealed: Option<Vec<u8>>,
 }
 
-/// Project entry overrides the global one; model lists come from the global entry.
+impl Candidate {
+    pub(super) fn binding<'a>(&'a self, kind: &'a str, version: i32) -> Binding<'a> {
+        Binding {
+            entry: self.id,
+            kind,
+            version,
+            project: self.project_id,
+            alias: self.alias.as_deref(),
+            base_url: self.base_url.as_deref(),
+        }
+    }
+}
+
+/// A row with its sealed columns and everything they are bound to.
+#[derive(sqlx::FromRow)]
+pub(super) struct Sealed {
+    pub id: Uuid,
+    pub kind: String,
+    pub version: i32,
+    pub project_id: Option<Uuid>,
+    pub alias: Option<String>,
+    pub base_url: Option<String>,
+    pub sealed: Option<Vec<u8>>,
+    pub previous: Option<Vec<u8>>,
+}
+
+impl Sealed {
+    pub(super) fn binding(&self, version: i32) -> Binding<'_> {
+        Binding {
+            entry: self.id,
+            kind: &self.kind,
+            version,
+            project: self.project_id,
+            alias: self.alias.as_deref(),
+            base_url: self.base_url.as_deref(),
+        }
+    }
+}
+
+/// Project entry overrides the global one; model lists come from the global
+/// entry. A project entry without a value (after a key reset) does not hide a
+/// global entry that still has one.
 pub(super) fn pick(rows: Vec<Candidate>) -> Option<(Candidate, Vec<String>)> {
     let (project, global): (Vec<_>, Vec<_>) =
         rows.into_iter().partition(|c| c.project_id.is_some());
@@ -28,7 +70,12 @@ pub(super) fn pick(rows: Vec<Candidate>) -> Option<(Candidate, Vec<String>)> {
         .as_ref()
         .map(|g| g.models.clone())
         .unwrap_or_default();
-    let chosen = project.into_iter().next().or_else(|| global.take())?;
+    let mut project = project.into_iter().next();
+    let chosen = match (&project, &global) {
+        (Some(p), Some(g)) if p.sealed.is_none() && g.sealed.is_some() => global.take(),
+        (Some(_), _) => project.take(),
+        (None, _) => global.take(),
+    }?;
     Some((chosen, models))
 }
 
@@ -43,6 +90,7 @@ pub(super) struct NewEntry {
     pub base_url: Option<String>,
 }
 
+#[derive(Default)]
 pub(super) struct Edit {
     pub name: Option<String>,
     pub note: Option<String>,
@@ -80,9 +128,10 @@ impl From<Refused> for Failure {
     }
 }
 
+/// Last four characters, only for integrated values long enough that four
+/// characters give little away.
 fn hint(provider: &Provider, value: &str) -> Option<String> {
-    // Integrated values are printable ASCII of at least 8 bytes.
-    (provider.integrated && value.len() >= 8 && value.is_ascii())
+    (provider.integrated && value.len() >= 20 && value.is_ascii())
         .then(|| value[value.len() - 4..].to_owned())
 }
 
@@ -101,6 +150,20 @@ async fn event(
         .execute(conn)
         .await
         .map(|_| ())
+}
+
+/// The ready key behind a guard, or the reason there is none.
+fn ready(guard: &Keyring) -> Result<&crypto::Key, Error> {
+    match guard {
+        Keyring::Ready(key) => Ok(key),
+        Keyring::Locked(lock) => Err(Error::Locked(*lock)),
+        Keyring::Empty => Err(Error::NoValue),
+    }
+}
+
+/// What a reset did with the key file that was there before.
+pub(super) struct ResetDone {
+    pub kept: Option<String>,
 }
 
 impl Vault {
@@ -131,7 +194,7 @@ impl Vault {
                 'note',note,'expires_at',expires_at,'created_at',created_at,
                 'rotated_at',rotated_at,'last_used_at',last_used_at,'revealed_at',revealed_at,
                 'check_status',check_status,'checked_at',checked_at,'version',version,
-                'locked',sealed IS NULL,
+                'revision',revision,'locked',sealed IS NULL,
                 'previous_hint',CASE WHEN previous_until>now() THEN previous_hint END
              ) ORDER BY lower(name)),'[]'::jsonb)
              FROM vault_entries WHERE project_id IS NOT DISTINCT FROM $1",
@@ -154,13 +217,17 @@ impl Vault {
         let p = new.provider;
         p.rule.check(value).map_err(Refused::Invalid)?;
         let guard = self.writer().await?;
-        let Keyring::Ready(key) = &*guard else {
-            return Err(Error::Locked.into());
-        };
+        let key = ready(&guard)?;
         let id = Uuid::new_v4();
-        let sealed = key
-            .seal(id, p.kind, 1, value.as_bytes())
-            .ok_or(Error::KeyFile)?;
+        let at = Binding {
+            entry: id,
+            kind: p.kind,
+            version: 1,
+            project: new.project,
+            alias: new.alias.as_deref(),
+            base_url: new.base_url.as_deref(),
+        };
+        let sealed = key.seal(&at, value.as_bytes()).ok_or(Error::KeyFile)?;
         let fingerprint = key.fingerprint(value.as_bytes());
         let hint = hint(p, value);
         let mut tx = self.db.begin().await?;
@@ -187,7 +254,25 @@ impl Vault {
         tx.commit().await?;
         drop(guard);
         self.changed();
-        Ok(json!({"id":id,"fingerprint":fingerprint,"hint":hint,"version":1}))
+        Ok(json!({"id":id,"fingerprint":fingerprint,"hint":hint,"version":1,"revision":1}))
+    }
+
+    async fn locked_row(conn: &mut PgConnection, id: Uuid) -> Result<(Sealed, i32), Failure> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            sealed: Sealed,
+            revision: i32,
+        }
+        let row = sqlx::query_as::<_, Row>(
+            "SELECT id, kind, version, project_id, alias, base_url, sealed, previous, revision
+             FROM vault_entries WHERE id=$1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(Refused::Missing)?;
+        Ok((row.sealed, row.revision))
     }
 
     /// The one rotate spot: new value, optimistic version, previous value kept
@@ -201,50 +286,45 @@ impl Vault {
         remote: bool,
     ) -> Result<Value, Failure> {
         let guard = self.writer().await?;
-        let Keyring::Ready(key) = &*guard else {
-            return Err(Error::Locked.into());
-        };
+        let key = ready(&guard)?;
         let mut tx = self.db.begin().await?;
-        let row = sqlx::query("SELECT kind, version FROM vault_entries WHERE id=$1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(Refused::Missing)?;
-        let (kind, current): (String, i32) = (row.get(0), row.get(1));
-        if current != version {
+        let (row, _) = Self::locked_row(&mut tx, id).await?;
+        if row.version != version {
             return Err(Refused::Stale.into());
         }
-        let p = find(&kind).ok_or(Refused::Missing)?;
+        let p = find(&row.kind).ok_or(Refused::Missing)?;
         p.rule.check(value).map_err(Refused::Invalid)?;
         let next = version + 1;
         let sealed = key
-            .seal(id, p.kind, next, value.as_bytes())
+            .seal(&row.binding(next), value.as_bytes())
             .ok_or(Error::KeyFile)?;
         let fingerprint = key.fingerprint(value.as_bytes());
         let hint = hint(p, value);
-        let row = sqlx::query(&format!(
-            "UPDATE vault_entries SET
-                previous=sealed, previous_hint=CASE WHEN sealed IS NULL THEN NULL ELSE hint END,
-                previous_until=CASE WHEN sealed IS NULL THEN NULL ELSE now()+interval '{GRACE}' END,
-                sealed=$2, hint=$3, fingerprint=$4, version=$5, rotated_at=now(),
-                check_status=NULL, checked_at=NULL
-             WHERE id=$1
-             RETURNING to_jsonb(rotated_at), previous_hint"
-        ))
-        .bind(id)
-        .bind(&sealed)
-        .bind(&hint)
-        .bind(&fingerprint)
-        .bind(next)
-        .fetch_one(&mut *tx)
-        .await?;
-        let (rotated_at, previous_hint): (Value, Option<String>) = (row.get(0), row.get(1));
+        let (rotated_at, previous_hint, revision): (Value, Option<String>, i32) =
+            sqlx::query_as(&format!(
+                "UPDATE vault_entries SET
+                    previous=sealed, previous_hint=CASE WHEN sealed IS NULL THEN NULL ELSE hint END,
+                    previous_until=CASE WHEN sealed IS NULL THEN NULL ELSE now()+interval '{GRACE}' END,
+                    sealed=$2, hint=$3, fingerprint=$4, version=$5, revision=revision+1,
+                    rotated_at=now(), check_status=NULL, checked_at=NULL
+                 WHERE id=$1
+                 RETURNING to_jsonb(rotated_at), previous_hint, revision"
+            ))
+            .bind(id)
+            .bind(&sealed)
+            .bind(&hint)
+            .bind(&fingerprint)
+            .bind(next)
+            .fetch_one(&mut *tx)
+            .await?;
         event(&mut tx, Some(id), "rotate", remote).await?;
         tx.commit().await?;
         drop(guard);
         self.changed();
-        Ok(json!({"version":next,"fingerprint":fingerprint,"hint":hint,
-                  "rotated_at":rotated_at,"previous_hint":previous_hint}))
+        Ok(
+            json!({"version":next,"revision":revision,"fingerprint":fingerprint,"hint":hint,
+                  "rotated_at":rotated_at,"previous_hint":previous_hint}),
+        )
     }
 
     /// Kind, scope and alias of an entry, for checks before an edit.
@@ -258,15 +338,70 @@ impl Vault {
             .await
     }
 
-    pub(super) async fn edit(&self, id: Uuid, edit: Edit) -> Result<(), Failure> {
+    /// Metadata edit with an optimistic `revision`. The value `version` stays:
+    /// it is bound into the sealed value and changes only on rotate. A base
+    /// URL change re-seals the current and previous values under the new URL
+    /// from their opened values (the request never carries a value) and clears
+    /// the last check result.
+    pub(super) async fn edit(
+        &self,
+        id: Uuid,
+        revision: i32,
+        edit: Edit,
+        remote: bool,
+    ) -> Result<Value, Failure> {
+        // Key guard before row locks, the same order as rotate and reset.
+        let guard = match edit.base_url {
+            Some(_) => Some(self.key.read().await),
+            None => None,
+        };
+        let mut tx = self.db.begin().await?;
+        let (row, current) = Self::locked_row(&mut tx, id).await?;
+        if current != revision {
+            return Err(Refused::Stale.into());
+        }
+        let moved = edit
+            .base_url
+            .as_deref()
+            .filter(|url| row.base_url.as_deref() != Some(*url));
+        let (mut sealed, mut previous) = (row.sealed.clone(), row.previous.clone());
+        if let (Some(url), Some(guard)) = (moved, &guard)
+            && (sealed.is_some() || previous.is_some())
+        {
+            let key = ready(guard)?;
+            let reseal = |old: &[u8], version: i32| {
+                let value = key.open(&row.binding(version), old)?;
+                let at = Binding {
+                    base_url: Some(url),
+                    ..row.binding(version)
+                };
+                key.seal(&at, value.as_bytes())
+            };
+            if let Some(old) = &row.sealed {
+                sealed = Some(reseal(old, row.version).ok_or(Error::Unreadable)?);
+            }
+            // A previous value that no longer opens is dropped rather than
+            // left bound to the old URL.
+            previous = row
+                .previous
+                .as_deref()
+                .and_then(|old| reseal(old, row.version - 1));
+        }
         let expires = edit.expires.as_deref();
-        let done = sqlx::query(&format!(
+        let revision: i32 = sqlx::query_scalar(&format!(
             "UPDATE vault_entries SET
                 expires_at=CASE WHEN $1::text IS NULL THEN expires_at WHEN $1='' THEN NULL
                     ELSE {EXPIRES} END,
                 name=coalesce($3,name), note=coalesce($4,note),
-                models=coalesce($5,models), base_url=coalesce($6,base_url)
-             WHERE id=$2"
+                models=coalesce($5,models), base_url=coalesce($6,base_url),
+                sealed=$7, previous=$8,
+                previous_until=CASE WHEN $8::bytea IS NULL THEN NULL ELSE previous_until END,
+                previous_hint=CASE WHEN $8::bytea IS NULL THEN NULL ELSE previous_hint END,
+                check_status=CASE WHEN $9 THEN NULL ELSE check_status END,
+                checked_at=CASE WHEN $9 THEN NULL ELSE checked_at END,
+                revision=revision+1
+             WHERE id=$2
+             RETURNING revision"
         ))
         .bind(expires)
         .bind(id)
@@ -274,13 +409,16 @@ impl Vault {
         .bind(&edit.note)
         .bind(&edit.models)
         .bind(&edit.base_url)
-        .execute(&self.db)
+        .bind(&sealed)
+        .bind(&previous)
+        .bind(moved.is_some())
+        .fetch_one(&mut *tx)
         .await?;
-        if done.rows_affected() == 0 {
-            return Err(Refused::Missing.into());
-        }
+        event(&mut tx, Some(id), "edit", remote).await?;
+        tx.commit().await?;
+        drop(guard);
         self.changed();
-        Ok(())
+        Ok(json!({"revision": revision}))
     }
 
     pub(super) async fn delete(&self, id: Uuid, version: i32, remote: bool) -> Result<(), Failure> {
@@ -311,23 +449,22 @@ impl Vault {
         id: Uuid,
         find: impl Fn(&str) -> Option<&'static Provider>,
     ) -> Result<Secret, Failure> {
-        let row = sqlx::query("SELECT kind, version, sealed FROM vault_entries WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&self.db)
-            .await?
-            .ok_or(Refused::Missing)?;
-        let (kind, version, sealed): (String, i32, Option<Vec<u8>>) =
-            (row.get(0), row.get(1), row.get(2));
-        if !find(&kind).is_some_and(|p| p.revealable) {
+        let row = sqlx::query_as::<_, Sealed>(
+            "SELECT id, kind, version, project_id, alias, base_url, sealed, NULL::bytea AS previous
+             FROM vault_entries WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&self.db)
+        .await?
+        .ok_or(Refused::Missing)?;
+        if !find(&row.kind).is_some_and(|p| p.revealable) {
             return Err(Refused::WriteOnly.into());
         }
         let guard = self.reader().await?;
-        let Keyring::Ready(key) = &*guard else {
-            return Err(Error::Locked.into());
-        };
-        let sealed = sealed.ok_or(Error::Locked)?;
+        let key = ready(&guard)?;
+        let sealed = row.sealed.as_deref().ok_or(Error::NoValue)?;
         let value = key
-            .open(id, &kind, version, &sealed)
+            .open(&row.binding(row.version), sealed)
             .ok_or(Error::Unreadable)?;
         let mut tx = self.db.begin().await?;
         sqlx::query("UPDATE vault_entries SET revealed_at=now() WHERE id=$1")
@@ -340,8 +477,10 @@ impl Vault {
     }
 
     /// New key, every sealed value dropped, metadata kept. Re-entering a value
-    /// is the normal rotate flow afterwards.
-    pub(super) async fn reset(&self) -> Result<(), Failure> {
+    /// is the normal rotate flow afterwards. Whatever file was at the key path
+    /// is kept as `vault.key.<utc time>.old`, never destroyed: a key that was
+    /// only locked for its permissions can still be restored.
+    pub(super) async fn reset(&self) -> Result<ResetDone, Failure> {
         let mut key = self.key.write().await;
         let pending = crypto::Pending::new(&self.path).ok_or(Error::KeyFile)?;
         let mut tx = self.db.begin().await?;
@@ -354,20 +493,44 @@ impl Vault {
         .await?;
         sqlx::query(
             "UPDATE vault_entries SET sealed=NULL, previous=NULL, previous_until=NULL,
-                previous_hint=NULL, fingerprint='', check_status=NULL, checked_at=NULL",
+                previous_hint=NULL, hint=NULL, fingerprint='', check_status=NULL,
+                checked_at=NULL, revision=revision+1",
         )
         .execute(&mut *tx)
         .await?;
         event(&mut tx, None, "reset", false).await?;
-        let fresh = pending.commit().map_err(|_| Error::KeyFile)?;
-        // The file is replaced. If the commit fails now the database still
-        // names the old key, so report locked until the next reset.
-        *key = Keyring::Locked;
-        tx.commit().await?;
+        let stamp: String = sqlx::query_scalar(
+            "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD\"T\"HH24MISS\"Z\"')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let kept = pending.keep(&stamp).map_err(|_| Error::KeyFile)?;
+        let fresh = match pending.replace() {
+            Ok(fresh) => fresh,
+            Err(_) => {
+                // Nothing replaced: the original is still at the key path.
+                if let Some(kept) = &kept {
+                    let _ = std::fs::remove_file(kept);
+                }
+                return Err(Error::KeyFile.into());
+            }
+        };
+        // Point of no return: the old key is no longer at the key path, so it
+        // must not seal anything else. Until the database agrees the vault is
+        // locked; on any error below it stays locked and the kept file is the
+        // way back.
+        *key = Keyring::Locked(Lock::DifferentKey);
+        if let Some(kept) = &kept {
+            crypto::privatize(kept);
+        }
+        crypto::sync_dir(&self.path).map_err(|_| Error::Reset)?;
+        tx.commit().await.map_err(|_| Error::Reset)?;
         *key = Keyring::Ready(Box::new(fresh));
         drop(key);
         self.changed();
-        Ok(())
+        Ok(ResetDone {
+            kept: kept.and_then(|p| p.file_name()?.to_str().map(str::to_owned)),
+        })
     }
 }
 
@@ -383,7 +546,7 @@ mod tests {
             base_url: None,
             models: models.iter().map(|m| m.to_string()).collect(),
             version: 1,
-            sealed: None,
+            sealed: Some(vec![1]),
         }
     }
 
@@ -407,16 +570,30 @@ mod tests {
         }
         let (chosen, models) = pick(vec![row(true, &[])]).unwrap();
         assert!(chosen.project_id.is_some() && models.is_empty());
+        // A project entry emptied by a reset gives way to a global value...
+        let (global, mut project) = (row(false, &["gpt-x"]), row(true, &[]));
+        project.sealed = None;
+        let gid = global.id;
+        assert_eq!(pick(vec![project, global]).unwrap().0.id, gid);
+        // ...but not to a global entry that is empty too.
+        let (mut global, mut project) = (row(false, &[]), row(true, &[]));
+        (global.sealed, project.sealed) = (None, None);
+        let pid = project.id;
+        assert_eq!(pick(vec![global, project]).unwrap().0.id, pid);
     }
 
     #[test]
-    fn hints_only_for_integrated_kinds() {
+    fn hints_only_for_long_integrated_values() {
         let find = super::super::providers::find;
+        let long = "sk-test-0123456789abcd";
+        assert_eq!(hint(find("openai").unwrap(), long).as_deref(), Some("abcd"));
         assert_eq!(
-            hint(find("openai").unwrap(), "sk-test-abcd").as_deref(),
-            Some("abcd")
+            hint(find("github").unwrap(), &long[..20]).as_deref(),
+            Some("89ab")
         );
-        assert_eq!(hint(find("cloudflare").unwrap(), "cf-test-abcd"), None);
-        assert_eq!(hint(find("custom").unwrap(), "anything here"), None);
+        assert_eq!(hint(find("openai").unwrap(), &long[..19]), None);
+        assert_eq!(hint(find("openai").unwrap(), "sk-test-abcd"), None);
+        assert_eq!(hint(find("cloudflare").unwrap(), long), None);
+        assert_eq!(hint(find("custom").unwrap(), long), None);
     }
 }

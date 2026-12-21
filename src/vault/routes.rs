@@ -5,7 +5,7 @@
 //! Later slices add their routes (test, import) to `routes()` and keep the
 //! same checks: `owner()` first, then `loopback()` where the table says so.
 use super::{
-    Error, KEY_FILE, LOCKED, State as VaultState, UNREADABLE, Vault,
+    Error, KEY_FILE, NO_VALUE, RESET_FAILED, State as VaultState, UNREADABLE, Vault,
     providers::{self, Provider, RESERVED_ALIASES},
     store::{Edit, Failure, NewEntry, Refused},
 };
@@ -69,12 +69,16 @@ fn parse<T: DeserializeOwned>(body: &[u8]) -> Api<T> {
     serde_json::from_slice(body).map_err(|_| bad(FIELDS))
 }
 
-fn failure(f: Failure) -> ApiError {
+pub(super) fn failure(f: Failure) -> ApiError {
     match f {
-        Failure::Vault(Error::Locked) => conflict(LOCKED),
+        Failure::Vault(Error::Locked(lock)) => conflict(lock.message()),
+        Failure::Vault(Error::NoValue) => conflict(NO_VALUE),
         Failure::Vault(Error::Unreadable) => conflict(UNREADABLE),
         Failure::Vault(Error::KeyFile) => {
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, KEY_FILE.to_owned())
+        }
+        Failure::Vault(Error::Reset) => {
+            ApiError(StatusCode::INTERNAL_SERVER_ERROR, RESET_FAILED.to_owned())
         }
         Failure::Vault(Error::Db(e))
             if e.as_database_error()
@@ -97,12 +101,35 @@ fn find(kind: &str) -> Api<&'static Provider> {
     providers::find(kind).ok_or_else(|| bad("Choose a supported kind."))
 }
 
+/// An entry's kind, project and alias, after the project-existence and
+/// membership check that `list` and `create` apply.
+async fn scoped(
+    app: &App,
+    v: &Vault,
+    id: Uuid,
+    login: &str,
+) -> Api<(String, Option<Uuid>, Option<String>)> {
+    let scope = v.scope(id).await?.ok_or_else(missing)?;
+    if let Some(pid) = scope.1 {
+        crate::api::access(app, pid, login, true).await?;
+    }
+    Ok(scope)
+}
+
 // ---- validators (no message ever contains the input) ----
+
+/// Bidi overrides, isolates and marks, and zero-width characters: they can
+/// make a name or note read differently from what it is.
+fn deceptive(c: char) -> bool {
+    matches!(c,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}'
+        | '\u{061C}' | '\u{FEFF}')
+}
 
 pub(super) fn name(raw: &str) -> Result<String, &'static str> {
     let name = raw.trim();
     let count = name.chars().count();
-    if (1..=80).contains(&count) && !name.chars().any(char::is_control) {
+    if (1..=80).contains(&count) && !name.chars().any(|c| c.is_control() || deceptive(c)) {
         Ok(name.to_owned())
     } else {
         Err("Use a name of 1 to 80 characters.")
@@ -114,7 +141,7 @@ pub(super) fn note(raw: &str) -> Result<String, &'static str> {
     if note.chars().count() <= 2000
         && note
             .chars()
-            .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .all(|c| (!c.is_control() || matches!(c, '\n' | '\t')) && !deceptive(c))
     {
         Ok(note.to_owned())
     } else {
@@ -233,6 +260,7 @@ async fn list(
     }
     let v = vault()?;
     let state = v.state().await;
+    let lock = v.lock().await;
     let mut entries = v.list(q.project).await?;
     for entry in &mut entries {
         let p = entry["kind"].as_str().and_then(providers::find);
@@ -243,7 +271,8 @@ async fn list(
         }
     }
     Ok(Json(json!({
-        "state": state, "local": local, "entries": entries, "kinds": providers::kinds(),
+        "state": state, "lock": lock, "message": lock.map(|l| l.message()),
+        "local": local, "entries": entries, "kinds": providers::kinds(),
     })))
 }
 
@@ -327,6 +356,8 @@ async fn create(
 
 #[derive(Deserialize)]
 struct EditRequest {
+    /// The entry's `revision` from the listing; a stale one returns 409.
+    revision: i32,
     name: Option<String>,
     note: Option<String>,
     expires_at: Option<String>,
@@ -335,6 +366,7 @@ struct EditRequest {
 }
 
 async fn edit(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
     body: Bytes,
@@ -342,7 +374,7 @@ async fn edit(
     owner(&login)?;
     let req: EditRequest = parse(&body)?;
     let v = vault()?;
-    let (kind, project, alias) = v.scope(id).await?.ok_or_else(missing)?;
+    let (kind, project, alias) = scoped(&app, v, id, &login).await?;
     let p = find(&kind)?;
     let base_url = match req.base_url {
         Some(url) if p.kind == "openai-compatible" => {
@@ -375,8 +407,10 @@ async fn edit(
         models,
         base_url,
     };
-    v.edit(id, edit).await.map_err(failure)?;
-    Ok(Json(json!({})))
+    v.edit(id, req.revision, edit, !local)
+        .await
+        .map(Json)
+        .map_err(failure)
 }
 
 #[derive(Deserialize)]
@@ -386,6 +420,7 @@ struct RotateRequest {
 }
 
 async fn rotate(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
     body: Bytes,
@@ -393,8 +428,9 @@ async fn rotate(
     owner(&login)?;
     let mut req: RotateRequest = parse(&body)?;
     let value = Zeroizing::new(std::mem::take(&mut req.value));
-    vault()?
-        .rotate(id, req.version, &value, providers::find, !local)
+    let v = vault()?;
+    scoped(&app, v, id, &login).await?;
+    v.rotate(id, req.version, &value, providers::find, !local)
         .await
         .map(Json)
         .map_err(failure)
@@ -406,6 +442,7 @@ struct VersionRequest {
 }
 
 async fn delete(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
     body: Bytes,
@@ -413,23 +450,22 @@ async fn delete(
     owner(&login)?;
     loopback(local)?;
     let req: VersionRequest = parse(&body)?;
-    vault()?
-        .delete(id, req.version, false)
-        .await
-        .map_err(failure)?;
+    let v = vault()?;
+    scoped(&app, v, id, &login).await?;
+    v.delete(id, req.version, false).await.map_err(failure)?;
     Ok(Json(json!({})))
 }
 
 async fn reveal(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
 ) -> Api {
     owner(&login)?;
     loopback(local)?;
-    let secret = vault()?
-        .reveal(id, providers::find)
-        .await
-        .map_err(failure)?;
+    let v = vault()?;
+    scoped(&app, v, id, &login).await?;
+    let secret = v.reveal(id, providers::find).await.map_err(failure)?;
     Ok(Json(json!({"value": secret.expose()})))
 }
 
@@ -448,8 +484,8 @@ async fn reset(
     if req.confirm != "reset" {
         return Err(bad("Type reset to confirm."));
     }
-    vault()?.reset().await.map_err(failure)?;
-    Ok(Json(json!({"state": VaultState::Ready})))
+    let done = vault()?.reset().await.map_err(failure)?;
+    Ok(Json(json!({"state": VaultState::Ready, "kept": done.kept})))
 }
 
 impl From<Error> for ApiError {
@@ -473,6 +509,15 @@ mod tests {
         assert!(note("rotate monthly\n\tsee runbook").is_ok());
         assert!(note(&"x".repeat(2000)).is_ok() && note(&"x".repeat(2001)).is_err());
         assert!(note("esc\u{1b}[2J").is_err());
+        // Bidi overrides, isolates, marks and zero-width characters.
+        for c in [
+            '\u{202E}', '\u{202A}', '\u{2066}', '\u{2069}', '\u{200F}', '\u{200B}', '\u{200D}',
+            '\u{2060}', '\u{FEFF}', '\u{061C}',
+        ] {
+            assert!(name(&format!("evil{c}name")).is_err(), "{c:?}");
+            assert!(note(&format!("evil{c}note")).is_err(), "{c:?}");
+        }
+        assert!(name("Ünïcode ✓ name").is_ok());
     }
 
     #[test]
@@ -517,6 +562,10 @@ mod tests {
             "slash/x",
             "openai",
             "ollama-cloud",
+            "groq",
+            "github-copilot",
+            "bedrock",
+            "opencode",
         ] {
             assert!(alias(bad).is_err(), "{bad}");
         }
