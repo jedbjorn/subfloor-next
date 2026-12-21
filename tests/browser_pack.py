@@ -328,6 +328,9 @@ def exercise(h, project, fresh):
                  'test "$SF_CHROME" = /opt/subfloor/browser/1.58.0/chromium-1190/chrome-linux64/chrome\n'
                  '"$SF_CHROME" && test -f "$PLAYWRIGHT_BROWSERS_PATH/ffmpeg-1011/INSTALLATION_COMPLETE"\n'
                  '! touch "$PLAYWRIGHT_BROWSERS_PATH/written" 2>/dev/null\n')
+    if Path("/etc/fonts").is_dir():
+        # Chrome renders a check's screenshots with the machine's fonts, as in Live drive.
+        env_check += "test -d /etc/fonts\n"
     drive = (env_check + f"echo {base64.b64encode(PNG).decode()} | base64 -d > \"$SF_PROOF_DIR/answer.png\"\n"
              'printf trace > "$SF_PROOF_DIR/trace.zip"\necho "Live result: chrome ran"\n')
     configure(local, ["linux", "browser"], verify=env_check + h.CHECK, live_drive=drive)

@@ -155,13 +155,26 @@ pub fn sandbox_args(packs: &[String]) -> Result<Vec<OsString>> {
     if !packs.iter().any(|p| p == PACK) {
         return Ok(Vec::new());
     }
-    let p = local().context(NOT_PREPARED)?;
+    Ok(binds(&local().context(NOT_PREPARED)?))
+}
+
+fn binds(p: &Prepared) -> Vec<OsString> {
     let mount = format!("{MOUNT}/{}", p.version);
-    let mut args: Vec<OsString> = vec!["--ro-bind".into(), p.folder.into(), mount.clone().into()];
+    let mut args: Vec<OsString> = vec![
+        "--ro-bind".into(),
+        p.folder.clone().into(),
+        mount.clone().into(),
+        // Chrome renders with the machine's fonts, as in Live drive and on
+        // a dev runner; without their configuration a check's screenshots
+        // fall back to another face.
+        "--ro-bind-try".into(),
+        "/etc/fonts".into(),
+        "/etc/fonts".into(),
+    ];
     for (key, value) in env(&mount, p.version, &p.chrome) {
         args.extend(["--setenv".into(), key.into(), value.into()]);
     }
-    Ok(args)
+    args
 }
 
 // ---------- The project's own Playwright ----------
@@ -897,6 +910,34 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_local_check_sees_the_browsers_read_only_and_the_fonts() {
+        let p = Prepared {
+            version: Version(1, 66, 1),
+            sha256: "c".repeat(64),
+            chrome: "chromium-1260/chrome-linux64/chrome".into(),
+            chrome_version: "161.0.8219.4".into(),
+            folder: PathBuf::from("/state/components/browser/1.66.1"),
+        };
+        let args: Vec<_> = binds(&p)
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect();
+        let has = |words: &[&str]| args.windows(words.len()).any(|w| w == words);
+        assert!(has(&[
+            "--ro-bind",
+            "/state/components/browser/1.66.1",
+            "/opt/subfloor/browser/1.66.1"
+        ]));
+        assert!(has(&["--ro-bind-try", "/etc/fonts", "/etc/fonts"]));
+        assert!(has(&[
+            "--setenv",
+            "SF_CHROME",
+            "/opt/subfloor/browser/1.66.1/chromium-1260/chrome-linux64/chrome"
+        ]));
+        assert!(!args.iter().any(|a| a == "--bind"), "never writable");
     }
 
     #[test]
