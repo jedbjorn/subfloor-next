@@ -40,6 +40,36 @@ This example covers an operator's workstation and a dev runner. Replace the exam
 
 A user selector includes that person's user-owned devices. Use a dedicated server identity when you need access limited to one server. This example uses ordinary OpenSSH over Tailscale. Tailscale SSH has additional [SSH policy requirements](https://tailscale.com/docs/features/tailscale-ssh).
 
+### Test boxes
+
+A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. Then add a tag owner, one grant and one SSH rule. The source is the machine that hosts the Subfloor server, `tag:sf-server`.
+
+```json
+{
+  "tagOwners": {
+    "tag:sf-test": ["admin@example.com"]
+  },
+  "grants": [
+    {
+      "src": ["tag:sf-server"],
+      "dst": ["tag:sf-test"],
+      "ip": ["tcp:22"]
+    }
+  ],
+  "ssh": [
+    {
+      "action": "accept",
+      "src": ["tag:sf-server"],
+      "dst": ["tag:sf-test"],
+      "users": ["sf-test"]
+    }
+  ]
+}
+```
+
+- Add no grant with `tag:sf-test` as its source. A test box then reaches nothing on your tailnet.
+- Never give a test box a `prod` tag. Subfloor refuses any device with one.
+
 ## 2. Connect people to the server
 
 ### Pair the host and use official sign-in
