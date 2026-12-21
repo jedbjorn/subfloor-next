@@ -54,12 +54,16 @@ def check(*, questions=False):
     with tempfile.TemporaryDirectory() as tmp:
         passwd = Path(tmp) / "passwd"
         passwd.write_text(f"fixture:x:{os.getuid()}:{os.getgid()}:Tests:/home/fixture:/bin/sh\n")
+        # A writable copy, so the checks can rebuild it under the running daemon.
+        binaries = Path(tmp) / "bin"
+        binaries.mkdir()
+        shutil.copy2(host/"subfloord", binaries/"subfloord")
         args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
                 "--dir", "/home/fixture", "--setenv", "HOME", "/home/fixture",
                 "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8",
                 "--ro-bind", passwd, "/etc/passwd", "--ro-bind", Path(cli).resolve(), "/h/opencode",
-                "--ro-bind", host/"subfloord", "/app/bin/subfloord"]
+                "--bind", binaries, "/app/bin"]
         for path in ["/usr", "/bin", "/lib", "/lib64"]:
             args.extend(["--ro-bind-try", path, path])
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
@@ -361,8 +365,19 @@ def replay(h, token):
         return int(sock.recv(64).split()[1])
 
 
+def rebuilt(h):
+    """Replace the executable on disk the way a rebuild does, under the running daemon."""
+    exe = Path("/app/bin/subfloord")
+    fresh = exe.with_name("subfloord.new")
+    shutil.copy2(exe, fresh)
+    fresh.replace(exe)
+    assert os.readlink(f"/proc/{h.daemon.pid}/exe").endswith(" (deleted)")
+
+
 def vault_checks(h, repo):
     project = h.request("state")["projects"][0]
+    # OpenCode turns keep their forwarder after the checkout is rebuilt.
+    rebuilt(h)
     def turn(model, prompt):
         selection = {"provider": "opencode", "model": model, "workload": "question"}
         return h.request("projects/"+project["id"]+"/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
@@ -376,7 +391,8 @@ def vault_checks(h, repo):
     done = h.wait_for(turn("anthropic/claude-haiku-5-5", "Answer through messages."), "complete")
     assert done["answer"] == "Messages OK" and SEEN[-1]["path"] == "/v1/messages?beta=true"
     assert {"anthropic-version"} <= set(SEEN[-1]["headers"]) and "x-opencode-session" not in SEEN[-1]["headers"]
-    print("✓ Installed OpenCode completed OpenAI /responses and Anthropic /messages turns through the key proxy")
+    print("✓ Installed OpenCode completed OpenAI /responses and Anthropic /messages turns through the key proxy, "
+          "after the executable was replaced under the running server")
 
     # While a turn streams: what the sandbox holds, and what it can reach.
     held = turn("demo/"+MODEL, STREAM)
@@ -477,6 +493,8 @@ def research_checks(h):
                      SF_RESEARCH_LOOPBACK=f"127.0.0.1:{web.server_port}")
         h.stop()
         h.launch()
+        # Research keeps its sandbox after the checkout is rebuilt.
+        rebuilt(h)
         h.request("vault/entries", {"name": "DeepSeek", "kind": "deepseek", "value": DEEPSEEK,
                                     "models": ["deepseek-flash"]})
         leads = h.request("research/leads")
@@ -494,7 +512,7 @@ def research_checks(h):
         assert native["report"].startswith("Example Domain is for documentation [1].") and DEEPSEEK not in str(native)
         # No DNS here: the allowed public calls fail, so the egress audit
         # stays empty (it records resolved hosts only).
-        print("✓ Installed OpenCode researched natively: only webfetch and websearch offered, a daemon URL refused by "
+        print("✓ Installed OpenCode researched natively after the executable was replaced: only webfetch and websearch offered, a daemon URL refused by "
               "the host and the refusal sent as the next prompt, public calls allowed and counted")
 
         RESEARCH.clear()
