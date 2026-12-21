@@ -316,6 +316,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         timeout: wall,
         research: Some(child.clone()),
         lead_research: None,
+        records: None,
     };
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();

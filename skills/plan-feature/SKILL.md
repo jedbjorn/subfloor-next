@@ -6,6 +6,6 @@ Keep the operator's agreed behavior separate from alternatives and unresolved qu
 
 If stream information is available, choose the most specific capability where a teammate would look for this feature. If only a broad parent fits, suggest a narrower stream and say which existing cards belong there. Preserve one primary feature for work that crosses boundaries. A quick fix can stay in chat.
 
-For a planning request, return a self-contained Markdown spec that can be saved to Docs. Include the linked feature number and title when known. Treat a suggested move or new card as a proposal until the board actually changes. Answer a quick question directly.
+For a planning request, write a self-contained Markdown spec with the linked feature number and title when known. Save it to Docs, add the card or move it with update_project_record when the person asks. Report only changes the tool confirmed. Answer a quick question directly.
 
-If a finding blocks delivery, identify the affected feature, the smallest reproduction on dev, what was expected, what happened, and the check that would resolve it. A failure in the Subfloor host itself belongs in a separate runtime issue. Keep project-specific VM and service details in the project’s own procedures.
+If a finding blocks delivery, open a flag on the affected feature with the smallest reproduction on dev, what was expected, what happened, and the check that would resolve it. A failure in the Subfloor host itself belongs in a separate runtime issue. Keep project-specific VM and service details in the project’s own procedures.

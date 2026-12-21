@@ -1,10 +1,15 @@
 //! The daemon's own tools for a lead turn: the manual lookup
-//! (`subfloor_docs`) and research (`research`, `research_result`). Which
+//! (`subfloor_docs`), research (`research`, `research_result`) and the
+//! project's records (`project_records`, `update_project_record`). Which
 //! tools a job gets, their definitions, limits, refusals and replies live
-//! here and in `documentation` and `research::tool`; a harness only
-//! carries the calls (Codex dynamic tools, Claude Code SDK MCP).
+//! here and in `documentation`, `research::tool` and `records`; a harness
+//! only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
+//! OpenCode's MCP server on the key proxy).
 use super::{Job, Progress, documentation};
-use crate::research::tool::{self, Pending, Reply, Turn};
+use crate::{
+    records,
+    research::tool::{self, Pending, Reply, Turn},
+};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
@@ -31,27 +36,32 @@ pub(crate) enum Answer {
 pub(crate) struct LeadTools {
     docs: bool,
     research: Option<Turn>,
+    records: Option<records::Turn>,
     docs_requests: usize,
     research_requests: usize,
+    records_requests: usize,
 }
 
 impl LeadTools {
     /// Exactly the tools `job` is entitled to: the manual wherever
-    /// `documentation::enabled`, research wherever `research::tool::offered`.
+    /// `documentation::enabled`, research wherever `research::tool::offered`,
+    /// the project's records wherever `records::offered`.
     pub(crate) fn new(job: &Job) -> Self {
         Self {
             docs: documentation::enabled(job),
             research: tool::offered(job).map(Turn::new),
+            records: records::offered(job).map(|(grant, write)| records::Turn::new(grant, write)),
             docs_requests: 0,
             research_requests: 0,
+            records_requests: 0,
         }
     }
 
     pub(crate) fn any(&self) -> bool {
-        self.docs || self.research.is_some()
+        self.docs || self.research.is_some() || self.records.is_some()
     }
 
-    /// The offered tools in a fixed order: the manual, then research.
+    /// The offered tools in a fixed order: the manual, research, records.
     pub(crate) fn specs(&self) -> Vec<Spec> {
         let mut specs = Vec::new();
         if self.docs {
@@ -68,6 +78,13 @@ impl LeadTools {
                 schema: s.schema,
             }));
         }
+        if let Some(records) = &self.records {
+            specs.extend(records.specs().into_iter().map(|s| Spec {
+                name: s.name,
+                description: s.description,
+                schema: s.schema,
+            }));
+        }
         specs
     }
 
@@ -79,6 +96,7 @@ impl LeadTools {
     pub(crate) fn handles(&self, tool: &str) -> bool {
         (self.docs && tool == documentation::NAME)
             || (self.research.is_some() && Turn::handles(&Value::from(tool)))
+            || self.records.as_ref().is_some_and(|r| r.handles(tool))
     }
 
     /// Answer one call of an offered tool. `fresh` is false for a call id
@@ -116,6 +134,29 @@ impl LeadTools {
                     text: text.to_owned(),
                 },
             }));
+        }
+        if let Some(records) = self.records.as_ref().filter(|r| r.handles(name)) {
+            self.records_requests += 1;
+            ensure!(
+                self.records_requests <= MAX_REQUESTS * 2,
+                "Too many project record requests"
+            );
+            // A replayed call gets its first answer; one tool call at a time.
+            return Ok(if !fresh {
+                Answer::Ready(records.replay(call))
+            } else if busy {
+                Answer::Ready(Reply {
+                    ok: false,
+                    text: REFUSED.to_owned(),
+                })
+            } else {
+                progress.note(if name == records::WRITE {
+                    "Updating project records"
+                } else {
+                    "Reading project records"
+                });
+                Answer::Pending(records.call(name, call, args))
+            });
         }
         let turn = self
             .research

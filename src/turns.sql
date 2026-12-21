@@ -93,6 +93,11 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           'lead',x.lead,'mode',x.mode) ORDER BY x.seq)
  FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
        WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
+),'records',(
+ -- What this turn's agent wrote to the project's records (`records`).
+ SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
+          'number',w.number,'title',w.title,'detail',w.detail,'role',w.role) ORDER BY w.id)
+ FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 )))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
  'delivery_documents',(
     SELECT jsonb_build_object(

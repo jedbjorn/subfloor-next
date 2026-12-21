@@ -153,7 +153,7 @@ async fn revision(
     Ok(Json(doc))
 }
 
-async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static>> {
+pub(crate) async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static>> {
     let mut tx = app.db.begin().await?;
     sqlx::query(
         "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
@@ -172,12 +172,12 @@ async fn editing(app: &App, pid: Uuid, login: &str) -> Api<Tx<'static>> {
 // Read the trigger-assigned number and canonical title under the edit lock.
 const STREAM_RECEIPT: &str = "SELECT jsonb_build_object('id',s.id,'number',n.number,'name',s.name)
     FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.id=$1";
-const DOC_RECEIPT: &str = "SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title,
+pub(crate) const DOC_RECEIPT: &str = "SELECT jsonb_build_object('id',d.id,'number',n.number,'title',d.title,
       'kind',d.kind,'revision',d.revision,'feature_id',d.feature_id,
       'feature_ref',feature_reference(d.project_id,d.feature_id))
     FROM documents d JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1";
 
-async fn finish(app: &App, mut tx: Tx<'_>, id: Uuid, query: &'static str) -> Api {
+pub(crate) async fn finish(app: &App, mut tx: Tx<'_>, id: Uuid, query: &'static str) -> Api {
     let receipt = sqlx::query_scalar(query)
         .bind(id)
         .fetch_one(&mut *tx)
@@ -307,21 +307,23 @@ async fn check_destination(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<()> {
 }
 
 #[derive(Deserialize)]
-struct Feature {
-    id: Option<Uuid>,
-    revision: Option<i32>,
-    title: String,
-    stream_id: Option<Uuid>,
+pub(crate) struct Feature {
+    pub id: Option<Uuid>,
+    pub revision: Option<i32>,
+    pub title: String,
+    pub stream_id: Option<Uuid>,
     #[serde(default)]
-    summary: String,
+    pub summary: String,
     #[serde(default)]
-    criteria: String,
-    status: String,
+    pub criteria: String,
+    pub status: String,
     #[serde(default)]
-    blockers: Vec<Uuid>,
+    pub blockers: Vec<Uuid>,
     #[serde(default)]
-    decisions: Vec<Uuid>,
+    pub decisions: Vec<Uuid>,
 }
+pub(crate) const FEATURE_RECEIPT: &str =
+    "SELECT feature_reference(project_id,id) FROM features WHERE id=$1";
 async fn save_feature(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -329,8 +331,14 @@ async fn save_feature(
     Json(f): Json<Feature>,
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
+    let id = save_feature_in(&mut tx, pid, f).await?;
+    finish(&app, tx, id, FEATURE_RECEIPT).await
+}
+/// Every check of a roadmap save, inside the caller's `editing` lock. Agents
+/// (`records`) save through here as well.
+pub(crate) async fn save_feature_in(tx: &mut Tx<'_>, pid: Uuid, f: Feature) -> Api<Uuid> {
     if let Some(id) = f.stream_id {
-        check_destination(&mut tx, pid, id).await?;
+        check_destination(tx, pid, id).await?;
     }
     if !matches!(
         f.status.as_str(),
@@ -347,14 +355,14 @@ async fn save_feature(
         "INSERT INTO features(stream_id,title,summary,criteria,status,project_id)
          SELECT $1,$2,$3,$4,$5,$6 WHERE $7::uuid IS NULL AND $8::int IS NULL RETURNING id"
     }).bind(f.stream_id).bind(text(&f.title,240)?).bind(f.summary).bind(f.criteria).bind(f.status)
-        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut *tx).await?)?;
+        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut **tx).await?)?;
     sqlx::query("DELETE FROM feature_blockers WHERE feature_id=$1")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     sqlx::query("DELETE FROM feature_decisions WHERE feature_id=$1")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     if !f.blockers.is_empty() {
         let cycle: bool = sqlx::query_scalar(
@@ -366,43 +374,42 @@ async fn save_feature(
         .bind(pid)
         .bind(&f.blockers)
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         if cycle {
             return Err(bad("This dependency would create a cycle."));
         }
         let result=sqlx::query("INSERT INTO feature_blockers SELECT $1,id FROM features WHERE project_id=$2 AND id=ANY($3)")
-            .bind(id).bind(pid).bind(&f.blockers).execute(&mut *tx).await?;
+            .bind(id).bind(pid).bind(&f.blockers).execute(&mut **tx).await?;
         if result.rows_affected() != f.blockers.len() as u64 {
             return Err(bad("Invalid feature dependency."));
         }
     }
     if !f.decisions.is_empty() {
         let result=sqlx::query("INSERT INTO feature_decisions SELECT $1,id FROM decisions WHERE project_id=$2 AND id=ANY($3) AND status='active'")
-            .bind(id).bind(pid).bind(&f.decisions).execute(&mut *tx).await?;
+            .bind(id).bind(pid).bind(&f.decisions).execute(&mut **tx).await?;
         if result.rows_affected() != f.decisions.len() as u64 {
             return Err(bad("Choose active decisions from this project."));
         }
     }
-    finish(
-        &app,
-        tx,
-        id,
-        "SELECT feature_reference(project_id,id) FROM features WHERE id=$1",
-    )
-    .await
+    Ok(id)
 }
 
 #[derive(Deserialize)]
-struct Document {
-    id: Option<Uuid>,
-    revision: Option<i32>,
-    title: String,
-    body: String,
-    kind: String,
-    feature_id: Option<Uuid>,
+pub(crate) struct Document {
+    pub id: Option<Uuid>,
+    pub revision: Option<i32>,
+    pub title: String,
+    pub body: String,
+    pub kind: String,
+    pub feature_id: Option<Uuid>,
     #[serde(default)]
-    retired: bool,
+    pub retired: bool,
+}
+/// A document save: the saved document, or one that already read so.
+pub(crate) enum Saved {
+    Changed(Uuid),
+    Unchanged(Uuid),
 }
 async fn save_document(
     State(app): State<App>,
@@ -411,7 +418,23 @@ async fn save_document(
     Json(d): Json<Document>,
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
-    check_feature(&mut tx, pid, d.feature_id).await?;
+    match save_document_in(&mut tx, pid, d).await? {
+        Saved::Changed(id) => finish(&app, tx, id, DOC_RECEIPT).await,
+        Saved::Unchanged(id) => {
+            // Undo the optimistic plan revision bump in editing() too.
+            let receipt = sqlx::query_scalar(DOC_RECEIPT)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+            tx.rollback().await?;
+            Ok(Json(receipt))
+        }
+    }
+}
+/// Every check of a document save, inside the caller's `editing` lock: a
+/// stale revision or a frozen document is refused, a revision is archived.
+pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) -> Api<Saved> {
+    check_feature(tx, pid, d.feature_id).await?;
     if !matches!(d.kind.as_str(), "spec" | "doc") {
         return Err(bad("Unknown document type."));
     }
@@ -423,16 +446,10 @@ async fn save_document(
     let id = if let Some(id) = d.id {
         let changed = sqlx::query_scalar::<_, bool>(include_str!("planning/save_document.sql"))
             .bind(d.feature_id).bind(title).bind(d.body).bind(d.kind).bind(d.retired)
-            .bind(pid).bind(id).bind(d.revision).fetch_optional(&mut *tx).await?
+            .bind(pid).bind(id).bind(d.revision).fetch_optional(&mut **tx).await?
             .ok_or_else(|| conflict("This document changed or is frozen. Reopen it to see the latest version or start a new draft."))?;
         if !changed {
-            // Undo the optimistic plan revision bump in editing() too.
-            let receipt = sqlx::query_scalar(DOC_RECEIPT)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-            tx.rollback().await?;
-            return Ok(Json(receipt));
+            return Ok(Saved::Unchanged(id));
         }
         // Keep a contiguous window. Four full-size Markdown saves fit in
         // the byte budget, and short edits never retain more than 20.
@@ -445,7 +462,7 @@ async fn save_document(
                AND (s.n>20 OR (s.n>1 AND s.bytes>4194304))",
         )
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         id
     } else {
@@ -461,23 +478,25 @@ async fn save_document(
             .bind(d.retired)
             .bind(pid)
             .bind(d.revision)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?,
         )?
     };
-    finish(&app, tx, id, DOC_RECEIPT).await
+    Ok(Saved::Changed(id))
 }
 #[derive(Deserialize)]
-struct Flag {
-    id: Option<Uuid>,
-    revision: Option<i32>,
-    title: String,
+pub(crate) struct Flag {
+    pub id: Option<Uuid>,
+    pub revision: Option<i32>,
+    pub title: String,
     #[serde(default)]
-    body: String,
-    feature_id: Option<Uuid>,
+    pub body: String,
+    pub feature_id: Option<Uuid>,
     #[serde(default)]
-    resolved: bool,
+    pub resolved: bool,
 }
+pub(crate) const FLAG_RECEIPT: &str = "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
+    FROM flags f JOIN flag_numbers n ON n.flag_id=f.id WHERE f.id=$1";
 async fn save_flag(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -485,7 +504,12 @@ async fn save_flag(
     Json(f): Json<Flag>,
 ) -> Api {
     let mut tx = editing(&app, pid, &login).await?;
-    check_feature(&mut tx, pid, f.feature_id).await?;
+    let id = save_flag_in(&mut tx, pid, f).await?;
+    finish(&app, tx, id, FLAG_RECEIPT).await
+}
+/// Every check of a flag save, inside the caller's `editing` lock.
+pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uuid> {
+    check_feature(tx, pid, f.feature_id).await?;
     validate(&f.body, 16384)?;
     let id=current(sqlx::query_scalar(if f.id.is_some(){
         "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,updated_at=now(),revision=revision+1
@@ -494,15 +518,8 @@ async fn save_flag(
         "INSERT INTO flags(feature_id,title,body,resolved,project_id)
          SELECT $1,$2,$3,$4,$5 WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
     }).bind(f.feature_id).bind(text(&f.title,240)?).bind(f.body).bind(f.resolved)
-        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut *tx).await?)?;
-    finish(
-        &app,
-        tx,
-        id,
-        "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
-        FROM flags f JOIN flag_numbers n ON n.flag_id=f.id WHERE f.id=$1",
-    )
-    .await
+        .bind(pid).bind(f.id).bind(f.revision).fetch_optional(&mut **tx).await?)?;
+    Ok(id)
 }
 
 /// Keep the scope as it was when the operator queued this turn. Never attach

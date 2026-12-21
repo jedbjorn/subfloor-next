@@ -392,6 +392,16 @@ async fn context(
         // Offered with the tools only, so the session fingerprint changes
         // with them and an older native session hands off once.
         instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
+        // The records tools and the skills an agent may load come together.
+        let records = crate::records::guidance(&a.kind, &a.provider);
+        if !records.is_empty() {
+            instructions += &records;
+            let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
+            if !list.is_empty() {
+                instructions += "Skills you can load with project_records (kind skill, name) when the task calls for one:\n";
+                instructions += &crate::skills::catalogue(&list, 3072);
+            }
+        }
     }
     instructions += crate::checkin::GUIDANCE;
     if let Some(feature) = &a.feature_context {
@@ -659,6 +669,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         packs: a.packs.clone(),
         research: None,
         lead_research: None,
+        records: None,
         timeout: Duration::from_secs(app.cfg.timeout),
     };
     let cancelled = sqlx::query_scalar::<_, bool>(
@@ -696,6 +707,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         readings_saved: true,
         plan: plan.0,
         sessions: Vec::new(),
+        records: !bot_pr && split.is_none() && !a.setup,
     });
     let planned = if let Some(sprint) = delivery.as_mut() {
         let initial = sprint
@@ -813,6 +825,18 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
             a.conversation_id,
             Some(a.project_id),
             &a.provider,
+        )
+    });
+    // Matches the records guidance context() added: every project turn
+    // but setup, a stream split and a bot PR check.
+    job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
+        crate::records::Grant::new(
+            app,
+            &a.owner_login,
+            a.project_id,
+            id,
+            &a.role,
+            a.feature_id,
         )
     });
     job.background = (!ask && !bot_pr && a.provider == "codex").then(|| crate::background::Agent {

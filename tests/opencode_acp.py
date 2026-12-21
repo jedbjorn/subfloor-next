@@ -638,8 +638,11 @@ assert config["providers"][provider]["settings"] == {
 # on the key proxy's lead route with an `sfl_` token, or none at all.
 lead_names = [r["action"] for r in config["permissions"]
               if r["effect"] == "allow" and r["action"].startswith("subfloor_")]
-assert lead_names in ([], ["subfloor_subfloor_docs"],
-                      ["subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result"]), lead_names
+# Project chats also get the records tools, after the others.
+RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
+other_names = lead_names[:-2] if lead_names[-2:] == RECORD_NAMES else lead_names
+assert other_names in ([], ["subfloor_subfloor_docs"],
+                       ["subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result"]), lead_names
 policies = [{"action": "provider.use", "resource": "*", "effect": "deny"},
             {"action": "provider.use", "resource": provider, "effect": "allow"}]
 if lead_names:

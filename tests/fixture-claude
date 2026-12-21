@@ -498,11 +498,17 @@ key,prompt = receive_user()
 # exactly with its guidance. A resumed session got the guidance on its first
 # turn (it is part of the session fingerprint) and the tools on every turn.
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
+RECORDS = ["project_records", "update_project_record"]
 if "--resume" in args:
-    assert daemon_tools[:1] == ["subfloor_docs"] and daemon_tools[1:] in ([], ["research", "research_result"])
+    tail = daemon_tools[1:]
+    if tail[-2:] == RECORDS:
+        tail = tail[:-2]
+    assert daemon_tools[:1] == ["subfloor_docs"] and tail in ([], ["research", "research_result"]), daemon_tools
 else:
     researching = "Use research when the user asks" in prompt
-    assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []), \
+    records = (RECORDS if "Keep the project's records current with update_project_record" in prompt
+               else RECORDS[:1] if "with project_records instead of guessing" in prompt else [])
+    assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []) + records, \
         (daemon_tools, prompt[:80])
 lead_names = [f"mcp__{LEAD}__{t}" for t in daemon_tools]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []

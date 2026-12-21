@@ -348,6 +348,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         packs: Vec::new(),
         research: None,
         lead_research,
+        records: None,
     };
     let result = jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await?;
     if let Err(e) = models::record(app, id, &result.telemetry, "lead", None).await {

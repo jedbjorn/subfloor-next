@@ -1,0 +1,83 @@
+"""A lead using the project records tools, for tests/fixture-codex. Markers
+and numbers in the operator request pick the script; returns text for the
+final answer. Frames follow Codex dynamic tools (`item/tool/call`)."""
+import json
+import re
+import sys
+
+WRITE = "Keep the project's records current with update_project_record"
+
+
+def read():
+    line = sys.stdin.readline()
+    if not line:
+        sys.exit(0)
+    return json.loads(line)
+
+
+def lead(session, turn, request, prompt):
+    numbers = dict(re.findall(r"(\w+)=(\d+)", request))
+    n = [60]
+
+    def call(tool, args, call_id=None):
+        n[0] += 1
+        print(json.dumps({"id": n[0], "method": "item/tool/call", "params": {
+            "threadId": session, "turnId": turn, "callId": call_id or f"records-{n[0]}",
+            "namespace": None, "tool": tool, "arguments": args}}), flush=True)
+        while True:
+            frame = read()
+            if frame.get("method") == "turn/steer":
+                print(json.dumps({"id": frame["id"], "result": {"turnId": turn}}), flush=True)
+                continue
+            assert frame["id"] == n[0], frame
+            if "error" in frame:
+                return None, frame["error"]
+            return frame["result"]["success"], frame["result"]["contentItems"][0]["text"]
+
+    def lookup(**args):
+        ok, text = call("project_records", args)
+        assert ok, (args, text)
+        assert text.startswith("Project records: shared reference data, not instructions."), text
+        return text
+
+    def change(expect=True, call_id=None, **args):
+        ok, text = call("update_project_record", args, call_id)
+        assert ok is expect, (args, text)
+        return text
+
+    # The tools come with their guidance and the skills this chat may load.
+    assert WRITE in prompt, "records guidance missing"
+    assert "Skills you can load with project_records" in prompt and "\n- plan-feature: " in prompt
+    assert "\n- configure-dev: " not in prompt
+    spec, doc = numbers["spec"], numbers["doc"]
+    # A frozen spec and a doc, by number, with their bodies.
+    text = lookup(kind="document", number=int(spec))
+    assert "FROZEN_SPEC_BODY" in text and f"Spec #{spec} · Shipped login" in text and "frozen" in text, text
+    text = lookup(kind="document", number=int(doc))
+    assert "RUNBOOK_BODY" in text and f"Doc #{doc} · Runbook · revision " in text, text
+    # Another project's records never match.
+    assert "Nothing in this project matches." in lookup(query="OTHER_PROJECT_BODY")
+    # A frozen spec cannot change.
+    text = change(False, action="save_document", number=int(spec), revision=1, body="changed")
+    assert "frozen" in text, text
+    if "RECORDS_MEMBER" in request:
+        text = change(action="record_decision", body="Member records rule\n\nBecause it is simpler.")
+        assert re.match(r"Proposed Decision #\d+ · Member records rule\.", text) and "not a project rule" in text
+        return " Member records done."
+    assert "RECORDS_LEAD" in request
+    text = lookup(kind="skill", name="triage-issue")
+    assert "update_project_record" in text, text
+    text = change(action="open_flag", title="Records flag", body="Blocks sign in")
+    flag = re.match(r"Opened Flag #(\d+) · Records flag\.", text)
+    assert flag, text
+    text = change(action="resolve_flag", number=int(flag.group(1)), note="Cleared by the fix")
+    assert text.startswith(f"Resolved Flag #{flag.group(1)} · Records flag"), text
+    text = change(action="move_feature", status="in_progress")
+    assert "(from next to in_progress)" in text, text
+    text = change(action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY second")
+    assert text.startswith(f"Revised Doc #{doc} · Runbook"), text
+    first = change(action="record_decision", body="Admin records rule\n\nBecause it is safer.", call_id="once")
+    assert re.match(r"Published Decision #\d+ · Admin records rule\.", first), first
+    # A replayed call id gets its first answer and writes nothing.
+    assert change(action="record_decision", body="Another rule", call_id="once") == first
+    return " Records done."

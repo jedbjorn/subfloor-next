@@ -1,0 +1,543 @@
+//! `update_project_record`: one change per call, made with the authority of
+//! the run's owner through the same cores the app's routes use, then
+//! receipted on the turn inside the same transaction.
+use super::{Grant, number, read::member, refusal};
+use crate::{
+    api,
+    planning::{self, Document, Feature, Flag, Saved},
+    vault::scrub,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+type Tx = Transaction<'static, Postgres>;
+
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, supersedes).";
+const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Args {
+    action: String,
+    number: Option<Value>,
+    title: Option<String>,
+    body: Option<String>,
+    note: Option<String>,
+    feature: Option<Value>,
+    status: Option<String>,
+    stream: Option<Value>,
+    summary: Option<String>,
+    criteria: Option<String>,
+    document_kind: Option<String>,
+    revision: Option<Value>,
+    supersedes: Option<Value>,
+}
+
+impl Args {
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        [
+            &self.title,
+            &self.body,
+            &self.note,
+            &self.summary,
+            &self.criteria,
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+    }
+}
+
+/// What a write left on the turn.
+struct Receipt {
+    kind: &'static str,
+    item: Uuid,
+    action: &'static str,
+    detail: String,
+}
+
+fn need<'a>(value: &'a Option<String>, what: &str) -> Result<&'a str, String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("Send {what}."))
+}
+
+fn short(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.len() <= 200 {
+        line
+    } else {
+        format!("{}…", &line[..line.floor_char_boundary(199)])
+    }
+}
+
+pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
+    let args: Args = serde_json::from_value(args).map_err(|_| FIELDS.to_owned())?;
+    if args.texts().any(scrub::contains_secret) {
+        return Err(SECRET.to_owned());
+    }
+    member(g).await?;
+    if args.action == "record_decision" {
+        return decide(g, &args).await;
+    }
+    let mut tx = planning::editing(&g.app, g.project, &g.login)
+        .await
+        .map_err(|e| refusal(&e))?;
+    let receipt = match args.action.as_str() {
+        "open_flag" => open_flag(g, &mut tx, &args).await,
+        "add_to_flag" => update_flag(g, &mut tx, &args, false).await,
+        "resolve_flag" => update_flag(g, &mut tx, &args, true).await,
+        "move_feature" => move_feature(g, &mut tx, &args).await,
+        "add_feature" => add_feature(g, &mut tx, &args).await,
+        "save_document" => save_document(g, &mut tx, &args).await,
+        _ => Err(Refused(FIELDS.to_owned())),
+    };
+    let receipt = match receipt {
+        Ok(receipt) => receipt,
+        Err(Refused(text)) => return Err(text),
+        Err(Stop::Same(text)) => {
+            // Undo the plan revision bump in `editing` too.
+            let _ = tx.rollback().await;
+            return Ok(text);
+        }
+    };
+    let (number, title, label) = record(g, &mut tx, &receipt)
+        .await
+        .map_err(|e| refusal(&e))?;
+    let query = match receipt.kind {
+        "flag" => planning::FLAG_RECEIPT,
+        "feature" => planning::FEATURE_RECEIPT,
+        _ => planning::DOC_RECEIPT,
+    };
+    let _ = planning::finish(&g.app, tx, receipt.item, query)
+        .await
+        .map_err(|e| refusal(&e))?;
+    Ok(said(&receipt, &label, number, &title))
+}
+
+/// Why a write stopped: refused, or a document save that changed nothing.
+enum Stop {
+    Refused(String),
+    Same(String),
+}
+use Stop::Refused;
+
+impl Stop {
+    fn text(self) -> String {
+        match self {
+            Refused(text) | Stop::Same(text) => text,
+        }
+    }
+}
+
+impl From<crate::ApiError> for Stop {
+    fn from(e: crate::ApiError) -> Self {
+        Refused(refusal(&e))
+    }
+}
+
+type Step = Result<Receipt, Stop>;
+
+fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
+    let verb = match r.action {
+        "opened" => "Opened",
+        "added" => "Added to",
+        "resolved" => "Resolved",
+        "moved" => "Moved",
+        "created" => "Added",
+        "saved" => "Saved",
+        "revised" => "Revised",
+        "published" => "Published",
+        _ => "Proposed",
+    };
+    let number = number.map_or_else(|| "(number unavailable)".to_owned(), |n| format!("#{n}"));
+    let mut out = format!("{verb} {label} {number} · {title}");
+    if !r.detail.is_empty() && r.action == "moved" {
+        out.push_str(&format!(" ({})", r.detail));
+    }
+    out.push_str(". It shows on this turn.");
+    if r.action == "proposed" {
+        out.push_str(" It is not a project rule until an admin accepts it.");
+    }
+    out
+}
+
+/// The receipt row, labelled with the record as written.
+async fn record(
+    g: &Grant,
+    tx: &mut Tx,
+    r: &Receipt,
+) -> Result<(Option<i32>, String, String), crate::ApiError> {
+    let (number, title, label) = sqlx::query_as::<_, (Option<i32>, String, String)>(match r.kind {
+        "flag" => {
+            "SELECT n.number,t.title,'Flag' FROM flags t LEFT JOIN flag_numbers n ON n.flag_id=t.id
+             WHERE t.id=$1 AND t.project_id=$2"
+        }
+        "feature" => {
+            "SELECT n.number,f.title,'Feature' FROM features f LEFT JOIN feature_numbers n ON n.feature_id=f.id
+             WHERE f.id=$1 AND f.project_id=$2"
+        }
+        "document" => {
+            "SELECT n.number,d.title,CASE d.kind WHEN 'spec' THEN 'Spec' ELSE 'Doc' END FROM documents d
+             LEFT JOIN document_numbers n ON n.document_id=d.id WHERE d.id=$1 AND d.project_id=$2"
+        }
+        _ => {
+            "SELECT n.number,decision_title(d.body),'Decision' FROM decisions d
+             LEFT JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$1 AND d.project_id=$2"
+        }
+    })
+    .bind(r.item)
+    .bind(g.project)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO run_record_writes(run_id,project_id,role,kind,item_id,action,number,title,detail)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    )
+    .bind(g.run)
+    .bind(g.project)
+    .bind(&g.role)
+    .bind(r.kind)
+    .bind(r.item)
+    .bind(r.action)
+    .bind(number)
+    .bind(&title)
+    .bind(&r.detail)
+    .execute(&mut **tx)
+    .await?;
+    Ok((number, title, label))
+}
+
+/// The id of item `n` of `table` in this project.
+async fn find(g: &Grant, tx: &mut Tx, kind: &str, n: i32) -> Result<Uuid, Stop> {
+    let sql = match kind {
+        "feature" => "SELECT feature_id FROM feature_numbers WHERE project_id=$1 AND number=$2",
+        "flag" => "SELECT flag_id FROM flag_numbers WHERE project_id=$1 AND number=$2",
+        "document" => "SELECT document_id FROM document_numbers WHERE project_id=$1 AND number=$2",
+        "stream" => "SELECT stream_id FROM stream_numbers WHERE project_id=$1 AND number=$2",
+        _ => "SELECT decision_id FROM decision_numbers WHERE project_id=$1 AND number=$2",
+    };
+    sqlx::query_scalar(sql)
+        .bind(g.project)
+        .bind(n)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(crate::ApiError::from)?
+        .ok_or_else(|| Refused(format!("No {kind} numbered {n} in this project.")))
+}
+
+/// The named feature, or the chat's own when none is named.
+async fn feature_or_chat(g: &Grant, tx: &mut Tx, raw: Option<&Value>) -> Result<Option<Uuid>, Stop> {
+    match number(raw).map_err(Refused)? {
+        Some(n) => Ok(Some(find(g, tx, "feature", n).await?)),
+        None => Ok(g.feature),
+    }
+}
+
+async fn open_flag(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let title = need(&a.title, "title").map_err(Refused)?;
+    let feature_id = feature_or_chat(g, tx, a.feature.as_ref()).await?;
+    let id = planning::save_flag_in(
+        tx,
+        g.project,
+        Flag {
+            id: None,
+            revision: None,
+            title: title.to_owned(),
+            body: a.body.clone().unwrap_or_default(),
+            feature_id,
+            resolved: false,
+        },
+    )
+    .await?;
+    Ok(Receipt {
+        kind: "flag",
+        item: id,
+        action: "opened",
+        detail: String::new(),
+    })
+}
+
+async fn update_flag(g: &Grant, tx: &mut Tx, a: &Args, resolve: bool) -> Step {
+    let n = number(a.number.as_ref())
+        .map_err(Refused)?
+        .ok_or_else(|| Refused("Send the flag's number.".to_owned()))?;
+    let note = need(&a.note, if resolve { "a note on what cleared it" } else { "a note" })
+        .map_err(Refused)?;
+    let id = find(g, tx, "flag", n).await?;
+    let (revision, title, body, feature_id, resolved) =
+        sqlx::query_as::<_, (i32, String, String, Option<Uuid>, bool)>(
+            "SELECT revision,title,body,feature_id,resolved FROM flags WHERE id=$1 AND project_id=$2",
+        )
+        .bind(id)
+        .bind(g.project)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(crate::ApiError::from)?;
+    if resolve && resolved {
+        return Err(Refused(format!("Flag #{n} is already resolved.")));
+    }
+    let addition = if resolve {
+        format!("Resolved: {note}")
+    } else {
+        note.to_owned()
+    };
+    let body = if body.trim().is_empty() {
+        addition
+    } else {
+        format!("{}\n\n{addition}", body.trim_end())
+    };
+    let revision = match &a.revision {
+        Some(v) => Some(revision_of(v)?),
+        None => Some(revision),
+    };
+    planning::save_flag_in(
+        tx,
+        g.project,
+        Flag {
+            id: Some(id),
+            revision,
+            title,
+            body,
+            feature_id,
+            resolved: resolve || resolved,
+        },
+    )
+    .await?;
+    Ok(Receipt {
+        kind: "flag",
+        item: id,
+        action: if resolve { "resolved" } else { "added" },
+        detail: short(note),
+    })
+}
+
+fn revision_of(v: &Value) -> Result<i32, Stop> {
+    v.as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Refused("Use the revision number you read.".to_owned()))
+}
+
+async fn move_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let status = need(&a.status, "status").map_err(Refused)?;
+    let id = match number(a.number.as_ref()).map_err(Refused)? {
+        Some(n) => find(g, tx, "feature", n).await?,
+        None => g.feature.ok_or_else(|| {
+            Refused("This chat has no feature. Send the feature's number.".to_owned())
+        })?,
+    };
+    type Row = (i32, String, Option<Uuid>, String, String, String, Vec<Uuid>, Vec<Uuid>);
+    let (revision, title, stream_id, summary, criteria, before, blockers, decisions) =
+        sqlx::query_as::<_, Row>(
+            "SELECT revision,title,stream_id,summary,criteria,status,
+                ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
+                ARRAY(SELECT decision_id FROM feature_decisions WHERE feature_id=f.id)
+             FROM features f WHERE id=$1 AND project_id=$2",
+        )
+        .bind(id)
+        .bind(g.project)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(crate::ApiError::from)?;
+    if before == status {
+        return Err(Refused(format!("That feature is already {status}.")));
+    }
+    let revision = match &a.revision {
+        Some(v) => revision_of(v)?,
+        None => revision,
+    };
+    planning::save_feature_in(
+        tx,
+        g.project,
+        Feature {
+            id: Some(id),
+            revision: Some(revision),
+            title,
+            stream_id,
+            summary,
+            criteria,
+            status: status.to_owned(),
+            blockers,
+            decisions,
+        },
+    )
+    .await?;
+    Ok(Receipt {
+        kind: "feature",
+        item: id,
+        action: "moved",
+        detail: format!("from {before} to {status}"),
+    })
+}
+
+async fn add_feature(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let title = need(&a.title, "title").map_err(Refused)?;
+    let stream_id = match number(a.stream.as_ref()).map_err(Refused)? {
+        Some(n) => Some(find(g, tx, "stream", n).await?),
+        None => None,
+    };
+    let status = a.status.as_deref().unwrap_or("brainstorm");
+    let id = planning::save_feature_in(
+        tx,
+        g.project,
+        Feature {
+            id: None,
+            revision: None,
+            title: title.to_owned(),
+            stream_id,
+            summary: a.summary.clone().unwrap_or_default(),
+            criteria: a.criteria.clone().unwrap_or_default(),
+            status: status.to_owned(),
+            blockers: Vec::new(),
+            decisions: Vec::new(),
+        },
+    )
+    .await?;
+    Ok(Receipt {
+        kind: "feature",
+        item: id,
+        action: "created",
+        detail: status.to_owned(),
+    })
+}
+
+async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
+    let body = need(&a.body, "the whole document as body").map_err(Refused)?;
+    let kind = a.document_kind.as_deref();
+    let Some(n) = number(a.number.as_ref()).map_err(Refused)? else {
+        let title = need(&a.title, "title").map_err(Refused)?;
+        let kind = kind.unwrap_or("doc");
+        // A spec belongs to the chat's feature unless another is named.
+        let feature_id = match number(a.feature.as_ref()).map_err(Refused)? {
+            Some(f) => Some(find(g, tx, "feature", f).await?),
+            None if kind == "spec" => g.feature,
+            None => None,
+        };
+        let saved = planning::save_document_in(
+            tx,
+            g.project,
+            Document {
+                id: None,
+                revision: None,
+                title: title.to_owned(),
+                body: body.to_owned(),
+                kind: kind.to_owned(),
+                feature_id,
+                retired: false,
+            },
+        )
+        .await?;
+        let (Saved::Changed(id) | Saved::Unchanged(id)) = saved;
+        return Ok(Receipt {
+            kind: "document",
+            item: id,
+            action: "saved",
+            detail: String::new(),
+        });
+    };
+    let id = find(g, tx, "document", n).await?;
+    type Row = (String, String, Option<Uuid>, bool, bool, i32);
+    let (title, current_kind, feature_id, retired, frozen, current) = sqlx::query_as::<_, Row>(
+        "SELECT title,kind,feature_id,retired,frozen,revision FROM documents WHERE id=$1 AND project_id=$2",
+    )
+    .bind(id)
+    .bind(g.project)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(crate::ApiError::from)?;
+    if frozen {
+        return Err(Refused(format!(
+            "Spec #{n} is frozen and cannot change. Save a new draft (save_document without number) to continue it."
+        )));
+    }
+    let revision = revision_of(a.revision.as_ref().ok_or_else(|| {
+        Refused(format!(
+            "Send the revision you read. Document #{n} is at revision {current}."
+        ))
+    })?)?;
+    let feature_id = match number(a.feature.as_ref()).map_err(Refused)? {
+        Some(f) => Some(find(g, tx, "feature", f).await?),
+        None => feature_id,
+    };
+    let saved = planning::save_document_in(
+        tx,
+        g.project,
+        Document {
+            id: Some(id),
+            revision: Some(revision),
+            title: a
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(&title)
+                .to_owned(),
+            body: body.to_owned(),
+            kind: kind.unwrap_or(&current_kind).to_owned(),
+            feature_id,
+            retired,
+        },
+    )
+    .await?;
+    match saved {
+        Saved::Changed(_) => Ok(Receipt {
+            kind: "document",
+            item: id,
+            action: "revised",
+            detail: format!("revision {revision} to {}", revision + 1),
+        }),
+        Saved::Unchanged(_) => Err(Stop::Same(format!(
+            "No change: document #{n} already reads so."
+        ))),
+    }
+}
+
+/// Decisions follow the app's rule for the run's owner: an admin publishes,
+/// a member proposes.
+async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
+    let body = need(&a.body, "the decision and its reason as body")?;
+    let mut tx = g
+        .app
+        .db
+        .begin()
+        .await
+        .map_err(|e| refusal(&crate::ApiError::from(e)))?;
+    let supersedes = match number(a.supersedes.as_ref())? {
+        Some(n) => Some(
+            find(g, &mut tx, "decision", n)
+                .await
+                .map_err(Stop::text)?,
+        ),
+        None => None,
+    };
+    let (id, published) = api::decide_in(
+        &mut tx,
+        g.project,
+        &g.login,
+        api::Decision {
+            body: body.to_owned(),
+            supersedes,
+        },
+    )
+    .await
+    .map_err(|e| refusal(&e))?;
+    let receipt = Receipt {
+        kind: "decision",
+        item: id,
+        action: if published { "published" } else { "proposed" },
+        detail: String::new(),
+    };
+    let (number, title, label) = record(g, &mut tx, &receipt)
+        .await
+        .map_err(|e| refusal(&e))?;
+    let _ = api::decision_receipt(&g.app, tx, id)
+        .await
+        .map_err(|e| refusal(&e))?;
+    Ok(said(&receipt, &label, number, &title))
+}

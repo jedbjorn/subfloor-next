@@ -1,0 +1,314 @@
+//! A lead's door to its project's own records. `project_records` lists,
+//! searches and reads streams, roadmap features, specs and docs (frozen and
+//! retired too), decisions in every status, flags, the shared records of
+//! concluded deliveries and the skills this turn may load.
+//! `update_project_record` opens, adds to and resolves flags, moves and adds
+//! features, saves documents and records decisions.
+//!
+//! Scope is the run's project under its owner's membership, checked on every
+//! call: numbers resolve inside that project only, no chat text is read and
+//! every answer is scrubbed of vault values. Writes carry the owner's
+//! authority through the app's own cores (`planning::save_*_in`,
+//! `api::decide_in`), so validation, numbering, revisions, conflicts and the
+//! admin rule for decisions are the app's; each leaves a receipt on the turn
+//! (`run_record_writes`). A harness only carries the calls (`lead_tools`).
+mod read;
+mod write;
+
+use crate::{
+    App,
+    research::tool::{Pending, Reply},
+    runner::Job,
+    vault::scrub,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use uuid::Uuid;
+
+pub(crate) const READ: &str = "project_records";
+pub(crate) const WRITE: &str = "update_project_record";
+/// Calls of each tool a turn may make before it is told to stop.
+pub(crate) const READ_LIMIT: usize = 24;
+pub(crate) const WRITE_LIMIT: usize = 12;
+/// The most text one answer carries.
+pub(crate) const MAX_TEXT: usize = 16 * 1024;
+
+const READ_LIMITED: &str = "Record lookup limit reached for this turn.";
+const WRITE_LIMITED: &str = "Record change limit reached for this turn. Tell the person what is left.";
+const DUPLICATE: &str = "Duplicate record request refused.";
+const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
+const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
+
+/// Guidance where both tools are offered. Every word is read on every turn.
+pub(crate) const GUIDANCE: &str = "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. Do not ask the person to make a change you can make.\n";
+/// Added in an Ask, where files stay read-only.
+pub(crate) const ASK: &str = "In an Ask, change records only as the person asked, plus flags. Do not reorganise the board on your own initiative.\n";
+/// Guidance for the independent delivery roles, which only read.
+pub(crate) const READ_GUIDANCE: &str = "Look up project records (roadmap, specs and docs including frozen ones, decisions, flags, delivery reports) with project_records instead of guessing.\n";
+
+/// The harnesses with a lead tool transport (`runner::lead_tools`).
+fn transport(provider: &str) -> bool {
+    matches!(provider, "codex" | "claude" | "opencode")
+}
+
+/// Whose records a project turn reads and writes, and as which role. Set
+/// where a project assignment's job is built; `offered` decides per turn.
+#[derive(Clone)]
+pub(crate) struct Grant {
+    app: App,
+    login: String,
+    project: Uuid,
+    run: Uuid,
+    role: String,
+    /// The feature the chat is working on, if any.
+    feature: Option<Uuid>,
+}
+
+impl Grant {
+    pub(crate) fn new(
+        app: &App,
+        login: &str,
+        project: Uuid,
+        run: Uuid,
+        role: &str,
+        feature: Option<Uuid>,
+    ) -> Self {
+        Self {
+            app: app.clone(),
+            login: login.to_owned(),
+            project,
+            run,
+            role: role.to_owned(),
+            feature,
+        }
+    }
+}
+
+/// The grant and whether this turn may write: both tools in Ask, Build and
+/// Sprint work, reading only for the independent delivery roles (REV, PLN
+/// planning and conclusion), nothing elsewhere.
+pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
+    let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
+    match job.kind.as_str() {
+        "ask" | "build" | "sprint" => Some((grant, true)),
+        "review" => Some((grant, false)),
+        _ => None,
+    }
+}
+
+/// The guidance for a project turn of `kind` on `provider`, matching
+/// `offered` for the job `jobs` builds.
+pub(crate) fn guidance(kind: &str, provider: &str) -> String {
+    if !transport(provider) {
+        return String::new();
+    }
+    match kind {
+        "ask" => format!("{GUIDANCE}{ASK}"),
+        "build" | "sprint" => GUIDANCE.to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// One tool as every transport describes it. Free of run data, so a
+/// resumed native session keeps the same definitions.
+pub(crate) struct Spec {
+    pub name: &'static str,
+    pub description: String,
+    pub schema: Value,
+}
+
+const STATUSES: [&str; 7] = [
+    "brainstorm",
+    "long_term",
+    "near_term",
+    "next",
+    "in_progress",
+    "shipped",
+    "retired",
+];
+
+pub(crate) fn specs(write: bool) -> Vec<Spec> {
+    let mut specs = vec![Spec {
+        name: READ,
+        description: format!(
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Paged. Up to {READ_LIMIT} calls per turn."
+        ),
+        schema: json!({"type":"object","properties":{
+            "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","skill"]},
+            "number":{"type":"integer","description":"Read this item in full."},
+            "name":{"type":"string","description":"Skill name, with kind skill."},
+            "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
+            "status":{"type":"string","description":"Filter: a roadmap status; active, proposed, superseded or obsolete for decisions; open or resolved for flags; current, frozen, retired, spec or doc for documents."},
+            "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
+        },"additionalProperties":false}),
+    }];
+    if write {
+        specs.push(Spec {
+            name: WRITE,
+            description: format!(
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, supersedes). feature defaults to this chat's feature. The app's own checks apply; frozen specs cannot change; a member's decision is a proposal until an admin accepts it. Every change shows on this turn. Up to {WRITE_LIMIT} per turn."
+            ),
+            schema: json!({"type":"object","properties":{
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","save_document","record_decision"]},
+                "number":{"type":"integer","description":"The flag, feature or document to change."},
+                "title":{"type":"string"},
+                "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},
+                "note":{"type":"string","description":"What to add to a flag, or what cleared it."},
+                "feature":{"type":"integer","description":"Number of the feature a new flag or document concerns."},
+                "status":{"type":"string","enum":STATUSES},
+                "stream":{"type":"integer","description":"Stream number for a new feature."},
+                "summary":{"type":"string"},
+                "criteria":{"type":"string","description":"Acceptance criteria."},
+                "document_kind":{"type":"string","enum":["spec","doc"]},
+                "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
+                "supersedes":{"type":"integer","description":"Number of the active decision this replaces."}
+            },"required":["action"],"additionalProperties":false}),
+        });
+    }
+    specs
+}
+
+#[derive(Default)]
+struct State {
+    reads: usize,
+    writes: usize,
+    /// Each call's first answer, by call id.
+    answers: HashMap<String, Reply>,
+}
+
+/// The tools of one lead turn: limits and replay answers.
+pub(crate) struct Turn {
+    grant: Grant,
+    write: bool,
+    state: Arc<Mutex<State>>,
+}
+
+impl Turn {
+    pub(crate) fn new(grant: &Grant, write: bool) -> Self {
+        Self {
+            grant: grant.clone(),
+            write,
+            state: Arc::default(),
+        }
+    }
+
+    pub(crate) fn specs(&self) -> Vec<Spec> {
+        specs(self.write)
+    }
+
+    /// Whether `tool` is one of the offered tools.
+    pub(crate) fn handles(&self, tool: &str) -> bool {
+        tool == READ || (self.write && tool == WRITE)
+    }
+
+    /// The answer to a repeated call id: its first answer, or a refusal
+    /// while the first call is still open. A write is never repeated.
+    pub(crate) fn replay(&self, call: &str) -> Reply {
+        let state = self.state.lock().unwrap();
+        state.answers.get(call).cloned().unwrap_or_else(|| Reply {
+            ok: false,
+            text: DUPLICATE.to_owned(),
+        })
+    }
+
+    /// Answer a fresh call. The future owns what it needs, so a transport
+    /// can poll it beside the harness's own events.
+    pub(crate) fn call(&self, tool: &str, call: &str, args: Value) -> Pending {
+        let writing = tool == WRITE;
+        {
+            let mut state = self.state.lock().unwrap();
+            let (used, limit, refusal) = if writing {
+                (&mut state.writes, WRITE_LIMIT, WRITE_LIMITED)
+            } else {
+                (&mut state.reads, READ_LIMIT, READ_LIMITED)
+            };
+            *used += 1;
+            if *used > limit {
+                return Box::pin(std::future::ready(Reply {
+                    ok: false,
+                    text: refusal.to_owned(),
+                }));
+            }
+        }
+        let grant = self.grant.clone();
+        let state = self.state.clone();
+        let call = call.to_owned();
+        Box::pin(async move {
+            let result = if writing {
+                write::run(&grant, args).await
+            } else {
+                read::run(&grant, args).await
+            };
+            let reply = match result {
+                Ok(text) => Reply {
+                    ok: true,
+                    text: bounded(&text),
+                },
+                Err(text) => Reply {
+                    ok: false,
+                    text: bounded(&text),
+                },
+            };
+            state
+                .lock()
+                .unwrap()
+                .answers
+                .entry(call)
+                .or_insert_with(|| reply.clone());
+            reply
+        })
+    }
+}
+
+/// Vault values never leave in an answer, and no answer floods the context.
+fn bounded(text: &str) -> String {
+    let text = scrub::scrub(text);
+    if text.len() <= MAX_TEXT {
+        return text.into_owned();
+    }
+    let mut out = clip(&text, MAX_TEXT - SHORTENED.len()).to_owned();
+    out.push_str(SHORTENED);
+    out
+}
+
+fn clip(s: &str, max: usize) -> &str {
+    &s[..s.floor_char_boundary(max)]
+}
+
+/// The lead-facing sentence for a refused call.
+fn refusal(e: &crate::ApiError) -> String {
+    if e.0 == axum::http::StatusCode::NOT_FOUND {
+        "Not found in this project, or project access was removed.".to_owned()
+    } else if e.0 == axum::http::StatusCode::CONFLICT {
+        format!(
+            "{} Read it again with project_records, then retry.",
+            e.1.trim_end()
+        )
+    } else if e.0.is_client_error() {
+        e.1.clone()
+    } else {
+        UNAVAILABLE.to_owned()
+    }
+}
+
+/// A positive item number from the model: 12, "12" or "#12".
+fn number(value: Option<&Value>) -> Result<Option<i32>, String> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let n = value.as_i64().or_else(|| {
+        value
+            .as_str()
+            .and_then(|s| s.trim().trim_start_matches('#').parse().ok())
+    });
+    match n {
+        Some(n) if (1..=i64::from(i32::MAX)).contains(&n) => Ok(Some(n as i32)),
+        _ => Err("Use a positive item number, such as 12.".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

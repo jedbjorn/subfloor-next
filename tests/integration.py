@@ -1767,6 +1767,10 @@ def exercise(root):
         import research_runs
         research_runs.check(sys.modules[__name__], project, fresh)
         return
+    if "--records" in sys.argv:
+        import records
+        records.check(sys.modules[__name__], project, fresh)
+        return
     if "--research-views" in sys.argv:
         import research_views
         research_views.check(sys.modules[__name__], project, fresh)

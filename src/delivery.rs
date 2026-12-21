@@ -246,6 +246,8 @@ pub(crate) struct Sprint<'a> {
     pub plan: Plan,
     pub readings_saved: bool,
     pub sessions: Vec<Uuid>,
+    /// The independent roles can look up project records (`records`).
+    pub records: bool,
 }
 
 // Lock the relevant grants and target through final publication. On polling,
@@ -471,6 +473,9 @@ impl Sprint<'_> {
         guidance += &jobs::work_reference(self.work_label);
         if let Some(docs) = self.docs {
             guidance.push_str(docs);
+        }
+        if self.records {
+            guidance.push_str(crate::records::READ_GUIDANCE);
         }
         guidance
     }

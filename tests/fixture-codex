@@ -185,6 +185,9 @@ for var in ("XDG_RUNTIME_DIR", "TMPDIR"):
     assert Path(os.environ[var]).stat().st_mode & 0o777 == 0o700
 assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox"})
 
+RECORDS_WRITE = "Keep the project's records current with update_project_record"
+RECORDS_READ = "with project_records instead of guessing"
+
 initial = receive("initialize")
 if isolated or not previous:
     assert initial["params"]["capabilities"]["experimentalApi"] is True
@@ -253,7 +256,16 @@ if not resumed:
         guides = False
     # The research tools come exactly with their guidance.
     research = ["research", "research_result"] if "Use research when the user asks" in prompt else []
-    assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research
+    # The records tools come exactly with their guidance: both in Ask,
+    # Build and Sprint work, reading only for the independent delivery roles.
+    records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
+               else ["project_records"] if RECORDS_READ in prompt else [])
+    assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
+        ([t["name"] for t in tools], prompt[:120])
+    if records:
+        assert all(t["type"] == "function" and not t["deferLoading"] for t in tools[-len(records):])
+        assert tools[-len(records)]["inputSchema"]["additionalProperties"] is False
+        tools = tools[:-len(records)]
     if research:
         assert all(t["type"] == "function" and not t["deferLoading"] for t in tools[-2:])
         assert tools[-2]["inputSchema"]["required"] == ["question"]
@@ -292,6 +304,10 @@ if "RESEARCH_" in request:
     sys.dont_write_bytecode = True
     import fixture_research
     lead_research = fixture_research.lead(session, turn, request, prompt)
+if "RECORDS_" in request:
+    sys.dont_write_bytecode = True
+    import fixture_records
+    lead_research += fixture_records.lead(session, turn, request, prompt)
 if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import helpers
