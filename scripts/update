@@ -6,7 +6,10 @@
 # beside the current install. Both keep the old server running while the
 # new build is prepared, back up the database before the new build starts
 # (it migrates on start), keep the previous build, and restore both when the
-# new server does not answer with its new version. Run through
+# new server does not answer with its new version. One server per computer:
+# the old one stops before the new one starts, the previous build is kept as
+# a stored copy in $SF_STATE/update (never a second install), and a second
+# install found on this computer stops the update. Run through
 # scripts/subfloor update; the app starts it with --yes, detached.
 # Every choice is a flag. The last line is the result, or "Issue: ...".
 # Exit codes (also in INSTALL.md):
@@ -113,6 +116,31 @@ if ! "$check" && ! "$dry"; then
     rm -f "$upd/cancel"
 fi
 
+# ---------- One install per computer ----------
+real=$(pwd -P)
+other=
+pidfile=$SF_STATE/subfloord.pid
+if [[ -s $pidfile ]] && exe=$(readlink "/proc/$(<"$pidfile")/exe" 2>/dev/null); then
+    exe=${exe% (deleted)}
+    if [[ ${exe##*/} == subfloord && $exe != "$real"/* && $exe != "$root"/* ]]; then
+        other=${exe%/*}
+        other=${other%/bin}
+        other=${other%/target/*}
+    fi
+fi
+apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+for entry in "$apps/dev.subfloor.next.local.desktop" "$apps/dev.subfloor.next-local.desktop"; do
+    [[ -z $other && -f $entry ]] || continue
+    if [[ $(sed -n 's/^Exec=//p' -- "$entry") =~ ^\"(/[^\"]*)/scripts/subfloor\"\ desktop$ ]]; then
+        found=${BASH_REMATCH[1]}
+        if [[ $found != "$root" && $found != "$real" && $(cd "$found" 2>/dev/null && pwd -P) != "$real" ]]; then
+            other=$found
+        fi
+    fi
+done
+[[ -z $other ]] ||
+    finish other 1 "Another Subfloor install at $other is on this computer: keep one install, then update that one."
+
 # ---------- What runs and what is newer ----------
 if [[ $kind == clone ]]; then
     branch=$(git symbolic-ref -q --short HEAD) ||
@@ -172,8 +200,8 @@ if "$dry"; then
         say "Will fast-forward $branch to $upstream and build it with setup while the server keeps running."
         say "Will keep the previous build in $upd/previous until the next successful update."
     else
-        say "Will download subfloor-next-$newest-linux-$arch.tar.gz, verify it and unpack it beside $root."
-        say "Will keep the previous install in $root.previous until the next successful update."
+        say "Will download subfloor-next-$newest-linux-$arch.tar.gz, verify it and unpack it, then replace $root in place."
+        say "Will keep the previous install as $upd/previous.tar until the next successful update."
     fi
     say "Will stop the server and back up its database to $upd/database (kept until the next successful update)."
     say "Will start the new version on the same ports with the same pairing and wait for it to answer."
@@ -268,7 +296,9 @@ trap 'finish failed 1 "The update was interrupted before the server was touched.
 
 # ---------- Prepare the new build while the old server runs ----------
 if [[ $kind == archive ]]; then
-    next=$root.next
+    # Staging beside the install, hidden: never a second install.
+    stage=${root%/*}/.${root##*/}
+    next=$stage.next
     say "Downloading $newest…"
     rm -rf "$upd/download" "$next"
     mkdir -m 700 "$upd/download"
@@ -318,7 +348,8 @@ else
     mkdir -p "$previous/web"
     old_web=$root/web/dist/$SF_VERSION
     for file in "$SF_HOST" "$SF_CLI" "$SF_CLIENT"; do
-        if [[ -x $file ]]; then cp -a --reflink=auto "$file" "$previous/${file##*/}"; fi
+        # Stored, not runnable: no second server can start from it.
+        if [[ -x $file ]]; then cp -a --reflink=auto "$file" "$previous/${file##*/}" && chmod a-x "$previous/${file##*/}"; fi
     done
     if [[ -d $old_web ]]; then cp -a --reflink=auto "$old_web" "$previous/web/$SF_VERSION"; fi
     if [[ -f .local/setup-build ]]; then cp -a .local/setup-build "$previous/setup-build"; fi
@@ -332,6 +363,7 @@ else
         for file in "$SF_HOST" "$SF_CLI" "$SF_CLIENT"; do
             if [[ -e $previous/${file##*/} ]] && ! cmp -s "$previous/${file##*/}" "$file"; then
                 cp -a --remove-destination "$previous/${file##*/}" "$file"
+                chmod 755 "$file"
                 if [[ $file == "$SF_HOST" ]]; then replaced=true; fi
             fi
         done
@@ -371,11 +403,11 @@ progress restarting
 say "Restarting Subfloor…"
 undo_files() {
     if [[ $kind == archive ]]; then
-        if [[ -d $root.outgoing ]]; then
-            rm -rf "$root.failed"
-            mv "$root" "$root.failed"
-            mv "$root.outgoing" "$root"
-            rm -rf "$root.failed"
+        if [[ -d $stage.outgoing ]]; then
+            rm -rf "$stage.failed"
+            mv "$root" "$stage.failed"
+            mv "$stage.outgoing" "$root"
+            rm -rf "$stage.failed"
         fi
         rm -rf "$next"
     else
@@ -408,8 +440,8 @@ if [[ -d $SF_STATE/postgres ]] && ! cp -a --reflink=auto "$SF_STATE/postgres" "$
     finish database 1 "The database could not be backed up (disk space?), so nothing changed."
 fi
 if [[ $kind == archive ]]; then
-    rm -rf "$root.outgoing"
-    mv "$root" "$root.outgoing"
+    rm -rf "$stage.outgoing"
+    mv "$root" "$stage.outgoing"
     mv "$next" "$root"
 fi
 start_server
@@ -418,8 +450,14 @@ trap - INT TERM HUP
 
 # ---------- Keep what was replaced until the next successful update ----------
 if [[ $kind == archive ]]; then
-    rm -rf "$root.previous"
-    mv "$root.outgoing" "$root.previous"
+    # A stored copy, not a second install beside this one.
+    rm -f "$upd/previous.tar.new"
+    if tar -C "$stage.outgoing" -cf "$upd/previous.tar.new" .; then
+        mv "$upd/previous.tar.new" "$upd/previous.tar"
+    else
+        rm -f "$upd/previous.tar.new"
+    fi
+    rm -rf "$stage.outgoing"
 else
     rm -rf "$upd/previous"
     mv "$previous" "$upd/previous"

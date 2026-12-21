@@ -10,7 +10,7 @@ CREATE TABLE server_update (
     commits integer CHECK (commits > 0),
     seen text CHECK (char_length(seen) <= 64),
     outcome text CHECK (outcome IN ('updated','current','cancelled','busy','dirty','diverged','branch',
-        'checksum','invalid','unreachable','platform','database','build','undone','failed')),
+        'checksum','invalid','unreachable','platform','database','build','undone','other','failed')),
     outcome_at timestamptz,
     outcome_shown boolean NOT NULL DEFAULT true
 );

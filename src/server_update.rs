@@ -56,7 +56,7 @@ fn problem_message(code: &str) -> &'static str {
 }
 
 /// What the updater may report when it finishes. Anything else is `failed`.
-const OUTCOMES: [(&str, &str); 15] = [
+const OUTCOMES: [(&str, &str); 16] = [
     ("updated", ""),
     ("current", "Already up to date. Nothing changed."),
     ("cancelled", "The update was cancelled. Nothing changed."),
@@ -71,6 +71,10 @@ const OUTCOMES: [(&str, &str); 15] = [
     ("database", "The database could not be backed up, so the update did not start. Nothing changed."),
     ("build", "The new version did not build. The previous version keeps running."),
     ("undone", "The new version did not start, so the update was undone. The previous version is running."),
+    (
+        "other",
+        "Another Subfloor install is on this computer, so this one was not updated. Nothing changed.",
+    ),
     ("failed", "The update stopped. The previous version is running."),
 ];
 
@@ -87,7 +91,7 @@ fn outcome_message(code: &str, running: &str) -> String {
         _ => OUTCOMES
             .iter()
             .find(|(c, _)| *c == code)
-            .map_or(OUTCOMES[14].1, |(_, m)| m)
+            .map_or(OUTCOMES[15].1, |(_, m)| m)
             .to_owned(),
     }
 }

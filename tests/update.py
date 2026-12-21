@@ -317,6 +317,8 @@ def clone_suite(scratch, port):
         assert f"SF_TAILNET_HOST={HOST}".encode() in environ and f"SF_PORT={port}".encode() in environ
         kept = install.state / "update"
         assert (kept / "database/PG_VERSION").is_file() and (kept / "previous/subfloord").is_file()
+        # The kept build is a stored copy: nothing in it can start a second server.
+        assert not os.access(kept / "previous/subfloord", os.X_OK)
         assert not (kept / "database.new").exists() and not (kept / "previous.new").exists()
         outcome_once(install, f"Updated to {VERSION} ({new[:7]}).")
         assert install.update_state()["available"] is None
@@ -467,7 +469,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert code == 2, lines
         assert install.pid() == server and (root / "VERSION").read_text() == VERSION + "\n"
         install.request("server-update", {"action": "seen"})
-        assert not any(apps.glob("*.next")) and not any(p.name.startswith(".subfloor-unpack") for p in apps.iterdir())
+        assert [p.name for p in apps.iterdir()] == [root.name]
         print("✓ Release: a bad checksum, another platform's release and an older version are refused", flush=True)
 
         # Only the owner, and only the action words.
@@ -481,6 +483,19 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert state["progress"] is None and state["outcome"] is None and install.pid() == server, state
         print("✓ Release: members, versions, commands and paths from the browser are refused", flush=True)
 
+        # One install per computer: an Applications entry for another install stops the update.
+        entries = Path(install.env["HOME"]) / ".local/share/applications"
+        entries.mkdir(parents=True)
+        entry = entries / "dev.subfloor.next.local.desktop"
+        entry.write_text('[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="/srv/other/scripts/subfloor" desktop\n')
+        for args in (("--check",), ("--yes",)):
+            code, lines = install.run("update", *args)
+            assert code == 1 and last(lines) == "Issue: Another Subfloor install at /srv/other is on this computer: keep one install, then update that one.", lines
+        outcome_once(install, "Another Subfloor install is on this computer, so this one was not updated. Nothing changed.")
+        entry.write_text(f'[Desktop Entry]\nType=Application\nName=Subfloor Next\nExec="{root}/scripts/subfloor" desktop\n')
+        assert install.run("update", "--check")[0] == 0
+        print("✓ Release: a second install on this computer stops the update", flush=True)
+
         # A new build that changes the database and does not start: everything is restored.
         upstream.publish("0.3.5", release(scratch, "0.3.5", crash))
         code, lines = install.run("update", "--yes", "--to", "0.3.5", timeout=300)
@@ -488,7 +503,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         assert install.update_state()["running"]["version"] == VERSION and install.run("status")[0] == 0
         assert install.sql("SELECT to_regclass('update_damage') IS NULL") == "t" and migrations(install) == 63
         assert (root / "VERSION").read_text() == VERSION + "\n"
-        assert not Path(str(root) + ".outgoing").exists() and not Path(str(root) + ".failed").exists()
+        assert [p.name for p in apps.iterdir()] == [root.name]
         install.intact(project, decision)
         outcome_once(install, UNDONE)
         server = install.pid()
@@ -528,9 +543,11 @@ def archive_suite(scratch, port, upstream_port, new_server):
         install.intact(project, decision)
         paired(install)
         assert (root / "VERSION").read_text() == "0.3.4\n"
-        assert (Path(str(root) + ".previous") / "VERSION").read_text() == VERSION + "\n"
+        # Replaced in place; the previous install is a stored copy, not a second install.
+        assert [p.name for p in apps.iterdir()] == [root.name]
+        with tarfile.open(install.state / "update/previous.tar") as kept:
+            assert kept.extractfile("./VERSION").read() == (VERSION + "\n").encode()
         assert (install.state / "update/database/PG_VERSION").is_file()
-        assert not Path(str(root) + ".outgoing").exists() and not Path(str(root) + ".next").exists()
         assert install.request("server-update", {"action": "check"})["available"] is None
         print("✓ Release: Update from the page, restart on the same ports and pairing, data kept, migration applied", flush=True)
     finally:
