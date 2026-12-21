@@ -308,7 +308,7 @@ def trial(candidate, home, first, old_pid, opener):
             assert path.stat().st_mode & 0o777 == 0o700
         postgres = database.read_text().splitlines()
         assert postgres[1] == str(database.parent) and postgres[4] == str(state / "pg")
-        assert json.loads(launch(candidate, "trial status", env).stdout)["running"] == 0
+        assert json.loads(launch(candidate, "trial status --json", env).stdout)["running"] == 0
         # Relative paths resolve from the caller. Inherited SF_PORT points at
         # a second disposable server, which must stay completely empty.
         project = json.loads(subprocess.check_output(
