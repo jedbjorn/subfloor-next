@@ -1,5 +1,4 @@
 import { strict as assert } from 'node:assert'
-import { helpUrl } from './help.mjs'
 
 export async function questions(page, browser, url, { project, other, turn, batch }, shot) {
   const button = (where, name) => where.getByRole('button', { name, exact: true })
@@ -120,7 +119,7 @@ export async function questions(page, browser, url, { project, other, turn, batc
     await fits(phone,844)
     assert(await answer.isDisabled())
     assert.equal(await card(phone).getByRole('radio').count(),4)
-    assert.equal(await card(phone).getByRole('link',{name:'Docs'}).getAttribute('href'),helpUrl('delivery.html#answer-a-live-question'))
+    assert.equal(await card(phone).locator('.help-link').count(),0)
     const timer = card(phone).getByRole('timer')
     const before = reads
     const initial = await timer.innerText()
@@ -201,7 +200,7 @@ export async function questions(page, browser, url, { project, other, turn, batc
     assert(await own(page).evaluate(el => document.activeElement === el))
     await page.keyboard.press('Enter')
     assert.equal(posts.length,2)
-    for (const role of ['Docs','Skip','Answer']) {
+    for (const role of ['Skip','Answer']) {
       await page.keyboard.press('Tab')
       assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()),role)
     }

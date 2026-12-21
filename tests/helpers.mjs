@@ -2,7 +2,6 @@
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { openHelp } from './help.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -50,7 +49,7 @@ async function shot(name) {
   if (process.env.SF_SCREENSHOTS) await page.screenshot({path:process.env.SF_SCREENSHOTS + '/' + name + '.png', animations:'disabled'})
 }
 async function checkBrief() {
-  assert(await dialog.getByRole('link', {name:'Docs', exact:true}).isVisible())
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   const notes = dialog.locator('.body p:visible')
   assert.match(await dialog.innerText(), /Up to 5 calls.*repairs.*shares text for advice only.*Charges may apply/s)
   await page.evaluate(() => document.fonts.ready)
@@ -144,13 +143,10 @@ try {
   await size(390,844)
   await checkBrief()
   await shot('phone-choices')
-  const help = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'models.html#consult-other-models-during-a-build')
-  await help.locator('main').getByText(/64,000 input and output tokens/).waitFor()
-  await help.close()
   assert(await check(/Quick fix/).isChecked() && await check(/Medium feature/).isChecked())
   assert.equal(await message.inputValue(), 'Fix the addition bug and run the arithmetic check.')
   assert.deepEqual(posts, [])
-  console.log('✓ Mixed helpers fits three lines on desktop, 320px and 390px. Docs preserves the draft and choices.')
+  console.log('✓ Mixed helpers fits three lines on desktop, 320px and 390px. No help link.')
   await allow.click()
   assert.equal(await wake.count(), 0)
   await size(320,480)

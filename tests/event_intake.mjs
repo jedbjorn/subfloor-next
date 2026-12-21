@@ -72,7 +72,7 @@ async function sync() {
     assert(await enable.isDisabled())
   }
   await id.fill('42')
-  const guide = await openHelp(page, events.getByRole('link', {name:'Docs'}), 'delivery.html#connect-an-existing-receiver')
+  const guide = await openHelp(page, events.getByRole('link', {name:'How to set up the relay'}), 'delivery.html#connect-an-existing-receiver')
   await guide.getByText('gh api --hostname github.com repos/OWNER/REPOSITORY --jq .id').waitFor()
   await guide.close()
   assert.equal(await id.inputValue(), '42')
@@ -227,7 +227,7 @@ async function paused() {
   await label('Paused')
   await summary.click()
   await events.getByText(/signed GitHub relay/).waitFor()
-  const guide = await openHelp(page, events.getByRole('link', {name:'Docs'}), 'delivery.html#connect-an-existing-receiver')
+  const guide = await openHelp(page, events.getByRole('link', {name:'How to set up the relay'}), 'delivery.html#connect-an-existing-receiver')
   await guide.locator('main :target + ol').getByText(/0600/).first().waitFor()
   await guide.close()
   await calc.evaluate(el => el.scrollIntoView({block:'start'}))

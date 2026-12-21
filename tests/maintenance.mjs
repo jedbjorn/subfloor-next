@@ -4,7 +4,6 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { openHelp } from './help.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
@@ -172,8 +171,7 @@ async function settings() {
   await shot('prepare-small')
   const overlap = dialog.getByRole('checkbox')
   await overlap.check()
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'delivery.html#maintain-dependencies-across-projects')
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert(await overlap.isChecked())
   await page.setViewportSize(phone)
   await shot('overlap-phone')

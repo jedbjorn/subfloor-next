@@ -62,7 +62,7 @@ async function optIn() {
   await summary.click()
   await alerts.getByText(/ntfy readers see status, hostname and run ID/).waitFor()
   await alerts.getByText(/marked “Needs my deployment”/).waitFor()
-  const guide = await openHelp(page, alerts.getByRole('link', {name:'Docs'}), 'delivery.html#get-a-private-ntfy-alert')
+  const guide = await openHelp(page, alerts.getByRole('link', {name:'How to set up ntfy'}), 'delivery.html#get-a-private-ntfy-alert')
   await guide.getByText(/server hostname and an opaque run ID/).waitFor()
   await guide.close()
   assert.equal(await alerts.locator('input,textarea,select').count(), 0)

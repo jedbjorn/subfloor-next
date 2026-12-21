@@ -83,24 +83,22 @@ async function workspace() {
   await planning(page,shot)
   await skills(page,shot)
   await button('Settings').click()
-  // Check the canonical guide link and exercise the previews offline.
+  // Settings has one circled i for the manual. Exercise the guide previews offline.
   await serveDocs(page.context())
-  const guideLink = page.getByRole('link', {name:'Feature guide'})
+  const header = page.locator('.page-actions').filter({ has: page.locator('.help-link') })
+  const helpLink = page.getByRole('link', {name:'Subfloor help', exact:true})
+  assert.equal(await helpLink.getAttribute('href'), docsUrl('help/workspace.html'))
+  assert.equal(await helpLink.getAttribute('title'), 'Subfloor help')
+  assert.equal(await header.locator('a').count(), 1)
   const guideURL = docsUrl('guide/index.html')
-  assert.equal(await guideLink.getAttribute('href'), guideURL)
-  assert.equal(await guideLink.getAttribute('target'), '_blank')
-  assert.equal(await guideLink.getAttribute('rel'), 'noopener noreferrer')
-  const [guide] = await Promise.all([
-    page.context().waitForEvent('page', {timeout: 7500}),
-    guideLink.click()
-  ])
+  const guide = await browser.newPage()
+  await serveDocs(guide.context())
   try {
     guide.setDefaultTimeout(7500)
-    await guide.waitForURL(guideURL)
-    assert(await guide.evaluate(() => window.opener === null && !document.referrer))
+    await guide.goto(guideURL)
     if (githubMarkdown) {
       await guide.locator('main h1').waitFor()
-      console.log('✓ Settings opened the GitHub documentation directory')
+      console.log('✓ The GitHub documentation directory opens')
     } else {
       await guide.setViewportSize({width:390,height:844})
       const first = guide.locator('#guide figure').first()
@@ -111,7 +109,7 @@ async function workspace() {
       assert((await preview.evaluate(image => image.currentSrc)).startsWith(docsUrl('guide/')))
       await first.locator('figcaption button').nth(1).press('Enter')
       await guide.waitForFunction(() => document.querySelector('#guide figure')?.querySelectorAll('.shot img')[1]?.naturalWidth > 0)
-      console.log('✓ Settings opened the public guide and switched screenshots on a phone')
+      console.log('✓ Settings shows one circled i; the public guide switches screenshots on a phone')
     }
   } finally { await guide.close() }
   await button('Team').click()
