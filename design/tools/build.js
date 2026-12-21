@@ -142,25 +142,33 @@ write('lockup-compact-reversed.svg', compact({ fill: '#ffffff', warm: '#ffffff',
   console.log(JSON.stringify(pos));
 }
 // ---- status icons ------------------------------------------------------------------------
-// One file per icon, colours baked in for dark surfaces; the app uses the inline versions (assets/icons.js).
+// One file per status, colours baked in for dark surfaces; the pages use the inline versions (assets/icons.js).
+// A sign (needs you, blocked) is a solid shape with its mark cut out. Everything else is a 2 px line glyph.
+// count-*.svg are the same two signs with no mark: the header count sets its number over them in type.
 {
   const I = require(path.join(__dirname, '..', 'assets', 'icons.js'));
   const ICONS = path.join(OUT, 'icons');
   fs.mkdirSync(ICONS, { recursive: true });
   const tone = { settled: '#7c7c8a', quiet: '#9c9ca9', info: '#8ab9ff', warn: '#f5d04e', stop: '#ff8790', news: '#62d19b' };
-  const signs = { 'sign-you': ['#f5d04e', '#2b2000'], 'sign-warning': ['#f5d04e', '#2b2000'], 'sign-blocked': ['#ff7782', '#3a0810'] };
+  const signs = { warn: ['#f5d04e', '#2b2000'], stop: ['#ff7782', '#3a0810'] };
   const wrap = (inner, attrs) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" ${attrs}>${inner}</svg>\n`;
+  const made = [];
+  const put = (name, s) => { fs.writeFileSync(path.join(ICONS, name + '.svg'), s); made.push(name + '.svg'); };
   Object.keys(I.STATUS).forEach((name) => {
     const st = I.STATUS[name];
     if (st.icon === 'working') return;
-    if (signs[st.icon]) {
-      fs.writeFileSync(path.join(ICONS, name + '.svg'), wrap(I.SIGNS[st.icon]({ fill: signs[st.icon][0], on: signs[st.icon][1], rim: '' }), 'fill="none" role="img" aria-label="' + st.label + '"'));
+    if (st.level === 'attention') {
+      const c = signs[st.tone];
+      put(name, wrap(I.SIGNS[st.icon]({ fill: c[0], on: c[1], rim: '' }), 'fill="none" role="img" aria-label="' + st.label + '"'));
+      put('count-' + name, wrap(I.SIGNS['shape-' + st.shape]({ fill: c[0], rim: '' }), 'fill="none" role="img" aria-label="' + st.label + ', count"'));
     } else {
-      fs.writeFileSync(path.join(ICONS, name + '.svg'), wrap(I.GLYPHS[st.icon], 'fill="none" stroke="' + tone[st.tone] + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="' + st.label + '"'));
+      put(name, wrap(I.GLYPHS[st.icon], 'fill="none" stroke="' + tone[st.tone] + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="' + st.label + '"'));
     }
   });
-  fs.writeFileSync(path.join(ICONS, 'working.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Working">${B.flatMarkInner(C.flatDark)}</svg>\n`);
-  console.log(fs.readdirSync(ICONS).length + ' icons');
+  put('working', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Working">${B.flatMarkInner(C.flatDark)}</svg>\n`);
+  // nothing stale: a file here that no status asks for is removed
+  fs.readdirSync(ICONS).forEach((f) => { if (made.indexOf(f) < 0) fs.unlinkSync(path.join(ICONS, f)); });
+  console.log(made.length + ' icons');
 }
 fs.writeFileSync(path.join(__dirname, '..', 'assets', 'dims.js'), '/* written by tools/build.js: sizes of the lockups, in their own units */\nwindow.SF_DIMS = ' + JSON.stringify(dims) + ';\n');
 console.log(JSON.stringify(dims));
