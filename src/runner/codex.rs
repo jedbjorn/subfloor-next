@@ -34,6 +34,62 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
     }))
 }
 
+// Current catalog models run every tool, dynamic tools included, through
+// the code-mode host. With the host off, no tool call can succeed. The
+// feature flags no longer withhold delegation or question tools from these
+// models, so close those with their own switches.
+fn settings(questions: bool, delegation: bool) -> Vec<&'static str> {
+    let mut settings = vec![
+        "approval_policy=\"never\"",
+        "allow_login_shell=false",
+        "sandbox_workspace_write.network_access=false",
+        "sandbox_workspace_write.writable_roots=[]",
+        "sandbox_workspace_write.exclude_slash_tmp=true",
+        "sandbox_workspace_write.exclude_tmpdir_env_var=false",
+        "web_search=\"disabled\"",
+        "features.code_mode_host=true",
+        "features.shell_snapshot=false",
+        "features.hooks=false",
+        "features.apps=false",
+        "features.plugins=false",
+        "features.remote_control=false",
+        "features.memories=false",
+        "features.remote_plugin=false",
+        "agents.max_threads=5",
+        "agents.max_depth=1",
+    ];
+    settings.extend(if questions {
+        [
+            "features.default_mode_request_user_input=true",
+            "tools.experimental_request_user_input.enabled=true",
+        ]
+    } else {
+        [
+            "features.default_mode_request_user_input=false",
+            "tools.experimental_request_user_input.enabled=false",
+        ]
+    });
+    if !delegation {
+        settings.extend([
+            "features.multi_agent=false",
+            "features.multi_agent_v2=false",
+            "agents.enabled=false",
+        ]);
+    }
+    settings
+}
+
+// config/read reflects the merged launch settings. Fail closed if a profile
+// or CLI change leaves tools unreachable or delegation open.
+fn posture(config: &Value, delegation: bool) -> Result<()> {
+    ensure!(
+        config["features"]["code_mode_host"] != false
+            && (delegation || config["agents"]["enabled"] == false),
+        "Codex did not confirm the requested tool settings. Prompt withheld."
+    );
+    Ok(())
+}
+
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
     let feature = if job.isolated() || job.bot_pr || job.helpers().is_some() {
         None
@@ -46,41 +102,13 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
-    for setting in [
-        "approval_policy=\"never\"",
-        "allow_login_shell=false",
-        "sandbox_workspace_write.network_access=false",
-        "sandbox_workspace_write.writable_roots=[]",
-        "sandbox_workspace_write.exclude_slash_tmp=true",
-        "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-        "web_search=\"disabled\"",
-        "features.shell_snapshot=false",
-        "features.hooks=false",
-        "features.apps=false",
-        "features.plugins=false",
-        "features.remote_control=false",
-        "features.memories=false",
-        "features.remote_plugin=false",
-        if questions::enabled(job) {
-            "features.default_mode_request_user_input=true"
-        } else {
-            "features.default_mode_request_user_input=false"
-        },
-        "agents.max_threads=5",
-        "agents.max_depth=1",
-    ] {
+    for setting in settings(questions::enabled(job), feature.is_some()) {
         cmd.args(["-c", setting]);
     }
     if let Some(name) = feature {
         cmd.args(["--enable", name]);
         progress.note("Codex started with native delegation available (up to 5 helpers)");
     } else {
-        cmd.args([
-            "-c",
-            "features.multi_agent=false",
-            "-c",
-            "features.multi_agent_v2=false",
-        ]);
         progress.note("Codex started without native delegation");
     }
     if job.isolated() || job.bot_pr {
@@ -106,7 +134,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .map(|agent| agent.install(&mut cmd, scratch.path(), runtime.path()))
         .transpose()?;
     let session = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
-    let invocation = run(session, job, cwd, progress);
+    let invocation = run(session, job, cwd, progress, feature.is_some());
     if let (Some(agent), Some(dir)) = (&job.background, mailbox) {
         tokio::select! {
             result=invocation=>result,
@@ -235,7 +263,13 @@ fn sandbox(response: &Value, cwd: &Path, ask: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+async fn run(
+    mut server: Interactive,
+    job: &Job,
+    cwd: &Path,
+    progress: &Progress,
+    delegation: bool,
+) -> Result<Reply> {
     let isolated = job.isolated();
     let restricted = isolated || job.bot_pr;
     let helpers = job.helpers();
@@ -264,6 +298,7 @@ async fn run(mut server: Interactive, job: &Job, cwd: &Path, progress: &Progress
             config["config"].is_object(),
             "Cannot inspect Codex tool configuration"
         );
+        posture(&config["config"], delegation)?;
         if restricted {
             ensure!(
                 config["config"]["mcp_servers"].is_object(),
@@ -717,5 +752,36 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    // Codex 0.178 catalog models are code_mode_only. A disabled host made
+    // every tool fail, including the guide, helper and review tools.
+    #[test]
+    fn tools_stay_reachable_and_delegation_closes_when_off() {
+        for (questions, delegation) in [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let launch = settings(questions, delegation);
+            let mut cmd = Command::new("codex");
+            cmd.args(&launch);
+            inspection::restrict(&mut cmd);
+            let args: Vec<_> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_str().unwrap().to_owned())
+                .collect();
+            assert!(args.iter().any(|a| a == "features.code_mode_host=true"));
+            assert!(!args.iter().any(|a| a == "features.code_mode_host=false"));
+            assert_eq!(launch.contains(&"agents.enabled=false"), !delegation);
+            assert_eq!(
+                launch.contains(&"tools.experimental_request_user_input.enabled=false"),
+                !questions
+            );
+        }
+        let read = |host: Value, agents: Value| json!({"features":{"code_mode_host":host},"agents":{"enabled":agents}});
+        posture(&read(json!(true), json!(false)), false).unwrap();
+        posture(&read(json!(true), Value::Null), true).unwrap();
+        assert!(posture(&read(json!(false), json!(false)), false).is_err());
+        assert!(posture(&read(json!(true), Value::Null), false).is_err());
+        assert!(posture(&read(json!(true), json!(true)), false).is_err());
     }
 }

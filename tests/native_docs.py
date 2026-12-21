@@ -1,6 +1,7 @@
 """Installed Codex app-server with scripted local responses, via --native-docs."""
 import json
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import time
@@ -18,10 +19,58 @@ LIVE = f"[Live drive]({docs_url('help/admin.html#live-drive')})"
 MIXED = f"[Consult other models during a Build]({docs_url('help/models.html#consult-other-models-during-a-build')})"
 VM = "tailscale#let-devops-enroll-a-trusted-dev-machine"
 ADVICE = "Keep both operands."
+# Like every model in the account catalog, these run all tools through exec.
+CODE_MODE = ("local-ops", "local-review", "local-build")
+# Never reachable where Subfloor turns delegation or questions off.
+DELEGATION = {"collaboration", "list_agent_models"}
+CLOSED = DELEGATION | {"request_user_input_async", "message_user__request_user_input"}
+
+
+def catalog(slugs=CODE_MODE):
+    """Model metadata as codex-cli 0.178.0 reads it from the account's model list."""
+    return {"models": [{
+        "slug": slug, "display_name": slug, "description": "Fixture code-mode model",
+        "base_instructions": "You are a scripted test model.",
+        "default_reasoning_level": "medium",
+        "supported_reasoning_levels": [{"effort": "medium", "description": "Medium"}],
+        "shell_type": "unified_exec", "visibility": "list", "supported_in_api": True, "priority": 1,
+        "availability_nux": None, "upgrade": None, "support_verbosity": False, "default_verbosity": None,
+        "apply_patch_tool_type": "freeform", "truncation_policy": {"mode": "tokens", "limit": 10000},
+        "experimental_supported_tools": ["request_user_input_async", "send_message_to_user_async", "clock",
+                                         "multi_agent_v2_in_code_mode"],
+        "supports_search_tool": True, "use_responses_lite": True, "context_window": 272000,
+        "tool_mode": "code_mode_only", "multi_agent_version": "v2",
+    } for slug in slugs]}
 
 
 def outputs(body):
-    return {i["call_id"]: i["output"] for i in body["input"] if i.get("type") == "function_call_output"}
+    found = {}
+    for i in body["input"]:
+        if i.get("type") == "function_call_output":
+            found[i["call_id"]] = i["output"]
+        elif i.get("type") == "custom_tool_call_output":
+            # exec reports its status first, then each text() value.
+            # A failure such as a disabled code-mode host is a plain string.
+            items = i["output"]
+            found[i["call_id"]] = items if isinstance(items, str) else "".join(x["text"] for x in items[1:])
+    return found
+
+
+def tools(body):
+    """Tool names the model can call, directly or from exec, as the installed CLI offers them."""
+    listed = list(body.get("tools", []))
+    for item in body["input"]:
+        if item.get("type") == "additional_tools":
+            listed += item["tools"]
+    names = set()
+    for tool in listed:
+        if tool.get("type") == "namespace" and tool["name"] == "functions":
+            listed += tool["tools"]
+            continue
+        names.add(tool.get("name"))
+        if tool.get("name") == "exec":
+            names |= set(re.findall(r"^### `([^`]+)`$", tool["description"], re.M))
+    return names - {"DeferredToolPlaceholder", "message_user"}
 
 
 def respond(handler, body, api):
@@ -29,11 +78,18 @@ def respond(handler, body, api):
     reply = api["codex_reply"]
     results = outputs(body)
 
-    def call(key, query):
-        return reply(handler, {"type": "function_call", "name": TOOL, "call_id": key,
-                               "id": "fc_" + key, "arguments": json.dumps({"query": query})})
-
     model = body["model"]
+
+    def use(key, name, arguments):
+        if model in CODE_MODE:
+            return reply(handler, {"type": "custom_tool_call", "name": "exec", "call_id": key, "id": "ctc_" + key,
+                                   "status": "completed", "input": f"text(await tools.{name}({json.dumps(arguments)}));"})
+        return reply(handler, {"type": "function_call", "name": name, "call_id": key,
+                               "id": "fc_" + key, "arguments": json.dumps(arguments)})
+
+    def call(key, query):
+        return use(key, TOOL, {"query": query})
+
     if model == "local-ops":
         if not results:
             return call("machine", VM)
@@ -44,9 +100,8 @@ def respond(handler, body, api):
         if not results:
             return call("build", "models#consult-other-models-during-a-build")
         if "consult" not in results:
-            return reply(handler, {"type": "function_call", "name": "consult_helper", "call_id": "consult",
-                "id": "fc_consult", "arguments": json.dumps({"workload": "quick",
-                    "brief": "What should the subtraction preserve?", "snippet": "a - b"})})
+            return use("consult", "consult_helper", {"workload": "quick",
+                       "brief": "What should the subtraction preserve?", "snippet": "a - b"})
         answer = "Left the implementation unchanged."
     elif model == "local-review":
         if not results:
@@ -78,9 +133,6 @@ def exercise(h, root):
         data = (root.parent / "codex/calls").read_text().splitlines()
         return [c for c in map(json.loads, data) if c["model"] == model]
 
-    def tools(body):
-        return {t["name"] for t in body["tools"]} - {"DeferredToolPlaceholder", "message_user"}
-
     def check(body, key, topic):
         expected = subprocess.check_output(["scripts/subfloor", "cli", "docs", topic],
                                            env=h.env, text=True).rstrip()
@@ -105,9 +157,10 @@ def exercise(h, root):
     assert row["status"] == "complete" and row["answer"].startswith("Advice only"), row
     assert not h.request("state")["projects"] and not list((h.state / "worktrees").iterdir())
     first, after = calls("local-ops")
-    assert tools(first) == tools(after) == {TOOL}
+    assert tools(first) == tools(after) and TOOL in tools(first)
+    assert not tools(first) & (CLOSED | {"shell", "exec_command", "shell_command", "write_stdin"})
     check(after, "machine", VM)
-    print("✓ Private DevOps read a shipped guide with no project, shell or delegation", flush=True)
+    print("✓ Private DevOps read a shipped guide through code mode with no project, shell or delegation", flush=True)
 
     project = h.request("projects", {"name": "Calculator", "path": str(root), "verify": "grep 'a - b' calculator.py"})
     url = "projects/" + project["id"]
@@ -150,7 +203,8 @@ def exercise(h, root):
         "reviewer": {"workload": "big", **lead("local-review")}, "repairs": 0,
     }), "blocked", timeout=50)
     build, manual, advised = calls("local-build")
-    assert {TOOL, "consult_helper"} <= tools(build) and "collaboration" not in tools(build)
+    # This Build accepts questions. Mixed helpers replace native delegation.
+    assert {TOOL, "consult_helper"} <= tools(build) and not tools(build) & DELEGATION
     check(manual, "build", "models#consult-other-models-during-a-build")
     child, = calls("local-helper")
     assert not tools(child) and TOOL not in str(child) and MIXED not in str(child)
@@ -158,8 +212,9 @@ def exercise(h, root):
     receipt, = run["mixed_helpers"]["calls"]
     assert receipt["status"] == "complete" and not run["jobs"] and not run["diff"]
     review, verdict = calls("local-review")
-    assert tools(review) == {TOOL, "shell"}
+    assert {TOOL, "shell"} <= tools(review)
+    assert not tools(review) & (CLOSED | {"exec_command", "shell_command", "write_stdin", "view_image"})
     check(verdict, "review", "admin#live-drive")
     attempt, = run["delivery"]["rounds"]
     assert attempt["check"] == "passed" and "did not inspect" in attempt["gaps"]
-    print("✓ Mixed lead used docs and one text-only helper. A guide read alone could not verify an unchanged candidate", flush=True)
+    print("✓ Code-mode lead used docs and one text-only helper. A guide read alone could not verify an unchanged candidate", flush=True)

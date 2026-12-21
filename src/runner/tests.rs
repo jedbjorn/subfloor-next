@@ -118,6 +118,17 @@ async fn ask_reads_source_then_conversation_without_verifying() {
 #[tokio::test]
 #[ignore = "requires installed Codex, unshare and iproute2"]
 async fn native_bot_repair_boundaries() {
+    bot_repair(false).await;
+}
+
+// Current catalog models call the host shell and apply_patch through exec.
+#[tokio::test]
+#[ignore = "requires installed Codex, unshare and iproute2"]
+async fn native_bot_repair_in_code_mode() {
+    bot_repair(true).await;
+}
+
+async fn bot_repair(code_mode: bool) {
     let f = Fixture::new();
     let mut job = f.job("build", "Repair the sample by editing app.txt.", None);
     fs::write(job.repo.join("package.json"), "{}").unwrap();
@@ -126,6 +137,9 @@ async fn native_bot_repair_boundaries() {
     let home = f.0.path().join("operator");
     fs::create_dir_all(home.join(".codex")).unwrap();
     fs::write(home.join("native-bot-repair"), "").unwrap();
+    if code_mode {
+        fs::write(home.join("native-code-mode"), "gpt-5.5").unwrap();
+    }
     symlink(
         std::env::current_dir().unwrap().join("tests"),
         home.join("tests"),
