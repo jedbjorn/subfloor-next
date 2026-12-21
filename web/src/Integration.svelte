@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, Status } from './lib/ui'
+  import { Button, Field, Status, Stop } from './lib/ui'
   import { integrationState } from './statusMap'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, ApiError, timestamp } from './api'
@@ -125,9 +125,7 @@
           <time class="dim small" datetime={when}>{timestamp(when, true)}</time>
         </div>
         {#if active}
-          <Button variant="danger" size="field" disabled={pending || latest.cancel_requested} onclick={() => submit('cancel')}>
-            {latest.cancel_requested ? 'Stopping…' : 'Cancel check'}
-          </Button>
+          <Stop size="field" label="Cancel check" stopping={latest.cancel_requested} disabled={pending} onclick={() => submit('cancel')}/>
         {:else}
           <Button size="field" onclick={() => refresh(true)}>Check again</Button>
         {/if}

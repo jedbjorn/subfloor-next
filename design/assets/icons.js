@@ -41,9 +41,14 @@
     asterisk: '<path d="M12 4.5v15M5.5 8.25l13 7.5M18.5 8.25l-13 7.5"/>',
     // send, on the round pill
     'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    // stop a run, on the stop pill: the one solid control glyph, a square in the words' own colour.
+    // Never red, and never the stop sign: that is a status (blocked)
+    stop: '<rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" stroke="none"/>',
     // overlay controls
     'chevron-left': '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
     'chevron-right': '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
+    // the picker's closed state
+    'chevron-down': '<path d="M5.5 9.5L12 16l6.5-6.5"/>',
     expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
     file: '<path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M13 3v6h6"/>',

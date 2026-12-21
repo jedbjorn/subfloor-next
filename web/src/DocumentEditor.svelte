@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Users from '@lucide/svelte/icons/users'
-  import RecordPicker from './RecordPicker.svelte'
   import { documentLabel, featureLabel } from './references'
   import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
@@ -9,7 +8,7 @@
   import { featureFor, openDoc } from './planView'
   import { workspace as ws } from './workspace.svelte'
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
-  import { Button, Checkbox, Segmented } from './lib/ui'
+  import { Button, Checkbox, Picker, Segmented } from './lib/ui'
 
   let { doc, restore, source, feature, close, saved }: {
     doc?: SavedDoc
@@ -100,10 +99,10 @@
       </div>
       <div class="row wrap">
         <div class="grow">
-          <RecordPicker label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'No linked feature'}>
+          <Picker wrap label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'No linked feature'}>
             <option value="">No linked feature</option>
             {#each ws.plan.features as f}<option value={f.id}>{featureLabel(f)}</option>{/each}
-          </RecordPicker>
+          </Picker>
         </div>
         <Segmented label="Markdown editor">
           <button type="button" aria-pressed={!preview} onclick={() => preview = false}>Write</button>
