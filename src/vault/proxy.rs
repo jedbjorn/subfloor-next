@@ -666,7 +666,7 @@ pub(crate) async fn start(state: &Path, daemon_port: u16) -> anyhow::Result<()> 
 }
 
 /// The daemon's own TCP port, which no upstream or probe may target.
-pub(super) fn daemon_port() -> u16 {
+pub(crate) fn daemon_port() -> u16 {
     PROXY.get().map_or(0, |(p, _)| p.daemon_port)
 }
 
