@@ -63,6 +63,8 @@
   --mark-1: #a9cdff;
   --mark-2: #6ea8fe;
   --mark-3: #f47b37;
+  /* NEXT in the wordmark: sunset, at every size. */
+  --next: #f47b37;
   /* Names from before the design system. Same roles, system values. */
   --rail: var(--canvas);
   --edge: var(--line-2);
@@ -370,6 +372,7 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--blue
   --mark-1: #6ea2f6;
   --mark-2: #2f6fde;
   --mark-3: #e56420;
+  --next: #d2551a;
   --rail: var(--well);
   --selection: color-mix(in srgb, var(--blue) 9%, var(--panel));
   --blue-edge: color-mix(in srgb, var(--blue) 28%, var(--panel));
