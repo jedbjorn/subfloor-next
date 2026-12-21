@@ -27,6 +27,13 @@ def message(text, kind="agent_message_chunk"):
         "sessionUpdate": kind, "content": {"type": "text", "text": text}}})
 
 
+def retry(attempt, clear=True):
+    for value in ({"attempt": attempt, "nextRetryAt": "2026-12-21T07:51:24.206Z",
+                   "error": {"type": "provider.transport", "message": key}}, None)[:2 if clear else 1]:
+        send(method="session/update", params={"sessionId": session, "update": {
+            "sessionUpdate": "session_info_update", "_meta": {"opencode/retry": value}}})
+
+
 def reject(frame):
     send(id=frame["id"], error={"code": -32603, "message": key})
     sys.exit(0)
@@ -161,6 +168,19 @@ while True:
         continue
     if "mock failure" in request:
         reject(frame)
+    # Frames recorded from OpenCode 2.6.3 (placeholder text, hostile provider messages).
+    if "reject the key" in request:
+        send(id=frame["id"], error={"code": -32000, "data": {}, "message": "Authentication required: " + key})
+        sys.exit(0)
+    if "provider is down" in request:
+        retry(2)
+        retry(3)
+        send(id=frame["id"], error={"code": -32603, "message": "Internal error: " + key,
+                                    "data": {"service": "session", "errorName": "provider.transport"}})
+        sys.exit(0)
+    if "retry then answer" in request:
+        retry(2, clear=False)
+        time.sleep(3)
     if "Choose two chart series" in request:
         questions(request)
     if "test unsupported permission" in request:
@@ -188,5 +208,7 @@ while True:
         answer = "OpenCode checked the calculator."
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
+    if "cached usage" in request:
+        usage = {"inputTokens": 857, "outputTokens": 716, "totalTokens": 10021, "cachedReadTokens": 8448}
     reply(frame, stopReason="end_turn", usage=usage if "missing usage" not in request else None)
     break

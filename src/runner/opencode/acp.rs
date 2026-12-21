@@ -171,10 +171,253 @@ pub(super) async fn connect(
     Ok(sid)
 }
 
+/// Fixed operator messages for the few OpenCode failures observed in real
+/// 2.6.3 runs, keyed on (JSON-RPC code, `data.errorName`). Only values from
+/// our own configuration are interpolated. Provider text is never forwarded.
+fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<String> {
+    let error = frame["error"].as_object().filter(|_| {
+        frame["jsonrpc"] == "2.0" && frame["id"] == id && frame.get("method").is_none()
+    })?;
+    let name = error.get("data").and_then(|d| d["errorName"].as_str());
+    let alias = model.split_once('/').map_or(model, |(alias, _)| alias);
+    match (error.get("code")?.as_i64()?, name) {
+        // ACP AUTH_REQUIRED. OpenCode sends it with empty data for a bad key.
+        (-32000, None) => Some(format!(
+            "The provider rejected the API key. Check the saved key for {alias}"
+        )),
+        (-32603, Some("provider.transport")) if !host.is_empty() => Some(format!(
+            "Could not reach {host} after repeated retries. Check the base URL and that the provider is online"
+        )),
+        _ => None,
+    }
+}
+
+/// The host of our own configured base URL, for operator messages.
+pub(super) fn host(base_url: &str) -> String {
+    reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Sum the observed, bounded token counts of every prompt in this turn,
+/// including prompts cancelled by a correction. Missing fields stay null.
+fn spend(total: &mut Value, usage: &Value) {
+    for key in [
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "cachedReadTokens",
+    ] {
+        if let Some(n) = usage[key].as_i64().filter(|n| (0..1 << 40).contains(n)) {
+            total[key] = json!(total[key].as_i64().unwrap_or(0).saturating_add(n));
+        }
+    }
+}
+
+#[cfg(test)]
+mod replay {
+    //! Trimmed copies of real OpenCode 2.6.3 frames. Text is placeholder only.
+    use super::*;
+    use crate::runner::Activity;
+
+    const SECRET: &str = "sk-fake-secret and the operator prompt";
+
+    fn fail(code: i64, data: Value, message: &str) -> Value {
+        json!({"jsonrpc":"2.0","id":4,"error":{"code":code,"message":message,"data":data}})
+    }
+
+    fn explain(frame: &Value) -> String {
+        let generic = "generic";
+        result(
+            frame,
+            4,
+            provider_error(frame, 4, "demo/calc", "api.example.test")
+                .as_deref()
+                .unwrap_or(generic),
+        )
+        .unwrap_err()
+        .to_string()
+    }
+
+    #[test]
+    fn recorded_errors_map_to_fixed_messages() {
+        let bad_key = fail(
+            -32000,
+            json!({}),
+            "Authentication required: provider authentication required",
+        );
+        assert_eq!(
+            explain(&bad_key),
+            "The provider rejected the API key. Check the saved key for demo"
+        );
+        let transport = fail(
+            -32603,
+            json!({"service":"session","errorName":"provider.transport"}),
+            "Internal error: ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+        );
+        assert_eq!(
+            explain(&transport),
+            "Could not reach api.example.test after repeated retries. Check the base URL and that the provider is online"
+        );
+    }
+
+    #[test]
+    fn provider_text_never_leaks_and_unknown_errors_stay_generic() {
+        let hostile = [
+            fail(-32000, json!({}), SECRET),
+            fail(-32000, json!({"detail":SECRET}), SECRET),
+            fail(
+                -32603,
+                json!({"errorName":"provider.transport","detail":SECRET}),
+                SECRET,
+            ),
+            fail(
+                -32603,
+                json!({"errorName":"provider.unknown","detail":SECRET}),
+                SECRET,
+            ),
+            fail(-32603, json!({"errorName":SECRET}), SECRET),
+            fail(-32000, json!({"errorName":"provider.transport"}), SECRET),
+            fail(-32603, json!({}), SECRET),
+            fail(-32602, json!(null), SECRET),
+            json!({"jsonrpc":"2.0","id":4,"error":{"code":"-32000","message":SECRET}}),
+        ];
+        for frame in &hostile {
+            let said = explain(frame);
+            assert!(
+                !said.contains("sk-fake") && !said.contains("prompt"),
+                "{said}"
+            );
+        }
+        assert_eq!(explain(&hostile[3]), "generic");
+        assert_eq!(explain(&hostile[5]), "generic");
+        assert_eq!(explain(&hostile[7]), "generic");
+        // Another request's error or a server request is never explained here.
+        let other = fail(-32000, json!({}), SECRET);
+        assert!(provider_error(&other, 5, "demo/calc", "h").is_none());
+        let mut call = other.clone();
+        call["method"] = json!("elicitation/create");
+        assert!(provider_error(&call, 4, "demo/calc", "h").is_none());
+        assert!(
+            provider_error(
+                &fail(-32603, json!({"errorName":"provider.transport"}), ""),
+                4,
+                "demo/calc",
+                ""
+            )
+            .is_none()
+        );
+        assert_eq!(host("http://127.0.0.1:12345/v1"), "127.0.0.1");
+        assert_eq!(host("https://ollama.com/v1"), "ollama.com");
+    }
+
+    fn info(retry: Value) -> Value {
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses_1",
+            "update":{"sessionUpdate":"session_info_update","_meta":{"opencode/retry":retry}}}})
+    }
+
+    fn retry(attempt: Value) -> Value {
+        info(
+            json!({"attempt":attempt,"nextRetryAt":"2026-12-21T07:51:24.206Z",
+            "error":{"type":"provider.transport","message":SECRET}}),
+        )
+    }
+
+    #[test]
+    fn retry_frames_become_fixed_progress_lines() {
+        let (channel, mut events) = tokio::sync::mpsc::channel(32);
+        let progress = Progress {
+            channel,
+            readings: Default::default(),
+            count: Default::default(),
+        };
+        let mut answer = Answer::default();
+        let mut feed = |frame: Value| {
+            answer
+                .update(&frame, "ses_1", "demo/calc", &progress)
+                .unwrap()
+        };
+        for frame in [
+            retry(json!(2)),
+            info(Value::Null),
+            retry(json!(3)),
+            info(Value::Null),
+            retry(json!(0)),
+            retry(json!(101)),
+            retry(json!("5")),
+            retry(json!(-1)),
+            retry(json!(1.5)),
+            retry(json!(11)),
+            // A retry in a child session or with a stale null is not ours.
+            json!({"method":"session/update","params":{"sessionId":"ses_2","update":
+                {"sessionUpdate":"session_info_update","_meta":{"opencode/retry":{"attempt":9}}}}}),
+            json!({"method":"session/update","params":{"sessionId":"ses_1","update":
+                {"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"ok"}}}}),
+            info(Value::Null),
+        ] {
+            feed(frame);
+        }
+        let mut lines = vec![];
+        while let Ok(event) = events.try_recv() {
+            match event {
+                Activity::Stage(line) => lines.push(line),
+                Activity::Message(_) | Activity::Check(_) => {}
+            }
+        }
+        assert_eq!(
+            lines,
+            [
+                "Provider not responding, retry 2",
+                "OpenCode is retrying the provider request",
+                "Provider not responding, retry 3",
+                "OpenCode is retrying the provider request",
+                "OpenCode is retrying the provider request",
+                "OpenCode is retrying the provider request",
+                "OpenCode is retrying the provider request",
+                "OpenCode is retrying the provider request",
+                "OpenCode is retrying the provider request",
+                "Provider not responding, retry 11",
+                "OpenCode is working"
+            ]
+        );
+        assert!(lines.iter().all(|l| !l.contains("sk-fake")));
+    }
+
+    #[test]
+    fn real_usage_is_summed_across_prompts() {
+        let mut total = Value::Null;
+        spend(
+            &mut total,
+            &json!({"inputTokens":857,"outputTokens":716,"totalTokens":10021,"cachedReadTokens":8448}),
+        );
+        assert_eq!(
+            total,
+            json!({"inputTokens":857,"outputTokens":716,"totalTokens":10021,"cachedReadTokens":8448})
+        );
+        // A later prompt without cache hits or with hostile values changes only valid fields.
+        spend(
+            &mut total,
+            &json!({"inputTokens":3,"outputTokens":-4,"totalTokens":"9","other":SECRET,
+            "cachedReadTokens":9223372036854775807_i64}),
+        );
+        assert_eq!(
+            total,
+            json!({"inputTokens":860,"outputTokens":716,"totalTokens":10021,"cachedReadTokens":8448})
+        );
+        let mut none = Value::Null;
+        spend(&mut none, &Value::Null);
+        assert!(none.is_null());
+        let t = crate::models::Telemetry::opencode("demo/calc", &total);
+        assert_eq!(t.token_counts(), (Some(860), Some(716)));
+    }
+}
+
 #[derive(Default)]
 struct Answer {
     message: Option<String>,
     text: String,
+    retrying: bool,
 }
 
 impl Answer {
@@ -188,7 +431,33 @@ impl Answer {
         {
             return Ok(());
         }
-        match update["sessionUpdate"].as_str() {
+        let kind = update["sessionUpdate"].as_str();
+        if self.retrying
+            && matches!(
+                kind,
+                Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call")
+            )
+        {
+            self.retrying = false;
+            progress.stage("OpenCode is working");
+        }
+        match kind {
+            // Only the attempt number is shown. The retry error text is ignored.
+            Some("session_info_update") if update["_meta"].get("opencode/retry").is_some() => {
+                match update["_meta"]["opencode/retry"]["attempt"]
+                    .as_u64()
+                    .filter(|n| (1..=100).contains(n))
+                {
+                    Some(n) => {
+                        self.retrying = true;
+                        progress.stage(&format!("Provider not responding, retry {n}"));
+                    }
+                    None if self.retrying => {
+                        progress.stage("OpenCode is retrying the provider request");
+                    }
+                    None => {}
+                }
+            }
             Some("config_option_update") => selected(&update["configOptions"], model)?,
             Some("tool_call") => {
                 if update["name"] != "question" {
@@ -223,6 +492,7 @@ pub(super) async fn prompt(
     cli: &mut Interactive,
     sid: &str,
     model: &str,
+    host: &str,
     job: &Job,
     progress: &Progress,
 ) -> Result<(String, Value)> {
@@ -230,6 +500,7 @@ pub(super) async fn prompt(
     let mut id = 4;
     let mut current: Option<steering::Input> = None;
     let mut forms = Forms::default();
+    let mut usage = Value::Null;
     loop {
         // Never expose typed input as an ACP slash command.
         let prompt = match &current {
@@ -282,12 +553,16 @@ pub(super) async fn prompt(
                     .await?;
                 continue;
             }
+            let known = provider_error(&frame, id, model, host);
             if let Some(r) = result(
                 &frame,
                 id,
-                "OpenCode could not complete the prompt. Check the manual API, key and model",
+                known.as_deref().unwrap_or(
+                    "OpenCode could not complete the prompt. Check the manual API, key and model",
+                ),
             )? {
                 forms.withdraw(job).await?;
+                spend(&mut usage, &r["usage"]);
                 break r;
             }
             forms.update(job, &frame, sid).await?;
@@ -332,7 +607,7 @@ pub(super) async fn prompt(
             !answer.text.trim().is_empty(),
             "OpenCode completed without a final answer"
         );
-        return Ok((answer.text, response["usage"].clone()));
+        return Ok((answer.text, usage));
     }
 }
 

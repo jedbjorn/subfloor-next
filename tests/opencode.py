@@ -136,6 +136,18 @@ def check(h, project, fresh):
     assert usage()["usage"]["output_tokens"] is None
     failed = wait(launch("mock failure"), "failed")
     assert not failed["answer"] and "fixture-private" not in json.dumps(failed)
+    # Real OpenCode failures get fixed messages. Hostile provider text never reaches the operator.
+    cached = wait(launch("cached usage"), "complete")
+    observed = usage()["usage"]
+    assert (observed["input_tokens"], observed["cached_input_tokens"], observed["output_tokens"]) == (857, 8448, 716)
+    bad = wait(launch("reject the key"), "failed")
+    assert "rejected the API key" in bad["progress"] and "demo" in bad["progress"]
+    assert not bad["answer"] and "fixture-private" not in json.dumps(bad)
+    down = wait(launch("provider is down"), "failed")
+    assert "Could not reach 127.0.0.1" in down["progress"] and "fixture-private" not in json.dumps(down)
+    waiting = launch("retry then answer")
+    h.await_input(waiting, lambda r: "Provider not responding, retry 2" in r["progress"])
+    assert wait(waiting, "complete")["answer"] == "OpenCode checked the calculator."
     broken = wait(launch("reject next resume"), "complete")
     refused = wait(launch("Continue", conversation_id=broken["conversation_id"]), "failed")
     assert "resume" in refused["progress"] and not refused["answer"] and not session(refused)
