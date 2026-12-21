@@ -117,7 +117,7 @@ Check what this project still needs before I can drive the checkout flow.
 
 All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section of the public Subfloor Next documentation. This works from a shared server as well as a local installation, without a GitHub account. The app supplies only the manual destination, without project records or account information. Project **Docs** holds your own specs and records separately. Looking up instructions grants no new access.
 
-In new Codex sessions, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. With Claude Code, OpenCode or an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
+In new Codex sessions and in Claude Code, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. With OpenCode or an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
 
 From the Linux installation directory you can read the manual without signing in, starting the server, accessing the internet or spending model usage.
 
@@ -209,7 +209,7 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 
 Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
 
-PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version only Codex leads can. A lead starts at most 3 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. After this update, an open Codex chat starts one fresh session on its next turn, with the chat history replayed.
+PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex and Claude Code leads can. A lead starts at most 3 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
 
 ## Appearance and motion
 
