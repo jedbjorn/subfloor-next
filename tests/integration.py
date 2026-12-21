@@ -561,16 +561,17 @@ printf '%s\\n' "$@" > "$0.args"
         time.sleep(.05)
     assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-claude"),"auth","login"]
     # A near sign-in expiry is reported as unix seconds; unknown stays null.
-    config=Path(os.environ["HOME"])/".claude"
-    config.mkdir(exist_ok=True)
-    assert request("connections")["claude_expires"] is None
-    soon=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=3)
-    (config/"fixture-expires").write_text(soon.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
-    status=request("connections")
-    assert status["claude"]=="connected" and abs(status["claude_expires"]-soon.timestamp())<2, status
-    (config/"fixture-expires").write_text("not a time")
-    assert request("connections")["claude_expires"] is None
-    (config/"fixture-expires").unlink()
+    config=Path(env["CLAUDE_CONFIG_DIR"])
+    try:
+        assert request("connections")["claude_expires"] is None
+        soon=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=3)
+        (config/"fixture-expires").write_text(soon.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+        status=request("connections")
+        assert status["claude"]=="connected" and abs(status["claude_expires"]-soon.timestamp())<2, status
+        (config/"fixture-expires").write_text("not a time")
+        assert request("connections")["claude_expires"] is None
+    finally:
+        (config/"fixture-expires").unlink(missing_ok=True)
     guest=request(url+"/runs",{"prompt":"First user request","kind":"ask"},remote=USER)
     for _ in range(65):
         run=request("state?conversation="+guest["conversation_id"],remote=USER)["runs"][-1]
@@ -1339,6 +1340,10 @@ if __name__=="__main__":
         env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
         env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
+        # Never the operator's real Claude config: the fixture login state lives here.
+        claude_config=Path(tmp)/"claude-config"
+        claude_config.mkdir()
+        env["CLAUDE_CONFIG_DIR"]=os.environ["CLAUDE_CONFIG_DIR"]=str(claude_config)
         if "--reviewed-upgrade" in sys.argv:
             from upgrade_review import previous_codex
             env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools"))
