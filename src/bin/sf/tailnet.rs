@@ -85,8 +85,9 @@ fn confirm(address: &str, login: &str) -> Result<()> {
     Ok(())
 }
 
-/// Runs one `tailscale serve` command; a refusal names the command to retry with sudo.
-async fn tailscale(args: &[String]) -> Result<()> {
+/// Runs one `tailscale serve` command; a refusal names the command to retry
+/// with sudo, then `then` (what to do after it).
+async fn tailscale(args: &[String], then: &str) -> Result<()> {
     let binary = std::env::var_os("SF_TAILSCALE")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -112,11 +113,9 @@ async fn tailscale(args: &[String]) -> Result<()> {
     let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
     let said = said.trim();
     if said.is_empty() {
-        bail!(
-            "Tailscale refused the route.\nTry: sudo tailscale {shown}\nThen run this command again."
-        );
+        bail!("Tailscale refused the route.\nTry: sudo tailscale {shown}{then}");
     }
-    bail!("{said}\nTry: sudo tailscale {shown}\nThen run this command again.")
+    bail!("{said}\nTry: sudo tailscale {shown}{then}")
 }
 
 /// Runs the exact Serve command Subfloor shows in Settings → Connections.
@@ -125,12 +124,14 @@ async fn route(route: &str, port: u16) -> Result<()> {
         .into_iter()
         .chain(https(port))
         .chain([route.to_owned()]);
-    tailscale(&args.collect::<Vec<_>>()).await
+    let again = "\nThen run this command again.";
+    tailscale(&args.collect::<Vec<_>>(), again).await
 }
 
 /// Removes only this server's route; `off` on one port leaves the others alone.
 async fn unroute(port: u16) -> Result<()> {
-    tailscale(&["serve".into(), format!("--https={port}"), "off".into()]).await
+    let args = ["serve".into(), format!("--https={port}"), "off".into()];
+    tailscale(&args, "").await
 }
 
 impl Command {
