@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def links(tree):
     seen = 0
-    for path in (tree / "README.md", tree / "desktop/README.md", *(tree / "docs").rglob("*.md")):
+    for path in (tree / "README.md", tree / "INSTALL.md", tree / "desktop/README.md", *(tree / "docs").rglob("*.md")):
         for raw in re.findall(r"\[[^\[\]\n]+\]\(([^)\n]+)\)", path.read_text()):
             if raw.startswith(("http://", "https://", "mailto:")):
                 continue
@@ -125,7 +125,7 @@ def contents(tree):
         if not path.is_file():
             continue
         relative = path.relative_to(tree)
-        assert relative.parts[0] in ("web", "scripts", "bin", "sc", "README.md", "LICENSE", "NOTICE",
+        assert relative.parts[0] in ("web", "scripts", "bin", "sc", "README.md", "INSTALL.md", "LICENSE", "NOTICE",
                                      "THIRD_PARTY_NOTICES.txt", "docs", "desktop"), path
         source = ROOT / relative
         if path.parent == tree / "bin":
