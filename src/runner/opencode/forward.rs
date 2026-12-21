@@ -1,8 +1,10 @@
-//! The OpenCode sandbox entrypoint. OpenCode runs without a network: this
-//! process listens on `127.0.0.1:SANDBOX_PORT` inside the sandbox's own
-//! network namespace and copies each accepted connection's bytes, unchanged
-//! and in both directions, to the key proxy's unix socket bound into the
-//! sandbox. Then it starts OpenCode as its child and exits with its status.
+//! The sandbox entrypoint for OpenCode and research runs. The harness runs
+//! without a network: this process listens on one or more loopback ports
+//! inside the sandbox's own network namespace and copies each accepted
+//! connection's bytes, unchanged and in both directions, to the unix socket
+//! paired with that port (the key proxy's by default, the research egress
+//! proxy's for research runs). Then it starts the harness as its child and
+//! exits with its status.
 //!
 //! It holds no credential, parses nothing and knows nothing about the vault:
 //! the proxy checks every request. It uses only blocking std I/O so it never
@@ -11,6 +13,7 @@ use std::{
     io,
     net::{Shutdown, TcpListener, TcpStream},
     os::unix::{net::UnixStream, process::ExitStatusExt},
+    path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicI32, AtomicUsize, Ordering},
     thread,
@@ -20,8 +23,10 @@ use std::{
 pub(crate) const ARG: &str = "opencode-forward";
 /// Where the sandbox binds the key proxy's socket.
 pub(crate) const SOCKET: &str = "/run/subfloor/proxy.sock";
-/// More than OpenCode ever opens at once; each costs two threads.
+/// More than a harness ever opens at once; each costs two threads.
 const MAX_OPEN: usize = 64;
+/// Port/socket pairs one forwarder relays.
+const MAX_PAIRS: usize = 4;
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -41,9 +46,9 @@ fn pump(mut from: impl io::Read, mut to: impl io::Write, done: impl FnOnce()) {
     done();
 }
 
-fn carry(tcp: TcpStream) {
-    let Ok(unix) = UnixStream::connect(SOCKET) else {
-        // Closing the connection is OpenCode's transport error.
+fn carry(tcp: TcpStream, socket: &Path) {
+    let Ok(unix) = UnixStream::connect(socket) else {
+        // Closing the connection is the harness's transport error.
         return;
     };
     let (Ok(tcp_in), Ok(unix_in)) = (tcp.try_clone(), unix.try_clone()) else {
@@ -60,14 +65,14 @@ fn carry(tcp: TcpStream) {
     let _ = upstream.join();
 }
 
-fn serve(listener: TcpListener) {
+fn serve(listener: TcpListener, socket: &'static Path) {
     for tcp in listener.incoming().flatten() {
         if OPEN.fetch_add(1, Ordering::SeqCst) >= MAX_OPEN {
             OPEN.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
         let spawned = thread::Builder::new().stack_size(64 * 1024).spawn(move || {
-            carry(tcp);
+            carry(tcp, socket);
             OPEN.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
@@ -76,33 +81,56 @@ fn serve(listener: TcpListener) {
     }
 }
 
-/// `subfloord opencode-forward <port> -- <program> [args...]`. Returns the
-/// process exit code. Errors go to stderr as fixed text.
+/// One `<port>` (relayed to `SOCKET`) or `<port>=<absolute socket path>`.
+fn pair(arg: &str) -> Option<(u16, &str)> {
+    let (port, socket) = arg.split_once('=').unwrap_or((arg, SOCKET));
+    let port = port.parse::<u16>().ok().filter(|p| *p != 0)?;
+    (socket.starts_with('/') && !socket.contains('\0')).then_some((port, socket))
+}
+
+/// The pairs before `--`, or None when the arguments are malformed.
+fn pairs(args: &[String]) -> Option<(Vec<(u16, &str)>, &[String])> {
+    let split = args.iter().position(|a| a == "--")?;
+    let (head, tail) = (&args[..split], &args[split + 1..]);
+    let list: Vec<(u16, &str)> = head.iter().map(|a| pair(a)).collect::<Option<_>>()?;
+    let mut ports: Vec<u16> = list.iter().map(|(p, _)| *p).collect();
+    ports.sort_unstable();
+    ports.dedup();
+    let ok = !list.is_empty() && list.len() <= MAX_PAIRS && ports.len() == list.len();
+    (ok && !tail.is_empty()).then_some((list, tail))
+}
+
+/// `subfloord opencode-forward <port>[=<socket>]... -- <program> [args...]`.
+/// A bare port relays to `SOCKET`. Returns the process exit code. Errors go
+/// to stderr as fixed text.
 pub(crate) fn main(args: &[String]) -> i32 {
-    let (Some(port), Some("--"), Some(program)) = (
-        args.first().and_then(|p| p.parse::<u16>().ok()),
-        args.get(1).map(String::as_str),
-        args.get(2),
-    ) else {
-        eprintln!("Subfloor forwarder: usage: opencode-forward <port> -- <program> [args]");
+    let Some((list, command)) = pairs(args) else {
+        eprintln!(
+            "Subfloor forwarder: usage: opencode-forward <port>[=<socket>]... -- <program> [args]"
+        );
         return 2;
     };
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(l) => l,
-        Err(_) => {
-            eprintln!("Subfloor forwarder: cannot listen on the sandbox loopback.");
-            return 1;
-        }
-    };
-    thread::spawn(move || serve(listener));
+    for (port, socket) in list {
+        let listener = match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(l) => l,
+            Err(_) => {
+                eprintln!("Subfloor forwarder: cannot listen on the sandbox loopback.");
+                return 1;
+            }
+        };
+        // The forwarder lives exactly as long as its child: keep the path.
+        let socket: &'static Path = Box::leak(PathBuf::from(socket).into_boxed_path());
+        thread::spawn(move || serve(listener, socket));
+    }
+    let (program, rest) = (&command[0], &command[1..]);
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         // SAFETY: relay_signal only calls kill on a stored pid.
         unsafe { libc::signal(signal, relay_signal as *const () as libc::sighandler_t) };
     }
-    let mut child = match Command::new(program).args(&args[3..]).spawn() {
+    let mut child = match Command::new(program).args(rest).spawn() {
         Ok(c) => c,
         Err(_) => {
-            eprintln!("Subfloor forwarder: cannot start OpenCode.");
+            eprintln!("Subfloor forwarder: cannot start the harness.");
             return 1;
         }
     };
@@ -142,5 +170,53 @@ mod tests {
         assert_eq!(main(&[]), 2);
         assert_eq!(main(&["x".into(), "--".into(), "true".into()]), 2);
         assert_eq!(main(&["1".into(), "true".into()]), 2);
+        assert_eq!(main(&["1".into(), "--".into()]), 2);
+        for bad in ["0", "1=relative.sock", "1=", "70000=/a"] {
+            assert_eq!(main(&[bad.into(), "--".into(), "true".into()]), 2, "{bad}");
+        }
+        assert_eq!(
+            main(&["1".into(), "1=/a".into(), "--".into(), "true".into()]),
+            2
+        );
+        let five: Vec<String> = (1..=5)
+            .map(|p| format!("{p}=/a"))
+            .chain(["--".into(), "true".into()])
+            .collect();
+        assert_eq!(main(&five), 2);
+    }
+
+    #[test]
+    fn pairs_default_to_the_key_proxy_socket() {
+        let args: Vec<String> = ["4319", "4320=/run/subfloor/egress.sock", "--", "/h/x", "-v"]
+            .map(String::from)
+            .to_vec();
+        let (list, command) = pairs(&args).unwrap();
+        assert_eq!(list, [(4319, SOCKET), (4320, "/run/subfloor/egress.sock")]);
+        assert_eq!(command, ["/h/x", "-v"]);
+    }
+
+    #[test]
+    fn each_port_relays_to_its_own_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("egress.sock");
+        let unix = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let tcp = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        let socket: &'static Path = Box::leak(path.clone().into_boxed_path());
+        thread::spawn(move || serve(tcp, socket));
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        client
+            .write_all(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+            .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let (mut peer, _) = unix.accept().unwrap();
+        let mut got = String::new();
+        peer.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "CONNECT example.com:443 HTTP/1.1\r\n\r\n");
+        peer.write_all(b"HTTP/1.1 407 x\r\n\r\n").unwrap();
+        drop(peer);
+        let mut back = String::new();
+        client.read_to_string(&mut back).unwrap();
+        assert_eq!(back, "HTTP/1.1 407 x\r\n\r\n");
     }
 }

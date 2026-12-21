@@ -9,7 +9,8 @@ mod sandbox;
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
-pub(crate) use profile::{Launch, MEMBER, check, endpoint, models, valid_model};
+pub(crate) use profile::{Launch, MEMBER, check, endpoint, forwarder, models, valid_model};
+pub(crate) use sandbox::offline;
 use serde_json::{Value, json};
 use std::{
     fs,

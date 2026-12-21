@@ -91,6 +91,15 @@ fn binary(cfg: &Config) -> Result<PathBuf> {
         .context("Set SF_OPENCODE to the absolute path of a trusted OpenCode executable")
 }
 
+/// This daemon's own executable, the sandbox entrypoint (`opencode-forward`),
+/// while it is still the trusted file it was started from.
+pub(crate) fn forwarder() -> Option<PathBuf> {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .ok()
+        .filter(|p| trusted(p))
+}
+
 fn trusted(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0 && m.mode() & 0o022 == 0)
@@ -145,10 +154,7 @@ impl Launch {
     ) -> Result<Self> {
         ensure!(login == LOCAL, MEMBER);
         let binary = binary(cfg)?;
-        let forwarder = std::env::current_exe()
-            .and_then(|p| p.canonicalize())
-            .ok()
-            .filter(|p| trusted(p))
+        let forwarder = forwarder()
             .context("The Subfloor executable changed on disk. Restart Subfloor to use OpenCode")?;
         let socket = proxy::socket()
             .context("The vault key proxy is not running. Restart Subfloor to use OpenCode")?
