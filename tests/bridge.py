@@ -98,13 +98,14 @@ def exercise(h, project, fresh):
     assert sql("SELECT count(*) FROM runs") == "0"
     print("✓ Typed CLI, blocked answer, new request, cancellation, stale changes and removal across rejoin", flush=True)
 
-    def register(name, address, platform="linux", kind="vm", runner=""):
-        return cli("env", "register", other, "--name", name, "--kind", kind, "--address", address,
+    def register(name, address, platform="linux", runner=""):
+        return cli("env", "register", other, "--name", name, "--address", address,
                    "--platform", platform, "--runner", runner)["id"]
 
     vm = register("Shared dev", "linux-dev", runner="runner-fixture")
     win = register("Windows dev", "win-dev", "windows")
-    device = register("Network device", "devbox", kind="tailscale")
+    # A request's kind only describes what is asked for; it matches on platform.
+    device = register("Network device", "devbox", "macos")
     call(edit, {**changed, "revision": 9}, remote=h.USER)
     offer = {"action": "offer", "revision": 10, "id": vm, "machine_revision": 1, "pause_revision": 1}
 
@@ -128,7 +129,7 @@ def exercise(h, project, fresh):
     offer["machine_revision"] = 2
     assert candidate(None)["revision"] == 2
 
-    # Only an explicit check uses the fake libvirt and SSH commands in fixture-dev.
+    # Only an explicit check uses the fake Tailscale and SSH commands in fixture-dev.
     config = h.state / "dev_ssh_config"
     config.write_text("fixture only")
     config.chmod(0o600)
@@ -156,7 +157,7 @@ def exercise(h, project, fresh):
     call(edit, offer, status=409)
     offer["pause_revision"] = 3
     assert not candidate([], True)["paused"]
-    print("✓ Matching OS and kind, explicit checks, missing tools, expired observations and stale connections or pauses", flush=True)
+    print("✓ Matching OS, explicit checks, missing tools, expired observations and stale connections or pauses", flush=True)
 
     # Keep a verified local receipt, a fixture build in progress on Local,
     # and accepted work on the other project's already selected machine.

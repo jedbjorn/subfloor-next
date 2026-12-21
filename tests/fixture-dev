@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand in for libvirt/Tailscale/SSH. Never opens a network connection."""
+"""Stand in for Tailscale/SSH. Never opens a network connection."""
 import json
 import os
 from pathlib import Path
@@ -26,8 +26,13 @@ if args==["status","--json"]:
         "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"},
                 "77":{"LoginName":"tagged-devices"},**users},
         "Peer":{
-        "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-dev"],"Online":True,"UserID":77},
-        "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-dev"],"Online":True,"UserID":77},
+        "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-test"],"Online":True,"UserID":77},
+        # Local VMs are tailnet devices too.
+        **{n:{"HostName":n,"DNSName":f"{n}.example.ts.net.","OS":os,"Tags":["tag:sf-test"],"Online":True,"UserID":77}
+           for n,os in (("linux-dev","linux"),("win-dev","windows"),("build-lab","linux"))},
+        "retired":{"HostName":"old-dev","OS":"linux","Tags":["tag:sf-dev"],"Online":True,"UserID":77},
+        "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-test"],"Online":True,"UserID":77},
+        "database":{"HostName":"records","OS":"linux","Tags":["tag:sf-test","tag:prod-db"],"Online":True,"UserID":77},
         "other":{"HostName":"other-private-device","Online":True,"UserID":99},
         "off":{"HostName":"asleep","Online":False},
         **{ip:{"HostName":n["name"],"DNSName":f"{n['name']}.{n.get('tailnet','example.ts.net')}.",
@@ -90,8 +95,6 @@ elif args[:1]==["serve"]:
     path.write_text(json.dumps(config,indent=2,sort_keys=True))
 elif args==["auth","status","--hostname","github.com"]:
     print("token: fake-private-value")
-elif args[:5]==["--readonly","--connect","qemu:///system","domstate","--domain"]:
-    print("running" if args[5] in ("win-dev", "linux-dev") else "shut off")
 else:
     assert args[:1]==["-F"] and args[-3:]==["--","runner-fixture","subfloor-dev-runner"]
     assert "-oStrictHostKeyChecking=yes" in args and "-oBatchMode=yes" in args

@@ -1,6 +1,6 @@
 //! A project admin can ask for one additional dev target. An owner offer
 //! creates an inactive project environment with the requested requirements.
-use super::{Actor, Tx, attach, lock_admin, validate_remote};
+use super::{Actor, Tx, attach, lock_admin, validate_request};
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -117,7 +117,7 @@ pub(super) async fn apply(
             platform,
             mut packs,
         } => {
-            validate_remote(&kind, &platform)?;
+            validate_request(&kind, &platform)?;
             packs.sort();
             packs.dedup();
             runner::dev::validate_packs(&packs, &platform)?;
@@ -174,7 +174,7 @@ async fn offer(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, revision: i64, pause: i64) 
     // projects' assignments may change at any time. Sharing reserves no time.
     let packs = sqlx::query_scalar::<_, Vec<String>>(
         "SELECT r.packs FROM machine_requests r
-         JOIN dev_machines m ON m.kind=r.kind AND m.platform=r.platform
+         JOIN dev_machines m ON m.kind<>'local' AND m.platform=r.platform
          JOIN machine_maintenance s ON s.machine_id=m.id
          WHERE r.project_id=$1 AND m.id=$2 AND m.revision=$3 AND s.pause_revision=$4
          AND NOT EXISTS (SELECT FROM project_environments e WHERE e.project_id=$1 AND e.machine_id=$2)

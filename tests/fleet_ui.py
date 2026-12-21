@@ -13,7 +13,7 @@ def exercise(h, project, fresh):
     (profile / "connected").touch()
 
     local = project["machine_id"]
-    vm = h.cli("env", "register", pid, "--name", "Shared test VM", "--kind", "vm", "--address", "linux-dev",
+    vm = h.cli("env", "register", pid, "--name", "Shared test VM", "--address", "linux-dev",
                "--platform", "linux", "--runner", "runner-fixture")["id"]
     h.cli("env", "attach", other, vm)
     config = h.state / "dev_ssh_config"

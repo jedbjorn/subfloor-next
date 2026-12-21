@@ -43,5 +43,5 @@ def exercise(h, root):
                    trust=str(h.state / "dev_ssh_config"), config=ops_admin.CONFIG)
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--ops-ui", json.dumps(payload)], check=True)
     records = (h.fixture_home / "ops-inputs.jsonl").read_text()
-    assert "192.168.122.44" not in records and "dev-builder" not in records
+    assert "guest.example.ts.net" not in records and "dev-builder" not in records
     assert h.sql("SELECT count(*) FROM dev_machines WHERE name='Builder'") == "1"

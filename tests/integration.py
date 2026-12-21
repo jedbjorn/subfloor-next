@@ -468,10 +468,23 @@ def environments(url, pid, other_pid):
     assert run["packs"]==["postgres"] and "subfloor_test" in run["verification"]
     assert not sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'")
     configure(endpoint,active(),CHECK,[])
-    machine={"name":"Shared Windows","kind":"vm","address":"win-dev","platform":"windows"}
+    machine={"name":"Shared Windows","kind":"tailscale","address":"win-dev","platform":"windows"}
     def register(reg, **kwargs):
         return request(endpoint,{"action":"register","machine":reg},**kwargs)
     register({**machine,"address":"-option"},status=400)
+    # Every machine is a tailnet device: no libvirt domain kind, no other address.
+    for refused in ({"kind":"vm"},{"address":"192.0.2.10"},{"address":"127.0.0.1"},{"address":"win-dev.example.com"}):
+        assert register({**machine,**refused},status=400)["error"] in (
+            "Use the machine’s Tailscale name or tailnet IP.","Choose a Tailscale device and its operating system."),refused
+    # Production devices and the retired tag:sf-dev are refused at every check.
+    for name,address,why in (("Release","release","Production devices cannot be used for dev."),
+                             ("Records","records","Production devices cannot be used for dev."),
+                             ("Old dev","old-dev","The device must carry tag:sf-test.")):
+        refused=register({**machine,"name":name,"address":address,"platform":"linux"})["id"]
+        seen=probe(refused)["observation"]
+        assert seen["available"] is False and seen["detail"]==why,seen
+        request(endpoint,{"action":"detach","id":refused,"revision":next(e for e in request(endpoint)["environments"] if e["id"]==refused)["settings_revision"]})
+        request("machines/"+refused,{"revision":next(m for m in request("machines")["machines"] if m["id"]==refused)["revision"],"remove":True})
     win=register(machine)["id"]
     register({**machine,"name":"Other"},status=409)
     observation=probe(win)["observation"]
@@ -539,7 +552,11 @@ def connections(url):
     assert all(status[name]=="connected" for name in ("codex","claude","github"))
     assert not any(word in json.dumps(status) for word in ("other-private","fake-private","sensitive","sample-access-key"))
     assert status["serve"]["binding"]=="missing" and status["serve"]["managed"]
-    assert request("connections/devices")["devices"]==[{"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True,"role":"dev"}]
+    devices=request("connections/devices")["devices"]
+    # tag:sf-test devices are offered for dev and test use; production is listed apart.
+    assert {d["address"]:d["role"] for d in devices}=={"build-lab.example.ts.net":"test","devbox.example.ts.net":"test",
+        "linux-dev.example.ts.net":"test","win-dev.example.ts.net":"test","release":"prod","records":"prod"},devices
+    assert devices[1]=={"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True,"role":"test"}
     request("connections/devices",remote=USER,status=403)
     request("connections/serve", {"enable":False,"host":HOST}, status=403)
     request("connections/open", {"service":"tailscale"}, status=409)

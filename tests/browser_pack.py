@@ -166,11 +166,13 @@ def install(h):
     components.install(h)
     components.upstream.stop()
     testbox.install(h)
-    # The dev VMs run on the same fake libvirt as the snapshot box.
-    domains = h.state.parent / "testbox/libvirt/domains.json"
-    listed = json.loads(domains.read_text())
-    listed.update({"linux-dev": {"state": "running"}, "win-dev": {"state": "running"}})
-    domains.write_text(json.dumps(listed))
+    # The dev VMs are tag:sf-test devices on the same fake tailnet as the boxes.
+    status = h.state.parent / "testbox/status.json"
+    listed = json.loads(status.read_text())
+    for name, os_name in (("linux-dev", "linux"), ("win-dev", "windows")):
+        listed["Peer"][name] = {"HostName": name, "DNSName": name + ".example.ts.net.", "OS": os_name,
+                                "Tags": ["tag:sf-test"], "Online": True}
+    status.write_text(json.dumps(listed))
     upstream.start()
     h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
     h.env["SF_COMPONENTS_PINS"] = str(test_pins(h.state.parent / "test-pins.json"))
@@ -209,7 +211,7 @@ def exercise(h, project, fresh):
     config.chmod(0o600)
 
     def register(name, platform, address, runner, home):
-        machine = cli("env", "register", pid, "--name", name, "--kind", "vm", "--address", address,
+        machine = cli("env", "register", pid, "--name", name, "--address", address,
                       "--platform", platform, "--runner", runner)["id"]
         subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
                        env={"PATH": "/usr/bin:/bin", "HOME": str(h.state / home)})

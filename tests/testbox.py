@@ -65,7 +65,8 @@ def install(h):
     (folder / "status.json").write_text(json.dumps({"BackendState": "Running",
         "Self": {"UserID": 42, "DNSName": "subfloor.example.ts.net."},
         "User": {"42": {"LoginName": "admin@example.test"}},
-        "Peer": {"dev": peer("devbox.example.ts.net", ["tag:sf-dev"]),
+        "Peer": {"retired": peer("devbox.example.ts.net", ["tag:sf-dev"]),
+                 "release": peer("release.example.ts.net", ["tag:sf-prod"]),
                  "box": peer(BOX, ["tag:sf-test"]),
                  "vmbox": peer(VMBOX, ["tag:sf-test"]),
                  "prod": peer(PROD, ["tag:sf-test", "tag:prod"])}}))
@@ -173,9 +174,10 @@ def exercise(h, project, fresh):
     pid, other = project["id"], fresh["id"]
     endpoint = f"projects/{pid}/environments"
 
-    # The live tagged list carries the role and never a production device.
+    # tag:sf-test devices are offered; production is listed as such; the
+    # retired tag:sf-dev is not offered at all.
     devices = {d["address"]: d["role"] for d in api("connections/devices")["devices"]}
-    assert devices == {"devbox.example.ts.net": "dev", BOX: "test", VMBOX: "test"}, devices
+    assert devices == {BOX: "test", VMBOX: "test", PROD: "prod", "release.example.ts.net": "prod"}, devices
 
     def register(name, address):
         return api(endpoint, {"action": "register", "machine": {"name": name, "kind": "tailscale",
@@ -183,20 +185,25 @@ def exercise(h, project, fresh):
     machine = register("Test box", BOX)
     api(f"projects/{other}/environments", {"action": "attach", "id": machine})
     prod = register("Release box", PROD)
-    vm = api(endpoint, {"action": "register", "machine": {"name": "Plain VM", "kind": "vm",
-                                                          "address": "linux-dev", "platform": "linux"}})["id"]
+    assert api(endpoint, {"action": "register", "machine": {"name": "Plain VM", "kind": "vm",
+               "address": "linux-dev", "platform": "linux"}}, status=400)["error"] == \
+        "Choose a Tailscale device and its operating system."
+    retired = register("Retired dev", "devbox.example.ts.net")
+    release = register("Release", "release.example.ts.net")
     api(f"machines/{machine}/test-box", {"revision": 1}, remote=h.USER, status=403)
     assert api(f"machines/{prod}/test-box", {"revision": 1}, status=400)["error"] == \
         "Production devices cannot be test boxes."
-    assert api(f"machines/{vm}/test-box", {"revision": 1}, status=400)["error"] == \
-        "Only tagged Tailscale devices can be test boxes."
+    assert api(f"machines/{release}/test-box", {"revision": 1}, status=400)["error"] == \
+        "Production devices cannot be test boxes."
+    assert api(f"machines/{retired}/test-box", {"revision": 1}, status=400)["error"] == \
+        "The device must carry tag:sf-test."
     assert api(f"machines/{machine}/test-box", {"revision": 1, "reset": "snapshots"}, status=400)["error"] == \
         "Pick a snapshot from the list."
     api(f"machines/{machine}/test-box", {"revision": 1})
     box = Box(h, machine, pid, other)
     assert box.owner()["box"]["state"] == "idle" and box.owner()["box"]["mode"] == "rolling"
     assert "box" not in next(m for m in api("machines")["machines"] if m["id"] == prod)
-    print("✓ Owner marks a tagged device as a rolling test box; production and VM requests refused",
+    print("✓ Owner marks a tag:sf-test device as a rolling test box; production, tag:sf-dev and libvirt-kind requests refused",
           flush=True)
 
     # Two projects contend. Calculator's DEV run holds the box; a waiting run

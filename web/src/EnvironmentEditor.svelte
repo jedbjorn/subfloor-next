@@ -41,9 +41,9 @@
     : pack ? (removing ? 'Remove ' : 'Add ') + pack.name : 'Configure environment'
   let selected = $state(compatible[0]?.id ?? '')
   let machine = $state<Registration>(source ? {
-    kind: source.kind === 'tailscale' ? 'tailscale' : 'vm', address: source.address, name: source.name,
+    kind: 'tailscale', address: source.address, name: source.name,
     platform: source.platform === 'unknown' ? 'linux' : source.platform, runner: source.runner,
-  } : registration('vm', current.action === 'add' ? current.platform : undefined))
+  } : registration(current.action === 'add' ? current.platform : undefined))
   let verify = $state(target?.verify ?? '')
   let drive = $state(target?.live_drive ?? '')
   let checks = $state(target?.named_checks?.map(c => ({ ...c })) ?? [])

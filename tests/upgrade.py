@@ -125,7 +125,7 @@ def check(previous, candidate, base):
             other=call("state?project="+second)
             targets=call(f"projects/{second}/environments")["environments"]
             old=next(t for t in targets if t["active"])
-            assert old["name"]=="Old VM" and old["kind"]=="vm" and old["platform"]=="unknown"
+            assert old["name"]=="Old VM" and old["kind"]=="tailscale" and old["platform"]=="unknown"
             assert not old["address"] and not old["has_runner"] and old["verify"]=="echo old-check"
             assert any(t["kind"]=="local" and not t["verify"] for t in targets)
             if has_records:

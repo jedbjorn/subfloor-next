@@ -242,7 +242,7 @@ impl Session<'_> {
             && matches!(action, Action::Setup(_) | Action::Attach { .. })
         {
             self.request = requests
-                .find(|(_, q)| q.kind == choice.kind() && q.platform == choice.platform())
+                .find(|(_, q)| choice.kind() != "local" && q.platform == choice.platform())
                 .map(|(_, q)| q);
         }
         let mut proposed = None;
@@ -272,7 +272,7 @@ impl Session<'_> {
             }
             Action::Offer { note, .. } => {
                 let q = self.request.as_ref().ok_or_else(denied)?;
-                if q.kind != choice.kind() || q.platform != choice.platform() {
+                if choice.kind() == "local" || q.platform != choice.platform() {
                     return Err(bad("Choose a device matching the request."));
                 }
                 requests::validate_note(note)?;
@@ -310,8 +310,9 @@ impl Session<'_> {
                 packs,
                 note,
             } => {
+                let what = if kind == "vm" { "VM" } else { "machine" };
                 let receipt = format!(
-                    "Requested a {platform} {kind} for this project. The current dev target stays active."
+                    "Requested a {platform} {what} for this project. The current dev target stays active."
                 );
                 (
                     requests::Action::Request {

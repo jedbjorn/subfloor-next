@@ -1,4 +1,6 @@
-export const kinds = { local: 'Local', vm: 'VM', tailscale: 'Tailscale' }
+export const kinds = { local: 'Local', tailscale: 'Tailscale' }
+/** What a machine request asks for. Either way the machine joins the tailnet. */
+export const requestKinds = { vm: 'VM', tailscale: 'Machine' }
 export const platforms = { linux: 'Linux', windows: 'Windows', macos: 'macOS', unknown: 'Setup required' }
 export type Platform = keyof typeof platforms
 export type Kind = keyof typeof kinds
@@ -123,7 +125,8 @@ export interface Pack {
   id: string; name: string; summary: string; requires: string | null; platforms: Platform[]; setup: string
   version: number; test: string
 }
-export interface MachineRequest extends Pick<Registration, 'kind' | 'platform'> {
+export interface MachineRequest extends Pick<Registration, 'platform'> {
+  kind: keyof typeof requestKinds
   project_id: string; project_name: string; revision: number; packs: string[]; note: string; requested_at: string
   status: 'pending' | 'offered' | 'blocked'; answer: string; answered_at: string | null; machine_id: string | null
 }
@@ -139,14 +142,14 @@ export type RequestChange =
   | { action: 'offer'; request: PendingRequest; machine: ServerMachine; match: Match; asOf: string }
 
 export function requirements(request: MachineRequest, packs: Pack[] = []) {
-  const device = request.kind === 'vm' ? 'VM' : 'Tailscale device'
+  const device = request.kind === 'vm' ? 'VM' : 'machine'
   const names = request.packs.map(id => packs.find(p => p.id === id)?.name ??
     (id === request.platform ? platforms[request.platform] : id))
   const target = platforms[request.platform] + ' ' + device
   return names.length ? target + ' · ' + (names.length === 1 ? 'Add-on' : 'Add-ons') + ' (' + names.join(', ') + ')' : target
 }
-export function registration(kind: Registration['kind'] = 'vm', platform: Registration['platform'] = 'linux'): Registration {
-  return { kind, platform, name: '', address: '', runner: '' }
+export function registration(platform: Registration['platform'] = 'linux'): Registration {
+  return { kind: 'tailscale', platform, name: '', address: '', runner: '' }
 }
 export function expired(checkedAt: string | null, now: number) {
   const age = checkedAt ? now - Date.parse(checkedAt) : NaN

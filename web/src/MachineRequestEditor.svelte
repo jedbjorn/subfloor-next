@@ -5,7 +5,7 @@
   import MachineFit from './MachineFit.svelte'
   import { api, ApiError, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import { platforms, requirements, type Registration, type RequestChange } from './environments'
+  import { platforms, requestKinds, requirements, type MachineRequest, type Registration, type RequestChange } from './environments'
 
   let { edit, now, close, saved }: {
     edit: RequestChange; now: number; close: () => void; saved: () => void
@@ -18,7 +18,7 @@
   const changing = request?.status === 'pending'
   const title = current.action === 'cancel' ? 'Cancel request' : current.action === 'offer' ? 'Offer machine'
     : current.action === 'block' ? 'Needs setup' : changing ? 'Change request' : 'Request a dev machine'
-  let kind = $state<Registration['kind']>(request?.kind ?? 'vm')
+  let kind = $state<MachineRequest['kind']>(request?.kind ?? 'vm')
   let platform = $state<Registration['platform']>(request?.platform ?? 'linux')
   let selected = $state(request?.packs.slice() ?? [])
   let compatible = $derived(inventory?.packs.filter(p => p.platforms.includes(platform)) ?? [])
@@ -65,10 +65,9 @@
         ? changing ? 'Replaces the pending request.' : 'Replaces the request and its answer.'
         : 'Your active target stays the same.'}</p>
       <div class="pair">
-        <label class="field">Connection
+        <label class="field">Machine type
           <select bind:value={kind} data-focus>
-            <option value="vm">VM · libvirt</option>
-            <option value="tailscale">Tailscale device</option>
+            {#each Object.entries(requestKinds) as [key, name]}<option value={key}>{name}</option>{/each}
           </select>
         </label>
         <label class="field">Operating system

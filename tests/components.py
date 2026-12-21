@@ -150,7 +150,7 @@ def exercise(h, project, fresh):
     config.chmod(0o600)
 
     def register(name, platform, address, runner, home):
-        machine = cli("env", "register", pid, "--name", name, "--kind", "vm", "--address", address,
+        machine = cli("env", "register", pid, "--name", name, "--address", address,
                       "--platform", platform, "--runner", runner)["id"]
         subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
                        env={"PATH": os.environ["PATH"], "HOME": str(h.state / home)})

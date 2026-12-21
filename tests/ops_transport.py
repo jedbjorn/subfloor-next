@@ -163,13 +163,11 @@ def libvirt(args):
 
 if (args[:2] == ["-c", "qemu:///system"] or args[:1] == ["--readonly"]) and LIBVIRT.is_dir():
     libvirt(args)
-elif args[0] == "--readonly":
-    assert args == ["--readonly", "--connect", "qemu:///system", "domstate", "--domain", "builder-01"]
-    if (state / "remove").exists():
-        (state / "dev_ssh_config").unlink()
-    print((state / "vm").read_text())
 elif args[0] == "status":
     assert args == ["status", "--json"]
+    # Removal between the availability probe and SSH.
+    if (state / "remove").exists():
+        (state / "dev_ssh_config").unlink(missing_ok=True)
     print((state / "tailnet").read_text())
 else:
     (state / "contact").touch()
@@ -180,7 +178,7 @@ else:
     if args[1] == "none":
         assert {"-oUser=sfdev", "-oIdentitiesOnly=yes", "-oIdentityFile=~/.ssh/dev",
                 "-oUpdateHostKeys=no", "-oPort=22", "-oPreferredAuthentications=publickey"}.issubset(args)
-        assert not {"-oHostName=192.168.122.44", "-oHostName=guest.example.ts.net"}.isdisjoint(args)
+        assert "-oHostName=guest.example.ts.net" in args
     else:
         assert Path(args[1]) == state / "dev_ssh_config"
         assert args[-1] == "subfloor-dev-runner"

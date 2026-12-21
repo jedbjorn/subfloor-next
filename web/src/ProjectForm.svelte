@@ -23,7 +23,7 @@
   let revision = $state(initial?.environment_revision)
   let fleet = $state.raw<ServerMachine[]>([])
   let machine = $state(registration())
-  let registering = $derived(target === 'vm' || target === 'tailscale')
+  let registering = $derived(target === 'tailscale')
   let remote = $derived(project ? dev !== 'Local' : !!target)
   // Keep the onboarding draft while DevOps enrolls a machine, then
   // refresh the available targets when the operator comes back.
@@ -138,18 +138,16 @@
   {:else}
     <label class="field">
       Where do we test this project?
-      <select aria-label="Where do we test this project?" bind:value={target}
-        onchange={e => { if (['vm','tailscale'].includes(e.currentTarget.value)) machine.kind = e.currentTarget.value === 'vm' ? 'vm' : 'tailscale' }}>
+      <select aria-label="Where do we test this project?" bind:value={target}>
         <option value="">Local · this server{fleet.some(m => m.kind === 'local' && m.paused) ? ' · paused' : ''}</option>
         {#each fleet.filter(m => m.kind !== 'local') as m}
           <option value={m.id}>{m.name} · {kinds[m.kind]} · {platforms[m.platform]}{m.paused ? ' · paused' : ''}</option>
         {/each}
-        <option value="vm">New VM</option>
         <option value="tailscale">New Tailscale device</option>
       </select>
     </label>
     {#if registering}
-      <MachineFields bind:machine fixedKind/>
+      <MachineFields bind:machine/>
     {/if}
   {/if}
   <label class="field">

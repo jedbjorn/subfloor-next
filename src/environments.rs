@@ -50,14 +50,21 @@ pub fn routes() -> Router<App> {
         )
 }
 
+/// Every registered machine is a tailnet device. `kind` stays in the API for
+/// old clients and only accepts `tailscale`.
 #[derive(Deserialize)]
 pub struct Registration {
     name: String,
+    #[serde(default = "tailscale")]
     kind: String,
     address: String,
     platform: String,
     #[serde(default)]
     runner: String,
+}
+
+fn tailscale() -> String {
+    "tailscale".into()
 }
 
 fn identifier(input: &str) -> bool {
@@ -71,9 +78,11 @@ fn identifier(input: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 
-fn validate_remote(kind: &str, platform: &str) -> Api<()> {
+/// A machine request's kind only describes what is asked for: a VM or any
+/// other machine. Either way it joins the tailnet.
+fn validate_request(kind: &str, platform: &str) -> Api<()> {
     if !matches!(kind, "vm" | "tailscale") || !matches!(platform, "linux" | "windows" | "macos") {
-        return Err(bad("Choose VM or Tailscale and the operating system."));
+        return Err(bad("Choose VM or machine and the operating system."));
     }
     Ok(())
 }
@@ -84,13 +93,13 @@ impl Registration {
         if name.eq_ignore_ascii_case("local") || name.chars().any(char::is_control) {
             return Err(bad("Use a distinct machine name. Local is reserved."));
         }
-        validate_remote(&self.kind, &self.platform)?;
-        if !identifier(&self.address)
-            && !(self.kind == "tailscale" && self.address.parse::<std::net::IpAddr>().is_ok())
+        if self.kind != "tailscale"
+            || !matches!(self.platform.as_str(), "linux" | "windows" | "macos")
         {
-            return Err(bad(
-                "Enter a libvirt domain or Tailscale device name without spaces or options.",
-            ));
+            return Err(bad("Choose a Tailscale device and its operating system."));
+        }
+        if !runner::dev::tailnet_address(&self.address) {
+            return Err(bad(runner::dev::NOT_TAILNET));
         }
         if !self.runner.is_empty() && !identifier(&self.runner) {
             return Err(bad(
@@ -132,7 +141,7 @@ async fn legacy_target(tx: &mut Tx<'_>, pid: Uuid, label: &str, owner: bool) -> 
         return Err(denied());
     }
     let id = sqlx::query_scalar(
-        "INSERT INTO dev_machines(name,kind,platform) VALUES($1,'vm','unknown') RETURNING id",
+        "INSERT INTO dev_machines(name,kind,platform) VALUES($1,'tailscale','unknown') RETURNING id",
     )
     .bind(label)
     .fetch_one(&mut **tx)

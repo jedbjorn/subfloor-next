@@ -54,9 +54,9 @@ handle = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
 answer = json.dumps(dict(version=1, turn=handle, operation={"action":"setup","target":"local"}))
 '''
 
-CONFIG = """# subfloor-dev dev-builder vm linux builder-01 install name=Builder
+CONFIG = """# subfloor-dev dev-builder tailscale linux guest.example.ts.net install name=Builder
 Host dev-builder
-    HostName 192.168.122.44
+    HostName guest.example.ts.net
     User sfdev
     IdentityFile ~/.ssh/dev
     IdentitiesOnly yes
@@ -78,14 +78,21 @@ def provider(h):
     h.env["SF_CODEX"] = str(codex)
 
 
+def online(h, up=True):
+    """The fixture tailnet: Builder is a tag:sf-test device reached by its tailnet name."""
+    (h.state / "tailnet").write_text(json.dumps({"BackendState": "Running", "Peer": {"builder": {
+        "HostName": "guest", "DNSName": "guest.example.ts.net.", "OS": "linux",
+        "Tags": ["tag:sf-test"], "Online": up}}}))
+
+
 def transport(h):
     h.state.mkdir(mode=0o700, exist_ok=True)
     (h.state / "guest").mkdir(mode=0o700)
     script = h.state / "fixture-transport"
     script.write_bytes((h.ROOT / "tests/ops_transport.py").read_bytes())
     script.chmod(0o700)
-    (h.state / "vm").write_text("running")
-    for key in ("SF_DEV_SSH", "SF_VIRSH", "SF_TAILSCALE"):
+    online(h)
+    for key in ("SF_DEV_SSH", "SF_TAILSCALE"):
         h.env[key] = str(script)
 
 
@@ -110,9 +117,9 @@ def git(repo, *args):
 
 
 def post_export(h, project):
-    # This project has an assigned, paired VM and no add-ons. One status
-    # inspection at setup, another before export, then a final VM preflight.
-    script = Path(h.env["SF_VIRSH"])
+    # This project has an assigned, paired machine and no add-ons. One status
+    # inspection at setup, another before export, then a final tailnet preflight.
+    script = Path(h.env["SF_TAILSCALE"])
     assert script == Path(h.env["SF_DEV_SSH"]) == h.state / "fixture-transport"
     original = script.read_bytes()
     trace = h.state / "baseline-trace"
@@ -135,8 +142,8 @@ def post_export(h, project):
 import time
 trace = state / "baseline-trace"
 with trace.open("a") as out:
-    print("vm" if args[0] == "--readonly" else "ssh", file=out)
-if trace.read_text().split() == ["vm", "ssh", "vm", "ssh", "vm"]:
+    print("tailnet" if args[0] == "status" else "ssh", file=out)
+if trace.read_text().split() == ["tailnet", "ssh", "tailnet", "ssh", "tailnet"]:
     gate = state / "baseline-gate"
     gate.touch()
     until = time.monotonic() + 4
@@ -153,21 +160,21 @@ if trace.read_text().split() == ["vm", "ssh", "vm", "ssh", "vm"]:
                 time.sleep(.02)
             assert gate.exists(), trace.read_text()
             if pause:
-                (h.state / "vm").write_text("paused")
+                online(h, False)
             else:
                 h.sql(f"UPDATE members SET role='user' WHERE project_id='{project}' AND login='local';"
                       f"UPDATE members SET role='admin' WHERE project_id='{project}' AND login='local'")
             gate.unlink()
             blocked = h.wait_for(turn, "blocked", project)
-            assert trace.read_text().split() == ["vm", "ssh", "vm", "ssh", "vm"]
+            assert trace.read_text().split() == ["tailnet", "ssh", "tailnet", "ssh", "tailnet"]
             assert "Verification passed" not in blocked["answer"]
             assert not h.sql(f"SELECT 1 FROM machine_maintenance WHERE setup_project='{project}'")
-            (h.state / "vm").write_text("running")
+            online(h)
         assert "private-check-output" not in (h.fixture_home / "ops-inputs.jsonl").read_text()
     finally:
         script.write_bytes(original)
-        (h.state / "vm").write_text("running")
-    print("✓ Post-export VM suspension and grant rotation prevented all project transfers", flush=True)
+        online(h)
+    print("✓ Post-export device offline and grant rotation prevented all project transfers", flush=True)
 
 
 def exercise(h, project, fresh, root):
@@ -389,7 +396,7 @@ def exercise(h, project, fresh, root):
     assert all(t in row["answer"] for t in ("Registered Builder", "pairing", "Attached Builder", head,
                                              "Verification passed", "PostgreSQL", "Builder is active")), row
     assert not any(t in log()[-1]["prompt"] or t in row["answer"] for t in
-                   ("192.168.122.44", "builder-01", "dev-builder", "sfdev", "IdentityFile"))
+                   ("guest.example.ts.net", "dev-builder", "sfdev", "IdentityFile"))
     assert contact.exists() and sql("SELECT count(*) FROM dev_machines") == "2"
     assert sql("SELECT datname FROM pg_database WHERE datname='subfloor_test'") == ""
     vm = state()["machine_id"]

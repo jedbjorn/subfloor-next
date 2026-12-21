@@ -508,7 +508,7 @@ mod tests {
             }
             for private in [
                 "IdentityFile",
-                "192.168.122.44",
+                "builder.example.ts.net",
                 "dev-builder",
                 "builder-01",
                 "sfdev",

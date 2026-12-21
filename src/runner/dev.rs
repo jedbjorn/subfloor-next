@@ -1,6 +1,6 @@
-//! Dev machines and install packs. The host can inspect libvirt and its own
-//! Tailscale inventory. A remote check also needs a server-registered SSH
-//! connection and a runner paired to the machine ID on the dev computer.
+//! Dev machines and install packs. Every remote machine is a tailnet device
+//! the host finds in its own Tailscale inventory. A remote check also needs a
+//! server-registered SSH connection and a runner paired to the machine ID.
 mod enroll;
 pub(crate) use enroll::{Target, trusted_targets};
 
@@ -178,6 +178,12 @@ pub(super) fn program(var: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| default.into())
 }
 
+/// The one refusal for an address outside the tailnet.
+pub const NOT_TAILNET: &str = "Use the machine’s Tailscale name or tailnet IP.";
+
+/// The named production role. Any tag containing "prod" counts the same.
+pub const PROD_TAG: &str = "tag:sf-prod";
+
 pub(super) fn production(peer: &Value) -> bool {
     peer["Tags"].as_array().is_some_and(|tags| {
         tags.iter().any(|tag| {
@@ -187,29 +193,54 @@ pub(super) fn production(peer: &Value) -> bool {
     })
 }
 
-/// The role a device was deliberately advertised for: a dev runner, a
-/// disposable test box or a hypervisor host. Untagged devices have none.
+/// A device's Subfloor role: `tag:sf-test` means the server may work there,
+/// as a dev machine or a test box. Any production tag makes it production.
+/// Devices without either tag have no role.
 fn role(peer: &Value) -> Option<&'static str> {
     let tags = peer["Tags"].as_array()?;
     let has = |name: &str| tags.iter().any(|tag| tag == name);
-    if has("tag:sf-test") {
-        Some("test")
-    } else if has("tag:sf-hv") {
-        Some("hv")
-    } else if has("tag:sf-dev") {
-        Some("dev")
-    } else {
-        None
+    if !has(super::boxes::TEST_TAG) && !has(PROD_TAG) {
+        return None;
+    }
+    Some(if production(peer) { "prod" } else { "test" })
+}
+
+/// A name or address that can only mean a tailnet device: a Tailscale IP
+/// (100.64.0.0/10 or fd7a:115c:a1e0::/48), a MagicDNS short name or a full
+/// `.ts.net` name. Private, loopback and other addresses never qualify.
+pub(crate) fn tailnet_address(s: &str) -> bool {
+    match s.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            let [a, b, ..] = ip.octets();
+            a == 100 && (64..128).contains(&b)
+        }
+        Ok(std::net::IpAddr::V6(ip)) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+        Err(_) => {
+            let lower = s.to_ascii_lowercase();
+            s.len() <= 200
+                && lower != "localhost"
+                && s.bytes().any(|c| c.is_ascii_alphabetic())
+                && s.split('.').all(|label| {
+                    label
+                        .as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                        && label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+                })
+                && (!s.contains('.') || lower.ends_with(".ts.net"))
+        }
     }
 }
 
-/// This view is restricted to devices deliberately advertised for Subfloor.
-/// No raw peer records, machine keys or other users are returned to the
-/// browser. Any device with a production tag is left out.
+/// Devices deliberately advertised for Subfloor. No raw peer records,
+/// machine keys or other users are returned to the browser. Production
+/// devices are listed with role `prod` so they show as Production and are
+/// never offered for dev or test use.
 pub fn tagged_devices(overview: &Value) -> Vec<Value> {
     let mut devices: Vec<_> = overview["Peer"].as_object().into_iter()
         .flat_map(|peers| peers.values())
-        .filter(|peer| !production(peer))
         .filter_map(|peer| {
             let role = role(peer)?;
             let name = peer["HostName"].as_str()?;
@@ -254,6 +285,13 @@ fn tailnet(
     if production(peer) {
         return (Some(false), "Production devices cannot be used for dev.");
     }
+    // tag:sf-test is the server's permission to work on any device.
+    if !peer["Tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == super::boxes::TEST_TAG))
+    {
+        return (Some(false), "The device must carry tag:sf-test.");
+    }
     if let Some(os) = required_os {
         let dns = peer["DNSName"].as_str().unwrap_or("").trim_end_matches('.');
         let address = dns.eq_ignore_ascii_case(name)
@@ -261,7 +299,8 @@ fn tailnet(
                 .as_array()
                 .is_some_and(|ips| ips.iter().any(|ip| ip == name));
         let dev = peer["Tags"].as_array().is_some_and(|tags| {
-            tags.iter().all(Value::is_string) && tags.iter().any(|tag| tag == "tag:sf-dev")
+            tags.iter().all(Value::is_string)
+                && tags.iter().any(|tag| tag == super::boxes::TEST_TAG)
         });
         let platform = peer["OS"].as_str().unwrap_or("").to_ascii_lowercase();
         if overview["BackendState"] != "Running"
@@ -271,7 +310,7 @@ fn tailnet(
         {
             return (
                 Some(false),
-                "Check the approved Tailscale address, operating system, tag:sf-dev and server login.",
+                "Check the approved Tailscale address, operating system, tag:sf-test and server login.",
             );
         }
     }
@@ -290,30 +329,10 @@ impl Machine {
         if self.address.is_empty() {
             return (None, "Add the machine’s connection details.");
         }
-        let cwd = Path::new("/");
-        if self.kind == "vm" {
-            let mut cmd = process::command(&program("SF_VIRSH", "/usr/bin/virsh"), cwd);
-            cmd.args([
-                "--readonly",
-                "--connect",
-                "qemu:///system",
-                "domstate",
-                "--domain",
-                &self.address,
-            ]);
-            let state = timeout(Duration::from_secs(5), process::output(&mut cmd, 1024)).await;
-            return match state {
-                Ok(Ok(s)) if matches!(s.trim(), "running" | "idle") => {
-                    (Some(true), "The VM is running.")
-                }
-                Ok(Ok(s)) if s.trim() == "paused" => (Some(false), "The VM is paused."),
-                Ok(Ok(_)) => (Some(false), "The VM is not running."),
-                _ => (
-                    None,
-                    "Cannot read the libvirt domain. Check its name and host permissions.",
-                ),
-            };
+        if !tailnet_address(&self.address) {
+            return (Some(false), NOT_TAILNET);
         }
+        let cwd = Path::new("/");
         let mut cmd = process::command(&program("SF_TAILSCALE", "/usr/bin/tailscale"), cwd);
         cmd.args(["status", "--json"]);
         if let Ok(Ok(text)) = timeout(
@@ -850,12 +869,116 @@ mod tests {
     use super::*;
     #[test]
     fn checks_only_the_named_dev_peer() {
-        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.70.1.1"],"Online":true},
-            "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true}}});
+        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.64.0.8"],"Online":true,"Tags":["tag:sf-test"]},
+            "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true},
+            "three":{"HostName":"untagged","Online":true},
+            "four":{"HostName":"retired","Online":true,"Tags":["tag:sf-dev"]}}});
         assert_eq!(tailnet(&state, "work", None).0, Some(true));
-        assert_eq!(tailnet(&state, "100.70.1.1", None).0, Some(true));
+        // Every remote machine needs tag:sf-test, paired by hand or not.
+        for name in ["untagged", "retired"] {
+            assert_eq!(
+                tailnet(&state, name, None),
+                (Some(false), "The device must carry tag:sf-test.")
+            );
+        }
+        assert_eq!(tailnet(&state, "100.64.0.8", None).0, Some(true));
         assert_eq!(tailnet(&state, "release", None).0, Some(false));
         assert_eq!(tailnet(&state, "other", None).0, None);
+    }
+    #[test]
+    fn one_test_tag_and_production_listed_apart() {
+        let peer = |tags: Value| json!({"HostName":"box","OS":"linux","Online":true,"Tags":tags});
+        let listed = |tags: Value| {
+            tagged_devices(&json!({"Peer":{"k":peer(tags)}}))
+                .first()
+                .map(|d| d["role"].as_str().unwrap().to_owned())
+        };
+        // A tag:sf-test device is offered for dev and test use alike.
+        assert_eq!(listed(json!(["tag:sf-test"])).as_deref(), Some("test"));
+        // The retired tag:sf-dev and tag:sf-hv no longer count.
+        assert_eq!(listed(json!(["tag:sf-dev"])), None);
+        assert_eq!(listed(json!(["tag:sf-hv"])), None);
+        assert_eq!(listed(json!([])), None);
+        // Production shows as such and stays as strict as before.
+        assert_eq!(listed(json!(["tag:sf-prod"])).as_deref(), Some("prod"));
+        assert_eq!(
+            listed(json!(["tag:sf-test", "tag:prod-db"])).as_deref(),
+            Some("prod")
+        );
+        let overview = |tags: Value| {
+            json!({"BackendState":"Running","Peer":{"k":{"HostName":"box","DNSName":"box.example.ts.net.",
+                "OS":"linux","Online":true,"Tags":tags}}})
+        };
+        let refused = Some(false);
+        for tags in [
+            json!(["tag:sf-prod"]),
+            json!(["tag:sf-test", "tag:prod-db"]),
+        ] {
+            let (available, why) = tailnet(&overview(tags), "box.example.ts.net", Some("linux"));
+            assert_eq!(
+                (available, why),
+                (refused, "Production devices cannot be used for dev.")
+            );
+        }
+        assert_eq!(
+            tailnet(
+                &overview(json!(["tag:sf-dev"])),
+                "box.example.ts.net",
+                Some("linux")
+            ),
+            (refused, "The device must carry tag:sf-test.")
+        );
+        assert_eq!(
+            tailnet(
+                &overview(json!(["tag:sf-test"])),
+                "box.example.ts.net",
+                Some("windows")
+            ),
+            (
+                refused,
+                "Check the approved Tailscale address, operating system, tag:sf-test and server login."
+            )
+        );
+        assert_eq!(
+            tailnet(
+                &overview(json!(["tag:sf-test"])),
+                "box.example.ts.net",
+                Some("linux")
+            )
+            .0,
+            Some(true)
+        );
+    }
+    #[test]
+    fn only_tailnet_addresses() {
+        for ok in [
+            "box",
+            "box.example.ts.net",
+            "100.64.0.7",
+            "100.64.0.9",
+            "fd7a:115c:a1e0::7",
+            "win-dev",
+        ] {
+            assert!(tailnet_address(ok), "{ok}");
+        }
+        for no in [
+            "",
+            "localhost",
+            "127.0.0.1",
+            "192.0.2.10",
+            "100.128.0.1",
+            "100.63.0.1",
+            "::1",
+            "box.example.com",
+            "box.example.ts.net.",
+            "-oProxy",
+            "a b",
+            "a;b",
+            "1234",
+            "box..ts.net",
+        ] {
+            assert!(!tailnet_address(no), "{no}");
+        }
     }
     #[test]
     fn pack_requirements_are_enforced() {

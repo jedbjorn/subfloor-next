@@ -23,7 +23,7 @@ Without a terminal, a choice that grants access must be given as a flag; setup s
 
 Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 sudo refused, 5 a dependency could not be installed, 6 build failed, 7 server would not start, 8 not connected to Tailscale.
 
-A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block ([docs/tailscale.md](docs/tailscale.md#1-set-up-access-in-tailscale)).
+A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block ([docs/tailscale.md](docs/tailscale.md#1-set-up-access-in-tailscale)). The four tags are `tag:sf-server`, `tag:sf-operator`, `tag:sf-test` for every machine Subfloor works on, and `tag:sf-prod`, which Subfloor never uses.
 
 **Update:** `git pull`, then `./scripts/subfloor setup` again. It rebuilds, restarts an older running build and keeps the pairing and port.
 

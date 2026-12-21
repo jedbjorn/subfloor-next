@@ -62,8 +62,8 @@ def exercise(h, project, fresh):
         request(f"runs/{turn['id']}/cancel", {}, remote=remote)
 
     assert machine(local)["selected"] == 2 and counts(machine(local)) == (0, 0, 0)
-    assert cli("machine", "devices")["devices"][0]["name"] == "devbox"
-    remote = cli("env", "register", pid, "--name", "Dev VM", "--kind", "tailscale",
+    assert "devbox" in [d["name"] for d in cli("machine", "devices")["devices"]]
+    remote = cli("env", "register", pid, "--name", "Dev VM",
                  "--address", "devbox", "--platform", "linux", "--runner", "runner-fixture")["id"]
     cli("env", "attach", other, remote)
     # All transport requests go to fixture-dev which starts the disposable runner locally.
