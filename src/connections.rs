@@ -138,18 +138,25 @@ pub async fn profile(app: &App, login: &str) -> Result<Option<PathBuf>> {
     Ok(Some(home))
 }
 
-// Only report the current operator's configured model IDs. Reading settings
-// never starts OpenCode, contacts the provider or implies successful auth.
+// Only report provider ids and model IDs from vault metadata. Reading
+// settings never starts OpenCode, contacts the provider, opens a key or
+// implies successful auth. Collaborators get one fixed message.
 pub(crate) async fn opencode(app: &App, login: &str) -> Value {
     if app.cfg.opencode.is_none() {
         return Value::Null;
     }
-    if let Ok(profile) = profile_path(&app.db, &app.cfg, login).await
-        && let Ok(models) = crate::runner::opencode::models(&app.cfg, profile.as_deref())
-    {
-        return json!({"status":"configured","models":models});
+    if login != LOCAL {
+        return json!({"status":"unavailable","models":[],"providers":[],
+            "message":crate::runner::opencode::MEMBER});
     }
-    json!({"status":"unavailable","models":[]})
+    let legacy = crate::vault::import::legacy_found(&app.cfg.state);
+    match crate::runner::opencode::models(&app.cfg, login, None).await {
+        Ok((providers, models)) => json!({
+            "status": if models.is_empty() { "unavailable" } else { "configured" },
+            "models": models, "providers": providers, "legacy": legacy,
+        }),
+        Err(_) => json!({"status":"unavailable","models":[],"providers":[],"legacy":legacy}),
+    }
 }
 
 #[derive(Deserialize)]

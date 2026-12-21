@@ -2,13 +2,14 @@
 //! are opaque. The database holds only random, private profile handles.
 mod acp;
 mod forms;
+pub(crate) mod forward;
 mod profile;
 mod sandbox;
 
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
-pub(crate) use profile::{Launch, check, endpoint, models, valid_model};
+pub(crate) use profile::{Launch, MEMBER, check, endpoint, models, valid_model};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -48,14 +49,15 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
     let account = launch.checked(Some(model), cwd).await?;
-    let host = acp::host(&account.base_url);
+    // Operator messages name the real provider, never the sandbox address.
+    let host = acp::host(&account.upstream);
     let handle = job.session.unwrap_or_else(Uuid::new_v4);
     let durable = launch.home.join(handle.to_string());
     let scratch = process::scratch()?;
     let fresh = scratch.path().join("session");
     let ask = job.kind == "ask";
     let scope = json!({
-        "model":model, "endpoint":account.base_url, "checkout":cwd,
+        "model":model, "endpoint":account.upstream, "checkout":cwd,
         "conversation":job.worktree, "readOnly":ask
     });
     let (data, saved) = if job.session.is_some() {
@@ -72,7 +74,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             .create(&data)?;
         (data, None)
     };
-    let mut command = launch.command(cwd, scratch.path(), &data, model, job, account)?;
+    let mut command = launch.command(cwd, scratch.path(), &data, model, job, &account)?;
     let mut cli = process::Interactive::spawn(&mut command)
         .context("Cannot start OpenCode. Check Bubblewrap and SF_OPENCODE")?;
     let sid = acp::connect(

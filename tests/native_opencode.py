@@ -17,7 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "office-8107"
-KEY = "disposable-local-key"
+KEY = "disposable-local-key"  # Rule::Token: 8+ printable characters
 FIRST = "Investigate the arithmetic in order 403."
 CORRECT = "Focus on the sum for order 403."
 AGAIN = "Use integer units for order 403."
@@ -183,12 +183,6 @@ def inside(provider=Provider, run_checks=exercise):
         threading.Thread(target=server.serve_forever,daemon=True).start()
         h.state = Path("/tmp/state")
         h.state.mkdir(mode=0o700)
-        profile = h.state/"profiles/local/opencode"
-        profile.mkdir(mode=0o700,parents=True)
-        account = profile/"account.json"
-        account.write_text(json.dumps({"provider":"demo","api_key":KEY,"models":[MODEL],
-                                     "base_url":f"http://127.0.0.1:{server.server_port}/v1"}))
-        account.chmod(0o600)
         repo = Path("/tmp/orders")
         repo.mkdir()
         (repo/".test-repository").write_text("Subfloor integration test")
@@ -210,6 +204,10 @@ def inside(provider=Provider, run_checks=exercise):
         h.daemon = None
         try:
             h.launch()
+            # The key lives only in the vault; OpenCode gets a run token.
+            h.request("vault/entries", {"name": "Demo", "kind": "openai-compatible", "alias": "demo",
+                                        "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                                        "models": [MODEL], "value": KEY})
             run_checks(h,repo)
         finally:
             RELEASE.set()

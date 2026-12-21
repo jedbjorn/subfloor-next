@@ -595,7 +595,16 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
                 && !a.delivery.as_ref().is_some_and(|d| d.multi()),
             "Choose OpenCode for manual development or ADM"
         );
-        let launch = runner::opencode::Launch::new(&app.cfg, profile.as_deref())?;
+        // Owner runs only; the first run token is minted here and the
+        // launch (with its lease) lives exactly as long as this run.
+        let launch = runner::opencode::Launch::new(
+            &app.cfg,
+            &a.owner_login,
+            Some(a.project_id),
+            a.model.as_deref(),
+            Duration::from_secs(app.cfg.timeout),
+        )
+        .await?;
         // Check before an independent planner can spend a turn. Ordinary
         // assignments check their actual checkout once, at invocation.
         if a.delivery.is_some() {

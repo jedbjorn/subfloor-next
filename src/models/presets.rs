@@ -161,7 +161,7 @@ pub(super) async fn save(
     let mut tx = begin(&app, project, &login, preview.as_ref()).await?;
     preset.validate()?;
     if preset.provider == "opencode" {
-        super::check_opencode(&app, &mut tx, &login, &preset.role, preset.model.as_deref()).await?;
+        super::check_opencode(&app, &login, &preset.role, preset.model.as_deref()).await?;
     }
     let rows = current(&mut tx, project, &login).await?;
     let slot = |p: &&Saved| p.preset.role == preset.role && p.preset.workload == preset.workload;
