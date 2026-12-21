@@ -265,13 +265,13 @@ def credentials(box):
     api = box.h.request
     hosts = box.home / ".config/gh/hosts.yml"
     hosts.parent.mkdir(parents=True)
-    hosts.write_text("github.com:\n    oauth_token: gho_test-dummy-value\n")
+    hosts.write_text("github.com:\n    oauth_token: test-dummy-value\n")
     blocked = box.start("blocked")
     assert box.record("blocked")["take"]["error"] == "This test box needs a look. Ask the owner."
     box.finished(blocked)
     look = box.owner()["box"]
     assert look["state"] == "needs_look" and look["look"]["credentials"] == ["/home/sf-test/.config/gh/hosts.yml"]
-    assert "gho_" not in json.dumps(look) and "gho_" not in box.h.sql("SELECT string_agg(detail::text,'') FROM box_events")
+    assert "test-dummy-value" not in json.dumps(look) and "test-dummy-value" not in box.h.sql("SELECT string_agg(detail::text,'') FROM box_events")
     items = [(i["area"], i["source"]) for i in api("attention")["items"]]
     assert ("server", "test-box-credentials") in items
     assert api(f"machines/{box.machine}/test-box/accept", {"revision": look["revision"]},

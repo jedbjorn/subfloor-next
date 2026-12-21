@@ -443,11 +443,20 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
         .before
         .clone()
         .and_then(|b| serde_json::from_value(b).ok());
-    let residue = before
-        .as_ref()
-        .map(|b| transport::diff(b, &after))
-        .unwrap_or_default();
-    let credentials = transport::credentials(&after);
+    // Box observations, never values; still scrubbed like any box output.
+    let scrub = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .map(crate::vault::scrub::scrub_owned)
+            .collect()
+    };
+    let residue = scrub(
+        before
+            .as_ref()
+            .map(|b| transport::diff(b, &after))
+            .unwrap_or_default(),
+    );
+    let credentials = scrub(transport::credentials(&after));
     match rules::settle(
         !residue.is_empty(),
         !credentials.is_empty(),
