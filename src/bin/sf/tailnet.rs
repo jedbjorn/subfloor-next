@@ -146,7 +146,9 @@ impl Command {
                     .to_owned()
             }
             (None, None) if device["tagged"] == true => {
-                bail!("This device is tagged: run again with --owner YOUR_TAILSCALE_LOGIN.")
+                bail!(
+                    "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
+                )
             }
             (None, _) => {
                 bail!("Tailscale did not report this device's login. Check `tailscale status`.")

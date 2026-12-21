@@ -709,13 +709,13 @@ def pair_tagged():
         assert device=={"state":"connected","host":HOST,"login":None,"tagged":True},device
         refused=tailnet()
         assert refused.returncode!=0 and refused.stderr.strip().splitlines()[-1]==(
-            "Error: This device is tagged: run again with --owner YOUR_TAILSCALE_LOGIN."),refused
+            "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."),refused
         bad=tailnet("--owner","not a login","--yes")
         assert bad.returncode!=0 and "Use your Tailscale login" in bad.stderr,bad
         unconfirmed=tailnet("--owner",OWNER)
         assert unconfirmed.returncode!=0 and f"--yes to give {OWNER} full owner access through {HOST}" in unconfirmed.stderr
         pairing={"enable":True,"host":HOST}
-        for login in ("local","","no-at-sign",USER):
+        for login in ("local","","no-at-sign","two@at@signs"," "+OWNER):
             request("connections/serve",{**pairing,"login":login},status=409)
         request("connections/serve",{**pairing,"login":OWNER},remote=OWNER,status=403)
         assert visit()[0]==403 and "json" in visit()[1] and not (state/"serve.json").exists()
