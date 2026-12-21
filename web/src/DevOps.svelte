@@ -6,6 +6,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Server from '@lucide/svelte/icons/server'
+  import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import { api, active, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { describeLead, providers } from './models.svelte'
@@ -37,6 +38,8 @@
     (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
   const example = 'Which dev machines are available and what do I need to do next?'
+  // Name the guide so the host supplies it to either provider.
+  const walkthrough = 'Walk me through setup. $subfloor-docs first run'
 
   let check = 0
   async function checkAccounts() {
@@ -156,9 +159,14 @@
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
-          <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
-            <Server class="accent" size={15}/> Check available machines
-          </button>
+          <div class="row wrap examples">
+            <button class="btn primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
+              <MessagesSquare size={15}/> Walk me through setup
+            </button>
+            <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
+              <Server class="accent" size={15}/> Check available machines
+            </button>
+          </div>
         </div>
       {/if}
     </div>
@@ -237,6 +245,7 @@
   .art { width: 178px; margin: auto }
   .empty h2 { font-size: clamp(22px, 2vw, 26px) }
   .empty p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
+  .examples { justify-content: center }
   .meta { margin: 18px 0 7px; color: var(--dim); font-size: 11.5px; overflow-wrap: anywhere }
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }

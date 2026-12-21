@@ -547,6 +547,10 @@ mod tests {
                 "check my login",
                 "tailscale#pair-the-host-and-use-official-sign-in",
             ),
+            (
+                "How do I connect my phone over Tailscale?",
+                "tailscale#pair-the-host-and-use-official-sign-in",
+            ),
             ("project invite", "tailscale#invite-collaborators"),
             ("CLI jobs", "jobs#start-a-job"),
             ("background test", "jobs#start-a-job"),
