@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, NavItem, Status, Tabs } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -19,7 +19,6 @@
   import Badge from './Badge.svelte'
   import { levelLabels, type Level } from './attention'
   import { attention } from './attention.svelte'
-  import { Button, NavItem, Tabs } from './lib/ui'
 
   let { global = false }: { global?: boolean } = $props()
   let globalSection = $state<'general' | 'connections' | 'vault' | 'research'>('general')
@@ -137,54 +136,51 @@
     {:else}
       <div class={['panels', { personal: global }]}>
         {#if !global}
-          <section class="surface">
+          <Card as="section" class="panel">
             <h2 class="row"><FolderGit2 size={18} class="accent"/> Project</h2>
             <ProjectForm project={ws.project}/>
-          </section>
+          </Card>
         {/if}
         <div class="preferences">
-          <section class="surface">
+          <Card as="section" class="panel">
             <h2 class="row"><BookOpen size={18} class="accent"/> Appearance</h2>
             <form class="fields" onsubmit={save}>
-              <label class="field">App theme
+              <Field label="App theme">
                 <select bind:value={theme}>
                   <option>Dark</option><option>Light</option><option>System</option>
                 </select>
-              </label>
+              </Field>
               <div>
                 <h3>MD Converter</h3>
                 <p class="dim small">Your defaults across projects.</p>
               </div>
               <div class="pair">
-                <label class="field">Preset profile
+                <Field label="Preset profile">
                   <select bind:value={converter_profile}>
                     {#each profiles as item}<option value={item.id}>{item.label}</option>{/each}
                   </select>
-                </label>
-                <label class="field">Converter style
+                </Field>
+                <Field label="Converter style">
                   <select bind:value={converter_style}>
                     {#each styles as item}<option value={item.id}>{item.label}</option>{/each}
                   </select>
-                </label>
+                </Field>
               </div>
-              <label class="row direct">
-                <input type="checkbox" bind:checked={converter_direct}/>
-                Open Markdown files from chat directly in MD Converter
-              </label>
+              <Checkbox bind:checked={converter_direct} class="direct">Open Markdown files from chat directly in MD Converter</Checkbox>
               <h3>Quick preview</h3>
               <div class="pair">
-                <label class="field">Profile
+                <Field label="Profile">
                   <select bind:value={profile}>
                     {#if !previewProfiles.includes(profile)}<option disabled>{profile}</option>{/if}
                     {#each previewProfiles as item}<option>{item}</option>{/each}
                   </select>
-                </label>
-                <label class="field">Style
+                </Field>
+                <Field label="Style">
                   <select bind:value={style}>
                     {#if !previewStyles.includes(style)}<option disabled>{style}</option>{/if}
                     {#each previewStyles as item}<option>{item}</option>{/each}
                   </select>
-                </label>
+                </Field>
               </div>
               {#if !valid}
                 <p class="alert" role="alert">Your previous preview settings are unavailable. Choose a supported profile and style.</p>
@@ -195,7 +191,7 @@
                 <Button type="submit" disabled={busy || !changes.length}>Save preferences</Button>
               </div>
             </form>
-          </section>
+          </Card>
           <ChatHistorySettings/>
         </div>
       </div>
@@ -208,11 +204,10 @@
   .preferences { display: grid; gap: var(--section-gap); min-width: 0 }
   .personal { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .personal .preferences { display: contents }
-  section { padding: var(--panel-padding) }
+  .panels :global(.panel) { padding: var(--panel-padding) }
   h2 { margin-bottom: 20px }
   h3 + p { margin-top: 5px }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  .direct { line-height: 1.4; font-weight: 400; cursor: pointer }
-  .direct input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0 }
+  form :global(.direct) { line-height: 1.4; font-weight: 400 }
   @media (max-width: 750px) { .panels { grid-template-columns: minmax(0,1fr) } }
 </style>

@@ -7,6 +7,7 @@
   import DeliveryFields, { initialReview } from './DeliveryFields.svelte'
   import { models, type Selection } from './models.svelte'
   import { workspace as ws, type BuildReview } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { selection, current, linked, mixed, apply, close }: {
     selection: Selection; current?: BuildReview; linked: boolean; mixed: boolean
@@ -53,10 +54,10 @@
   {#snippet footer()}
     <div class="actions">
       {#if current}<button class="link" aria-label="Remove review" onclick={() => apply()}>Remove review</button>{/if}
-      <button class="btn" onclick={close}>Cancel</button>
-      <button class="btn primary" aria-label="Apply options" onclick={save} disabled={choice.editingRev || changed || ws.stale}>
-        Apply<span>options</span>
-      </button>
+      <Button onclick={close}>Cancel</Button>
+      <Button variant="primary" aria-label="Apply options" onclick={save} disabled={choice.editingRev || changed || ws.stale}>
+        Apply<span class="more">options</span>
+      </Button>
     </div>
   {/snippet}
 </Dialog>
@@ -66,13 +67,13 @@
   h3 { font-size: 13px }
   .link { margin-right: auto }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
-  .primary { gap: 4px }
+  .actions :global(.primary) { gap: 4px }
   @media (max-width: 380px) {
     .fields { gap: 10px }
     .fields :global(.limits) { padding-top: 6px }
     .fields :global(.options), .fields :global(.column) { gap: 8px }
     .actions { padding: 10px 12px; gap: 6px }
-    .btn { padding-inline: 8px }
-    .primary span { display: none }
+    .actions :global(.btn) { padding-inline: 8px }
+    .more { display: none }
   }
 </style>

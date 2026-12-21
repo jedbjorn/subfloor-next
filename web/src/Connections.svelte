@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import { connectionStates, linkState } from './statusMap'
   import { onMount } from 'svelte'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -11,7 +11,6 @@
   import { api, message, type OpenCodeProfile } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { attention } from './attention.svelte'
-  import { Button } from './lib/ui'
 
   let { openVault }: { openVault?: () => void } = $props()
 
@@ -132,7 +131,7 @@
   <p class="page-note"><strong>{ws.data!.user}</strong> · Model accounts cover all your projects here.
     {#if !accounts.local}<HelpLink page="tailscale" section="connect-a-members-provider-account" label="How to connect your account"/>{/if}
   </p>
-  <section class="surface accounts" aria-label="Accounts">
+  <Card as="section" class="connection" aria-label="Accounts">
     {@render serviceRow('codex', accounts.codex)}
     {@render serviceRow('claude', accounts.claude)}
     {#if accounts.opencode}
@@ -169,9 +168,9 @@
       </article>
     {/if}
     {#if accounts.github}{@render serviceRow('github', accounts.github)}{/if}
-  </section>
+  </Card>
   {#if serve}
-    <section class="surface record" aria-label="Tailscale access">
+    <Card as="section" pad class="connection" aria-label="Tailscale access">
       <div class="row wrap">
         <h2 class="row grow"><Network size={18} class="accent"/> Remote access</h2>
         <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in" label="How remote access works"/>
@@ -229,12 +228,12 @@
           <p class="warn">Private route unconfirmed. Run <code>tailscale serve status</code>.</p>
         {/if}
       {/if}
-    </section>
+    </Card>
   {:else}
-    <section class="surface record">
+    <Card as="section" pad class="connection">
       <h3>Tailscale · {ws.data!.user}</h3>
       <p>Sign in to Tailscale on this device. Ask the owner for a server profile.</p>
-    </section>
+    </Card>
   {/if}
   <p class="small dim">Enter credentials only in the official tools.</p>
   {#if accounts.local}
@@ -256,7 +255,7 @@
       {#if error}<p role="alert" class="alert">{error}</p>{/if}
       <div class="actions">
         <Button disabled={busy} onclick={() => confirming = false}>Cancel</Button>
-        <button class={['btn', serve.access.host ? 'danger' : 'primary']} disabled={busy} onclick={pair}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
+        <Button variant={serve.access.host ? 'danger' : 'primary'} disabled={busy} onclick={pair}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</Button>
       </div>
     </div>
   </Dialog>
@@ -264,7 +263,7 @@
 
 <style>
   .heading { margin-bottom: 8px }
-  section { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
+  :global(.surface.connection) { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
   article, .pairing { gap: var(--section-gap) }
   article + article, .pairing { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
   h2, p { overflow-wrap: anywhere }

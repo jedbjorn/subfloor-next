@@ -3,11 +3,11 @@
   import { fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
   import DiskUsage, { type Storage } from './DiskUsage.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Card } from './lib/ui'
   let reading = $state.raw(api<Storage>('/outputs/usage'))
 </script>
 
-<section class="surface record" aria-label="Output storage">
+<Card as="section" pad class="output-storage" aria-label="Output storage">
   <div class="row wrap">
     <h2>Output storage</h2>
     <Button onclick={() => reading = api<Storage>('/outputs/usage')}>Refresh storage</Button>
@@ -35,12 +35,12 @@
   {:catch}
     <p role="alert">Couldn’t read storage. Refresh to try again.</p>
   {/await}
-</section>
+</Card>
 
 <style>
   .meters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 12px 32px }
   meter { display: block; width: 100%; margin-top: 5px }
-  section { margin-top: 12px }
+  :global(.output-storage) { margin-top: 12px }
   h2 { margin-right: auto }
   @media (max-width: 600px) {
     h2 { flex-basis: 100% }

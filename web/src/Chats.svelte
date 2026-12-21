@@ -19,11 +19,10 @@
   import Composer from './Composer.svelte'
   import Deferred from './Deferred.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Status } from './lib/ui'
+  import { Button, RoleCode, SectionLabel, Segmented, Status } from './lib/ui'
   import { questionLabel } from './statusMap'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
-  import { Button, RoleCode, SectionLabel } from './lib/ui'
 
   let jobs = $state(false)
 
@@ -71,7 +70,7 @@
       <aside class="sidebar" aria-label="Conversation history">
         {#if !compact.current}
         <div class="rail">
-          <h2 class="eyebrow">Roles</h2>
+          <SectionLabel as="h2">Roles</SectionLabel>
           {#each roleList as role}
             {const Icon = $derived(icons[role])}
             {const list = $derived(ws.data!.conversations.filter(t => t.role === role))}
@@ -157,14 +156,14 @@
             <span class="sep">/</span>
             <h3 class="grow">{title}</h3>
             {#if reviewable.length}
-              <div class="segments" role="group" aria-label="Conversation view">
+              <Segmented label="Conversation view">
                 <button aria-pressed={!current} aria-label="Chat" onclick={() => ws.navigate({ review: undefined })}>
                   <MessagesSquare size={14}/><span>Chat</span>
                 </button>
                 <button aria-pressed={!!current} aria-label="Review" onclick={() => ws.navigate({ review: reviewable.at(-1)?.id })}>
                   <GitCompare size={14}/><span>Review</span>
                 </button>
-              </div>
+              </Segmented>
             {:else}
               <span class="target truncate" title={'Dev target · ' + ws.project!.dev}>{ws.project!.dev}</span>
             {/if}
@@ -210,7 +209,7 @@
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
   /* The role rail: one step darker than the page, codes in mono, the chosen role raised. */
   .rail { flex: 0 0 var(--role-width); padding: 0 8px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
-  .rail h2 { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 10px }
+  .rail :global(h2.eyebrow) { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 10px }
   .role {
     position: relative;
     flex: none;
@@ -262,7 +261,7 @@
   .item time { margin-left: auto; text-transform: none }
   .head { align-items: flex-start; gap: 10px }
   .head :global(.st), .head :global(.sig) { margin-top: 2px }
-  .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--muted) }
+  .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--faint) }
   section { flex: 1 }
   .chat-info { flex: none }
   .chatbar { gap: 11px }
@@ -286,10 +285,10 @@
     .item small { order: -1 }
   }
   @media (max-width: 600px) {
-    .segments span, .feature small { display: none }
+    .chatbar :global(.segments span), .feature small { display: none }
     .assignment { flex-wrap: wrap; row-gap: 3px }
     .assignment .sep { display: none }
-    .assignment .segments { margin-left: auto }
+    .assignment :global(.segments) { margin-left: auto }
     .assignment h3 { order: 1; flex-basis: 100%; padding-left: 8px; max-height: 23dvh }
   }
 </style>

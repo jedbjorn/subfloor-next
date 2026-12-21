@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Card, Status } from './lib/ui'
   import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
@@ -23,7 +23,7 @@
   const labels = { early: 'Early', within: 'In range', late: 'Late' }
 </script>
 
-<details class="timeline surface" bind:open={expanded}>
+<Card as="details" class="timeline" open={expanded} ontoggle={event => expanded = (event.currentTarget as HTMLDetailsElement).open}>
   <summary>
     <strong>Timeline</strong>
     <span class="dim">
@@ -48,7 +48,7 @@
         {#each timing.steps as step}
           {const unit = $derived(step.unit && run.delivery?.units?.find(u => u.id === step.unit))}
           {const waitMs = $derived((step.wait_ms ?? 0) + (step.state === 'active' ? wait.extra : 0))}
-          <li class={step.state}>
+          <li class={step.state === 'stopped' && run.status !== 'failed' && run.status !== 'blocked' ? 'cancelled' : step.state}>
             {#if step.started_ms !== null}
               <time title={new Date(step.started_ms).toLocaleString()}>{stepTime(step.started_ms, timing.queued_ms)}</time>
             {:else}
@@ -106,10 +106,10 @@
       </div>
     </div>
   {/if}
-</details>
+</Card>
 
 <style>
-  .timeline { padding: 0 16px; margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+  :global(.surface.timeline) { padding: 0 16px; margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
   summary { cursor: pointer; padding: 12px 0 }
   .history { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 300px),1fr)); gap: var(--section-gap); padding: 14px 0; align-items: start }
   ol { padding: 0; list-style: none }
@@ -117,8 +117,9 @@
   li + li { border-top: 1px solid var(--line) }
   li::before { content: ''; width: 7px; height: 7px; border: 1px solid var(--edge); border-radius: 50% }
   li.done::before { background: var(--accent) }
-  li.stopped { color: var(--amber) }
-  li.stopped::before { background: var(--amber) }
+  /* The step a run halted on: the row's own colours, on the dot only. Red where work stopped, grey where it was cancelled. */
+  li.stopped::before { background: var(--danger); border-color: var(--danger) }
+  li.cancelled::before { background: var(--settled); border-color: var(--settled) }
   li.active { color: var(--accent); font-weight: 600 }
   li.active::before { border-color: var(--accent); box-shadow: 0 0 0 3px var(--selection) }
   time { color: var(--dim); font-size: 11.5px }
@@ -131,7 +132,7 @@
   .forecast strong { color: var(--ink) }
   .forecasts .link { justify-self: start }
   @media (max-width: 460px) {
-    .timeline { padding-inline: 12px }
+    :global(.surface.timeline) { padding-inline: 12px }
     li { gap: 6px }
   }
 </style>

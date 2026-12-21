@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Field, SectionLabel, Status } from './lib/ui'
   import { healthState } from './statusMap'
   import { onDestroy } from 'svelte'
   import Activity from '@lucide/svelte/icons/activity'
@@ -13,7 +13,6 @@
   import { createAskDraft } from './drafts'
   import { models } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, SectionLabel } from './lib/ui'
 
   const project = ws.project!.id
   const path = '/projects/' + project + '/diagnostics'
@@ -136,9 +135,9 @@
           <h3>{ws.project!.name} · Private, read-only chat</h3>
           <p>Send only redacted text. Model fees may apply. Sent text stays in private chat.</p>
         </div>
-        <label class="field">Message to ADM
+        <Field label="Message to ADM">
           <textarea rows="18" bind:value={draft.prompt} disabled={!!pending} spellcheck="false" autocomplete="off"></textarea>
-        </label>
+        </Field>
         {#if pending}
           <RetrySubmission request={pending} disabled={busy} changed={false} retry={() => load('send')}
             discard={() => { delete ws.pending[key]; error = '' }}/>
@@ -148,19 +147,19 @@
           {#if error}<p class="alert" role="alert">{error}</p>{/if}
         {/if}
         <div class="actions">
-          <button class="btn" onclick={discard}>Discard draft</button>
+          <Button onclick={discard}>Discard draft</Button>
           {#if !pending}
-            <button class="btn primary" disabled={!draft.prompt.trim() || !!issue || busy} onclick={() => load('send')}>
+            <Button variant="primary" disabled={!draft.prompt.trim() || !!issue || busy} onclick={() => load('send')}>
               <ArrowUp size={15}/>{busy ? 'Sending…' : 'Send to ADM'}
-            </button>
+            </Button>
           {/if}
         </div>
       {:else if confirming}
         <h3>{ws.project!.name}</h3>
         <p>Delete all imported windows permanently? Private chats and external exports stay.</p>
         <div class="actions">
-          <button class="btn" onclick={discard}>Cancel</button>
-          <button class="btn danger" onclick={() => load('clear')}>Clear summary</button>
+          <Button onclick={discard}>Cancel</Button>
+          <Button variant="danger" onclick={() => load('clear')}>Clear summary</Button>
         </div>
       {:else if error}
         <p class="alert" role="alert">{error}</p>
@@ -200,8 +199,8 @@
           </div>
           <p class="small dim">Ask ADM opens a draft for review.</p>
           <div class="actions">
-            <button class="btn danger" onclick={() => confirming = true}>Clear summary</button>
-            <button class="btn primary" onclick={() => load('draft')}>Ask ADM</button>
+            <Button variant="danger" onclick={() => confirming = true}>Clear summary</Button>
+            <Button variant="primary" onclick={() => load('draft')}>Ask ADM</Button>
           </div>
         {:else}
           <p role="status">{cleared ? 'Summary cleared.' : 'No imported summary in the last 24 hours.'}</p>
@@ -255,6 +254,6 @@
   @media (max-width: 365px) {
     table { font-size: 11px }
     .actions { gap: 6px }
-    .actions .btn { padding: 0 8px }
+    .actions :global(.btn) { padding: 0 8px }
   }
 </style>

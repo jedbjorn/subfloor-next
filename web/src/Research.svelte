@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Field, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import Globe from '@lucide/svelte/icons/globe'
   import { api, message } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
 
   type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null }
   type Settings = { backend: Option['id']; revision: number; options: Option[]; ready: boolean; message?: string }
@@ -101,15 +100,15 @@
 <p class="page-note">Research uses each harness's own web tools unless you pick a client.</p>
 {#if error}<p role="alert" class="alert">{error}</p>{/if}
 {#if data}
-  <section class="surface record" aria-label="Research web">
+  <Card as="section" pad class="research" aria-label="Research web">
     <div class="row wrap pick">
-      <label class="field grow">Web
+      <Field label="Web" class="grow">
         <select bind:value={choice} onchange={choose} disabled={!owner || busy}>
           {#each data.options as option (option.id)}
             <option value={option.id} disabled={option.key === 'missing' && option.id !== data.backend}>{option.label}{suffix(option)}</option>
           {/each}
         </select>
-      </label>
+      </Field>
       <span class="state" role="status" aria-label="Research status">
         <Status state={data.ready ? 'done' : 'warning'} written
           label={data.ready ? (data.backend === 'native' ? 'Ready · harness web tools' : 'Ready · ' + chosen?.label) : 'Not ready'}/>
@@ -126,35 +125,35 @@
         {/each}
       </ul>
     {/if}
-  </section>
+  </Card>
 {/if}
 {#if leadError}<p role="alert" class="alert">{leadError}</p>{/if}
 {#if leads}
-  <section class="surface record" aria-label="Research lead">
+  <Card as="section" pad class="research" aria-label="Research lead">
     <div class="row wrap pick">
-      <label class="field grow">Lead
+      <Field label="Lead" class="grow">
         <select bind:value={pick.lead} onchange={() => saveLead(true)} disabled={leadBusy}>
           <option value="">Automatic</option>
           {#each leads.leads as lead (lead.id)}
             <option value={lead.id} disabled={!lead.available && leads.choice?.lead !== lead.id}>{lead.label}</option>
           {/each}
         </select>
-      </label>
+      </Field>
       {#if chosenLead && chosenLead.models.length}
-        <label class="field grow">Model
+        <Field label="Model" class="grow">
           <select bind:value={pick.model} onchange={() => saveLead(false)} disabled={leadBusy}>
             <option value="">Latest</option>
             {#each chosenLead.models as model (model.id)}<option value={model.id}>{model.id}</option>{/each}
           </select>
-        </label>
+        </Field>
       {/if}
       {#if chosenLead && efforts.length}
-        <label class="field">Effort
+        <Field label="Effort">
           <select bind:value={pick.effort} onchange={() => saveLead(false)} disabled={leadBusy}>
             <option value="">Default</option>
             {#each efforts as effort (effort)}<option value={effort}>{effort}</option>{/each}
           </select>
-        </label>
+        </Field>
       {/if}
     </div>
     <p class="small dim">{pick.lead ? 'Research uses only this lead.' : 'Automatic uses the first lead that can run now.'}</p>
@@ -168,19 +167,19 @@
       {/each}
     </ul>
     {#if leads.message}<p class="warn small">{leads.message}</p>{/if}
-  </section>
+  </Card>
 {/if}
 
 <style>
   .heading { margin-bottom: 8px }
-  section { margin-bottom: var(--section-gap); max-width: 640px }
+  :global(.record.research) { margin-bottom: var(--section-gap); max-width: 640px }
   .pick { align-items: flex-end; gap: 12px }
-  .pick .field { min-width: 220px }
+  .pick :global(.field) { min-width: 220px }
   .state { white-space: nowrap; margin-bottom: 4px; font-size: 12px }
   .small { font-size: 13px }
   .keys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px }
   .keys li { gap: 12px; padding-top: 8px; border-top: 1px solid var(--line) }
-  .record > p { margin-top: 10px }
+  :global(.record.research) > p { margin-top: 10px }
   .leads { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: 13px }
   .leads li { gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); align-items: flex-start }
   .state { text-align: right; max-width: 60%; font-size: 12px }

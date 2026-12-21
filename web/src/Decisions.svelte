@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -13,7 +13,6 @@
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import Markdown from './Markdown.svelte'
-  import { Button } from './lib/ui'
 
   let admin = $derived(ws.project!.role === 'admin')
   let query = $state('')
@@ -112,24 +111,23 @@
   {#if error && !modal}<p class="alert" role="alert">{error}</p>{/if}
   {#if done}<p class="good" role="status">{done}</p>{/if}
   {#if pickable.length > 1}
-    <div class="bulk surface row wrap">
-      <label class="row">
-        <input type="checkbox" bind:this={everything} checked={chosen.length === pickable.length}
-          onchange={e => pickAll(e.currentTarget.checked)}/>
+    <Card class="bulk row wrap">
+      <Checkbox bind:element={everything} checked={chosen.length === pickable.length}
+        onchange={e => pickAll(e.currentTarget.checked)}>
         {chosen.length ? chosen.length + ' of ' + pickable.length + ' selected' : 'Select all ' + pickable.length + ' proposed'}
-      </label>
+      </Checkbox>
       <span class="grow"></span>
       {#if chosen.length}
         <button class="link" onclick={() => pickAll(false)}>Clear</button>
         <Button variant="primary" size="sm" disabled={busy} onclick={() => confirming = true}><Check size={14}/> Accept {chosen.length}</Button>
       {/if}
-    </div>
+    </Card>
   {/if}
   {#each items as item (item.id)}
-    <article class={['surface record',{ selected: item.id === ws.route.decision }]} id={'decision-' + item.id}>
+    <Card as="article" pad class={{ selected: item.id === ws.route.decision }} id={'decision-' + item.id}>
       <div class="row wrap meta">
         {#if admin && item.status === 'proposed' && pickable.length > 1}
-          <input type="checkbox" aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
+          <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
         {/if}
         <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
         <span class="truncate">{item.author}</span>
@@ -147,7 +145,7 @@
       {/if}
       {const text = $derived(rulingText(item))}
       {#if text}<Markdown {text}/>{/if}
-    </article>
+    </Card>
   {:else}
     {#if query.trim() || status}
       <p class="empty" role="status">No matching decisions.</p>
@@ -190,10 +188,10 @@
         {const text = $derived(rulingText(accepting))}
         {#if text}<Markdown {text}/>{/if}
       {:else}
-        <label class="field">Decision
+        <Field label="Decision">
           <textarea data-focus required rows="6" placeholder="What did you decide and why?" bind:value={body}></textarea>
           <small>Markdown supported</small>
-        </label>
+        </Field>
       {/if}
       {#if outdated}<p class="alert" role="alert">This proposal is no longer pending.</p>
       {:else if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -209,10 +207,9 @@
 
 <style>
   .fields { overflow-wrap: anywhere }
-  .selected { border-color: var(--accent) }
-  .bulk { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }
-  .bulk label, .bulk input, .meta input { cursor: pointer }
-  input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
+  :global(.record.selected) { border-color: var(--accent) }
+  /* The bar of a bulk selection rides above the list as it scrolls: raised, like anything that floats. */
+  :global(.surface.bulk) { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }
   .meta { color: var(--dim); font-size: 12px; gap: 12px }
   .original { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
 </style>

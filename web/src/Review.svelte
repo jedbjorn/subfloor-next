@@ -14,6 +14,7 @@
   import { featureLabel } from './references'
   import { openFeature } from './planView'
   import RecordPicker from './RecordPicker.svelte'
+  import { Button, Card } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
   let approved = $derived(run.git_handoff && run.delivery?.rounds.at(-1))
@@ -42,10 +43,10 @@
       </RecordPicker>
     </div>
     {#if run.diff}
-      <a class="btn" href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</a>
+      <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>
     {/if}
     {#if approved}
-      <button class="btn" aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</button>
+      <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>
   {#if run.feature_ref || run.feature_id}
@@ -58,21 +59,21 @@
     </div>
   {/if}
   {#if ws.question?.run_id === run.id && ws.question.status === 'pending'}
-    <div class="details surface">
+    <Card class="details">
       <h3>Live question</h3>
       <p>{ws.question.fields[0].question}</p>
       <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Answer in chat</button></div>
-    </div>
+    </Card>
   {:else if run.question}
-    <div class="details surface">
+    <Card class="details">
       <h3>Question for you</h3>
       <p>{run.question}</p>
       <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Reply in chat</button></div>
-    </div>
+    </Card>
   {/if}
   {#if run.mixed_helpers}
     {#key run.id}
-      <div class="details surface"><HelperReceipt receipt={run.mixed_helpers}/></div>
+      <Card class="details"><HelperReceipt receipt={run.mixed_helpers}/></Card>
     {/key}
   {/if}
   {#if run.timing}
@@ -85,7 +86,7 @@
       <DeliveryReview {run} delivery={run.delivery} {inspect}/>
     {/key}
   {:else}
-    <div class="details surface">
+    <Card class="details">
       <div class="row wrap">
         <h3 class="grow">Verification · {run.dev}</h3>
         <RunStatus {run} {...outcome(run, changedDev(run, ws.project!))} written/>
@@ -111,16 +112,16 @@
         </details>
       {/if}
       {#if run.worktree}<p>Worktree <code>{run.worktree}</code></p>{/if}
-    </div>
+    </Card>
   {/if}
   {#if run.diff}
     <h3>Changes <span class="dim small">· {files.length} {files.length === 1 ? 'file' : 'files'}</span></h3>
     {#if run.diff_truncated}<p class="warn">Partial preview. Download the full patch.</p>{/if}
     {#each files as file}
-      <details class="patch surface" open>
+      <Card as="details" class="patch" open>
         <summary>{file.path} <span class="good">+{file.added}</span> <span class="bad">−{file.removed}</span></summary>
         <pre><code>{#each file.lines as line}<span class={line.type}>{line.text || ' '}</span>{/each}</code></pre>
-      </details>
+      </Card>
     {/each}
   {:else}
     <p class="dim small">No patch recorded for this run.</p>
@@ -160,19 +161,19 @@
   .scope, .scope .link { white-space: normal; overflow-wrap: anywhere; text-align: left }
   @media (max-width: 600px) {
     .transfer .picker { flex-basis: 100% }
-    .transfer .btn { flex: 1 1 auto; padding-inline: 8px }
+    .transfer :global(.btn) { flex: 1 1 auto; padding-inline: 8px }
   }
   .review { flex: 1; overflow: auto; padding: 18px var(--gutter); font-size: 13px }
-  .review > * { margin-bottom: 14px }
-  .details { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; padding: 16px; overflow-wrap: anywhere; color: var(--dim) }
-  .details h3, code { color: var(--ink) }
+  .review > *, .review > :global(.surface.details), .review > :global(.surface.patch) { margin-bottom: 14px }
+  :global(.surface.details) { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; padding: 16px; overflow-wrap: anywhere; color: var(--dim) }
+  :global(.surface.details) h3, code { color: var(--ink) }
   summary { cursor: pointer; color: var(--soft); overflow-wrap: anywhere }
   pre { font-size: 12px; line-height: 1.65; overflow-x: auto; background: var(--canvas); padding: 8px 0 }
-  .details pre { max-height: 240px; padding: 10px; margin-top: 6px }
-  .patch { overflow: hidden }
-  .patch summary { padding: 11px 14px; font: 12px var(--mono) }
-  .patch code { display: block; min-width: 100%; width: max-content }
-  .patch code span { display: block; padding: 0 14px }
+  :global(.surface.details) pre { max-height: 240px; padding: 10px; margin-top: 6px }
+  :global(.surface.patch) { overflow: hidden }
+  :global(.surface.patch) summary { padding: 11px 14px; font: 12px var(--mono) }
+  :global(.surface.patch) code { display: block; min-width: 100%; width: max-content }
+  :global(.surface.patch) code span { display: block; padding: 0 14px }
   .add { background: #193326; color: #b7f4ca }
   .remove { background: #3b2027; color: #ffbec2 }
   .hunk { color: var(--accent); background: var(--selection) }

@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
   import { families, suggest, suggestedIds, type Choice } from './suggestedPresets'
-  import { Button } from './lib/ui'
+  import { Button, Card, Segmented, Status } from './lib/ui'
 
   let { snapshot, close }: {
     snapshot: () => { project: string; user: string; presets: Preset[] }
@@ -65,7 +65,7 @@
   {:else}{host.model}{/if}{value.provider === 'opencode' ? '' : ' · ' + (value.effort ?? host.effort)}
 {/snippet}
 
-<section aria-label="Suggested presets" class="surface">
+<Card as="section" class="suggested" aria-label="Suggested presets">
   <div class="row wrap">
     <div class="grow">
       <div class="row wrap">
@@ -73,11 +73,11 @@
       </div>
       <p class="small dim"><strong>{preview.user}</strong> · {ws.project!.name} · Existing chats keep their lead.</p>
     </div>
-    <div class="segments" role="group" aria-label="Providers">
+    <Segmented label="Providers" class="providers">
       {#each Object.keys(choices) as key}
         <button disabled={busy} aria-pressed={choice === key} onclick={() => choice = key as Choice}>{choices[key as Choice]}</button>
       {/each}
-    </div>
+    </Segmented>
   </div>
 
   <div class="fields">
@@ -121,10 +121,10 @@
             <td>
               <strong>{workloads[preset.workload]}</strong>
               <div>
-                {#if kept}<b class="good">Kept ·</b>{' '}{/if}{@render lead(preset)}
+                {#if kept}<b>Kept ·</b>{' '}{/if}{@render lead(preset)}
                 {#if preset.fallback}
                   <div class="dim">→ {@render lead(preset.fallback)}</div>
-                  {#if preset.fallback.allow_unknown}<span class="warn">Unknown usage allowed</span>{/if}
+                  {#if preset.fallback.allow_unknown}<Status state="warning" label="Unknown usage allowed" size="dense" written/>{/if}
                 {/if}
               </div>
             </td>
@@ -149,10 +149,10 @@
       <Button variant="primary" disabled={busy} onclick={save}>Fill missing presets</Button>
     {/if}
   </div>
-</section>
+</Card>
 
 <style>
-  section { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: var(--panel-padding) }
+  :global(.surface.suggested) { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: var(--panel-padding) }
   .fields { gap: 8px }
   .mapping { display: grid; grid-template-columns: 100px repeat(3,minmax(0,1fr)); gap: 16px; align-items: center }
   label { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: center; gap: 8px; color: var(--soft); font-size: 12px }
@@ -173,8 +173,8 @@
     .row .grow { flex-basis: 100% }
   }
   @media (max-width: 600px) {
-    .segments { width: 100% }
-    .segments button { flex: 1 1 auto; padding: 6px 4px }
+    .row :global(.providers) { width: 100% }
+    .row :global(.providers button) { flex: 1 1 auto; padding: 6px 4px }
     .mapping { grid-template-columns: minmax(0,1fr); gap: 5px }
     label { grid-template-columns: 54px minmax(0,1fr) }
     .actions p { flex-basis: 100% }

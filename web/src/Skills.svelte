@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, Segmented, Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -11,7 +11,6 @@
   import { workspace as ws } from './workspace.svelte'
   import Markdown from './Markdown.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button, Segmented } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   const triggers = {
@@ -135,7 +134,7 @@
   </p>
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if data?.skills.length}
-    <div class="catalog surface">
+    <Card class="catalog">
       {#each skills as skill (skill.id)}
         <article>
           <details>
@@ -174,7 +173,7 @@
       {:else}
         <p class="empty">No skills match these filters.</p>
       {/each}
-    </div>
+    </Card>
   {:else if data}
     <p class="empty">No skills available for this project yet.</p>
   {/if}
@@ -183,29 +182,29 @@
 {#if draft && data && admin}
   <Dialog title={draft.id ? 'Edit skill' : 'New skill'} close={() => draft = undefined}>
     <form class="fields" onsubmit={save}>
-      <label class="field">Skill name
+      <Field label="Skill name">
         <input data-focus required class="mono" aria-label="Skill name" bind:value={draft.name} maxlength="63"
           pattern="[a-z][a-z0-9\-]*" title="Start with a–z. Use a–z, 0–9 and hyphens."
           placeholder="check-release" autocapitalize="off" spellcheck="false"/>
         <small>Start with a–z. Use a–z, 0–9 and hyphens.</small>
-      </label>
-      <label class="field">Description
+      </Field>
+      <Field label="Description">
         <input required bind:value={draft.description} maxlength="240" placeholder="When should this skill be used?"/>
         {#if bytes(draft.description) > 240}<small><span class="warn">Limit the description to 240 bytes.</span></small>{/if}
-      </label>
-      <label class="field">Instructions
+      </Field>
+      <Field label="Instructions">
         <textarea required aria-label="Instructions" rows="5" bind:value={draft.body} placeholder="Write the steps in Markdown…"></textarea>
         {#if bytes(draft.body) > 8192}<small><span class="warn">Limit instructions to 8,192 bytes.</span></small>{/if}
-      </label>
+      </Field>
       <div class="row">
-        <label class="field grow">Apply automatically
+        <Field label="Apply automatically" class="grow">
           <select aria-label="Apply automatically" bind:value={draft.trigger}>
             {#each Object.entries(triggers) as [key, value]}
               <option value={key}>{key === 'manual' ? 'Never · manual only' : value}</option>
             {/each}
           </select>
-        </label>
-        <label class="row enabled"><input type="checkbox" bind:checked={draft.enabled}/>Enabled</label>
+        </Field>
+        <Checkbox bind:checked={draft.enabled} class="enabled">Enabled</Checkbox>
       </div>
       <div class="field">
         <div class="row wrap">
@@ -218,7 +217,7 @@
         {#if selected}
           <div class="members">
             {#each data.members as login}
-              <label class="row"><input type="checkbox" bind:group={draft.users} value={login}/>{person(login)}</label>
+              <Checkbox bind:group={draft.users} value={login}>{person(login)}</Checkbox>
             {/each}
           </div>
           {#if !draft.users.length}<small>Select at least one member.</small>{/if}
@@ -234,7 +233,7 @@
 {/if}
 
 <style>
-  .catalog { padding-inline: var(--panel-padding) }
+  :global(.surface.catalog) { padding-inline: var(--panel-padding) }
   article + article { border-top: 1px solid var(--line) }
   article { padding: 14px 0; display: flex; align-items: flex-start; gap: 16px }
   details { flex: 1; min-width: 0; overflow-wrap: anywhere }
@@ -247,10 +246,9 @@
   .instructions { margin: 12px 0 4px 24px; padding: 12px; border-radius: 7px; background: var(--bg); font-size: 13px }
   .instructions p { margin-bottom: 12px }
   .controls { gap: 4px; margin-top: 5px }
-  .enabled { margin: 26px 0 0 12px }
-  input[type=checkbox] { width: auto; accent-color: var(--accent) }
+  .fields :global(.enabled) { margin: 26px 0 0 12px }
   .members { max-height: 150px; overflow: auto; padding: 6px 12px; background: var(--bg); border-radius: 7px }
-  .members label { cursor: pointer; padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
+  .members :global(.checkbox) { padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
   @media (max-width: 650px) {
     article { flex-direction: column; gap: 3px }
     details { width: 100% }

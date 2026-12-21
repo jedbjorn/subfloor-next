@@ -98,8 +98,8 @@
   <div class="sub">
     <div class="label">In both themes</div>
     <div class="theme-pair">
-      <div data-theme="dark"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
-      <div data-theme="light"><i data-st="done"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+      <div data-theme="dark"><i data-st="done"></i><i data-st="stopped"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
+      <div data-theme="light"><i data-st="done"></i><i data-st="stopped"></i><i data-st="working"></i><i data-st="waiting"></i><i data-st="review"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning"></i><i data-st="locked"></i><i data-st="connected"></i><i data-st="you" data-dir="r"></i><i data-st="blocked" data-dir="l"></i><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l" class="sig--22"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l" class="sig--22"></i></div>
     </div>
     <p class="note" style="grid-column:2;margin-top:14px">On light, the amber sign keeps its yellow and takes a darker rim, because yellow alone does not hold against white. Amber as a line or as text turns dark.</p>
   </div>
@@ -110,7 +110,7 @@
   <div class="sec-h"><span class="code">04</span><h2>Status</h2><p>Said with shape and colour. Words come out on hover.</p></div>
   <table class="mt">
     <tr><th>Level</th><th>Form</th><th>Statuses</th><th>Colour</th><th>Words</th></tr>
-    <tr><td>Settled</td><td>Grey glyph, no container</td><td><i data-st="done"></i>&ensp;<i data-st="locked"></i>&ensp;<i data-st="connected"></i></td><td>Grey only</td><td>Tooltip</td></tr>
+    <tr><td>Settled</td><td>Grey glyph, no container</td><td><i data-st="done"></i>&ensp;<i data-st="stopped"></i>&ensp;<i data-st="locked"></i>&ensp;<i data-st="connected"></i></td><td>Grey only</td><td>Tooltip</td></tr>
     <tr><td>In motion</td><td>Plain glyph, no container</td><td><i data-st="working"></i>&ensp;<i data-st="review"></i>&ensp;<i data-st="waiting"></i>&ensp;<i data-st="returned"></i>&ensp;<i data-st="failed"></i>&ensp;<i data-st="offline"></i>&ensp;<i data-st="warning"></i></td><td>Blue moving, amber a warning, red failed, grey waiting</td><td>Tooltip</td></tr>
     <tr><td>Wants a person</td><td>Solid sign, mark cut out</td><td><i data-st="you" data-dir="r"></i>&ensp;<i data-st="blocked" data-dir="r"></i></td><td>Amber soon, red stopped</td><td>Label slides out</td></tr>
   </table>
@@ -131,7 +131,7 @@
       <li><b>The shape is the kind.</b> Triangle, waiting on you. Stop sign, blocked. There is no third sign.</li>
       <li><b>Colour is how serious.</b> Grey, nothing. Blue, moving. Amber, soon. Red, stopped. Sunset is never a status.</li>
       <li><b>A sign is earned.</b> Only when a person has to act. A warning, or a failed check that a developer is already fixing, is a plain glyph.</li>
-      <li><b>Done is quiet.</b> The grey check and dimmer text. It does not ask for your eye.</li>
+      <li><b>Done is quiet.</b> The grey check and dimmer text. It does not ask for your eye. Work that was cancelled or skipped is the cross in the same grey.</li>
       <li><b>Words are for hover.</b> A sign slides its label out. A glyph has an ordinary tooltip.</li>
       <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
       <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
@@ -145,15 +145,23 @@
   <div class="sec-h"><span class="code">05</span><h2>Parts</h2><p>Each is live. Class names are the ones in the stylesheets.</p></div>
 
   <div class="comp"><span class="label">Pill</span>
-    <div class="ex"><button class="pill pill--primary">Send</button><button class="pill">Open unit</button><button class="pill pill--quiet">Review changes</button><button class="pill pill--primary pill--sm">+ Chat</button><button class="pill pill--sm">Check in</button></div>
-    <div class="spec"><b>.pill</b> 34 high · <b>--sm</b> 28<br><b>--primary</b> a slab: lit top, 2 px edge<br>one primary per view</div></div>
+    <div class="ex"><button class="pill pill--primary">Send</button><button class="pill">Open unit</button><button class="pill pill--quiet">Review changes</button><button class="pill pill--primary pill--sm">+ Chat</button><button class="pill pill--sm">Check in</button><button class="pill pill--danger">Remove</button><button class="pill pill--primary pill--round" aria-label="Send"><i data-ic="arrow-up"></i></button><span style="display:inline-flex;align-items:flex-end;gap:8px"><label class="field" style="width:120px">PR number<input value="42"></label><button class="pill pill--primary pill--field">Check PR</button></span></div>
+    <div class="spec"><b>.pill</b> 34 high · <b>--sm</b> 28<br><b>--primary</b> a slab: lit top, 2 px edge<br>one primary per view · <b>--danger</b> removes or stops<br><b>--round</b> an icon alone · <b>--field</b> 38, beside an input</div></div>
 
   <div class="comp"><span class="label">Switch</span>
-    <div class="ex"><div class="seg"><span class="on">Chat</span><span>Diff</span></div><div class="seg"><span>Ask</span><span class="on">Build</span></div></div>
-    <div class="spec"><b>.seg</b> two or three choices<br>the chosen one is blue</div></div>
+    <div class="ex"><div class="seg"><span class="on">Chat</span><span>Diff</span></div><div class="seg"><span>Ask</span><span class="on">Build</span></div><div class="seg seg--fill" style="width:320px"><span>Local branch</span><span class="on">GitHub PR</span><span>Integration</span></div></div>
+    <div class="spec"><b>.seg</b> two or three choices<br>the chosen one is blue<br><b>--fill</b> across a dialog: full width, 32 high</div></div>
+
+  <div class="comp"><span class="label">Field</span>
+    <div class="ex" style="align-items:flex-start;gap:24px"><label class="field" style="width:250px">Verification command<input value="npm test"><small>Runs after every unit.</small></label><label class="field" style="width:170px">Reasoning effort<select><option>High</option><option>Medium</option></select></label></div>
+    <div class="spec"><b>.field</b> the label, 13 / 500, over its control<br>control: --well, --line-2, radius 9<br>focus: blue edge and a 3 px wash<br>one short hint under it, in --dim<br><b>--dense</b> label 4 px from the control, in a packed form</div></div>
+
+  <div class="comp"><span class="label">Checkbox</span>
+    <div class="ex" style="gap:22px"><label class="check"><input type="checkbox" checked>Independent review</label><label class="check"><input type="checkbox">Live drive</label><label class="check"><input type="checkbox" disabled>Plan and conclude</label></div>
+    <div class="spec"><b>.check</b> a choice in a form, a pick from a list<br>the browser's box, 16 px, in --blue<br>its words are its label</div></div>
 
   <div class="comp"><span class="label">Status glyph</span>
-    <div class="ex"><i data-st="done"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning" data-label="Vault key expires Friday"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
+    <div class="ex"><i data-st="done"></i><i data-st="stopped"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning" data-label="Vault key expires Friday"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
     <div class="spec"><b>.st .st--settled | --info | --warn | --stop</b><br>a warning is <b>.st--warn</b>: a glyph and a tooltip<br><b>.fact</b> glyph, then data. Never the status word</div></div>
 
   <div class="comp"><span class="label">Sign<small style="display:block;margin-top:8px;font:420 12.5px/1.45 var(--sans);letter-spacing:0;text-transform:none;color:var(--faint)">Point at one.</small></span>

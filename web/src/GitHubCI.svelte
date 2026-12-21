@@ -4,7 +4,7 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field, Segmented } from './lib/ui'
 
   let { settings, checks = [], saved, cancel }: {
     settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
@@ -45,11 +45,11 @@
 <section class="fields" aria-label="Project CI">
   <div class="row wrap">
     <h3 class="grow">Project CI</h3>
-    <div class="segments" role="group" aria-label="CI mode">
+    <Segmented label="CI mode" class="mode">
       {#each Object.entries(modes) as [key, label]}
         <button aria-pressed={ci === key} disabled={busy} onclick={() => ci = key as typeof ci}>{label}</button>
       {/each}
-    </div>
+    </Segmented>
   </div>
   {#if ci === 'off'}
     <p>Skip CI when checking PRs.</p>
@@ -81,16 +81,16 @@
     <details>
       <summary>Add a check manually</summary>
       <div class="manual">
-        <label class="field">Source
+        <Field label="Source">
           <select bind:value={source}><option value="check">Check run</option><option value="status">Commit status</option></select>
-        </label>
-        <label class="field">{source === 'check' ? 'GitHub App ID' : 'Creator ID'}
+        </Field>
+        <Field label={source === 'check' ? 'GitHub App ID' : 'Creator ID'}>
           <input inputmode="numeric" bind:value={issuer}/>
-        </label>
-        <label class="field full">{source === 'check' ? 'Check name' : 'Status context'}
+        </Field>
+        <Field label={source === 'check' ? 'Check name' : 'Status context'} class="full">
           <input bind:value={name} spellcheck="false"/>
           {#if tooLong}<span class="warn">Use a name up to 160 UTF-8 bytes.</span>{/if}
-        </label>
+        </Field>
         <div class="actions full">
           <Button disabled={busy || required.length >= 16 || !name || tooLong || name !== name.trim() ||
             !/^[1-9]\d*$/.test(issuer) || !Number.isSafeInteger(manual.issuer) || selected(manual)}
@@ -118,10 +118,10 @@
   .item { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px }
   .item button { min-height: 32px }
   .manual { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px }
-  .full { grid-column: 1 / -1 }
+  .full, .manual :global(.full) { grid-column: 1 / -1 }
   summary { cursor: pointer; color: var(--accent) }
   @media (max-width: 600px) {
-    .segments { width: 100% }
-    .segments button { flex: 1; padding-inline: 5px; min-height: 32px }
+    .fields :global(.mode) { width: 100% }
+    .fields :global(.mode button) { flex: 1; padding-inline: 5px; min-height: 32px }
   }
 </style>

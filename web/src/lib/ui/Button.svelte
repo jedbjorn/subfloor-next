@@ -4,16 +4,18 @@
 
   // A pill. `primary` is the blue slab with dark text: one per view. The default is the outlined
   // secondary, `quiet` recedes further, `danger` is for an action that removes or stops something.
-  // With `href` it is a link that looks the same.
+  // With `href` it is a link that looks the same. `round` is an icon alone: give it an `aria-label`.
+  // `size="field"` stands as tall as the input beside it.
   type Props = Omit<HTMLButtonAttributes, 'class'> & Pick<HTMLAnchorAttributes, 'href' | 'target' | 'rel' | 'download'> & {
     variant?: 'default' | 'primary' | 'quiet' | 'danger'
-    size?: 'sm' | 'md' | 'lg'
+    size?: 'sm' | 'md' | 'lg' | 'field'
+    round?: boolean
     class?: ClassValue
     element?: HTMLButtonElement | HTMLAnchorElement
     children: Snippet
   }
-  let { variant = 'default', size = 'md', class: klass, element = $bindable(), children, href, ...rest }: Props = $props()
-  let classes = $derived(['btn', variant !== 'default' && variant, size === 'sm' && 'compact', size === 'lg' && 'large', klass])
+  let { variant = 'default', size = 'md', round = false, class: klass, element = $bindable(), children, href, ...rest }: Props = $props()
+  let classes = $derived(['btn', variant !== 'default' && variant, size === 'sm' && 'compact', size === 'lg' && 'large', size === 'field' && 'beside', round && 'round', klass])
 </script>
 
 {#if href !== undefined && href !== null}

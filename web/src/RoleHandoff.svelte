@@ -7,7 +7,7 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Checkbox, Field, Segmented } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -43,11 +43,11 @@
         <h3 class="grow">{ws.project!.name}</h3>
         <span class="dim small">New chat · Read-only Ask</span>
       </div>
-      <div class="segments" role="group" aria-label="Ask role">
+      <Segmented label="Ask role" fill class="roles">
         {#each choices as choice}
           <button aria-pressed={role === choice} onclick={() => role = choice}>{choice}</button>
         {/each}
-      </div>
+      </Segmented>
       {#if run.work_ref}<h3>{workLabel(run)}</h3>{/if}
       {#if run.spec_review}<h3>{specLabel(run.spec_review)}</h3>{/if}
       {#if run.stream_split}<h3>{streamLabel(run.stream_split)}</h3>{/if}
@@ -68,15 +68,14 @@
     {:else if occupied}
       <p class="small" role="status">{role} already has a draft or unconfirmed request. Open it or choose another role.</p>
     {:else}
-      <label class="field">
-        Your question for {role}
+      <Field label={`Your question for ${role}`}>
         <textarea bind:value={question} placeholder="What should {role} look into?" rows="2" autocomplete="off"></textarea>
-      </label>
+      </Field>
       <div class="field">
         <div class="row wrap">
           <h3 class="grow">From {ws.role}</h3>
-          {#if !run.job_parent}<label><input type="checkbox" bind:checked={includeRequest}/>Request</label>{/if}
-          <label><input type="checkbox" bind:checked={includeAnswer}/>Answer</label>
+          {#if !run.job_parent}<Checkbox bind:checked={includeRequest}>Request</Checkbox>{/if}
+          <Checkbox bind:checked={includeAnswer}>Answer</Checkbox>
         </div>
         {#if includeRequest && previous}<p class="small dim">Earlier quotes omitted.</p>{/if}
         {#if includeRequest && !run.job_parent && request.shortened}<p class="small warn">Request · {request.shortened}</p>{/if}
@@ -104,9 +103,9 @@
 
 <style>
   .fields { overflow-wrap: anywhere; gap: 14px }
-  .segments button { flex: 1; min-height: 32px; font-family: var(--mono) }
-  label:not(.field) { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; min-height: 32px }
-  input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent) }
+  /* Role codes are set in the mono face wherever they appear. */
+  .fields :global(.roles button) { font-family: var(--mono) }
+  .fields :global(.checkbox) { gap: 5px; font-size: 12px; min-height: 32px }
   .context { font: 12px/1.5 var(--mono); height: min(27dvh, 250px); border-color: var(--line); color: var(--soft) }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   @media (max-width: 600px) {

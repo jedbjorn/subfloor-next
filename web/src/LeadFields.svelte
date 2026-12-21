@@ -5,6 +5,7 @@
   import { optionText, updatedAgo } from './modelList'
   import { efforts } from './leadChoices'
   import LeadSearch from './LeadSearch.svelte'
+  import { Field } from './lib/ui'
   let { role, provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate = false,
     reviewed = false, search = false, workload, chat = false }:
     { role: Role | 'OPS'; provider: Provider; model: string; effort: string; inherited?: { model: string; effort: string };
@@ -72,7 +73,7 @@
 {/if}
 <div class={['fields', {alternate, search}]}>
   {#if !alternate}
-    <label class="field">Provider
+    <Field dense={search} label="Provider">
       <select aria-label="Provider" value={provider} onchange={e => choose(e.currentTarget.value as Provider)}>
         <option value="codex">{providers.codex}</option>
         <option value="claude">{providers.claude}</option>
@@ -80,18 +81,18 @@
           <option value="opencode" disabled={!available}>OpenCode{available ? '' : ' · Check Connections'}</option>
         {/if}
       </select>
-    </label>
+    </Field>
   {/if}
   {#if provider === 'opencode'}
     {#if available}
-      <label class="field model opencode">Model ID
+      <Field dense={search} label="Model ID" class="model opencode">
         <select required aria-label="Model ID" bind:value={model}>
           <option value="" disabled>Choose provider/model</option>
           {#each ids as value}<option value={value}>{value}</option>{/each}
           {#if model && !ids.includes(model)}<option value={model} disabled>{model} · Unavailable</option>{/if}
         </select>
         {#if model.length > 24}<small>{model}</small>{/if}
-      </label>
+      </Field>
     {/if}
     {#if issue && (model || !available)}
       <p class="small warn" role="status">{issue}</p>
@@ -99,8 +100,8 @@
       <p class="small dim">No shell, job wake or fallback.</p>
     {/if}
   {:else}
-    <div class="field model">
-      <label for={id + '-model'}>Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}</label>
+    {#snippet modelLabel()}Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}{/snippet}
+    <Field dense={search} label={modelLabel} for={id + '-model'} class="model">
       <select id={id + '-model'} aria-label={alternate ? 'Fallback model' : 'Model'} required={!inherited}
         value={custom ? OTHER : trimmed} onchange={e => pick(e.currentTarget.value)}>
         <option value="" disabled={!inherited}>{first()}</option>
@@ -130,8 +131,8 @@
             onclick={() => models.refreshAvailable(provider as 'claude' | 'codex')}>Refresh</button>
         {/if}
       </div>
-    </div>
-    <label class="field">Reasoning effort
+    </Field>
+    <Field dense={search} label="Reasoning effort">
       <select bind:value={effort} required={!inherit} aria-label={alternate ? 'Fallback effort' : 'Reasoning effort'}>
         <option value="" disabled={!inherit}>{inherit ? 'Inherit · ' + inherited!.effort : 'Choose effort'}</option>
         {#each levels as level}
@@ -141,19 +142,18 @@
           <option value={effort} disabled>{effort} · unavailable</option>
         {/if}
       </select>
-    </label>
+    </Field>
   {/if}
 </div>
 
 <style>
   small { overflow-wrap: anywhere }
-  .model label small { color: var(--dim); font-weight: 400 }
+  .fields :global(.model label small) { color: var(--dim); font-weight: 400 }
   .status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--dim); line-height: 1.5 }
   .status .link { font-size: 12px; padding: 0 }
   .search { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px 12px }
-  .search .model, .search p, .search:has(.opencode) .field { grid-column: 1 / -1 }
-  .search .model { grid-row: 2; gap: 4px }
-  .search .field { gap: 4px }
+  .search :global(.model), .search p, .search:has(:global(.opencode)) :global(.field) { grid-column: 1 / -1 }
+  .search :global(.model) { grid-row: 2 }
   .search select { padding-inline: 5px }
   @media (max-width: 600px) {
     .search input { font-size: 16px; padding-block: 5px }

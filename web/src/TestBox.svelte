@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Field, Status } from './lib/ui'
   import { boxStates } from './statusMap'
   import { api, message } from './api'
   import { ops } from './ops.svelte'
   import { boxModes, boxState, boxCleanup, boxImages, lookWords, powerWords, resetReasons, type Machine } from './environments'
-  import { Button } from './lib/ui'
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.
@@ -119,30 +118,30 @@
   {#if joining}
     <section class="box" aria-label={'Use ' + machine.name + ' as a test box'}>
       <div class="row wrap">
-        <label class="field grow">Reset
+        <Field dense label="Reset" class="grow">
           <select aria-label="Reset" value={reset} onchange={e => chooseMode(e.currentTarget.value as 'rolling' | 'snapshots')}>
             <option value="rolling">Rolling — no snapshots, checked cleanup</option>
             <option value="snapshots">Snapshots — reset after every run</option>
           </select>
-        </label>
-        <label class="field grow">Box account
+        </Field>
+        <Field dense label="Box account" class="grow">
           <input maxlength="32" bind:value={account}/>
-        </label>
+        </Field>
       </div>
       {#if reset === 'snapshots'}
         <div class="row wrap">
-          <label class="field grow">VM
+          <Field dense label="VM" class="grow">
             <select aria-label="VM" value={vm} disabled={!vms} onchange={e => chooseVm(e.currentTarget.value)}>
               <option value="" disabled>{vms ? (vms.length ? 'Choose a VM' : 'No VMs on this server') : 'Loading…'}</option>
               {#each vms ?? [] as v}<option value={v.name}>{v.name} · {powerWords[v.power as keyof typeof powerWords] ?? v.power}</option>{/each}
             </select>
-          </label>
-          <label class="field grow">Start from snapshot
+          </Field>
+          <Field dense label="Start from snapshot" class="grow">
             <select aria-label="Start from snapshot" bind:value={snapshot} disabled={!snapshots}>
               <option value="" disabled>{!vm ? 'Choose a VM first' : !snapshots ? 'Loading…' : snapshots.length ? 'Choose a snapshot' : 'No snapshot taken with the VM off'}</option>
               {#each snapshots ?? [] as s}<option value={s.name}>{s.name}{s.created ? ' · ' + date(s.created) : ''}</option>{/each}
             </select>
-          </label>
+          </Field>
         </div>
         <p class="small dim">The VM is reset to this snapshot after every run. The snapshot itself is never changed.</p>
       {/if}
@@ -166,7 +165,7 @@
   ul { margin: 6px 0; padding-left: 18px; overflow-wrap: anywhere }
   details p { margin: 6px 0 0 }
   summary { cursor: pointer; color: var(--soft) }
-  .field { display: grid; gap: 4px; flex-basis: 220px; min-width: 0 }
-  .field select { min-width: 0; max-width: 100% }
+  .box :global(.field) { flex-basis: 220px; min-width: 0 }
+  .box select { min-width: 0; max-width: 100% }
   p { margin: 0 }
 </style>

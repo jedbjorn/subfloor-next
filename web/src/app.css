@@ -26,7 +26,8 @@
   --ink: #ebebf0;
   --soft: #c1c1cc;
   --dim: #9c9ca9;
-  --faint: #828290;
+  /* Meta: timestamps, placeholders. 4.5:1 or better on every resting surface, --raised included. */
+  --faint: #888896;
   /* Blue: the hero. Fills take --blue with --on-blue text; blue text takes --blue-text. */
   --blue-hi: #a9cdff;
   --blue: #6ea8fe;
@@ -68,7 +69,6 @@
   /* Names from before the design system. Same roles, system values. */
   --rail: var(--canvas);
   --edge: var(--line-2);
-  --muted: var(--faint);
   --accent: var(--blue-text);
   --selection: color-mix(in srgb, var(--blue) 13%, var(--panel));
   --blue-edge: color-mix(in srgb, var(--blue) 30%, var(--panel));
@@ -104,6 +104,9 @@
   font-synthesis: none;
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #44444f transparent }
+/* Meta text keeps 4.5:1. A hovered or selected row is a lighter surface, so meta inside it takes --dim. */
+[aria-current]:not([aria-current=false]), [aria-pressed=true], [aria-selected=true], .selected,
+:is(a, button, label, summary, [role=button]):hover { --faint: var(--dim) }
 body, h1, h2, h3, h4, p, pre, figure, ul, ol { margin: 0 }
 body, #app { height: 100vh; height: 100dvh; overflow: hidden }
 #app { height: var(--chat-height, 100dvh) }
@@ -219,6 +222,12 @@ small, .small { font-size: 12px }
 }
 .btn.large { height: 40px; font-size: 14px; padding: 0 20px }
 .btn.compact { height: 28px; padding: 0 12px; font-size: 12px }
+/* Beside an input, a pill stands as tall as the input. */
+.btn.beside { height: 38px }
+/* An icon alone: as wide as it is tall. */
+.btn.round { width: 34px; min-height: 0; padding: 0 }
+.btn.round.compact { width: 28px }
+.btn.round.large { width: 40px }
 .icon { width: 34px; color: var(--dim); border-radius: 999px }
 .icon:hover:not(:disabled) { color: var(--ink); background: var(--hover) }
 .link { color: var(--blue-text); gap: 5px; font-size: 12.5px; font-weight: 500; border-radius: 5px }
@@ -233,6 +242,9 @@ small, .small { font-size: 12px }
 .segments button[aria-pressed=true] {
   color: var(--on-blue); background: var(--blue); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
 }
+/* Across a dialog or a form: the choices share the full width and stand 32 high. */
+.segments.fill { width: 100% }
+.segments.fill button { flex: 1 1 auto; min-height: 32px }
 
 /* ---- Fields ---- */
 label { font-size: 13px; color: var(--ink); font-weight: 500 }
@@ -252,7 +264,17 @@ textarea { resize: vertical; min-height: 5em }
 input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1 }
 select { cursor: pointer }
 input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash) }
+/* A checkbox or a radio is the browser's own box in the system's blue, 16 px. */
+input[type=checkbox], input[type=radio] {
+  display: inline-block; flex: none; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--blue); cursor: pointer;
+}
+input[type=checkbox]:disabled, input[type=radio]:disabled { cursor: default }
+input[type=checkbox]:focus, input[type=radio]:focus { box-shadow: none }
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+.checkbox { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer }
+.checkbox:has(:disabled) { cursor: default }
 .field { display: flex; flex-direction: column; gap: 7px }
+.field.dense { gap: 4px }
 .field small { color: var(--dim); font-weight: 420; line-height: 1.5 }
 .fields { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px }
@@ -340,7 +362,7 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--blue
   --ink: #191d2b;
   --soft: #39445a;
   --dim: #596074;
-  --faint: #666c7f;
+  --faint: #62687b;
   --blue-hi: #6ea2f6;
   --blue: #1f5fc4;
   --blue-lo: #174a9c;

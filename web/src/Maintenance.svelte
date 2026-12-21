@@ -11,7 +11,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
   import { active, complete, integrationReady, revisions, type Action, type AlertSetting, type Dashboard, type Edit, type EventSetting, type Project } from './maintenance'
-  import { Button } from './lib/ui'
+  import { Button, Status } from './lib/ui'
 
   let data = $state.raw<Dashboard>()
   let edit = $state.raw<{ dashboard: Dashboard; choice: Edit }>()
@@ -162,8 +162,8 @@
       <div class="counts row wrap" aria-label="Server totals">
         <span><strong>{open.length}</strong> known open</span>
         <span title="Queued or running"><strong>{inFlight}</strong> active</span>
-        <span class={{ good: ready > 0 }}><strong>{ready}</strong> ready for integration</span>
-        {#if uncertain}<span class="warn">{uncertain} {uncertain === 1 ? 'project needs' : 'projects need'} sync</span>{/if}
+        <span><strong>{ready}</strong> ready for integration</span>
+        {#if uncertain}<Status state="warning" label={uncertain + (uncertain === 1 ? ' project needs' : ' projects need') + ' sync'} size="dense" written/>{/if}
       </div>
     {/if}
     {#each projects as project (project.id)}

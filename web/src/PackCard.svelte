@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import { packState } from './statusMap'
   import type { Snippet } from 'svelte'
   import { timestamp } from './api'
   import ComponentLines from './ComponentLines.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { packStatus, platforms, supportsTest, toolStatus, type Pack, type Environment } from './environments'
-  import { Button } from './lib/ui'
 
   let { target, pack, packs, now, busy, attempt, configure, test, check, children }: {
     target: Environment; pack: Pack; packs: Pack[]; now: number; busy: boolean
@@ -26,7 +25,7 @@
     && (!target.observation || supportsTest(target, pack)))
 </script>
 
-<article class="surface pack" aria-label={pack.name}>
+<Card as="article" class="pack" aria-label={pack.name}>
   <div class="row wrap">
     <h2>{pack.name}</h2>
     <span class="grow dim small">v{version}</span>
@@ -84,10 +83,10 @@
       {@render children()}
     {/if}
   </div>
-</article>
+</Card>
 
 <style>
-  .pack { display: flex; flex-direction: column; padding: var(--panel-padding); gap: 12px; font-size: 13px }
+  :global(.surface.pack) { display: flex; flex-direction: column; padding: var(--panel-padding); gap: 12px; font-size: 13px }
   p, .status { color: var(--soft); line-height: 1.55 }
   .status { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line) }
   details { color: var(--dim) }

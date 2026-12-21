@@ -50,7 +50,7 @@
 <style>
   .choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--tool-gap); text-align: left; min-width: 0 }
   button { padding: 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; text-align: left; flex-direction: column; align-items: stretch }
-  button:hover { background: var(--raised); border-color: var(--muted) }
+  button:hover { background: var(--raised); border-color: var(--faint) }
   button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--selection) }
   span { font-size: 13px; font-weight: 580 }
   b { font-size: 12px; color: var(--accent) }

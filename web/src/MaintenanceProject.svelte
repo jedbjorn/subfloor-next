@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Status } from './lib/ui'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import ExternalLink from '@lucide/svelte/icons/external-link'
@@ -11,7 +11,6 @@
   import { active, complete, github, hasPR, integrationReady, modes, preparing, samePR, sourceLabel, states, type AlertSetting, type Edit, type EventSetting, type Item, type Lead, type Project } from './maintenance'
   import { modes as ciModes } from './github'
   import { workLabel } from './delivery'
-  import { Button } from './lib/ui'
 
   let { project: p, disabled, busy, full, noPickup, show, sync, configure, lead }: {
     project: Project; disabled: boolean; busy: boolean; full: boolean; noPickup: boolean; show: (edit: Edit) => void; sync: () => void
@@ -68,7 +67,7 @@
     </div>
     <div class="facts">
       {#if alert}
-        {#if item.version}First patched in <code>{item.version}</code>{:else}<span class="warn">No patch listed</span>{/if}
+        {#if item.version}First patched in <code>{item.version}</code>{:else}<Status state="warning" label="No patch listed" size="dense" written/>{/if}
         <div class="dim small"><bdi>{item.manifest}</bdi> · {item.advisory}</div>
       {:else}
         {const source = $derived(item.bot_pr)}
@@ -84,12 +83,11 @@
           · Base <code title={item.base ?? ''}>{item.base?.slice(0, 10)}</code></div>
         {#if receipt && samePR(item) && !source?.local && !receipt.stale}
           <div class="dim small">CI · {ciModes[p.ci]}
-            {#if receipt.ci === 'incomplete'} · <span class="warn">Incomplete</span>
+            {#if receipt.ci === 'incomplete'} · <Status state="warning" label="Incomplete" size="dense" written/>
             {:else if receipt.ci === 'skipped'} · Skipped
             {:else if receipt.ci === 'complete'}
-              · <span class={{ warn: receipt.checks.some(c => c.state !== 'success') }}>
-                {receipt.checks.filter(c => c.state === 'success').length} of {receipt.checks.length} passed
-              </span>
+              {const passed = $derived(receipt.checks.filter(c => c.state === 'success').length + ' of ' + receipt.checks.length + ' passed')}
+              · {#if receipt.checks.some(c => c.state !== 'success')}<Status state="warning" label={passed} size="dense" written/>{:else}{passed}{/if}
             {/if}
             · {time(receipt.checked_ms)}
           </div>
@@ -130,7 +128,7 @@
   </li>
 {/snippet}
 
-<article class="surface record" aria-label={p.name} aria-busy={busy}>
+<Card as="article" pad class="maintained" aria-label={p.name} aria-busy={busy}>
   <header class="row wrap">
     <div class="project row wrap grow">
       <div class="grow">
@@ -171,13 +169,12 @@
     {#key alerts.revision}
       <details class="notifications">
         <summary>
-          Private ntfy alerts · <span class={{ accent: alerts.enabled && ready, warn: alerts.enabled && !ready }}>
-            {!alerts.enabled ? 'Off' : ready ? 'On' : 'Paused'}
-          </span>
+          Private ntfy alerts ·
+          {#if alerts.enabled && !ready}<Status state="warning" label="Paused" size="dense" written/>{:else}<span>{alerts.enabled ? 'On' : 'Off'}</span>{/if}
           {#if last}
             <span class="attempt">
               Last attempt · {alertKinds[last.kind]}
-              · <span class={{ warn: last.status !== 'accepted' }}>{last.status === 'accepted' ? 'Accepted by ntfy' : 'Unconfirmed'}</span>
+              · {#if last.status === 'accepted'}<span>Accepted by ntfy</span>{:else}<Status state="warning" label="Unconfirmed" size="dense" written/>{/if}
               <time class="dim" datetime={new Date(last.at_ms).toISOString()}>{time(last.at_ms)}</time>
             </span>
           {/if}
@@ -209,8 +206,8 @@
   {/if}
   {#if p.mode !== 'off'}
     <div class="coverage row wrap small">
-      <span class={{ warn: p.alerts === 'incomplete' }}><ShieldAlert size={14}/> Alerts · {p.alerts === 'never' ? 'unchecked' : p.alerts}</span>
-      <span class={{ warn: p.prs === 'incomplete' }}><GitPullRequest size={14}/> PRs · {p.prs === 'never' ? 'unchecked' : p.prs}</span>
+      <span>{#if p.alerts === 'incomplete'}<Status state="warning" size="dense" decorative/>{:else}<ShieldAlert size={14}/>{/if} Alerts · {p.alerts === 'never' ? 'unchecked' : p.alerts}</span>
+      <span>{#if p.prs === 'incomplete'}<Status state="warning" size="dense" decorative/>{:else}<GitPullRequest size={14}/>{/if} PRs · {p.prs === 'never' ? 'unchecked' : p.prs}</span>
       {#if busy}
         <span role="status">Updating…</span>
       {:else if p.checked_ms}
@@ -253,10 +250,10 @@
       </details>
     {/if}
   {/if}
-</article>
+</Card>
 
 <style>
-  article { font-size: 13px; color: var(--soft); gap: 12px }
+  :global(.maintained) { font-size: 13px; color: var(--soft); gap: 12px }
   .project { flex-basis: 340px }
   .project > .grow { flex-basis: 140px }
   .target { display: inline-block; max-width: 100% }

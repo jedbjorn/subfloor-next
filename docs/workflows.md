@@ -20,7 +20,7 @@ Checks I01 I02 A01 D01 U04 U05
 
 1. Setup adds **Subfloor Next** to Applications on a machine with a display. Open it from there. Keep the install in a permanent directory.
 2. Close the window to hide it. Select **Show** in the tray or open the app again to restore it. The tray needs a session D-Bus and an AppIndicator-compatible panel.
-3. Look for the blue stack. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
+3. Look for the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
 4. Choose [Check in](#check-in-across-projects) for questions. A lead waiting for a live answer counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands.
 5. **Switch server** changes the client’s destination. **Quit** leaves the host and its work running. When idle, `./scripts/subfloor stop` stops the local host.
 

@@ -5,6 +5,7 @@
   import { draftScope, workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
   import QuestionTime from './QuestionTime.svelte'
+  import { Button, SectionLabel } from './lib/ui'
 
   let { batch, run }: { batch: LiveQuestion; run: Run } = $props()
   // The parent keys the card by the host-issued request ID. Keep the same
@@ -66,9 +67,9 @@
     <fieldset disabled={locked}>
       <legend>
         {#if field.header || batch.fields.length > 1}
-          <span class="row eyebrow">
+          <SectionLabel class="row step">
             {#if batch.fields.length > 1}{i + 1} of {batch.fields.length}{field.header ? ' · ' : ''}{/if}{field.header}
-          </span>
+          </SectionLabel>
         {/if}
         {field.question}
         {#if field.multiple}
@@ -115,8 +116,8 @@
           <QuestionTime {seconds}/>
         {/if}
       </div>
-      <button class="btn" disabled={locked} onclick={() => submit(true)}>{batch.fields.length > 1 ? 'Skip all' : 'Skip'}</button>
-      <button class="btn primary" disabled={locked || !ready} onclick={() => submit(false)}>Answer</button>
+      <Button disabled={locked} onclick={() => submit(true)}>{batch.fields.length > 1 ? 'Skip all' : 'Skip'}</Button>
+      <Button variant="primary" disabled={locked || !ready} onclick={() => submit(false)}>Answer</Button>
     </div>
   </footer>
 </section>
@@ -131,7 +132,7 @@
   fieldset { border: 0; min-width: 0; padding: 0 var(--pad) var(--pad); margin: var(--pad) 0 0 }
   fieldset + fieldset { margin-top: 0 }
   legend { width: 100%; padding: 0; font-size: 15px; font-weight: 600 }
-  .eyebrow { color: var(--accent); margin-bottom: 4px }
+  legend :global(.step) { color: var(--accent); margin-bottom: 4px }
   .hint, small { display: block; font-weight: 400; margin-top: 2px }
   .hint:not(.warn), small { color: var(--dim) }
   .options { display: grid; gap: 8px; margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 248px), 1fr)) }
@@ -143,7 +144,6 @@
   @media (hover: hover) { label:hover { background: var(--hover) } }
   label.selected { border-color: var(--blue-edge); background: var(--selection) }
   label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px }
-  label input { flex: none; width: 17px; height: 17px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer }
   input { scroll-margin-block: 36px 138px }
   input[type=text] { margin-top: 8px }
   footer {
@@ -152,13 +152,14 @@
     display: grid; gap: 7px;
   }
   .actions { color: var(--soft); gap: 8px }
-  .btn { min-height: 36px }
-  .primary { min-width: 92px }
+  /* Answering is the one thing to do here: the two actions get a larger target. */
+  .actions :global(.btn) { min-height: 36px }
+  .actions :global(.primary) { min-width: 92px }
   @media (max-width: 600px) {
     .live-question { --pad: 12px }
     label { padding-block: 6px }
     input[type=text] { font-size: 16px }
-    .btn { min-height: 44px }
-    .primary { min-width: 80px }
+    .actions :global(.btn) { min-height: 44px }
+    .actions :global(.primary) { min-width: 80px }
   }
 </style>

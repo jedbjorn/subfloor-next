@@ -28,7 +28,7 @@
     clipboard: '<path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h3.5"/>',
     // sent back by a reviewer
     'return': '<path d="M20 5v6a4 4 0 0 1-4 4H5"/><path d="M9 11l-4 4 4 4"/>',
-    // a check failed
+    // a check failed; in grey, work that was stopped on purpose
     x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
     // vault
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -39,6 +39,8 @@
     'link-off': '<path d="M9 7H8a5 5 0 0 0-1.5 9.8M15 17h1a5 5 0 0 0 1.5-9.8"/><path d="M5 20L19 4"/>',
     // a warning with no drawing of its own: "with an asterisk". Six arms, no outline, no "!"
     asterisk: '<path d="M12 4.5v15M5.5 8.25l13 7.5M18.5 8.25l-13 7.5"/>',
+    // send, on the round pill
+    'arrow-up': '<path d="M12 19V5M6 11l6-6 6 6"/>',
     // overlay controls
     'chevron-left': '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
     'chevron-right': '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
@@ -133,6 +135,8 @@
     done:      { level: 'settled',   icon: 'check',        tone: 'settled', label: 'Done' },
     locked:    { level: 'settled',   icon: 'lock',         tone: 'settled', label: 'Locked' },
     connected: { level: 'settled',   icon: 'link',         tone: 'settled', label: 'Connected' },
+    // cancelled or skipped: the failed cross in settled grey. Nothing to do, and it did not finish
+    stopped:   { level: 'settled',   icon: 'x',            tone: 'settled', label: 'Cancelled' },
     working:   { level: 'motion',    icon: 'working',      tone: 'live',    label: 'Working' },
     waiting:   { level: 'motion',    icon: 'hourglass',    tone: 'quiet',   label: 'Waiting' },
     review:    { level: 'motion',    icon: 'clipboard',    tone: 'info',    label: 'In review' },

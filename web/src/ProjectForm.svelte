@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Field, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -11,7 +11,6 @@
   import MachineFields from './MachineFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { registration, kinds, platforms, type Fleet, type ServerMachine } from './environments'
-  import { Button, Segmented } from './lib/ui'
 
   let { project, cancel }: { project?: Project; cancel?: () => void } = $props()
   const pathId = $props.id()
@@ -84,30 +83,24 @@
 
 <form class="fields" onsubmit={save}>
   {#if !project}
-    <div class="segments source" role="group" aria-label="Project source">
+    <Segmented label="Project source" fill class="source">
       <button type="button" disabled={busy} aria-pressed={!create} onclick={() => { create = false; error = '' }}>
         <FolderGit2 size={15}/> Existing repo
       </button>
       <button type="button" disabled={busy} aria-pressed={create} onclick={() => { create = true; error = '' }}>
         <FolderPlus size={15}/> New project
       </button>
-    </div>
+    </Segmented>
   {/if}
-  <div class="field">
-    <label for={pathId}>{create ? 'New folder path' : 'Repository path'}</label>
+  <Field label={create ? 'New folder path' : 'Repository path'} for={pathId}
+    hint={create ? 'Enter a new absolute path on the server. Subfloor initializes Git.' : !project ? 'Absolute path on the server. Builds use committed files.' : undefined}>
     <input id={pathId} data-focus class="mono" placeholder="/home/user/repos/my-project" required
       disabled={!!project} bind:value={path} autocapitalize="off" spellcheck="false"/>
-    {#if create}
-      <small>Enter a new absolute path on the server. Subfloor initializes Git.</small>
-    {:else if !project}
-      <small>Absolute path on the server. Builds use committed files.</small>
-    {/if}
-  </div>
-  <label class="field">
-    Project name
+  </Field>
+  <Field label="Project name">
     <input placeholder={project ? 'Project name' : path.trim().split('/').filter(Boolean).at(-1) || 'Use folder name'}
       required={!!project} disabled={readonly} bind:value={name}/>
-  </label>
+  </Field>
   <div class="field">
     <div class="row wrap">
       <span class="grow mode">Project mode</span>
@@ -137,8 +130,7 @@
       {/if}
     </div>
   {:else}
-    <label class="field">
-      Where do we test this project?
+    <Field label="Where do we test this project?">
       <select aria-label="Where do we test this project?" bind:value={target}>
         <option value="">Local · this server{fleet.some(m => m.kind === 'local' && m.paused) ? ' · paused' : ''}</option>
         {#each fleet.filter(m => m.kind !== 'local') as m}
@@ -146,17 +138,17 @@
         {/each}
         <option value="tailscale">New Tailscale device</option>
       </select>
-    </label>
+    </Field>
     {#if registering}
       <MachineFields bind:machine/>
     {/if}
   {/if}
-  <label class="field">
-    <span>Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}</span>
+  {#snippet verifyLabel()}Verification command {#if !project?.check_labels?.length}<span class="dim">(optional)</span>{/if}{/snippet}
+  <Field label={verifyLabel}>
     <textarea disabled={readonly} aria-label="Verification command" class="mono" bind:value={verify} rows="2" placeholder="npm test" autocapitalize="off" spellcheck="false"></textarea>
     <small>{remote ? 'Runs in a temporary checkout on the dev machine.' : 'Runs in a clean copy on the server.'}</small>
     <CheckSequence labels={project?.check_labels}/>
-  </label>
+  </Field>
   {#if needsCommand}<p class="small warn">Remove additional checks in Admin → Environments first.</p>{/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if readonly}
@@ -174,7 +166,7 @@
 </form>
 
 <style>
-  .source button { flex: 1; padding: 6px 3px }
+  .fields :global(.source button) { padding: 6px 3px; min-height: 24px }
   .mode { font-size: 13px; font-weight: 500 }
   textarea { min-height: 3em }
 </style>

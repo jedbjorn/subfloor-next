@@ -3,6 +3,7 @@
   import { timestamp } from './api'
   import { workloads, type FamilyRefresh } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { Status } from './lib/ui'
 
   let { disclose = true, result, previous }: {
     disclose?: boolean; result?: FamilyRefresh; previous?: FamilyRefresh | null
@@ -25,7 +26,7 @@
   <div class="change">
     <strong>{change.name} · {change.role} · {workloads[change.workload]}</strong>
     <span class="dim"> · {change.slot} · {change.effort} effort</span>
-    <div>{change.before} → <b class="good">{change.after}</b></div>
+    <div>{change.before} → <b>{change.after}</b></div>
   </div>
 {/snippet}
 
@@ -40,14 +41,14 @@
         <time class="dim" datetime={receipt.checked_at}>{timestamp(receipt.checked_at, true)}</time>
       </div>
       {#if !receipt.catalog_available}
-        <span class="warn">Model list unavailable. Presets unchanged.</span>
+        <Status state="warning" label="Model list unavailable. Presets unchanged." size="dense" written/>
       {:else if !receipt.following}
         <span class="dim">No presets followed at refresh.</span>
       {:else if result || !changes.length}
-        <span class={{good: changes.length > 0}}>{totals}</span>
+        <span>{totals}</span>
       {/if}
       {#if receipt.held}
-        <div class="warn">Automatic maintenance held {receipt.held} REV {receipt.held === 1 ? 'update' : 'updates'}. Check Admin → Maintenance.</div>
+        <div><Status state="warning" label={'Automatic maintenance held ' + receipt.held + ' REV ' + (receipt.held === 1 ? 'update' : 'updates') + '. Check Admin → Maintenance.'} size="dense" written/></div>
       {/if}
     </div>
     {#each visible as change}{@render update(change)}{/each}

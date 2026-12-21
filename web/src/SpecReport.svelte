@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import { active, api, message, timestamp } from './api'
   import { reviewStatus, type SpecReview } from './planning'
@@ -30,12 +30,12 @@
     {const current = $derived(doc && report.current_revision && Math.max(doc.revision, report.current_revision))}
     <div class="report">
       <div class="pane-bar wrap">
-        <div class="segments" role="group" aria-label="Review contents">
+        <Segmented label="Review contents">
           <button aria-pressed={!snapshot} onclick={() => snapshot = false}>REV reply</button>
           <button aria-pressed={snapshot} onclick={() => snapshot = true}>Spec v{report.revision}</button>
-        </div>
+        </Segmented>
         {#if !fromChat}
-          <button class="btn" onclick={() => ws.openThread(report.conversation_id)}>Open chat</button>
+          <Button onclick={() => ws.openThread(report.conversation_id)}>Open chat</Button>
         {/if}
       </div>
       {#key snapshot}
@@ -80,7 +80,6 @@
   h2 { margin-top: 5px }
   .pane-bar { justify-content: space-between }
   @media (max-width: 380px) {
-    .segments button { padding-inline: 8px }
-    .btn { padding-inline: 8px }
+    .pane-bar :global(.segments button), .pane-bar :global(.btn) { padding-inline: 8px }
   }
 </style>

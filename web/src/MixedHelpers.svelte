@@ -4,6 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { workloads, type Lead } from './models.svelte'
   import { helperChoices, helperLabel, fallbackLabel, matchesGrant, sameChoice, type HelperChoice, type HelperGrant } from './mixed'
+  import { Button, Checkbox } from './lib/ui'
 
   let { lead, switching, current, apply, close, onChooseLead }: {
     lead: Lead; switching: boolean; current?: HelperGrant
@@ -35,7 +36,7 @@
       <div class="choices" role="group" aria-label="Allowed DEV presets">
         {#each initial.choices as choice}
           <label class={{ selected: selected.includes(choice.workload) }}>
-            <input type="checkbox" bind:group={selected} value={choice.workload}/>
+            <Checkbox bind:group={selected} value={choice.workload}/>
             <span>
               <strong>{workloads[choice.workload]}</strong>
               <span>{helperLabel(choice.expected)}</span>
@@ -54,8 +55,8 @@
     {#if ws.stale}<p class="warn small" role="status">{ws.syncMessage}</p>{/if}
     <div class="actions">
       {#if current}<button class="link" onclick={() => apply()}>Turn off</button>{/if}
-      <button class="btn" onclick={close}>Cancel</button>
-      <button class="btn primary" {disabled} onclick={allow}>Allow for this Build</button>
+      <Button onclick={close}>Cancel</Button>
+      <Button variant="primary" {disabled} onclick={allow}>Allow for this Build</Button>
     </div>
   {/snippet}
 </Dialog>
@@ -67,7 +68,7 @@
     border-radius: 9px; background: var(--canvas); padding: 9px 12px }
   label:hover, .selected { border-color: var(--accent) }
   .selected { background: var(--selection) }
-  input { margin: 2px 0 0; width: 16px; height: 16px; flex: none; accent-color: var(--accent) }
+  label :global(input) { margin-top: 2px }
   span span, small { display: block; color: var(--soft); font-size: 12px; font-weight: 400 }
   .choices .link { justify-self: end; font-size: 12px }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
@@ -75,6 +76,6 @@
   .actions .link { margin-right: auto }
   @media (max-width: 400px) {
     .actions { padding: 10px; gap: 6px }
-    .btn { padding-inline: 8px }
+    .actions :global(.btn) { padding-inline: 8px }
   }
 </style>

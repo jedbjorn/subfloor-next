@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Checkbox, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
@@ -13,7 +13,6 @@
   import LeadFields from './LeadFields.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import Dialog from './Dialog.svelte'
-  import { Button } from './lib/ui'
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
@@ -124,7 +123,7 @@
     {#if result}<p class="good small row" role="status"><Check size={15}/>{result}</p>{/if}
     <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
     <PresetChoices selected={workload} {choose}/>
-    <div class="surface roles">
+    <Card class="roles">
       {#each roles('team') as role}
         {const lead = $derived(models.resolve(role, { workload }))}
         {const preset = $derived(models.preset(role, workload))}
@@ -154,7 +153,7 @@
           </div>
         </div>
       {/each}
-    </div>
+    </Card>
     <p class="small dim">Delivery defaults set review, repairs, Live drive and delegation for Builds and Team sprints. Ask stays read-only.</p>
   {/if}
 </section>
@@ -164,9 +163,7 @@
 {#snippet follow()}
   <div class="follow">
     <div class="row wrap">
-      <label class="row grow"><input type="checkbox" disabled={!canFollow} bind:checked={following}/>
-        Follow latest {family || 'release'}
-      </label>
+      <Checkbox class="grow" disabled={!canFollow} bind:checked={following}>Follow latest {family || 'release'}</Checkbox>
     </div>
     <p class="small dim">
       {#if canFollow}Refresh Codex updates this preset for new work.
@@ -182,15 +179,13 @@
       {#if provider === 'codex'}{@render follow()}{/if}
       {#if provider !== 'opencode'}
         <div class="fallback fields">
-          <label class="row"><input type="checkbox" bind:checked={useFallback}/>
-            Switch to {providers[alternate]} at 90% usage
-          </label>
+          <Checkbox bind:checked={useFallback}>Switch to {providers[alternate]} at 90% usage</Checkbox>
           {#if useFallback}
             <p class="small dim">New turns can share chat history and project context with {providers[alternate]}.</p>
             <LeadFields role={editing.role} provider={alternate} bind:model={secondModel} bind:effort={secondEffort}
               inherited={models.host(alternate)} source="the host" alternate/>
             {#if alternate === 'codex'}{@render follow()}{/if}
-            <label class="row"><input type="checkbox" bind:checked={unknown}/> Allow fallback with unknown usage</label>
+            <Checkbox bind:checked={unknown}>Allow fallback with unknown usage</Checkbox>
           {/if}
         </div>
       {/if}
@@ -206,7 +201,7 @@
 
 <style>
   .heading, p.good { margin-bottom: 7px }
-  .roles { margin: var(--section-gap) 0 12px }
+  :global(.surface.roles) { margin: var(--section-gap) 0 12px }
   .role { display: grid; grid-template-columns: minmax(205px,.9fr) minmax(0,1.5fr) auto; align-items: center; gap: 12px; padding: 16px var(--panel-padding) }
   .role + .role { border-top: 1px solid var(--line) }
   .mono { font-size: 13px; margin-right: 6px }
@@ -214,8 +209,7 @@
   .buttons { gap: 14px }
   .reset { margin-right: auto }
   .fallback { padding-block: 14px; border-block: 1px solid var(--line); gap: 10px }
-  input[type=checkbox] { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent) }
-  .follow p { margin-left: 23px }
+  .follow p { margin-left: 24px }
   @media (max-width: 720px) {
     .role { grid-template-columns: minmax(0,1fr) auto; gap: 7px }
     .role > .row:first-child { flex-wrap: wrap }

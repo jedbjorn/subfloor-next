@@ -67,6 +67,9 @@
 .seg { margin-left: auto; display: inline-flex; padding: 3px; border-radius: 999px; background: var(--well); border: 1px solid var(--line); }
 .seg span { height: 24px; padding: 0 13px; display: grid; place-items: center; border-radius: 999px; font: 600 12px/1 var(--sans); color: var(--dim); }
 .seg span.on { background: var(--blue); color: var(--on-blue); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+/* across a dialog or a form: the choices share the full width and stand 32 high */
+.seg--fill { display: flex; margin-left: 0; width: 100%; }
+.seg--fill span { flex: 1 1 auto; height: 32px; }
 .thread { padding: 24px 22px 8px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
 .event { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--faint); }
 .event::before, .event::after { content: ""; height: 1px; background: var(--line); flex: 1; }
@@ -131,6 +134,25 @@
 .card.ask .k .code { margin-left: auto; color: var(--faint); }
 .card.ask p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink); }
 .card.ask .acts { display: flex; gap: 8px; margin-top: 2px; }
+
+/* ---- field: a label over its control, one short hint under it ---- */
+.field { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink); }
+.field input, .field select, .field textarea {
+  width: 100%; font: 420 13px/1.6 var(--sans); color: var(--ink); background: var(--well);
+  border: 1px solid var(--line-2); border-radius: 9px; padding: 8px 12px;
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+.field input::placeholder, .field textarea::placeholder { color: var(--faint); opacity: 1; }
+.field input:focus, .field select:focus, .field textarea:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
+.field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
+/* packed into a dialog column or a row of filters: the label sits 4 px from its control */
+.field--dense { gap: 4px; }
+/* ---- checkbox: a choice in a form, or a pick from a list. The browser's own box in the system's
+   blue, 16 px, with its words beside it as the label. ---- */
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
+.check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.check:has(input:disabled) { color: var(--dim); cursor: default; }
 
 /* ---- image viewer: the one translucent surface. The scrim dims the chat and carries no text;
    the picture, its caption and the controls are solid and sit on top of it. ---- */

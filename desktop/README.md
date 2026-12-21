@@ -6,7 +6,7 @@ Subfloor's Tauri window displays the same Svelte workspace the host serves to br
 
 ## Read the tray
 
-The [tray icon](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) is a blue stack. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
+The [tray icon](https://jedbjorn.github.io/subfloor-next/guide/preview/desktop-kde-regular.png) is the Subfloor mark: two blue tiles over an orange one. An amber dot appears when **Action needed** is above zero. Open the menu for counts and choose **Check in** for waiting questions. Check **Jobs** for failed background commands.
 
 The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.
 

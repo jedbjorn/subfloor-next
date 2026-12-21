@@ -19,7 +19,7 @@ fn tray_preserves_the_packaged_mark_and_only_tints_the_trial_top_tile() {
     for (original, tinted) in originals.iter().zip(tints) {
         assert_eq!(original[3], tinted[3]);
         if original != tinted {
-            assert!(original[3] > 0 && original[1] >= 200 && original[2] == 255);
+            assert!(original[3] > 0 && original[1] >= 180 && original[2] == 255);
         }
     }
     for idle in [regular, trial] {

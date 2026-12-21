@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Status } from './lib/ui'
   import { linkState } from './statusMap'
   import { tick } from 'svelte'
   import Gauge from '@lucide/svelte/icons/gauge'
@@ -14,7 +14,6 @@
   import { now as serverNow } from './clock.svelte'
   import { currentUsage } from './usage'
   import { models, providers, workloads, type FamilyRefresh as RefreshReceipt } from './models.svelte'
-  import { Button } from './lib/ui'
 
   let { showUsage }: { showUsage: boolean } = $props()
   let open = $state(false)

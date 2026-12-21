@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, Card, Field, Status } from './lib/ui'
   import { onMount, type Snippet } from 'svelte'
   import UserPlus from '@lucide/svelte/icons/user-plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -10,7 +10,6 @@
   import { workspace as ws } from './workspace.svelte'
   import { api, message, type Project } from './api'
   import { matches } from './search'
-  import { Button, Card } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   type Person = { login: string; role: Project['role']; owner: boolean; self: boolean; pending: boolean }
@@ -115,16 +114,16 @@
         <p>{editing?.pending ? 'Revoke the invitation to' : 'Remove access to'} <strong>{ws.project!.name}</strong> for <strong>{login}</strong>?
           {#if !editing?.pending}Their active and queued work here will stop.{/if}</p>
       {:else}
-        <label class="field">Tailscale login
+        <Field label="Tailscale login">
           <input data-focus required maxlength="255" bind:value={login} type="email" placeholder="name@example.com" disabled={!!editing}/>
-        </label>
-        <label class="field">Project role
+        </Field>
+        <Field label="Project role">
           <select bind:value={role}>
             <option value="user">User</option>
             <option value="admin">Admin</option>
           </select>
           <small>{role === 'admin' ? 'Manage settings, decisions and members.' : 'Run tasks and propose decisions.'}</small>
-        </label>
+        </Field>
         {#if !editing}
           <p class="dim small">Invite trusted people to run tools here. They join in Subfloor. No email is sent.
             <HelpLink page="tailscale" section="invite-collaborators" label="How invitations work"/></p>
@@ -136,10 +135,10 @@
           <button type="button" class="link bad" disabled={busy} onclick={() => mode = 'remove'}>{remove}</button>
         {/if}
         <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
-        <button type="submit" class={['btn', mode === 'remove' ? 'danger' : 'primary']}
+        <Button type="submit" variant={mode === 'remove' ? 'danger' : 'primary'}
           disabled={busy || !login.trim() || (mode === 'edit' && role === editing?.role)}>
           {mode === 'remove' ? remove : editing ? 'Save role' : 'Create invitation'}
-        </button>
+        </Button>
       </div>
     </form>
   </Dialog>

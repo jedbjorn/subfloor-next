@@ -12,7 +12,7 @@
   import type { SprintDraft } from './devSetup.svelte'
   import { needsSetup, repairLimit } from './deliveryDefaults'
   import { models, type Selection } from './models.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Field } from './lib/ui'
 
   let { close, conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false, initialDrive, initialReviewer, initialPlanner, resume }: {
     initialReviewer?: Selection; initialPlanner?: Selection; resume?: SprintDraft
@@ -137,12 +137,12 @@
             {#each specs as spec}<p>{specLabel(spec)}</p>{/each}
           </details>
         {/if}
-        <label class="field">Scope
+        <Field dense label="Scope">
           <textarea data-focus required rows="3" placeholder="What should change?" bind:value={scope}></textarea>
-        </label>
-        <label class="field">Acceptance criteria
+        </Field>
+        <Field dense label="Acceptance criteria">
           <textarea required rows="2" placeholder="How will you know it works?" bind:value={criteria}></textarea>
-        </label>
+        </Field>
       {/snippet}
       {#snippet development()}
         <h3>DEV · Separate worktree</h3>
@@ -169,7 +169,6 @@
   .launch { display: contents }
   .launch :global(dialog[aria-label="Start sprint"]) { width: min(940px,94vw) }
   .fields { gap: 12px; overflow-wrap: anywhere }
-  .field { gap: 4px }
   textarea { min-height: 4.5em }
   h3 { font-size: 13px }
   summary { cursor: pointer; color: var(--accent) }

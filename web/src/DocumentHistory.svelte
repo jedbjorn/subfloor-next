@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Button, SectionLabel, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
@@ -12,7 +12,6 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import ReviewSpec from './ReviewSpec.svelte'
   import SpecReport from './SpecReport.svelte'
-  import { SectionLabel } from './lib/ui'
 
   let { doc, launch, close, restore }: {
     doc: SavedDoc; launch: boolean; close: () => void; restore: (doc: SavedDoc) => void
@@ -51,10 +50,8 @@
   <Dialog title="History" {close} drawer>
     <div class="fields">
       {#if ws.project!.mode === 'team'}
-        <div class="segments" role="group" aria-label="Document history">
-          <button aria-pressed={tab === 'revisions'} onclick={() => tab = 'revisions'}>Saved revisions</button>
-          <button aria-pressed={tab === 'reviews'} onclick={() => tab = 'reviews'}>My reviews</button>
-        </div>
+        <Segmented label="Document history" fill bind:value={tab}
+          options={[{ value: 'revisions', label: 'Saved revisions' }, { value: 'reviews', label: 'My reviews' }]}/>
       {/if}
       {#if tab === 'reviews'}
         <div>
@@ -124,14 +121,14 @@
     {:then old}
       <div class="revision">
         <div class="pane-bar wrap">
-          <div class="segments" role="group" aria-label="Compare revisions">
+          <Segmented label="Compare revisions">
             <button aria-pressed={!compare} onclick={() => compare = false}>v{old.revision}</button>
             <button aria-pressed={compare} onclick={() => compare = true}>{stale ? 'Opened' : 'Current'} v{doc.revision}</button>
-          </div>
+          </Segmented>
           {#if stale}
             <p class="warn small" role="status">This document changed. Reopen History before restoring.</p>
           {:else}
-            <button class="btn" disabled={compare} onclick={() => restore(old)}><RotateCcw size={14}/> Restore v{old.revision}…</button>
+            <Button disabled={compare} onclick={() => restore(old)}><RotateCcw size={14}/> Restore v{old.revision}…</Button>
           {/if}
         </div>
         {#key compare}
@@ -150,7 +147,7 @@
 
 <style>
   .fields, .metadata { overflow-wrap: anywhere }
-  .fields .segments button { flex: 1 }
+  .fields > :global(.segments button) { min-height: 24px }
   .current, .metadata, .grow { display: grid; gap: 3px }
   .current { margin-top: 8px }
   .entry { width: 100%; padding: 14px 8px; border-top: 1px solid var(--line); text-align: left; font-size: 13px }
@@ -160,7 +157,6 @@
   .preview { overflow: auto; flex: 1 }
   .metadata { padding: 14px var(--gutter); border-bottom: 1px solid var(--line) }
   @media (max-width: 380px) {
-    .segments button { padding-inline: 8px }
-    .btn { padding-inline: 8px }
+    .fields > :global(.segments button), .pane-bar :global(.segments button), .pane-bar :global(.btn) { padding-inline: 8px }
   }
 </style>

@@ -32,6 +32,7 @@
   import { workLabel } from './delivery'
   import { fileDate, fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
+  import { Button, Status } from './lib/ui'
 
   let { update }: { update: (usage: Storage) => void } = $props()
   const project = ws.project!.id
@@ -76,11 +77,11 @@
   }
 </script>
 
-<button class="btn" aria-haspopup="dialog" onclick={check}>Check disk usage</button>
+<Button aria-haspopup="dialog" onclick={check}>Check disk usage</Button>
 
 {#snippet size(bytes: number | null, partial = false)}
   <span class="size">
-    {#if partial && bytes !== null}<span class="warn">Partial · </span>{/if}
+    {#if partial && bytes !== null}<Status state="warning" label="Partial" size="dense" written/> · {/if}
     {#if bytes === null}
       <span class="dim">Unknown</span>
     {:else}
@@ -152,7 +153,7 @@
         <section aria-label="My storage in this project">
           <div class="row wrap">
             <h3>{ws.project!.name}</h3>
-            <button class="btn" onclick={kept}>My kept outputs</button>
+            <Button onclick={kept}>My kept outputs</Button>
           </div>
           {#if trees.largest.length}
             <h4 class="small dim">My largest worktrees</h4>
@@ -184,6 +185,7 @@
   .row { justify-content: space-between }
   .size { text-align: right }
   .row .size { flex: none; max-width: 52% }
+  .row .size:has(:global(.st-written)) { max-width: 62% }
   .chat { display: block; color: var(--dim); font-size: 12px }
   .row small, th small { margin-left: 5px; font-weight: 400 }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }

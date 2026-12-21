@@ -170,7 +170,7 @@
 
     var names = $('names');
     if (names) {
-      var order = ['done', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'warning', 'locked', 'unlocked', 'connected', 'you', 'blocked', 'count'];
+      var order = ['done', 'stopped', 'working', 'waiting', 'review', 'returned', 'failed', 'offline', 'warning', 'locked', 'unlocked', 'connected', 'you', 'blocked', 'count'];
       names.innerHTML = order.map(function (n) {
         if (n === 'count') return '<div class="nm nm-2">' + I.statusMarkup('blocked', { count: 1, label: '1 blocked' }) + I.statusMarkup('you', { count: 2, label: '2 need you' }) + '<b>count</b><small>a sign with a number</small></div>';
         var st = I.STATUS[n];
@@ -289,7 +289,7 @@
 
   /* ---- colour tokens ---------------------------------------------------------------------- */
   var TOKENS = [
-    ['Surface', [['canvas', 'Under the floor: drawers, rails'], ['bg', 'Home surface'], ['panel', 'Cards, messages'], ['raised', 'Selected, floating'], ['line', 'Hairlines']]],
+    ['Surface', [['canvas', 'Under the floor: drawers, rails'], ['bg', 'Home surface'], ['panel', 'Cards, messages'], ['raised', 'Selected, floating'], ['hover', 'A row under the pointer'], ['line', 'Hairlines']]],
     ['Ink', [['ink', 'Text'], ['dim', 'Secondary, labels'], ['faint', 'Meta, codes at rest']]],
     ['Blue', [['blue-hi', 'Floor slab'], ['blue', 'Accent: pills, active tab'], ['blue-lo', 'Structure slab, pill edge']]],
     ['Sunset', [['sunset', 'The light: datum, lit edge, live'], ['sunset-lo', 'Shade of the lit edge']]],
@@ -332,7 +332,8 @@
   var PAIRS = [
     ['Text', 'ink', 'bg', 'on the home surface'], ['Text', 'ink', 'panel', 'on a card'],
     ['Secondary', 'dim', 'bg', ''], ['Secondary', 'dim', 'panel', 'on a card'],
-    ['Meta', 'faint', 'bg', ''],
+    ['Meta', 'faint', 'bg', ''], ['Meta', 'faint', 'panel', 'on a card'], ['Meta', 'faint', 'raised', 'on a raised surface'],
+    ['Meta', 'dim', 'hover', 'under the pointer: it takes --dim'], ['Meta', 'dim', ['blue:13', 'panel'], 'on the selected row: it takes --dim'],
     ['Link, role code', 'blue-text', 'bg', ''],
     ['Primary pill', 'on-blue', 'blue', 'text on blue'],
     ['NEXT', 'sunset-text', 'bg', 'sunset as text'],
