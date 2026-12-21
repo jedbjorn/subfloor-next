@@ -23,13 +23,15 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 
 | Component | Use it for |
 | --- | --- |
-| `Button` | Any action. `variant="primary"` is the blue pill with dark text: one per view. Default is the outlined pill, `quiet` recedes, `danger` removes or stops. `size="sm"` in rows, `lg` on a first-run screen, `field` beside an input (38 px, the input's height). `round` is an icon alone and needs an `aria-label`. With `href` it is a link. |
+| `Button` | Any action. `variant="primary"` is the blue pill with dark text: one per view. Default is the outlined pill, `quiet` recedes, `danger` removes something for good. `size="sm"` in rows, `lg` on a first-run screen, `field` beside an input (38 px, the input's height). `round` is an icon alone and needs an `aria-label`. With `href` it is a link. |
+| `Stop` | Stopping a run, a job, a check or a research run. The quiet pill with the stop square: grey at rest, ink on hover, never red. `label` when "Cancel" is not the word, `stopping` once it has been asked, `confirming` for the second press where a stop is asked twice. |
 | `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). `fill` in a dialog or a form: full width, 32 px high. |
 | `Tabs`, `NavItem` | The sections of a page, and the header navigation: spaced capitals, blue underline. |
 | `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
 | `SectionLabel` | The spaced-capitals label above a group or column. |
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
 | `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. `dense` in a packed form. |
+| `Picker` | One record from a list: a conversation, a feature, a stream. The browser's select does the choosing and the closed state is drawn: `selected` cut with an ellipsis, one `meta`, the chevron. `wrap` in a form. Do not set a height on a bare `select`. |
 | `Checkbox` | An on or off choice in a form, with its words. Without children it is the bare box for a row that has its own label. `bind:group` and `value` pick from a list. |
 | `ProgressLine` | Sprint and run progress: the 2 px sunset line. Never a thick bar, never blue. A step that failed or is blocked is red, a cancelled one grey, the same as the row's mark. |
 | `Mark` | The flat mark, 16 to 47 px. |
@@ -57,6 +59,8 @@ exported from the library's `index.ts`.
 - One status per row, in one column on the right. The most serious wins and the rest goes in its name (`combine` in `web/src/statusMap.ts`).
 - Write the words out only where the status is the subject: a question card, a page heading, a summary line. Never tint them. A value inside a sentence follows the same rule: `<Status written>` for the amber or red case, plain text for the ordinary one. Colour stays on real data: a timer, a percentage, a diff's + and −, the key of a chart.
 - A screen does not pick a glyph or a colour. `web/src/statusMap.ts` turns the app's state strings into states; add a mapping there.
+- An action is not a status. A control that stops running work is `Stop`, in grey. Red is for work that failed or is blocked, and `danger` for a control that removes something for good.
+- A turn at work is the mark, what it is doing and the stop. Nothing in it is coloured but the mark.
 - The correction gesture is for a thing that came back changed, once. Not for loops, lists that update on their own, hover, focus or errors.
 - The drawings are in `status/icons.ts`, from `design/svg/icons/`. Change a glyph there and nowhere else.
 
