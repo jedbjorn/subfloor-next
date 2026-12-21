@@ -31,7 +31,11 @@ export PATH="$PATH:$HOME/.local/bin"
 log="$PWD/.local/setup.log"
 log_open=false
 logged() {
-    if ! "$log_open"; then mkdir -p .local; : > "$log"; log_open=true; fi
+    if ! "$log_open"; then
+        mkdir -p .local
+        printf '\n== setup %s\n' "$(date '+%F %T')" >> "$log"
+        log_open=true
+    fi
     "$@" >>"$log" 2>&1
 }
 

@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
-        "mkdir", "dirname", "nproc", "uname", "rm"]
+        "mkdir", "dirname", "nproc", "uname", "rm", "date"]
 HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 
