@@ -140,12 +140,13 @@ Built-in skills are read-only. Add a project procedure under its own name to cov
 
 The dot on the Subfloor logo is always there. Its colour is the most urgent thing inside the drawer: **red** needs attention now or something is broken, **amber** needs attention soon or is waiting on you, **blue** means work is running, **green** means work finished since it was last reported, and grey means nothing to report. Hover the logo, or use a screen reader, to hear the meaning.
 
-Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections** or **Vault**, and the row there explains what to do. Notifications cover:
+Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections**, **Vault** or **Research**, and the row there explains what to do. Notifications cover:
 
 - **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
 - **Codex signed out**: amber for the server owner.
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
+- **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
 
 Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
 
@@ -153,9 +154,9 @@ Members see only their own Claude Code sign-in ending, never the owner's account
 
 The server owner keeps provider keys and other secrets in one place: **Global settings → Vault** for keys every project shares, and **Settings → Tokens** in a project for that project only. A project entry replaces the global entry of the same kind. Members never see either section.
 
-- **Add token** stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible) and a project's GitHub token are *integrated*: write-only, shown only by their last four characters. Cloudflare and **Other** values are *stash*: you can **Reveal** or **Copy** them on the server itself. A revealed value hides again after 30 seconds.
+- **Add token** stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible), [research](#research-web) search keys (Brave Search, Tavily; global only) and a project's GitHub token are *integrated*: write-only, shown only by their last four characters. Cloudflare and **Other** values are *stash*: you can **Reveal** or **Copy** them on the server itself. A revealed value hides again after 30 seconds.
 - **Rotate** is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.
-- **Test** asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers, your user for GitHub, token verification for Cloudflare. The row then shows **Key works**, **Rejected by provider** or **Could not reach provider** with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. **Other** values have no test.
+- **Test** asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers, your user for GitHub, token verification for Cloudflare, account usage for Tavily, and one single-result search for Brave (Brave counts it). The row then shows **Key works**, **Rejected by provider** or **Could not reach provider** with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. **Other** values have no test.
 - From a terminal: `./scripts/subfloor cli vault add "Deploy token" --kind custom` asks for the value with typing hidden, or reads it from a pipe such as `pass show deploy-token | ./scripts/subfloor cli vault add "Deploy token" --kind custom`. Then use `sf vault list`, `sf vault rotate NAME`, `sf vault test NAME`, `sf vault reveal NAME` and `sf vault rm NAME`. Values are read from standard input only, never from arguments, so they stay out of your shell history.
 - Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.
 
@@ -185,6 +186,15 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - When the provider rejects the key, the request gets the fixed message "Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault." and the entry shows **Rejected by provider**. Rate limits and other provider errors pass through so OpenCode can retry.
 - The vault's own conditions get statuses providers do not use, so the turn fails at once with a fixed message instead of retrying: 423 when the vault is locked, 424 when there is no usable key for that provider (none stored, a value lost in a key reset, or a base URL that cannot be used).
 - Limits: 32 MiB per request, 16 requests at once (more get a retry-later answer), 10 minutes for the provider to start answering and 5 minutes between streamed chunks.
+
+### Research web
+
+**Global settings → Research → Web** sets where research gets the web from, for the whole server.
+
+- **Native**, the default, lets each harness use its own web tools.
+- **Ollama**, **Brave** or **Tavily**: research uses only that client, with its key from **Global settings → Vault**. Ollama uses the same Ollama Cloud key as OpenCode. Brave Search and Tavily keys are global only. **Add key** beside a client opens the vault form for it.
+- A client can be picked once its key is stored. If the key is later deleted or rejected, the choice stays: research pauses, the section shows **Not ready** and **Research** gets an amber triangle. Add or rotate the key, or pick **Native**.
+- Only the server owner changes the setting, here or with `sf research web brave` (`sf research web` prints the current choice). Members see it read-only.
 
 ## Appearance and motion
 

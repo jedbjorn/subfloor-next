@@ -59,6 +59,7 @@ workspace#ask-an-agent-to-use-the-docs docs skill|subfloor docs|app docs|operato
 workspace#decisions-and-documents decisions|project docs|save to docs
 workspace#find-the-right-conversation chat|chats|conversation|shells|role chat
 workspace#md-converter markdown|converter|md converter
+workspace#research-web research web|research settings|web search client|search key|brave search|tavily
 workspace#share-a-project share project|share a project|membership
 workspace#skills skill|skills
 workspace#start-the-server-and-connect-an-account first run|start server|install subfloor|onboard|onboarding|get started|set up subfloor|first login|add an account|first steps|welcome|start here|connect an account|set up a server
