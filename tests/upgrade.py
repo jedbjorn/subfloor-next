@@ -7,7 +7,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +31,9 @@ def check(previous, candidate, base):
     def sql(query):
         subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-c",query],
                        env={**env,"PGHOST":str(state/"pg"),"PGDATABASE":"postgres"},check=True)
+    def value(query):
+        return subprocess.check_output(["psql","-XAt","-v","ON_ERROR_STOP=1","-c",query],text=True,
+                       env={**env,"PGHOST":str(state/"pg"),"PGDATABASE":"postgres"},timeout=15).strip()
     def fingerprint():
         # Compare user data and schema from this fixture's private PostgreSQL socket.
         fields = ["_sqlx_migrations", "projects", "decisions", "conversations", "runs"]
@@ -65,27 +67,46 @@ def check(previous, candidate, base):
     try:
         p=call("projects",{"path":str(base/"repo"),"create":True})["id"]
         second=call("projects",{"path":str(base/"second"),"create":True})["id"]
-        sql(f"UPDATE projects SET dev='Old VM',verify='echo old-check' WHERE id='{second}'")
+        # 0.3 keeps model presets per project, links features only to active
+        # decisions and keeps dev targets as environments: seed what the
+        # previous version itself accepts.
+        per_project=value("""SELECT EXISTS (SELECT FROM information_schema.columns
+                             WHERE table_name='model_presets' AND column_name='project_id')""")=="t"
+        if per_project:
+            targets_before=[(t["id"],t["name"],t["kind"],t["verify"],t["active"])
+                            for t in call(f"projects/{second}/environments")["environments"]]
+        else:
+            sql(f"UPDATE projects SET dev='Old VM',verify='echo old-check' WHERE id='{second}'")
         call("preferences",{"profile":"Compact","style":"Sepia"})
         decision=call(f"projects/{p}/decisions",{"body":"Preserve this rule"})["id"]
         has_records="plan_revision" in call("state")["projects"][0]
         if has_records:
-            # 0.2 allowed links to multiple generations and kept proposals
-            # pending even after another replacement had been published.
             records=f"projects/{second}"
             first=call(records+"/decisions",{"body":"Legacy rule"})["id"]
             card={"title":"Carried feature","status":"next","decisions":[first]}
             feature=call(records+"/features",card)["id"]
-            sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
-                    VALUES('{second}','local','Obsolete proposal','proposed','{first}')""")
+            if not per_project:
+                # 0.2 kept proposals pending even after another replacement had been published.
+                sql(f"""INSERT INTO decisions(project_id,author,body,status,supersedes)
+                        VALUES('{second}','local','Obsolete proposal','proposed','{first}')""")
             middle=call(records+"/decisions",{"body":"Second rule","supersedes":first})["id"]
             final=call(records+"/decisions",{"body":"Current rule","supersedes":middle})["id"]
-            call(records+"/features",{**card,"title":"Already linked","decisions":[first,middle,final]})
+            # 0.2 allowed links to multiple generations; 0.3 moves links to the replacement itself.
+            linked=[first,middle,final] if not per_project else [final]
+            call(records+"/features",{**card,"title":"Already linked","decisions":linked})
             rev=next(p["plan_revision"] for p in call("state")["projects"] if p["id"]==second)
-            sql("""INSERT INTO model_presets(login,role,workload,provider,model,effort)
-                VALUES ('local','DEV','big','codex','sample','high');
-            UPDATE operators SET codex_cache='{"models":[],"windows":[{"bucket":"codex","minutes":300,"used":51,"reset":1900000000}]}',
-                codex_checked_at=now() WHERE login='local'""")
+            revisions={c["id"]:c["revision"] for c in call(records+"/plan")["features"]}
+            if per_project:
+                for project in (p,second):
+                    call(f"projects/{project}/presets",{"role":"DEV","workload":"big","provider":"codex","model":"sample"})
+                # Rate windows have their own table since 0013.
+                sql("""INSERT INTO rate_windows(login,provider,bucket,minutes,used,reset_at)
+                    VALUES ('local','codex','codex',300,51,1900000000)""")
+            else:
+                sql("""INSERT INTO model_presets(login,role,workload,provider,model,effort)
+                    VALUES ('local','DEV','big','codex','sample','high');
+                UPDATE operators SET codex_cache='{"models":[],"windows":[{"bucket":"codex","minutes":300,"used":51,"reset":1900000000}]}',
+                    codex_checked_at=now() WHERE login='local'""")
         sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
               VALUES ('{p}','local','Earlier thread','DEV') RETURNING id)
               INSERT INTO runs(conversation_id,kind,prompt,answer,status,dev,verify)
@@ -107,7 +128,8 @@ def check(previous, candidate, base):
     # Keep a complete, cold backup. Clients and daemon keep the same absolute paths.
     backup = base / "before-upgrade"
     assert not (state/"postgres/postmaster.pid").exists()
-    shutil.copytree(state, backup, symlinks=True)
+    # The documented copy: cp -a keeps permissions, links and socket nodes (0.3 leaves serve.sock).
+    subprocess.run(["cp", "-a", "--", state, backup], check=True, timeout=60)
     for i in range(2):
         proc=start(candidate)
         try:
@@ -124,16 +146,22 @@ def check(previous, candidate, base):
             assert not original["lead_policy"] and not original["route_reason"]
             other=call("state?project="+second)
             targets=call(f"projects/{second}/environments")["environments"]
-            old=next(t for t in targets if t["active"])
-            assert old["name"]=="Old VM" and old["kind"]=="tailscale" and old["platform"]=="unknown"
-            assert not old["address"] and not old["has_runner"] and old["verify"]=="echo old-check"
-            assert any(t["kind"]=="local" and not t["verify"] for t in targets)
+            if per_project:
+                assert [(t["id"],t["name"],t["kind"],t["verify"],t["active"]) for t in targets]==targets_before, targets
+            else:
+                old=next(t for t in targets if t["active"])
+                assert old["name"]=="Old VM" and old["kind"]=="tailscale" and old["platform"]=="unknown"
+                assert not old["address"] and not old["has_runner"] and old["verify"]=="echo old-check"
+                assert any(t["kind"]=="local" and not t["verify"] for t in targets)
             if has_records:
                 cards=call(records+"/plan")["features"]
                 assert len(cards)==2 and any(c["id"]==feature for c in cards)
-                assert all(c["decisions"]==[final] and c["revision"]==2 for c in cards)
+                # The 0.2 to 0.3 migration moved every link to the current generation once.
+                assert all(c["decisions"]==[final] and c["revision"]==(revisions[c["id"]] if per_project else 2)
+                           for c in cards), cards
                 assert [d["id"] for d in other["decisions"]]==[final]
-                assert next(p["plan_revision"] for p in other["projects"] if p["id"]==second)==rev+1
+                plan=next(p["plan_revision"] for p in other["projects"] if p["id"]==second)
+                assert plan==rev+(0 if per_project else 1), (plan, rev)
                 assert other["presets"][0]["model"]=="sample"
                 assert snapshot["presets"][0]["model"]==("sample" if i==0 else "edited")
                 assert call("models")["cache"]["data"]["windows"][0]["used"]==51
@@ -159,13 +187,13 @@ def check(previous, candidate, base):
             assert len(call(f"projects/{p}/plan")["features"])==1
         finally:
             stop(candidate,proc)
-    print("✓ Upgrade preserved earlier data, isolated model defaults and kept old VM labels unpaired. Restart passed.")
+    print("✓ Upgrade preserved earlier data, model defaults and dev targets (0.2 VM labels stay unpaired). Restart passed.")
 
     # Rehearse a rollback without exposing a migrated database to the older host.
     assert not (state/"postgres/postmaster.pid").exists()
     newer = base / "after-upgrade"
     state.rename(newer)
-    shutil.copytree(backup, state, symlinks=True)
+    subprocess.run(["cp", "-a", "--", backup, state], check=True, timeout=60)
     proc = start(previous)
     try:
         assert {item["id"] for item in call("state")["projects"]} == {p, second}
