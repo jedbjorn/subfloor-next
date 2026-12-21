@@ -27,6 +27,8 @@ mod maintenance;
 mod ops;
 #[path = "sf/questions.rs"]
 mod questions;
+#[path = "sf/research.rs"]
+mod research;
 #[path = "sf/sprint.rs"]
 mod sprint;
 #[path = "sf/vault.rs"]
@@ -118,6 +120,9 @@ enum Action {
     /// Keep provider tokens and other secrets sealed on this server (owner only)
     #[command(subcommand)]
     Vault(vault::Command),
+    /// Research settings for this server
+    #[command(subcommand)]
+    Research(research::Command),
     /// Preview local integration, dev checks and operator decisions for an approved run
     Acceptance {
         run: Uuid,
@@ -628,6 +633,7 @@ async fn main() -> Result<()> {
         Action::Maintenance(command) => return command.execute(&client, &base).await,
         Action::Github(command) => command.build(&client, &base).await?,
         Action::Vault(command) => return command.execute(&client, &base).await,
+        Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
         Action::Pr { run, check } => github::pull(&client, &base, run, check).await?,
         Action::Add {
