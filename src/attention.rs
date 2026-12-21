@@ -66,8 +66,8 @@ fn claude_level(status: &str, expires: Option<i64>, now: i64, owner: bool) -> Op
 
 /// Codex and GitHub: only an installed CLI that is signed out. Not installed
 /// ("missing") means the owner does not use it.
-fn cli_level(status: Option<&str>, owner: bool) -> Option<Level> {
-    (owner && status == Some("disconnected")).then_some(Level::Red)
+fn cli_level(status: Option<&str>, owner: bool, level: Level) -> Option<Level> {
+    (owner && status == Some("disconnected")).then_some(level)
 }
 
 fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bool) -> Vec<Item> {
@@ -82,10 +82,10 @@ fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bo
     if let Some(level) = claude_level(accounts.claude, accounts.claude_expires, now, owner) {
         items.push(item("claude-sign-in", level, accounts.claude_expires));
     }
-    if let Some(level) = cli_level(Some(accounts.codex), owner) {
+    if let Some(level) = cli_level(Some(accounts.codex), owner, Level::Amber) {
         items.push(item("codex-sign-in", level, None));
     }
-    if let Some(level) = cli_level(accounts.github, owner) {
+    if let Some(level) = cli_level(accounts.github, owner, Level::Red) {
         items.push(item("github-sign-in", level, None));
     }
     items
@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(
             levels(&connection_items(&out, NOW, true)),
             vec![
-                ("connections", "codex-sign-in", Level::Red),
+                ("connections", "codex-sign-in", Level::Amber),
                 ("connections", "github-sign-in", Level::Red)
             ]
         );

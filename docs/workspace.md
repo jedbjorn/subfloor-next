@@ -143,7 +143,8 @@ The dot on the Subfloor logo is always there. Its colour is the most urgent thin
 Inside the drawer each project keeps its own badge, and **Global settings** shows an amber or red triangle when a server setting needs you. The same triangle marks the section that holds the problem, such as **Connections** or **Vault**, and the row there explains what to do. Notifications cover:
 
 - **Claude Code sign-in**: amber in the last 7 days before it ends, red in the last day, after it ends or when the owner is signed out. Sign in again from **Connections**.
-- **Codex or GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
+- **Codex signed out**: amber for the server owner.
+- **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
 
 Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
