@@ -12,6 +12,7 @@
   import AdminNav from './AdminNav.svelte'
   import HelpLink from './HelpLink.svelte'
   import MachineWork from './MachineWork.svelte'
+  import TestBox from './TestBox.svelte'
   import PackCard from './PackCard.svelte'
   import MachineRequest from './MachineRequest.svelte'
   import MachineFit from './MachineFit.svelte'
@@ -355,6 +356,7 @@
         </div>
         {#if match && !checking}<MachineFit {machine} {match} {now}/>{/if}
         <MachineWork {machine} {now} catalog={serverPacks}/>
+        <TestBox {machine} owner {now} {busy} changed={() => refresh('reload')}/>
         <div class="actions">
           <div class="grow dim small">
             {#if machine.paused}
@@ -407,6 +409,7 @@
         {#if target.paused}
           <p class="warn small">New builds and sprints paused for maintenance{target.pause_note ? ' · ' + target.pause_note : ''}</p>
         {/if}
+        {#if target.box}<TestBox machine={target} {now} changed={() => refresh('reload')}/>{/if}
         <div class="row wrap footer">
           <div class="grow">
             {#if target.verify}<code class="command">{target.verify}</code>

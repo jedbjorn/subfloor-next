@@ -3,7 +3,7 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'research' | 'tokens'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
@@ -44,6 +44,8 @@ export type Rollup = {
   activity: Record<string, Level>
   /** Project-scoped settings items (tokens), per project. */
   projectSettings: Record<string, Level>
+  /** The owner's Server machines: test boxes that need a look. */
+  server: Level
 }
 
 export function rollup(badges: Record<string, ProjectBadge>, items: AttentionItem[]): Rollup {
@@ -51,15 +53,18 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   const activity: Record<string, Level> = {}
   const projectSettings: Record<string, Level> = {}
   let settings: Level = 'none'
+  let server: Level = 'none'
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
   for (const item of items) {
-    if (item.project) {
+    if (item.area === 'server') {
+      server = highest(server, item.level)
+    } else if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
     } else if (item.area === 'connections' || item.area === 'vault' || item.area === 'research') {
       areas[item.area] = highest(areas[item.area], item.level)
       settings = highest(settings, item.level)
     }
   }
-  const drawer = highest(settings, ...Object.values(activity), ...Object.values(projectSettings))
-  return { drawer, settings, areas, activity, projectSettings }
+  const drawer = highest(settings, server, ...Object.values(activity), ...Object.values(projectSettings))
+  return { drawer, settings, areas, activity, projectSettings, server }
 }
