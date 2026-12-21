@@ -389,9 +389,6 @@ async fn daemon() -> Result<()> {
         "SF_STATE must be a private directory (mode 0700)"
     );
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
-    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
-    let serve = proxy_listener(&cfg).await?;
-    connections::set_proxy_port(serve.local_addr()?.port());
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
     let db = PgPoolOptions::new()
@@ -400,6 +397,8 @@ async fn daemon() -> Result<()> {
         .connect(&url)
         .await
         .context("PostgreSQL connection failed")?;
+    // Before any port: a second server on the same state names the running
+    // one, not "another program", and touches nothing of it.
     let mut lock = db.acquire().await?.detach();
     ensure!(
         sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(1820103370)")
@@ -407,6 +406,9 @@ async fn daemon() -> Result<()> {
             .await?,
         "another Subfloor daemon controls this database"
     );
+    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
+    let serve = proxy_listener(&cfg).await?;
+    connections::set_proxy_port(serve.local_addr()?.port());
     sqlx::migrate!().run(&db).await?;
     components::seed(&db, &cfg.state).await?;
     // Sandboxes bind this copy, so rebuilding the checkout under a running
