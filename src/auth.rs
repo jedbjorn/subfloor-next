@@ -36,6 +36,21 @@ fn unavailable(req: &Request) -> Api<Response> {
     ], Html(include_str!("access.html"))).into_response())
 }
 
+// Browsers set Host from the URL, so a loopback name defeats DNS rebinding and
+// the Origin check below still pins requests to the exact Host the visitor used.
+// The port grants nothing on top, so `ssh -L 8080:127.0.0.1:PORT` works too.
+fn loopback(host: &str) -> bool {
+    let (name, port) = host
+        .split_once(':')
+        .map_or((host, None), |(name, port)| (name, Some(port)));
+    matches!(name, "127.0.0.1" | "localhost")
+        && port.is_none_or(|p| {
+            (1..=5).contains(&p.len())
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && p.parse::<u16>().is_ok_and(|p| p > 0)
+        })
+}
+
 // Only the private Unix socket is a proxy target. Never elevate a forwarded
 // login (or a forwarded request without one) to the loopback owner.
 pub async fn identify(
@@ -81,9 +96,7 @@ pub async fn identify(
             host,
         )
     } else {
-        if !["127.0.0.1", "localhost"]
-            .iter()
-            .any(|h| host == format!("{h}:{}", app.cfg.port))
+        if !loopback(host)
             || [
                 "x-forwarded-for",
                 "x-forwarded-host",
@@ -136,4 +149,38 @@ pub async fn identify(
     h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"));
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback;
+
+    #[test]
+    fn any_port_on_a_loopback_name_only() {
+        for host in [
+            "127.0.0.1:39170",
+            "localhost:39170",
+            "127.0.0.1:8080",
+            "localhost:1",
+            "127.0.0.1",
+        ] {
+            assert!(loopback(host), "{host}");
+        }
+        for host in [
+            "evil.example:39170",
+            "127.0.0.1.evil.example:8080",
+            "127.0.0.2:39170",
+            "[::1]:39170",
+            "LOCALHOST:39170",
+            "localhost:",
+            "localhost:0",
+            "localhost:65536",
+            "localhost:+80",
+            "localhost:8080:1",
+            "localhost:080800",
+            "",
+        ] {
+            assert!(!loopback(host), "{host}");
+        }
+    }
 }

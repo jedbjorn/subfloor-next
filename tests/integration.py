@@ -680,6 +680,7 @@ def pair_serve():
     assert request("state")["is_owner"]
     print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
     pair_tagged()
+    tunnel_ports()
 
 
 def tailnet(*args):
@@ -747,6 +748,17 @@ def pair_tagged():
         (state/"fixture-serve").unlink(missing_ok=True)
     print("✓ Tagged server pairs from its terminal with a named owner, survives restart, refuses tagged visitors and turns off",flush=True)
 
+
+def tunnel_ports():
+    # Any local port forwarded with ssh -L reaches the owner; Origin must still match that exact Host.
+    for host in ("127.0.0.1:8080","localhost:8080","127.0.0.1",f"localhost:{port}"):
+        assert request("state",headers={"host":host,"origin":"http://"+host})["is_owner"]
+        assert request("state",headers={"host":host})["is_owner"]
+    for host,origin in (("127.0.0.1:8080",f"http://127.0.0.1:{port}"),(f"127.0.0.1:{port}","http://127.0.0.1:8080"),
+                        ("evil.example:8080","http://evil.example:8080"),(f"evil.example:{port}",None),
+                        ("127.0.0.2:8080",None),("localhost:0",None),("localhost:99999",None),("127.0.0.1:",None)):
+        request("state",headers={"host":host,**({"origin":origin} if origin else {})},status=403)
+    print("✓ Loopback accepts any tunnel port and still pins Origin to the exact Host",flush=True)
 
 
 def background(project):
