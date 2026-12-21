@@ -186,7 +186,8 @@
             {#if alerts.availability !== 'ready'}
               <p>{setup[alerts.availability]} <HelpLink page="delivery" section="get-a-private-ntfy-alert" label="How to set up ntfy"/></p>
             {:else if ready}
-              <p>Blocked, ready or marked “Needs my deployment”.{alerts.enabled ? '' : ' ntfy readers see status, hostname and run ID.'}</p>
+              <p>Blocked, ready or marked “Needs my deployment”.{alerts.enabled ? '' : ' ntfy readers see status, hostname and run ID.'}
+                <HelpLink page="delivery" section="get-a-private-ntfy-alert" label="How to set up ntfy"/></p>
             {/if}
             {#if last}
               {#if last.status === 'accepted'}

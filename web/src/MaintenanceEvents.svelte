@@ -62,7 +62,8 @@
         <p>{scope[events.action]} Model fees may apply.</p>
       {/if}
     {:else}
-      <p>GitHub App installation <strong>{events.installation_id}</strong> · <strong>{project.repository}</strong></p>
+      <p>GitHub App installation <strong>{events.installation_id}</strong> · <strong>{project.repository}</strong>
+        <HelpLink page="delivery" section="connect-an-existing-receiver" label="How to set up the relay"/></p>
       <div class="options row wrap">
         <label class="field">Repository ID
           <input inputmode="numeric" autocomplete="off" bind:value={repository} placeholder="Numeric ID" aria-invalid={!!repository && !valid}/>
