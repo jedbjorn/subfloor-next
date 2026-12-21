@@ -202,7 +202,7 @@ try {
   const lead = picker.getByLabel(/^Lead/)
   assert.equal(await lead.inputValue(), '')
   assert.deepEqual(await lead.locator('option').evaluateAll(els => els.map(e => [e.value, e.textContent.trim(), e.disabled])),
-    [['', 'Automatic', false], ['flash', 'DeepSeek Flash', true], ['sol', 'Sol', false], ['sonnet', 'Sonnet', true]])
+    [['', 'Automatic', false], ['flash', 'DeepSeek Flash', true], ['sol', 'Sol', false], ['sonnet', 'Sonnet', false]])
   await picker.getByText('Automatic uses the first lead that can run now.', { exact: true }).waitFor()
   const rows = picker.getByRole('list', { name: 'Research leads' })
   const sol = await rows.locator('li').nth(1).innerText()
