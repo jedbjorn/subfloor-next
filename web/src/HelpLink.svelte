@@ -1,27 +1,34 @@
 <script lang="ts">
-  import BookOpen from '@lucide/svelte/icons/book-open'
+  import Info from '@lucide/svelte/icons/info'
   import { docsUrl } from './documentation'
 
-  let { page, section, label = 'Docs' }: {
+  let { page, section, label = 'How this works' }: {
     page: 'admin' | 'delivery' | 'models' | 'jobs' | 'tailscale' | 'workspace'
-    section: string
+    section?: string
     label?: string
   } = $props()
 </script>
 
-<a class="link help-link" href={docsUrl('help/' + page + '.html#' + section)}
-  target="_blank" rel="noopener noreferrer">
-  <BookOpen size={14} aria-hidden="true"/>{label}
-</a>
+<a class="help-link" href={docsUrl('help/' + page + '.html' + (section ? '#' + section : ''))} aria-label={label} title={label}
+  target="_blank" rel="noopener noreferrer"><Info size={16} aria-hidden="true"/></a>
 
 <style>
   .help-link {
     display: inline-flex;
+    flex: none;
     align-items: center;
-    gap: 5px;
-    min-height: 24px;
-    white-space: nowrap;
-    font-weight: 500;
-    font-size: 13px;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    vertical-align: middle;
+    border-radius: 50%;
+    color: var(--dim);
+    text-decoration: none;
+  }
+  .help-link:hover { color: var(--accent); background: var(--hover) }
+  .help-link:focus-visible { color: var(--accent) }
+  @media (pointer: coarse) {
+    .help-link { position: relative }
+    .help-link::after { content: ''; position: absolute; inset: -10px }
   }
 </style>
