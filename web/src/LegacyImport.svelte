@@ -18,7 +18,8 @@
   let project = $derived(ws.project!)
   let version = $derived(JSON.stringify([project.name, project.path, project.mode, project.environment_revision,
     project.plan_revision, project.shared, ws.data!.conversations.length, ws.data!.decisions.length]))
-  let occupied = $derived(project.shared || project.active_jobs || ws.data!.conversations.length || ws.data!.decisions.length ||
+  // The ADM chat may walk the owner through this; other chats mean work started.
+  let occupied = $derived(project.shared || project.active_jobs || ws.data!.conversations.some(t => t.role !== 'ADM') || ws.data!.decisions.length ||
     ws.plan.streams.length || ws.plan.features.length || ws.plan.docs.length || ws.plan.flags.length)
   let observed = $state('')
   let changed = $derived(observed && observed !== version)

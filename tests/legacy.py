@@ -371,6 +371,22 @@ def check(host, project, fresh, root):
         assert not call(target + "/legacy/report")["receipt"]["can_undo"]
         call(target + "/legacy/undo", {"id": saved["id"]}, status=409)
         assert len(call(target + "/plan")["docs"]) == 78
+    # The project's ADM chat can walk the owner through the transfer. Its
+    # chat and runs neither block the import nor its undo; a work chat does.
+    guided = call("projects", {"path": str(root.parent / "guided"), "create": True})["id"]
+    target = f"projects/{guided}"
+    adm = sql(f"INSERT INTO conversations(project_id,owner_login,title,role) VALUES('{guided}','local','How do I import v1?','ADM') RETURNING id").split()[0]
+    run = sql(f"INSERT INTO runs(conversation_id,kind,prompt,status,dev,verify) VALUES('{adm}','ask','How do I import v1?','complete','','') RETURNING id").split()[0]
+    sql(f"INSERT INTO run_requests(project_id,login,request_id,payload_hash,run_id) VALUES('{guided}','local',gen_random_uuid(),'x','{run}')")
+    start = upload(host, target + "/legacy/preview", content)
+    saved = upload(host, target + "/legacy/import", content, token=start["token"])
+    assert saved["can_undo"]
+    sql(f"INSERT INTO conversations(project_id,owner_login,title,role) VALUES('{guided}','local','Build it','DEV')")
+    assert not call(target + "/legacy/report")["receipt"]["can_undo"]
+    sql(f"DELETE FROM conversations WHERE project_id='{guided}' AND role='DEV'")
+    assert call(target + "/legacy/undo", {"id": saved["id"]})["state"] == "undone"
+    sql(f"INSERT INTO conversations(project_id,owner_login,title,role) VALUES('{guided}','local','Build it','DEV')")
+    upload(host, target + "/legacy/preview", content, 409)
     assert (archive / "legacy-backup.db").read_bytes() == backup
     assert checkout() == before
     assert not list(root.rglob("*.md"))
