@@ -23,7 +23,7 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
 pub fn routes() -> Router<App> {
@@ -170,12 +170,21 @@ async fn account(
 }
 
 pub async fn provider_status(app: &App, kind: &str, profile: Option<&Path>) -> &'static str {
+    provider_probe(app, kind, profile).await.0
+}
+
+/// Status plus, for Claude only, when the sign-in ends (unix seconds).
+pub async fn provider_probe(
+    app: &App,
+    kind: &str,
+    profile: Option<&Path>,
+) -> (&'static str, Option<i64>) {
     let _permit = if matches!(kind, "codex" | "claude") {
         let Ok(permit) = app.harness.try_read() else {
-            return "unavailable";
+            return ("unavailable", None);
         };
         if !crate::harness_updates::ready(app, kind).await {
-            return "unavailable";
+            return ("unavailable", None);
         }
         Some(permit)
     } else {
@@ -190,23 +199,110 @@ pub async fn provider_status(app: &App, kind: &str, profile: Option<&Path>) -> &
             "GH_CONFIG_DIR",
             &["auth", "status", "--hostname", "github.com"],
         ),
-        _ => return "unavailable",
+        _ => return ("unavailable", None),
     };
     let Ok(mut cmd) = process::provider(binary, Path::new("/"), config, profile) else {
-        return "unavailable";
+        return ("unavailable", None);
     };
     // These CLIs may print account IDs, access scopes or partial tokens.
-    // The exit code is the entire contract. Don't collect either output pipe.
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    match timeout(Duration::from_secs(8), cmd.status()).await {
-        Ok(Ok(s)) if s.success() => "connected",
-        Ok(Ok(_)) => "disconnected",
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => "missing",
-        _ => "unavailable",
+    // For Claude, read a bounded copy of stdout and keep only the expiry time;
+    // everything else is dropped. Otherwise the exit code is the entire contract.
+    cmd.args(args).stdin(Stdio::null()).stderr(Stdio::null());
+    if kind != "claude" {
+        cmd.stdout(Stdio::null());
+        let status = match timeout(Duration::from_secs(8), cmd.status()).await {
+            Ok(Ok(s)) if s.success() => "connected",
+            Ok(Ok(_)) => "disconnected",
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+            _ => "unavailable",
+        };
+        return (status, None);
     }
+    let run = async {
+        let mut child = cmd.stdout(Stdio::piped()).spawn()?;
+        let mut out = Vec::new();
+        if let Some(pipe) = child.stdout.take() {
+            pipe.take(64 * 1024).read_to_end(&mut out).await?;
+        }
+        Ok::<_, std::io::Error>((child.wait().await?, out))
+    };
+    match timeout(Duration::from_secs(8), run).await {
+        Ok(Ok((s, out))) if s.success() => ("connected", claude_expiry(&out)),
+        Ok(Ok(_)) => ("disconnected", None),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => ("missing", None),
+        _ => ("unavailable", None),
+    }
+}
+
+/// `loginExpiresAt` from `claude auth status` as unix seconds. Anything
+/// missing, malformed or implausible stays unknown.
+fn claude_expiry(stdout: &[u8]) -> Option<i64> {
+    let value = serde_json::from_slice::<Value>(stdout).ok()?;
+    let at = &value["loginExpiresAt"];
+    let secs = match at {
+        Value::String(text) => rfc3339(text)?,
+        Value::Number(n) => {
+            let n = n.as_i64()?;
+            if n >= 100_000_000_000 { n / 1000 } else { n }
+        }
+        _ => return None,
+    };
+    // 2020-01-01 .. 2200-01-01
+    (1_577_836_800..7_258_118_400)
+        .contains(&secs)
+        .then_some(secs)
+}
+
+fn rfc3339(text: &str) -> Option<i64> {
+    let b = text.as_bytes();
+    let digits = |from: usize, len: usize| -> Option<i64> {
+        let part = b.get(from..from + len)?;
+        part.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| part.iter().fold(0, |n, d| n * 10 + i64::from(d - b'0')))
+    };
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't') {
+        return None;
+    }
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let (y, m, d) = (digits(0, 4)?, digits(5, 2)?, digits(8, 2)?);
+    let (h, mi, s) = (digits(11, 2)?, digits(14, 2)?, digits(17, 2)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    let mut i = 19;
+    if b[i] == b'.' {
+        i += 1;
+        let start = i;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+    }
+    let offset = match b.get(i..)? {
+        [b'Z' | b'z'] => 0,
+        [sign @ (b'+' | b'-'), ..] if b.len() == i + 6 && b[i + 3] == b':' => {
+            let (oh, om) = (digits(i + 1, 2)?, digits(i + 4, 2)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let secs = oh * 3600 + om * 60;
+            if *sign == b'-' { -secs } else { secs }
+        }
+        _ => return None,
+    };
+    // Days since 1970-01-01 (proleptic Gregorian).
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + s.min(59) - offset)
 }
 
 #[derive(Default, Debug, Serialize)]
@@ -339,9 +435,9 @@ async fn status(
         .try_acquire()
         .map_err(|_| conflict("Connection checks are busy. Try again shortly."))?;
     let home = profile(&app, &login).await.map_err(|_| denied())?;
-    let (codex, claude, github, serve) = tokio::join!(
+    let (codex, (claude, claude_expires), github, serve) = tokio::join!(
         provider_status(&app, "codex", home.as_deref()),
-        provider_status(&app, "claude", home.as_deref()),
+        provider_probe(&app, "claude", home.as_deref()),
         async {
             if local {
                 Some(provider_status(&app, "github", None).await)
@@ -359,7 +455,7 @@ async fn status(
     );
     let opencode = opencode(&app, &login).await;
     Ok(Json(
-        json!({"local":local,"codex":codex,"claude":claude,"opencode":opencode,"github":github,"serve":serve}),
+        json!({"local":local,"codex":codex,"claude":claude,"claude_expires":claude_expires,"opencode":opencode,"github":github,"serve":serve}),
     ))
 }
 
@@ -449,6 +545,7 @@ async fn open(
             (&ts, &["up"])
         }
         "codex" => (&app.cfg.codex, &["login"]),
+        "claude" => (&app.cfg.claude, &["auth", "login"]),
         "github" => (
             &gh,
             &[
@@ -462,14 +559,19 @@ async fn open(
         ),
         _ => return Err(bad("Use the provider's own authentication tools.")),
     };
-    let permit = if req.service == "codex" {
+    let permit = if matches!(req.service.as_str(), "codex" | "claude") {
+        let kind = req.service.as_str();
         let guard = app
             .harness
             .clone()
             .try_read_owned()
             .map_err(|_| conflict("A CLI update is running. Try again when it finishes."))?;
-        if !crate::harness_updates::ready(&app, "codex").await {
-            return Err(conflict("Check the Codex installation before signing in."));
+        if !crate::harness_updates::ready(&app, kind).await {
+            return Err(conflict(if kind == "codex" {
+                "Check the Codex installation before signing in."
+            } else {
+                "Check the Claude Code installation before signing in."
+            }));
         }
         Some(guard)
     } else {
@@ -478,4 +580,42 @@ async fn open(
     terminal(executable, args, permit)
         .map_err(|_| bad("Could not launch a local terminal. Run the command on this server."))?;
     Ok(Json(json!({"opened":true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claude_expiry;
+
+    fn at(text: &str) -> Option<i64> {
+        claude_expiry(format!(r#"{{"loggedIn":true,"loginExpiresAt":{text}}}"#).as_bytes())
+    }
+
+    #[test]
+    fn reads_only_a_plausible_expiry() {
+        assert_eq!(at(r#""2026-12-30T05:48:47.427Z""#), Some(1_798_609_727));
+        assert_eq!(at(r#""2026-12-30T07:48:47+02:00""#), Some(1_798_609_727));
+        assert_eq!(at("1798609727"), Some(1_798_609_727));
+        assert_eq!(at("1798609727427"), Some(1_798_609_727));
+        assert_eq!(claude_expiry(br#"{"loggedIn":true}"#), None);
+        assert_eq!(claude_expiry(b"not json"), None);
+        assert_eq!(claude_expiry(b""), None);
+        for bad in [
+            r#""soon""#,
+            r#""2026-13-30T05:48:47Z""#,
+            r#""2026-12-30 05:48:47Z""#,
+            r#""2026-12-30T05:48:47""#,
+            r#""2026-12-30T05:48:47+0200""#,
+            r#""9999-01-01T00:00:00Z""#,
+            r#""1999-01-01T00:00:00Z""#,
+            "-5",
+            "0",
+            "1e300",
+            "null",
+            "true",
+            r#"{"a":1}"#,
+            "99999999999999999999",
+        ] {
+            assert_eq!(at(bad), None, "{bad}");
+        }
+    }
 }

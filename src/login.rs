@@ -58,6 +58,7 @@ pub fn terminal(
         "LANG",
         "PATH",
         "CODEX_HOME",
+        "CLAUDE_CONFIG_DIR",
         "GH_CONFIG_DIR",
     ] {
         if let Some(value) = env::var_os(key) {

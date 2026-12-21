@@ -176,7 +176,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 
 | ID | Status | Requirement | Where to find it | How to check it and what remains |
 | --- | --- | --- | --- | --- |
-| A01 | Partial | Start account setup inside the app through supported flows. | Onboarding → Check connections or Settings → Connections | Local actions use the installed Tailscale, Codex and GitHub tools. Claude shows login status and external instructions. Remote clients cannot launch server sign-ins. |
+| A01 | Partial | Start account setup inside the app through supported flows. | Onboarding → Check connections or Settings → Connections | Local actions use the installed Tailscale, Codex, Claude Code and GitHub tools. Claude Code also warns seven days before its sign-in ends. Remote clients cannot launch server sign-ins. |
 | A02 | Partial | Access the shared server securely over Tailscale. | Settings → Connections → Remote access | Pair the owner and host, then configure Serve to the private socket. Authenticated proxy fixtures cover identity and origin checks. A live tailnet pilot remains open. |
 | A03 | Available | Link device tagging documentation from setup and Admin. | Device tagging guide | Open the public device guide in a browser and return to your unsaved settings. Personal devices keep user identity. Dedicated dev targets can use tag:sf-dev. |
 | A04 | Partial | Discover and connect dev devices. | Admin → Environments → Add environment → New Tailscale device | Tagged dev-only peers can populate machine details. Verify the SSH alias and pair the runner independently. Discovery has been tested with fixtures. |

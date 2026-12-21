@@ -1,6 +1,7 @@
 // Driven by integration.py --opencode-ui with fixture executables and a private database.
 import { strict as assert } from 'node:assert'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -95,6 +96,43 @@ async function disabled() {
   assert.deepEqual(runs, [])
   console.log('✓ Disabled server hides OpenCode, blocks stale presets and restores defaults without spending a turn')
 }
+// fixture-claude reads these files from $HOME/.claude to answer `auth status`.
+async function claudeSignIn() {
+  const config = join(process.env.HOME, '.claude')
+  mkdirSync(config, { recursive: true })
+  const set = (name, text) => writeFileSync(join(config, name), text)
+  const claude = page.getByRole('article', { name: 'Claude Code' })
+  const signIn = button('Sign in to Claude Code', claude)
+  const reload = async () => { await button('Refresh').click(); await page.getByText('Checking…').waitFor({ state: 'hidden' }) }
+  try {
+    await claude.getByText('Connected', { exact: true }).waitFor()
+    assert.equal(await signIn.count(), 0)
+    assert.equal(await claude.getByText(/Sign-in/).count(), 0)
+    set('fixture-expires', new Date(Date.now() + 3 * 86400e3).toISOString())
+    await reload()
+    await claude.getByText(/Sign-in ends in [34] days — sign in again to keep unattended work running/).waitFor()
+    await signIn.waitFor()
+    set('fixture-expires', new Date(Date.now() + 20 * 86400e3).toISOString())
+    await reload()
+    assert.equal(await claude.getByText(/Sign-in/).count(), 0)
+    assert.equal(await signIn.count(), 0)
+    set('fixture-expires', 'garbage')
+    await reload()
+    assert.equal(await claude.getByText(/Sign-in/).count(), 0)
+    rmSync(join(config, 'fixture-expires'))
+    set('fixture-signed-out', '')
+    await reload()
+    await claude.getByText('Signed out', { exact: true }).waitFor()
+    await claude.getByText('claude auth login', { exact: true }).waitFor()
+    await signIn.waitFor()
+  } finally {
+    rmSync(join(config, 'fixture-expires'), { force: true })
+    rmSync(join(config, 'fixture-signed-out'), { force: true })
+  }
+  await reload()
+  await claude.getByText('Connected', { exact: true }).waitFor()
+  console.log('✓ Claude Code sign-in button, command and expiry warning follow the account status')
+}
 async function presets() {
   await page.goto(url + '&tab=settings&settings=connections')
   const profile = page.getByRole('article', { name: 'OpenCode' })
@@ -103,6 +141,7 @@ async function presets() {
   assert.match(await profile.innerText(), /demo\/office-8108/)
   assert.equal(await profile.locator('input, button').count(), 0)
   await shot('connections')
+  await claudeSignIn()
   await button('Model presets').click()
   await button('Quick fix').click()
   for (const role of ['REV', 'PLN']) {
