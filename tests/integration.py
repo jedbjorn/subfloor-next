@@ -1077,6 +1077,14 @@ def exercise(root):
         import research_ui
         research_ui.check(sys.modules[__name__], project, fresh)
         return
+    if "--testbox" in sys.argv:
+        import testbox
+        testbox.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--testbox-ui" in sys.argv:
+        import testbox_ui
+        testbox_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--attention-ui" in sys.argv:
         import attention_ui
         attention_ui.check(sys.modules[__name__], project, fresh)
@@ -1417,6 +1425,9 @@ if __name__=="__main__":
             # window straddles the seven-minute delivery limit.
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
+        if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
+            import testbox
+            testbox.install(sys.modules[__name__])
         if packs_test:
             import packs
             packs.install(sys.modules[__name__])

@@ -487,8 +487,17 @@ elif request.startswith("Show the calculator fix in a deck and a short demo"):
     dest = Path(re.search(r"\.subfloor-outputs/[0-9a-f-]+", prompt).group())
     answer = media.publish(dest, Path(os.environ["CODEX_HOME"]))
 else:
+    if "TESTBOX " in request:
+        sys.dont_write_bytecode = True
+        import fixture_testbox
+        try:
+            fixture_testbox.agent(request)
+        except BaseException:
+            import traceback
+            Path(request.split()[-1], "error.txt").write_text(traceback.format_exc())
+            raise
     path = Path("calculator.py")
-    if "REV_UNCHANGED" not in request:
+    if "REV_UNCHANGED" not in request and (path.exists() or "TESTBOX " not in request):
         path.write_text(path.read_text().replace("a - b", "a + b"))
     if "VAULT_DIFF" in request:
         Path("leak.txt").write_text("key=" + vault_echo()[0] + "\n")
