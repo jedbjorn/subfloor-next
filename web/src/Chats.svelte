@@ -18,10 +18,12 @@
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
   import Deferred from './Deferred.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status } from './lib/ui'
+  import { questionLabel } from './statusMap'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
-  import { Button, RoleCode, SectionLabel, Working } from './lib/ui'
+  import { Button, RoleCode, SectionLabel } from './lib/ui'
 
   let jobs = $state(false)
 
@@ -50,7 +52,7 @@
 
 <WorkspacePage title="Chats" search="Search chats" bind:query panes detail={!inbox}>
   {#snippet info()}
-    {#if activeCount}<span class="accent">{activeCount} active</span>{/if}
+    {#if activeCount}<span class="fact"><Status state="working" size="dense" decorative/>{activeCount} active</span>{/if}
   {/snippet}
   {#snippet actions()}
     <Button aria-label="Background jobs" title="Background jobs" onclick={() => jobs = true}>
@@ -76,7 +78,8 @@
             {const live = $derived(list.some(t => active(t.status)))}
             <button class={['role', { live }]} aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
               <Icon size={15}/>{role}
-              {#if live}<span title="Active"><Working size={14}/></span>{/if}
+              {#if !ws.stale && list.some(questionLabel)}<Status state="you" label="Question for you" size="dense" embedded/>
+              {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
             </button>
           {/each}
           {#if ws.data!.is_owner}
@@ -115,13 +118,19 @@
               {const preview = $derived(t.question ?? chatPreview(t.preview))}
               <button class="item" title={t.title} aria-current={!inbox && ws.thread?.id === t.id ? 'true' : undefined}
                 onclick={() => open(t.role, t.id)}>
-                <span>{t.work_ref ? workLabel(t) : t.title}</span>
+                <span class="row head">
+                  <span class="grow">{t.work_ref ? workLabel(t) : t.title}</span>
+                  {#if questionLabel(t) && !ws.stale}
+                    <Status state="you" label={questionLabel(t)} embedded class={'status ' + t.status}/>
+                  {:else}
+                    <RunStatus status={t.status} embedded/>
+                  {/if}
+                </span>
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
                   {#if inbox}<RoleCode live code={t.role}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
-                  <Status status={t.status} label={t.live_question_id ? 'Live question' : undefined}/>
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
                 {#if preview && (inbox || t.question)}
@@ -223,7 +232,8 @@
   .role[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
   /* A role with work in hand: the lit edge. */
   .role.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
-  .role span { margin-left: auto }
+  /* The rail is narrow: its one status is the small size and sits a little into the row. */
+  .role :global(.st), .role :global(.sig) { margin-left: auto; position: relative; left: -4px; --st: 14px; --sg: 14px; --pad: 3px }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
   .mode:hover { color: var(--blue-text) }
   .history { flex: 1; background: var(--bg) }
@@ -250,6 +260,8 @@
   .item[aria-current] { border-color: var(--line); background: var(--panel); color: var(--ink); font-weight: 560; box-shadow: var(--lit), var(--lift-1) }
   .item small { font-size: 12px; color: var(--faint); font-weight: 400; text-transform: capitalize; font-variant-numeric: tabular-nums; letter-spacing: 0 }
   .item time { margin-left: auto; text-transform: none }
+  .head { align-items: flex-start; gap: 10px }
+  .head :global(.st), .head :global(.sig) { margin-top: 2px }
   .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--muted) }
   section { flex: 1 }
   .chat-info { flex: none }

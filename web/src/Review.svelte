@@ -4,7 +4,7 @@
   import { timestamp, type Run } from './api'
   import { parseDiff } from './diff'
   import { workspace as ws } from './workspace.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
@@ -88,7 +88,7 @@
     <div class="details surface">
       <div class="row wrap">
         <h3 class="grow">Verification · {run.dev}</h3>
-        <Status {run} {...outcome(run, changedDev(run, ws.project!))}/>
+        <RunStatus {run} {...outcome(run, changedDev(run, ws.project!))} written/>
       </div>
       {#if run.progress}<p>{run.progress}</p>{/if}
       {#if run.packs.length}<p>Add-ons · {run.packs.join(', ')}</p>{/if}

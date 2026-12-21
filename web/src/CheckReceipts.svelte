@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { checkStates } from './statusMap'
   import type { CheckReceipt } from './api'
   import { duration } from './timing'
 
@@ -16,9 +18,7 @@
       {const date = $derived(new Date(check.checked_ms))}
       <li>
         <bdi>{check.label}</bdi>
-        <strong class={{good: check.status === 'passed', bad: check.status === 'failed', warn: check.status === 'blocked'}}>
-          {labels[check.status]}
-        </strong>
+        <strong><Status state={checkStates[check.status]} label={labels[check.status]} size="dense"/></strong>
         <span>{elapsed(check.duration_ms)}</span>
         <time datetime={date.toISOString()}>{date.toLocaleString()}</time>
       </li>
@@ -36,13 +36,13 @@
     border-radius: 8px;
     font-variant-numeric: tabular-nums;
   }
-  li { display: grid; grid-template-columns: minmax(0, 1fr) 60px 66px 164px; align-items: baseline; gap: 1px 12px; padding: 6px 0 }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) 18px 66px 164px; align-items: baseline; gap: 1px 12px; padding: 6px 0 }
   li + li { border-top: 1px solid var(--line) }
   bdi { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; white-space: pre-wrap }
+  strong { display: grid; justify-items: end; align-self: center }
   span, time { text-align: right }
   @container (max-width: 430px) {
     li { grid-template-columns: minmax(0, 1fr) auto; gap: 1px 8px }
-    strong { text-align: right }
     time { grid-row: 2; text-align: left }
   }
 </style>

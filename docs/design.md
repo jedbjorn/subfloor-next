@@ -38,7 +38,26 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Reveal` | The start-up animation. It plays once per browser session and is mounted in `main.ts` only. |
 | `Overlay` | A picture or preview shown over the dimmed app. |
 
-Status marks (blocked, waiting on you, done) live in `web/src/lib/ui/status/`.
+## Status
+
+A status is a shape and a colour, not a coloured word. The parts are in `web/src/lib/ui/status/`,
+exported from the library's `index.ts`.
+
+| Component | Use it for |
+| --- | --- |
+| `Status` | Every status. Give it a `state`; it draws the glyph or the sign and names it for a screen reader. `label` replaces the default words. `written` writes the words beside the mark. `embedded` inside a row that is itself a button or a link. |
+| `SlideOut`, `Sign` | A sign and its label, for a sign that is not one of the states. |
+| `HeaderCount` | The count in the header: one sign per kind present with the number inside, blocked first. The shape of each kind is a prop. |
+| `correction`, `playCorrection` | The correction gesture, as an attachment keyed on a value or a call. |
+
+- Settled (done, locked, connected, cancelled): a grey glyph. Finished work is quiet.
+- In motion (working, waiting, in review, sent back, check failed, offline, warning): a plain coloured glyph with a tooltip. Offline is amber, never red. A warning is the amber asterisk and is never counted in the header.
+- Wants a person: a solid sign whose label slides out on hover or keyboard focus. The amber triangle with "!" is waiting on you. The red stop sign is blocked. Keep a label to 26 characters, "status · cause".
+- One status per row, in one column on the right. The most serious wins and the rest goes in its name (`combine` in `web/src/statusMap.ts`).
+- Write the words out only where the status is the subject: a question card, a page heading, a summary line. Never tint them.
+- A screen does not pick a glyph or a colour. `web/src/statusMap.ts` turns the app's state strings into states; add a mapping there.
+- The correction gesture is for a thing that came back changed, once. Not for loops, lists that update on their own, hover, focus or errors.
+- The drawings are in `status/icons.ts`, from `design/svg/icons/`. Change a glyph there and nowhere else.
 
 ## Motion
 

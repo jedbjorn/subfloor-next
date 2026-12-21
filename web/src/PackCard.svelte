@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { packState } from './statusMap'
   import type { Snippet } from 'svelte'
-  import Check from '@lucide/svelte/icons/check'
   import { timestamp } from './api'
   import ComponentLines from './ComponentLines.svelte'
   import { workspace as ws } from './workspace.svelte'
@@ -29,7 +30,7 @@
   <div class="row wrap">
     <h2>{pack.name}</h2>
     <span class="grow dim small">v{version}</span>
-    {#if enabled}<span class="chip row"><Check size={13}/>Enabled</span>{/if}
+    {#if enabled}<span class="small"><Status state="done" label="Enabled" written/></span>{/if}
   </div>
   <p>{pack.summary}</p>
   {#if lines.length}<ComponentLines {lines} owner={ws.data!.is_owner} {busy} checked={check}/>{/if}
@@ -42,14 +43,13 @@
     {/if}
     <div class="status small" role="status">
       {#if testing}
-        <strong class="accent">Testing on {target.name}…</strong>
+        <strong><Status state="working" label={'Testing on ' + target.name + '…'} written/></strong>
       {:else if attempt?.error}
-        <strong class="warn">Test unconfirmed</strong>
+        <strong><Status state="warning" label="Test unconfirmed" written/></strong>
         <span>{attempt.error}</span>
       {:else}
-        <strong class={result.state === 'passed' ? 'good' : result.attention ? 'warn' : 'accent'}>
-          {result.state === 'available' && !canTest ? 'Setup test unavailable' : result.label}
-        </strong>
+        <strong><Status state={packState(result)} written
+          label={result.state === 'available' && !canTest ? 'Setup test unavailable' : result.label}/></strong>
         {#if !target.has_runner}
           <span>Ask the server owner to pair the runner.</span>
         {:else if result.state !== 'available' || !canTest}
@@ -88,7 +88,6 @@
 
 <style>
   .pack { display: flex; flex-direction: column; padding: var(--panel-padding); gap: 12px; font-size: 13px }
-  .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; color: var(--accent); background: var(--selection) }
   p, .status { color: var(--soft); line-height: 1.55 }
   .status { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line) }
   details { color: var(--dim) }

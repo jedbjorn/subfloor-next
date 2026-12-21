@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, message } from './api'
@@ -166,7 +167,7 @@
         <div role="status">
           {const when = $derived(new Date(receipt.checked_ms).toLocaleString())}
           {#if outdated}
-            <h3 class="warn">Outdated snapshot · <time>{when}</time></h3>
+            <h3 class="row"><Status state="warning" size="heading" decorative/><span>Outdated snapshot · <time>{when}</time></span></h3>
             <p>{ws.stale ? 'Reconnect to confirm the saved result.' : receipt.stale ?
               pinned ? 'Recheck the source and settings before integration.' : 'Project settings changed. Refresh the PR to apply them.'
               : 'Couldn’t confirm the last attempt. Refresh the PR again.'}</p>
@@ -174,9 +175,9 @@
             <p class="dim">Updating saved result…</p>
           {:else}
             {#if receipt.ready}
-              <h3 class="good">Handoff ready as of <time>{when}</time></h3>
+              <h3 class="row"><Status state="done" size="heading" decorative/><span>Handoff ready as of <time>{when}</time></span></h3>
             {:else}
-              <h3 class="warn">{receipt.result === 'match' ? 'Required checks unresolved' : 'Handoff unconfirmed'} · <time>{when}</time></h3>
+              <h3 class="row"><Status state="warning" size="heading" decorative/><span>{receipt.result === 'match' ? 'Required checks unresolved' : 'Handoff unconfirmed'} · <time>{when}</time></span></h3>
             {/if}
             <p>{pinned && receipt.result === 'changed' ? 'PR changed or closed. Check GitHub and sync.' : explanation[receipt.result]}</p>
           {/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { helperStates } from './statusMap'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import { workloads } from './models.svelte'
   import { helperLabel, fallbackLabel, type HelperReceipt } from './mixed'
@@ -30,7 +32,7 @@
       <div>
         <div class="row wrap">
           <strong class="grow">{phases[call.phase]} · {workloads[call.workload]}</strong>
-          <span class={call.status === 'complete' ? 'good' : call.status === 'running' ? 'accent' : 'warn'}>{labels[call.status]}</span>
+          <Status state={helperStates[call.status]} label={labels[call.status]} size="dense" live={false} written/>
         </div>
         <p>{helperLabel(call)}</p>
         {#if call.status !== 'running' && call.status !== 'held'}

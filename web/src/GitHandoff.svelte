@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import Copy from '@lucide/svelte/icons/copy'
   import Download from '@lucide/svelte/icons/download'
   import type { Run, DeliveryRound } from './api'
@@ -77,7 +78,7 @@
   {:else}
     <section>
       <div class="row wrap">
-        <h3 class="good grow">Round {run.delivery?.rounds.length} · Approved</h3>
+        <h3 class="grow"><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
         <a class="btn primary" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</a>
       </div>
       <p>Keep the bundle private. Import into a clone with the parent commit.</p>
@@ -112,7 +113,7 @@
   .panel, section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
   .panel { gap: 18px; font-size: 13px; overflow-wrap: anywhere; color: var(--soft) }
   .segments button { flex: 1; min-height: 32px }
-  .good { min-width: max-content }
+  h3.grow { min-width: max-content }
   dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 4px 0 0 }
   dt { color: var(--dim) }
   dd { margin: 0 }

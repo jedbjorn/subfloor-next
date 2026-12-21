@@ -98,7 +98,7 @@ try {
   assert.deepEqual(Object.keys(posts[0].postDataJSON()), ['ids'])
   assert.equal(posts[0].postDataJSON().ids.length, pending)
   await bar.waitFor({ state: 'detached' })
-  assert.equal(await cards.locator('.good', { hasText: 'Active' }).count(), pending)
+  assert.equal(await cards.locator('[data-status=done]', { hasText: 'Active' }).count(), pending)
   // Nothing left to accept, and the finish screen reflects it.
   await button('Admin').click()
   await button('Import from v1').click()

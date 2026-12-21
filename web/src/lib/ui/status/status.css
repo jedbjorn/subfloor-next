@@ -1,0 +1,166 @@
+/* The status language: shape and colour, not words.
+   A grey glyph is settled, a plain coloured glyph is in motion, a solid sign
+   wants a person. Words come out on hover or keyboard focus. */
+
+/* ---- tokens -------------------------------------------------------------------------------
+   The colours and eases are the design system's, from app.css. A dark preview
+   inside the light theme keeps the dark surfaces, so the marks in it keep the
+   dark theme's status colours. */
+[data-theme=Light] [data-style=Dark] {
+  --settled: #7c7c8a;
+  --amber: #f5d04e;
+  --amber-fill: #f5d04e;
+  --on-amber: #2b2000;
+  --amber-rim: transparent;
+  --danger: #ff8790;
+  --danger-fill: #ff7782;
+  --on-danger: #3a0810;
+}
+
+/* ---- levels one and two: a glyph, no container -----------------------------------------------
+   16 px in a row, 14 in dense rows, 20 beside a heading. */
+.st {
+  --st: 16px;
+  /* Inline boxes all the way down, so a status written into a sentence
+     stays one line of text for whoever reads the text. */
+  display: inline-block; flex: none; line-height: 0;
+  width: var(--st); height: var(--st);
+  color: var(--settled); vertical-align: -3px;
+}
+.st > svg.ic { display: inline-block; vertical-align: baseline; width: 100%; height: 100%; stroke-width: 2 }
+.st--settled { color: var(--settled) }
+.st--quiet { color: var(--dim) }
+.st--info, .st--live { color: var(--blue-text) }
+.st--warn { color: var(--amber) }
+.st--stop { color: var(--danger) }
+.st--14 { --st: 14px }
+.st--20 { --st: 20px }
+/* Where the status is the subject, the words are written out beside the
+   mark, in the colour of the text around them. Never tinted. */
+.st-written > .st, .st-written > .sig { margin-inline-end: 6px }
+/* A glyph, then data. Never the status word. */
+.fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0 }
+
+/* ---- level three: a sign ---------------------------------------------------------------------
+   A solid shape with its mark cut out. An amber triangle with "!": waiting on
+   you. A red stop sign: blocked. The label slides out from behind it. */
+.sig {
+  --sg: 18px; --pad: 4px; --ext: 0px;
+  position: relative; display: inline-block; flex: none; line-height: 0;
+  width: var(--sg); height: var(--sg); min-width: 0; padding: 0; margin: 0; border: 0; background: none;
+  font: inherit; border-radius: 50%; vertical-align: -4px; overflow: visible;
+  -webkit-tap-highlight-color: transparent;
+}
+button.sig { cursor: pointer }
+.sig > svg.ic {
+  position: relative; z-index: 2; display: inline-block; vertical-align: baseline; width: 100%; height: 100%; overflow: visible;
+  stroke-width: 0; transition: transform .2s var(--ease-settle);
+}
+/* The triangle fills its box corner to corner: its label reaches 2 px further
+   behind it, so the corners clear the label's round end. */
+.sig--triangle { --ext: 2px }
+.sig--warn { color: var(--amber-fill); --on-sign: var(--on-amber); --sign-rim: var(--amber-rim); --sig-ink: var(--amber) }
+.sig--stop { color: var(--danger-fill); --on-sign: var(--on-danger); --sign-rim: var(--danger-rim); --sig-ink: var(--danger) }
+.sig--14 { --sg: 14px; --pad: 3px }
+.sig--16 { --sg: 16px; --pad: 3px }
+.sig--20 { --sg: 20px }
+.sig--22 { --sg: 22px }
+.sig:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px }
+/* A number in place of the mark: the header count. */
+.sig-n {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-items: center;
+  font: 700 calc(var(--sg) * .56)/1 var(--mono); color: var(--on-sign); letter-spacing: -.02em;
+}
+/* Two digits are set smaller; the label carries the full count. */
+.sig--n2 .sig-n { font-size: calc(var(--sg) * .5); letter-spacing: -.07em }
+/* In the triangle the number sits low, where there is width for it. */
+.sig--triangle .sig-n { padding-top: 23%; font-size: calc(var(--sg) * .52) }
+.sig--triangle.sig--n2 .sig-n { padding-top: 27%; font-size: calc(var(--sg) * .4); letter-spacing: -.09em }
+/* The label: a solid capsule that grows from behind the sign and lies over
+   what is next to it, without moving the layout. */
+.sig-l {
+  position: absolute; z-index: 1; top: calc(var(--pad) * -1); left: calc((var(--pad) + var(--ext)) * -1);
+  height: calc(var(--sg) + var(--pad) * 2); border-radius: 999px;
+  /* Shut, the label is no wider than its sign: it adds nothing to the scroll
+     width of the panel it sits in. It takes its full width the moment it
+     opens, and gives it back once it has closed. */
+  box-sizing: border-box; max-width: calc(var(--sg) + var(--pad) * 2 + var(--ext)); overflow: hidden;
+  display: flex; align-items: center; white-space: nowrap; pointer-events: none;
+  font: 600 12px/1 Inter, system-ui, sans-serif; letter-spacing: .005em; text-transform: none; color: var(--sig-ink);
+  background: color-mix(in srgb, currentColor 13%, var(--raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 34%, var(--raised));
+  opacity: 0;
+  clip-path: inset(0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) 0 0 round 999px);
+  transition: clip-path .16s var(--ease-in-out), opacity .1s linear .08s, max-width 0s linear .2s;
+}
+.sig-l > span {
+  display: block; flex: none; max-width: 26ch; overflow: hidden; text-overflow: ellipsis;
+  margin: 0 13px 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px);
+  opacity: 0; transform: translateX(-8px);
+  transition: transform .14s var(--ease-in-out), opacity .1s linear;
+}
+/* Opening to the left, for a sign near the right edge of its panel. */
+.sig--l .sig-l {
+  left: auto; right: calc((var(--pad) + var(--ext)) * -1); justify-content: flex-end;
+  clip-path: inset(0 0 0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) round 999px);
+}
+.sig--l .sig-l > span {
+  transform: translateX(8px);
+  margin: 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px) 0 13px;
+}
+/* Open: the pointer after 90 ms, keyboard focus on the sign or on the control
+   it sits in, or held open. */
+.sig:hover, .sig:focus-visible, .sig.is-open, :focus-visible .sig--embedded { z-index: 40 }
+.sig:hover .sig-l, .sig:focus-visible .sig-l, .sig.is-open .sig-l, :focus-visible .sig--embedded .sig-l {
+  opacity: 1; clip-path: inset(0 0 0 0 round 999px); max-width: 420px;
+  transition: clip-path .26s var(--ease-out) .09s, opacity .06s linear .09s, max-width 0s;
+}
+.sig:hover .sig-l > span, .sig:focus-visible .sig-l > span, .sig.is-open .sig-l > span,
+:focus-visible .sig--embedded .sig-l > span {
+  opacity: 1; transform: none;
+  transition: transform .24s var(--ease-out) .15s, opacity .16s linear .15s;
+}
+/* No room for the label on either side: the sign has an ordinary tooltip instead.
+   Hidden, not removed, so its words can still be measured. */
+.sig--tip .sig-l { visibility: hidden }
+/* Escape shuts it until the pointer or the focus leaves. */
+.sig.is-shut .sig-l { opacity: 0 !important }
+.sig:hover > svg.ic { transform: scale(1.06) }
+/* The header count: one sign per kind present, stop first. */
+.sig-counts { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-end: 2px }
+
+/* ---- the correction ------------------------------------------------------------------------
+   Arrive a little off, notice, square up. One performance, 0.95 s, never
+   repeated: for a thing that came back changed. Not for anything that loops,
+   lists that update on their own, hover, focus or errors. */
+@media (prefers-reduced-motion: no-preference) {
+  .sf-correct { animation: sf-correct .95s both; transform-origin: 50% 100% }
+}
+@keyframes sf-correct {
+  0%   { opacity: 0; transform: translate(9px, -16px) rotate(2.6deg) scale(.985, 1.05); animation-timing-function: cubic-bezier(.5, 0, .9, .5) }
+  17%  { opacity: 1; transform: translate(8px, 1.5px) rotate(2.4deg) scale(1.025, .93); animation-timing-function: cubic-bezier(.2, .9, .3, 1) }
+  27%  { opacity: 1; transform: translate(8px, 0) rotate(2.2deg) scale(1, 1) }
+  /* the beat: it has noticed */
+  44%  { transform: translate(8px, 0) rotate(2.2deg) scale(1, 1); animation-timing-function: cubic-bezier(.4, 0, .6, 1) }
+  /* anticipation: a small crouch, leaning away */
+  56%  { transform: translate(10px, 1.5px) rotate(3deg) scale(1.02, .95); animation-timing-function: cubic-bezier(.3, 0, .2, 1) }
+  /* the hop, past square */
+  74%  { transform: translate(-2.5px, -3px) rotate(-.9deg) scale(.99, 1.03); animation-timing-function: cubic-bezier(.5, 0, .8, .5) }
+  /* lands, a small squash, done */
+  85%  { transform: translate(.5px, 1px) rotate(.25deg) scale(1.012, .975); animation-timing-function: cubic-bezier(.2, .8, .3, 1) }
+  100% { opacity: 1; transform: none }
+}
+@keyframes sf-fade { from { opacity: 0 } to { opacity: 1 } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sig > svg.ic { transition: none !important; transform: none !important }
+  /* The label appears with a 100 ms fade, nothing slides. */
+  .sig .sig-l, .sig .sig-l > span {
+    transition: opacity .1s linear, max-width 0s linear .1s !important;
+    clip-path: inset(0 0 0 0 round 999px) !important; transform: none !important;
+  }
+  .sig:hover .sig-l, .sig:focus-visible .sig-l, .sig.is-open .sig-l, :focus-visible .sig--embedded .sig-l {
+    transition: opacity .1s linear, max-width 0s !important;
+  }
+  .sf-correct { animation: sf-fade .2s linear both !important }
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack } from 'svelte'
   import { active, api, message, timestamp } from './api'
   import { reviewStatus, type SpecReview } from './planning'
@@ -43,9 +44,9 @@
             <div class="row wrap small dim">
               <strong>v{report.revision}</strong>
               {#if !current}
-                <span class="warn">Historical · Document unavailable</span>
+                <Status state="warning" label="Historical · Document unavailable" size="dense" written/>
               {:else if report.revision !== current}
-                <span class="warn">Historical · v{current} is current</span>
+                <Status state="warning" label={'Historical · v' + current + ' is current'} size="dense" written/>
               {:else}<span>Current</span>{/if}
               <span>{reviewStatus(report)}</span>
               <time datetime={report.created_at}>{timestamp(report.created_at, true)}</time>

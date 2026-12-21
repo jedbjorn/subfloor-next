@@ -257,7 +257,7 @@ export async function roleFlow(page, browser, shot) {
     ]) {
       await button('Sprints').click()
       const stopped = await start(name, marker)
-      await stopped.locator('.status').filter({ hasText: label }).waitFor({ timeout: 20000 })
+      await stopped.locator('.status').and(page.getByLabel(label)).waitFor({ timeout: 20000 })
       await stopped.getByRole('button', { name: 'Review run' }).click()
       await review.locator('.status').filter({ hasText: label }).waitFor()
       assert.equal(await review.getByRole('link', { name: 'Open report' }).count(), 0)

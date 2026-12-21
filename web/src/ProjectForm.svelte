@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
-  import Check from '@lucide/svelte/icons/check'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import FolderPlus from '@lucide/svelte/icons/folder-plus'
   import Users from '@lucide/svelte/icons/users'
@@ -163,7 +163,7 @@
     <p class="dim small">Only a project admin can change these settings.</p>
   {:else}
     <div class="actions">
-      {#if saved && !changed}<span class="good small row" role="status"><Check size={15}/> Saved</span>{/if}
+      {#if saved && !changed}<span class="small row" role="status"><Status state="done" label="Saved" written/></span>{/if}
       {#if cancel}<Button size="lg" type="button" onclick={cancel} disabled={busy}>Cancel</Button>{/if}
       <Button variant="primary" size="lg" type="submit" disabled={busy || !changed || !path.trim() || needsCommand}>
         {busy ? 'Saving…' : project ? 'Save changes' : create ? 'Create project' : 'Add project'}

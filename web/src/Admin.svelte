@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { onMount } from 'svelte'
   import GitBranch from '@lucide/svelte/icons/git-branch'
   import AdminNav from './AdminNav.svelte'
@@ -7,15 +8,15 @@
   import WorkspacePage from './WorkspacePage.svelte'
   import Settings2 from '@lucide/svelte/icons/settings-2'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
-  import { api, message, timestamp, type Status as RunStatus } from './api'
+  import { api, message, timestamp, type Status as RunState } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import { Button } from './lib/ui'
 
   type Revision = { branch: string | null; head: string | null; locked: boolean; prunable: boolean }
   type Worktree = {
     id: string; title: string; path: string; git: Revision | null; run: string
-    status: RunStatus; kind: string; created_at: string; settings_match: boolean
+    status: RunState; kind: string; created_at: string; settings_match: boolean
   }
   type Declaration = { name: string; file: string; kind: string; version?: string }
   type Overview = {
@@ -86,11 +87,11 @@
       <GitBranch size={14} class="accent"/>
       <span class="truncate">{git.branch ?? 'Detached'}</span>
       {#if git.head}<code title={git.head}>{git.head.slice(0, 9)}</code>{/if}
-      {#if git.locked}<small class="warn">Locked</small>{/if}
-      {#if git.prunable}<small class="warn">Stale registration</small>{/if}
+      {#if git.locked}<small><Status state="locked" label="Locked" size="dense" written/></small>{/if}
+      {#if git.prunable}<small><Status state="warning" label="Stale registration" size="dense" written/></small>{/if}
     </span>
   {:else}
-    <small class="warn">{data?.git_available ? 'Not registered' : 'Git unavailable'}</small>
+    <small><Status state="warning" label={data?.git_available ? 'Not registered' : 'Git unavailable'} size="dense" written/></small>
   {/if}
 {/snippet}
 
@@ -134,19 +135,19 @@
         <h2 class="eyebrow">Dev target</h2>
         <strong>{data.dev}</strong>
         {#if data.dev.toLowerCase() !== 'local'}
-          <small class="warn">Remote verification</small>
+          <small><Status state="warning" label="Remote verification" size="dense" written/></small>
         {:else if data.check_configured}
           <small class="dim">Verification command saved</small>
         {:else}
-          <small class="warn">No verification command saved</small>
+          <small><Status state="warning" label="No verification command saved" size="dense" written/></small>
         {/if}
       </div>
       <div>
         <h2 class="eyebrow">Your latest edit</h2>
         {#if latest}
-          <span class="row wrap"><strong class="kind">{latest.kind}</strong><Status status={latest.status}/></span>
-          <small class={latest.settings_match ? 'dim' : 'warn'}>
-            {latest.settings_match ? timestamp(latest.created_at, true) : 'Dev settings have changed'}
+          <span class="row wrap"><strong class="kind">{latest.kind}</strong><RunStatus status={latest.status}/></span>
+          <small class="dim">
+            {#if latest.settings_match}{timestamp(latest.created_at, true)}{:else}<Status state="warning" label="Dev settings have changed" size="dense" written/>{/if}
           </small>
         {:else}
           <span class="dim">No builds or sprints yet</span>
@@ -189,11 +190,11 @@
             </div>
             {@render revision(tree.git)}
             <div class="run">
-              <Status status={tree.status}/>
+              <RunStatus status={tree.status}/>
               <small class="dim" title={timestamp(tree.created_at, true)}>
                 <span class="kind">{tree.kind}</span> · {timestamp(tree.created_at)}
               </small>
-              {#if !tree.settings_match}<small class="warn">Previous settings</small>{/if}
+              {#if !tree.settings_match}<small><Status state="warning" label="Previous settings" size="dense" written/></small>{/if}
             </div>
             <button class="link review" onclick={() => ws.openThread(tree.id, tree.run)}>Review run <ArrowUpRight size={14}/></button>
           </article>

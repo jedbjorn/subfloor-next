@@ -99,7 +99,7 @@ export async function sharing(page, browser, path, shot) {
   await button('Invite member').click()
   await page.getByLabel('Tailscale login').fill(invited)
   await button('Create invitation').click()
-  await page.locator('.person').getByText('Invited',{exact:true}).waitFor()
+  await page.locator('.person').getByLabel('Invited',{exact:true}).waitFor()
   await shot('phone-members')
   assert(await page.locator('.page-body').evaluate(el => el.scrollWidth <= el.clientWidth))
 
@@ -130,7 +130,7 @@ export async function sharing(page, browser, path, shot) {
   await page.setViewportSize({width:1366,height:850})
   await button('Refresh members').click()
   await page.getByText(/Shared project/).waitFor()
-  await page.locator('.person').getByText('Invited',{exact:true}).waitFor({state:'hidden'})
+  await page.locator('.person').getByLabel('Invited',{exact:true}).waitFor({state:'hidden'})
   await shot('members')
   await button('Manage '+invited).click()
   await page.locator('dialog select').selectOption('admin')

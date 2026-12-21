@@ -11,7 +11,7 @@
   import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import { Button } from './lib/ui'
 
   /** `id` is a run's UUID or number. */
@@ -74,7 +74,7 @@
     <div class="report">
       <div class="metadata">
         <div class="row wrap small dim facts">
-          <Status status={run.status} label={statusLabels[run.status]}/>
+          <RunStatus status={run.status} label={statusLabels[run.status]}/>
           <span>{counts(run.counts.searches, run.counts.fetches)}</span>
           {#if run.lead}<span>{leadLabel(run.lead)}</span>{/if}
           <span>{webs[run.backend] ?? run.backend}</span>

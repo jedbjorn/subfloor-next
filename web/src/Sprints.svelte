@@ -4,7 +4,7 @@
   import ChartNoAxesColumn from '@lucide/svelte/icons/chart-no-axes-column'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
-  import { active, timestamp, type Run, type Status as RunStatus } from './api'
+  import { active, timestamp, type Run, type Status as RunState } from './api'
   import { activeUnit, canSteer, outcome, changedDev, checkLabel, concluded, prerequisites, matchesWork, workLabel, unitLabel } from './delivery'
   import { featureLabel } from './references'
   import { describeLead } from './models.svelte'
@@ -13,7 +13,9 @@
   import { sprintStatus, wakeLabel } from './jobs'
   import { phase, runLimit } from './timing'
   import StartSprint from './StartSprint.svelte'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { Status, correction } from './lib/ui'
+  import { columnStates } from './statusMap'
   import Cancel from './Cancel.svelte'
   import Progress from './Progress.svelte'
   import Dialog from './Dialog.svelte'
@@ -45,14 +47,14 @@
       s.delivery?.rounds.at(-1)?.gaps, s.delivery?.rounds.at(-1)?.evidence,
       s.job_followup?.progress, s.live_message, s.job_followup?.live_message, s.question,
       s.delivery?.units?.map(unit => unitLabel(unit.id, s.delivery?.units)).join(' '))))
-  const columns: { title: string; statuses: RunStatus[]; color: string }[] = [
-    { title: 'Queued', statuses: ['queued'], color: 'var(--dim)' },
-    { title: 'Running', statuses: ['running'], color: 'var(--accent)' },
-    { title: 'Needs attention', statuses: ['failed', 'blocked', 'cancelled'], color: 'var(--amber)' },
-    { title: 'Finished', statuses: ['complete', 'verified'], color: 'var(--green)' },
+  const columns: { title: keyof typeof columnStates; statuses: RunState[] }[] = [
+    { title: 'Queued', statuses: ['queued'] },
+    { title: 'Running', statuses: ['running'] },
+    { title: 'Needs attention', statuses: ['failed', 'blocked', 'cancelled'] },
+    { title: 'Finished', statuses: ['complete', 'verified'] },
   ]
 
-  function column(statuses: RunStatus[]) {
+  function column(statuses: RunState[]) {
     const list = sprints.filter(s => statuses.includes(result(s).status))
     return statuses.includes('queued') ? list.sort((a,b) =>
       ((a.job_followup ?? a).timing?.ahead ?? 0) - ((b.job_followup ?? b).timing?.ahead ?? 0)) : list
@@ -99,7 +101,7 @@
       {#each columns as col}
         {const items = $derived(column(col.statuses))}
         <section class={{vacantColumn: !items.length, running: col.title === 'Running'}}>
-          <h3 class="row"><i style:background={col.color}></i>{col.title} <span class="dim mono">{items.length}</span></h3>
+          <h3 class="row"><Status state={columnStates[col.title]} size="dense" live={false} decorative/>{col.title} <span class="dim mono">{items.length}</span></h3>
           {#each items as item (item.id)}
             {const latest = $derived(item.job_followup ?? item)}
             {const delivery = $derived(item.delivery)}
@@ -112,19 +114,26 @@
             {const pending = $derived(item.jobs.filter(j => active(j.state)).length)}
             {const state = $derived(result(item))}
             {const waiting = $derived(ws.questionRun === latest.id)}
-            <article class={['surface', {live: state.status === 'running'}]}>
+            <article class={['surface', {live: state.status === 'running'}]}
+              {@attach correction(delivery?.stage === 'repair' ? delivery.rounds.length : 0)}>
               <button class="card" onclick={() => ws.openThread(item.conversation_id, latest.id)}>
                 <div class="row wrap">
                   <strong class="grow">{workLabel(item)}</strong>
+                  {#if item.question && !waiting && !ws.stale}
+                    <Status state="you" label="Question for you" embedded class={'status ' + state.status}/>
+                  {:else}
+                    <RunStatus run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label} embedded/>
+                  {/if}
                   <ArrowUpRight size={15} class="dim"/>
                 </div>
                 {#if item.feature_ref || item.feature_id}<span class="scope">{featureLabel(item.feature_ref)}</span>{/if}
-                <div class="row wrap">
-                  <Status run={latest} {...state} label={unit && !latest.cancel_requested ? 'DEV working' : state.label}/>
-                  {#if item.workload}<small class="workload">{item.workload}</small>{/if}
-                  {#if delivery?.units?.length}<small>· {delivery.units.length} units</small>{/if}
-                  {#if item.job_followup}<small>Job follow-up</small>{/if}
-                </div>
+                {#if item.workload || delivery?.units?.length || item.job_followup}
+                  <div class="row wrap">
+                    {#if item.workload}<small class="workload">{item.workload}</small>{/if}
+                    {#if delivery?.units?.length}<small>{item.workload ? '· ' : ''}{delivery.units.length} units</small>{/if}
+                    {#if item.job_followup}<small>Job follow-up</small>{/if}
+                  </div>
+                {/if}
                 {#if latest.timing}
                   <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
                     stopping={latest.cancel_requested} limit={runLimit(item, ws.data!.timeout_seconds)}/>
@@ -136,7 +145,7 @@
                   </div>
                 {/if}
                 {#if summary && summary.toLowerCase() !== latest.status && summary !== state.label}
-                  <p class="summary">{#if item.question}<b class="warn">Question for you</b> · {/if}{summary}</p>
+                  <p class="summary">{summary}</p>
                 {/if}
                 {#if delivery}
                   {const pln = $derived(delivery.conclusion?.planner ?? delivery.plan?.planner ?? delivery.planner)}
@@ -155,10 +164,10 @@
                     </small>
                   {/if}
                 {/if}
-                {#if pending}<small class="accent">{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
+                {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
-                {#if changedDev(item, ws.project!)}<small class="warn">Dev changed since this run</small>{/if}
-                {#if item.worktree_may_be_newer}<small class="warn">Later edits may have changed the worktree</small>{/if}
+                {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
+                {#if item.worktree_may_be_newer}<small><Status state="warning" label="Later edits may have changed the worktree" size="dense" written/></small>{/if}
                 <small class="row">
                   {#if !delivery}<span>DEV only</span>{/if}
                   <span class="truncate grow">{item.dev}</span>
@@ -220,7 +229,6 @@
   .board { display: grid; gap: var(--section-gap); grid-template-columns: repeat(4,minmax(0,1fr)) }
   section h3 { font-size: 13px; padding: 10px 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px }
   section h3 span { margin-left: auto; font-size: 12px }
-  i { width: 8px; height: 8px; border-radius: 50% }
   article { margin-bottom: 12px; border-radius: 10px }
   article.live { border-color: var(--blue-edge) }
   article:hover { border-color: var(--accent) }

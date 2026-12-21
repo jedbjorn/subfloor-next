@@ -1,7 +1,7 @@
 <script lang="ts">
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, leadLabel, researchMessage, researchTitle, statusLabels, type ResearchReceipt } from './research'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import ResearchReport from './ResearchReport.svelte'
 
   let { receipt }: { receipt: ResearchReceipt } = $props()
@@ -13,7 +13,7 @@
   <div class="row head">
     <Telescope size={14} class="accent"/>
     <strong class="grow">{researchTitle(receipt)}</strong>
-    <Status status={receipt.status} label={statusLabels[receipt.status]}/>
+    <RunStatus status={receipt.status} label={statusLabels[receipt.status]}/>
   </div>
   <div class="row wrap dim facts">
     <span>{counts(receipt.searches, receipt.fetches)}</span>

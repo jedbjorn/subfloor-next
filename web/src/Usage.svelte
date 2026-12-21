@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { linkState } from './statusMap'
   import { tick } from 'svelte'
   import Gauge from '@lucide/svelte/icons/gauge'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -69,8 +71,7 @@
 
 {#snippet connectionIndicator()}
   <span class="row connection" role="status" title={connection} aria-label="Subfloor connection">
-    <span class={['dot', { live: ws.connected }]}></span>
-    {ws.connected ? 'Connected' : 'Reconnecting'}
+    <Status state={linkState(ws.connected)} label={ws.connected ? 'Connected' : 'Reconnecting'} size="dense" written/>
   </span>
 {/snippet}
 
@@ -218,8 +219,6 @@
   .icon.reconnecting { color: var(--amber) }
   .connection-description { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   .connection { flex: none; color: var(--dim); font-size: 12px; gap: 7px; white-space: nowrap }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber) }
-  .dot.live { background: var(--green) }
   dialog {
     position: fixed; inset: 0; padding: 0; margin: 0 0 0 auto;
     border: 0; border-left: 1px solid var(--edge);

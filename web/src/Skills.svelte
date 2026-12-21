@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import { untrack, type Snippet } from 'svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import Plus from '@lucide/svelte/icons/plus'
@@ -144,9 +145,9 @@
                 <div class="row wrap">
                   <code class="accent">${skill.name}</code>
                   <small class="dim">{skill.builtin ? 'Built-in' : 'Project'}</small>
-                  {#if !skill.enabled}<small class="warn">Disabled</small>{/if}
+                  {#if !skill.enabled}<small><Status state="stopped" label="Disabled" size="dense" written/></small>{/if}
                   {#if admin && !skill.builtin && !skill.everyone && !skill.users.length}
-                    <small class="warn">Unassigned</small>
+                    <small><Status state="warning" label="Unassigned" size="dense" written/></small>
                   {/if}
                 </div>
                 <div class="description">{skill.description}</div>

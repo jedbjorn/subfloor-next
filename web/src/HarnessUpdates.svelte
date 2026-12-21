@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status as StatusMark } from './lib/ui'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Terminal from '@lucide/svelte/icons/terminal'
   import Dialog from './Dialog.svelte'
@@ -105,7 +106,9 @@
           </div>
           {#if item.at}
             <p role="status" class="row wrap">
-              <strong class={{warn: item.state === 'failed' || item.state === 'unknown'}}>{outcome(item)}</strong>
+              <strong><StatusMark label={outcome(item)} written live={false}
+                state={item.state === 'failed' ? 'failed' : item.state === 'unknown' ? 'warning' : item.state === 'running' ? 'working'
+                  : item.state === 'requested' ? 'waiting' : 'done'}/></strong>
               {#if item.previous && item.previous !== item.version && ['changed', 'checked', 'failed', 'unknown'].includes(item.state)}
                 <span class="dim small">Previously {item.previous}</span>
               {/if}
