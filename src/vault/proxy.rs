@@ -43,7 +43,6 @@ use zeroize::Zeroizing;
 
 /// The port the in-sandbox forwarder listens on inside OpenCode's network
 /// namespace. OpenCode's baseURL is `http://127.0.0.1:4319/<provider id>`.
-#[allow(dead_code)] // Read by the OpenCode cutover slice.
 pub(crate) const SANDBOX_PORT: u16 = 4319;
 /// The only Host header the proxy accepts.
 pub(crate) const AUTHORITY: &str = "127.0.0.1:4319";
@@ -93,7 +92,12 @@ pub(super) trait Keys: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Option<Resolved>, Error>> + Send;
     fn touch(&self, id: Uuid) -> impl Future<Output = ()> + Send;
     /// The provider answered 401/403 to this value version.
-    fn rejected(&self, id: Uuid, version: i32) -> impl Future<Output = ()> + Send;
+    fn rejected(
+        &self,
+        id: Uuid,
+        version: i32,
+        base_url: Option<String>,
+    ) -> impl Future<Output = ()> + Send;
 }
 
 impl Keys for &'static Vault {
@@ -108,8 +112,10 @@ impl Keys for &'static Vault {
     async fn touch(&self, id: Uuid) {
         let _ = Vault::touch(self, id).await;
     }
-    async fn rejected(&self, id: Uuid, version: i32) {
-        let _ = self.record_check(id, version, "rejected", None).await;
+    async fn rejected(&self, id: Uuid, version: i32, base_url: Option<String>) {
+        let _ = self
+            .record_check(id, version, base_url.as_deref(), "rejected", None)
+            .await;
     }
 }
 
@@ -196,7 +202,6 @@ impl Lease {
     /// `sfp_` + 43 base64url characters. Give it to OpenCode where the
     /// provider SDK expects its API key (`apiKey`, sent as
     /// `Authorization: Bearer`, or `x-api-key` for anthropic).
-    #[allow(dead_code)] // Read by the OpenCode cutover slice.
     pub(crate) fn token(&self) -> &Secret {
         &self.token
     }
@@ -362,16 +367,19 @@ impl<K: Keys> Proxy<K> {
                 .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
             return busy;
         };
+        // The vault's own conditions use statuses providers do not send, so
+        // OpenCode reports them without retrying and Subfloor can tell them
+        // apart from the provider's answers: 423 locked, 424 no usable key.
         let resolved = match self.keys.resolve(p.kind, alias, pass.project).await {
             Ok(Some(r)) => r,
-            Ok(None) => return reply(StatusCode::NOT_FOUND, NO_KEY),
-            Err(Error::Locked(_)) => return reply(StatusCode::SERVICE_UNAVAILABLE, LOCKED),
-            Err(Error::NoValue) => return reply(StatusCode::SERVICE_UNAVAILABLE, NO_VALUE),
-            Err(Error::Unreadable) => return reply(StatusCode::SERVICE_UNAVAILABLE, UNREADABLE),
+            Ok(None) => return reply(StatusCode::FAILED_DEPENDENCY, NO_KEY),
+            Err(Error::Locked(_)) => return reply(StatusCode::LOCKED, LOCKED),
+            Err(Error::NoValue) => return reply(StatusCode::FAILED_DEPENDENCY, NO_VALUE),
+            Err(Error::Unreadable) => return reply(StatusCode::FAILED_DEPENDENCY, UNREADABLE),
             Err(_) => return reply(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE),
         };
         let Some(base) = self.base(p, ai, &resolved) else {
-            return reply(StatusCode::BAD_GATEWAY, BAD_BASE);
+            return reply(StatusCode::FAILED_DEPENDENCY, BAD_BASE);
         };
         let mut url = format!("{}{path}", base.trim_end_matches('/'));
         if let Some(query) = parts.uri.query().filter(|_| ai.keep_query) {
@@ -383,7 +391,7 @@ impl<K: Keys> Proxy<K> {
         };
         let key = resolved.value.expose();
         let Some(headers) = upstream_headers(h, ai, key) else {
-            return reply(StatusCode::SERVICE_UNAVAILABLE, UNREADABLE);
+            return reply(StatusCode::FAILED_DEPENDENCY, UNREADABLE);
         };
         self.touch(resolved.id);
         let send = self.client.post(url).headers(headers).body(body).send();
@@ -403,7 +411,9 @@ impl<K: Keys> Proxy<K> {
             return reply(StatusCode::BAD_GATEWAY, REDIRECT);
         }
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
-            self.keys.rejected(resolved.id, resolved.version).await;
+            self.keys
+                .rejected(resolved.id, resolved.version, resolved.base_url.clone())
+                .await;
             return reply(status, REJECTED);
         }
         let mut out = Response::builder().status(status);
@@ -661,7 +671,6 @@ pub(super) fn daemon_port() -> u16 {
 }
 
 /// The proxy's unix socket, for binding into the OpenCode sandbox.
-#[allow(dead_code)] // Read by the OpenCode cutover slice.
 pub(crate) fn socket() -> Option<&'static Path> {
     PROXY.get().map(|(_, path)| path.as_path())
 }
@@ -669,7 +678,6 @@ pub(crate) fn socket() -> Option<&'static Path> {
 /// Mint a run token for an owner run of `kind` (and `alias` for
 /// openai-compatible) in `project`. Keep the Lease for the run's lifetime;
 /// dropping it revokes the token. `ttl` is capped at 48 hours.
-#[allow(dead_code)] // Called by the OpenCode cutover slice.
 pub(crate) fn lease(
     login: &str,
     project: Option<Uuid>,

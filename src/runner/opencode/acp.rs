@@ -172,8 +172,12 @@ pub(super) async fn connect(
 }
 
 /// Fixed operator messages for the few OpenCode failures observed in real
-/// 2.6.3 runs, keyed on (JSON-RPC code, `data.errorName`). Only values from
-/// our own configuration are interpolated. Provider text is never forwarded.
+/// 2.6.3 runs, keyed on (JSON-RPC code, `data.errorName`, `data.status`).
+/// Only values from our own configuration are interpolated. Provider and
+/// proxy text is never forwarded. Through the vault key proxy, a 401/403
+/// (bad run token or a key the provider rejected) arrives as the bare
+/// AUTH_REQUIRED frame; the proxy's vault conditions use 423 and 424, which
+/// providers do not send.
 fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<String> {
     let error = frame["error"].as_object().filter(|_| {
         frame["jsonrpc"] == "2.0" && frame["id"] == id && frame.get("method").is_none()
@@ -182,14 +186,33 @@ fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<Str
     let name = data.and_then(|d| d["errorName"].as_str());
     // Observed bad-key data is exactly `{}`. Anything richer stays generic.
     let bare = data.is_none_or(|d| d.as_object().is_some_and(|o| o.is_empty()));
+    let status = data.and_then(|d| d["status"].as_u64());
     let alias = model.split_once('/').map_or(model, |(alias, _)| alias);
-    match (error.get("code")?.as_i64()?, name) {
-        // ACP AUTH_REQUIRED. OpenCode sends it with empty data for a bad key.
-        (-32000, None) if bare => Some(format!(
-            "The provider rejected the API key. Check the saved key for {alias}"
-        )),
-        (-32603, Some("provider.transport")) if !host.is_empty() => Some(format!(
+    let unreachable = || {
+        format!(
             "Could not reach {host} after repeated retries. Check the base URL and that the provider is online"
+        )
+    };
+    match (error.get("code")?.as_i64()?, name, status) {
+        // ACP AUTH_REQUIRED. OpenCode sends it with empty data for a bad key.
+        (-32000, None, None) if bare => Some(format!(
+            "The provider rejected the API key. Rotate the {alias} key in Settings → Vault"
+        )),
+        (-32603, Some("provider.transport"), _) if !host.is_empty() => Some(unreachable()),
+        // The key proxy could not connect upstream (or the provider's own
+        // gateway failed) on every retry.
+        (-32603, Some("provider.internal"), Some(502 | 504)) if !host.is_empty() => {
+            Some(unreachable())
+        }
+        (-32603, Some("provider.rate-limit"), _) => Some(format!(
+            "The provider kept rate limiting {alias} after repeated retries. Wait, or check the plan's limits, then try again"
+        )),
+        (-32603, Some("provider.invalid-request"), Some(423)) => Some(
+            "The Subfloor vault is locked. Restore vault.key or reset the vault key in Settings → Vault"
+                .to_owned(),
+        ),
+        (-32603, Some("provider.invalid-request"), Some(424)) => Some(format!(
+            "The vault has no usable key for {alias}. Add or rotate it in Settings → Vault"
         )),
         _ => None,
     }
@@ -252,7 +275,7 @@ mod replay {
         );
         assert_eq!(
             explain(&bad_key),
-            "The provider rejected the API key. Check the saved key for demo"
+            "The provider rejected the API key. Rotate the demo key in Settings → Vault"
         );
         let transport = fail(
             -32603,
@@ -263,6 +286,43 @@ mod replay {
             explain(&transport),
             "Could not reach api.example.test after repeated retries. Check the base URL and that the provider is online"
         );
+        // Through the key proxy (opencode 2.6.3, recorded with a fake upstream).
+        let rate = fail(
+            -32603,
+            json!({"service":"session","errorName":"provider.rate-limit","status":429,"retryAfterMs":2000}),
+            "Internal error: rate limited (fake)",
+        );
+        assert!(explain(&rate).starts_with("The provider kept rate limiting demo"));
+        let gateway = fail(
+            -32603,
+            json!({"service":"session","errorName":"provider.internal","status":502}),
+            "Internal error: Subfloor vault: could not reach the provider.",
+        );
+        assert!(explain(&gateway).starts_with("Could not reach api.example.test"));
+        let locked = fail(
+            -32603,
+            json!({"service":"session","errorName":"provider.invalid-request","status":423}),
+            "Internal error: Subfloor vault: the vault is locked.",
+        );
+        assert!(explain(&locked).starts_with("The Subfloor vault is locked."));
+        let no_key = fail(
+            -32603,
+            json!({"service":"session","errorName":"provider.invalid-request","status":424}),
+            "Internal error: Subfloor vault: no key is stored for this provider.",
+        );
+        assert_eq!(
+            explain(&no_key),
+            "The vault has no usable key for demo. Add or rotate it in Settings → Vault"
+        );
+        // The provider's own 404 or 503 stays generic.
+        for status in [404, 503, 400] {
+            let other = fail(
+                -32603,
+                json!({"service":"session","errorName":"provider.invalid-request","status":status}),
+                SECRET,
+            );
+            assert_eq!(explain(&other), "generic");
+        }
     }
 
     #[test]
