@@ -61,7 +61,7 @@ export function ago(seconds: number, now: number) {
 }
 
 export function boxCleanup(box: TestBox, now: number) {
-  return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) : ''
+  return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) + ' ago' : ''
 }
 type SetupTest = {
   status: 'passed' | 'failed' | 'unknown'; checked_at: string; machine_revision: number
