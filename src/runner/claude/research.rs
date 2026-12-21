@@ -38,11 +38,11 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Options research needs beyond those of ordinary runs.
+/// Options research needs beyond those of ordinary runs, as `--help` lists
+/// them (`--max-turns` is accepted but not listed).
 const OPTIONS: &[&str] = &[
     "--permission-prompt-tool",
     "--no-session-persistence",
-    "--max-turns",
     "--mcp-config",
 ];
 /// Model turns per research run: room for the whole budget and the report.

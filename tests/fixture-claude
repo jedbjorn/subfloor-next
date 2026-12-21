@@ -23,7 +23,7 @@ if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
           "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
           "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence "
-          "--max-turns --mcp-config")
+          "--mcp-config")
     sys.exit(0)
 
 

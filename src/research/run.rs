@@ -333,7 +333,12 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
                 ("complete", None, Some(built), tokens)
             }
         }
-        Err(e) => ("failed", Some(classify(&e)), None, (None, None)),
+        Err(e) => {
+            // Runner errors are fixed sentences; scrub anyway before logging.
+            let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
+            eprintln!("Research run {id} failed: {reason}");
+            ("failed", Some(classify(&e)), None, (None, None))
+        }
     };
     let mut calls = summary.calls.clone();
     calls.extend(egress_calls(&summary.egress));
