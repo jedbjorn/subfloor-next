@@ -365,7 +365,7 @@ impl<K: Keys> Proxy<K> {
         let resolved = match self.keys.resolve(p.kind, alias, pass.project).await {
             Ok(Some(r)) => r,
             Ok(None) => return reply(StatusCode::NOT_FOUND, NO_KEY),
-            Err(Error::Locked) => return reply(StatusCode::SERVICE_UNAVAILABLE, LOCKED),
+            Err(Error::Locked(_)) => return reply(StatusCode::SERVICE_UNAVAILABLE, LOCKED),
             Err(Error::NoValue) => return reply(StatusCode::SERVICE_UNAVAILABLE, NO_VALUE),
             Err(Error::Unreadable) => return reply(StatusCode::SERVICE_UNAVAILABLE, UNREADABLE),
             Err(_) => return reply(StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE),

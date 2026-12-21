@@ -6,7 +6,7 @@ import { serve } from './serve.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, json] = process.argv.slice(2)
-const { project, socket, host, owner, member, secrets: fake } = JSON.parse(json)
+const { project, socket, host, owner, member, secrets: fake, mode } = JSON.parse(json)
 const local = 'http://127.0.0.1:' + port
 const servers = []
 const { stash: STASH, stash_new: STASH_NEW, openai: OPENAI, openai_new: OPENAI_NEW } = fake
@@ -17,8 +17,11 @@ const browser = await chromium.launch({
   args: ['--disable-dev-shm-usage', '--disable-gpu'],
 })
 const issues = []
+const pages = []
+const pending = []
 async function open(origin, path, viewport = { width: 1280, height: 860 }) {
   const page = await browser.newPage({ viewport })
+  pages.push(page)
   page.setDefaultTimeout(7500)
   page.on('pageerror', e => issues.push(e.message))
   await page.clock.install()
@@ -26,19 +29,53 @@ async function open(origin, path, viewport = { width: 1280, height: 860 }) {
   return page
 }
 // Only the reveal response may carry a value; nothing else on the wire or page.
+// Every body check is collected so none can finish after the final assertion.
 function watch(page) {
-  page.on('response', async res => {
+  page.on('response', res => {
     if (!res.url().includes('/api/') || res.url().endsWith('/reveal')) return
-    const body = await res.text().catch(() => '')
-    for (const value of secrets) if (body.includes(value)) issues.push('value in ' + res.url())
+    pending.push(res.text().catch(() => '').then(body => {
+      for (const value of secrets) if (body.includes(value)) issues.push('value in ' + res.url())
+    }))
   })
+}
+async function settle() {
+  for (let n = -1; n !== pending.length;) {
+    n = pending.length
+    await Promise.all(pending)
+  }
 }
 const shot = async (page, name) => {
   if (process.env.SF_SCREENSHOTS) await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/vault-' + name + '.png', animations: 'disabled' })
 }
+// The page source never holds an input's typed value, so read the fields too.
 async function clean(page, allowed = []) {
   const text = await page.content()
-  for (const value of secrets) if (!allowed.includes(value)) assert(!text.includes(value), 'value on page: ' + value)
+  const fields = await page.locator('input, textarea, select').evaluateAll(els => els.map(e => e.value))
+  for (const value of secrets) {
+    if (allowed.includes(value)) continue
+    assert(!text.includes(value), 'value on page: ' + value)
+    assert(!fields.some(field => field.includes(value)), 'value in a form field: ' + value)
+  }
+}
+
+if (mode === 'locked') {
+  // A loose but correct key file: the fix is chmod, so Reset is not offered.
+  try {
+    const page = await open(local, '/?project=' + project + '&global=1')
+    watch(page)
+    await page.getByRole('button', { name: 'Vault', exact: true }).click()
+    const locked = page.getByRole('region', { name: 'Vault locked' })
+    await locked.getByText('vault.key is not private. Run chmod 600 on it').waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Reset vault key' }).count(), 0)
+    await page.getByRole('article', { name: 'OpenAI', exact: true }).waitFor()
+    await shot(page, 'locked-not-private')
+    await settle()
+    assert.deepEqual(issues, [])
+    console.log('✓ A loose key file shows the chmod remedy and no Reset button')
+  } finally {
+    await browser.close()
+  }
+  process.exit(0)
 }
 
 try {
@@ -61,16 +98,23 @@ try {
   await value.fill(STASH)
   await form.getByLabel('Note').fill('ops runbook')
   await shot(page, 'add')
+  await clean(page, [STASH])
   await button('Save token').click()
   await row('Deploy notes').waitFor()
   await form.waitFor({ state: 'detached' })
   assert.match(await row('Deploy notes').innerText(), /Other · Stash/)
   await clean(page)
+  // A fresh form starts empty and the value field is not offered for autofill.
+  await button('Add token').click()
+  assert.equal(await dialog('Add token').getByLabel('Value').getAttribute('autocomplete'), 'new-password')
+  await clean(page)
+  await page.keyboard.press('Escape')
 
   // Rotate, then reveal and auto-hide after 30 seconds.
   await button('Rotate Deploy notes').click()
   form = dialog('Rotate Deploy notes')
   await form.getByLabel('New value').fill(STASH_NEW)
+  await clean(page, [STASH_NEW])
   await form.getByRole('button', { name: 'Rotate', exact: true }).click()
   await form.waitFor({ state: 'detached' })
   await clean(page)
@@ -160,6 +204,9 @@ try {
   assert.equal(await guest.getByRole('heading', { name: 'Project tokens' }).count(), 0)
   console.log('✓ Members see no Vault or Tokens section')
 
+  await settle()
+  await Promise.all(pages.map(p => p.close()))
+  await settle()
   assert.deepEqual(issues, [])
 } finally {
   await Promise.all(servers.map(s => s.close()))

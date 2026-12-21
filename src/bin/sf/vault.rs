@@ -69,8 +69,26 @@ pub(super) enum Command {
     },
 }
 
-/// Restores terminal echo on drop.
-struct Hidden(libc::termios);
+/// Terminal settings to restore if a signal ends the process mid-input.
+static SAVED: std::sync::OnceLock<libc::termios> = std::sync::OnceLock::new();
+const SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+extern "C" fn restore_and_reraise(sig: libc::c_int) {
+    // tcsetattr, signal and raise are async-signal-safe; SAVED is set before
+    // the handler is installed and never changes afterwards.
+    if let Some(term) = SAVED.get() {
+        // SAFETY: restores settings read from fd 0 in `Hidden::new`.
+        unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, term) };
+    }
+    // SAFETY: back to the default action, then end the process as it would have.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// Restores terminal echo on drop, and on Ctrl-C or another terminating signal.
+struct Hidden(libc::termios, [libc::sighandler_t; 4]);
 
 impl Hidden {
     fn new() -> Result<Self> {
@@ -82,20 +100,32 @@ impl Hidden {
             "Could not read terminal settings. Pipe the value instead."
         );
         let saved = term;
+        let _ = SAVED.set(saved);
+        let mut previous = [libc::SIG_DFL; 4];
+        for (slot, sig) in previous.iter_mut().zip(SIGNALS) {
+            let handler = restore_and_reraise as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            // SAFETY: installs a handler that only calls async-signal-safe functions.
+            *slot = unsafe { libc::signal(sig, handler) };
+        }
         term.c_lflag &= !libc::ECHO;
+        let hidden = Self(saved, previous);
         // SAFETY: term is a valid termios copied from the current settings.
         ensure!(
             unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &term) } == 0,
             "Could not hide input. Pipe the value instead."
         );
-        Ok(Self(saved))
+        Ok(hidden)
     }
 }
 
 impl Drop for Hidden {
     fn drop(&mut self) {
-        // SAFETY: restores the settings read in `new`.
+        // SAFETY: restores the settings read in `new`, then the old handlers.
         unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &self.0) };
+        for (handler, sig) in self.1.into_iter().zip(SIGNALS) {
+            // SAFETY: reinstalls the handler that was there before `new`.
+            unsafe { libc::signal(sig, handler) };
+        }
     }
 }
 
@@ -170,6 +200,10 @@ impl Command {
                     .await?;
                 if let Some(fields) = list.as_object_mut() {
                     fields.remove("kinds");
+                }
+                // The fixed remedy for a locked vault, e.g. "Run chmod 600 on it".
+                if let Some(message) = list["message"].as_str() {
+                    eprintln!("Vault locked: {message}");
                 }
                 list
             }
@@ -268,14 +302,18 @@ impl Command {
                     yes,
                     "Every stored value will need to be pasted again. Repeat with --yes."
                 );
-                request(
+                let done: Value = request(
                     client
                         .post(format!("{base}/vault/reset"))
                         .json(&json!({"confirm":"reset"})),
                 )
                 .await?
                 .json()
-                .await?
+                .await?;
+                if let Some(kept) = done["kept"].as_str() {
+                    eprintln!("The previous key file was kept as {kept} beside the new one.");
+                }
+                done
             }
         };
         println!("{}", serde_json::to_string_pretty(&body)?);

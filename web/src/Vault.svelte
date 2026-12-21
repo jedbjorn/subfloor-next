@@ -13,7 +13,10 @@
     locked: boolean; integrated: boolean; revealable: boolean; previous_hint: string | null
     check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
   }
-  type Listing = { state: 'empty' | 'ready' | 'locked'; local: boolean; entries: Entry[]; kinds: Kind[] }
+  type Listing = {
+    state: 'empty' | 'ready' | 'locked'; lock: 'missing' | 'not_private' | 'different_key' | null; message: string | null
+    local: boolean; entries: Entry[]; kinds: Kind[]
+  }
 
   let { project }: { project?: string } = $props()
   let data = $state.raw<Listing>()
@@ -27,11 +30,11 @@
   let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry } | { mode: 'reset' }>()
   let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' })
   let formError = $state('')
+  let notice = $state('')
 
   let kinds = $derived((data?.kinds ?? []).filter(k =>
     (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.local)))
   let chosen = $derived(kinds.find(k => k.kind === form.kind))
-  const LOCKED = 'Restore vault.key or reset the vault key and re-enter values.'
 
   async function load() {
     try {
@@ -107,7 +110,10 @@
       await api('/vault/entries/' + current.entry.id + '/delete', { version: current.entry.version })
       hide(current.entry.id)
     })
-    return run(async () => { await api('/vault/reset', { confirm: form.confirm }) })
+    return run(async () => {
+      const done = await api<{ kept: string | null }>('/vault/reset', { confirm: form.confirm })
+      notice = done.kept ? 'New vault key started. The previous key file was kept as ' + done.kept + ' beside it.' : ''
+    })
   }
   async function value(entry: Entry) {
     return (await api<{ value: string }>('/vault/entries/' + entry.id + '/reveal', {})).value
@@ -127,12 +133,21 @@
   }
   async function copy(entry: Entry) {
     error = ''
-    try { await navigator.clipboard.writeText(revealed[entry.id] ?? await value(entry)) }
-    catch (e) { error = message(e) }
+    try {
+      const text = revealed[entry.id] ?? await value(entry)
+      await navigator.clipboard.writeText(text)
+      notice = 'Copied. The clipboard is cleared after 30 seconds if it still holds the value.'
+      // Best effort: browsers may refuse to read the clipboard back.
+      clearTimeout(timers.get('clipboard'))
+      timers.set('clipboard', setTimeout(async () => {
+        timers.delete('clipboard')
+        try { if (await navigator.clipboard.readText() === text) await navigator.clipboard.writeText('') } catch { /* keep */ }
+      }, 30_000))
+    } catch (e) { error = message(e) }
   }
   const tick = setInterval(() => { clock = Date.now() }, 30_000)
   onMount(() => { void load() })
-  onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) hide(id) })
+  onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) if (id !== 'clipboard') hide(id) })
 </script>
 
 <div class="row wrap heading">
@@ -142,13 +157,14 @@
   {/if}
 </div>
 {#if error}<p role="alert" class="alert">{error}</p>{/if}
+{#if notice}<p role="status" class="page-note">{notice}</p>{/if}
 {#if data}
   <p class="page-note">{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'}
     Integrated keys are write-only. <HelpLink page="workspace" section="token-vault"/></p>
   {#if data.state === 'locked'}
     <section class="surface record" aria-label="Vault locked">
-      <p class="warn">{LOCKED}</p>
-      {#if data.local && !project}
+      <p class="warn">{data.message}</p>
+      {#if data.local && !project && data.lock !== 'not_private'}
         <div class="actions"><button class="btn danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</button></div>
       {/if}
     </section>
@@ -212,7 +228,7 @@
             <label class="field">Base URL <input bind:value={form.base_url} required type="url" placeholder="https://…/v1"/></label>
           </div>
         {/if}
-        <label class="field">Value <input bind:value={form.value} type="password" required autocomplete="off" spellcheck="false"/></label>
+        <label class="field">Value <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false"/></label>
         {#if chosen?.ai && !project}
           <label class="field">Models <input bind:value={form.models} placeholder="Optional, comma separated"/></label>
         {/if}
@@ -222,12 +238,12 @@
         </div>
       {:else if dialog.mode === 'rotate'}
         <label class="field">New value
-          <input bind:value={form.value} type="password" required autocomplete="off" spellcheck="false" data-focus/>
+          <input bind:value={form.value} type="password" required autocomplete="new-password" spellcheck="false" data-focus/>
         </label>
       {:else if dialog.mode === 'delete'}
         <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
       {:else}
-        <p>Start a new key and drop every stored value. Names and notes stay; paste each value again with Rotate.</p>
+        <p>Start a new key and drop every stored value. Names and notes stay; paste each value again with Rotate. The current key file is kept beside the new one.</p>
         <label class="field">Type reset to confirm <input bind:value={form.confirm} autocomplete="off" data-focus/></label>
       {/if}
       {#if formError}<p role="alert" class="alert">{formError}</p>{/if}

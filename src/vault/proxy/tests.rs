@@ -45,7 +45,7 @@ impl Keys for Arc<Fake> {
         project: Option<Uuid>,
     ) -> Result<Option<Resolved>, Error> {
         if self.locked.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(Error::Locked);
+            return Err(Error::Locked(crate::vault::Lock::Missing));
         }
         let entries = self.entries.lock().unwrap();
         let Some(e) = entries

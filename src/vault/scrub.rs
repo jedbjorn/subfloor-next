@@ -197,7 +197,7 @@ async fn rebuild() {
         }
         // Keep the previous set (never fewer needles on a transient failure);
         // `built` stays behind so the next tick or `settle` retries.
-        Err(super::Error::Locked) => {
+        Err(super::Error::Locked(_) | super::Error::NoValue) => {
             replace(Needles::default());
             state.built.store(target, Ordering::SeqCst);
         }
