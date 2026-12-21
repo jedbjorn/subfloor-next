@@ -196,8 +196,8 @@ def builds(commands):
     tagged = tailscale(Tags=["tag:server"])
     expect(run("--yes", commands=tagged, prepare=checkout(100)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running on this server only.",
-        "This device is tagged. To open it from your tailnet, run with your Tailscale login:",
-        "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN", *tail])
+        "This device is tagged. To open it from your tailnet, run:",
+        "  ./scripts/subfloor cli tailnet", *tail])
     # A tagged server paired from the terminal keeps its pairing in serve.json.
     expect(run("--yes", commands=tagged, prepare=checkout(100, paired)), 0, [
         HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
