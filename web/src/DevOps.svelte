@@ -269,7 +269,8 @@
     align-self: flex-start; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--lit), var(--lift-1);
     display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
   }
-  .current { min-width: min(45vw, 360px); min-height: 28px; gap: 12px; font-size: 13px }
+  .current { flex-wrap: wrap; min-width: min(45vw, 360px); min-height: 28px; gap: 6px 12px; font-size: 13px }
+  .current :global(.bad) { flex-basis: 100% }
   /* The line starts under the name above it, and the words do not move when the mark changes. */
   .current :global(.sf-working.thinking) { margin-inline: 0 }
   .current :global(.held) { width: 20px; justify-content: center }
