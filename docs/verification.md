@@ -590,7 +590,7 @@ python3 -B tests/live_claude.py                          # needs a signed-in Cla
 SF_LIVE_OPENCODE_KEY="$KEY" python3 -B tests/live_opencode.py # provider, URL and model default to Ollama Cloud. A few small turns.
 ```
 
-Without `SF_LIVE_OPENCODE_KEY` the OpenCode script prints SKIP and exits 0. The key is read from the environment only, written to the trial's private `account.json` and checked not to appear anywhere else. Add `--fake` to run its control flow against the fake ACP child with no provider.
+Without `SF_LIVE_OPENCODE_KEY` the OpenCode script prints SKIP and exits 0. The key is read from the environment only, stored in the trial's vault on standard input (`sf vault add`) and checked not to appear anywhere else; OpenCode sees only its run token. Add `--fake` to run its control flow against the fake ACP child with no provider.
 
 ## Operating boundaries
 

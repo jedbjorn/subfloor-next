@@ -31,6 +31,7 @@
   let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' })
   let formError = $state('')
   let notice = $state('')
+  let legacy = $state(false)
 
   let kinds = $derived((data?.kinds ?? []).filter(k =>
     (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.local)))
@@ -39,8 +40,17 @@
   async function load() {
     try {
       data = await api<Listing>('/vault' + (project ? '?project=' + project : ''))
+      if (!project) legacy = (await api<{ found: boolean }>('/vault/import')).found
       error = ''
     } catch (e) { error = message(e) }
+  }
+  async function importKey() {
+    busy = true
+    error = ''
+    try {
+      notice = (await api<{ message: string }>('/vault/import', {})).message
+      await load()
+    } catch (e) { error = message(e) } finally { busy = false }
   }
   const CHECKS = {
     ok: { text: 'Key works', tone: 'good' },
@@ -167,6 +177,19 @@
       {#if data.local && !project && data.lock !== 'not_private'}
         <div class="actions"><button class="btn danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</button></div>
       {/if}
+    </section>
+  {/if}
+  {#if legacy && !project}
+    <section class="surface record" aria-label="Plaintext OpenCode key">
+      <div class="row wrap">
+        <p class="warn grow">Plaintext OpenCode key found. Import it into the vault; the file is deleted afterwards.
+          <HelpLink page="models" section="configure-opencode"/></p>
+        {#if data.local}
+          <button class="btn primary" onclick={importKey} disabled={busy}>Import</button>
+        {:else}
+          <small>Import it on the server.</small>
+        {/if}
+      </div>
     </section>
   {/if}
   {#if data.entries.length}

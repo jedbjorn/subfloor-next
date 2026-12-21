@@ -144,7 +144,8 @@ async function presets() {
   await page.goto(url + '&tab=settings&settings=connections')
   const profile = page.getByRole('article', { name: 'OpenCode' })
   await profile.getByText('Configured').waitFor()
-  assert.match(await profile.innerText(), /opencode\/account.json/)
+  assert.match(await profile.innerText(), /Keys in Vault · demo/)
+  assert.doesNotMatch(await profile.innerText(), /account\.json|Plaintext/)
   assert.match(await profile.innerText(), /demo\/office-8108/)
   assert.equal(await profile.locator('input, button').count(), 0)
   await shot('connections')
@@ -189,7 +190,8 @@ async function unavailable() {
     await member.goto(remote + '&tab=settings&settings=connections')
     const row = member.getByRole('article', { name: 'OpenCode' })
     await row.getByText('Unavailable').waitFor()
-    assert.doesNotMatch(await row.innerText(), /demo\//)
+    await row.getByText(/the server owner's vault keys and is not yet available to collaborators/).waitFor()
+    assert.doesNotMatch(await row.innerText(), /demo|Vault ·|Import/)
     await member.goto(remote + '&draft=DEV')
     await button('Choose lead model', member).click()
     const option = member.locator('option[value="opencode"]')
@@ -358,6 +360,19 @@ async function liveQuestions() {
   assert.doesNotMatch(await log.innerText(), /Credits|series-\d|api_key|toolCallId/)
   console.log('✓ One OpenCode question on the same ADM chat, exact count, ordered labels and one reply')
 }
+async function importLegacy() {
+  await page.goto(url + '&tab=settings&settings=connections')
+  const profile = page.getByRole('article', { name: 'OpenCode' })
+  await profile.getByText('Plaintext OpenCode key found.').waitFor()
+  await shot('legacy')
+  await button('Import', profile).click()
+  await page.getByText(/^Imported\. The old key was stored in plain text: rotate it at the provider, then Rotate here\.$/).waitFor()
+  await profile.getByText(/Keys in Vault · demo · legacy-llm/).waitFor()
+  assert.equal(await profile.getByText(/Plaintext/).count(), 0)
+  assert.match(await profile.innerText(), /legacy-llm\/office-9/)
+  assert.deepEqual(runs, [])
+  console.log('✓ Plaintext key file found in Connections, imported with one click and the rotate reminder')
+}
 async function enabled() {
   await presets()
   await unavailable()
@@ -369,6 +384,7 @@ async function enabled() {
 try {
   if (mode === 'enabled') await enabled()
   else if (mode === 'removed') await removed()
+  else if (mode === 'import') await importLegacy()
   else await disabled()
   assert.deepEqual(issues, [])
 } catch (error) {
