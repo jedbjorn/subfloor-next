@@ -9,10 +9,13 @@
 //! the only Host this proxy accepts is `AUTHORITY`. The router has no app
 //! auth middleware: the lease token is the only credential it knows.
 //!
-//! Research runs on OpenCode in client mode get a second kind of lease: an
-//! `sfr_` token for `POST /research/mcp`, the daemon's research web tools as
-//! an MCP server for that one run. A research token is never a provider key
-//! and a provider token never opens the research route.
+//! The daemon's own tools reach OpenCode the same way, as MCP servers on
+//! routes of this proxy, each opened by its own kind of lease for one run
+//! (`Route`): research runs in client mode get an `sfr_` token for
+//! `POST /research/mcp`, the research web tools; ordinary runs entitled to
+//! the lead tools get an `sfl_` token for `POST /subfloor/mcp`. A tool token
+//! is never a provider key, a provider token never opens a tool route, and
+//! each tool route takes only its own kind.
 //!
 //! Every error is a fixed string. Nothing here logs a header, body, token or
 //! key.
@@ -31,11 +34,13 @@ use axum::{
 };
 use base64::Engine;
 use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
@@ -58,7 +63,9 @@ pub(crate) const AUTHORITY: &str = "127.0.0.1:4319";
 const SOCKET: &str = "vault-proxy.sock";
 /// The research MCP route: the daemon's web tools for one client-mode run.
 pub(crate) const RESEARCH_PATH: &str = "/research/mcp";
-/// A research MCP message is small: a tool name and its arguments.
+/// The lead MCP route: the daemon's lead tools for one ordinary run.
+pub(crate) const LEAD_PATH: &str = "/subfloor/mcp";
+/// A tool MCP message is small: a tool name and its arguments.
 const MAX_MCP_BODY: usize = 64 * 1024;
 
 const MAX_BODY: usize = 32 * 1024 * 1024;
@@ -95,6 +102,68 @@ const REDIRECT: &str =
 const BAD_RESEARCH_TOKEN: &str = "Subfloor research: this run token is not valid.";
 const MCP_METHOD: &str = "Subfloor research: only POST is supported.";
 const MCP_BODY: &str = "Subfloor research: the message is too large.";
+const BAD_LEAD_TOKEN: &str = "Subfloor tools: this run token is not valid.";
+const LEAD_METHOD: &str = "Subfloor tools: only POST is supported.";
+const LEAD_BODY: &str = "Subfloor tools: the message is too large.";
+
+/// One of the daemon's tool servers, answering MCP JSON-RPC for one run.
+pub(crate) trait ToolServer: Send + Sync + 'static {
+    /// One message in, at most one answer out; notifications get none.
+    fn answer(&self, message: Value) -> Pin<Box<dyn Future<Output = Option<Value>> + Send + '_>>;
+}
+
+impl ToolServer for Child {
+    fn answer(&self, message: Value) -> Pin<Box<dyn Future<Output = Option<Value>> + Send + '_>> {
+        Box::pin(self.mcp(message))
+    }
+}
+
+/// The proxy's tool routes. Each opens only with its own kind of lease.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// The research web tools for one client-mode research run.
+    Research,
+    /// The lead tools (`runner::lead_tools`) for one ordinary run.
+    Lead,
+}
+
+impl Route {
+    fn at(path: &str) -> Option<Self> {
+        match path {
+            RESEARCH_PATH => Some(Self::Research),
+            LEAD_PATH => Some(Self::Lead),
+            _ => None,
+        }
+    }
+
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Research => RESEARCH_PREFIX,
+            Self::Lead => LEAD_PREFIX,
+        }
+    }
+
+    fn bad_token(self) -> &'static str {
+        match self {
+            Self::Research => BAD_RESEARCH_TOKEN,
+            Self::Lead => BAD_LEAD_TOKEN,
+        }
+    }
+
+    fn method(self) -> &'static str {
+        match self {
+            Self::Research => MCP_METHOD,
+            Self::Lead => LEAD_METHOD,
+        }
+    }
+
+    fn too_large(self) -> &'static str {
+        match self {
+            Self::Research => MCP_BODY,
+            Self::Lead => LEAD_BODY,
+        }
+    }
+}
 
 /// Where the proxy reads keys and records their use. The daemon uses the
 /// vault; tests use an in-memory fake.
@@ -144,10 +213,11 @@ enum Scope {
         kind: &'static str,
         alias: Option<String>,
     },
-    /// The research MCP route for one run; `listed` is set once the harness
-    /// has read the tool list.
-    Research {
-        child: Weak<Child>,
+    /// One tool route for one run; `listed` is set once the harness has
+    /// read the tool list.
+    Tools {
+        route: Route,
+        server: Weak<dyn ToolServer>,
         listed: Arc<AtomicBool>,
     },
 }
@@ -230,14 +300,15 @@ pub(crate) struct Lease {
 impl Lease {
     /// `sfp_` + 43 base64url characters. Give it to OpenCode where the
     /// provider SDK expects its API key (`apiKey`, sent as
-    /// `Authorization: Bearer`, or `x-api-key` for anthropic). A research
-    /// lease's token is `sfr_` + 43 characters, for the MCP route only.
+    /// `Authorization: Bearer`, or `x-api-key` for anthropic). A tool
+    /// lease's token is `sfr_` (research) or `sfl_` (lead tools) + 43
+    /// characters, for its own MCP route only.
     pub(crate) fn token(&self) -> &Secret {
         &self.token
     }
 
-    /// A research lease: whether the harness has read the tool list through
-    /// it. Always false for a provider lease.
+    /// A tool lease: whether the harness has read the tool list through it.
+    /// Always false for a provider lease.
     pub(crate) fn listed(&self) -> bool {
         self.listed
             .as_ref()
@@ -253,6 +324,7 @@ impl Drop for Lease {
 
 const PROVIDER_PREFIX: &str = "sfp_";
 const RESEARCH_PREFIX: &str = "sfr_";
+const LEAD_PREFIX: &str = "sfl_";
 
 fn mint(prefix: &str) -> Option<(Secret, [u8; 32])> {
     let mut raw = Zeroizing::new([0u8; 32]);
@@ -340,15 +412,29 @@ impl<K: Keys> Proxy<K> {
         child: Weak<Child>,
         ttl: Duration,
     ) -> Option<Lease> {
+        self.tools_lease(login, Route::Research, child, ttl)
+    }
+
+    /// Mint a tool token for an owner run: `route` answers through `server`
+    /// until the lease is dropped or the server is gone. None for a
+    /// non-owner login.
+    pub(super) fn tools_lease(
+        &self,
+        login: &str,
+        route: Route,
+        server: Weak<dyn ToolServer>,
+        ttl: Duration,
+    ) -> Option<Lease> {
         if login != LOCAL {
             return None;
         }
         let listed = Arc::new(AtomicBool::new(false));
-        let scope = Scope::Research {
-            child,
+        let scope = Scope::Tools {
+            route,
+            server,
             listed: listed.clone(),
         };
-        let mut lease = self.grant(login, None, scope, RESEARCH_PREFIX, ttl)?;
+        let mut lease = self.grant(login, None, scope, route.prefix(), ttl)?;
         lease.listed = Some(listed);
         Some(lease)
     }
@@ -419,8 +505,8 @@ impl<K: Keys> Proxy<K> {
         if parts.method == Method::OPTIONS {
             return reply(StatusCode::METHOD_NOT_ALLOWED, METHOD);
         }
-        if parts.uri.path() == RESEARCH_PATH {
-            return self.research(&parts, body).await;
+        if let Some(route) = Route::at(parts.uri.path()) {
+            return self.tools(route, &parts, body).await;
         }
         let (p, ai, alias, path) = match matched(parts.method.as_str(), parts.uri.path()) {
             Some(Matched::Forward(p, ai, alias, path)) => (p, ai, alias, path),
@@ -523,46 +609,59 @@ impl<K: Keys> Proxy<K> {
 }
 
 impl<K: Keys> Proxy<K> {
-    /// `POST /research/mcp`: one MCP JSON-RPC message for the run whose
-    /// research token is presented. Streamable HTTP without streams: one
-    /// JSON answer, 202 for a notification, 405 for the event stream.
-    async fn research(&self, parts: &axum::http::request::Parts, body: Body) -> Response {
+    /// `POST` on a tool route: one MCP JSON-RPC message for the run whose
+    /// token of that route's kind is presented. Streamable HTTP without
+    /// streams: one JSON answer, 202 for a notification, 405 for the event
+    /// stream.
+    async fn tools(
+        &self,
+        route: Route,
+        parts: &axum::http::request::Parts,
+        body: Body,
+    ) -> Response {
         if parts.method != Method::POST {
-            return reply(StatusCode::METHOD_NOT_ALLOWED, MCP_METHOD);
+            return reply(StatusCode::METHOD_NOT_ALLOWED, route.method());
         }
         let h = &parts.headers;
         if h.contains_key(header::UPGRADE) {
             return reply(StatusCode::BAD_REQUEST, MALFORMED);
         }
-        let Some(pass) = research_token(h).and_then(|t| self.leases.find(&digest(t))) else {
-            return reply(StatusCode::UNAUTHORIZED, BAD_RESEARCH_TOKEN);
+        let refused = || reply(StatusCode::UNAUTHORIZED, route.bad_token());
+        let Some(pass) = tool_token(h, route).and_then(|t| self.leases.find(&digest(t))) else {
+            return refused();
         };
-        let Scope::Research { child, listed } = &pass.scope else {
-            return reply(StatusCode::UNAUTHORIZED, BAD_RESEARCH_TOKEN);
+        let Scope::Tools {
+            route: granted,
+            server,
+            listed,
+        } = &pass.scope
+        else {
+            return refused();
         };
-        let Some(child) = child.upgrade().filter(|_| pass.login == LOCAL) else {
-            return reply(StatusCode::UNAUTHORIZED, BAD_RESEARCH_TOKEN);
+        let Some(server) = server
+            .upgrade()
+            .filter(|_| pass.login == LOCAL && *granted == route)
+        else {
+            return refused();
         };
         let declared = h
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
         if declared.is_some_and(|n| n > MAX_MCP_BODY as u64) {
-            return reply(StatusCode::PAYLOAD_TOO_LARGE, MCP_BODY);
+            return reply(StatusCode::PAYLOAD_TOO_LARGE, route.too_large());
         }
         let Ok(raw) = axum::body::to_bytes(body, MAX_MCP_BODY).await else {
-            return reply(StatusCode::PAYLOAD_TOO_LARGE, MCP_BODY);
+            return reply(StatusCode::PAYLOAD_TOO_LARGE, route.too_large());
         };
-        let Ok(message) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        let Ok(message) = serde_json::from_slice::<Value>(&raw) else {
             return json_reply(StatusCode::BAD_REQUEST, crate::research::mcp::parse_error());
         };
         let lists = message["method"] == "tools/list";
         let mut live = pass.live;
         let answer = tokio::select! {
-            answer = child.mcp(message) => answer,
-            _ = live.changed() => return reply(StatusCode::UNAUTHORIZED, BAD_RESEARCH_TOKEN),
-            _ = tokio::time::sleep_until(pass.expires) => {
-                return reply(StatusCode::UNAUTHORIZED, BAD_RESEARCH_TOKEN);
-            }
+            answer = server.answer(message) => answer,
+            _ = live.changed() => return refused(),
+            _ = tokio::time::sleep_until(pass.expires) => return refused(),
         };
         match answer {
             Some(answer) => {
@@ -580,14 +679,14 @@ impl<K: Keys> Proxy<K> {
     }
 }
 
-/// The research token from the one `Authorization: Bearer sfr_…` header.
-fn research_token(h: &HeaderMap) -> Option<&str> {
+/// The route's token from the one `Authorization: Bearer` header.
+fn tool_token(h: &HeaderMap, route: Route) -> Option<&str> {
     let mut all = h.get_all(header::AUTHORIZATION).iter();
     let (Some(value), None) = (all.next(), all.next()) else {
         return None;
     };
     let token = value.to_str().ok()?.strip_prefix("Bearer ")?;
-    well_formed(token, RESEARCH_PREFIX).then_some(token)
+    well_formed(token, route.prefix()).then_some(token)
 }
 
 fn well_formed(token: &str, prefix: &str) -> bool {
@@ -598,7 +697,7 @@ fn well_formed(token: &str, prefix: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn json_reply(status: StatusCode, body: serde_json::Value) -> Response {
+fn json_reply(status: StatusCode, body: Value) -> Response {
     let mut response = Response::new(Body::from(body.to_string()));
     *response.status_mut() = status;
     let h = response.headers_mut();
@@ -863,6 +962,17 @@ pub(crate) fn lease(
 /// OpenCode. Keep the Lease for the run; dropping it revokes the token.
 pub(crate) fn research_lease(login: &str, child: Weak<Child>, ttl: Duration) -> Option<Lease> {
     PROXY.get()?.0.research_lease(login, child, ttl)
+}
+
+/// Mint a lead-tools MCP token for an owner's ordinary OpenCode run: the
+/// lead route answers through `server`. Keep the Lease for the run; dropping
+/// it revokes the token.
+pub(crate) fn lead_lease(
+    login: &str,
+    server: Weak<dyn ToolServer>,
+    ttl: Duration,
+) -> Option<Lease> {
+    PROXY.get()?.0.tools_lease(login, Route::Lead, server, ttl)
 }
 
 #[cfg(test)]
