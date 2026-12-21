@@ -178,7 +178,9 @@ pub(super) async fn observe(
                 Guard::Baseline(lease) => lease.authorized().await?,
             }
         }
+        super::browser_matches(&dir, packs)?;
         let mut cmd = sandbox(&dir, &scratch)?;
+        cmd.args(crate::components::browser::sandbox_args(packs)?);
         cmd.args([
             "--ro-bind-try",
             "/etc/fonts",

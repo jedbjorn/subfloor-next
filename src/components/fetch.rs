@@ -1,10 +1,12 @@
 //! The server's only download path for components. Requests go to an
-//! allow-list of exact hosts, redirects only to GitHub's two asset hosts,
-//! every body has a size cap, and an installer is kept only when the
-//! release's checksum file, GitHub's asset digest and the server's own
-//! SHA-256 agree (and the pin's, when one is recorded). Nothing fetched here
-//! is ever shown to an operator: problems are fixed codes.
-use super::catalog::{Component, Source, Version, sha256_hex};
+//! allow-list of exact hosts per source, redirects only to that source's
+//! own list, every body has a size cap, and an installer is kept only when
+//! the release's checksum file, GitHub's asset digest and the server's own
+//! SHA-256 agree (and the pin's, when one is recorded). Playwright's
+//! browser builds have their own path in `browser.rs` over the same GET.
+//! Nothing fetched here is ever shown to an operator: problems are fixed
+//! codes.
+use super::catalog::{Component, PLAYWRIGHT_HOSTS, Source, Version, sha256_hex};
 use reqwest::{StatusCode, Url, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -14,13 +16,28 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 
-/// Where API requests and downloads may start.
-const HOSTS: [&str; 2] = ["api.github.com", "github.com"];
-/// Where a download may be redirected to.
-const ASSET_HOSTS: [&str; 2] = [
-    "objects.githubusercontent.com",
-    "release-assets.githubusercontent.com",
-];
+/// Where a source's requests may start and where they may be redirected.
+#[derive(Clone, Copy)]
+pub struct Hosts {
+    start: &'static [&'static str],
+    redirect: &'static [&'static str],
+}
+
+/// GitHub: API and release pages, redirected only to its two asset hosts.
+pub const GITHUB: Hosts = Hosts {
+    start: &["api.github.com", "github.com"],
+    redirect: &[
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    ],
+};
+
+/// Playwright: npm's registry and the browser build hosts, each a start and
+/// a redirect target, nothing else.
+pub const PLAYWRIGHT: Hosts = Hosts {
+    start: &PLAYWRIGHT_HOSTS,
+    redirect: &PLAYWRIGHT_HOSTS,
+};
 const MAX_JSON: u64 = 1 << 20;
 const MAX_SUMS: u64 = 16 * 1024;
 const MAX_HOPS: usize = 4;
@@ -47,26 +64,22 @@ impl Problem {
 
 /// Production: exact HTTPS hosts. Tests: one loopback origin stands in for
 /// every host (SF_COMPONENTS_UPSTREAM=http://127.0.0.1:<port>).
-fn start_allowed(url: &Url, origin: Option<&str>) -> bool {
-    plain(url)
-        && match origin {
-            Some(o) => url.origin().ascii_serialization() == o,
-            None => {
-                url.scheme() == "https"
-                    && url.port().is_none()
-                    && url.host_str().is_some_and(|h| HOSTS.contains(&h))
-            }
-        }
+fn start_allowed(url: &Url, origin: Option<&str>, hosts: Hosts) -> bool {
+    on_list(url, origin, hosts.start)
 }
 
-fn redirect_allowed(url: &Url, origin: Option<&str>) -> bool {
+fn redirect_allowed(url: &Url, origin: Option<&str>, hosts: Hosts) -> bool {
+    on_list(url, origin, hosts.redirect)
+}
+
+fn on_list(url: &Url, origin: Option<&str>, list: &[&str]) -> bool {
     plain(url)
         && match origin {
             Some(o) => url.origin().ascii_serialization() == o,
             None => {
                 url.scheme() == "https"
                     && url.port().is_none()
-                    && url.host_str().is_some_and(|h| ASSET_HOSTS.contains(&h))
+                    && url.host_str().is_some_and(|h| list.contains(&h))
             }
         }
 }
@@ -209,23 +222,24 @@ impl Upstream {
         Ok(Self { client, origin })
     }
 
-    fn url(&self, host: &str, path: &str) -> String {
+    pub(super) fn url(&self, host: &str, path: &str) -> String {
         match &self.origin {
             Some(o) => format!("{o}{path}"),
             None => format!("https://{host}{path}"),
         }
     }
 
-    /// One GET, following redirects only to the asset hosts.
-    async fn get(
+    /// One GET, following redirects only within the source's own list.
+    pub(super) async fn get(
         &self,
         url: String,
         cap: u64,
         wait: Duration,
+        hosts: Hosts,
     ) -> Result<reqwest::Response, Problem> {
         let origin = self.origin.as_deref();
         let mut url = Url::parse(&url).map_err(|_| Problem::Invalid)?;
-        if !start_allowed(&url, origin) {
+        if !start_allowed(&url, origin, hosts) {
             return Err(Problem::Invalid);
         }
         for _ in 0..MAX_HOPS {
@@ -248,7 +262,7 @@ impl Upstream {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| url.join(v).ok())
                     .ok_or(Problem::Invalid)?;
-                if !redirect_allowed(&next, origin) {
+                if !redirect_allowed(&next, origin, hosts) {
                     return Err(Problem::Invalid);
                 }
                 url = next;
@@ -265,8 +279,13 @@ impl Upstream {
         Err(Problem::Invalid)
     }
 
-    async fn bytes(&self, url: String, cap: u64) -> Result<Vec<u8>, Problem> {
-        let mut response = self.get(url, cap, Duration::from_secs(30)).await?;
+    pub(super) async fn bytes(
+        &self,
+        url: String,
+        cap: u64,
+        hosts: Hosts,
+    ) -> Result<Vec<u8>, Problem> {
+        let mut response = self.get(url, cap, Duration::from_secs(30), hosts).await?;
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Unreachable)? {
             if (body.len() + chunk.len()) as u64 > cap {
@@ -279,12 +298,16 @@ impl Upstream {
 
     /// Full releases newer or older, as the live list shows them.
     pub async fn releases(&self, c: &Component) -> Result<Vec<Version>, Problem> {
-        let Source::Github { repo, .. } = &c.source;
-        let url = self.url(
-            "api.github.com",
-            &format!("/repos/{repo}/releases?per_page=30"),
-        );
-        releases(&self.bytes(url, MAX_JSON).await?)
+        match &c.source {
+            Source::Github { repo, .. } => {
+                let url = self.url(
+                    "api.github.com",
+                    &format!("/repos/{repo}/releases?per_page=30"),
+                );
+                releases(&self.bytes(url, MAX_JSON, GITHUB).await?)
+            }
+            Source::Playwright { package, .. } => super::browser::releases(self, package).await,
+        }
     }
 
     /// Download and verify one version into the cache. A partial or refused
@@ -296,7 +319,12 @@ impl Upstream {
         version: Version,
         pinned: Option<(&str, u64)>,
     ) -> Result<Fetched, Problem> {
-        let Source::Github { repo, sums } = &c.source;
+        let (repo, sums) = match &c.source {
+            Source::Github { repo, sums } => (repo, sums),
+            Source::Playwright { .. } => {
+                return super::browser::download(self, state, c, version, pinned).await;
+            }
+        };
         let tag = version.tag();
         let release = self
             .bytes(
@@ -305,6 +333,7 @@ impl Upstream {
                     &format!("/repos/{repo}/releases/tags/{tag}"),
                 ),
                 MAX_JSON,
+                GITHUB,
             )
             .await?;
         let (asset_size, digest) = asset(&release, version, &c.file)?;
@@ -319,6 +348,7 @@ impl Upstream {
                         &format!("/{repo}/releases/download/{tag}/{sums}"),
                     ),
                     MAX_SUMS,
+                    GITHUB,
                 )
                 .await?,
             &c.file,
@@ -333,7 +363,7 @@ impl Upstream {
             "github.com",
             &format!("/{repo}/releases/download/{tag}/{}", c.file),
         );
-        let result = self.save(url, c.max_size, &partial).await;
+        let result = self.save(url, c.max_size, &partial, GITHUB).await;
         let checked = result.and_then(|(computed, size)| {
             verify(
                 &Evidence {
@@ -366,8 +396,14 @@ impl Upstream {
         })
     }
 
-    async fn save(&self, url: String, cap: u64, path: &Path) -> Result<(String, u64), Problem> {
-        let mut response = self.get(url, cap, Duration::from_secs(900)).await?;
+    pub(super) async fn save(
+        &self,
+        url: String,
+        cap: u64,
+        path: &Path,
+        hosts: Hosts,
+    ) -> Result<(String, u64), Problem> {
+        let mut response = self.get(url, cap, Duration::from_secs(900), hosts).await?;
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -431,7 +467,7 @@ pub async fn prune(state: &Path, c: &Component, keep: &[String]) {
     }
 }
 
-async fn private_dirs(state: &Path, folder: &Path) -> std::io::Result<()> {
+pub(super) async fn private_dirs(state: &Path, folder: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true).mode(0o700);
@@ -465,6 +501,8 @@ mod tests {
 
     #[test]
     fn requests_start_and_redirect_only_on_the_list() {
+        let start_allowed = |u: &Url, o| start_allowed(u, o, GITHUB);
+        let redirect_allowed = |u: &Url, o| redirect_allowed(u, o, GITHUB);
         assert!(start_allowed(
             &url("https://api.github.com/repos/a/b/releases"),
             None
@@ -506,6 +544,29 @@ mod tests {
         assert!(redirect_allowed(&url("http://127.0.0.1:4000/assets/1"), o));
         assert!(!redirect_allowed(&url("http://127.0.0.1:4001/assets/1"), o));
         assert!(!start_allowed(&url("https://github.com/x"), o));
+    }
+
+    #[test]
+    fn playwright_downloads_stay_on_their_own_hosts() {
+        for good in [
+            "https://registry.npmjs.org/-/package/playwright-core/dist-tags",
+            "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1011/ffmpeg-linux.zip",
+            "https://playwright.download.prss.microsoft.com/dbazure/x.zip",
+            "https://storage.googleapis.com/x.zip",
+        ] {
+            assert!(start_allowed(&url(good), None, PLAYWRIGHT), "{good}");
+            assert!(redirect_allowed(&url(good), None, PLAYWRIGHT), "{good}");
+            assert!(!start_allowed(&url(good), None, GITHUB), "{good}");
+        }
+        for bad in [
+            "http://cdn.playwright.dev/x.zip",
+            "https://cdn.playwright.dev:8443/x.zip",
+            "https://cdn.playwright.dev.evil.example/x.zip",
+            "https://objects.githubusercontent.com/x",
+            "https://registry.npmjs.org.evil.example/x",
+        ] {
+            assert!(!redirect_allowed(&url(bad), None, PLAYWRIGHT), "{bad}");
+        }
     }
 
     #[test]

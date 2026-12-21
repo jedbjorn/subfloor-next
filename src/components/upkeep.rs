@@ -4,7 +4,8 @@
 //! or major for the owner's Use, then install the pin if the machine lacks
 //! it. A failure keeps the installed version working.
 use super::{
-    catalog::{self, Component, Version},
+    browser,
+    catalog::{self, Component, Source, Version},
     fetch::{self, Problem, Upstream},
     outcome_message,
 };
@@ -12,6 +13,7 @@ use crate::{App, environments::boxes::exclusion, runner::dev::Machine};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::{LazyLock, Mutex},
     time::Duration,
 };
@@ -96,25 +98,28 @@ pub async fn current(db: &sqlx::PgPool, c: &Component) -> sqlx::Result<Pin> {
 
 /// Record the bundled pins. A Subfloor release that ships a newer pin than
 /// the stored one moves the stored one to previous; a newer pin the owner
-/// adopted stays.
-pub async fn seed(db: &sqlx::PgPool) -> sqlx::Result<()> {
+/// adopted stays. A bundled pin whose hashes a maintainer recorded since
+/// (same version, new hash) replaces the earlier bundled one.
+pub async fn seed(db: &sqlx::PgPool, state: &std::path::Path) -> sqlx::Result<()> {
+    browser::init(state);
     for c in catalog::all() {
         let mut tx = db.begin().await?;
         sqlx::query("SELECT pg_advisory_xact_lock(1820103372)")
             .execute(&mut *tx)
             .await?;
-        let stored = sqlx::query_scalar::<_, String>(
-            "SELECT version FROM component_pins WHERE component=$1 AND platform=$2 AND state='current'",
+        let stored = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT version,sha256,source FROM component_pins WHERE component=$1 AND platform=$2 AND state='current'",
         )
         .bind(&c.id)
         .bind(&c.platform)
         .fetch_optional(&mut *tx)
         .await?;
-        if stored
-            .as_deref()
-            .and_then(Version::parse)
-            .is_none_or(|v| v < c.version)
-        {
+        let outdated = stored.as_ref().is_none_or(|(version, sha256, source)| {
+            Version::parse(version).is_none_or(|v| {
+                v < c.version || (v == c.version && source == "bundled" && *sha256 != c.sha256)
+            })
+        });
+        if outdated {
             pin(
                 &mut tx,
                 c,
@@ -263,7 +268,11 @@ async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<
         }
     };
     let current = current(&app.db, c).await?;
-    let plan = catalog::plan(current.version, &releases);
+    let mut plan = catalog::plan(current.version, &releases);
+    if !c.auto_patch() {
+        // Every newer release waits for the owner's Use.
+        plan.held = plan.held.max(plan.adopt.take());
+    }
     sqlx::query("UPDATE component_listings SET newer=$3 WHERE component=$1 AND platform=$2")
         .bind(&c.id)
         .bind(&c.platform)
@@ -349,14 +358,30 @@ pub async fn adopt(
     }
 }
 
+/// Whether a project on this machine has enabled the component's pack.
+/// Desktop control goes on every Windows machine; the browsers only where
+/// a project uses them.
+async fn wanted(app: &App, machine: &Machine, c: &Component) -> sqlx::Result<bool> {
+    if c.desktop() {
+        return Ok(machine.kind != "local");
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM project_environments WHERE machine_id=$1 AND $2=ANY(packs))",
+    )
+    .bind(machine.id)
+    .bind(&c.pack)
+    .fetch_one(&app.db)
+    .await
+}
+
 /// After a Check: bring this machine's components to their pins, in the
 /// background. The Check itself has already been answered and saved.
 pub fn ensure(app: &App, machine: Machine, observation: &Value) {
-    if observation["runner"] != true || observation["busy"] == true || machine.kind == "local" {
+    if observation["runner"] != true || observation["busy"] == true {
         return;
     }
-    let wanted: Vec<_> = catalog::for_platform(&machine.platform).collect();
-    if wanted.is_empty() {
+    let candidates: Vec<_> = catalog::for_platform(&machine.platform).collect();
+    if candidates.is_empty() {
         return;
     }
     let Some(running) = Running::start(machine.id) else {
@@ -367,7 +392,15 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
     tokio::spawn(async move {
         let _running = running;
         let mut changed = false;
-        for c in wanted {
+        let mut wanted_here = Vec::new();
+        for c in candidates {
+            match wanted(&app, &machine, c).await {
+                Ok(true) => wanted_here.push(c),
+                Ok(false) => {}
+                Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
+            }
+        }
+        for c in wanted_here {
             match bring(&app, &machine, &observation, c).await {
                 Ok(sent) => changed |= sent,
                 Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
@@ -388,6 +421,23 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
     });
 }
 
+/// Start upkeep for the machine a run is about to use, from its last saved
+/// observation, so the browsers are ready by the time its checks run.
+pub async fn prepare(app: &App, machine_id: Uuid) {
+    let found = sqlx::query_as::<_, Machine>("SELECT * FROM dev_machines WHERE id=$1")
+        .bind(machine_id)
+        .fetch_optional(&app.db)
+        .await;
+    let saved =
+        sqlx::query_scalar::<_, Option<Value>>("SELECT observation FROM dev_machines WHERE id=$1")
+            .bind(machine_id)
+            .fetch_optional(&app.db)
+            .await;
+    if let (Ok(Some(machine)), Ok(Some(Some(observation)))) = (found, saved) {
+        ensure(app, machine, &observation);
+    }
+}
+
 /// Returns whether an installer was sent to the machine.
 async fn bring(
     app: &App,
@@ -395,6 +445,9 @@ async fn bring(
     observation: &Value,
     c: &Component,
 ) -> anyhow::Result<bool> {
+    if matches!(c.source, Source::Playwright { .. }) {
+        return bring_browsers(app, machine, observation, c).await;
+    }
     let upstream = Upstream::new()?;
     let (pin, path) = {
         let _one = FETCH.lock().await;
@@ -446,15 +499,101 @@ async fn bring(
         "version": pin.version.to_string(), "sha256": pin.sha256, "size": pin.size, "signer": pin.signer});
     let reply = tokio::time::timeout(
         INSTALL,
-        machine.install_component(&app.cfg.state, header, &path, pin.size as u64),
+        machine.install_component(&app.cfg.state, header, &[(path, pin.size as u64)]),
     )
     .await;
+    settle(app, machine, c, pin.version, reply).await?;
+    Ok(true)
+}
+
+/// The browsers: the pin's manifest and every archive from the verified
+/// cache (downloading what is missing), then the runner's unpack or, on
+/// Local, the same unpack on the server itself.
+async fn bring_browsers(
+    app: &App,
+    machine: &Machine,
+    observation: &Value,
+    c: &Component,
+) -> anyhow::Result<bool> {
+    let upstream = Upstream::new()?;
+    let state = &app.cfg.state;
+    let (pin, header, files) = {
+        let _one = FETCH.lock().await;
+        refresh(app, &upstream, c).await?;
+        let pin = current(&app.db, c).await?;
+        let installed = observation["components"][&c.id]["version"].as_str();
+        if installed == Some(pin.version.to_string().as_str())
+            || browser::unavailable(c, &pin.sha256)
+        {
+            return Ok(false);
+        }
+        let cached = match browser::manifest(state, c, pin.version, &pin.sha256).await {
+            Some(m) => browser::cached_archives(state, c, &m).await.map(|f| (m, f)),
+            None => None,
+        };
+        let (manifest, files) = match cached {
+            Some(found) => found,
+            None => {
+                let refused = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM component_listings WHERE component=$1 AND platform=$2
+                       AND problem IN ('checksum','invalid') AND problem_version=$3)",
+                )
+                .bind(&c.id)
+                .bind(&c.platform)
+                .bind(pin.version.to_string())
+                .fetch_one(&app.db)
+                .await?;
+                if refused {
+                    return Ok(false);
+                }
+                let fetched = upstream
+                    .download(state, c, pin.version, Some((&pin.sha256, pin.size as u64)))
+                    .await;
+                if let Err(p) = fetched {
+                    log(c, "pinned release", p);
+                    set_problem(app, c, Some((p, Some(pin.version)))).await;
+                    return Ok(false);
+                }
+                set_problem(app, c, None).await;
+                let manifest = browser::manifest(state, c, pin.version, &pin.sha256)
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("manifest missing after download"))?;
+                let files = browser::cached_archives(state, c, &manifest)
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("archives missing after download"))?;
+                (manifest, files)
+            }
+        };
+        let header = browser::header(machine.id, &manifest, &pin.sha256);
+        (pin, header, files)
+    };
+    let reply = if machine.kind == "local" {
+        tokio::time::timeout(INSTALL, browser::install_local(state, header, &files)).await
+    } else {
+        let Ok(_gate) = exclusion::begin(&app.db, machine.id).await else {
+            return Ok(false);
+        };
+        tokio::time::timeout(INSTALL, machine.install_component(state, header, &files)).await
+    };
+    settle(app, machine, c, pin.version, reply).await?;
+    Ok(true)
+}
+
+/// Record one install attempt with a fixed message. Tool text stays in the
+/// server log.
+async fn settle(
+    app: &App,
+    machine: &Machine,
+    c: &Component,
+    version: Version,
+    reply: Result<anyhow::Result<Value>, tokio::time::error::Elapsed>,
+) -> sqlx::Result<()> {
+    let wanted = version.to_string();
     let (outcome, error) = match reply {
         Ok(Ok(v)) if v["busy"] == true => ("busy", None),
         Ok(Ok(v)) => {
             let r = &v["component"];
-            let installed =
-                r["installed_version"].as_str() == Some(pin.version.to_string().as_str());
+            let installed = r["installed_version"].as_str() == Some(wanted.as_str());
             match r["outcome"].as_str() {
                 Some("installed") if installed && r["elevated"] == true => ("elevated", None),
                 Some("installed") if installed => ("installed", None),
@@ -494,10 +633,41 @@ async fn bring(
     )
     .bind(machine.id)
     .bind(&c.id)
-    .bind(pin.version.to_string())
+    .bind(wanted)
     .bind(stored)
     .bind(detail)
     .execute(&app.db)
     .await?;
-    Ok(true)
+    Ok(())
+}
+
+/// The browsers' prepared folder for a test box at take: Local's unpacked
+/// copy at the pin, prepared first when needed. None when the pin cannot be
+/// used or the download fails; the take goes ahead without the add-on.
+pub async fn browsers_for_box(app: &App) -> Option<(browser::Prepared, PathBuf, String, u64)> {
+    let c = browser::component()?;
+    let state = &app.cfg.state;
+    let pin = current(&app.db, c).await.ok()?;
+    if browser::unavailable(c, &pin.sha256) {
+        return None;
+    }
+    let ready = |p: &browser::Prepared| p.version == pin.version && p.sha256 == pin.sha256;
+    if !browser::local().is_some_and(|p| ready(&p)) {
+        let local = sqlx::query_as::<_, Machine>("SELECT * FROM dev_machines WHERE kind='local'")
+            .fetch_optional(&app.db)
+            .await
+            .ok()??;
+        let seen = json!({"components": {}});
+        if let Err(e) = bring_browsers(app, &local, &seen, c).await {
+            eprintln!("Component {} for a test box: {e}", c.id);
+        }
+    }
+    let prepared = browser::local().filter(|p| ready(p))?;
+    match browser::box_tarball(state, c, &prepared).await {
+        Ok((path, sha, size)) => Some((prepared, path, sha, size)),
+        Err(e) => {
+            eprintln!("Component {} for a test box: {e:#}", c.id);
+            None
+        }
+    }
 }

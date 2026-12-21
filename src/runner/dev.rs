@@ -90,6 +90,16 @@ const PACKS: &[Pack] = &[
         summary: "Git and a POSIX shell on Linux.",
         setup: "Install Git and a POSIX shell.",
     },
+    Pack {
+        id: "browser",
+        version: 1,
+        test: "Check that Chrome for Testing finds every system library it needs. No browser is started.",
+        name: "Browser testing",
+        platforms: &["linux"],
+        requires: None,
+        summary: "Playwright's pinned Chrome for Testing, prepared by the host. Checks get PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.",
+        setup: "Check the machine: the host prepares the pinned browsers. Chrome's system libraries are the operator's to install.",
+    },
 ];
 
 pub fn catalog() -> &'static [Pack] {
@@ -407,16 +417,23 @@ impl Machine {
             };
             return match timeout(Duration::from_secs(5), probe).await {
                 Ok(Ok((true, log))) => {
+                    // The host's own unpacked browsers, never a system Chrome.
+                    let browser = crate::components::browser::local();
                     let tools: Vec<_> = PACKS
                         .iter()
-                        .filter(|p| log.lines().any(|line| line == p.id))
+                        .filter(|p| {
+                            log.lines().any(|line| line == p.id)
+                                || (p.id == "browser" && browser.is_some())
+                        })
                         .map(|p| p.id)
                         .collect();
-                    json!({"available":true,"runner":true,"tools":tools,
+                    let components = json!({"playwright-browsers":
+                        {"version": browser.map(|b| b.version.to_string())}});
+                    json!({"available":true,"runner":true,"tools":tools,"components":components,
                         "runner_version":env!("CARGO_PKG_VERSION"),"setup_test":true,
                         "pack_versions": PACKS.iter().filter(|p| p.platforms.contains(&"linux"))
                             .map(|p| (p.id.to_owned(),json!(p.version))).collect::<serde_json::Map<_,_>>(),
-                        "revit_years":[], "test_packs":["linux","postgres","pm2"], "live_drive":log.lines().any(|line| line == "live_drive"),"detail":"Local sandbox and Git are available."})
+                        "revit_years":[], "test_packs":["linux","postgres","pm2","browser"], "live_drive":log.lines().any(|line| line == "live_drive"),"detail":"Local sandbox and Git are available."})
                 }
                 _ => unavailable(
                     "The local check sandbox could not start. Check Git, Bubblewrap and user namespaces.",
@@ -498,14 +515,14 @@ impl Machine {
 
 impl Machine {
     /// Send a verified component and run its installer. The header names
-    /// the version, SHA-256, size and signer; the bytes stream from the
-    /// server's cache. A busy runner may close its input early.
+    /// the version, SHA-256, size and signer (and for browsers each
+    /// archive); the bytes stream from the server's cache in that order. A
+    /// busy runner may close its input early.
     pub async fn install_component(
         &self,
         state: &Path,
         header: Value,
-        file: &Path,
-        size: u64,
+        files: &[(PathBuf, u64)],
     ) -> Result<Value> {
         let target = self.preflight(state).await?;
         let mut line = serde_json::to_vec(&header)?;
@@ -514,7 +531,7 @@ impl Machine {
             Some(t) => t.ssh(state, self, false)?,
             None => self.manual_ssh(state).await?,
         };
-        let (status, out, sent) = process::stream(&mut cmd, line, file, size, 64 * 1024).await?;
+        let (status, out, sent) = process::stream(&mut cmd, line, files, 64 * 1024).await?;
         ensure!(
             status.success() && !out.truncated,
             "Runner did not return a bounded response"
@@ -700,10 +717,19 @@ impl Remote {
                 .as_str()
                 .unwrap_or("Remote runner unavailable")
         );
-        ensure!(
-            packs.iter().all(|p| probe["tools"]
+        let has = |id: &str| {
+            probe["tools"]
                 .as_array()
-                .is_some_and(|a| a.iter().any(|v| v == p))),
+                .is_some_and(|a| a.iter().any(|v| v == id))
+        };
+        // The host prepares the browsers; an operator installs nothing.
+        ensure!(
+            !packs.iter().any(|p| p == "browser") || has("browser"),
+            "{}",
+            crate::components::browser::NOT_PREPARED
+        );
+        ensure!(
+            packs.iter().all(|p| has(p)),
             "Install the required add-ons on the dev target."
         );
         ensure!(
@@ -742,6 +768,17 @@ impl Remote {
                     .map_err(anyhow::Error::msg)?,
             )
         };
+        if packs.iter().any(|p| p == "browser") {
+            let prepared = probe["components"]["playwright-browsers"]["version"]
+                .as_str()
+                .and_then(crate::components::catalog::Version::parse);
+            let files = super::lockfiles(&checkout.path, tree).await?;
+            ensure!(
+                !crate::components::browser::mismatch(prepared, &files),
+                "{}",
+                crate::components::browser::MISMATCH
+            );
+        }
         let pack = checkout.export(tree).await?;
         let target = m.preflight(&self.state).await?;
         // Reconfirm the grant just before any project bytes leave the server.

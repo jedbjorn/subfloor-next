@@ -4,11 +4,12 @@
 //! to the machine over the existing runner connection; the machine checks
 //! them again before installing. Machines need no internet access and get no
 //! credentials. Every message an operator sees is fixed text.
+pub(crate) mod browser;
 pub(crate) mod catalog;
 pub(crate) mod fetch;
 mod upkeep;
 
-pub(crate) use upkeep::{ensure, seed};
+pub(crate) use upkeep::{browsers_for_box, ensure, prepare, seed};
 
 use crate::{
     Api, ApiError, App,
@@ -95,6 +96,10 @@ pub fn observed(platform: &str, reported: &Value) -> Value {
             .as_str()
             .and_then(Version::parse)
             .map(|v| v.to_string());
+        if !c.desktop() {
+            out.insert(c.id.clone(), json!({"version": version}));
+            continue;
+        }
         let desktop = entry["desktop"]
             .as_str()
             .filter(|d| DESKTOP.contains(d))
@@ -115,6 +120,8 @@ struct State_ {
     component: String,
     platform: String,
     version: String,
+    sha256: String,
+    source: String,
     revision: i64,
     newer: Option<String>,
     problem: Option<String>,
@@ -122,7 +129,7 @@ struct State_ {
 
 async fn states(app: &App) -> sqlx::Result<Vec<State_>> {
     sqlx::query_as(
-        "SELECT p.component,p.platform,p.version,p.revision,l.newer,l.problem
+        "SELECT p.component,p.platform,p.version,p.sha256,p.source,p.revision,l.newer,l.problem
          FROM component_pins p LEFT JOIN component_listings l USING (component,platform)
          WHERE p.state='current'",
     )
@@ -153,8 +160,17 @@ fn line(
     let seen = &observation["components"][&c.id];
     let installed = seen["version"].as_str();
     let pinned = state.map(|s| s.version.as_str());
-    let (label, level, message) = if installing {
-        ("Installing", "accent", INSTALLING)
+    let placeholder = state.is_some_and(|s| browser::unavailable(c, &s.sha256));
+    let (label, level, message) = if placeholder {
+        ("Not available", "warn", browser::NOT_IN_BUILD)
+    } else if installing {
+        if c.desktop() {
+            ("Installing", "accent", INSTALLING)
+        } else {
+            ("Preparing", "accent", browser::PREPARING)
+        }
+    } else if installed.is_some() && installed == pinned && !c.desktop() {
+        ("Ready", "good", "")
     } else if installed.is_some() && installed == pinned {
         if seen["elevated"] == true {
             ("Administrator", "warn", ELEVATED)
@@ -183,11 +199,16 @@ fn line(
         };
         (label, "warn", message)
     };
-    let mut line = json!({"id": c.id, "name": c.name, "program": c.id, "pack": c.pack, "installed": installed,
+    let mut line = json!({"id": c.id, "name": c.name, "program": c.program(), "pack": c.pack, "installed": installed,
         "pinned": pinned, "label": label, "level": level, "message": message});
     if owner && let Some(s) = state {
         line["revision"] = json!(s.revision);
         line["newer"] = json!(s.newer);
+        // Playwright publishes no checksums: an adopted version was hashed
+        // on its first download, and the owner sees that once.
+        if !c.desktop() && s.source == "adopted" {
+            line["note"] = json!(browser::FIRST_USE);
+        }
         // A refused or unreachable download the machine line does not already say.
         if let Some(problem) = s.problem.as_deref().map(problem_code_message)
             && problem != message
@@ -202,11 +223,24 @@ fn line(
 pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Result<()> {
     let states = states(app).await?;
     let attempts = attempts(app).await?;
+    // Desktop control is on every Windows machine; other components only
+    // where a project enabled their add-on.
+    let used = sqlx::query_as::<_, (Uuid, String)>(
+        "SELECT DISTINCT machine_id,unnest(packs) FROM project_environments",
+    )
+    .fetch_all(&app.db)
+    .await?;
     for machine in machines.as_array_mut().into_iter().flatten() {
         let platform = machine["platform"].as_str().unwrap_or_default().to_owned();
         let id = machine["id"].as_str().and_then(|s| Uuid::parse_str(s).ok());
         let observation = machine["observation"].clone();
         let lines: Vec<_> = catalog::for_platform(&platform)
+            .filter(|c| {
+                c.desktop()
+                    || used
+                        .iter()
+                        .any(|(m, pack)| Some(*m) == id && *pack == c.pack)
+            })
             .map(|c| {
                 let state = states
                     .iter()
@@ -231,21 +265,30 @@ pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Res
 /// Owner items, at most one per source: a release waiting for Use, a
 /// download problem, a machine whose install was refused or failed.
 pub async fn attention(app: &App) -> sqlx::Result<Vec<&'static str>> {
+    // Desktop control counts on every paired Windows machine; the browsers
+    // only on machines where a project uses the Browser add-on.
     let (held, problem, install) = sqlx::query_as::<_, (bool, bool, bool)>(
-        "WITH paired AS (SELECT id,platform,observation FROM dev_machines WHERE runner<>''),
+        "WITH paired AS (SELECT id,platform,observation FROM dev_machines WHERE runner<>'' OR kind='local'),
+         uses AS (SELECT w.id,w.platform,w.observation,c.component FROM paired w
+                  CROSS JOIN (SELECT DISTINCT component FROM component_pins) c
+                  WHERE c.component<>$1 OR EXISTS(SELECT FROM project_environments e
+                        WHERE e.machine_id=w.id AND $2=ANY(e.packs))),
          latest AS (SELECT DISTINCT ON (machine_id,component) machine_id,component,version,outcome
                     FROM component_installs ORDER BY machine_id,component,id DESC)
          SELECT
            EXISTS(SELECT FROM component_listings l JOIN component_pins p USING (component,platform)
                   WHERE p.state='current' AND l.newer IS NOT NULL
-                    AND EXISTS(SELECT FROM paired w WHERE w.platform=l.platform)),
+                    AND EXISTS(SELECT FROM uses w WHERE w.platform=l.platform AND w.component=l.component)),
            EXISTS(SELECT FROM component_listings l
-                  WHERE l.problem IS NOT NULL AND EXISTS(SELECT FROM paired w WHERE w.platform=l.platform)),
-           EXISTS(SELECT FROM latest a JOIN paired w ON w.id=a.machine_id
+                  WHERE l.problem IS NOT NULL
+                    AND EXISTS(SELECT FROM uses w WHERE w.platform=l.platform AND w.component=l.component)),
+           EXISTS(SELECT FROM latest a JOIN uses w ON w.id=a.machine_id AND w.component=a.component
                   JOIN component_pins p ON p.component=a.component AND p.platform=w.platform AND p.state='current'
                   WHERE a.version=p.version AND a.outcome NOT IN ('installed','busy')
                     AND w.observation->'components'->a.component->>'version' IS DISTINCT FROM p.version)",
     )
+    .bind(browser::ID)
+    .bind(browser::PACK)
     .fetch_one(&app.db)
     .await?;
     let mut items = Vec::new();
@@ -282,7 +325,9 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Oper
         let cached = fetch::cached(&app.cfg.state, c, pin.version, &pin.sha256, pin.size as u64)
             .await
             .is_some();
+        let unavailable = browser::unavailable(c, &pin.sha256);
         out.push(json!({"id": c.id, "name": c.name, "pack": c.pack, "platform": c.platform,
+            "message": if unavailable { browser::NOT_IN_BUILD } else { "" },
             "pinned": {"version": pin.version.to_string(), "source": pin.source, "pinned_by": pin.pinned_by,
                        "pinned_at": pin.pinned_at, "revision": pin.revision},
             "newer": listing.0, "problem": listing.1.as_deref().map(problem_code_message),
@@ -365,6 +410,8 @@ mod tests {
             component: c.id.clone(),
             platform: "windows".into(),
             version: "0.5.1".into(),
+            sha256: c.sha256.clone(),
+            source: "bundled".into(),
             revision: 2,
             newer: Some("0.6.0".into()),
             problem: None,

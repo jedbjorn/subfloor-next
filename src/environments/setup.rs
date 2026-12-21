@@ -398,6 +398,10 @@ pub(crate) async fn exercise<E>(
                 observed = proof;
                 ("passed", pack.test)
             }
+            // The browser test reads Chrome's libraries: a failure names them.
+            Ok(Ok(None)) if pack.id == "browser" => {
+                ("failed", crate::components::browser::LIBRARIES)
+            }
             Ok(Ok(None)) => ("failed", pack.setup),
             Ok(Err(_)) => (
                 "unknown",
