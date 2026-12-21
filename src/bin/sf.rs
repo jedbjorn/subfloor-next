@@ -120,8 +120,8 @@ enum Action {
     /// Keep provider tokens and other secrets sealed on this server (owner only)
     #[command(subcommand)]
     Vault(vault::Command),
-    /// Research settings for this server
-    #[command(subcommand)]
+    /// Research a question on the web and print the sourced report, or
+    /// manage research runs, leads and the web setting
     Research(research::Command),
     /// Preview local integration, dev checks and operator decisions for an approved run
     Acceptance {
