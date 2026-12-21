@@ -162,8 +162,8 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.1.0" and info["setup_test"]
-        assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1}
+        assert info["ready"] and info["runner_version"] == "1.2.0" and info["setup_test"]
+        assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")
         for invalid in [dict(machine=str(uuid.uuid4())), dict(run="bad"), dict(pack="macos"),

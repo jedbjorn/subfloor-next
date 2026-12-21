@@ -1459,6 +1459,10 @@ def exercise(root):
         import components
         components.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--browser-pack" in sys.argv:
+        import browser_pack
+        browser_pack.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--testbox-ui" in sys.argv:
         import testbox_ui
         testbox_ui.check(sys.modules[__name__], project, fresh)
@@ -1720,7 +1724,7 @@ if __name__=="__main__":
     packs_test = "--packs" in sys.argv or "--packs-ui" in sys.argv
     if packs_test and len(sys.argv) != 2:
         sys.exit("Run the disposable pack fixture separately.")
-    components_test = "--components" in sys.argv
+    components_test = "--components" in sys.argv or "--browser-pack" in sys.argv
     if components_test and len(sys.argv) != 2:
         sys.exit("Run the disposable add-on component fixture separately.")
     diagnostics_test = "--diagnostics" in sys.argv or "--diagnostics-ui" in sys.argv
@@ -1807,7 +1811,7 @@ if __name__=="__main__":
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
         # Add-on downloads never leave this machine: a closed loopback port
-        # unless a fixture serves fake releases (--components).
+        # unless a fixture serves fake releases (--components, --browser-pack).
         env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
         if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
             import testbox
@@ -1815,7 +1819,10 @@ if __name__=="__main__":
         if packs_test:
             import packs
             packs.install(sys.modules[__name__])
-        if components_test:
+        if "--browser-pack" in sys.argv:
+            import browser_pack
+            browser_pack.install(sys.modules[__name__])
+        elif components_test:
             import components
             components.install(sys.modules[__name__])
         if fake_maintenance:
