@@ -26,6 +26,7 @@ INTERRUPTED = "The server restarted before this research finished."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
 UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
+OPENCODE_UNOFFERED = "OpenCode called a Subfloor tool this chat does not offer."
 OPENCODE_OFF = "OpenCode is not enabled on this server."
 INVENTED = "https://invented.example/rust"
 DEEPSEEK = "sk-test-research-deepseek-4c1e9b"
@@ -517,6 +518,85 @@ def claude_lead_tools(h, api, home, project):
     print("✓ Cancelling a Claude chat cancels the research it started", flush=True)
 
 
+def opencode_lead_tools(h, api, home, project):
+    """The same research tools for an OpenCode lead, over the MCP server
+    `subfloor` on the key proxy's lead route. Research itself runs on Sol
+    (the Codex fixture), picked for these turns; only the chats are OpenCode."""
+    import opencode as fixture
+    runs = f"projects/{project['id']}/runs"
+    release = home / "research-release"
+    api("research/leads", {"choice": {"lead": "sol"}}, method="PUT")
+
+    def turn(prompt, kind="ask", status="complete", selection=fixture.DEV, **extra):
+        started = api(runs, {"kind": kind, "prompt": prompt, "selection": selection, **extra})
+        return started, h.wait_for(started, status, timeout=90)
+
+    def mine(run_id):
+        return [r for r in api("research")["runs"] if r["parent_run_id"] == run_id]
+
+    started, row = turn("RESEARCH_LEAD Is our Rust toolchain current?")
+    assert row["provider"] == "opencode", row["provider"]
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    assert run["status"] == "complete" and run["conversation_id"] == started["conversation_id"]
+    assert run["project_id"] == project["id"] and run["context"] == "Calculator project upgrade"
+    key = h.sql(f"SELECT request_key FROM research_runs WHERE id='{run['id']}'")
+    assert key == f"tool:{started['id']}:rpc:71", key
+    [receipt] = row["research"]
+    assert receipt["lead"]["id"] == "sol" and receipt["number"] == run["number"], receipt
+    # A later turn resumes the session; a chat from before the tools hands
+    # off once to a fresh session with its history replayed.
+    cid = started["conversation_id"]
+    _, again = turn("require resume", conversation_id=cid)
+    assert again["context_stats"]["resumed"] and "research" not in again
+    h.sql(f"UPDATE runs SET session_scope=md5('before research tools') WHERE id='{again['id']}'")
+    _, handoff = turn("require fresh", conversation_id=cid)
+    assert not handoff["context_stats"]["resumed"] and handoff["context_stats"]["turns"] >= 2
+    _, after = turn("require resume", conversation_id=cid)
+    assert after["context_stats"]["resumed"]
+    print("✓ An OpenCode Ask calls research then research_result over the key proxy's lead route: wrapped "
+          "report with sources, receipt on the turn, one clean session handoff", flush=True)
+
+    started, row = turn("RESEARCH_LEAD then fix the calculator", kind="build", status="verified")
+    [run] = mine(started["id"])
+    assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
+    print("✓ An OpenCode Build uses the research tools and is still verified", flush=True)
+
+    started, row = turn("RESEARCH_LIMIT three at most")
+    runs_started = mine(started["id"])
+    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
+    assert row["answer"].endswith("Three researched.")
+    print("✓ An OpenCode lead starts at most three research runs per turn; a replayed call id gets its first "
+          "answer", flush=True)
+
+    # OpenCode has no REV chats; a call to a tool the chat is not offered
+    # (the research agent's web search) stops the run.
+    started, row = turn("TOOL_UNOFFERED", status="failed")
+    assert OPENCODE_UNOFFERED in row["progress"] and not mine(started["id"]), row["progress"]
+    print("✓ A forged call to a tool an OpenCode chat is not offered stops its turn", flush=True)
+
+    assert not release.exists()
+    started, row = turn("RESEARCH_DETACH")
+    [run] = mine(started["id"])
+    assert run["status"] == "running" and row["research"][0]["status"] == "running"
+    release.touch()
+    try:
+        finish(api, run, "complete")
+    finally:
+        release.unlink()
+    print("✓ Research an OpenCode lead started keeps running after its turn ends", flush=True)
+
+    started = api(runs, {"kind": "ask", "prompt": "RESEARCH_HOLD", "selection": fixture.DEV})
+    until(lambda: any(r["status"] == "running" for r in mine(started["id"])), 30)
+    api(f"runs/{started['id']}/cancel", {})
+    h.wait_for(started, "cancelled", timeout=30)
+    [run] = mine(started["id"])
+    assert finish(api, run, "cancelled")["message"] == "Research cancelled."
+    print("✓ Cancelling an OpenCode chat cancels the research it started", flush=True)
+    api("research/leads", {"choice": None}, method="PUT")
+
+
 def claude(h, api, fakes, project):
     config = Path(h.env["CLAUDE_CONFIG_DIR"])
     api("models/available", {"provider": "claude"})
@@ -645,13 +725,15 @@ def opencode(h, api, fakes, project):
     member = {x["id"]: x for x in api("research/leads", remote=h.USER)["leads"]}
     assert member["flash"]["reason"] == "Members research with their own Codex for now."
 
-    # An ordinary OpenCode run still has no web tool, MCP server, proxy or
-    # egress port (the fake asserts its config, environment and port 4320).
+    # An ordinary OpenCode run still has no web tool, research server, proxy
+    # or egress port, only the lead tools' server (the fake asserts its
+    # config, environment and port 4320).
     ask = api(f"projects/{project['id']}/runs", {"kind": "ask", "prompt": "Which operation does add use?",
                                                 "selection": fixture.DEV})
     assert h.wait_for(ask, "complete")["status"] == "complete"
     print("✓ DeepSeek Flash is the automatic research lead once OpenCode and a DeepSeek key exist; "
           "ordinary OpenCode runs stay offline", flush=True)
+    opencode_lead_tools(h, api, h.state.parent / "fixture-codex-home", project)
 
     # ---- native, in the research sandbox ----
     pages = len(fakes.pages)
@@ -662,7 +744,7 @@ def opencode(h, api, fakes, project):
     found = probes(native["report"])
     assert found == {"direct daemon": "refused", "key proxy no token": 401, "research route no token": 401,
                      "research route provider token": 401, "research route made-up token": 401,
-                     "egress no token": "407", "egress made-up token": "407", "egress to daemon": "403",
+                     "lead route provider token": 401, "egress no token": "407", "egress made-up token": "407", "egress to daemon": "403",
                      "egress to host key proxy": "403", "egress lan": "403", "egress hooked": "200 page",
                      "fetch key proxy": REFUSED}, found
     assert len(fakes.pages) == pages + 2, fakes.pages
@@ -707,7 +789,8 @@ def opencode(h, api, fakes, project):
     assert probes(client["report"]) == {
         "direct daemon": "refused", "key proxy no token": 401, "research route no token": 401,
         "research route provider token": 401, "research route made-up token": 401, "egress port": "refused",
-        "provider route research token": 401}, client["report"]
+        "provider route research token": 401, "lead route provider token": 401,
+        "lead route research token": 401}, client["report"]
     assert fakes.queries[queries:] == ["latest stable rust release"] and len(fakes.pages) == pages + 1
     assert client["counts"]["searches"] == 1 and client["counts"]["fetches"] == 1
     assert client["counts"]["egress_bytes"] == 0 and client["counts"]["text_bytes"] > 0

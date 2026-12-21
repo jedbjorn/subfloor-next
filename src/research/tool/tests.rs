@@ -78,17 +78,19 @@ fn offered_to_planners_builders_admins_and_ops_never_reviewers() {
     for kind in ["ask", "build", "sprint", "review", "ops"] {
         assert!(!eligible("REV", kind, "codex"), "REV {kind}");
     }
-    // Claude Code leads get the same tools over SDK MCP; OpenCode leads get
-    // them with their transport.
-    assert!(eligible("DEV", "build", "claude") && eligible("OPS", "ops", "claude"));
-    assert!(!eligible("REV", "ask", "claude") && !eligible("DEV", "review", "claude"));
-    assert!(!eligible("DEV", "build", "opencode"));
-    assert!(!eligible("OPS", "ops", "opencode"));
+    // Claude Code leads get the same tools over SDK MCP, OpenCode leads over
+    // the key proxy's lead route; other harnesses get none.
+    for provider in ["claude", "opencode"] {
+        assert!(eligible("DEV", "build", provider) && eligible("OPS", "ops", provider));
+        assert!(!eligible("REV", "ask", provider) && !eligible("DEV", "review", provider));
+    }
+    assert!(!eligible("DEV", "build", "helper") && !eligible("OPS", "ops", "other"));
     assert_eq!(guidance("PLN", "ask", "codex"), GUIDANCE);
     assert_eq!(guidance("REV", "ask", "codex"), "");
     assert_eq!(guidance("DEV", "ask", "claude"), GUIDANCE);
     assert_eq!(guidance("REV", "ask", "claude"), "");
-    assert_eq!(guidance("DEV", "ask", "opencode"), "");
+    assert_eq!(guidance("DEV", "ask", "opencode"), GUIDANCE);
+    assert_eq!(guidance("REV", "ask", "opencode"), "");
 }
 
 #[tokio::test]
@@ -104,6 +106,9 @@ async fn offered_only_on_the_grants_harness_in_a_tool_loop() {
         );
     }
     assert!(offered(&job("ask", "claude", Some(grant("claude")))).is_some());
+    assert!(offered(&job("build", "opencode", Some(grant("opencode")))).is_some());
+    assert!(offered(&job("review", "opencode", Some(grant("opencode")))).is_none());
+    assert!(offered(&job("build", "opencode", Some(grant("codex")))).is_none());
     // Rerouted to a harness the guidance was not written for.
     assert!(offered(&job("build", "claude", Some(grant("codex")))).is_none());
     assert!(offered(&job("build", "codex", Some(grant("claude")))).is_none());
@@ -116,7 +121,7 @@ fn guidance_changes_the_session_fingerprint() {
     // chat started before the tools existed hands off once to a fresh
     // native session that offers them.
     let before = "Subfloor. Role PLN. Task type ask.\n".to_owned();
-    for provider in ["codex", "claude"] {
+    for provider in ["codex", "claude", "opencode"] {
         let after = format!("{before}{}", guidance("PLN", "ask", provider));
         assert_ne!(before, after, "{provider}");
     }
