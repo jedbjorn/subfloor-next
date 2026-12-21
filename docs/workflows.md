@@ -18,7 +18,7 @@ Checks I01 I02 A01 D01 U04 U05
 
 ## Use the Linux tray
 
-1. Setup adds **Subfloor Next** to Applications on a machine with a display. Open it from there. Keep the install in a permanent directory.
+1. Setup adds **Subfloor Next** to Applications when you have a desktop session on the machine. Open it from there. Keep the install in a permanent directory.
 2. Close the window to hide it. Select **Show** in the tray or open the app again to restore it. The tray needs a session D-Bus and an AppIndicator-compatible panel.
 3. Look for the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
 4. Choose [Check in](#check-in-across-projects) for questions. A lead waiting for a live answer counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands.
@@ -807,7 +807,7 @@ Checks Q01 Q02 Q03 V04 V15 V17
 ## Operate and upgrade the host
 
 1. Use a dedicated Linux account with Git, PostgreSQL tools including `psql`, curl, Python 3.9+, Bubblewrap with user namespaces and your chosen provider CLI. The desktop client also needs GTK 3 and WebKitGTK 4.1. Run `./scripts/subfloor setup` once: it installs, starts and pairs the one install this computer allows, then prints the address to open. Launch **Subfloor Next** from Applications or open that address.
-2. To upgrade, run `./scripts/subfloor update` or choose **Update** in **Admin → Server**. For a release without the update command, save drafts and let work finish, then run `./scripts/subfloor install` in the new directory. It closes the tray, stops the idle local host and private database, then updates Applications. If work is pending, wait and retry.
+2. To upgrade, run `./scripts/subfloor update` or choose **Update** in **Global settings → Server**. For a release without the update command, save drafts and let work finish, then run `./scripts/subfloor install` in the new directory. It closes the tray, stops the idle local host and private database, then updates Applications. If work is pending, wait and retry.
 3. Back up the stopped state, database, repositories and provider configuration privately before opening the app. Preserve the host account, paths, database settings and PostgreSQL major version. Launch from Applications, refresh clients and check projects and remote runner assignments. Restoring an older release requires its pre-upgrade backup.
 4. This Linux release handles one delivery candidate at a time. Multi-branch orchestration, automatic PR integration and CI dispatch remain open. Real subscription, remote machine and platform pilots are separate from the local test results. Keep production credentials off dev hosts and runners.
 

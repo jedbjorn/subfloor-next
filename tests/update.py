@@ -445,8 +445,8 @@ def release(scratch, version, server, *, arch=ARCH):
     return pack(release_tree(scratch / "releases" / top, version, server, ROOT / "web/dist" / VERSION), top)
 
 
-def browser(install, phase, project):
-    subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project, PRE], cwd=ROOT, check=True,
+def browser(install, phase, project, version=PRE):
+    subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project, version], cwd=ROOT, check=True,
                    timeout=400)
 
 
@@ -464,7 +464,6 @@ def archive_suite(scratch, port, upstream_port, new_server):
     upstream.publish(VERSION, release(scratch, VERSION, ROOT / "target/debug/subfloord"))
     install.start()
     try:
-        project, decision = install.seed(install.state.parent)
         state = install.update_state()
         assert state["running"] == {"version": VERSION, "revision": None, "kind": "archive", "label": VERSION}, state
         code, lines = install.run("update", "--check")
@@ -475,6 +474,11 @@ def archive_suite(scratch, port, upstream_port, new_server):
         upstream.publish(FINAL, release(scratch, FINAL, new_server), sums="0" * 64)
         upstream.publish(LATER, release(scratch, LATER, new_server, arch="riscv64"), arch="riscv64")
         assert install.request("server-update", {"action": "check"})["available"] == {"version": FINAL}
+        # A fresh install has no project yet: the owner still reaches the version and Update.
+        assert ("server", "server-update", "amber") in install.attention()
+        browser(install, "fresh", "", FINAL)
+        assert ("server", "server-update", "amber") not in install.attention()
+        project, decision = install.seed(install.state.parent)
         server = install.pid()
         code, lines = install.run("update", "--yes")
         assert code == 1 and last(lines) == "Issue: " + CHECKSUM, lines

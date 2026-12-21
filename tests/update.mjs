@@ -1,6 +1,6 @@
 // Run only through integration.py --update, against its disposable release install.
-// available: the Server badge and the card's newer version; update: click Update,
-// follow the restart and see the result once.
+// fresh: no project yet, the drawer leads to Global settings → Server and its newer version;
+// available: the same from a project; update: click Update, follow the restart and see the result once.
 import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -23,12 +23,44 @@ try {
   page.setDefaultTimeout(15000)
   page.on('pageerror', e => issues.push(e.message))
   const card = () => page.getByRole('region', { name: 'Server version' })
-  if (phase === 'available') {
-    // Elsewhere in Admin the Server tab carries the amber notice.
+  // The hidden words an element's aria-describedby points at.
+  const described = async locator => {
+    const ids = (await locator.getAttribute('aria-describedby') ?? '').split(' ').filter(Boolean)
+    return (await Promise.all(ids.map(id => page.locator('#' + id).textContent()))).join(' ')
+  }
+  // The amber notice leads from the drawer to Global settings → Server, with or without a project.
+  async function follow(name) {
+    await page.locator('#workspace-home').click()
+    const entry = page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Global settings' })
+    await entry.waitFor()
+    // Marked (other Global settings items may outrank the amber notice).
+    assert.match(await described(entry), /^Needs attention/)
+    if (name) await shot(page, name + '-drawer')
+    await entry.click()
+    const tab = page.getByRole('group', { name: 'Global settings sections' }).getByRole('button', { name: /^Server/ })
+    await tab.waitFor()
+    assert.equal(await described(tab), 'Update available')
+    if (name) await shot(page, name + '-tabs')
+    await tab.click()
+    return tab
+  }
+  if (phase === 'fresh') {
+    await page.goto(local + '/')
+    await page.getByRole('heading', { name: 'Add your first project' }).waitFor()
+    const tab = await follow('no-project')
+    await card().getByText(`Version ${version} is available.`).waitFor()
+    await card().getByRole('button', { name: 'Update', exact: true }).waitFor()
+    await shot(page, 'no-project')
+    // Seen once: the notice goes away.
+    await page.waitForFunction(t => !t.getAttribute('aria-describedby'), await tab.elementHandle(), { timeout: 30_000 })
+    console.log('✓ With no project, the drawer leads to Global settings → Server and its newer version')
+  } else if (phase === 'available') {
+    // Project admin's Server tab is about machines; the version is not there.
     await page.goto(admin('Environments'))
-    const badge = page.getByRole('group', { name: 'Project admin sections' }).getByRole('img', { name: 'Update available' })
-    await badge.waitFor()
-    await page.getByRole('group', { name: 'Project admin sections' }).getByRole('button', { name: /^Server/ }).click()
+    const sections = page.getByRole('group', { name: 'Project admin sections' })
+    await sections.getByRole('button', { name: /^Server/ }).waitFor()
+    assert.equal(await sections.getByRole('img', { name: 'Update available' }).count(), 0)
+    const tab = await follow()
     await card().getByText(`Version ${version} is available.`).waitFor()
     await card().getByText('Updating restarts the server. Running work must finish first, or choose Update when idle.').waitFor()
     await card().getByRole('button', { name: 'Update', exact: true }).waitFor()
@@ -36,10 +68,11 @@ try {
     await card().getByRole('button', { name: 'Check now' }).waitFor()
     await shot(card(), 'available')
     // Seen once: the notice goes away and stays away for this version.
-    await badge.waitFor({ state: 'detached', timeout: 30_000 })
-    console.log('✓ The Server tab shows Update available once; the card names the newer version')
+    await page.waitForFunction(t => !t.getAttribute('aria-describedby'), await tab.elementHandle(), { timeout: 30_000 })
+    console.log('✓ From a project, the drawer leads to Global settings → Server once; the card names the newer version')
   } else {
-    await page.goto(admin('Server'))
+    // The address keeps Global settings → Server, so the reload after the update lands here again.
+    await page.goto(local + '/?global=server')
     await card().getByText(`Version ${version} is available.`).waitFor()
     await card().getByRole('button', { name: 'Update', exact: true }).click()
     await card().getByText(/Preparing the update|Restarting the server/).waitFor()

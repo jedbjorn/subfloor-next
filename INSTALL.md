@@ -6,7 +6,7 @@ On a Linux machine on your tailnet, from a clone or the extracted archive:
 ./scripts/subfloor setup
 ```
 
-It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or `Issue: …` saying what to do.
+It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or `Issue: …` saying what to do; the line before it says what to do once it is open.
 
 | Flag | Meaning |
 | --- | --- |
@@ -16,7 +16,7 @@ It installs missing packages (Tailscale included), builds, starts the server and
 | `--port N` | HTTPS port for Serve (default 443, else the first free one from 39443) |
 | `--no-tailscale-operator` | Don't make this user Tailscale's operator (pairing then needs sudo) |
 | `--no-tailnet` | Skip pairing: the server is reachable on this machine only |
-| `--host-only` / `--desktop` | Browser host only, or also the tray app |
+| `--host-only` / `--desktop` | Browser host only, or also the tray app (the default when you have a desktop session on this machine, also over SSH) |
 | `--dry-run` | Print the plan; change nothing |
 
 Without a terminal, a choice that grants access must be given as a flag; setup stops and names it.
@@ -27,7 +27,7 @@ Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 
 
 A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block ([docs/tailscale.md](docs/tailscale.md#1-set-up-access-in-tailscale)). The four tags are `tag:sf-server`, `tag:sf-operator`, `tag:sf-test` for every machine Subfloor works on, and `tag:sf-prod`, which Subfloor never uses.
 
-**Update:** `./scripts/subfloor update`, or **Update** in **Admin → Server** (the owner only; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in `$SF_STATE/update` until the next update. Flags: `--check` (report only), `--dry-run`, `--yes`, `--when-idle` (wait for running work), `--to VERSION` (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).
+**Update:** `./scripts/subfloor update`, or **Update** in **Global settings → Server** (the owner only, no project needed; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in `$SF_STATE/update` until the next update. Flags: `--check` (report only), `--dry-run`, `--yes`, `--when-idle` (wait for running work), `--to VERSION` (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).
 
 **Change ports:** `./scripts/subfloor cli tailnet --port N` moves the HTTPS port and keeps the pairing; `./scripts/subfloor port N` moves the local port. A port already in use is refused.
 

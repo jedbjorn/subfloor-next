@@ -73,7 +73,7 @@ A partial reading covers only the work the server could finish within the scan l
 
 ## Update this server
 
-**Admin → Server** shows the running version and when it last checked for a newer one. The server checks once a day; choose **Check now** to ask again. When a newer version exists, the Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
+**Global settings → Server** shows the running version and when it last checked for a newer one. It needs no project, so a fresh install can update too. The server checks once a day; choose **Check now** to ask again. When a newer version exists, Global settings is marked and its Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
 
 ## Choose a dev environment
 
