@@ -16,7 +16,6 @@
   import DevOpsPicker from './DevOpsPicker.svelte'
   import Status from './Status.svelte'
   import Cancel from './Cancel.svelte'
-  import MachineSetup from './MachineSetup.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
@@ -101,7 +100,6 @@
     <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"
       title={ws.project ? 'Back to ' + ws.project.name : 'Back to Welcome'}><ArrowLeft size={18}/></button>
     <h1 class="grow row"><Server class="accent" size={18}/>DevOps</h1>
-    <MachineSetup/>
     <button class="link" onclick={() => connections = true}>Connections</button>
     <button class="icon" aria-label="Refresh DevOps" title="Refresh DevOps" disabled={ops.loading || ops.busy}
       onclick={() => { void ops.read(); void checkAccounts() }}><RefreshCw size={15} class={ops.loading ? 'spin' : ''}/></button>
@@ -154,7 +152,7 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>What does this server need?</h2>
-          <p>Set up and manage dev machines.</p>
+          <p>Ask how to set up this server, connect devices or add dev machines.</p>
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}

@@ -79,6 +79,7 @@
   let canWake = $derived(draft.kind === 'build' && lead.provider === 'codex')
   let canBuild = $derived(ws.role === 'DEV')
   let canManage = $derived(ws.role === 'ADM' && ws.project!.role === 'admin')
+  let unset = $derived(canBuild && ws.project!.role === 'admin' && !ws.project!.verify)
   let setup = $derived(!!(pending ? pending.setup : draft.setup))
   let lostAdmin = $derived(setup && !canManage)
   let canChoose = $derived(canBuild && build && canWake && !draft.wake && !pending)
@@ -320,7 +321,7 @@
         <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
       {:else}
       <h2>What are we working on?</h2>
-      <p>{canManage ? 'Ask for advice or use Manage to set up dev.' : descriptions[ws.role]}</p>
+      <p>{canManage ? 'Ask for advice or use Manage to set up dev.' : unset ? 'New project? ADM, your project admin chat, can walk you through setup.' : descriptions[ws.role]}</p>
       {#if !compact.current || implement}
         <PresetChoices selected={draft.selection.workload} role={ws.role} {choose} {implement} action={draft.kind === 'build' || setup}/>
         <div class="preset-note row">
@@ -330,17 +331,16 @@
       {/if}
       {#if !compact.current || !draft.prompt.trim()}
         <div class="examples row wrap">
+          {#if unset}
+            <button class="btn primary" onclick={() => setupDraft()}>
+              <Shield size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev with ADM'}
+            </button>
+          {/if}
           <button class="btn" onclick={example} disabled={!!draft.prompt.trim()}>
             <MessageCircleQuestionMark size={15} class="accent"/>
             {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit', PLN: 'Plan a change' }[ws.role]}
           </button>
-          {#if canBuild}
-            {#if ws.project!.role === 'admin' && !ws.project!.verify}
-              <button class="btn" onclick={() => setupDraft()}>
-                <Shield size={15} class="accent"/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev'}
-              </button>
-            {/if}
-          {:else if canManage}
+          {#if canManage}
             <button class="btn" onclick={() => manage(true)} disabled={busy || !!pending || !!draft.prompt.trim()}>
               <Shield size={15} class="accent"/> Set up dev
             </button>
