@@ -48,6 +48,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
     let account = launch.checked(Some(model), cwd).await?;
+    let host = acp::host(&account.base_url);
     let handle = job.session.unwrap_or_else(Uuid::new_v4);
     let durable = launch.home.join(handle.to_string());
     let scratch = process::scratch()?;
@@ -87,7 +88,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     } else {
         "OpenCode is working in the conversation checkout"
     });
-    let (answer, usage) = acp::prompt(&mut cli, &sid, model, job, progress).await?;
+    let (answer, usage) = acp::prompt(&mut cli, &sid, model, &host, job, progress).await?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }

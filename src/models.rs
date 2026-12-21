@@ -420,6 +420,7 @@ impl Telemetry {
         Self {
             model: Some(model.to_owned()),
             input: count("inputTokens"),
+            cached: count("cachedReadTokens"),
             output: count("outputTokens"),
             ..Self::default()
         }
@@ -583,6 +584,19 @@ mod tests {
             }),
         );
         assert_eq!((t.input, t.output, t.effort), (None, Some(0), None));
+        let t = Telemetry::opencode(
+            "demo/model",
+            &json!({"inputTokens":857, "outputTokens":716, "totalTokens":10021, "cachedReadTokens":8448}),
+        );
+        assert_eq!(
+            (t.input, t.cached, t.output),
+            (Some(857), Some(8448), Some(716))
+        );
+        let t = Telemetry::opencode(
+            "demo/model",
+            &json!({"inputTokens":1, "cachedReadTokens":-1}),
+        );
+        assert_eq!((t.input, t.cached, t.output), (Some(1), None, None));
     }
 
     #[test]
