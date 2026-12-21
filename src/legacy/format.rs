@@ -513,14 +513,15 @@ impl File {
                 let note = format!("\n\n… Full v1 text in the document \"{name}\".");
                 body.truncate(body.floor_char_boundary(MAX_NOTE - note.len()));
                 body.push_str(&note);
-                rows.documents.push(json!({"id":Uuid::new_v4(),"feature_id":feature,"title":name,
-                    "kind":"doc","revision":1,"body":doc,"retired":false,"frozen":false}));
+                rows.documents.push(
+                    json!({"id":Uuid::new_v4(),"feature_id":feature,"title":name,
+                    "kind":"doc","revision":1,"body":doc,"retired":false,"frozen":false}),
+                );
                 overflow += 1;
             }
-            rows.flags.push(
-                json!({"id":id,"feature_id":feature,"title":f.title,
-                "body":body,"resolved":f.resolved,"revision":1}),
-            );
+            rows.flags
+                .push(json!({"id":id,"feature_id":feature,"title":f.title,
+                "body":body,"resolved":f.resolved,"revision":1}));
             let status = if f.resolved { "resolved" } else { "open" };
             rows.items.push(
                 json!({"id":id,"kind":"flag","source_id":f.id,"title":f.title,"status":status,
@@ -667,7 +668,10 @@ mod tests {
     fn long_flag_keeps_full_text_in_a_linked_document() {
         let long = "log line é\n".repeat(2400);
         let Ok(rows) = decode(
-            &file(json!([flag(7, long.clone(), "Fixed."), flag(8, "Short".into(), "")])),
+            &file(json!([
+                flag(7, long.clone(), "Fixed."),
+                flag(8, "Short".into(), "")
+            ])),
             false,
             false,
         ) else {
@@ -681,7 +685,12 @@ mod tests {
         let doc = &rows.documents[0];
         assert_eq!(doc["title"], "V1 flag #7 · Pasted log");
         assert_eq!(doc["feature_id"], rows.features[0]["id"]);
-        assert!(doc["body"].as_str().unwrap().contains(&format!("{long}\n\nResolution: Fixed.")));
+        assert!(
+            doc["body"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{long}\n\nResolution: Fixed."))
+        );
         assert_eq!(rows.summary["counts"]["flag_documents"], 1);
         assert_eq!(rows.summary["counts"]["documents"], 0);
         assert_eq!(rows.summary["counts"]["crowded_features"], 0);
@@ -707,10 +716,17 @@ mod tests {
         let mut many: Vec<_> = (1..=20).map(|id| decision(id, "", None)).collect();
         assert_eq!(crowded(many.clone()), 0);
         many.push(decision(21, "", Some(1)));
-        assert_eq!(crowded(many.clone()), 0, "a superseded ruling is not current");
+        assert_eq!(
+            crowded(many.clone()),
+            0,
+            "a superseded ruling is not current"
+        );
         many.push(decision(22, "", None));
         assert_eq!(crowded(many), 1);
         let long = "r".repeat(9000);
-        assert_eq!(crowded(vec![decision(1, &long, None), decision(2, &long, None)]), 1);
+        assert_eq!(
+            crowded(vec![decision(1, &long, None), decision(2, &long, None)]),
+            1
+        );
     }
 }
