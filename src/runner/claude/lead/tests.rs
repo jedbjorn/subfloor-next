@@ -280,6 +280,16 @@ async fn a_research_call_stays_open_beside_the_stream() {
     assert!(daemon.busy());
     daemon.cancel(&json!("c3"));
     assert!(!daemon.busy());
+    // An interrupted message leaves no open call behind.
+    let held = call("c4", 10, "research_result", json!({}), "toolu_t");
+    assert!(
+        daemon
+            .control(&mut cli, &held, true, &progress)
+            .await
+            .unwrap()
+    );
+    daemon.abandon();
+    assert!(!daemon.busy() && daemon.open_id().is_none());
 }
 
 #[tokio::test]

@@ -103,6 +103,11 @@ impl Daemon {
         }
     }
 
+    /// The interrupted message ended; the CLI waits for no tool answer.
+    pub(super) fn abandon(&mut self) {
+        self.open = None;
+    }
+
     /// Wait for the open call, then the control response that answers it.
     pub(super) async fn finished(&mut self) -> Value {
         let (_, _, pending) = self.open.as_mut().expect("an open call");

@@ -497,6 +497,9 @@ async fn stream(
                             || event["subtype"] == "success",
                         "Claude stopped before the update could be delivered"
                     );
+                    // A research call of the interrupted message is over
+                    // for the CLI; its run keeps going.
+                    daemon.abandon();
                     user(server, update.native_id, &update.body).await?;
                     fault = Value::Null;
                     requests.active_message = false;
