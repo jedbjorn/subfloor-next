@@ -709,14 +709,16 @@ impl Caller {
             return Err(conflict("This run has no checkout to send."));
         }
         let (machine, target, _) = self.holding().await?;
-        let outcome = transport::put(&target, std::path::Path::new(worktree), self.project)
+        let put = transport::put(&target, std::path::Path::new(worktree), self.project)
             .await
             .map_err(|_| conflict("The worktree could not be sent to the box."))?;
-        match outcome {
-            Outcome::Exited(0) => Ok(
-                json!({"state":"put","path":transport::work_dir(self.project).replace("\"$HOME", "~").replace('"', "")}),
-            ),
-            Outcome::Exited(_) => Err(conflict("The worktree could not be sent to the box.")),
+        match put.outcome {
+            Outcome::Exited(0) => Ok(json!({"state":"put",
+                "path":transport::work_dir(self.project).replace("\"$HOME", "~").replace('"', ""),
+                "commit":&put.commit[..12],"uncommitted":put.uncommitted})),
+            Outcome::Exited(_) => Err(conflict(
+                "The checkout could not be unpacked on the box. Check that git is installed there.",
+            )),
             _ => {
                 self.uncertain(machine, "uncertain").await?;
                 Ok(json!({"state":"uncertain","message":
