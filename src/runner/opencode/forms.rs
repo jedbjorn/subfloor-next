@@ -25,7 +25,12 @@ pub(super) struct Forms<'a> {
     tools: HashSet<String>,
     offer: Option<(String, Option<Value>)>,
     waiting: Option<Waiting<'a>>,
+    /// The operator declined or skipped, or a redirected prompt could not
+    /// wait. The turn is ending and operator input no longer applies.
     pub stopped: Option<String>,
+    /// A question was refused as unsupported. OpenCode usually ends the turn,
+    /// but if it does not, corrections must still reach it.
+    unsupported: bool,
 }
 
 struct Waiting<'a> {
@@ -51,6 +56,25 @@ fn terminal(status: Option<&str>) -> bool {
 impl<'a> Forms<'a> {
     pub fn waiting(&self) -> bool {
         self.waiting.is_some()
+    }
+
+    /// Whether an operator correction may interrupt the running prompt.
+    pub fn steerable(&self) -> bool {
+        self.waiting.is_none() && self.stopped.is_none()
+    }
+
+    /// Record that a question was declined as unsupported. This does not
+    /// stop operator steering. Only the turn's end decides the outcome.
+    fn refuse(&mut self) {
+        self.unsupported = true;
+    }
+
+    /// The recorded reason this turn stops at a question, if any.
+    pub fn stop(&mut self) -> Option<String> {
+        let refused = std::mem::take(&mut self.unsupported);
+        self.stopped
+            .take()
+            .or_else(|| refused.then(|| UNSUPPORTED.to_owned()))
     }
 
     pub async fn reply(&mut self) -> Result<questions::Reply> {
@@ -181,9 +205,7 @@ impl<'a> Forms<'a> {
             }
             // OpenCode 2.6.3 ends the turn on decline. Record a fixed,
             // actionable stop rather than a generic provider failure.
-            Bound::Unsupported if questions::enabled(job) => {
-                self.stopped.get_or_insert_with(|| UNSUPPORTED.to_owned());
-            }
+            Bound::Unsupported if questions::enabled(job) => self.refuse(),
             _ => {}
         }
         respond(cli, id, None).await
@@ -229,29 +251,54 @@ async fn respond(cli: &mut Interactive, id: u64, content: Option<Value>) -> Resu
         .await
 }
 
-/// JSON Schema keywords that restrict or reinterpret a value. A property or
-/// choice that carries one Subfloor does not read cannot be shown faithfully.
+/// JSON Schema keywords that restrict or reinterpret a value. The form, a
+/// property or a choice that carries one Subfloor does not read cannot be
+/// shown faithfully. A `type` is checked separately: it must be "string".
 const RULES: &[&str] = &[
+    "$dynamicRef",
+    "$recursiveRef",
     "$ref",
+    "additionalItems",
+    "additionalProperties",
     "allOf",
     "anyOf",
     "const",
     "contains",
     "contentEncoding",
     "contentMediaType",
+    "dependencies",
+    "dependentRequired",
+    "dependentSchemas",
     "else",
     "enum",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
     "format",
     "if",
     "items",
+    "maxContains",
+    "maxItems",
     "maxLength",
+    "maxProperties",
+    "maximum",
+    "minContains",
+    "minItems",
     "minLength",
+    "minProperties",
+    "minimum",
+    "multipleOf",
     "not",
     "oneOf",
     "pattern",
+    "patternProperties",
     "prefixItems",
+    "propertyNames",
     "properties",
+    "required",
     "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "uniqueItems",
     "writeOnly",
 ];
 
@@ -296,7 +343,11 @@ impl Form {
                 false,
             )
             || schema["type"] != "object"
-            || !extras(schema, &["type", "properties", "required"], false)
+            || !extras(
+                schema,
+                &["type", "properties", "required", "additionalProperties"],
+                true,
+            )
         {
             return None;
         }
@@ -361,7 +412,8 @@ impl Form {
                     Some(d) => d.as_str()?,
                     None => "",
                 };
-                if !extras(choice, &["const", "title", "description"], true)
+                if !extras(choice, &["const", "title", "description", "type"], true)
+                    || !agrees(choice.get("type"), "string")
                     || value.trim().is_empty()
                     || !questions::safe(value, 256)
                     || constants.iter().any(|c| c == value)
@@ -472,7 +524,8 @@ fn choices(prop: &Value, multiple: bool) -> Option<(&[Value], usize, Option<usiz
             "maxItems",
         ],
         true,
-    ) || !extras(items, &["anyOf"], true)
+    ) || !extras(items, &["anyOf", "type"], true)
+        || !agrees(items.get("type"), "string")
     {
         return None;
     }
@@ -518,6 +571,28 @@ mod tests {
 
     fn props_with(r: &mut Value, change: impl FnOnce(&mut Value)) {
         change(&mut r["elicitation"]["params"]["requestedSchema"]["properties"]);
+    }
+
+    fn top_with(r: &mut Value, change: impl FnOnce(&mut Value)) {
+        change(&mut r["elicitation"]["params"]["requestedSchema"]);
+    }
+
+    /// The recorded question, offered as a multi-select with three choices.
+    fn multi_select() -> Value {
+        let mut r = recorded();
+        let row = &mut r["in_progress"]["params"]["update"]["rawInput"]["questions"][0];
+        row["multiple"] = json!(true);
+        row["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"label":"green","description":"green","value":"green"}));
+        let props = &mut r["elicitation"]["params"]["requestedSchema"]["properties"];
+        let mut choices = props["q0"]["oneOf"].as_array().unwrap().clone();
+        choices.push(json!({"const":"green","title":"green","description":"green"}));
+        props["q0"] = json!({"type":"array","title":"Color Preference",
+            "description":"Which color do you prefer?","items":{"anyOf":choices},"default":[]});
+        props["q0_custom"]["description"] = json!("Add your own answer");
+        r
     }
 
     fn form_of(r: &Value) -> Form {
@@ -751,6 +826,24 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_form_leaves_steering_open_and_stops_only_when_asked() {
+        let mut forms = Forms::default();
+        assert!(forms.steerable());
+        // A refused question, and the turn keeps going: a correction still works.
+        forms.refuse();
+        assert!(forms.steerable() && !forms.waiting());
+        // When the turn ends cancelled, the fixed note is the outcome, once.
+        assert_eq!(forms.stop().as_deref(), Some(UNSUPPORTED));
+        assert_eq!(forms.stop(), None);
+        // An operator decision or a redirect that cannot wait does end steering.
+        forms.stopped = Some("Which color?".into());
+        assert!(!forms.steerable());
+        forms.refuse();
+        assert_eq!(forms.stop().as_deref(), Some("Which color?"));
+        assert!(forms.steerable() && forms.stop().is_none());
+    }
+
+    #[test]
     fn hostile_or_unknown_forms_are_refused() {
         type Change = Box<dyn Fn(&mut Value)>;
         let schema: Vec<Change> = vec![
@@ -792,6 +885,27 @@ mod tests {
                     }
                 })
             }),
+            // The form as a whole, and the keywords beyond the ones read.
+            Box::new(|r| top_with(r, |t| t["allOf"] = json!([{"required":["q0"]}]))),
+            Box::new(|r| top_with(r, |t| t["if"] = json!({"required":["q0"]}))),
+            Box::new(|r| top_with(r, |t| t["dependentRequired"] = json!({"q0":["q0_custom"]}))),
+            Box::new(|r| top_with(r, |t| t["minProperties"] = json!(2))),
+            Box::new(|r| top_with(r, |t| t["unevaluatedProperties"] = json!(false))),
+            Box::new(|r| top_with(r, |t| t["$ref"] = json!("#/$defs/form"))),
+            Box::new(|r| props_with(r, |p| p["q0"]["oneOf"][0]["type"] = json!("number"))),
+            Box::new(|r| {
+                props_with(r, |p| {
+                    p["q0"]["oneOf"][0]["type"] = json!(["string", "null"])
+                })
+            }),
+            Box::new(|r| props_with(r, |p| p["q0"]["uniqueItems"] = json!(true))),
+            Box::new(|r| props_with(r, |p| p["q0"]["additionalProperties"] = json!(false))),
+            Box::new(|r| props_with(r, |p| p["q0"]["dependentSchemas"] = json!({}))),
+            Box::new(|r| props_with(r, |p| p["q0"]["unevaluatedProperties"] = json!(false))),
+            Box::new(|r| props_with(r, |p| p["q0"]["$dynamicRef"] = json!("#x"))),
+            Box::new(|r| props_with(r, |p| p["q0"]["minContains"] = json!(1))),
+            Box::new(|r| props_with(r, |p| p["q0"]["oneOf"][0]["maxContains"] = json!(1))),
+            Box::new(|r| props_with(r, |p| p["q0"]["maxItems"] = json!(1))),
             // Two identical questions are an ambiguous mapping.
             Box::new(|r| {
                 props_with(r, |p| {
@@ -800,6 +914,40 @@ mod tests {
                 })
             }),
         ];
+        // A multi-select whose choices or items carry keywords not read.
+        let multi: Vec<Change> = vec![
+            Box::new(|r| props_with(r, |p| p["q0"]["items"]["type"] = json!("number"))),
+            Box::new(|r| {
+                props_with(r, |p| {
+                    p["q0"]["items"]["anyOf"][0]["type"] = json!("number")
+                })
+            }),
+            Box::new(|r| props_with(r, |p| p["q0"]["items"]["uniqueItems"] = json!(true))),
+            Box::new(|r| props_with(r, |p| p["q0"]["items"]["minContains"] = json!(1))),
+            Box::new(|r| props_with(r, |p| p["q0"]["uniqueItems"] = json!(true))),
+            Box::new(|r| props_with(r, |p| p["q0"]["maxContains"] = json!(1))),
+            Box::new(|r| {
+                props_with(r, |p| {
+                    p["q0"]["items"]["additionalProperties"] = json!(false)
+                })
+            }),
+        ];
+        for (i, change) in multi.iter().enumerate() {
+            let mut r = multi_select();
+            change(&mut r);
+            assert!(refused(&r), "multi-select case {i}");
+        }
+        // Keywords that are read or harmless stay accepted.
+        let mut r = multi_select();
+        props_with(&mut r, |p| p["q0"]["items"]["type"] = json!("string"));
+        props_with(&mut r, |p| {
+            p["q0"]["items"]["anyOf"][0]["type"] = json!("string")
+        });
+        form_of(&r);
+        let mut r = recorded();
+        top_with(&mut r, |t| t["additionalProperties"] = json!(false));
+        props_with(&mut r, |p| p["q0"]["oneOf"][0]["type"] = json!("string"));
+        form_of(&r);
         for (i, change) in schema.iter().enumerate() {
             let mut r = recorded();
             change(&mut r);
