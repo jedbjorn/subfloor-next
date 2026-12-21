@@ -3,7 +3,9 @@
 
   // Progress is light rising: a 2 px sunset line on a hairline. Give it `value` and `max`, or the
   // `steps` of a run, one segment each. The step in hand breathes unless the run is `paused`.
-  type Step = { state: 'done' | 'active' | 'stopped' | 'skipped' | 'pending' | (string & {}); title?: string }
+  // The step a run halted on leaves the sunset for the status colours: `stopped` is red, where
+  // work stopped and wants a person; `cancelled` is the settled grey, where someone called it off.
+  type Step = { state: 'done' | 'active' | 'stopped' | 'cancelled' | 'skipped' | 'pending' | (string & {}); title?: string }
   let { label, value, max, steps, text, paused = false, class: klass }: {
     label: string
     value?: number
@@ -34,8 +36,10 @@
   .bar:not(.stepped) span { flex-basis: 0 }
   .bar .done { background: var(--sunset) }
   .bar .active { background: var(--sunset) }
-  /* A stopped run is a status, so it leaves the sunset: amber, where the work halted. */
-  .bar .stopped { background: var(--amber) }
+  /* Where a run halted is a status, so it agrees with the row's own mark: the red of the stop
+     sign, or the grey of the cancelled cross. */
+  .bar .stopped { background: var(--danger) }
+  .bar .cancelled { background: var(--settled) }
   .bar .skipped { background: none; border-top: 2px dotted var(--line-2) }
   @media (prefers-reduced-motion: no-preference) {
     .bar:not(.paused) .active { animation: breathe 2.4s var(--ease-in-out) infinite }

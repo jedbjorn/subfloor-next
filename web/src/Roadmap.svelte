@@ -125,13 +125,13 @@
   .column { background: var(--canvas); height: 35px; border-bottom: 1px solid var(--line); padding: 0 3px 4px; position: sticky; top: calc(-1 * var(--section-gap)); z-index: 1 }
   h3 { font-size: 13px; font-weight: 560 }
   .column .icon { width: 24px; height: 24px }
-  i { width: 8px; height: 8px; border-radius: 3px; background: var(--muted) }
+  i { width: 8px; height: 8px; border-radius: 3px; background: var(--faint) }
   [data-status=long_term] i { background: #ad95e8 }
   [data-status=near_term] i { background: #70bdbb }
   [data-status=next] i { background: var(--accent) }
   [data-status=in_progress] i { background: var(--amber) }
   [data-status=shipped] i { background: var(--green) }
-  .mono { font-size: 11px; color: var(--muted) }
+  .mono { font-size: 11px; color: var(--faint) }
   .cards { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding-top: 10px }
   .card { display: grid; align-content: start; grid-template-columns: minmax(0,1fr); padding: 13px; text-align: left; overflow-wrap: anywhere; border-radius: 9px; gap: 8px }
   .card:hover { border-color: var(--blue-edge); background: var(--raised) }
@@ -141,7 +141,7 @@
   .card p { color: var(--dim); font-size: 12px; display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
   .card small { gap: 14px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 9px; font-size: 11.5px }
   .card small span { gap: 4px }
-  .vacant { font-size: 12px; color: var(--muted); border: 1px dashed var(--line); padding: 28px 4px; text-align: center; border-radius: 9px }
+  .vacant { font-size: 12px; color: var(--faint); border: 1px dashed var(--line); padding: 28px 4px; text-align: center; border-radius: 9px }
   @media (max-width: 680px) {
     .board, .retired .cards { grid-template-columns: minmax(0,1fr) }
     .vacant { padding: 10px }

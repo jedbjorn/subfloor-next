@@ -568,7 +568,7 @@
   .send { width: 34px; min-height: 34px; padding: 0; margin-left: auto }
   .send:disabled { opacity: .6 }
   .launch { margin-left: auto; min-height: 34px }
-  .meta { font-size: 11px; color: var(--muted); padding: 5px 2px 0; gap: 5px }
+  .meta { font-size: 11px; color: var(--faint); padding: 5px 2px 0; gap: 5px }
   .meta.build { justify-content: space-between; flex-wrap: wrap }
   .extras { column-gap: 14px; row-gap: 1px }
   .extras .link { max-width: 100%; text-align: left; min-height: 28px; font-size: 12px; white-space: normal }

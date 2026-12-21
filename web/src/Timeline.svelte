@@ -48,7 +48,7 @@
         {#each timing.steps as step}
           {const unit = $derived(step.unit && run.delivery?.units?.find(u => u.id === step.unit))}
           {const waitMs = $derived((step.wait_ms ?? 0) + (step.state === 'active' ? wait.extra : 0))}
-          <li class={step.state}>
+          <li class={step.state === 'stopped' && run.status !== 'failed' && run.status !== 'blocked' ? 'cancelled' : step.state}>
             {#if step.started_ms !== null}
               <time title={new Date(step.started_ms).toLocaleString()}>{stepTime(step.started_ms, timing.queued_ms)}</time>
             {:else}
@@ -117,8 +117,9 @@
   li + li { border-top: 1px solid var(--line) }
   li::before { content: ''; width: 7px; height: 7px; border: 1px solid var(--edge); border-radius: 50% }
   li.done::before { background: var(--accent) }
-  li.stopped { color: var(--amber) }
-  li.stopped::before { background: var(--amber) }
+  /* The step a run halted on: the row's own colours, on the dot only. Red where work stopped, grey where it was cancelled. */
+  li.stopped::before { background: var(--danger); border-color: var(--danger) }
+  li.cancelled::before { background: var(--settled); border-color: var(--settled) }
   li.active { color: var(--accent); font-weight: 600 }
   li.active::before { border-color: var(--accent); box-shadow: 0 0 0 3px var(--selection) }
   time { color: var(--dim); font-size: 11.5px }

@@ -25,8 +25,8 @@ export const states: Record<StatusState, StatusDefinition> = {
   done:      { level: 'settled',   glyph: 'check',     tone: 'settled', label: 'Done' },
   locked:    { level: 'settled',   glyph: 'lock',      tone: 'settled', label: 'Locked' },
   connected: { level: 'settled',   glyph: 'link',      tone: 'settled', label: 'Connected' },
-  // Not in the approved set of fourteen: the failed cross in settled grey,
-  // for work someone stopped on purpose. Nothing to do, and it did not finish.
+  // The failed cross in settled grey, for work that was cancelled or skipped.
+  // Nothing to do, and it did not finish.
   stopped:   { level: 'settled',   glyph: 'x',         tone: 'settled', label: 'Cancelled' },
   working:   { level: 'motion',    glyph: 'working',   tone: 'live',    label: 'Working' },
   waiting:   { level: 'motion',    glyph: 'hourglass', tone: 'quiet',   label: 'Waiting' },

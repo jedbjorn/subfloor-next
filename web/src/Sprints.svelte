@@ -245,7 +245,7 @@
   .participants b { font-size: 11px; color: var(--soft) }
   footer .link { min-height: 28px; display: inline-flex; align-items: center }
   footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
-  .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); font-size: 12px }
+  .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--faint); font-size: 12px }
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {
     .board { grid-template-columns: minmax(0,1fr) }

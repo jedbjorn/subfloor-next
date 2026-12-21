@@ -262,7 +262,7 @@
   .item time { margin-left: auto; text-transform: none }
   .head { align-items: flex-start; gap: 10px }
   .head :global(.st), .head :global(.sig) { margin-top: 2px }
-  .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--muted) }
+  .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--faint) }
   section { flex: 1 }
   .chat-info { flex: none }
   .chatbar { gap: 11px }

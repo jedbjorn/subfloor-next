@@ -15,6 +15,8 @@
   let done = $derived(steps.filter(s => s.state === 'done').length)
   let live = $derived(steps.find(s => s.state === 'active'))
   let stopped = $derived(steps.find(s => s.state === 'stopped'))
+  // The line agrees with the row's mark: red where the run stopped, grey where it was cancelled.
+  let halt = $derived(status === 'failed' || status === 'blocked' ? 'stopped' : 'cancelled')
   let running = $derived(status === 'running' && !stopping && !timing.interrupted)
   let current = $derived(!ws.stale && (running || status === 'queued' || live) ? now() : null)
   let wait = $derived(liveWait(timing, current))
@@ -51,7 +53,7 @@
     {/if}
   </div>
   <ProgressLine label="Delivery steps" paused={ws.stale || stopping || waiting || wait.paused}
-    steps={steps.map(step => ({ state: step.state, title: phase(step, units) + ' · ' + step.state }))}
+    steps={steps.map(step => ({ state: step.state === 'stopped' ? halt : step.state, title: phase(step, units) + ' · ' + step.state }))}
     text={done + ' of ' + steps.length + ' steps complete. ' + description}/>
   {#if stopped}
     <!-- Where it stopped is a fact. The row's own status says that it stopped. -->

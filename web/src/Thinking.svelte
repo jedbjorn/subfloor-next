@@ -1,14 +1,13 @@
 <script lang="ts">
   import { Working } from './lib/ui'
 
-  // The agent is thinking: the working mark. On the thinking line (one per chat) the floor band
-  // nods as the light reaches it; in a row (`compact`) it only breathes.
-  let { compact = false }: { compact?: boolean } = $props()
+  // The agent is thinking: the working mark on the thinking line, one per chat. The floor band
+  // nods as the light reaches it. In a row, use `Working` or a `Status`.
 </script>
 
-<Working variant={compact ? 'list' : 'line'} class={['thinking', { compact }]}/>
+<Working variant="line" class="thinking"/>
 
 <style>
   /* On the thinking line the mark keeps the width of the phase icons it trades places with. */
-  :global(.sf-working.thinking:not(.compact)) { margin-inline: 12px }
+  :global(.sf-working.thinking) { margin-inline: 12px }
 </style>
