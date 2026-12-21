@@ -474,13 +474,14 @@ async fn reveal(
 /// Check the stored key with the provider. Allowed for the owner over Serve;
 /// only the outcome is returned, never provider text.
 async fn test(
+    State(app): State<App>,
     (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
     Path(id): Path<Uuid>,
 ) -> Api {
     owner(&login)?;
-    let (status, checked_at) = super::probe::test(vault()?, id, !local)
-        .await
-        .map_err(failure)?;
+    let v = vault()?;
+    scoped(&app, v, id, &login).await?;
+    let (status, checked_at) = super::probe::test(v, id, !local).await.map_err(failure)?;
     Ok(Json(
         json!({"check_status": status, "checked_at": checked_at}),
     ))
