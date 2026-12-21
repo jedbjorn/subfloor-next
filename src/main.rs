@@ -173,6 +173,7 @@ async fn events(
     State(app): State<App>,
     Extension(auth::Operator(login)): Extension<auth::Operator>,
     Extension(auth::LocalConnection(local)): Extension<auth::LocalConnection>,
+    device: Option<Extension<auth::OperatorDevice>>,
     ws: WebSocketUpgrade,
 ) -> Response {
     let mut updates = app.events.subscribe();
@@ -202,7 +203,16 @@ async fn events(
                     Err(broadcast::error::RecvError::Closed) => break,
                     _ => Message::Text("refresh".into()),
                 },
-                _ = tick.tick() => Message::Ping(Default::default()),
+                _ = tick.tick() => {
+                    // An operator device whose tag was removed is disconnected.
+                    if let Some(Extension(auth::OperatorDevice(ip))) = device
+                        && !auth::operator_device(&app.access(), ip).await
+                    {
+                        let _ = socket.send(Message::Text("access-changed".into())).await;
+                        break;
+                    }
+                    Message::Ping(Default::default())
+                }
                 msg = socket.recv() => match msg {
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(Message::Text(text))) if text == "activity" => {

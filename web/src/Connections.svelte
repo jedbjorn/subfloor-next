@@ -18,8 +18,11 @@
   }
   type State = keyof typeof states
   type Serve = {
-    device: { state: State; host: string | null; login: string | null; tagged?: boolean }
-    access: { host: string | null; owner: string; port?: number }
+    device: { state: State; host: string | null; login: string | null; tagged?: boolean; server?: boolean }
+    /** `operators`: devices tagged tag:sf-operator are the owner. Owner `local` means no login. */
+    access: { host: string | null; owner: string; port?: number; operators?: boolean }
+    /** Devices the tailnet reports with tag:sf-operator, read live. */
+    operators?: { name: string; online: boolean }[]
     managed: boolean
     binding: 'connected' | 'missing' | 'in_use' | 'unknown' | 'public'
     command: string
@@ -178,7 +181,8 @@
         <div class="grow">
           <h3>Tailscale Serve</h3>
           {#if serve.access.host}
-            <p>Server owner · {serve.access.owner}</p>
+            {#if serve.access.owner !== 'local'}<p>Server owner · {serve.access.owner}</p>{/if}
+            {#if serve.access.operators}<p>Owner access · devices tagged tag:sf-operator</p>{/if}
             <code>https://{serve.address ?? serve.access.host}/</code>
           {:else if serve.device.host && serve.device.login}
             <p>{serve.address ?? serve.device.host} · {serve.device.login}</p>
@@ -197,6 +201,17 @@
             onclick={() => { error = ''; confirming = true }}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
         {/if}
       </div>
+      {#if serve.access.operators || serve.device.server}
+        <div class="operators" aria-label="Operator devices">
+          <h3>Devices tagged tag:sf-operator</h3>
+          {#if !serve.access.operators}<small>No access until <code>./scripts/subfloor cli tailnet</code> turns it on.</small>{/if}
+          {#each serve.operators ?? [] as device (device.name)}
+            <p class="row"><span class="grow">{device.name}</span><span class={device.online ? 'good' : 'dim'}>{device.online ? 'Online' : 'Offline'}</span></p>
+          {:else}
+            <small>None on the tailnet. Tag your laptop or desktop in Tailscale.</small>
+          {/each}
+        </div>
+      {/if}
       {#if serve.binding === 'public'}
         <p class="warn">Disable public Funnel here before using private Serve.</p>
       {:else if serve.access.host}
@@ -257,6 +272,7 @@
   p, article strong { font-size: 13px }
   h3 + p, small { color: var(--dim); margin-top: 4px }
   .alert, [role=status] { margin-bottom: 14px }
+  .operators { display: grid; gap: 4px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
   .setup { display: grid; gap: 7px; color: var(--soft); padding: 14px; border-radius: 8px; background: var(--bg) }
   code { font-size: 12px; color: var(--accent) }
   @media (max-width: 630px) { article > .grow, .pairing > .grow { flex-basis: max-content } }

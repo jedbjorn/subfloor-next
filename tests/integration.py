@@ -532,7 +532,7 @@ def environments(url, pid, other_pid):
 
 def connections(url):
     status = request("connections")
-    assert status["local"] and status["serve"]["device"] == {"state":"connected","host":HOST,"login":OWNER,"tagged":False}
+    assert status["local"] and status["serve"]["device"] == {"state":"connected","host":HOST,"login":OWNER,"tagged":False,"server":False}
     assert all(status[name]=="connected" for name in ("codex","claude","github"))
     assert not any(word in json.dumps(status) for word in ("other-private","fake-private","sensitive","sample-access-key"))
     assert status["serve"]["binding"]=="missing" and status["serve"]["managed"]
@@ -644,7 +644,7 @@ def pair_serve():
     # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
     wrapper=state/"tailscale"
     wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
-                       f"FIXTURE_LOGINS='{state}/fixture-logins' "
+                       f"FIXTURE_NODES='{state}/fixture-nodes' FIXTURE_LOGINS='{state}/fixture-logins' "
                        f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
     wrapper.chmod(0o700)
     env["SF_TAILSCALE"]=str(wrapper)
@@ -684,6 +684,7 @@ def pair_serve():
     pair_tagged()
     pair_pick()
     pair_beside()
+    pair_operators()
     tunnel_ports()
 
 
@@ -704,13 +705,18 @@ def typed(answers, *args):
         os.close(slave)
 
 
-def visit():
-    """A tailnet visit from a tagged device: Serve sends no login header."""
+def visit(path="/",ip=None,extra=(),host=HOST):
+    """A tailnet visit from a tagged device: Serve sends no login header, only
+    the node's address in X-Forwarded-For. `extra` lists more header lines."""
     conn=http.client.HTTPConnection("localhost",timeout=5)
     conn.sock=socket.socket(socket.AF_UNIX)
     conn.sock.settimeout(5)
     conn.sock.connect(str(state/"serve.sock"))
-    conn.request("GET","/",headers={"host":"localhost","x-forwarded-host":HOST,"x-forwarded-proto":"https"})
+    conn.putrequest("GET",path,skip_host=True,skip_accept_encoding=True)
+    for name,value in [("host","localhost"),("x-forwarded-host",host),("x-forwarded-proto","https"),
+                       *([("x-forwarded-for",ip)] if ip else []),*extra]:
+        conn.putheader(name,value)
+    conn.endheaders()
     res=conn.getresponse()
     body=res.read()
     conn.close()
@@ -722,7 +728,7 @@ def pair_tagged():
     (state/"fixture-tagged").touch()
     try:
         device=request("connections")["serve"]["device"]
-        assert device=={"state":"connected","host":HOST,"login":None,"tagged":True},device
+        assert device=={"state":"connected","host":HOST,"login":None,"tagged":True,"server":False},device
         refused=tailnet()
         assert refused.returncode!=0 and refused.stderr.strip().splitlines()[-1]==(
             "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."),refused
@@ -922,6 +928,118 @@ def pair_beside():
         (state/"fixture-tagged").unlink(missing_ok=True)
         served.unlink(missing_ok=True)
     print("✓ Pairing beside another app's Serve routes takes the next free port, keeps it and never changes theirs",flush=True)
+
+
+def pair_operators():
+    # A tag:sf-server machine gives devices tagged tag:sf-operator owner access.
+    # Serve names the visiting node's address; the server looks up its tags.
+    tagged,nodes=state/"fixture-tagged",state/"fixture-nodes"
+    laptop,desk,ci,v6="100.64.0.7","100.64.0.8","100.64.0.9","fd7a:115c:a1e0::7"
+    operator=["tag:sf-operator"]
+    fleet={laptop:{"name":"laptop","tags":operator},desk:{"name":"desk","tags":operator,"online":False},
+           ci:{"name":"ci","tags":["tag:example"]},v6:{"name":"laptop6","tags":operator},
+           "100.64.0.20":{"name":"elsewhere","tags":operator,"tailnet":"other.ts.net"},
+           "100.64.0.21":{"name":"shared","tags":operator,"sharer":7},
+           "100.64.0.22":{"name":"phone"}}
+    nodes.write_text(json.dumps(fleet))
+    owner=lambda ip,**kw: visit("/api/state",ip,**kw)
+    refused=lambda status: status[0]==403
+    tagged.write_text("tag:example")
+    try:
+        # Without tag:sf-server here the command and the server refuse.
+        no_server=tailnet("--operators","--yes")
+        assert no_server.returncode!=0 and no_server.stderr.strip().splitlines()[-1]==(
+            "Error: Add tag:sf-server to this device in Tailscale, then run this again."),no_server
+        request("connections/serve",{"enable":True,"host":HOST,"operators":True},status=409)
+        assert not (state/"serve.json").exists() and refused(visit("/",laptop))
+        tagged.write_text("tag:sf-server")
+        serve=request("connections")["serve"]
+        assert serve["device"]["server"] and serve["operators"]==[{"name":"desk","online":False},
+            {"name":"elsewhere","online":True},{"name":"laptop","online":True},{"name":"laptop6","online":True},
+            {"name":"shared","online":True}],serve["operators"]
+        unconfirmed=tailnet()
+        assert unconfirmed.returncode!=0 and unconfirmed.stderr.strip().splitlines()[-1]==(
+            f"Error: Run again with --yes to give devices tagged tag:sf-operator full owner access through {HOST}."),unconfirmed
+        paired=tailnet("--yes")
+        assert paired.returncode==0 and paired.stdout.splitlines()==[f"Paired {HOST} with devices tagged tag:sf-operator.",
+            f"Open https://{HOST}","The first visit can take a minute while Tailscale gets a certificate."],paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":"local","host":HOST,"operators":True}
+        assert request("connections")["serve"]["access"]["operators"] is True
+        # Operator devices are the owner, over IPv4 or IPv6 and in the browser.
+        status,kind,body=owner(laptop)
+        assert status==200 and json.loads(body)["is_owner"],body[:300]
+        assert json.loads(owner(v6)[2])["is_owner"]
+        status,kind,body=visit("/",laptop)
+        assert status==200 and kind.startswith("text/html") and b"project access needed" not in body.lower(),status
+        assert owner(laptop,extra=[("origin",f"https://{HOST}")])[0]==200
+        # Everything else stays on the no-access page or is refused.
+        status,kind,body=visit("/",ci)
+        assert status==403 and kind.startswith("text/html") and b"<html" in body.lower(),(status,kind)
+        for ip,extra,host in [(ci,(),HOST),(None,(),HOST),("100.64.0.99",(),HOST),("100.64.0.20",(),HOST),
+                ("100.64.0.21",(),HOST),("100.64.0.22",(),HOST),
+                (laptop,[("x-forwarded-for",laptop)],HOST),(laptop+", "+laptop,(),HOST),(laptop+":443",(),HOST),
+                (laptop,[("tailscale-funnel-request","?1")],HOST),(laptop,[("origin","https://localhost")],HOST),
+                (laptop,(),"other.example.ts.net"),(laptop,(),HOST+":8443"),
+                # Forged identity from a device without the operator tag.
+                (ci,[("x-real-ip",laptop),("forwarded",f"for={laptop}"),("tailscale-user-name","Owner"),
+                     ("tailscale-node","laptop.example.ts.net")],HOST)]:
+            status=owner(ip,extra=extra,host=host)
+            assert status[0]==403,(ip,extra,host,status)
+        request("state",remote="forged@example.test",headers={"x-forwarded-for":laptop},status=403)
+        # A failed lookup refuses.
+        nodes.write_text(json.dumps({**fleet,"fail":True,"100.64.0.10":{"name":"late","tags":operator}}))
+        assert refused(owner("100.64.0.10"))
+        # Removing the tag refuses the device once the short lookup cache expires.
+        nodes.write_text(json.dumps({**fleet,laptop:{"name":"laptop","tags":["tag:example"]}}))
+        time.sleep(21)
+        assert refused(owner(laptop)) and refused(visit("/",laptop))
+        nodes.write_text(json.dumps(fleet))
+        assert tailnet().stdout.splitlines()==[f"Open https://{HOST}"]
+        kept=tailnet("--no-operators")
+        assert kept.returncode!=0 and f"Already paired: devices tagged tag:sf-operator through {HOST}. Run with --off first" in kept.stderr,kept
+        # --off removes it.
+        off=tailnet("--off")
+        assert off.returncode==0 and not (state/"serve.json").exists(),off
+        assert refused(owner(v6))
+        # A login pairing alone leaves operator devices out; the login works as before.
+        login=tailnet("--no-operators","--owner",OWNER,"--yes")
+        assert login.returncode==0 and login.stdout.splitlines()[0]==f"Paired {HOST} with {OWNER}.",login
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST}
+        assert refused(owner(v6)) and request("state",remote=OWNER)["user"]==OWNER
+        request("connections/serve",{"enable":False,"host":HOST})
+        # Both together: the operator question, then the named login.
+        both=tailnet("--owner",OWNER,"--yes")
+        assert both.returncode==0 and both.stdout.splitlines()[0]==(
+            f"Paired {HOST} with {OWNER} and devices tagged tag:sf-operator."),both
+        assert json.loads((state/"serve.json").read_text())=={"owner":OWNER,"host":HOST,"operators":True}
+        assert json.loads(owner(v6)[2])["is_owner"] and request("state",remote=OWNER)["user"]==OWNER
+        stop()
+        launch()
+        assert json.loads(owner(v6)[2])["is_owner"]
+        assert tailnet("--off").returncode==0 and refused(owner(v6))
+        # At a terminal: the operator question first, then an optional login picked from the tailnet's.
+        names=state/"fixture-logins"
+        names.write_text("tester@example.com\n")
+        both=typed("y\ny\ny\n")
+        assert both.returncode==0 and both.stdout.startswith(
+            f"Give devices tagged tag:sf-operator full owner access through {HOST}? [y/N] "
+            "Also give a Tailscale login access, for a phone? [y/N] "
+            f"Give tester@example.com full owner access through {HOST}? [y/N] "
+            f"Paired {HOST} with tester@example.com and devices tagged tag:sf-operator.\n"),both
+        assert tailnet("--off").returncode==0
+        alone=typed("y\nn\n")
+        assert alone.returncode==0 and f"Paired {HOST} with devices tagged tag:sf-operator.\n" in alone.stdout,alone
+        assert tailnet("--off").returncode==0
+        names.unlink()
+        neither=typed("n\n")
+        assert neither.returncode!=0 and not (state/"serve.json").exists() and neither.stderr.strip().splitlines()[-1]==(
+            "Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."),neither
+    finally:
+        tagged.unlink(missing_ok=True)
+        nodes.unlink(missing_ok=True)
+        (state/"fixture-logins").unlink(missing_ok=True)
+        (state/"fixture-serve").unlink(missing_ok=True)
+    print("✓ Operator-tagged devices are the owner only on a tag:sf-server pairing; others, forgeries and failed lookups are refused",flush=True)
 
 
 def tunnel_ports():
