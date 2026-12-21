@@ -378,6 +378,29 @@ struct Device {
     tagged: bool,
     /// Carries tag:sf-server, so it may give operator devices access.
     server: bool,
+    /// Tailnet users with a device of their own, for a tagged server's owner to pick from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    logins: Vec<String>,
+}
+
+/// The distinct logins of users who own at least one untagged device. Tagged
+/// devices belong to a pseudo user without a login, so they never count.
+fn logins(info: &Value) -> Vec<String> {
+    let peers = info["Peer"]
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.values());
+    let mut found: Vec<String> = std::iter::once(&info["Self"])
+        .chain(peers)
+        .filter(|device| !device["Tags"].as_array().is_some_and(|t| !t.is_empty()))
+        .filter_map(|device| device["UserID"].as_u64())
+        .filter_map(|id| info["User"][id.to_string()]["LoginName"].as_str())
+        .filter(|login| valid_login(login))
+        .map(String::from)
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 fn identity(info: &Value) -> Device {
@@ -411,6 +434,9 @@ fn identity(info: &Value) -> Device {
             .as_str()
             .filter(|s| valid_login(s))
             .map(String::from);
+    }
+    if device.tagged {
+        device.logins = logins(info);
     }
     device
 }
@@ -889,7 +915,7 @@ async fn open(
 
 #[cfg(test)]
 mod tests {
-    use super::{choose, claude_expiry, listeners, used};
+    use super::{choose, claude_expiry, listeners, logins, used};
     use serde_json::json;
 
     const SOCK: &str = "unix:/state/serve.sock";
@@ -983,5 +1009,29 @@ mod tests {
         ] {
             assert_eq!(at(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn lists_only_users_with_an_untagged_device() {
+        let info = serde_json::json!({
+            "Self": {"UserID": 1, "Tags": ["tag:server"]},
+            "Peer": {
+                "a": {"UserID": 2},
+                "b": {"UserID": 2, "Tags": []},
+                "c": {"UserID": 3},
+                "d": {"UserID": 4, "Tags": ["tag:server"]},
+                "e": {"UserID": 5},
+                "f": {"UserID": 9}
+            },
+            "User": {
+                "1": {"LoginName": "tagged-devices"},
+                "2": {"LoginName": "tester@example.com"},
+                "3": {"LoginName": "second@example.com"},
+                "4": {"LoginName": "tagged-only@example.com"},
+                "5": {"LoginName": "not a login@example.com"}
+            }
+        });
+        assert_eq!(logins(&info), ["second@example.com", "tester@example.com"]);
+        assert!(logins(&serde_json::json!({"Self": {"UserID": 1}})).is_empty());
     }
 }

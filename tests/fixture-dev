@@ -16,17 +16,24 @@ if args==["status","--json"]:
     # a file listing this device's tags (none listed: one unrelated tag).
     tagged=Path(os.environ.get("FIXTURE_TAGGED","/nonexistent"))
     tags=(tagged.read_text().split() or ["tag:example"]) if tagged.exists() else []
+    # FIXTURE_LOGINS names a file with one tailnet user login per line (none: no such users).
+    named=Path(os.environ.get("FIXTURE_LOGINS","/nonexistent"))
+    logins=named.read_text().split() if named.exists() else []
+    users={str(200+n):{"LoginName":login} for n,login in enumerate(logins)}
+    owned={f"user{n}":{"HostName":f"laptop{n}","UserID":200+n,"OS":"linux","Online":True} for n in range(len(logins))}
     print(json.dumps({"BackendState":"Running",
         "Self":{"UserID":42,"DNSName":"subfloor.example.ts.net.",**({"Tags":tags} if tags else {})},
-        "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"}},
+        "User":{"42":{"LoginName":"admin@example.test"},"99":{"LoginName":"other-private-user"},
+                "77":{"LoginName":"tagged-devices"},**users},
         "Peer":{
-        "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-dev"],"Online":True},
-        "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-dev"],"Online":True},
-        "other":{"HostName":"other-private-device","Online":True},
+        "dev":{"HostName":"devbox","DNSName":"devbox.example.ts.net.","OS":"linux","Tags":["tag:sf-dev"],"Online":True,"UserID":77},
+        "protected":{"HostName":"release","OS":"linux","Tags":["tag:sf-prod","tag:sf-dev"],"Online":True,"UserID":77},
+        "other":{"HostName":"other-private-device","Online":True,"UserID":99},
         "off":{"HostName":"asleep","Online":False},
         **{ip:{"HostName":n["name"],"DNSName":f"{n['name']}.{n.get('tailnet','example.ts.net')}.",
-               "OS":"linux","TailscaleIPs":[ip],"Online":n.get("online",True),**({"Tags":n["tags"]} if n.get("tags") else {})}
+               "OS":"linux","TailscaleIPs":[ip],"Online":n.get("online",True),**({"UserID":77} if n.get("tags") else {}),**({"Tags":n["tags"]} if n.get("tags") else {})}
            for ip,n in nodes.items() if ip!="fail"},
+        **owned,
     }}))
 elif args[:2]==["whois","--json"] and len(args)==3:
     node=nodes.get(args[2])

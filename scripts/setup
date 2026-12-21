@@ -376,8 +376,8 @@ print(host + (f":{port}" if host and port != 443 else ""))' "$SF_STATE/serve.jso
                 say "Subfloor is running. From your tailnet: https://$paired"
             else
                 say "Subfloor is running on this server only."
-                say "This device is tagged. To open it from your tailnet, run with your Tailscale login:"
-                say "  ./scripts/subfloor cli tailnet --owner YOUR_LOGIN"
+                say "This device is tagged. To open it from your tailnet, run:"
+                say "  ./scripts/subfloor cli tailnet"
             fi ;;
         *)
             say "Subfloor is running at $address on this machine only."

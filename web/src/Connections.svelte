@@ -187,12 +187,9 @@
           {:else if serve.device.host && serve.device.login}
             <p>{serve.address ?? serve.device.host} · {serve.device.login}</p>
             <small>Pairing grants full server owner access.</small>
-          {:else if serve.device.server}
-            <p>Server · run on it:</p>
-            <code>./scripts/subfloor cli tailnet</code>
           {:else if serve.device.tagged}
             <p>Tagged server · run on it:</p>
-            <code>./scripts/subfloor cli tailnet --owner YOUR_LOGIN</code>
+            <code>./scripts/subfloor cli tailnet</code>
           {:else}
             <p>Pair an untagged host with a user login and full device name.</p>
           {/if}

@@ -2,10 +2,11 @@
 //! socket, from the terminal. The server runs the same pairing checks as the
 //! app's Pair Tailscale button: this only reads the signed-in device from the
 //! server, asks the owner to confirm it and posts it back. A tagged device has
-//! no user login, so the owner names theirs with --owner; only this local
-//! connection can do that, and the server stores it like any other pairing.
-//! On a machine tagged tag:sf-server it first offers owner access to devices
-//! tagged tag:sf-operator; a login is then optional, for a phone.
+//! no user login, so the owner picks theirs from the tailnet's users (or names
+//! it with --owner); only this local connection can do that, and the server
+//! stores it like any other pairing. On a machine tagged tag:sf-server it first
+//! offers owner access to devices tagged tag:sf-operator; a login is then
+//! optional, for a phone.
 //! When another app already uses HTTPS 443, Serve gets another port and every
 //! other route stays exactly as it was.
 use super::{Client, Context, Result, Value, json, request};
@@ -22,7 +23,7 @@ pub(super) struct Command {
     /// Confirm without asking: give this login full owner access
     #[arg(long, short)]
     yes: bool,
-    /// Your Tailscale login, for a tagged server (it has no login of its own)
+    /// Your Tailscale login, for a tagged server (listed to pick from when left out)
     #[arg(long, value_name = "LOGIN", conflicts_with = "off")]
     owner: Option<String>,
     /// HTTPS port for Serve (default: 443, or the first free one if 443 is in use)
@@ -95,9 +96,7 @@ async fn serve_state(client: &Client, base: &str) -> Result<Value> {
 fn ask(question: &str) -> Result<bool> {
     print!("{question} [y/N] ");
     std::io::stdout().flush()?;
-    let mut reply = String::new();
-    std::io::stdin().read_line(&mut reply)?;
-    Ok(reply.trim_start().starts_with(['y', 'Y']))
+    Ok(read_line()?.trim_start().starts_with(['y', 'Y']))
 }
 
 fn confirm(address: &str, login: &str) -> Result<()> {
@@ -108,6 +107,47 @@ fn confirm(address: &str, login: &str) -> Result<()> {
         "Stopped. Nothing changed."
     );
     Ok(())
+}
+
+fn read_line() -> Result<String> {
+    let mut reply = String::new();
+    std::io::stdin().read_line(&mut reply)?;
+    Ok(reply)
+}
+
+/// The tailnet's logins as the server found them, in the order it sent.
+fn listed(device: &Value) -> Vec<String> {
+    device["logins"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|login| valid_login(login))
+        .map(String::from)
+        .collect()
+}
+
+/// One login picks itself (the confirmation follows); several are numbered.
+fn pick(logins: &[String]) -> Result<String> {
+    if let [only] = logins {
+        return Ok(only.clone());
+    }
+    for (n, login) in logins.iter().enumerate() {
+        println!("  {}) {login}", n + 1);
+    }
+    print!("Which login is yours? [1-{}] ", logins.len());
+    std::io::stdout().flush()?;
+    let chosen = read_line()?
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| logins.get(n.checked_sub(1)?));
+    chosen.cloned().with_context(|| {
+        format!(
+            "Choose a number from 1 to {}. Nothing changed.",
+            logins.len()
+        )
+    })
 }
 
 /// Runs one `tailscale serve` command; a refusal names the command to retry
@@ -184,12 +224,9 @@ impl Command {
             }
             return Ok(());
         }
-        if let Some(owner) = &self.owner {
-            ensure!(
-                valid_login(owner),
-                "Use your Tailscale login, such as name@example.com."
-            );
-        }
+        // A placeholder or typo is not an error when the tailnet can list the logins.
+        let named = self.owner.clone().filter(|owner| valid_login(owner));
+        let misnamed = self.owner.is_some() && named.is_none();
         let device = &serve["device"];
         match device["state"].as_str().unwrap_or("") {
             "connected" => {}
@@ -222,18 +259,27 @@ impl Command {
             .map(|ports| ports.iter().filter_map(port).collect())
             .unwrap_or_default();
         let tagged = device["tagged"] == true;
-        let login = match (device["login"].as_str(), &self.owner) {
+        let logins = listed(device);
+        let pairing = paired != Some(host.as_str());
+        let mut pick_one = false;
+        let login = match (device["login"].as_str(), &named) {
+            _ if misnamed && !(tagged && pairing && !logins.is_empty()) => {
+                bail!("Use your Tailscale login, such as name@example.com.")
+            }
             (Some(own), Some(named)) if own != named => {
                 bail!("This device is signed in as {own}. Run again without --owner.")
             }
             (Some(own), _) => Some(own.to_owned()),
             (None, Some(named)) if tagged => Some(named.clone()),
             // Restarting or rerouting an existing pairing needs no login.
-            (None, None) if tagged && paired == Some(host.as_str()) => {
-                stored_login.map(String::from)
+            (None, None) if tagged && !pairing => stored_login.map(String::from),
+            // Picked from the tailnet's logins below; optional when operator devices get access.
+            (None, None)
+                if tagged && (!logins.is_empty() || (server && operators != Some(false))) =>
+            {
+                pick_one = !logins.is_empty();
+                None
             }
-            // A server can give access to operator devices alone.
-            (None, None) if server && operators != Some(false) => None,
             (None, None) if tagged => {
                 bail!(
                     "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
@@ -275,29 +321,56 @@ impl Command {
                 };
                 port = Some(chosen);
                 let address = address(&host, chosen);
+                let terminal = std::io::stdin().is_terminal();
+                // Without a terminal every choice comes from the flags.
+                let decided = match operators {
+                    Some(choice) => Some(choice),
+                    None if !server => Some(false),
+                    None if self.yes => Some(true),
+                    None => None,
+                };
+                ensure!(
+                    decided.is_some() || terminal,
+                    "Run again with --yes to give devices tagged {OPERATOR_TAG} full owner access through {address}."
+                );
+                if pick_one && decided == Some(false) && !terminal {
+                    let port = self
+                        .port
+                        .map(|p| format!(" --port {p}"))
+                        .unwrap_or_default();
+                    let commands = logins.iter().map(|login| {
+                        format!("  ./scripts/subfloor cli tailnet --owner {login}{port} --yes")
+                    });
+                    bail!(
+                        "Tailnet logins: {}.\nTo give one full owner access, run:\n{}",
+                        logins.join(", "),
+                        commands.collect::<Vec<_>>().join("\n")
+                    )
+                }
                 if chosen != 443 && used.contains(&443) {
                     println!("Port 443 is in use here, so Subfloor will use https://{address}");
                 }
-                let terminal = std::io::stdin().is_terminal();
-                let operators = match operators {
+                let operators = match decided {
                     Some(choice) => choice,
-                    None if !server => false,
-                    None if self.yes => true,
-                    None => {
-                        ensure!(
-                            terminal,
-                            "Run again with --yes to give devices tagged {OPERATOR_TAG} full owner access through {address}."
-                        );
-                        ask(&format!(
-                            "Give devices tagged {OPERATOR_TAG} full owner access through {address}?"
-                        ))?
-                    }
+                    None => ask(&format!(
+                        "Give devices tagged {OPERATOR_TAG} full owner access through {address}?"
+                    ))?,
                 };
+                let mut login = login;
+                let picked = pick_one
+                    && (!operators
+                        || (terminal
+                            && !self.yes
+                            && ask("Also give a Tailscale login access, for a phone?")?));
+                if picked {
+                    login = Some(pick(&logins)?);
+                }
                 match &login {
                     None if !operators => bail!(
                         "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
                     ),
-                    Some(login) if !self.yes => {
+                    // A login picked from a list is always confirmed, even with --yes.
+                    Some(login) if !self.yes || picked => {
                         ensure!(
                             terminal,
                             "Run again with --yes to give {login} full owner access through {address}."
