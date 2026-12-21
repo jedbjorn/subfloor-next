@@ -456,7 +456,8 @@ env -0 > "$HOME/client-env"''')
     state = home / "state one"
     other = home / "state two"
     first = dict(PATH=str(home) + os.pathsep + os.environ["PATH"], HOME=str(home),
-                 SF_PORT=port(), SF_STATE=str(state), SF_CODEX="/bin/false", SF_CLAUDE="/bin/false")
+                 SF_PORT=port(), SF_STATE=str(state), SF_CODEX="/bin/false", SF_CLAUDE="/bin/false",
+                 SF_SCRATCH_SERVER="1")
     second = dict(first, SF_PORT=port(first["SF_PORT"]), SF_STATE=str(other))
     pidfile = state / "subfloord.pid"
     database = state / "postgres/postmaster.pid"

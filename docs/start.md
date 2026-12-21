@@ -99,6 +99,8 @@ For browser use, run `./scripts/subfloor start` and open the printed address, no
 
 ### Updating an existing Subfloor Next installation
 
+From this version on, run `./scripts/subfloor update` in the install, or choose **Update** in **Admin → Server**. It keeps the server running while it prepares the new version, then backs up the database, restarts on the same ports and pairing and undoes the update if the new version does not answer. Add `--when-idle` to wait for running work. The steps below are for an install that predates the update command, or a separate `SF_DATABASE_URL`.
+
 Keep the original host account, state, port, database settings and repository paths. Keep each independent local server on its own `SF_STATE` and `SF_PORT`.
 
 1. Save drafts and let work finish across all logins. Extract the new archive to a permanent directory and run `./scripts/subfloor install` there. It checks for the running app, stops the matching idle services and updates Applications. If work is pending, wait and retry. If the installer can’t verify the instance, follow its instructions. For a foreground `serve` process or a separate database, stop the host yourself when idle. Install leaves external databases alone.

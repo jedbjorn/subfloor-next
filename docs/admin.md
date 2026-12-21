@@ -71,6 +71,10 @@ A warning means that less than one maximum-size publication fits in the remainin
 
 A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.
 
+## Update this server
+
+**Admin → Server** shows the running version and when it last checked for a newer one. The server checks once a day; choose **Check now** to ask again. When a newer version exists, the Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
+
 ## Choose a dev environment
 
 The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.

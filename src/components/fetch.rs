@@ -58,8 +58,8 @@ pub const PLAYWRIGHT: Hosts = Hosts {
         ),
     ],
 };
-const MAX_JSON: u64 = 1 << 20;
-const MAX_SUMS: u64 = 16 * 1024;
+pub(crate) const MAX_JSON: u64 = 1 << 20;
+pub(crate) const MAX_SUMS: u64 = 16 * 1024;
 const MAX_HOPS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +156,19 @@ struct Asset {
 
 /// GitHub's record of the uploaded file: its size and SHA-256.
 pub fn asset(body: &[u8], version: Version, file: &str) -> Result<(u64, String), Problem> {
+    release_asset(body, &version.tag(), false, file)
+}
+
+/// The same record for an exact tag. Pre-releases count only when asked
+/// for (the server's own alpha line is published as pre-releases).
+pub fn release_asset(
+    body: &[u8],
+    tag: &str,
+    prerelease: bool,
+    file: &str,
+) -> Result<(u64, String), Problem> {
     let release: Release = serde_json::from_slice(body).map_err(|_| Problem::Invalid)?;
-    if release.tag_name != version.tag() || release.draft || release.prerelease {
+    if release.tag_name != tag || release.draft || (release.prerelease && !prerelease) {
         return Err(Problem::Invalid);
     }
     let mut found = release.assets.iter().filter(|a| a.name == file);
@@ -236,7 +247,16 @@ pub fn cache_path(state: &Path, c: &Component, version: Version) -> PathBuf {
 
 impl Upstream {
     pub fn new() -> anyhow::Result<Self> {
-        let origin = std::env::var("SF_COMPONENTS_UPSTREAM")
+        Self::with("SF_COMPONENTS_UPSTREAM", "subfloor-components")
+    }
+
+    /// The server's own releases: the same rules, its own test variable.
+    pub fn for_updates() -> anyhow::Result<Self> {
+        Self::with("SF_UPDATES_UPSTREAM", "subfloor-updates")
+    }
+
+    fn with(variable: &str, agent: &'static str) -> anyhow::Result<Self> {
+        let origin = std::env::var(variable)
             .ok()
             .and_then(|raw| crate::vault::providers::loopback_origin(&raw));
         let client = reqwest::Client::builder()
@@ -245,13 +265,13 @@ impl Upstream {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .referer(false)
-            .user_agent("subfloor-components")
+            .user_agent(agent)
             .connect_timeout(Duration::from_secs(10))
             .build()?;
         Ok(Self { client, origin })
     }
 
-    pub(super) fn url(&self, host: &str, path: &str) -> String {
+    pub(crate) fn url(&self, host: &str, path: &str) -> String {
         match &self.origin {
             Some(o) => format!("{o}{path}"),
             None => format!("https://{host}{path}"),
@@ -308,7 +328,7 @@ impl Upstream {
         Err(Problem::Invalid)
     }
 
-    pub(super) async fn bytes(
+    pub(crate) async fn bytes(
         &self,
         url: String,
         cap: u64,
@@ -425,7 +445,7 @@ impl Upstream {
         })
     }
 
-    pub(super) async fn save(
+    pub(crate) async fn save(
         &self,
         url: String,
         cap: u64,

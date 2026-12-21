@@ -16,6 +16,7 @@ mod github;
 mod harness_updates;
 mod helpers;
 mod history;
+mod instance;
 mod jobs;
 mod labels;
 mod legacy;
@@ -32,6 +33,7 @@ mod questions;
 mod report;
 mod research;
 mod runner;
+mod server_update;
 mod sharing;
 mod skills;
 mod steering;
@@ -279,6 +281,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(outputs::routes())
         .merge(planning::routes())
         .merge(research::routes())
+        .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(vault::routes())
@@ -360,12 +363,18 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some(runner::opencode::forward::ARG) {
         std::process::exit(runner::opencode::forward::main(&args[1..]));
     }
+    // scripts/subfloor update checks and downloads releases through this.
+    if args.first().map(String::as_str) == Some("release") {
+        std::process::exit(server_update::release::main(&args[1..]));
+    }
     daemon()
 }
 
 #[tokio::main(worker_threads = 2)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
+    // Before anything can replace the executable on disk.
+    server_update::install::detect();
     runner::opencode::settle(&mut cfg);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
@@ -388,10 +397,9 @@ async fn daemon() -> Result<()> {
         cfg.state.metadata()?.permissions().mode() & 0o077 == 0,
         "SF_STATE must be a private directory (mode 0700)"
     );
+    // One server per computer, claimed before any port or the database.
+    let _claim = instance::claim(&cfg.state)?;
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
-    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
-    let serve = proxy_listener(&cfg).await?;
-    connections::set_proxy_port(serve.local_addr()?.port());
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
     let db = PgPoolOptions::new()
@@ -400,6 +408,7 @@ async fn daemon() -> Result<()> {
         .connect(&url)
         .await
         .context("PostgreSQL connection failed")?;
+    // Under the claim, the lock keeps a second server off the same data.
     let mut lock = db.acquire().await?.detach();
     ensure!(
         sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(1820103370)")
@@ -407,6 +416,9 @@ async fn daemon() -> Result<()> {
             .await?,
         "another Subfloor daemon controls this database"
     );
+    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
+    let serve = proxy_listener(&cfg).await?;
+    connections::set_proxy_port(serve.local_addr()?.port());
     sqlx::migrate!().run(&db).await?;
     components::seed(&db, &cfg.state).await?;
     // Sandboxes bind this copy, so rebuilding the checkout under a running
@@ -450,6 +462,7 @@ async fn daemon() -> Result<()> {
     harness_updates::recover(&app).await?;
     maintenance::events::recover(&app).await?;
     maintenance::notify::recover(&app).await?;
+    server_update::recover(&app).await;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let (shutdown, mut stop) = watch::channel(false);
     {
@@ -469,6 +482,7 @@ async fn daemon() -> Result<()> {
     let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
+    tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

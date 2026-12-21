@@ -751,6 +751,12 @@ def pair_serve():
     # The stored proxy port survives a restart.
     assert proxy_port()==proxy
     assert request("state",remote=OWNER)["user"]==OWNER
+    # A second server on the same state names the running one, before taking any port.
+    for extra in ({},{"SF_PORT":"0"}):
+        twin=subprocess.run(["scripts/subfloor","serve"],env={**env,**extra},text=True,capture_output=True,timeout=60)
+        assert twin.returncode!=0 and "Subfloor is already running on this computer." in twin.stderr,twin
+        assert "Another program" not in twin.stderr and "in use" not in twin.stderr,twin
+    assert proxy_port()==proxy and request("state",remote=OWNER)["user"]==OWNER
     request("connections/serve",{**pairing,"enable":False},remote=OWNER,status=403)
     # A paired server whose proxy port another program took refuses to start.
     stop()
@@ -1983,6 +1989,8 @@ def exercise(root):
     check_retries()
     check_context()
     revoke(url)
+    import one_server
+    one_server.exercise()
     pair_serve()
 
 
@@ -2001,6 +2009,17 @@ def provider_check(root):
 
 
 if __name__=="__main__":
+    if "--one-server" in sys.argv:
+        import one_server
+        one_server.exercise()
+        sys.exit(0)
+    if "--update" in sys.argv:
+        if len(sys.argv) != 2:
+            sys.exit("Run the update fixture separately.")
+        # Its own disposable installs, servers and fake release host.
+        import update
+        update.check()
+        sys.exit(0)
     setup_test = "--setup" in sys.argv
     if setup_test:
         if len(sys.argv) != 2:
@@ -2114,6 +2133,8 @@ if __name__=="__main__":
         env={k:v for k,v in os.environ.items() if not k.startswith(("SF_","PG","DATABASE_URL"))}
         env.update(SF_PORT=str(port),SF_STATE=str(state),SF_CODEX=str(ROOT/"tests/fixture-codex"),
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
+        # A scratch server beside the operator's own: it claims its state, not the computer.
+        env["SF_SCRATCH_SERVER"]="1"
         # Never the operator's own OpenCode: fixtures that need one configure it.
         env["SF_OPENCODE"]="off"
         # Never the operator's real Claude config: the fixture login state lives here.
@@ -2131,6 +2152,8 @@ if __name__=="__main__":
         # Add-on downloads never leave this machine: a closed loopback port
         # unless a fixture serves fake releases (--components, --browser-pack).
         env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
+        # Update checks, too: never a real release list or remote.
+        env["SF_UPDATES_UPSTREAM"]="http://127.0.0.1:9"
         if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
             import testbox
             testbox.install(sys.modules[__name__])

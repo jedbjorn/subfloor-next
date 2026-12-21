@@ -217,7 +217,8 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         assert result["base"] in prompt and result["tree"]==json.loads(prompt.splitlines()[-1])["tree"]
         tools = {t.get("name") for t in initial["tools"]}
         if provider=="claude":
-            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep"},tools
+            # REV reads the project and the manual; no research, questions or writes.
+            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs"},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])

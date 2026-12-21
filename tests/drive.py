@@ -394,7 +394,7 @@ def exercise(h, project):
     # A second host must lose the lock before it can sweep a live review.
     second = subprocess.run(["scripts/subfloor", "serve"], env={**h.env, "SF_PORT": "0"},
                             capture_output=True, timeout=10)
-    assert second.returncode and b"another Subfloor daemon" in second.stderr
+    assert second.returncode and b"Subfloor is already running on this computer." in second.stderr
     assert staged.read_bytes() == base64.b64decode(png)
     row = interrupt(turn, staged)
     proof, = active["delivery"]["rounds"][0]["drive"]["proofs"]

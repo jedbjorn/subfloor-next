@@ -9,12 +9,14 @@
 #   1 any other issue                       4 needs root (sudo missing or refused)
 #   2 unknown option                        5 a dependency could not be installed
 #   6 build failed   7 could not start      8 not connected to Tailscale
+# scripts/subfloor update passes --build-only: dependencies and the build
+# only, with a running server left as it is (update restarts it itself).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Tests point this at a fake filesystem root (os-release, Bubblewrap).
 root=${SF_SETUP_ROOT:-}
 usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]'
-yes=false dry=false desktop=auto tailnet=true operator_user=true
+yes=false dry=false desktop=auto tailnet=true operator_user=true build_only=false
 pair=()
 while (( $# )); do
     case $1 in
@@ -24,6 +26,7 @@ while (( $# )); do
         --desktop) desktop=true ;;
         --no-tailnet) tailnet=false ;;
         --no-tailscale-operator) operator_user=false ;;
+        --build-only) build_only=true tailnet=false ;;
         --operators|--no-operators|--no-owner) pair+=("$1") ;;
         --owner|--port)
             (( $# > 1 )) || { echo "$usage" >&2; exit 2; }
@@ -351,7 +354,7 @@ if "$source_tree"; then
         if "$desktop"; then say "Will build the web app, host and desktop app."; else say "Will build the web app and host."; fi
         if service_up; then say "Will stop the running older build, then start the new one."; fi
     elif [[ -n $stale ]]; then
-        if service_up; then
+        if ! "$build_only" && service_up; then
             # Only scripts/subfloor stop decides what is this checkout's own service.
             if now=$(scripts/subfloor status 2>/dev/null); then say "$now"; fi
             say "That is an older build. Replacing it interrupts running work."
@@ -402,6 +405,10 @@ if "$source_tree"; then
         say "Built in $(elapsed "$started")."
         changed=true
     fi
+fi
+if "$build_only"; then
+    if "$dry"; then say "Dry run: nothing changed."; elif ! "$changed"; then say "Already built."; fi
+    exit 0
 fi
 
 if "$desktop"; then
