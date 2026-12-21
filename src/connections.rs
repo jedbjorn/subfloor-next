@@ -1026,10 +1026,16 @@ mod tests {
     fn serve_port_is_443_when_free_then_the_next_free_one_upward() {
         let other = "http://127.0.0.1:3000";
         assert_eq!(choose(&json!({}), HOST, &ours(), &[]), Some(443));
-        assert_eq!(choose(&web(&[(8804, other)]), HOST, &ours(), &[]), Some(443));
+        assert_eq!(
+            choose(&web(&[(8804, other)]), HOST, &ours(), &[]),
+            Some(443)
+        );
         // 443 in use: the first free port from 39443. A port is skipped only
         // because something uses it.
-        assert_eq!(choose(&web(&[(443, other)]), HOST, &ours(), &[]), Some(39443));
+        assert_eq!(
+            choose(&web(&[(443, other)]), HOST, &ours(), &[]),
+            Some(39443)
+        );
         assert_eq!(choose(&json!({}), HOST, &ours(), &[443]), Some(39443));
         let taken = web(&[(443, other), (39443, other), (8804, other)]);
         assert_eq!(choose(&taken, HOST, &ours(), &[]), Some(39444));

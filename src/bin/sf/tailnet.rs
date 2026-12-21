@@ -217,9 +217,14 @@ fn root() -> bool {
 /// Tailscale refuses Serve changes from a user who is not its operator.
 fn denied(said: &str) -> bool {
     let said = said.to_ascii_lowercase();
-    ["access denied", "must be root", "permission denied", "unauthorized"]
-        .iter()
-        .any(|word| said.contains(word))
+    [
+        "access denied",
+        "must be root",
+        "permission denied",
+        "unauthorized",
+    ]
+    .iter()
+    .any(|word| said.contains(word))
 }
 
 /// Runs `tailscale ARGS`, returning its exit status and everything it said.
@@ -259,7 +264,9 @@ async fn run(sudo: bool, args: &[String]) -> Result<(bool, String)> {
     let wait = Duration::from_secs(if sudo && terminal { 180 } else { 20 });
     let out = tokio::time::timeout(wait, child.wait_with_output())
         .await
-        .map_err(|_| anyhow::anyhow!("Tailscale did not answer. Run `tailscale serve status`."))??;
+        .map_err(|_| {
+            anyhow::anyhow!("Tailscale did not answer. Run `tailscale serve status`.")
+        })??;
     let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
     Ok((out.status.success(), said))
 }
@@ -287,10 +294,7 @@ async fn change(args: &[String], left: &str, again: bool) -> Result<()> {
         return Ok(());
     }
     let then = if again { ", then run this again" } else { "" };
-    if let Some(why) = said
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("sudo: "))
-    {
+    if let Some(why) = said.lines().find_map(|l| l.trim().strip_prefix("sudo: ")) {
         return Err(Stop::Root(format!(
             "sudo refused ({why}), so {left}: run `sudo {line}` yourself{then}."
         ))
@@ -568,14 +572,12 @@ impl Command {
                     None => println!("Will pair {address} with {who}."),
                 }
             } else {
-                let saved = request(
-                    client
-                        .post(format!("{base}/connections/serve"))
-                        .json(&json!({
-                            "enable":true,"host":host,"login":login.as_deref().unwrap_or(""),
-                            "port":chosen,"operators":operators
-                        })),
-                )
+                let saved = request(client.post(format!("{base}/connections/serve")).json(
+                    &json!({
+                        "enable":true,"host":host,"login":login.as_deref().unwrap_or(""),
+                        "port":chosen,"operators":operators
+                    }),
+                ))
                 .await;
                 if let Err(error) = saved {
                     if routed {
