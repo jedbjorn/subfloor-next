@@ -391,3 +391,5 @@ def check(host, project, fresh, root):
     assert checkout() == before
     assert not list(root.rglob("*.md"))
     print("✓ Moved dirty checkout and archive unchanged, proposal acceptance, no undo after sharing, tampering, links or chat")
+    import legacy_bulk
+    legacy_bulk.check(host, root)

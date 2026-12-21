@@ -118,6 +118,27 @@ def fixture(path):
         ])
 
 
+def scaled_fixture(path, decisions=340, lists=135, flags=200):
+    """The base backup plus a pile like a long-lived v1 project: hundreds of
+    one-at-a-time decisions, task checklists that bury the documents, many flags."""
+    fixture(path)
+    with sqlite3.connect(path) as con:
+        con.executemany(
+            "INSERT INTO shell_decisions(decision_id,decision,rationale,priority,feature_id) VALUES(?,?,?,'M',?)",
+            [(n, f"Bulk ruling {n}: keep module {n} small.", f"Reason {n}.", 1 + n % 2)
+             for n in range(5, 5 + decisions)])
+        con.executemany(
+            "INSERT INTO documents(document_id,feature_id,kind,seq,title,body) VALUES(?,?,'doc',?,?,?)",
+            [(100 + n, 1, 10 + n, f"Plan {n}", f"# Plan {n}\n") for n in range(lists)])
+        con.executemany(
+            "INSERT INTO spec_tasks(task_id,feature_id,document_id,seq,title,description,status) VALUES(?,?,?,1,?,?,?)",
+            [(100 + n, 1, 100 + n, f"Task {n}", "Do it.", "pending" if n % 3 else "done") for n in range(lists)])
+        con.executemany(
+            "INSERT INTO flags(flag_id,display_name,description,priority,feature_id,resolved,resolved_date) VALUES(?,?,?,?,?,?,?)",
+            [(10 + n, f"Bulk flag {n}", "Check it.", "Low", 1, n % 3 != 0, "2025-01-05" if n % 3 else None)
+             for n in range(flags)])
+
+
 def invoke(backup, *args):
     return subprocess.run([str(EXPORT), str(backup), *map(str, args)], capture_output=True, text=True, timeout=30)
 

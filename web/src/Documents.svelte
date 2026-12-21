@@ -26,11 +26,16 @@
   let edit = $state.raw<{ doc: SavedDoc; restore?: SavedDoc }>()
   let panel = $state.raw<{ doc: SavedDoc; launch: boolean }>()
   let converter = $state(false)
-  let filtered = $derived(docs.filter(d => {
+  let tasks = $state(false)
+  let matching = $derived(docs.filter(d => {
     if (kind === 'retired') return d.retired
     if (kind === 'frozen') return d.frozen
     return !d.retired && (kind === 'all' || (d.kind === kind && !d.frozen))
   }))
+  // Checklists made from v1 tasks stay out of the way until asked for.
+  let lists = $derived(matching.filter(d => d.task_list).length)
+  let filtered = $derived(tasks ? matching : matching.filter(d => !d.task_list))
+  $effect(() => { if (ws.route.doc && ws.plan.docs.some(d => d.id === ws.route.doc && d.task_list)) tasks = true })
   let chosen = $derived(ws.route.doc ? ws.plan.docs.find(d => d.id === ws.route.doc) : filtered[0])
   let key = $derived(chosen && chosen.id + ':' + chosen.revision)
   let full = $state.raw<SavedDoc>()
@@ -66,6 +71,12 @@
         <option value="retired">Retired</option>
       </select>
     </div>
+    {#if lists}
+      <p class="lists small dim">
+        {lists} task {lists === 1 ? 'list' : 'lists'} {tasks ? 'shown' : 'hidden'} ·
+        <button class="link" onclick={() => tasks = !tasks}>{tasks ? 'Hide' : 'Show'}</button>
+      </p>
+    {/if}
     <div class="list">
       {#each filtered as doc (doc.id)}
         <button aria-current={chosen?.id === doc.id ? 'page' : undefined} onclick={() => ws.navigate({ doc: doc.id })}>
@@ -165,6 +176,7 @@
 <style>
   aside, section { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
   .filter { padding-inline: 14px }
+  .lists { padding: 8px 14px; border-bottom: 1px solid var(--line) }
   .list, .read { overflow: auto; flex: 1 }
   .list { padding: 8px; overflow-wrap: anywhere }
   .list p { margin: 15px 8px }

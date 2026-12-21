@@ -323,6 +323,8 @@ export interface Decision extends ItemRef {
   author: string
   supersedes: string | null
   status: 'active' | 'proposed'
+  /** From a v1 import that has not been undone. */
+  imported?: boolean
 }
 
 /** OpenCode as served from the owner's vault: provider ids (names only), `<id>/<model>`

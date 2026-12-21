@@ -15,7 +15,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{Postgres, Transaction};
+use sqlx::{Acquire, Postgres, Transaction};
 use uuid::Uuid;
 
 type Actor = Extension<Operator>;
@@ -253,13 +253,15 @@ pub async fn state(
     let threads: Vec<_> = rows.into_iter().map(|r| r.1).collect();
     let decisions = sqlx::query_scalar::<_, Value>(
         "SELECT to_jsonb(d)||jsonb_build_object('number',n.number,'title',decision_title(d.body),
+             'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
+                 WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
              'previous',(SELECT jsonb_build_object('id',p.id,'number',pn.number,'title',decision_title(p.body))
                  FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
                  WHERE p.id=d.supersedes AND p.project_id=d.project_id))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,d.id LIMIT 500",
+         ORDER BY d.created_at DESC,n.number LIMIT 500",
     )
     .bind(pid)
     .bind(&login)
@@ -1176,6 +1178,65 @@ pub async fn accept(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Batch {
+    ids: Vec<Uuid>,
+}
+const BATCH_LIMIT: usize = 500;
+
+// The workspace lists at most 500 decisions, so one batch never needs more.
+fn batch_ids(ids: Vec<Uuid>) -> Api<Vec<Uuid>> {
+    if ids.is_empty() || ids.len() > BATCH_LIMIT {
+        return Err(bad("Choose 1 to 500 decisions."));
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(ids.into_iter().filter(|id| seen.insert(*id)).collect())
+}
+
+/// Accept many proposals in one request, with the single action's admin check.
+/// Each proposal commits or rolls back by itself: one that is no longer
+/// pending (or is not in this project) is reported in `skipped`, the rest land.
+pub async fn accept_many(
+    State(app): State<App>,
+    Extension(Operator(login)): Actor,
+    Path(pid): Path<Uuid>,
+    Json(batch): Json<Batch>,
+) -> Api {
+    let ids = batch_ids(batch.ids)?;
+    let mut tx = app.db.begin().await?;
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
+         WHERE p.id=$1 AND m.login=$2 AND m.role='admin' FOR UPDATE OF p FOR SHARE OF m",
+    )
+    .bind(pid)
+    .bind(&login)
+    .fetch_one(&mut *tx)
+    .await?;
+    let (mut accepted, mut skipped) = (Vec::new(), Vec::new());
+    for id in ids {
+        let mut item = tx.begin().await?;
+        match publish(&mut item, pid, id, &login).await {
+            Ok(()) => {
+                item.commit().await?;
+                accepted.push(id);
+            }
+            Err(ApiError(StatusCode::CONFLICT, error)) => {
+                item.rollback().await?;
+                skipped.push(json!({"id":id,"error":error}));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    tx.commit().await?;
+    if !accepted.is_empty() {
+        app.changed();
+    }
+    Ok(Json(
+        json!({"ok":true,"accepted":accepted,"skipped":skipped}),
+    ))
+}
+
+#[derive(Deserialize)]
 pub struct Prefs {
     profile: Option<String>,
     style: Option<String>,
@@ -1278,4 +1339,33 @@ pub async fn older(
     )
     .await?;
     Ok(Json(json!(turns)))
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn batch_size_is_one_to_five_hundred() {
+        assert!(batch_ids(vec![]).is_err());
+        assert_eq!(
+            batch_ids((0..500).map(|_| Uuid::new_v4()).collect())
+                .ok()
+                .map(|ids| ids.len()),
+            Some(500)
+        );
+        assert!(batch_ids((0..501).map(|_| Uuid::new_v4()).collect()).is_err());
+    }
+
+    #[test]
+    fn repeated_ids_count_once_and_keep_order() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(batch_ids(vec![b, a, b, a]).ok(), Some(vec![b, a]));
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        assert!(serde_json::from_str::<Batch>(r#"{"ids":[],"all":true}"#).is_err());
+        assert!(serde_json::from_str::<Batch>(r#"{"ids":["nope"]}"#).is_err());
+    }
 }
