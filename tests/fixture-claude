@@ -102,13 +102,23 @@ emit("system", subtype="init", user_message_uuids=[key], **permissions)
 if request.startswith("PROVIDER_FAULT"):
     # Mirror Claude Code 2.1.353: a synthetic assistant frame carries the error
     # code, a result reports is_error with subtype success, then exit 1.
-    fault = dict(pair.split("=", 1) for pair in request.split()[1:])
+    # A bare `recovered` word: the CLI carries on after the error frame, then
+    # fails for an unrelated reason.
+    words = request.split()[1:]
+    recovered = "recovered" in words
+    fault = dict(pair.split("=", 1) for pair in words if "=" in pair)
     if "api_error_status" in fault:
         fault["api_error_status"] = int(fault["api_error_status"])
     text = "secret provider text echoing the prompt"
     emit("assistant", message={"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":text}]},
          parent_tool_use_id=None, user_message_uuid=key, user_message_uuids=[key], is_api_error_message=True,
          **fault)
+    if recovered:
+        emit("assistant", message={"role":"assistant","model":"fixture","content":[{"type":"text","text":"working"}]},
+             parent_tool_use_id=None, user_message_uuid=key, user_message_uuids=[key])
+        emit("result", subtype="error_max_turns", is_error=True, num_turns=9, stop_reason="tool_use",
+             user_message_uuids=[key])
+        sys.exit(1)
     emit("result", subtype="success", is_error=True, result=text, num_turns=1, stop_reason="stop_sequence",
          terminal_reason="api_error", user_message_uuids=[key], api_error_status=fault.get("api_error_status"),
          api_error_type=fault.get("api_error_type"), api_error=fault.get("api_error"))
