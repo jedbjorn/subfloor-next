@@ -3,5 +3,6 @@
 // Not wired into any runner or route until the run-lifecycle slice.
 #![allow(dead_code)]
 
+pub mod egress;
 pub mod net;
 pub mod web;
