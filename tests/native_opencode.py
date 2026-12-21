@@ -36,6 +36,12 @@ LIVE = threading.Event()
 STARTED = threading.Event()
 REDIRECTED = threading.Event()
 RELEASE = threading.Event()
+# Research on the real binary: a DeepSeek-shaped upstream on the same fake.
+DEEPSEEK = "sk-test-native-deepseek-6a2c8e"
+BRAVE = "BSA-test-native-brave-1f3e5d"
+REFUSED = "That address is not on the public internet."
+RESEARCH = []
+PORTS = {}
 
 
 def check(*, questions=False):
@@ -173,12 +179,61 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(chunk({"content": " by region."}) + chunk({}, "stop") + b"data: [DONE]\n\n")
         self.close_connection = True
 
+    def research(self, data):
+        """Research posture: OpenCode must offer exactly the mode's web tools.
+        Native: a fetch of the daemon (refused by the host before OpenCode
+        fetches), a public page and a search, both through the sandbox's
+        egress proxy (no DNS here, so they fail after leaving OpenCode).
+        Client: the daemon's two tools over the key proxy's MCP route."""
+        tools = sorted(t["function"]["name"] for t in data.get("tools") or [])
+        messages = data["messages"]
+        RESEARCH.append({"tools": tools, "messages": messages})
+        assert data["model"] == "deepseek-flash" and data["stream"] is True
+        called = [c for m in messages if m["role"] == "assistant" for c in m.get("tool_calls") or []]
+        if tools == ["webfetch", "websearch"]:
+            plan = [("webfetch", {"url": f"http://127.0.0.1:{PORTS['daemon']}/api/state", "format": "markdown"}),
+                    ("webfetch", {"url": "https://example.com/", "format": "markdown"}),
+                    ("websearch", {"query": "latest stable rust release"})]
+            answer = "Example Domain is for documentation [1].\n\n## Sources\n1. [Example](https://example.com/)"
+        elif tools == ["research_web_fetch", "research_web_search"]:
+            plan = [("research_web_search", {"query": "latest stable rust release"}),
+                    ("research_web_fetch", {"url": PORTS["page"]})]
+            answer = f"Rust 1.100 is out [1].\n\n## Sources\n1. [Fake page]({PORTS['page']})"
+        else:
+            plan, answer = [], "Unexpected tools: " + ",".join(tools)
+        # A refused call ends OpenCode's prompt; the host's next prompt says why.
+        step = max(len(called), 1 if REFUSED in json.dumps(messages) else 0)
+        if step < len(plan):
+            name, args = plan[step]
+            delta = {"role": "assistant", "content": "", "tool_calls": [{"index": 0, "id": f"call_r{step}",
+                     "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+            reason = "tool_calls"
+        else:
+            delta, reason = {"role": "assistant", "content": answer}, "stop"
+        out = []
+        for payload, stop in [(delta, None), ({}, reason)]:
+            chunk = {"id": "r", "object": "chat.completion.chunk", "created": int(time.time()),
+                     "model": "deepseek-flash", "choices": [{"index": 0, "delta": payload, "finish_reason": stop}]}
+            if stop:
+                chunk["usage"] = {"prompt_tokens": 50, "completion_tokens": 5, "total_tokens": 55}
+            out.append("data: " + json.dumps(chunk) + "\n\n")
+        body = ("".join(out) + "data: [DONE]\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         headers = {k.lower(): v for k, v in self.headers.items()}
         SEEN.append({"path": self.path, "headers": headers})
         assert b"sfp_" not in raw and not any("sfp_" in v for v in headers.values()), "a run token reached the upstream"
+        assert b"sfr_" not in raw and not any("sfr_" in v for v in headers.values()), "a research token leaked"
         data = json.loads(raw)
+        if self.path == "/chat/completions":
+            assert headers.get("authorization") == "Bearer " + DEEPSEEK
+            return self.research(data)
         if self.path == "/v1/responses":
             assert headers.get("authorization") == "Bearer "+OPENAI_KEY
             return self.openai_responses(data)
@@ -378,6 +433,91 @@ def vault_checks(h, repo):
     print("✓ Rotation without restart; a rejected key and a rate limit end with fixed messages")
 
 
+class Web(BaseHTTPRequestHandler):
+    """A Brave-shaped search API and one page, for the daemon's client tools."""
+    queries, pages = [], []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/res/v1/web/search"):
+            assert self.headers.get("x-subscription-token") == BRAVE
+            Web.queries.append(self.path)
+            body = json.dumps({"web": {"results": [{"title": "Fake Rust page", "url": PORTS["page"],
+                                                    "description": "Rust 1.100 is out."}]}}).encode()
+            kind = "application/json"
+        else:
+            Web.pages.append(self.path)
+            body = b"<html><title>Fake Rust page</title><body><p>Rust 1.100 is out.</p></body></html>"
+            kind = "text/html"
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def research_checks(h):
+    """The installed OpenCode as the research agent, in both web modes."""
+    def finish(run, status, timeout=150):
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            current = h.request(f"research/{run['id']}?wait=3")
+            if current["status"] not in ("queued", "running"):
+                assert current["status"] == status, current
+                return current
+        raise AssertionError("research did not finish")
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Web) as web:
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        origin = f"http://127.0.0.1:{web.server_port}"
+        PORTS.update(daemon=h.port, page=origin + "/rust")
+        h.env.update(SF_VAULT_UPSTREAM_DEEPSEEK=PORTS["provider"], SF_RESEARCH_UPSTREAM_BRAVE=origin,
+                     SF_RESEARCH_LOOPBACK=f"127.0.0.1:{web.server_port}")
+        h.stop()
+        h.launch()
+        h.request("vault/entries", {"name": "DeepSeek", "kind": "deepseek", "value": DEEPSEEK,
+                                    "models": ["deepseek-flash"]})
+        leads = h.request("research/leads")
+        assert leads["automatic"] == "flash", leads
+
+        native = finish(h.request("research", {"question": "What is example.com for?"}), "complete")
+        assert native["mode"] == "native" and native["lead"]["model"] == "deepseek/deepseek-flash", native
+        assert RESEARCH and all(r["tools"] == ["webfetch", "websearch"] for r in RESEARCH), \
+            [r["tools"] for r in RESEARCH]
+        assert any(REFUSED in json.dumps(r["messages"]) for r in RESEARCH), "the refusal never reached the model"
+        calls = [(c["tool"], c["status"], c["target"]) for c in native["calls"]]
+        assert calls[:3] == [("webfetch", "refused", f"http://127.0.0.1:{h.port}/api/state"),
+                             ("webfetch", "ok", "https://example.com/"),
+                             ("websearch", "ok", "latest stable rust release")], calls
+        assert native["report"].startswith("Example Domain is for documentation [1].") and DEEPSEEK not in str(native)
+        # No DNS here: the allowed public calls fail, so the egress audit
+        # stays empty (it records resolved hosts only).
+        print("✓ Installed OpenCode researched natively: only webfetch and websearch offered, a daemon URL refused by "
+              "the host and the refusal sent as the next prompt, public calls allowed and counted")
+
+        RESEARCH.clear()
+        h.request("vault/entries", {"name": "Brave Search", "kind": "brave", "value": BRAVE})
+        settings = h.request("research/settings")
+        h.request("research/settings", {"revision": settings["revision"], "backend": "brave"}, method="PUT")
+        client = finish(h.request("research", {"question": f"What does {PORTS['page']} say?"}), "complete")
+        assert client["mode"] == "client" and client["backend"] == "brave", client
+        assert RESEARCH and all(r["tools"] == ["research_web_fetch", "research_web_search"] for r in RESEARCH), \
+            [r["tools"] for r in RESEARCH]
+        assert [(c["tool"], c["status"]) for c in client["calls"]] == [("web_search", "ok"), ("web_fetch", "ok")]
+        assert Web.queries and Web.pages == ["/rust"], (Web.queries, Web.pages)
+        results = [m["content"] for m in RESEARCH[-1]["messages"] if m["role"] == "tool"]
+        assert any("Rust 1.100 is out" in str(r) for r in results), results
+        assert BRAVE not in json.dumps(client) and DEEPSEEK not in json.dumps(client)
+        sources = [(s["url"], s["observed"], s["read"]) for s in client["sources"]]
+        assert (PORTS["page"], True, True) in sources, sources
+        settings = h.request("research/settings")
+        h.request("research/settings", {"revision": settings["revision"], "backend": "native"}, method="PUT")
+        print("✓ Installed OpenCode researched in client mode: only the daemon's tools, over the key proxy's research "
+              "route, with a fake Brave key at the point of use")
+
+
 def inside(provider=Provider, run_checks=exercise):
     if not __debug__ or Path.cwd()!=Path("/app") or os.environ["HOME"]!="/home/fixture" or socket.if_nameindex()!=[(1,"lo")]:
         sys.exit("Expected an isolated disposable test environment")
@@ -399,6 +539,7 @@ def inside(provider=Provider, run_checks=exercise):
             sock.bind(("127.0.0.1",0))
             h.port = sock.getsockname()[1]
         origin = f"http://127.0.0.1:{server.server_port}"
+        PORTS["provider"] = origin
         h.env = dict(os.environ, SF_STATE=str(h.state), SF_PORT=str(h.port), SF_OPENCODE="/h/opencode",
                      SF_TIMEOUT="25" if provider is not Provider else "120", OPENAI_API_KEY="ignored-test-key",
                      SF_VAULT_UPSTREAM_OPENAI=origin, SF_VAULT_UPSTREAM_ANTHROPIC=origin)
@@ -424,6 +565,7 @@ def inside(provider=Provider, run_checks=exercise):
 def full(h, repo):
     exercise(h, repo)
     vault_checks(h, repo)
+    research_checks(h)
 
 
 if __name__=="__main__":
