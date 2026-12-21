@@ -1,6 +1,7 @@
 admin#add-ons add ons|addons|packs|revit|postgres|postgresql|pm2|xcode|windows support|windows revit|revit year|pack|add on
 admin#bring-in-a-production-health-summary diagnostics|production health
 admin#choose-a-dev-environment dev environment|dev target|libvirt|activate dev|set up dev environment|setup dev environment
+admin#desktop-control-on-windows desktop control|dos-win-mcp|windows desktop|autologon|desktop session|signed out desktop|locked desktop
 admin#give-adm-a-setup-goal adm|local dev|dev setup|setup dev|set up local|dev checks|setup checks|set up checks|verification command|set up verification|baseline|local verification|set up this project|check my setup|dev check setup|check setup|set up the checks|set up a check|configure checks|configure verification|verification setup|set up dev|set up a dev check|set up this dev environment
 admin#give-devops-a-server-goal devops|ops|offer machine|fleet|enroll a machine|offer a machine
 admin#inspect-the-project worktrees|services|dependencies
@@ -53,10 +54,10 @@ tailscale#pair-the-host-and-use-official-sign-in sign in|login|log in|check conn
 tailscale#switch-between-shared-servers switch server|shared servers
 tailscale#what-a-person-does-once host key|ssh|ssh config|known hosts|dev ssh config
 workspace#add-a-project new project|create project|existing repo|team mode|solo mode|solo and team|solo vs team|add a project|set up a project|new repo|open a project|create a project|open a repo|add a repo|open a repository|add a repository
-workspace#find-an-item-by-number-and-name item numbers|numbered items|display names|spec number|decision number|feature number|find a number|search by number
 workspace#appearance-and-motion appearance|motion|dark mode|light mode|theme|animation
 workspace#ask-an-agent-to-use-the-docs docs skill|subfloor docs|app docs|operator guides|help pages|built in docs|product docs|use the docs
 workspace#decisions-and-documents decisions|project docs|save to docs
+workspace#find-an-item-by-number-and-name item numbers|numbered items|display names|spec number|decision number|feature number|find a number|search by number
 workspace#find-the-right-conversation chat|chats|conversation|shells|role chat
 workspace#md-converter markdown|converter|md converter
 workspace#research-web research web|research settings|web search client|search key|brave search|tavily

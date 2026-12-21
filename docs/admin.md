@@ -245,13 +245,23 @@ Open **Admin → Add-ons**, choose an attached environment and select **Add** on
 | Add-on | Requirements and check setup |
 | --- | --- |
 | Linux | Git and a POSIX shell. |
-| Windows | Git and PowerShell on the paired Windows runner. |
+| Windows | Git and PowerShell on the paired Windows runner. The host installs and updates desktop control (dos-win-mcp) on every Windows dev machine. |
 | macOS | Xcode command line tools on a paired Mac. |
 | PostgreSQL (Linux/macOS) | The runner needs the PostgreSQL tools `initdb`, `pg_ctl`, `createdb` and `psql`. A disposable private database is created for the saved check, with `PGHOST`, `PGDATABASE` and `DATABASE_URL` set. |
 | PM2 (Linux/macOS) | Node.js and pm2. The check receives a temporary `PM2_HOME` and its processes are cleaned up afterward. |
 | Revit add-in (Windows) | Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives `REVIT_EXE`. Include the actual add-in loading test in your saved check. |
 
 Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.
+
+### Desktop control on Windows
+
+The host installs [dos-win-mcp](https://github.com/jedbjorn/dos-win-mcp) on every paired Windows dev machine and keeps it current. You install nothing. The **Windows** card in **Admin → Add-ons** and the machine in **Admin → Server** show one line, for example `Desktop control · dos-win-mcp 0.5.0 · Ready`.
+
+- **Check** brings the machine to the pinned version in the background. The server downloads the release once from GitHub and keeps it only when the release's `SHA256SUMS.txt`, GitHub's digest and its own SHA-256 agree. It sends the installer over the runner's connection. The runner checks the SHA-256 and the publisher signature again, then runs setup in quiet mode. The Windows machine needs no internet access.
+- A new patch release within the pinned minor (0.5.0 → 0.5.1) is adopted automatically. A new minor or major release waits: the owner sees `Newer: dos-win-mcp 0.6.0` and **Use** on the line, and an amber badge on **Server**. The next Check installs it.
+- If a download fails or does not match, the installed version keeps working. The line or the Server badge says so in one sentence.
+- Desktop control runs in the dev account's signed-in desktop session. On a VM, set up autologon for the dev account, turn off sleep and the lock screen, and use a display of at least 1920×1080. Do not leave the session on RDP: ending RDP disconnects the console session. Install the service from a normal account, not an administrator.
+- After updating Subfloor, update the paired Windows runner by hand to runner 1.1.0 and use **Review v2** then **Update** on the Windows add-on.
 
 ### Test a shared setup
 
