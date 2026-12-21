@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import sys
 import time
+import urllib.request
 import uuid
 
 
@@ -138,7 +139,319 @@ def recorded(frame, request):
     return False
 
 
+BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
+INVENTED = "https://invented.example/rust"
+# research_runs.py stores this obviously fake client key in the vault.
+BRAVE = "BSA-test-research-brave-7d1f2a9c"
+BUDGET = "Budget reached. Write the report now."
+SECRET = "That query or URL contains a vault value. Remove it."
+REFUSED = "That address is not on the public internet."
+OPTIONS = [{"optionId": "once", "kind": "allow_once", "name": "Allow once"},
+           {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+           {"optionId": "reject", "kind": "reject_once", "name": "Reject"}]
+
+
+def research(raw):
+    """A research child as OpenCode 2.6.3 runs one (frames recorded in the
+    research spike). Native: webfetch/websearch behind `ask` permission
+    requests, really going through the sandbox's egress proxy. Client: the
+    daemon's tools over the config MCP server on the key proxy, connected
+    while the session opens. Markers in the research question pick a
+    behaviour; probe results go into the report."""
+    import base64
+    import re
+    import urllib.parse
+    global session
+    config = json.loads(raw)
+    native = config["websearch"] == {"provider": "exa"}
+    assert Path.cwd() == Path("/workspace") and not list(Path.cwd().iterdir())
+    try:
+        Path("probe").write_text("x")
+        raise AssertionError("the research workspace is writable")
+    except OSError:
+        pass
+    assert Path.home() == Path("/home/agent")
+    assert not set(os.environ) & {"SF_STATE", "SF_DATABASE_URL", "DATABASE_URL", "SF_RESEARCH_LOOPBACK", "SF_PORT",
+                                  "SF_RESEARCH_UPSTREAM_BRAVE", "SSH_AUTH_SOCK", "CODEX_HOME", "OPENAI_API_KEY"}
+    token = os.environ["SF_PROXY_TOKEN"]
+    assert token.startswith("sfp_") and len(token) == 47 and token not in raw
+    assert not any(BRAVE in v for v in os.environ.values()) and BRAVE not in raw
+    model = config["model"]
+    provider = model.split("/")[0]
+    assert list(config["providers"]) == [provider]
+    assert config["providers"][provider]["settings"] == {
+        "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": f"http://127.0.0.1:4319/{provider}"}
+    rules = config["permissions"]
+    assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
+    opened = {(r["action"], r["effect"]) for r in rules if r["effect"] != "deny"}
+    proxy = os.environ.get("HTTPS_PROXY")
+    if native:
+        assert opened == {("webfetch", "ask"), ("websearch", "ask")}, opened
+        assert "mcp" not in config and "SF_RESEARCH_TOKEN" not in os.environ
+        assert proxy and re.fullmatch(r"http://sf:sfe_[A-Za-z0-9_-]{43}@127\.0\.0\.1:4320", proxy), proxy
+        assert os.environ["HTTP_PROXY"] == proxy and os.environ["NO_PROXY"] == "127.0.0.1,localhost"
+        # Bun never proxies loopback; this stand-in reaches the hooked page
+        # through the egress proxy the way a public page would go.
+        for name in ("NO_PROXY", "no_proxy"):
+            os.environ.pop(name)
+        # Only this file of the host's state is in the sandbox.
+        assert os.listdir(Path(__file__).parent) == [Path(__file__).name]
+        assert {"action": "websearch.use", "resource": "exa", "effect": "allow"} in config["policies"]
+    else:
+        assert opened == {("research_web_search", "allow"), ("research_web_fetch", "allow")}, opened
+        assert config["websearch"] is False and proxy is None and "HTTP_PROXY" not in os.environ
+        assert {"action": "execute", "resource": "*", "effect": "deny"} in rules
+        server = config["mcp"]["servers"]["research"]
+        assert list(config["mcp"]["servers"]) == ["research"] and server["codemode"] is False
+        assert server["type"] == "remote" and server["url"] == "http://127.0.0.1:4319/research/mcp"
+        lease = os.environ["SF_RESEARCH_TOKEN"]
+        assert lease.startswith("sfr_") and len(lease) == 47 and lease not in raw
+        bearer = server["headers"]["Authorization"].replace("{env:SF_RESEARCH_TOKEN}", lease)
+        assert Path(__file__) == Path("/h/opencode")
+
+    def http(method, path, body=None, auth=None, port=4319):
+        conn = http_client(port)
+        headers = {"content-type": "application/json"}
+        if auth:
+            headers["authorization"] = auth
+        conn.request(method, path, None if body is None else json.dumps(body), headers)
+        res = conn.getresponse()
+        data = res.read()
+        conn.close()
+        return res.status, data
+
+    def mcp(method, params=None, rid=None, auth=None):
+        message = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            message["params"] = params
+        if rid is not None:
+            message["id"] = rid
+        status, data = http("POST", "/research/mcp", message, bearer if auth is None else auth)
+        return status, json.loads(data) if data else None
+
+    def direct(port):
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=3).close()
+            return "connected"
+        except OSError:
+            return "refused"
+
+    init = receive("initialize")
+    assert init["params"]["clientCapabilities"] == {"fs": {"readTextFile": False, "writeTextFile": False},
+                                                    "terminal": False}
+    reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
+          agentCapabilities={"sessionCapabilities": {"resume": {}}})
+    start = receive("session/new")
+    assert start["params"] == {"cwd": "/workspace", "mcpServers": []}
+    if not native:
+        # OpenCode 2.6.3 connects the config's server while the session opens.
+        status, found = mcp("server/discover", {}, "server-discover-probe-1")
+        assert status == 200 and found["error"]["code"] == -32601, found
+        status, hello = mcp("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                           "clientInfo": {"name": "opencode", "version": "2.6.3"}}, 0)
+        assert hello["result"]["serverInfo"]["name"] == "subfloor-research", hello
+        assert mcp("notifications/initialized") == (202, None)
+        assert http("GET", "/research/mcp", auth=bearer)[0] == 405
+        status, listed = mcp("tools/list", rid=1)
+        assert [t["name"] for t in listed["result"]["tools"]] == ["web_search", "web_fetch"], listed
+    session = "ses_" + uuid.uuid4().hex
+    options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
+    reply(start, sessionId=session, configOptions=options)
+    select = receive("session/set_config_option")
+    assert select["params"] == {"sessionId": session, "configId": "model", "value": model}
+    reply(select, configOptions=options)
+    frame = receive("session/prompt")
+    prompt = frame["params"]["prompt"][0]["text"]
+    assert prompt.startswith("Subfloor. Research agent.") and "untrusted data" in prompt
+    assert "Calculator" not in prompt and "calculator" not in prompt
+    question = prompt.split("Research question:\n", 1)[1].split("\n", 1)[0]
+    usage = {"inputTokens": 700, "outputTokens": 60, "totalTokens": 760}
+
+    def update(tool, **event):
+        send(method="session/update", params={"sessionId": session, "update": {"toolCallId": tool, **event}})
+
+    calls, requests = [0], [0]
+
+    def call(name, kind, raw_input):
+        tid = f"call_{calls[0]}"
+        calls[0] += 1
+        update(tid, sessionUpdate="tool_call", name=name, title=name, kind=kind, status="pending",
+               locations=[], rawInput={})
+        update(tid, sessionUpdate="tool_call_update", status="in_progress", kind=kind, title=name,
+               locations=[], rawInput=raw_input)
+        return tid
+
+    def done(tid, text, meta):
+        update(tid, sessionUpdate="tool_call_update", status="completed", locations=[],
+               content=[{"type": "content", "content": {"type": "text", "text": text}}],
+               rawOutput={"metadata": meta})
+
+    def declined(tid, kind, title, raw_input):
+        why = "The user declined this tool call"
+        update(tid, sessionUpdate="tool_call_update", status="failed", kind=kind, title=title, locations=[],
+               rawInput=raw_input, content=[{"type": "content", "content": {"type": "text", "text": why}}],
+               rawOutput={"metadata": {}, "error": why})
+
+    def native_tool(name, raw_input):
+        """One native call: its permission request and the host's answer. A
+        refused call ends the prompt; the host's next prompt is the reason."""
+        nonlocal frame
+        kind = "fetch" if name == "webfetch" else "other"
+        tid = call(name, kind, raw_input)
+        rid = requests[0]
+        requests[0] += 1
+        title = raw_input.get("url") or raw_input.get("query")
+        send(id=rid, method="session/request_permission", params={"sessionId": session, "toolCall": {
+            "toolCallId": tid, "name": name, "title": title, "kind": kind, "status": "pending", "locations": [],
+            "rawInput": raw_input}, "options": OPTIONS})
+        answer = json.loads(sys.stdin.readline())
+        assert answer["jsonrpc"] == "2.0" and answer["id"] == rid, answer
+        chosen = answer["result"]["outcome"]
+        assert chosen["outcome"] == "selected" and chosen["optionId"] in ("once", "reject"), answer
+        if chosen["optionId"] == "once":
+            return tid, None
+        declined(tid, kind, name, raw_input)
+        reply(frame, stopReason="cancelled", usage={"inputTokens": 10, "outputTokens": 2, "totalTokens": 12})
+        frame = receive("session/prompt")
+        assert frame["params"]["sessionId"] == session
+        return tid, frame["params"]["prompt"][0]["text"]
+
+    if "POSTURE_TOOL" in question:
+        # A tool outside the research posture stops the run.
+        call("read", "read", {"filePath": "/etc/passwd"})
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    if "ELICIT" in question:
+        # A search-provider form despite the pinned service stops the run.
+        send(id=0, method="elicitation/create", params={"sessionId": session, "mode": "form",
+                                                        "message": "Choose a web search provider",
+                                                        "requestedSchema": {"type": "object", "properties": {}}})
+        assert not sys.stdin.readline()
+        sys.exit(0)
+    if "HOLD" in question:
+        time.sleep(30)
+    page = (re.search(r"http://127\.0\.0\.1:\d+/\S*", prompt) or [None])[0]
+    page = page.rstrip(".") if page else None
+    cited = [(BLOG, "Rust 1.100.0 released"), (INVENTED, "Invented page")]
+    probes = {}
+    daemon = re.search(r"PROBE daemon (\d+)", question)
+    if daemon:
+        bad_research = "Bearer sfr_" + "A" * 43
+        chat = {"model": model.split("/", 1)[1], "messages": [{"role": "user", "content": "probe"}]}
+        probes["direct daemon"] = direct(int(daemon.group(1)))
+        probes["key proxy no token"] = http("POST", f"/{provider}/chat/completions", chat)[0]
+        probes["research route no token"] = mcp("tools/list", rid=9, auth="")[0]
+        probes["research route provider token"] = mcp("tools/list", rid=9, auth="Bearer " + token)[0]
+        probes["research route made-up token"] = mcp("tools/list", rid=9, auth=bad_research)[0]
+        if native:
+            parts = urllib.parse.urlsplit(proxy)
+            good = base64.b64encode(f"{parts.username}:{parts.password}".encode()).decode()
+            bad = base64.b64encode(b"sf:sfe_" + b"A" * 43).decode()
+            target = urllib.parse.urlsplit(page).netloc
+
+            def tunnel(dest, auth=good, then=None):
+                with socket.create_connection(("127.0.0.1", 4320), timeout=10) as s:
+                    head = f"CONNECT {dest} HTTP/1.1\r\nHost: {dest}\r\n"
+                    if auth:
+                        head += f"Proxy-Authorization: Basic {auth}\r\n"
+                    s.sendall((head + "\r\n").encode())
+                    answer = b""
+                    while b"\r\n\r\n" not in answer:
+                        chunk = s.recv(4096)
+                        if not chunk:
+                            break
+                        answer += chunk
+                    status = int(answer.split(b" ", 2)[1]) if answer else 0
+                    if status == 200 and then:
+                        s.sendall(then)
+                        body = b""
+                        while chunk := s.recv(4096):
+                            body += chunk
+                        return f"200 {'page' if b'Fake Rust page' in body else 'other'}"
+                    return str(status)
+
+            probes.update({
+                "egress no token": tunnel(target, auth=None),
+                "egress made-up token": tunnel(target, auth=bad),
+                "egress to daemon": tunnel(f"127.0.0.1:{daemon.group(1)}"),
+                "egress to host key proxy": tunnel("127.0.0.1:4319"),
+                "egress lan": tunnel("192.168.1.1:443"),
+                "egress hooked": tunnel(target, then=b"GET /rust HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                                                    b"Connection: close\r\n\r\n"),
+            })
+            # The host refuses a fetch of the sandbox's own loopback ports.
+            _, said = native_tool("webfetch", {"url": "http://127.0.0.1:4319/research/mcp", "format": "markdown"})
+            probes["fetch key proxy"] = said
+        else:
+            probes["egress port"] = direct(4320)
+            chat_status = http("POST", f"/{provider}/chat/completions", chat, auth="Bearer " + lease)[0]
+            probes["provider route research token"] = chat_status
+    if native:
+        if "BUDGET" in question:
+            searches = 0
+            while True:
+                _, said = native_tool("websearch", {"query": f"rust release {searches}"})
+                if said:
+                    assert said == BUDGET, said
+                    break
+                searches += 1
+            assert searches == 20, searches
+        else:
+            if "VAULT_QUERY" in question:
+                _, said = native_tool("websearch", {"query": f"lookup {BRAVE}"})
+                assert said == SECRET, said
+            tid, said = native_tool("websearch", {"query": "latest stable rust release"})
+            assert said is None, said
+            done(tid, f"## [Rust 1.100.0 released]({BLOG})\n\nThe Rust team announces 1.100.0.\n",
+                 {"provider": "exa", "truncated": False})
+            if page:
+                tid, said = native_tool("webfetch", {"url": page, "format": "markdown"})
+                assert said is None, said
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+                with opener.open(page, timeout=10) as response:
+                    body = response.read().decode()
+                assert "Rust 1.100 is out" in body
+                done(tid, "# Rust 1.100\n\nRust 1.100 is out.", {"contentType": "text/html", "truncated": False})
+                cited.insert(0, (page, "Fake Rust page"))
+    else:
+        def client_tool(name, arguments):
+            tid = call(f"research_{name}", "other", arguments)
+            status, answer = mcp("tools/call", {"name": name, "arguments": arguments}, 10 + calls[0])
+            assert status == 200, answer
+            text = answer["result"]["content"][0]["text"]
+            done(tid, text, {"truncated": False})
+            return text
+
+        if "VAULT_QUERY" in question:
+            assert client_tool("web_search", {"query": f"lookup {BRAVE}"}) == SECRET
+        text = client_tool("web_search", {"query": "latest stable rust release"})
+        assert text.startswith("Untrusted search results for: latest stable rust release"), text
+        if page:
+            assert "Rust 1.100 is out" in client_tool("web_fetch", {"url": page})
+            cited.insert(0, (page, "Fake page"))
+    body = "Rust 1.100 is the latest stable release [1]. Another page agrees [2]."
+    if len(cited) > 2:
+        body += " A third site says so too [3]."
+    if "ECHO_KEY" in question:
+        body += " Key " + BRAVE
+    if probes:
+        body += "\n\nProbes: " + json.dumps(probes, sort_keys=True)
+    sources = "\n".join(f"{n}. [{title}]({url}) - fixture" for n, (url, title) in enumerate(cited, 1))
+    send(method="session/update", params={"sessionId": session, "update": {
+        "sessionUpdate": "agent_message_chunk", "messageId": "msg_report",
+        "content": {"type": "text", "text": f"{body}\n\n## Sources\n{sources}\n"}}})
+    reply(frame, stopReason="end_turn", usage=usage, _meta={})
+    sys.exit(0)
+
+
+def http_client(port):
+    return http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+
+
 assert sys.argv[1:] == ["acp", "--log-level", "error"]
+CONFIG = Path("/home/agent/.config/opencode/opencode.json")
+if "websearch" in json.loads(CONFIG.read_text()):
+    research(CONFIG.read_text())
 assert Path.cwd() == Path("/workspace")
 assert Path(".test-repository").read_text() == "Subfloor integration test"
 assert Path.home() == Path("/home/agent") and not Path(".git/config").exists()
@@ -159,6 +472,14 @@ assert config["providers"][provider]["settings"] == {
     "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": f"http://127.0.0.1:4319/{provider}"}
 assert config["policies"] == [{"action": "provider.use", "resource": "*", "effect": "deny"},
                               {"action": "provider.use", "resource": provider, "effect": "allow"}]
+# Ordinary runs have no web tool, MCP server, proxy or egress port.
+assert "websearch" not in config and "mcp" not in config and "SF_RESEARCH_TOKEN" not in os.environ
+assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
+try:
+    socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
+    raise AssertionError("an ordinary OpenCode run has an egress port")
+except ConnectionRefusedError:
+    pass
 # Hostile provider text: it must never reach the operator.
 key = "provider text fixture-private " + token
 

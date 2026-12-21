@@ -234,6 +234,26 @@ impl Child {
         Ok(verdict)
     }
 
+    /// A native web request refused before it was counted (for example a
+    /// URL that is not on the public internet): audited with `status`.
+    pub(crate) fn refuse(&self, tool: &str, target: &str, status: &str) {
+        let mut s = self.state();
+        if s.calls.len() < MAX_CALLS {
+            let target = if scrub::contains_secret(target) {
+                web::WITHHELD.to_owned()
+            } else {
+                clip(target)
+            };
+            s.calls.push(Call {
+                tool: tool.to_owned(),
+                target,
+                status: status.to_owned(),
+                results: None,
+                bytes: None,
+            });
+        }
+    }
+
     /// A native web call the harness made without a permission request,
     /// seen only in its stream once its result arrived: counted, audited
     /// as `unasked` and its results recorded like an allowed call's. A

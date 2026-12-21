@@ -58,6 +58,23 @@ pub(crate) struct Sandbox<'a> {
     pub binds: &'a [Bind],
 }
 
+/// A host file or directory bound at another path inside the sandbox.
+pub(crate) struct Mount<'a> {
+    pub from: &'a Path,
+    pub to: &'a str,
+    pub write: bool,
+}
+
+/// What a harness adds to the research sandbox beyond the egress port: more
+/// forwarded `port → host socket` pairs (each bound at its sandbox path),
+/// files at other paths, and environment.
+#[derive(Default)]
+pub(crate) struct Extra<'a> {
+    pub forwards: &'a [(u16, &'a Path, &'a str)],
+    pub mounts: &'a [Mount<'a>],
+    pub env: &'a [(&'a str, &'a str)],
+}
+
 /// `http://sf:<token>@127.0.0.1:4320`: the token travels as
 /// `Proxy-Authorization: Basic` on every proxied request.
 pub(crate) fn proxy_url(token: &str) -> Zeroizing<String> {
@@ -68,6 +85,17 @@ impl Sandbox<'_> {
     /// bwrap running `program args...` behind the forwarder. The token is
     /// set in the environment only, never on a command line.
     pub(crate) fn command(&self, args: &[&str], token: &str) -> std::io::Result<Command> {
+        self.command_with(args, token, &Extra::default())
+    }
+
+    /// `command` plus a harness's own forwarded ports, mounts and
+    /// environment.
+    pub(crate) fn command_with(
+        &self,
+        args: &[&str],
+        token: &str,
+        extra: &Extra<'_>,
+    ) -> std::io::Result<Command> {
         let passwd = self.scratch.join("passwd");
         // SAFETY: getuid/getgid take no arguments.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
@@ -98,15 +126,24 @@ impl Sandbox<'_> {
                 .arg(&bind.path)
                 .arg(&bind.path);
         }
+        for (_, socket, inside) in extra.forwards {
+            cmd.arg("--bind").arg(socket).arg(inside);
+        }
+        for mount in extra.mounts {
+            cmd.arg(if mount.write { "--bind" } else { "--ro-bind" })
+                .arg(mount.from)
+                .arg(mount.to);
+        }
         cmd.arg("--ro-bind")
             .arg(self.workspace)
             .arg(WORKSPACE)
             .args(["--chdir", WORKSPACE, "--remount-ro", "/", "--"])
             .args(["/h/forward", forward::ARG])
-            .arg(format!("{EGRESS_PORT}={EGRESS_SOCKET}"))
-            .arg("--")
-            .arg(self.program)
-            .args(args);
+            .arg(format!("{EGRESS_PORT}={EGRESS_SOCKET}"));
+        for (port, _, inside) in extra.forwards {
+            cmd.arg(format!("{port}={inside}"));
+        }
+        cmd.arg("--").arg(self.program).args(args);
         let proxy = proxy_url(token);
         cmd.env("HOME", self.home)
             .env("PATH", "/usr/bin:/bin")
@@ -116,6 +153,9 @@ impl Sandbox<'_> {
         // the proxy refuses loopback destinations.
         for key in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
             cmd.env(key, proxy.as_str());
+        }
+        for (key, value) in extra.env {
+            cmd.env(key, value);
         }
         Ok(cmd)
     }
