@@ -15,7 +15,11 @@ function panel(node: Element) {
   return document.documentElement.getBoundingClientRect()
 }
 
-/** Open away from the panel edge: left only when the label does not fit on the right. */
+/**
+ * Open away from the panel edge: left only when the label does not fit on the
+ * right. In a panel too narrow for the label on either side (a rail), the
+ * label would be cut off: the sign keeps its words as an ordinary tooltip.
+ */
 export function side(node: Element) {
   if (node.getAttribute('data-dir') !== 'auto') return
   // Shut, the label is as wide as its sign: its words say how far it will reach.
@@ -25,6 +29,10 @@ export function side(node: Element) {
   const reach = words.offsetWidth + 20
   const right = box.right - sign.right, left = sign.left - box.left
   node.classList.toggle('sig--l', right < reach && left > right)
+  const tip = right < reach && left < reach
+  if (tip) node.setAttribute('title', node.getAttribute('aria-label') ?? '')
+  else if (node.classList.contains('sig--tip')) node.removeAttribute('title')
+  node.classList.toggle('sig--tip', tip)
 }
 
 const sign = (target: EventTarget | null) => target instanceof Element ? target.closest('.sig') : null

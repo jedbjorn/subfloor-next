@@ -120,11 +120,14 @@ button.sig { cursor: pointer }
   opacity: 1; transform: none;
   transition: transform .24s var(--ease-out) .15s, opacity .16s linear .15s;
 }
+/* No room for the label on either side: the sign has an ordinary tooltip instead.
+   Hidden, not removed, so its words can still be measured. */
+.sig--tip .sig-l { visibility: hidden }
 /* Escape shuts it until the pointer or the focus leaves. */
 .sig.is-shut .sig-l { opacity: 0 !important }
 .sig:hover > svg.ic { transform: scale(1.06) }
 /* The header count: one sign per kind present, stop first. */
-.sig-counts { display: inline-flex; align-items: center; gap: 8px; flex: none }
+.sig-counts { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-inline-end: 2px }
 
 /* ---- the correction ------------------------------------------------------------------------
    Arrive a little off, notice, square up. One performance, 0.95 s, never
