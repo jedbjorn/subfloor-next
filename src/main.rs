@@ -32,6 +32,7 @@ mod questions;
 mod report;
 mod research;
 mod runner;
+mod server_update;
 mod sharing;
 mod skills;
 mod steering;
@@ -279,6 +280,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(outputs::routes())
         .merge(planning::routes())
         .merge(research::routes())
+        .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
         .merge(vault::routes())
@@ -360,12 +362,18 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some(runner::opencode::forward::ARG) {
         std::process::exit(runner::opencode::forward::main(&args[1..]));
     }
+    // scripts/subfloor update checks and downloads releases through this.
+    if args.first().map(String::as_str) == Some("release") {
+        std::process::exit(server_update::release::main(&args[1..]));
+    }
     daemon()
 }
 
 #[tokio::main(worker_threads = 2)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
+    // Before anything can replace the executable on disk.
+    server_update::install::detect();
     runner::opencode::settle(&mut cfg);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
@@ -450,6 +458,7 @@ async fn daemon() -> Result<()> {
     harness_updates::recover(&app).await?;
     maintenance::events::recover(&app).await?;
     maintenance::notify::recover(&app).await?;
+    server_update::recover(&app).await;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let (shutdown, mut stop) = watch::channel(false);
     {
@@ -469,6 +478,7 @@ async fn daemon() -> Result<()> {
     let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
+    tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

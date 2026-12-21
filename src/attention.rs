@@ -166,7 +166,8 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
 }
 
 /// Amber: the installed version keeps working while an add-on component
-/// waits for the owner's Use, cannot be downloaded or was not installed.
+/// waits for the owner's Use, cannot be downloaded or was not installed, or
+/// while a newer version of the server itself is available.
 fn component_items(sources: &[&'static str]) -> Vec<Item> {
     sources
         .iter()
@@ -211,6 +212,10 @@ async fn list(
     // Add-on components are kept by the host; only the owner can act on them.
     if owner && let Ok(sources) = crate::components::attention(&app).await {
         items.extend(component_items(&sources));
+    }
+    // A newer version of this server, once per version, for the owner only.
+    if owner && let Some(source) = crate::server_update::attention(&app).await {
+        items.extend(component_items(&[source]));
     }
     Ok(Json(json!({ "items": items })))
 }
