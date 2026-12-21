@@ -122,7 +122,7 @@ try {
 
   await choose(win)
   await button('Add Revit add-in').click()
-  await dialog.getByText(/Also enables Windows v1/).waitFor()
+  await dialog.getByText(/Also enables Windows v2/).waitFor()
   await dialog.getByText(/2024, 2025/).waitFor()
   await dialog.getByLabel('Revit year').fill('2024')
   await shot('revit-preview')

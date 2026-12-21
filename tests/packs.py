@@ -29,7 +29,7 @@ op = request["operation"]
 tools = ["windows","revit"] if windows else ["linux","postgres","pm2"]
 result = dict(protocol=1, machine=request["machine"], ready=True, platform="windows" if windows else "linux",
               tools=tools, runner_version="1.0.0", setup_test=True, test_packs=tools,
-              pack_versions={p:1 for p in tools}, revit_years=["2024","2025"] if windows else [])
+              pack_versions={p:2 if p == "windows" else 1 for p in tools}, revit_years=["2024","2025"] if windows else [])
 if fault == "legacy":
     for key in ["runner_version","pack_versions","setup_test","test_packs","revit_years"]:
         del result[key]
@@ -106,7 +106,7 @@ def exercise(h, project, fresh):
                     {"revision": target["settings_revision"], "machine_revision": target["revision"],
                      "pack": pack}, **opts)
 
-    assert all(p["version"] == 1 and p["test"] for p in call(endpoint)["packs"])
+    assert all(p["version"] == (2 if p["id"] == "windows" else 1) and p["test"] for p in call(endpoint)["packs"])
     test(local, "linux", status=400)
     cli("env", "configure", pid, local, "--revision", str(env(local)["settings_revision"]),
         "--pack", "linux", "--pack", "pm2", "--pack", "postgres")
@@ -253,7 +253,7 @@ def exercise(h, project, fresh):
     assert test(win, "revit")["status"] == "unknown"
     assert json.loads(last.read_text())["revit_year"] == "2025"
     call(endpoint, {**body,"revision":3,"revit_year":"2024"})
-    sql(f"""UPDATE project_environments SET pack_versions='{{"revit":0,"windows":1}}'
+    sql(f"""UPDATE project_environments SET pack_versions='{{"revit":0,"windows":2}}'
            WHERE project_id='{pid}' AND machine_id='{win}'""")
     cli("env", "configure", pid, win, "--revision", "4", "--verify", "echo changed")
     assert env(win)["pack_versions"]["revit"] == 0
@@ -289,7 +289,7 @@ def exercise(h, project, fresh):
     fault.unlink()
     current = acceptance.wait(h, run)
     assert current["current"] and current["target"]["revit_year"] == verify.read_text() == "2024"
-    assert current["target"]["pack_versions"] == {"revit":1,"windows":1}
+    assert current["target"]["pack_versions"] == {"revit":1,"windows":2}
     fault.write_text("changed")
     call(endpoint + "/" + win + "/check", {})
     assert call(integrated)["checks"][0]["stale"]
@@ -315,7 +315,7 @@ def exercise(h, project, fresh):
         fault.unlink()
         build = h.wait_for(started, "verified", pid)
         assert build["revit_year"] == verify.read_text() == year
-        assert build["pack_versions"] == {"revit":1,"windows":1}
+        assert build["pack_versions"] == {"revit":1,"windows":2}
         assert build["timing"]["samples"] == samples, build["timing"]
     print("✓ Saved verification uses each selected year, shares only matching timing history and excludes concurrent setup tests", flush=True)
 

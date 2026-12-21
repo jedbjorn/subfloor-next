@@ -91,7 +91,8 @@ pub fn sha256_hex(s: &str) -> bool {
 fn name(s: &str, max: usize, extra: &[u8]) -> bool {
     (1..=max).contains(&s.len())
         && s.as_bytes()[0].is_ascii_alphanumeric()
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
 }
 
 /// A publisher name as Windows shows it: plain words, no quotes or control
@@ -178,8 +179,17 @@ mod tests {
         assert_eq!(Version::parse("0.5.0"), Some(Version(0, 5, 0)));
         assert_eq!(Version::parse("10.20.300"), Some(Version(10, 20, 300)));
         for bad in [
-            "", "0.5", "0.5.0.1", "0.5.0-rc.1", "v0.5.0", "0.05.0", "0.5.x", "1234567.0.0", " 0.5.0",
-            "0..0", "+1.0.0",
+            "",
+            "0.5",
+            "0.5.0.1",
+            "0.5.0-rc.1",
+            "v0.5.0",
+            "0.05.0",
+            "0.5.x",
+            "1234567.0.0",
+            " 0.5.0",
+            "0..0",
+            "+1.0.0",
         ] {
             assert_eq!(Version::parse(bad), None, "{bad}");
         }
@@ -199,19 +209,31 @@ mod tests {
         assert_eq!(plan(current, &[v("0.4.9"), v("0.5.0")]), Plan::default());
         assert_eq!(
             plan(current, &[v("0.5.1"), v("0.5.3"), v("0.5.2")]),
-            Plan { adopt: Some(v("0.5.3")), held: None }
+            Plan {
+                adopt: Some(v("0.5.3")),
+                held: None
+            }
         );
         assert_eq!(
             plan(current, &[v("0.6.0")]),
-            Plan { adopt: None, held: Some(v("0.6.0")) }
+            Plan {
+                adopt: None,
+                held: Some(v("0.6.0"))
+            }
         );
         assert_eq!(
             plan(current, &[v("1.0.0")]),
-            Plan { adopt: None, held: Some(v("1.0.0")) }
+            Plan {
+                adopt: None,
+                held: Some(v("1.0.0"))
+            }
         );
         assert_eq!(
             plan(current, &[v("0.5.1"), v("0.6.2"), v("1.0.0"), v("0.6.3")]),
-            Plan { adopt: Some(v("0.5.1")), held: Some(v("1.0.0")) }
+            Plan {
+                adopt: Some(v("0.5.1")),
+                held: Some(v("1.0.0"))
+            }
         );
         // A same-numbered major with a lower minor is never newer.
         assert_eq!(plan(v("1.2.0"), &[v("0.9.9"), v("1.1.5")]), Plan::default());
@@ -225,7 +247,9 @@ mod tests {
         assert_eq!(dos.signer, "AnJ Arch-Tech LLC");
         assert!(sha256_hex(&dos.sha256) && dos.size <= dos.max_size);
         for c in all() {
-            let pack = crate::runner::dev::catalog().iter().find(|p| p.id == c.pack);
+            let pack = crate::runner::dev::catalog()
+                .iter()
+                .find(|p| p.id == c.pack);
             assert!(pack.is_some_and(|p| p.platforms.contains(&c.platform.as_str())));
         }
         assert_eq!(for_platform("linux").count(), 0);
@@ -240,12 +264,22 @@ mod tests {
         assert!(edit("6ff7243e", "6FF7243E").is_err());
         assert!(edit("dos-win-mcp-setup.exe", "../setup.exe").is_err());
         assert!(edit("jedbjorn/dos-win-mcp", "jedbjorn/../x").is_err());
-        assert!(edit("\"windows\",\n      \"version\"", "\"solaris\",\n      \"version\"").is_err());
+        assert!(
+            edit(
+                "\"windows\",\n      \"version\"",
+                "\"solaris\",\n      \"version\""
+            )
+            .is_err()
+        );
         assert!(edit("\"max_size\": 268435456", "\"max_size\": 1000").is_err());
         assert!(edit("AnJ Arch-Tech LLC", "AnJ\\\" -x").is_err());
         assert!(edit("\"github\"", "\"npm\"").is_err());
         assert!(edit("\"pack\"", "\"extra\": 1, \"pack\"").is_err());
-        let twice = good.replacen("\"components\": [", &format!("\"components\": [{},", component(good)), 1);
+        let twice = good.replacen(
+            "\"components\": [",
+            &format!("\"components\": [{},", component(good)),
+            1,
+        );
         assert_eq!(parse(&twice).unwrap_err(), "duplicate component");
     }
 

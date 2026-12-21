@@ -37,12 +37,14 @@ pub fn routes() -> Router<App> {
 
 pub const CHECKSUM: &str = "The download did not match its checksum. Nothing was installed.";
 pub const INVALID: &str = "The release could not be verified. Nothing was installed.";
-pub const UNREACHABLE: &str = "Add-on downloads could not be reached. The installed version keeps working.";
+pub const UNREACHABLE: &str =
+    "Add-on downloads could not be reached. The installed version keeps working.";
 pub const SIGNER: &str = "The installer is not signed by the expected publisher.";
 pub const POSTPONED: &str = "The update was postponed because the desktop was in use.";
 pub const FAILED: &str = "The installer did not finish. Check again later.";
 pub const NO_ANSWER: &str = "The machine did not answer during the install. Check again.";
-pub const ELEVATED: &str = "Desktop control runs as administrator. Reinstall it from a normal account.";
+pub const ELEVATED: &str =
+    "Desktop control runs as administrator. Reinstall it from a normal account.";
 pub const SIGN_IN: &str = "Sign the dev account in to the Windows desktop.";
 pub const LOCKED: &str = "The Windows desktop is locked. Unlock it to continue.";
 pub const INSTALLING: &str = "Desktop control is being installed. Check again in a minute.";
@@ -165,8 +167,13 @@ fn line(
             }
         }
     } else {
-        let label = if installed.is_some() { "Update waiting" } else { "Not installed" };
-        let refused = attempt.filter(|(version, outcome)| Some(*version) == pinned && *outcome != "installed");
+        let label = if installed.is_some() {
+            "Update waiting"
+        } else {
+            "Not installed"
+        };
+        let refused = attempt
+            .filter(|(version, outcome)| Some(*version) == pinned && *outcome != "installed");
         let message = if let Some((_, outcome)) = refused {
             outcome_message(outcome)
         } else if let Some(problem) = state.and_then(|s| s.problem.as_deref()) {
@@ -201,7 +208,9 @@ pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Res
         let observation = machine["observation"].clone();
         let lines: Vec<_> = catalog::for_platform(&platform)
             .map(|c| {
-                let state = states.iter().find(|s| s.component == c.id && s.platform == platform);
+                let state = states
+                    .iter()
+                    .find(|s| s.component == c.id && s.platform == platform);
                 let attempt = attempts
                     .iter()
                     .find(|a| Some(a.0) == id && a.1 == c.id)
@@ -270,15 +279,9 @@ async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Oper
         .fetch_optional(&app.db)
         .await?
         .unwrap_or_default();
-        let cached = fetch::cached(
-            &app.cfg.state,
-            c,
-            pin.version,
-            &pin.sha256,
-            pin.size as u64,
-        )
-        .await
-        .is_some();
+        let cached = fetch::cached(&app.cfg.state, c, pin.version, &pin.sha256, pin.size as u64)
+            .await
+            .is_some();
         out.push(json!({"id": c.id, "name": c.name, "pack": c.pack, "platform": c.platform,
             "pinned": {"version": pin.version.to_string(), "source": pin.source, "pinned_by": pin.pinned_by,
                        "pinned_at": pin.pinned_at, "revision": pin.revision},
@@ -340,12 +343,14 @@ mod tests {
             json!({"dos-win-mcp": {"version": "0.5.0", "desktop": "ready", "elevated": false}})
         );
         assert_eq!(observed("linux", &reported), json!({}));
-        let odd = json!({"dos-win-mcp": {"version": "0.5.0 beta", "desktop": "<b>", "elevated": "yes"}});
+        let odd =
+            json!({"dos-win-mcp": {"version": "0.5.0 beta", "desktop": "<b>", "elevated": "yes"}});
         assert_eq!(
             observed("windows", &odd),
             json!({"dos-win-mcp": {"version": null, "desktop": "missing", "elevated": false}})
         );
-        let unknown = json!({"dos-win-mcp": {"version": "0.5.0", "desktop": "asleep", "elevated": true}});
+        let unknown =
+            json!({"dos-win-mcp": {"version": "0.5.0", "desktop": "asleep", "elevated": true}});
         assert_eq!(
             observed("windows", &unknown),
             json!({"dos-win-mcp": {"version": "0.5.0", "desktop": "missing", "elevated": true}})
@@ -364,29 +369,98 @@ mod tests {
             newer: Some("0.6.0".into()),
             problem: None,
         };
-        let seen = |v: &str, desktop: &str, elevated: bool| {
-            json!({"components": {"dos-win-mcp": {"version": v, "desktop": desktop, "elevated": elevated}}})
-        };
-        let ready = line(c, &seen("0.5.1", "ready", false), Some(&state), None, false, true);
-        assert_eq!((ready["label"].as_str(), ready["level"].as_str()), (Some("Ready"), Some("good")));
+        let seen = |v: &str, desktop: &str, elevated: bool| json!({"components": {"dos-win-mcp": {"version": v, "desktop": desktop, "elevated": elevated}}});
+        let ready = line(
+            c,
+            &seen("0.5.1", "ready", false),
+            Some(&state),
+            None,
+            false,
+            true,
+        );
+        assert_eq!(
+            (ready["label"].as_str(), ready["level"].as_str()),
+            (Some("Ready"), Some("good"))
+        );
         assert_eq!(ready["newer"], "0.6.0");
-        let member = line(c, &seen("0.5.1", "ready", false), Some(&state), None, false, false);
+        let member = line(
+            c,
+            &seen("0.5.1", "ready", false),
+            Some(&state),
+            None,
+            false,
+            false,
+        );
         assert!(member.get("newer").is_none() && member.get("revision").is_none());
-        let admin = line(c, &seen("0.5.1", "ready", true), Some(&state), None, false, true);
+        let admin = line(
+            c,
+            &seen("0.5.1", "ready", true),
+            Some(&state),
+            None,
+            false,
+            true,
+        );
         assert_eq!(admin["message"], ELEVATED);
-        let old = line(c, &seen("0.5.0", "ready", false), Some(&state), Some(("0.5.1", "busy")), false, true);
-        assert_eq!((old["label"].as_str(), old["message"].as_str()), (Some("Update waiting"), Some(POSTPONED)));
-        let refused = line(c, &json!({}), Some(&state), Some(("0.5.1", "signer")), false, true);
-        assert_eq!((refused["label"].as_str(), refused["message"].as_str()), (Some("Not installed"), Some(SIGNER)));
-        let earlier = line(c, &json!({}), Some(&state), Some(("0.5.0", "signer")), false, true);
+        let old = line(
+            c,
+            &seen("0.5.0", "ready", false),
+            Some(&state),
+            Some(("0.5.1", "busy")),
+            false,
+            true,
+        );
+        assert_eq!(
+            (old["label"].as_str(), old["message"].as_str()),
+            (Some("Update waiting"), Some(POSTPONED))
+        );
+        let refused = line(
+            c,
+            &json!({}),
+            Some(&state),
+            Some(("0.5.1", "signer")),
+            false,
+            true,
+        );
+        assert_eq!(
+            (refused["label"].as_str(), refused["message"].as_str()),
+            (Some("Not installed"), Some(SIGNER))
+        );
+        let earlier = line(
+            c,
+            &json!({}),
+            Some(&state),
+            Some(("0.5.0", "signer")),
+            false,
+            true,
+        );
         assert_eq!(earlier["message"], PENDING);
-        let unreachable = State_ { problem: Some("unreachable".into()), ..state };
+        let unreachable = State_ {
+            problem: Some("unreachable".into()),
+            ..state
+        };
         let offline = line(c, &json!({}), Some(&unreachable), None, false, true);
         assert_eq!(offline["message"], UNREACHABLE);
         assert!(offline.get("download").is_none());
-        let current = line(c, &seen("0.5.1", "ready", false), Some(&unreachable), None, false, true);
-        assert_eq!((current["label"].as_str(), current["download"].as_str()), (Some("Ready"), Some(UNREACHABLE)));
-        let member = line(c, &seen("0.5.1", "ready", false), Some(&unreachable), None, false, false);
+        let current = line(
+            c,
+            &seen("0.5.1", "ready", false),
+            Some(&unreachable),
+            None,
+            false,
+            true,
+        );
+        assert_eq!(
+            (current["label"].as_str(), current["download"].as_str()),
+            (Some("Ready"), Some(UNREACHABLE))
+        );
+        let member = line(
+            c,
+            &seen("0.5.1", "ready", false),
+            Some(&unreachable),
+            None,
+            false,
+            false,
+        );
         assert!(member.get("download").is_none());
         let busy = line(c, &json!({}), Some(&unreachable), None, true, true);
         assert_eq!(busy["message"], INSTALLING);

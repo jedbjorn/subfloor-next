@@ -80,7 +80,19 @@ pub(super) fn valid_observation(pack: &str, s: &str, year: &str) -> bool {
             version(shell) && version(&git.replace(".windows.", "."))
         }
         // v2 also names the installed desktop control, when there is one.
-        ("windows", ["PowerShell", shell, "/", "Git", git, "/", "dos-win-mcp", desktop]) => {
+        (
+            "windows",
+            [
+                "PowerShell",
+                shell,
+                "/",
+                "Git",
+                git,
+                "/",
+                "dos-win-mcp",
+                desktop,
+            ],
+        ) => {
             version(shell)
                 && version(&git.replace(".windows.", "."))
                 && crate::components::catalog::Version::parse(desktop).is_some()

@@ -217,7 +217,12 @@ impl Upstream {
     }
 
     /// One GET, following redirects only to the asset hosts.
-    async fn get(&self, url: String, cap: u64, wait: Duration) -> Result<reqwest::Response, Problem> {
+    async fn get(
+        &self,
+        url: String,
+        cap: u64,
+        wait: Duration,
+    ) -> Result<reqwest::Response, Problem> {
         let origin = self.origin.as_deref();
         let mut url = Url::parse(&url).map_err(|_| Problem::Invalid)?;
         if !start_allowed(&url, origin) {
@@ -227,7 +232,10 @@ impl Upstream {
             let response = self
                 .client
                 .get(url.clone())
-                .header(header::ACCEPT, "application/vnd.github+json, application/octet-stream")
+                .header(
+                    header::ACCEPT,
+                    "application/vnd.github+json, application/octet-stream",
+                )
                 .timeout(wait)
                 .send()
                 .await
@@ -247,7 +255,9 @@ impl Upstream {
                 continue;
             }
             return match status {
-                StatusCode::OK if response.content_length().is_none_or(|n| n <= cap) => Ok(response),
+                StatusCode::OK if response.content_length().is_none_or(|n| n <= cap) => {
+                    Ok(response)
+                }
                 StatusCode::OK | StatusCode::NOT_FOUND | StatusCode::GONE => Err(Problem::Invalid),
                 _ => Err(Problem::Unreachable),
             };
@@ -270,7 +280,10 @@ impl Upstream {
     /// Full releases newer or older, as the live list shows them.
     pub async fn releases(&self, c: &Component) -> Result<Vec<Version>, Problem> {
         let Source::Github { repo, .. } = &c.source;
-        let url = self.url("api.github.com", &format!("/repos/{repo}/releases?per_page=30"));
+        let url = self.url(
+            "api.github.com",
+            &format!("/repos/{repo}/releases?per_page=30"),
+        );
         releases(&self.bytes(url, MAX_JSON).await?)
     }
 
@@ -287,7 +300,10 @@ impl Upstream {
         let tag = version.tag();
         let release = self
             .bytes(
-                self.url("api.github.com", &format!("/repos/{repo}/releases/tags/{tag}")),
+                self.url(
+                    "api.github.com",
+                    &format!("/repos/{repo}/releases/tags/{tag}"),
+                ),
                 MAX_JSON,
             )
             .await?;
@@ -298,7 +314,10 @@ impl Upstream {
         let listed = listed_sum(
             &self
                 .bytes(
-                    self.url("github.com", &format!("/{repo}/releases/download/{tag}/{sums}")),
+                    self.url(
+                        "github.com",
+                        &format!("/{repo}/releases/download/{tag}/{sums}"),
+                    ),
                     MAX_SUMS,
                 )
                 .await?,
@@ -306,9 +325,14 @@ impl Upstream {
         )?;
         let target = cache_path(state, c, version);
         let folder = target.parent().expect("cache folder");
-        private_dirs(state, folder).await.map_err(|_| Problem::Unreachable)?;
+        private_dirs(state, folder)
+            .await
+            .map_err(|_| Problem::Unreachable)?;
         let partial = folder.join(format!(".partial-{}", uuid::Uuid::new_v4()));
-        let url = self.url("github.com", &format!("/{repo}/releases/download/{tag}/{}", c.file));
+        let url = self.url(
+            "github.com",
+            &format!("/{repo}/releases/download/{tag}/{}", c.file),
+        );
         let result = self.save(url, c.max_size, &partial).await;
         let checked = result.and_then(|(computed, size)| {
             verify(
@@ -335,7 +359,11 @@ impl Upstream {
             let _ = tokio::fs::remove_file(&partial).await;
             return Err(Problem::Unreachable);
         }
-        Ok(Fetched { path: target, sha256, size })
+        Ok(Fetched {
+            path: target,
+            sha256,
+            size,
+        })
     }
 
     async fn save(&self, url: String, cap: u64, path: &Path) -> Result<(String, u64), Problem> {
@@ -355,7 +383,9 @@ impl Upstream {
                 return Err(Problem::Invalid);
             }
             hash.update(&chunk);
-            file.write_all(&chunk).await.map_err(|_| Problem::Unreachable)?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|_| Problem::Unreachable)?;
         }
         file.sync_all().await.map_err(|_| Problem::Unreachable)?;
         Ok((hex(&hash.finalize()), size))
@@ -363,7 +393,13 @@ impl Upstream {
 }
 
 /// The cached file of a pin, only when its bytes still match the pin.
-pub async fn cached(state: &Path, c: &Component, version: Version, sha256: &str, size: u64) -> Option<PathBuf> {
+pub async fn cached(
+    state: &Path,
+    c: &Component,
+    version: Version,
+    sha256: &str,
+    size: u64,
+) -> Option<PathBuf> {
     let path = cache_path(state, c, version);
     let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
     if !meta.is_file() || meta.len() != size {
@@ -429,8 +465,14 @@ mod tests {
 
     #[test]
     fn requests_start_and_redirect_only_on_the_list() {
-        assert!(start_allowed(&url("https://api.github.com/repos/a/b/releases"), None));
-        assert!(start_allowed(&url("https://github.com/a/b/releases/download/v1.0.0/x"), None));
+        assert!(start_allowed(
+            &url("https://api.github.com/repos/a/b/releases"),
+            None
+        ));
+        assert!(start_allowed(
+            &url("https://github.com/a/b/releases/download/v1.0.0/x"),
+            None
+        ));
         for bad in [
             "http://github.com/x",
             "https://github.com:8443/x",
@@ -442,8 +484,14 @@ mod tests {
         ] {
             assert!(!start_allowed(&url(bad), None), "{bad}");
         }
-        assert!(redirect_allowed(&url("https://objects.githubusercontent.com/a?sig=1"), None));
-        assert!(redirect_allowed(&url("https://release-assets.githubusercontent.com/a"), None));
+        assert!(redirect_allowed(
+            &url("https://objects.githubusercontent.com/a?sig=1"),
+            None
+        ));
+        assert!(redirect_allowed(
+            &url("https://release-assets.githubusercontent.com/a"),
+            None
+        ));
         for bad in [
             "https://github.com/x",
             "https://api.github.com/x",
@@ -465,8 +513,14 @@ mod tests {
         let body = br#"[{"tag_name":"v0.6.0","draft":false,"prerelease":false},
             {"tag_name":"v0.7.0-rc.1","prerelease":true},{"tag_name":"v0.8.0","draft":true},
             {"tag_name":"nightly"},{"tag_name":"v0.5.1"}]"#;
-        assert_eq!(releases(body).unwrap(), vec![Version(0, 6, 0), Version(0, 5, 1)]);
-        assert_eq!(releases(b"{\"message\":\"rate limited\"}"), Err(Problem::Invalid));
+        assert_eq!(
+            releases(body).unwrap(),
+            vec![Version(0, 6, 0), Version(0, 5, 1)]
+        );
+        assert_eq!(
+            releases(b"{\"message\":\"rate limited\"}"),
+            Err(Problem::Invalid)
+        );
     }
 
     const SUM: &str = "6ff7243e5783287a36205c832dff1117313e001dae58a4d98f6d7bb2d5d125e2";
@@ -478,10 +532,22 @@ mod tests {
             r#"{{"tag_name":"v0.5.0","assets":[{{"name":"setup.exe","size":9,"digest":"sha256:{SUM}"}},
               {{"name":"SHA256SUMS.txt","size":1,"digest":null}}]}}"#
         );
-        assert_eq!(asset(body.as_bytes(), v, "setup.exe").unwrap(), (9, SUM.into()));
-        assert_eq!(asset(body.as_bytes(), Version(0, 5, 1), "setup.exe"), Err(Problem::Invalid));
-        assert_eq!(asset(body.as_bytes(), v, "SHA256SUMS.txt"), Err(Problem::Invalid));
-        assert_eq!(asset(body.as_bytes(), v, "other.exe"), Err(Problem::Invalid));
+        assert_eq!(
+            asset(body.as_bytes(), v, "setup.exe").unwrap(),
+            (9, SUM.into())
+        );
+        assert_eq!(
+            asset(body.as_bytes(), Version(0, 5, 1), "setup.exe"),
+            Err(Problem::Invalid)
+        );
+        assert_eq!(
+            asset(body.as_bytes(), v, "SHA256SUMS.txt"),
+            Err(Problem::Invalid)
+        );
+        assert_eq!(
+            asset(body.as_bytes(), v, "other.exe"),
+            Err(Problem::Invalid)
+        );
         let pre = body.replace("\"assets\"", "\"prerelease\":true,\"assets\"");
         assert_eq!(asset(pre.as_bytes(), v, "setup.exe"), Err(Problem::Invalid));
         let md5 = body.replace("sha256:", "md5:");
@@ -489,13 +555,25 @@ mod tests {
 
         let sums = format!("{SUM}  setup.exe\n{}  tool.whl\n", "1".repeat(64));
         assert_eq!(listed_sum(sums.as_bytes(), "setup.exe").unwrap(), SUM);
-        assert_eq!(listed_sum(sums.as_bytes(), "other.exe"), Err(Problem::Invalid));
+        assert_eq!(
+            listed_sum(sums.as_bytes(), "other.exe"),
+            Err(Problem::Invalid)
+        );
         let twice = format!("{sums}{}  setup.exe\n", "2".repeat(64));
-        assert_eq!(listed_sum(twice.as_bytes(), "setup.exe"), Err(Problem::Invalid));
+        assert_eq!(
+            listed_sum(twice.as_bytes(), "setup.exe"),
+            Err(Problem::Invalid)
+        );
         let upper = sums.replacen(SUM, &SUM.to_uppercase(), 1);
-        assert_eq!(listed_sum(upper.as_bytes(), "setup.exe"), Err(Problem::Invalid));
+        assert_eq!(
+            listed_sum(upper.as_bytes(), "setup.exe"),
+            Err(Problem::Invalid)
+        );
         let one_space = sums.replacen("  setup", " setup", 1);
-        assert_eq!(listed_sum(one_space.as_bytes(), "setup.exe"), Err(Problem::Invalid));
+        assert_eq!(
+            listed_sum(one_space.as_bytes(), "setup.exe"),
+            Err(Problem::Invalid)
+        );
     }
 
     #[test]
@@ -510,19 +588,55 @@ mod tests {
             pinned: Some((SUM, 100)),
         };
         assert_eq!(verify(&good, 1000), Ok(()));
-        assert_eq!(verify(&Evidence { pinned: None, ..good }, 1000), Ok(()));
+        assert_eq!(
+            verify(
+                &Evidence {
+                    pinned: None,
+                    ..good
+                },
+                1000
+            ),
+            Ok(())
+        );
         let cases = [
-            Evidence { listed: &other, ..good },
-            Evidence { digest: &other, ..good },
-            Evidence { computed: &other, ..good },
-            Evidence { asset_size: 99, ..good },
-            Evidence { pinned: Some((&other, 100)), ..good },
-            Evidence { pinned: Some((SUM, 101)), ..good },
+            Evidence {
+                listed: &other,
+                ..good
+            },
+            Evidence {
+                digest: &other,
+                ..good
+            },
+            Evidence {
+                computed: &other,
+                ..good
+            },
+            Evidence {
+                asset_size: 99,
+                ..good
+            },
+            Evidence {
+                pinned: Some((&other, 100)),
+                ..good
+            },
+            Evidence {
+                pinned: Some((SUM, 101)),
+                ..good
+            },
         ];
         for case in &cases {
             assert_eq!(verify(case, 1000), Err(Problem::Checksum));
         }
         assert_eq!(verify(&good, 99), Err(Problem::Invalid));
-        assert_eq!(verify(&Evidence { asset_size: 5000, ..good }, 1000), Err(Problem::Invalid));
+        assert_eq!(
+            verify(
+                &Evidence {
+                    asset_size: 5000,
+                    ..good
+                },
+                1000
+            ),
+            Err(Problem::Invalid)
+        );
     }
 }

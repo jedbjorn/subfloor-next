@@ -27,7 +27,10 @@ const LISTING: &str = "10 minutes";
 const INSTALL: Duration = Duration::from_secs(20 * 60);
 
 pub fn installing(machine: Uuid) -> bool {
-    INSTALLING.lock().expect("install registry").contains(&machine)
+    INSTALLING
+        .lock()
+        .expect("install registry")
+        .contains(&machine)
 }
 
 struct Running(Uuid);
@@ -107,8 +110,21 @@ pub async fn seed(db: &sqlx::PgPool) -> sqlx::Result<()> {
         .bind(&c.platform)
         .fetch_optional(&mut *tx)
         .await?;
-        if stored.as_deref().and_then(Version::parse).is_none_or(|v| v < c.version) {
-            pin(&mut tx, c, c.version, &c.sha256, c.size as i64, "bundled", "bundled").await?;
+        if stored
+            .as_deref()
+            .and_then(Version::parse)
+            .is_none_or(|v| v < c.version)
+        {
+            pin(
+                &mut tx,
+                c,
+                c.version,
+                &c.sha256,
+                c.size as i64,
+                "bundled",
+                "bundled",
+            )
+            .await?;
         }
         tx.commit().await?;
     }
@@ -182,9 +198,24 @@ fn log(c: &Component, what: &str, p: Problem) {
     eprintln!("Component {} {what}: {}", c.id, p.code());
 }
 
-async fn record(c: &Component, pinned: Version, by: &str, fetched: &fetch::Fetched, app: &App) -> sqlx::Result<()> {
+async fn record(
+    c: &Component,
+    pinned: Version,
+    by: &str,
+    fetched: &fetch::Fetched,
+    app: &App,
+) -> sqlx::Result<()> {
     let mut tx = app.db.begin().await?;
-    pin(&mut tx, c, pinned, &fetched.sha256, fetched.size as i64, "adopted", by).await?;
+    pin(
+        &mut tx,
+        c,
+        pinned,
+        &fetched.sha256,
+        fetched.size as i64,
+        "adopted",
+        by,
+    )
+    .await?;
     tx.commit().await?;
     let keep = sqlx::query_scalar::<_, String>(
         "SELECT version FROM component_pins WHERE component=$1 AND platform=$2
@@ -280,7 +311,13 @@ impl From<sqlx::Error> for AdoptError {
 }
 
 /// The owner's Use of a newer release from the live list.
-pub async fn adopt(app: &App, c: &Component, version: Version, revision: i64, by: &str) -> Result<(), AdoptError> {
+pub async fn adopt(
+    app: &App,
+    c: &Component,
+    version: Version,
+    revision: i64,
+    by: &str,
+) -> Result<(), AdoptError> {
     let _one = FETCH.lock().await;
     let pin = current(&app.db, c).await?;
     if pin.revision != revision {
@@ -339,7 +376,9 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
         if changed {
             let probe = machine.inspect(&app.cfg.state).await;
             if let Ok(mut tx) = app.db.begin().await
-                && crate::environments::setup::save(&mut tx, &machine, &probe, None).await.is_ok()
+                && crate::environments::setup::save(&mut tx, &machine, &probe, None)
+                    .await
+                    .is_ok()
             {
                 let _ = tx.commit().await;
             }
@@ -350,7 +389,12 @@ pub fn ensure(app: &App, machine: Machine, observation: &Value) {
 }
 
 /// Returns whether an installer was sent to the machine.
-async fn bring(app: &App, machine: &Machine, observation: &Value, c: &Component) -> anyhow::Result<bool> {
+async fn bring(
+    app: &App,
+    machine: &Machine,
+    observation: &Value,
+    c: &Component,
+) -> anyhow::Result<bool> {
     let upstream = Upstream::new()?;
     let (pin, path) = {
         let _one = FETCH.lock().await;
@@ -409,14 +453,20 @@ async fn bring(app: &App, machine: &Machine, observation: &Value, c: &Component)
         Ok(Ok(v)) if v["busy"] == true => ("busy", None),
         Ok(Ok(v)) => {
             let r = &v["component"];
-            let installed = r["installed_version"].as_str() == Some(pin.version.to_string().as_str());
+            let installed =
+                r["installed_version"].as_str() == Some(pin.version.to_string().as_str());
             match r["outcome"].as_str() {
                 Some("installed") if installed && r["elevated"] == true => ("elevated", None),
                 Some("installed") if installed => ("installed", None),
                 Some("busy") => ("busy", None),
                 Some("checksum") => ("checksum", None),
                 Some("signer") => ("signer", None),
-                _ => ("failed", r["error"].as_str().map(|s| s.chars().take(200).collect::<String>())),
+                _ => (
+                    "failed",
+                    r["error"]
+                        .as_str()
+                        .map(|s| s.chars().take(200).collect::<String>()),
+                ),
             }
         }
         Ok(Err(e)) => ("no_answer", Some(format!("{e:#}"))),
@@ -424,10 +474,21 @@ async fn bring(app: &App, machine: &Machine, observation: &Value, c: &Component)
     };
     if let Some(e) = error {
         // Tool text stays in the server log.
-        eprintln!("Component {} install on {}: {outcome}: {e}", c.id, machine.id);
+        eprintln!(
+            "Component {} install on {}: {outcome}: {e}",
+            c.id, machine.id
+        );
     }
-    let stored = if outcome == "no_answer" { "failed" } else { outcome };
-    let detail = if outcome == "installed" { "" } else { outcome_message(outcome) };
+    let stored = if outcome == "no_answer" {
+        "failed"
+    } else {
+        outcome
+    };
+    let detail = if outcome == "installed" {
+        ""
+    } else {
+        outcome_message(outcome)
+    };
     sqlx::query(
         "INSERT INTO component_installs(machine_id,component,version,outcome,detail) VALUES($1,$2,$3,$4,$5)",
     )

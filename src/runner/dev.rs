@@ -526,7 +526,10 @@ impl Machine {
                 && value["platform"] == self.platform,
             "Wrong dev runner identity"
         );
-        ensure!(sent || value["busy"] == true, "The runner closed its input early");
+        ensure!(
+            sent || value["busy"] == true,
+            "The runner closed its input early"
+        );
         if value["busy"] != true {
             ensure!(
                 value["component"]["id"] == header["id"]

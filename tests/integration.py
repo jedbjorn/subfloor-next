@@ -1806,6 +1806,9 @@ if __name__=="__main__":
             # window straddles the seven-minute delivery limit.
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
+        # Add-on downloads never leave this machine: a closed loopback port
+        # unless a fixture serves fake releases (--components).
+        env["SF_COMPONENTS_UPSTREAM"]="http://127.0.0.1:9"
         if "--testbox" in sys.argv or "--testbox-ui" in sys.argv:
             import testbox
             testbox.install(sys.modules[__name__])

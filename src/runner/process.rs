@@ -240,7 +240,10 @@ pub(super) async fn stream(
     limit: usize,
 ) -> Result<(ExitStatus, Capture, bool)> {
     let source = tokio::fs::File::open(file).await?;
-    ensure!(source.metadata().await?.len() == size, "the file changed size");
+    ensure!(
+        source.metadata().await?.len() == size,
+        "the file changed size"
+    );
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -267,8 +270,12 @@ pub(super) async fn stream(
         drop(group);
         Ok::<_, anyhow::Error>(status)
     };
-    let (sent, out, _, status) =
-        tokio::try_join!(send, capture(stdout, limit), capture(stderr, 16 * 1024), wait)?;
+    let (sent, out, _, status) = tokio::try_join!(
+        send,
+        capture(stdout, limit),
+        capture(stderr, 16 * 1024),
+        wait
+    )?;
     Ok((status, out, sent))
 }
 
