@@ -34,9 +34,17 @@ def fixture():
     root = Path(__file__).parent
     assert Path.cwd() == Path("/") and Path(os.environ["HOME"]) == root
     assert os.environ["GH_CONFIG_DIR"] == str(root / "gh")
-    assert not ({"GH_TOKEN", "GITHUB_TOKEN", "SF_STATE", "PATH_EXTRA", "GIT_DIR",
+    assert not ({"GITHUB_TOKEN", "SF_STATE", "PATH_EXTRA", "GIT_DIR",
                  "SF_DATABASE_URL", "SSH_AUTH_SOCK", "CODEX_HOME"} & os.environ.keys())
+    # Record which variables arrived (names only, never values) and whether a
+    # GH_TOKEN equals the test's expected fake token.
     args = sys.argv[1:]
+    expected = root / "gh-token"
+    token = os.environ.get("GH_TOKEN")
+    with (root / "gh-env.log").open("a") as out:
+        print(json.dumps({"api": args[:1] == ["api"], "names": sorted(os.environ),
+                          "token_ok": token is not None and expected.exists() and token == expected.read_text()}),
+              file=out)
     with (root / "github.log").open("a") as out:
         print(args[-1], file=out)
     if args == ["auth", "status", "--hostname", "github.com"]:
@@ -199,6 +207,58 @@ def exercise(h, project, other):
     assert "/check-runs" not in log.read_text() and "/statuses" not in log.read_text()
     assert "PRIVATE_" not in log.read_text()
     print("✓ Exact PR head, approved tree and single parent, state, drift, replacement and failure receipts.", flush=True)
+
+    # A project's vault `github` token reaches only that project's gh child.
+    env_log, expected = root / "gh-env.log", root / "gh-token"
+    first, second, foreign = ("ghp_test_project_first_0123", "ghp_test_project_second_456",
+                              "ghp_test_other_project_7890")
+
+    def calls():
+        seen = [json.loads(line) for line in env_log.read_text().splitlines()] if env_log.exists() else []
+        seen = [c for c in seen if c["api"]]
+        env_log.unlink(missing_ok=True)
+        assert seen
+        assert all(not ({"GITHUB_TOKEN"} & set(c["names"])) for c in seen)
+        return seen
+
+    def without_token():
+        check("success", ready=True)
+        return all("GH_TOKEN" not in c["names"] and not c["token_ok"] for c in calls())
+
+    def with_token(value):
+        expected.write_text(value)
+        check("success", ready=True)
+        return all("GH_TOKEN" in c["names"] and c["token_ok"] for c in calls())
+
+    env_log.unlink(missing_ok=True)
+    assert without_token()
+    request("vault/entries", {"name": "GitHub", "kind": "github", "value": foreign, "project_id": other["id"]})
+    assert without_token()
+    token = request("vault/entries", {"name": "GitHub", "kind": "github", "value": first,
+                                      "project_id": project["id"]})
+    assert with_token(first)
+    listed = request("vault?project=" + project["id"])["entries"]
+    assert next(e for e in listed if e["id"] == token["id"])["last_used_at"]
+    request(f"vault/entries/{token['id']}/rotate", {"value": second, "version": 1})
+    expected.write_text(first)
+    check("success", ready=True)
+    assert all("GH_TOKEN" in c["names"] and not c["token_ok"] for c in calls())
+    assert with_token(second)
+    key, aside = h.state / "vault.key", root / "vault.key.aside"
+    h.stop()
+    key.rename(aside)
+    h.launch()
+    assert request("vault")["state"] == "locked"
+    assert without_token()
+    h.stop()
+    aside.rename(key)
+    h.launch()
+    assert with_token(second)
+    expected.unlink()
+    for value in (first, second, foreign):
+        assert value not in log.read_text()
+    print("✓ A project's GitHub token feeds only its own gh reads, follows rotation and falls back when locked.",
+          flush=True)
 
     request(member, {"role": "admin", "login": h.USER})
     request(settings, {**config, "repository": "other/repo", "can_bind": True}, remote=h.USER, status=403)

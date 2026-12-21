@@ -154,7 +154,7 @@ A reset never deletes the old key file: it is kept beside the new one as `vault.
 
 The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
 
-In this release nothing reads the integrated keys yet: OpenCode and the GitHub integration start using them in a later update.
+A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. OpenCode starts using the AI provider keys in a later update.
 
 ## Appearance and motion
 

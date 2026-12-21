@@ -142,6 +142,13 @@ impl Repository<'_> {
                 cmd.env(key, value);
             }
         }
+        // Every broker read runs as the server owner's GitHub identity,
+        // whoever asked for it. A project's own vault token, when there is
+        // one, replaces that identity for this one short-lived child only.
+        let token = project_token(self.project).await;
+        if let Some((_, value)) = &token {
+            cmd.env("GH_TOKEN", value.expose());
+        }
         cmd.env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
@@ -166,9 +173,26 @@ impl Repository<'_> {
             Duration::from_secs(8),
             process::output(&mut cmd, 4 * 1024 * 1024),
         )
-        .await??;
-        parse(&raw)
+        .await;
+        drop(cmd);
+        if let (Some((id, _)), Some(vault)) = (&token, crate::vault::get()) {
+            let _ = vault.touch(*id).await;
+        }
+        drop(token);
+        parse(&raw??)
     }
+}
+
+/// The project's `github` vault entry, if the vault can open one. A locked
+/// vault, an emptied entry or any other vault error falls back to the gh
+/// login without a message: the read then behaves exactly as before.
+async fn project_token(project: Uuid) -> Option<(Uuid, crate::vault::Secret)> {
+    let found = crate::vault::get()?
+        .resolve("github", None, Some(project))
+        .await
+        .ok()??;
+    // github entries are project-scoped only; never use another scope.
+    (found.project_id == Some(project)).then_some((found.id, found.value))
 }
 pub(super) fn identifies(repo: &str, url: &Value, path: &str) -> bool {
     url.as_str().is_some_and(|url| {
