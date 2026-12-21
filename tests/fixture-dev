@@ -43,6 +43,14 @@ elif args[:2]==["whois","--json"] and len(args)==3:
         "Addresses":[args[2]+("/128" if ":" in args[2] else "/32")],
         **({"Tags":node["tags"]} if node.get("tags") else {}),**({"Sharer":node["sharer"]} if "sharer" in node else {})},
         "UserProfile":{"LoginName":"tagged-devices" if node.get("tags") else "tester@example.com"}}))
+elif args==["debug","prefs"]:
+    operator=Path(os.environ.get("FIXTURE_OPERATOR","/nonexistent"))
+    print(json.dumps({"OperatorUser":operator.read_text().strip() if operator.exists() else ""}))
+elif args[:1]==["set"] and len(args)==2 and args[1].startswith("--operator="):
+    # As Tailscale: only root names the operator, in the file FIXTURE_OPERATOR names.
+    if not os.environ.get("FIXTURE_AS_ROOT"):
+        sys.exit("Access denied: prefs write access denied")
+    Path(os.environ["FIXTURE_OPERATOR"]).write_text(args[1].removeprefix("--operator=")+"\n")
 elif args[:1]==["serve"]:
     # Tailscale Serve's own config, kept per port in the file FIXTURE_SERVE names.
     # A later route on a port replaces the earlier one, as Serve does.
@@ -51,6 +59,15 @@ elif args[:1]==["serve"]:
     if args[1:]==["status","--json"]:
         print(json.dumps(config))
         sys.exit()
+    # When FIXTURE_OPERATOR names a file, changes need root (the fake sudo sets
+    # FIXTURE_AS_ROOT) unless it names this user, as Tailscale's operator setting does.
+    operator=os.environ.get("FIXTURE_OPERATOR")
+    if operator and not os.environ.get("FIXTURE_AS_ROOT"):
+        import getpass
+        named=Path(operator).read_text().strip() if Path(operator).exists() else ""
+        if named!=getpass.getuser():
+            sys.exit("sending serve config: Access denied: serve config denied")
+
     flags=[a for a in args[1:] if a.startswith("--")]
     rest=[a for a in args[1:] if not a.startswith("--")]
     https=[f.removeprefix("--https=") for f in flags if f.startswith("--https=")]
