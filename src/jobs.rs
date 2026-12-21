@@ -640,6 +640,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         named_checks,
         remote,
         packs: a.packs.clone(),
+        research: None,
         timeout: Duration::from_secs(app.cfg.timeout),
     };
     let cancelled = sqlx::query_scalar::<_, bool>(

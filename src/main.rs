@@ -383,6 +383,7 @@ async fn daemon() -> Result<()> {
         harness: Arc::default(),
     };
     jobs::recover(&app).await?;
+    research::recover(&app).await?;
     diagnostics::expire(&app).await?;
     background::recover(&app).await?;
     harness_updates::recover(&app).await?;
@@ -411,6 +412,7 @@ async fn daemon() -> Result<()> {
     }
     let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
+    tokio::spawn(research::worker(app.clone(), stop.clone()));
     let maintenance = async {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;

@@ -50,6 +50,24 @@ pub(crate) struct Model {
     description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     efforts: Option<Vec<String>>,
+    /// The concrete model an alias stands for, when the harness says so.
+    /// Kept for research records only; never sent to the pickers.
+    #[serde(skip)]
+    resolved: Option<String>,
+}
+
+impl Model {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn efforts(&self) -> Option<&[String]> {
+        self.efforts.as_deref()
+    }
+
+    pub(crate) fn resolved(&self) -> Option<&str> {
+        self.resolved.as_deref()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -59,6 +77,17 @@ pub(crate) struct Listing {
     reason: Option<&'static str>,
     default: Option<Model>,
     models: Vec<Model>,
+}
+
+impl Listing {
+    /// Whether the harness answered with models this login can run.
+    pub(crate) fn usable(&self) -> bool {
+        matches!(self.status, "live" | "cached" | "fallback")
+    }
+
+    pub(crate) fn models(&self) -> &[Model] {
+        &self.models
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -144,6 +173,7 @@ fn built_in() -> Vec<Model> {
         label: label.into(),
         description: None,
         efforts: None,
+        resolved: None,
     })
     .collect()
 }
@@ -226,6 +256,10 @@ fn parse_claude(frame: &Value) -> Read {
             } else {
                 efforts(&m["supportedEffortLevels"], claude_effort)
             },
+            resolved: m["resolvedModel"]
+                .as_str()
+                .filter(|s| model_id(s))
+                .map(String::from),
         };
         if id == "default" {
             let resolved = m["resolvedModel"].as_str().filter(|s| model_id(s));
@@ -256,6 +290,7 @@ fn codex_rows(rows: &Value) -> Vec<Model> {
                 label: text(&row["label"], 64).unwrap_or(id).into(),
                 description: text(&row["description"], 160).map(String::from),
                 efforts: efforts(&row["efforts"], super::effort_level).filter(|e| !e.is_empty()),
+                resolved: None,
             })
         })
         .collect()
