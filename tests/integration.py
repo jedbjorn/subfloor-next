@@ -1268,6 +1268,12 @@ def provider_check(root):
 
 
 if __name__=="__main__":
+    if "--setup" in sys.argv:
+        if len(sys.argv) != 2:
+            sys.exit("Run the setup fixture separately.")
+        import install_setup
+        install_setup.check()
+        sys.exit(0)
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
