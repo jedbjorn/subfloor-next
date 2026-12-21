@@ -231,10 +231,11 @@
   .rung li span.d { color: var(--faint); font-size: 12.5px; margin-left: 8px; }
   .rung li .st { --st: 18px; } .rung li .sig { --sg: 20px; } .rung li .sf-working { width: 18px; height: 18px; }
 
-  /* the two mappings, as complete sets */
+  /* the mapping in the system, and the one it replaced, as complete sets */
   .maps { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .map { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); padding: 20px 22px 18px; position: relative; }
   .map.pick-a { border-color: var(--line-2); }
+  .map.was h4, .map.was .key div { color: var(--dim); }
   .map h4 { margin: 8px 0 4px; font-size: 19px; font-weight: 630; letter-spacing: -0.015em; }
   .map > p { margin: 0 0 16px; font-size: 13.5px; color: var(--dim); max-width: 470px; min-height: 60px; }
   .map .key { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 18px; }
@@ -248,9 +249,16 @@
   .sizes-t td > * { vertical-align: middle; }
   .sizes-t tr.grey td:not(:first-child) { filter: grayscale(1); }
   .sizes-t .sf-working path { animation: none; opacity: 1; }
+  /* the proof: 14 px rasters, magnified with hard pixels, in grey */
+  .proof { display: flex; gap: 12px; margin: 18px 0 0; }
+  .proof figure { margin: 0; display: grid; justify-items: center; gap: 8px; }
+  .proof canvas { width: 84px; height: 84px; padding: 9px; box-sizing: content-box; image-rendering: pixelated; filter: grayscale(1); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .proof figcaption { font: 500 10.5px/1 var(--mono); color: var(--faint); }
+  .map > p.proof-c { margin: 12px 0 0; min-height: 0; font-size: 12.5px; color: var(--faint); }
   .names { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; }
   .nm { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); height: 132px; display: grid; justify-items: center; align-content: center; gap: 12px; position: relative; }
   .nm .st { --st: 32px; } .nm .sig { --sg: 34px; pointer-events: none; } .nm .sf-working { width: 32px; height: 32px; }
+  .nm-2 { grid-template-columns: auto auto; justify-content: center; column-gap: 10px; } .nm-2 > b, .nm-2 > small { grid-column: 1 / -1; }
   .nm > b { font: 500 11px/1 var(--mono); color: var(--dim); font-weight: 500; }
   .nm small { font-size: 11.5px; color: var(--faint); margin-top: -6px; }
   .cands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
@@ -258,8 +266,11 @@
   .cand.on { border-color: var(--line-2); box-shadow: var(--lit), var(--lift-1); }
   .cand .sz { display: flex; align-items: center; gap: 14px; height: 36px; }
   .cand .sz.g { filter: grayscale(1); height: 28px; }
-  .cand b { display: block; margin-top: 8px; font-size: 13px; font-weight: 600; }
-  .cand small { display: block; font-size: 12px; line-height: 1.4; color: var(--faint); margin-top: 2px; }
+  .cand .sz .pr { display: inline-flex; align-items: center; gap: 5px; }
+  .cands.c3 { grid-template-columns: repeat(3, 1fr); } .cands.c3 .sz { gap: 12px; }
+  .cand .beside { display: inline-flex; align-items: center; gap: 5px; font: 700 13px/1 var(--mono); color: var(--amber); }
+  .cand > b { display: block; margin-top: 8px; font-size: 13px; font-weight: 600; }
+  .cand > small { display: block; font-size: 12px; line-height: 1.4; color: var(--faint); margin-top: 2px; }
   .cand .tick { position: absolute; right: 12px; top: 12px; font: 600 10px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--blue-text); }
 
   /* slide-out demos */

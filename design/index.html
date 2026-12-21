@@ -59,7 +59,7 @@
     </div>
   </div>
   <div class="changes" style="margin-top:36px">
-    <a href="#status"><span class="code">01</span><h4>Chips become icons</h4><p>Verified is a grey check. In review is a blue clipboard. Needs you, warning and blocked are solid signs: circle, triangle, stop.</p></a>
+    <a href="#status"><span class="code">01</span><h4>Chips become icons</h4><p>Verified is a grey check. In review is a blue clipboard. Needs you and blocked are solid signs: a triangle and a stop sign. A warning is a plain amber glyph.</p></a>
     <a href="#slide"><span class="code">01</span><h4>Words on hover</h4><p>A sign slides its label out when you point at it. The header count is a sign with a number in it.</p></a>
     <a href="#motion"><span class="code">02</span><h4>Motion that corrects itself</h4><p>The last slab lands off, notices, and hops square. The same gesture marks anything that came back changed.</p></a>
     <a href="#next"><span class="code">03</span><h4>NEXT, larger, always</h4><p>As tall as the lowercase letters, in sunset, legible from 20 px. It is never dropped.</p></a>
@@ -97,43 +97,47 @@
         <li><i data-st="waiting"></i><span>Waiting, queued</span></li>
         <li><i data-st="returned"></i><span>Sent back by a reviewer</span></li>
         <li><i data-st="failed"></i><span>Check failed<span class="d">a developer has it</span></span></li>
-        <li><i data-st="offline"></i><span>Offline<span class="d">amber, never red</span></span></li>
+        <li><i data-st="offline"></i><span>Offline<span class="d">a warning with its own glyph</span></span></li>
+        <li><i data-st="warning"></i><span>Warning<span class="d">any other: amber, no sign</span></span></li>
       </ul>
     </div>
     <div class="rung">
       <span class="code">Level 3</span><h4>Wants a person</h4><p>A solid sign. The shape says what kind. Point at it and it says why.</p>
       <ul>
-        <li><i data-st="you" data-dir="r"></i><span>Needs you<span class="d">circle</span></span></li>
-        <li><i data-st="warning" data-dir="r"></i><span>Warning<span class="d">triangle</span></span></li>
-        <li><i data-st="blocked" data-dir="r"></i><span>Blocked<span class="d">stop</span></span></li>
+        <li><i data-st="you" data-dir="r"></i><span>Needs you<span class="d">triangle</span></span></li>
+        <li><i data-st="blocked" data-dir="r"></i><span>Blocked<span class="d">stop sign</span></span></li>
       </ul>
     </div>
   </div>
 
   <div class="sub">
-    <div class="label">Shape and meaning<small>Two complete mappings, at real size, in colour and in grey. A is the recommendation.</small></div>
+    <div class="label">Shape and meaning<small>The mapping in the system, and the one it replaced. Both at real size, in colour and in grey.</small></div>
     <div class="maps">
-      <div class="map pick-a" data-map="a">
-        <span class="chip chip--blue pick">Recommended</span>
-        <span class="code">Mapping A</span><h4>The shape is the kind</h4>
-        <p>Circle: it is waiting on you. Triangle: something is off, work goes on. Stop: work has stopped. Colour then says how serious. Three silhouettes you can tell apart at 14 px without colour, and a triangle means what a triangle means everywhere else.</p>
+      <div class="map pick-a">
+        <span class="chip chip--blue pick">In the system</span>
+        <span class="code">The set</span><h4>The shape is the kind</h4>
+        <p>Triangle: it is waiting on you. Stop sign: work has stopped. Those are the only two signs, three corners against eight, so they cannot be taken for each other at any size. A warning is not a sign. It is a plain amber glyph where the thing is, with an ordinary tooltip.</p>
+        <div class="key">
+          <div><i data-st="you" data-dir="r"></i>Needs you<small>answer, approve</small></div>
+          <div><i data-st="blocked" data-dir="r"></i>Blocked<small>cannot go on</small></div>
+          <div><i data-st="warning"></i>Warning<small>a key expiring</small></div>
+        </div>
+        <div data-set=""></div>
+        <div class="proof" data-proof="you,blocked,warning,offline"></div>
+        <p class="proof-c">What a screen draws at 14 px, in grey, magnified six times. Solid with three corners, solid with eight, open lines.</p>
+      </div>
+      <div class="map was" data-map="a">
+        <span class="chip pick">Replaced</span>
+        <span class="code">Mapping A</span><h4>As first approved</h4>
+        <p>Needs you was "!" in an amber disc, a warning the amber triangle, blocked the stop sign. Your correction: the disc and the stop sign are too close in outline, and they are the two that most need telling apart. So "!" moves into the triangle, and the warning gives it up.</p>
         <div class="key">
           <div><i data-st="you" data-dir="r"></i>Needs you<small>answer, approve</small></div>
           <div><i data-st="warning" data-dir="r"></i>Warning<small>offline, expiring</small></div>
           <div><i data-st="blocked" data-dir="r"></i>Blocked<small>cannot go on</small></div>
         </div>
         <div data-set="a"></div>
-      </div>
-      <div class="map" data-map="b">
-        <span class="chip pick">Alternative</span>
-        <span class="code">Mapping B</span><h4>The redline, taken literally</h4>
-        <p>Needs you is the amber triangle, blocked is a red disc, and a warning has no container: it stays a plain amber glyph. Two silhouettes instead of three. It works, but it spends the triangle on "your turn", and a warning can no longer raise its voice.</p>
-        <div class="key">
-          <div><i data-st="you" data-dir="r"></i>Needs you<small>answer, approve</small></div>
-          <div><i data-st="warning"></i>Warning<small>a plain glyph</small></div>
-          <div><i data-st="blocked" data-dir="r"></i>Blocked<small>cannot go on</small></div>
-        </div>
-        <div data-set="b"></div>
+        <div class="proof" data-proof="you,blocked,warning"></div>
+        <p class="proof-c">The same test. Needs you and blocked are two round shapes of one width: only the mark inside tells them apart.</p>
       </div>
     </div>
   </div>
@@ -143,6 +147,7 @@
     <div class="grid" style="gap:22px">
       <div><div class="cap" style="margin-bottom:10px"><b>Needs you</b></div><div class="cands" id="cand-you"></div></div>
       <div><div class="cap" style="margin-bottom:10px"><b>Blocked</b></div><div class="cands" id="cand-blocked"></div></div>
+      <div><div class="cap" style="margin-bottom:10px"><b>Warning</b>, when the thing has no glyph of its own. Each is drawn beside the needs-you sign it must not be taken for.</div><div class="cands" id="cand-warning"></div></div>
       <div><div class="cap" style="margin-bottom:10px"><b>Waiting</b></div><div class="cands" id="cand-waiting"></div></div>
     </div>
   </div>
@@ -165,14 +170,13 @@
             <li><span class="code">U6</span><span class="u">History tape</span><i data-st="warning" data-label="Vault key expires Friday"></i></li>
           </ul>
         </div>
-        <span class="cap" style="display:block;margin-top:10px">At the right edge of a panel the label opens to the left, over the title.</span>
+        <span class="cap" style="display:block;margin-top:10px">At the right edge of a panel the label opens to the left, over the title. The warning on U6 is a glyph: it has a tooltip, not a label.</span>
       </div>
       <div>
         <div class="demo-panel" data-panel id="held">
           <ul class="units">
             <li class="lead-sign"><span class="code">U4</span><span class="u">Keyboard input</span><i data-st="you" class="is-open sig--r"></i></li>
             <li><span class="code">U5</span><span class="u">Memory keys</span><i data-st="blocked" data-label="Blocked · TEST1 offline" class="is-open sig--l"></i></li>
-            <li><span class="code">U6</span><span class="u">History tape</span><i data-st="warning" data-label="Vault key expires Friday" class="is-open sig--l"></i></li>
           </ul>
         </div>
         <span class="cap" style="display:block;margin-top:10px">Held open here so the page shows it. With room to the right, the label opens to the right.</span>
@@ -192,11 +196,12 @@
   <div class="sub">
     <div class="label">The header count<small>A sign with a number in it. One per kind that is present, most serious first.</small></div>
     <div class="grid g3">
-      <div><div class="hdr-demo" data-panel><span class="l">Two questions waiting</span><i data-st="you" data-count="2" data-label="2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">The redline case: (2), and "2 need you" on hover.</span></div>
+      <div><div class="hdr-demo" data-panel><span class="l">Two questions waiting</span><i data-st="you" data-count="2" data-label="2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">The redline case: a 2 in the amber sign, and "2 need you" on hover.</span></div>
       <div><div class="hdr-demo" data-panel><span class="l">One blocked, two questions</span><i data-st="blocked" data-count="1" data-label="1 blocked" data-dir="l"></i><i data-st="you" data-count="2" data-label="2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">Both kinds: two signs. You read the split without pointing.</span></div>
       <div><div class="hdr-demo" data-panel><span class="l">The same, in a narrow header</span><i data-st="blocked" data-count="3" data-label="1 blocked · 2 need you" data-dir="l"></i></div><span class="cap" style="display:block;margin-top:10px">Folded: one sign in the shape and colour of the most serious, the total inside, the split in the label.</span></div>
     </div>
-    <p class="note" style="margin-top:16px;grid-column:2">Warnings are not counted in the header. They sit where the thing is: the machines line, the vault line.</p>
+    <div style="grid-column:2;margin-top:22px"><div class="cap" style="margin-bottom:10px"><b>The needs-you count</b>, now that its sign is a triangle. Each at header size beside the red count, then in grey.</div><div class="cands c3" id="cand-count"></div></div>
+    <p class="note" style="margin-top:16px;grid-column:2">Warnings are not counted in the header. They sit where the thing is: the machines line, the vault line. Past nine the number is set smaller, and the label carries it in full.</p>
   </div>
 
   <div class="sub">
@@ -204,14 +209,14 @@
     <ol class="rulebook">
       <li><b>Shape and colour, not words.</b> A status is never a tinted word in a pill.</li>
       <li><b>Three levels, by form.</b> Grey glyph: settled. Plain glyph: in motion. Solid sign: wants a person.</li>
-      <li><b>The shape is the kind.</b> Circle, waiting on you. Triangle, a warning. Stop, blocked.</li>
+      <li><b>The shape is the kind.</b> Triangle, waiting on you. Stop sign, blocked. There is no third sign.</li>
       <li><b>Colour is how serious.</b> Grey, nothing. Blue, moving. Amber, soon. Red, stopped. Sunset is never a status.</li>
-      <li><b>A sign is earned.</b> Only when a person has to act or would want to know. A failed check that a developer is already fixing is a plain red cross, not a sign.</li>
+      <li><b>A sign is earned.</b> Only when a person has to act. A warning, or a failed check that a developer is already fixing, is a plain glyph.</li>
       <li><b>Done is quiet.</b> Finished work gets the grey check and dimmer text. It does not ask for your eye.</li>
       <li><b>Words are for hover.</b> A sign slides its label out. A glyph has an ordinary tooltip.</li>
       <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
       <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
-      <li><b>Offline is amber.</b> It is a warning. It turns red only as "blocked", when work has stopped because of it.</li>
+      <li><b>A warning is an amber glyph,</b> not a sign. Offline has its own; any other takes the asterisk. It turns red only as "blocked", when work has stopped.</li>
     </ol>
   </div>
 
@@ -538,9 +543,9 @@
     </div>
     <div>
       <div class="block" style="background:var(--amber-fill)"><span>AMBER</span><span id="hue-amber"></span></div>
-      <h4>Amber is a sign: it wants you, or it warns.</h4>
-      <p>Round one put it 19° of hue from sunset. As a 14 px icon that was too close, so it moves to yellow and gets lighter. It is a solid circle or triangle, never a tinted word.</p>
-      <div class="ex"><i data-st="you" class="sig--20"></i><i data-st="warning" class="sig--20"></i><i data-st="you" data-count="2" data-label="2 need you" class="sig--22"></i><i data-st="offline" class="st--20"></i></div>
+      <h4>Amber wants you, or it warns.</h4>
+      <p>Round one put it 19° of hue from sunset. As a 14 px icon that was too close, so it moves to yellow and gets lighter. Solid, it is the triangle that waits on you. As a line, it is a warning. It is never a tinted word.</p>
+      <div class="ex"><i data-st="you" class="sig--20"></i><i data-st="you" data-count="2" data-label="2 need you" class="sig--22"></i><i data-st="offline" class="st--20"></i><i data-st="warning" class="st--20"></i></div>
     </div>
   </div>
 

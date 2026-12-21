@@ -181,7 +181,8 @@ img, svg { display: block; }
 .chip--blue { color: var(--blue-text); background: var(--blue-wash); border-color: transparent; }
 
 /* ---- status, level one and two: a glyph, no container ------------------------------------
-   <span class="st st--settled"><svg/></span>   16 px in a row, 14 in dense rows, 20 beside a heading */
+   <span class="st st--settled"><svg/></span>   16 px in a row, 14 in dense rows, 20 beside a heading
+   A warning is one of these, in amber (.st--warn): never a sign, and never in the header count. */
 .st { --st: 16px; display: inline-grid; place-items: center; width: var(--st); height: var(--st); flex: none; color: var(--settled); vertical-align: -3px; }
 .st > svg { width: 100%; height: 100%; }
 .st--settled { color: var(--settled); }
@@ -196,43 +197,47 @@ img, svg { display: block; }
 .ic { display: block; }
 
 /* ---- status, level three: a sign. Solid shape, mark cut out, label slides out on hover ------
-   <button class="sig sig--warn sig--circle"><svg/><span class="sig-l"><span>Needs you</span></span></button>
-   The shape is the kind: circle = waiting on you, triangle = warning, stop = blocked. */
+   <button class="sig sig--warn sig--triangle"><svg/><span class="sig-l"><span>Needs you</span></span></button>
+   The shape is the kind: triangle = waiting on you, stop sign = blocked. */
 .sig {
-  --sg: 18px; --pad: 4px;
+  --sg: 18px; --pad: 4px; --ext: 0px;
   position: relative; display: inline-grid; place-items: center; flex: none;
   width: var(--sg); height: var(--sg); padding: 0; margin: 0; border: 0; background: none;
   font: inherit; cursor: pointer; border-radius: 50%; vertical-align: -4px;
   -webkit-tap-highlight-color: transparent;
 }
 .sig > svg { position: relative; z-index: 2; width: 100%; height: 100%; overflow: visible; transition: transform 0.2s var(--ease-settle); }
-.sig--triangle > svg { width: 112%; height: 112%; margin: -6%; }     /* optical: a triangle needs more room than a disc to weigh the same */
+/* the triangle fills its box corner to corner: its label reaches 2 px further behind it, so the corners clear the round end */
+.sig--triangle { --ext: 2px; }
 .sig--warn { color: var(--amber-fill); --on-sign: var(--on-amber); --sign-rim: var(--amber-rim); --sig-ink: var(--amber); }
 .sig--stop { color: var(--danger-fill); --on-sign: var(--on-danger); --sign-rim: var(--danger-rim); --sig-ink: var(--danger); }
 .sig--20 { --sg: 20px; } .sig--22 { --sg: 22px; } .sig--16 { --sg: 16px; --pad: 3px; } .sig--14 { --sg: 14px; --pad: 3px; }
 .sig:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 /* a number in place of the mark: the header count */
 .sig-n { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; font: 700 calc(var(--sg) * 0.56)/1 var(--mono); color: var(--on-sign); letter-spacing: -0.02em; }
-.sig--triangle .sig-n { padding-top: 22%; font-size: calc(var(--sg) * 0.48); }
+.sig--n2 .sig-n { font-size: calc(var(--sg) * 0.5); letter-spacing: -0.07em; }
+/* in the triangle the number sits low, where there is width for it */
+.sig--triangle .sig-n { padding-top: 23%; font-size: calc(var(--sg) * 0.52); }
+.sig--triangle.sig--n2 .sig-n { padding-top: 27%; font-size: calc(var(--sg) * 0.4); letter-spacing: -0.09em; }
 /* the label: a solid capsule that grows out from behind the sign and lies over what is next to it */
 .sig-l {
-  position: absolute; z-index: 1; top: calc(var(--pad) * -1); left: calc(var(--pad) * -1);
+  position: absolute; z-index: 1; top: calc(var(--pad) * -1); left: calc((var(--pad) + var(--ext)) * -1);
   height: calc(var(--sg) + var(--pad) * 2); border-radius: 999px;
-  padding: 0 13px 0 calc(var(--sg) + var(--pad) * 2 + 3px);
+  padding: 0 13px 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px);
   display: flex; align-items: center; white-space: nowrap; pointer-events: none;
   font: 600 12px/1 var(--sans); letter-spacing: 0.005em; color: var(--sig-ink);
   background: color-mix(in srgb, currentColor 13%, var(--raised));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 34%, var(--raised));
   opacity: 0;
-  clip-path: inset(0 calc(100% - var(--sg) - var(--pad) * 2) 0 0 round 999px);
+  clip-path: inset(0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) 0 0 round 999px);
   transition: clip-path 0.16s var(--ease-in-out), opacity 0.1s linear 0.08s;
 }
 .sig-l > span { display: block; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateX(-8px); transition: transform 0.14s var(--ease-in-out), opacity 0.1s linear; }
 /* opening to the left, for a sign near the right edge of its panel */
 .sig--l .sig-l, .sig--auto-l .sig-l {
-  left: auto; right: calc(var(--pad) * -1);
-  padding: 0 calc(var(--sg) + var(--pad) * 2 + 3px) 0 13px;
-  clip-path: inset(0 0 0 calc(100% - var(--sg) - var(--pad) * 2) round 999px);
+  left: auto; right: calc((var(--pad) + var(--ext)) * -1);
+  padding: 0 calc(var(--sg) + var(--pad) * 2 + var(--ext) + 3px) 0 13px;
+  clip-path: inset(0 0 0 calc(100% - var(--sg) - var(--pad) * 2 - var(--ext)) round 999px);
 }
 .sig--l .sig-l > span, .sig--auto-l .sig-l > span { transform: translateX(8px); }
 /* open: hover (after 90 ms), keyboard focus, or held open by script */

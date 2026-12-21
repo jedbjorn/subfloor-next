@@ -5,8 +5,9 @@
  * Lucide, which the app already uses, so the two sit side by side).
  * Two forms:
  *   glyph: an open line drawing, no container. Grey when settled, coloured when in motion.
+ *          A warning is a glyph: amber, its own drawing where there is one (offline), else the asterisk.
  *   sign:  a solid shape with the mark cut out of it. The shape says what kind of thing it is:
- *          circle = waiting on you, triangle = warning, stop = blocked.
+ *          triangle = waiting on you, stop sign = blocked.
  *
  * In a page, write <i data-st="done"></i> or <i data-ic="check"></i>; hydrate() swaps in the SVG.
  * Works from file://, no dependencies. Also loads in Node for the static exports.
@@ -36,6 +37,8 @@
     link: '<path d="M10 7H8a5 5 0 0 0 0 10h2M14 7h2a5 5 0 0 1 0 10h-2M8.5 12h7"/>',
     // offline: the same link, parted and struck
     'link-off': '<path d="M9 7H8a5 5 0 0 0-1.5 9.8M15 17h1a5 5 0 0 0 1.5-9.8"/><path d="M5 20L19 4"/>',
+    // a warning with no drawing of its own: "with an asterisk". Six arms, no outline, no "!"
+    asterisk: '<path d="M12 4.5v15M5.5 8.25l13 7.5M18.5 8.25l-13 7.5"/>',
     // overlay controls
     'chevron-left': '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
     'chevron-right': '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
@@ -47,14 +50,17 @@
     dots: '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     'arrow-bar': '<path d="M3.5 12h11M10.5 7.5L15 12l-4.5 4.5M19.5 5.5v13"/>',
-    bang: '<path d="M12 4.5v9.5"/><path d="M12 19h.01" stroke-width="2.6"/>'
+    bang: '<path d="M12 4.5v9.5"/><path d="M12 19h.01" stroke-width="2.6"/>',
+    diamond: '<path d="M12 3.2l8.8 8.8-8.8 8.8-8.8-8.8z"/><path d="M12 12h.01" stroke-width="3"/>',
+    squiggle: '<path d="M3 15.5l3-7 3 7 3-7 3 7 3-7 3 7"/>'
   };
 
   // ---- signs: a solid shape (currentColor) with the mark cut out (--on-sign) -----------------
   // `cut` is drawn in the colour of what is behind the sign's meaning: dark on a bright sign.
   var CUTS = {
+    // the "!" of needs you: set low, where the triangle is wide, and cut heavier than a glyph so it holds at 14 px
+    bangTri: '<path d="M12 8.3v5" stroke-width="2.5"/><path d="M12 17.5h.01" stroke-width="3"/>',
     bang: '<path d="M12 6.6v6.2"/><path d="M12 17.1h.01" stroke-width="2.9"/>',
-    bangTri: '<path d="M12 8.4v5.2"/><path d="M12 17.2h.01" stroke-width="2.8"/>',
     stop: '<path d="M6.4 12h7.2M10.6 8.3l3.7 3.7-3.7 3.7M17.7 7.8v8.4"/>',
     person: '<circle cx="12" cy="9.3" r="2.5"/><path d="M7 17.6a5 5 0 0 1 10 0"/>',
     triangle: '<path d="M12 5.6l6.4 11H5.6z" stroke-width="1.7"/><path d="M12 10.2v2.8" stroke-width="1.6"/><path d="M12 15.1h.01" stroke-width="1.9"/>'
@@ -73,12 +79,13 @@
     return d + 'Z';
   }
   var SHAPES = {
-    // a disc, 21 across
-    circle: 'M12 1.5a10.5 10.5 0 1 1 0 21a10.5 10.5 0 1 1 0-21Z',
-    // an equilateral triangle, drawn a little larger than the disc so the two weigh the same
-    triangle: roundPoly([[12, 0.6], [23.4, 20.6], [0.6, 20.6]], 2.5),
-    // the road sign: an octagon, flat on top, 21 across
+    // needs you: an equilateral triangle, 23.1 wide where the stop sign is 21, so the two weigh the same.
+    // Its point stands 0.2 above the stop sign's top and its base 0.7 above the stop sign's foot.
+    triangle: roundPoly([[12, -0.4], [24.8, 21.8], [-0.8, 21.8]], 1.7),
+    // blocked: the road sign, an octagon, flat on top, 21 across
     stop: roundPoly([[7.8, 1.5], [16.2, 1.5], [22.5, 7.8], [22.5, 16.2], [16.2, 22.5], [7.8, 22.5], [1.5, 16.2], [1.5, 7.8]], 0.7),
+    // not in the set: kept for the comparison on the board
+    circle: 'M12 1.5a10.5 10.5 0 1 1 0 21a10.5 10.5 0 1 1 0-21Z',
     square: roundPoly([[2, 2], [22, 2], [22, 22], [2, 22]], 4.5)
   };
   function signInner(shape, cut, opts) {
@@ -90,19 +97,18 @@
       (cut ? '<g fill="none" stroke="' + on + '" stroke-width="' + (opts.cutWidth || 2.3) + '" stroke-linecap="round" stroke-linejoin="round">' + cut + '</g>' : '');
   }
   var SIGNS = {
-    'sign-you': function (o) { return signInner('circle', CUTS.bang, o); },
-    'sign-warning': function (o) { return signInner('triangle', CUTS.bangTri, o); },
+    'sign-you': function (o) { return signInner('triangle', CUTS.bangTri, o); },
     'sign-blocked': function (o) { return signInner('stop', CUTS.stop, o); },
-    // candidates
+    // empty shapes, for a number: the header count
+    'shape-triangle': function (o) { return signInner('triangle', '', o); },
+    'shape-stop': function (o) { return signInner('stop', '', o); },
+    // candidates not taken
+    'sign-you-disc': function (o) { return signInner('circle', CUTS.bang, o); },
+    'sign-you-person': function (o) { return signInner('circle', CUTS.person, o); },
+    'sign-you-nested': function (o) { return signInner('circle', CUTS.triangle, o); },
     'sign-blocked-square': function (o) { return signInner('square', CUTS.stop, o); },
     'sign-blocked-circle': function (o) { return signInner('circle', CUTS.stop, o); },
-    'sign-you-person': function (o) { return signInner('circle', CUTS.person, o); },
-    'sign-you-triangle': function (o) { return signInner('triangle', CUTS.bangTri, o); },
-    'sign-you-nested': function (o) { return signInner('circle', CUTS.triangle, o); },
-    // empty shapes, for a number
-    'shape-circle': function (o) { return signInner('circle', '', o); },
-    'shape-stop': function (o) { return signInner('stop', '', o); },
-    'shape-triangle': function (o) { return signInner('triangle', '', o); }
+    'shape-circle': function (o) { return signInner('circle', '', o); }
   };
 
   // the flat mark on its 32 grid, as three bands (the working indicator animates these)
@@ -134,21 +140,20 @@
     failed:    { level: 'motion',    icon: 'x',            tone: 'stop',    label: 'Check failed' },
     unlocked:  { level: 'motion',    icon: 'unlock',       tone: 'quiet',   label: 'Unlocked' },
     offline:   { level: 'motion',    icon: 'link-off',     tone: 'warn',    label: 'Offline' },
+    warning:   { level: 'motion',    icon: 'asterisk',     tone: 'warn',    label: 'Warning' },
     news:      { level: 'motion',    icon: 'check',        tone: 'news',    label: 'Done, not seen yet' },
-    you:       { level: 'attention', icon: 'sign-you',     tone: 'warn',    label: 'Needs you',  shape: 'circle' },
-    warning:   { level: 'attention', icon: 'sign-warning', tone: 'warn',    label: 'Warning',    shape: 'triangle' },
+    you:       { level: 'attention', icon: 'sign-you',     tone: 'warn',    label: 'Needs you',  shape: 'triangle' },
     blocked:   { level: 'attention', icon: 'sign-blocked', tone: 'stop',    label: 'Blocked',    shape: 'stop' }
   };
-  // mapping B, shown on the board for comparison: the redline taken literally
-  var MAP_B = {
-    you:     { icon: 'sign-you-triangle',   shape: 'triangle' },
-    blocked: { icon: 'sign-blocked-circle', shape: 'circle' },
-    warning: { level: 'motion', icon: 'bang', tone: 'warn' }
+  // the first mapping, replaced: shown on the board only, to say what changed
+  var MAP_A = {
+    you:     { icon: 'sign-you-disc', shape: 'circle' },
+    warning: { level: 'attention', icon: 'sign-you', shape: 'triangle' }
   };
   function status(name, map) {
     var s = STATUS[name]; if (!s) return null;
     var o = {}; for (var k in s) o[k] = s[k];
-    if (map === 'b' && MAP_B[name]) for (var j in MAP_B[name]) o[j] = MAP_B[name][j];
+    if (map === 'a' && MAP_A[name]) for (var j in MAP_A[name]) o[j] = MAP_A[name][j];
     return o;
   }
 
@@ -158,7 +163,7 @@
    *   settled / motion: <span class="st st--tone" title aria-label><svg/></span>
    *   attention:        <button class="sig sig--tone sig--shape"><svg/><span class="sig-l">label</span></button>
    * opts: label (overrides the default), count (a number drawn in the sign instead of its mark),
-   *       dir ('l' | 'r': which way the label opens), map ('b')
+   *       dir ('l' | 'r': which way the label opens), map ('a': the replaced mapping, for the board)
    */
   function statusMarkup(name, opts) {
     opts = opts || {};
@@ -171,7 +176,7 @@
     var inner = hasCount
       ? svg('shape-' + s.shape) + '<b class="sig-n">' + esc(opts.count) + '</b>'
       : svg(s.icon);
-    return '<button type="button" class="sig sig--' + s.tone + ' sig--' + s.shape + (hasCount ? ' sig--count' : '') + (opts.dir ? ' sig--' + opts.dir : '') + (opts.cls ? ' ' + opts.cls : '') +
+    return '<button type="button" class="sig sig--' + s.tone + ' sig--' + s.shape + (hasCount ? ' sig--count' + (String(opts.count).length > 1 ? ' sig--n2' : '') : '') + (opts.dir ? ' sig--' + opts.dir : '') + (opts.cls ? ' ' + opts.cls : '') +
       '" aria-label="' + esc(hasCount && String(label).indexOf(String(opts.count)) !== 0 ? opts.count + ' ' + label : label) + '">' + inner + '<span class="sig-l" aria-hidden="true"><span>' + esc(label) + '</span></span></button>';
   }
 
@@ -240,6 +245,6 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();
   }
 
-  return { GLYPHS: GLYPHS, SIGNS: SIGNS, SHAPES: SHAPES, CUTS: CUTS, MARK: MARK, STATUS: STATUS, MAP_B: MAP_B,
+  return { GLYPHS: GLYPHS, SIGNS: SIGNS, SHAPES: SHAPES, CUTS: CUTS, MARK: MARK, STATUS: STATUS, MAP_A: MAP_A,
     svg: svg, status: status, statusMarkup: statusMarkup, signInner: signInner, hydrate: hydrate, wire: wire, side: side, sides: sides, sync: sync, boot: boot };
 });
