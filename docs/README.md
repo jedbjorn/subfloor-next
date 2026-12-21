@@ -2,7 +2,7 @@
 
 [Linux release](https://github.com/jedbjorn/subfloor-next/releases/latest) · [Illustrated workflows](workflows.md) · [Download the interactive guide](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html)
 
-## Get started
+## Guide
 
 1. [Run Subfloor on Linux](../README.md#run-the-app) or [update an existing installation](../README.md#updating-an-existing-subfloor-next-installation).
 2. [Connect your account](workspace.md#start-the-server-and-connect-an-account) and [add a project](workspace.md#add-a-project).
@@ -22,9 +22,18 @@
 
 Ask an agent to [look up the manual](workspace.md#ask-an-agent-to-use-the-docs) or walk you through setup. From the extracted Linux package, use `./scripts/subfloor cli docs --list` for offline help. Links to this repository require a signed-in GitHub account with access.
 
-## Reference and evidence
+## Checklist
 
-- [Operator checklist](requirements.md) · [Verification results](verification.md) · [Feature comparison with v1](research/v1-feature-parity.md)
-- [API](API.md) · [Capability map](capabilities.md) · [Agent roles](research/role-posture.md) · [Interaction principles](interaction-posture.md)
-- [Transfer project knowledge](admin.md#transfer-v1-project-knowledge) · [Migration field mapping](research/v1-transfer.md)
-- [Download the sample sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html)
+The [operator checklist](requirements.md) shows what works, where to find it and what remains open. See the [capability map](capabilities.md) for a shorter overview.
+
+## Linux checks
+
+Read the [verification results](verification.md#linux-test-results) or [download the sample sprint report](https://github.com/jedbjorn/subfloor-next/releases/latest/download/sprint-sample.html) to see the evidence a completed sprint produces.
+
+## v1
+
+[Compare features](research/v1-feature-parity.md) · [Transfer project knowledge](admin.md#transfer-v1-project-knowledge) · [Migration field mapping](research/v1-transfer.md)
+
+## Reference
+
+[API](API.md) · [Agent roles](research/role-posture.md) · [Interaction principles](interaction-posture.md)

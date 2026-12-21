@@ -40,7 +40,7 @@ export async function serveDocs(context) {
       }
       const css = readFileSync(resolve(docsDir, 'help/style.css'), 'utf8')
       await route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta name="referrer" content="no-referrer">' +
-        '<meta name="viewport" content="width=device-width, initial-scale=1"><style>' + css + '</style>' + article })
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><style>' + css + '</style>' + article })
       return
     }
     assert.match(path, /^(?:mark\.svg|(?:help|guide)\/[a-zA-Z0-9._/-]+)$/)

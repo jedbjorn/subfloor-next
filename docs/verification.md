@@ -12,6 +12,10 @@ The runner tests below use disposable fixtures. Record real machine results sepa
 
 ## Linux test results
 
+Version 0.3.2 points the workspace, tray client and agent citations to GitHub. All 90 sections in the six manuals resolved both in GitHub’s rendered pages and in the packaged offline CLI. A fresh clone reproduced the standalone guide. Chromium checked the documentation preview at desktop and phone widths.
+
+The 0.3.2 checks passed for 104 host tests, 11 CLI tests, 11 desktop tests and 51 web tests. The host count includes the separate native repair test. The Linux archive was extracted and checked against the build outputs, including both guide editions and all 157 checklist items.
+
 The 0.3.1 Linux release suite covered 92 integration runs from a freshly extracted archive, plus 103 host tests, 10 CLI tests, 10 desktop tests and 50 web tests.
 
 These checks used temporary projects and private client profiles. The installed model tools received scripted replies. No paid model calls, live GitHub writes or production changes were involved.
@@ -552,6 +556,8 @@ bundle=dist/subfloor-next-0.3.2-linux-x86_64.tar.gz
 (cd dist && sha256sum --check subfloor-next-0.3.2-linux-x86_64.tar.gz.sha256)
 python3 -B tests/package.py "$bundle" --exercise --native-steering --desktop
 ```
+
+To verify the published section anchors, sign in with GitHub CLI and run `node tests/docs-site.mjs --github`. It reads GitHub’s rendered Markdown on `main`.
 
 The archive check extracts into a temporary directory, verifies the checksum and shipped files, registers a launcher under a private home and runs the suites serially against the extracted executables. The local reference site is generated under `dist/docs-site`. Its checks cover the correspondence between the standalone guide, rendered guide, screenshots, checklist and manual section destinations. The archive checks exercise the expected GitHub product help URLs using local fixtures. These checks do not require contacting GitHub or access to the private repository. To inspect the release with fresh synthetic screenshots, append `--capture /tmp/subfloor-screens` to the `tests/package.py` command. Choose a new directory. Each suite writes its own folder. The command leaves the published guide unchanged.
 
