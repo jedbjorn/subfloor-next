@@ -61,6 +61,9 @@ pub(super) enum Command {
         #[arg(long)]
         project: Option<Uuid>,
     },
+    /// Move the server's plaintext OpenCode account.json into the vault and
+    /// delete the file. Local terminal only
+    Import,
     /// Start a new key and drop every stored value. Names and notes stay
     Reset {
         /// Confirm that every value must be pasted again
@@ -296,6 +299,20 @@ impl Command {
                 .await?
                 .json()
                 .await?
+            }
+            Command::Import => {
+                let mut receipt: Value =
+                    request(client.post(format!("{base}/vault/import")).json(&json!({})))
+                        .await?
+                        .json()
+                        .await?;
+                if let Some(message) = receipt["message"].as_str() {
+                    eprintln!("{message}");
+                }
+                if let Some(fields) = receipt.as_object_mut() {
+                    fields.remove("message");
+                }
+                receipt
             }
             Command::Reset { yes } => {
                 ensure!(

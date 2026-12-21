@@ -36,6 +36,10 @@ pub fn routes() -> Router<App> {
         .route("/api/vault/entries/{id}/reveal", post(reveal))
         .route("/api/vault/entries/{id}/test", post(test))
         .route("/api/vault/reset", post(reset))
+        .route(
+            "/api/vault/import",
+            get(super::import::status).post(super::import::import),
+        )
 }
 
 const DUPLICATE: &str = "This scope already has an entry with that name or kind.";

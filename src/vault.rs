@@ -1,9 +1,11 @@
 //! Owner-only token vault: sealed values, one rotate spot, stash and reveal.
 //! Values are sealed with a key file outside the database. No response, log
 //! line, error or Debug output carries a value except the explicit reveal route.
+pub(crate) mod accounts;
 mod crypto;
 #[cfg(test)]
 mod db_tests;
+pub(crate) mod import;
 mod probe;
 pub(crate) mod providers;
 pub(crate) mod proxy;
@@ -386,21 +388,26 @@ impl Vault {
     /// Store a check result for one value version. Returns the stored
     /// `checked_at` (as the listing renders it), or None when the entry was
     /// rotated or deleted meanwhile. `test` also records an audit event.
+    /// `base_url` is the one the check used: a base URL edit meanwhile clears
+    /// the result, and a late check must not restore one.
     pub(super) async fn record_check(
         &self,
         id: Uuid,
         version: i32,
+        base_url: Option<&str>,
         status: &str,
         test: Option<bool>,
     ) -> Result<Option<serde_json::Value>, Error> {
         let mut tx = self.db.begin().await?;
         let at: Option<serde_json::Value> = sqlx::query_scalar(
             "UPDATE vault_entries SET check_status=$3, checked_at=now()
-             WHERE id=$1 AND version=$2 RETURNING to_jsonb(checked_at)",
+             WHERE id=$1 AND version=$2 AND base_url IS NOT DISTINCT FROM $4
+             RETURNING to_jsonb(checked_at)",
         )
         .bind(id)
         .bind(version)
         .bind(status)
+        .bind(base_url)
         .fetch_optional(&mut *tx)
         .await?;
         if let (Some(_), Some(remote)) = (&at, test) {
