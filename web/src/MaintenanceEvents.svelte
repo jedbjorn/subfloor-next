@@ -40,9 +40,8 @@
 
 <details>
   <summary>
-    GitHub events · <span class={{ accent: enabled && ready, warn: enabled && !ready }}>
-      {enabled && !ready ? 'Paused' : actions[events.action]}
-    </span>
+    GitHub events ·
+    {#if enabled && !ready}<Status state="warning" label="Paused" size="dense" written/>{:else}<span>{actions[events.action]}</span>{/if}
     {#if automatic}
       <span class="usage">Automatic starts today (UTC) · {events.today} of 1</span>
     {/if}

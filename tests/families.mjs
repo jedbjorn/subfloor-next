@@ -30,7 +30,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     for (const alert of await dialog.getByRole('alert').all()) {
       assert(await alert.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'Clipped alert')
     }
-    const lines = await dialog.locator('.follow p, .fallback > p, .families > .dim, .families .warn').evaluateAll(nodes =>
+    const lines = await dialog.locator('.follow p, .fallback > p, .families > .dim, .families [data-status=warning]').evaluateAll(nodes =>
       nodes.map(n => Math.round(n.scrollHeight / parseFloat(getComputedStyle(n).lineHeight))))
     assert(lines.every(count => count <= 3), 'Explanations at ' + width + 'px take ' + lines + ' lines')
     if (screenshot) {

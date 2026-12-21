@@ -120,8 +120,8 @@
               <div class="distribution" aria-hidden="true">
                 <i style:flex={summary.early}></i><i style:flex={summary.within}></i><i style:flex={summary.late}></i>
               </div>
-              <p class="row wrap"><span class="accent">{summary.early} early</span>
-                <span class="good">{summary.within} in range</span><span class="warn">{summary.late} late</span></p>
+              <p class="row wrap key"><span><i></i>{summary.early} early</span>
+                <span><i></i>{summary.within} in range</span><span><i></i>{summary.late} late</span></p>
               {#if summary.bias !== null}<p>{typicalFinish(summary.bias)}</p>{/if}
             {:else}
               <p class="dim">No estimates to compare yet.</p>
@@ -176,9 +176,11 @@
   :global(.surface.total) strong { font-size: 19px; letter-spacing: -.025em }
   :global(.surface.total) p { gap: 6px 16px }
   .distribution { display: flex; border-radius: 4px; height: 7px; overflow: hidden }
-  i { background: var(--accent) }
-  i + i { background: var(--green) }
-  i:last-child { background: var(--amber) }
+  /* The bar and its key share three colours: early, in range, late. The key's words stay untinted. */
+  .distribution i, .key i { background: var(--accent) }
+  .distribution i + i, .key span + span i { background: var(--green) }
+  .distribution i:last-child, .key span:last-child i { background: var(--amber) }
+  .key i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px }
   .list { margin-top: 10px }
   .list button { display: grid; grid-template-columns: minmax(0,1.3fr) repeat(2, minmax(0,1fr)) auto; width: 100%; text-align: left; padding: 14px; gap: 12px }
   .list.mini button { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto }

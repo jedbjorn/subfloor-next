@@ -32,7 +32,7 @@
   import { workLabel } from './delivery'
   import { fileDate, fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Status } from './lib/ui'
 
   let { update }: { update: (usage: Storage) => void } = $props()
   const project = ws.project!.id
@@ -81,7 +81,7 @@
 
 {#snippet size(bytes: number | null, partial = false)}
   <span class="size">
-    {#if partial && bytes !== null}<span class="warn">Partial · </span>{/if}
+    {#if partial && bytes !== null}<Status state="warning" label="Partial" size="dense" written/> · {/if}
     {#if bytes === null}
       <span class="dim">Unknown</span>
     {:else}

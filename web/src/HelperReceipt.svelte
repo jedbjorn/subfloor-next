@@ -24,8 +24,8 @@
     <ChevronRight size={14}/>
     <strong>Mixed helpers</strong>
     <span>{calls.length} of 5 requests</span>
-    {#if last?.status === 'running'}<span class="accent">{workloads[last.workload]} running</span>{/if}
-    {#if warnings}<span class="warn">{warnings}</span>{/if}
+    {#if last?.status === 'running'}<Status state="working" label={workloads[last.workload] + ' running'} size="dense" live={false} written/>{/if}
+    {#if warnings}<Status state="warning" label={warnings} size="dense" written/>{/if}
   </summary>
   <div class="info">
     {#each calls as call}
@@ -38,7 +38,7 @@
         {#if call.status !== 'running' && call.status !== 'held'}
           <p>Reported tokens · Input {count(call.input_tokens)} · Output {count(call.output_tokens)}</p>
         {/if}
-        {#if call.reason}<p class={call.status === 'complete' ? 'dim' : 'warn'}>{call.reason}</p>{/if}
+        {#if call.reason}<p class={{ dim: call.status === 'complete' }}>{call.reason}</p>{/if}
       </div>
     {/each}
     <div>

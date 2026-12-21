@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
   import { families, suggest, suggestedIds, type Choice } from './suggestedPresets'
-  import { Button, Card, Segmented } from './lib/ui'
+  import { Button, Card, Segmented, Status } from './lib/ui'
 
   let { snapshot, close }: {
     snapshot: () => { project: string; user: string; presets: Preset[] }
@@ -121,10 +121,10 @@
             <td>
               <strong>{workloads[preset.workload]}</strong>
               <div>
-                {#if kept}<b class="good">Kept ·</b>{' '}{/if}{@render lead(preset)}
+                {#if kept}<b>Kept ·</b>{' '}{/if}{@render lead(preset)}
                 {#if preset.fallback}
                   <div class="dim">→ {@render lead(preset.fallback)}</div>
-                  {#if preset.fallback.allow_unknown}<span class="warn">Unknown usage allowed</span>{/if}
+                  {#if preset.fallback.allow_unknown}<Status state="warning" label="Unknown usage allowed" size="dense" written/>{/if}
                 {/if}
               </div>
             </td>

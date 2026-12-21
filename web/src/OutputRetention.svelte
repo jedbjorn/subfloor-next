@@ -42,7 +42,7 @@
   <div class="grow">
     <div class="row wrap">
       {#if viewer}<span title={file.size.toLocaleString() + ' bytes'}>{fileSize(file.size)}</span>{/if}
-      <time datetime={date} title={timestamp(date, true)} class={{good: !!file.kept_at}} aria-live="polite">
+      <time datetime={date} title={timestamp(date, true)} aria-live="polite">
         {file.kept_at ? 'Kept' : 'Expires'} {fileDate(date)}
       </time>
     </div>
