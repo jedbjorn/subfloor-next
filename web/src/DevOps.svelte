@@ -20,6 +20,7 @@
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
+  import { Button } from './lib/ui'
 
   let connections = $state(false)
   let picker = $state(false)
@@ -119,7 +120,7 @@
             <option value={chat.id}>{chat.title} · {timestamp(chat.updated_at)}</option>
           {/each}
         </select>
-        <button class="btn" disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</button>
+        <Button disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</Button>
       </div>
     {/if}
     <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
@@ -127,7 +128,7 @@
       {#if ops.turns.length}
         <div class="inner">
           {#if ops.turns.length >= 50 && !exhausted}
-            <button class="btn" disabled={paging} onclick={older}>Load older turns</button>
+            <Button disabled={paging} onclick={older}>Load older turns</Button>
           {/if}
           {#each ops.turns as turn (turn.id)}
             <article>
@@ -160,12 +161,12 @@
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
           <div class="row wrap examples">
-            <button class="btn primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
+            <Button variant="primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
               <MessagesSquare size={15}/> Walk me through setup
-            </button>
-            <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
+            </Button>
+            <Button disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
               <Server class="accent" size={15}/> Check available machines
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -189,7 +190,7 @@
             : status === 'unavailable' ? 'Couldn’t confirm the ' + providers[provider] + ' connection.'
             : accounts?.local && provider === 'codex' ? 'Sign in to Codex through Connections.'
             : 'Sign in to ' + providers[provider] + ' on the server.'} Keep credentials out of chat.</span>
-          <button class="btn" onclick={() => connections = true}>Check connections</button>
+          <Button onclick={() => connections = true}>Check connections</Button>
         </div>
       {:else if ops.last?.question}
         <div class="note">Sending starts a new paid DevOps turn.</div>
@@ -249,15 +250,21 @@
   .meta { margin: 18px 0 7px; color: var(--dim); font-size: 11.5px; overflow-wrap: anywhere }
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }
-  .prompt, .reply { max-width: 94%; border-radius: 4px 12px 12px; padding: 12px 16px; overflow-wrap: anywhere }
-  .prompt { align-self: flex-end; white-space: pre-wrap; background: var(--selection); border: 1px solid var(--blue-edge); border-radius: 12px 4px 12px 12px }
-  .reply { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
+  .prompt, .reply { max-width: 94%; border-radius: 4px 14px 14px; padding: 14px 17px; overflow-wrap: anywhere }
+  .prompt {
+    align-self: flex-end; white-space: pre-wrap; background: var(--blue-wash); padding: 11px 15px;
+    border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 14px 14px 4px 14px;
+  }
+  .reply {
+    align-self: flex-start; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--lit), var(--lift-1);
+    display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
+  }
   .reply .row { min-width: min(45vw, 360px) }
   .composer { padding-block: 8px max(8px,env(safe-area-inset-bottom)) }
-  .box { border: 1px solid var(--edge); background: var(--panel); border-radius: 14px; padding: 12px }
-  .box:focus-within { border-color: #537499; box-shadow: 0 0 0 3px #7cb2ff0c }
+  .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
+  .box:focus-within { border-color: var(--blue-edge) }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
-  .send { width: 34px; min-height: 34px; padding: 0; border-radius: 10px }
+  .send { width: 34px; min-height: 34px; padding: 0 }
   .model { font-size: 12px; min-height: 32px; color: var(--dim); max-width: 100%; padding-inline: 5px }
   .model:hover { color: var(--ink) }
   .model strong { white-space: nowrap }

@@ -7,6 +7,7 @@
   import { registration, kinds, platforms, supportsTest, toolStatus, type ServerMachine, type Environment, type Pack, type Registration } from './environments'
   import { api, ApiError, message } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   type Action =
     | { action: 'add'; platform?: Registration['platform'] }
@@ -242,7 +243,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
       {#if source && !maintenance && !source.projects.length && !forget}
         <button type="button" class="link remove" onclick={() => forget = true}>Forget machine</button>
       {/if}
-      <button type="button" class="btn" disabled={busy} onclick={() => close(stale)}>Cancel</button>
+      <Button type="button" disabled={busy} onclick={() => close(stale)}>Cancel</Button>
       <button type="submit" class={['btn', removing || forget || current.action === 'detach' ? 'danger' : 'primary']} disabled={busy || stale || invalid}>
         {forget ? 'Forget machine' : current.action === 'activate' ? 'Use for dev' : change === 'year' ? 'Save year' : current.action === 'machine' || current.action === 'edit' ? 'Save changes' : title}
       </button>

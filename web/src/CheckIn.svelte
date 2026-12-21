@@ -12,6 +12,7 @@
   import { featureLabel } from './references'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
+  import { Button } from './lib/ui'
 
   let { visit, research }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -154,7 +155,7 @@
   {/if}
 {:else if error}
   <p class="alert" role="alert">{error}</p>
-  <button class="btn" onclick={() => ws.refresh()}>Try again</button>
+  <Button onclick={() => ws.refresh()}>Try again</Button>
 {:else}
   <p class="small dim" role="status">Loading your work…</p>
 {/if}

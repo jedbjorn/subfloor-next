@@ -4,6 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
   import { families, suggest, suggestedIds, type Choice } from './suggestedPresets'
+  import { Button } from './lib/ui'
 
   let { snapshot, close }: {
     snapshot: () => { project: string; user: string; presets: Preset[] }
@@ -141,11 +142,11 @@
   {#if error}<p role="alert" class="alert">{error}</p>{/if}
   <div class="actions">
     <p class="grow small">{additions.length} to fill · {preview.presets.length} kept</p>
-    <button class="btn" disabled={busy} onclick={() => close()}>{additions.length ? 'Cancel' : 'Close'}</button>
+    <Button disabled={busy} onclick={() => close()}>{additions.length ? 'Cancel' : 'Close'}</Button>
     {#if stale}
-      <button class="btn primary" disabled={busy} onclick={reload}>Reload preview</button>
+      <Button variant="primary" disabled={busy} onclick={reload}>Reload preview</Button>
     {:else if additions.length}
-      <button class="btn primary" disabled={busy} onclick={save}>Fill missing presets</button>
+      <Button variant="primary" disabled={busy} onclick={save}>Fill missing presets</Button>
     {/if}
   </div>
 </section>

@@ -60,17 +60,29 @@ try {
   assert.equal(await mark.getAttribute('aria-hidden'), 'true')
   await page.waitForFunction(() => document.querySelector('.thinking:not(.paused)'))
   await page.evaluate(() => document.fonts.ready)
-  // Seek the real CSS animations. Only the plates and reflections can move.
-  const samples = await mark.evaluate(svg => [0, 400, 800].map(ms => {
-    for (const animation of svg.getAnimations({ subtree: true })) animation.currentTime = ms
-    return {
-      y: [...svg.querySelectorAll('.plate')].map(el => el.getBoundingClientRect().y),
-      frame: svg.parentElement.getBoundingClientRect().toJSON(),
-    }
-  }))
-  assert.equal(samples[0].y.length, 3)
-  assert.equal(new Set(samples[0].y.map((y, i) => (y - samples[1].y[i]).toFixed(2))).size, 3)
-  assert.deepEqual(samples[0].frame, samples[2].frame)
+  // Seek the real CSS animations. The light climbs from the lit band to the floor band, each a
+  // beat after the one below, and only the floor band nods. Nothing around the mark moves.
+  const { delays, frames } = await mark.evaluate(svg => {
+    const plates = [...svg.querySelectorAll('.plate')]
+    const animations = plates.map(el => el.getAnimations()[0])
+    const delays = animations.map(animation => animation.effect.getTiming().delay)
+    return { delays, frames: [0, 540, 1000].map(ms => {
+      animations.forEach((animation, i) => animation.currentTime = delays[i] + ms)
+      return {
+        y: plates.map(el => el.getBoundingClientRect().y),
+        opacity: plates.map(el => +getComputedStyle(el).opacity),
+        frame: svg.parentElement.getBoundingClientRect().toJSON(),
+      }
+    }) }
+  })
+  assert.equal(delays.length, 3)
+  assert(delays[0] < delays[1] && delays[1] < delays[2], 'the light climbs band by band: ' + delays)
+  for (let i = 0; i < 3; i++) assert(frames[0].opacity[i] < .5 && frames[1].opacity[i] === 1, 'band ' + i + ' lights up')
+  for (const i of [0, 1]) for (const frame of frames) assert.equal(frame.y[i].toFixed(2), frames[0].y[i].toFixed(2), 'band ' + i + ' stays put')
+  assert(frames[0].y[2] - frames[1].y[2] > 1, 'the floor band nods')
+  assert.equal(frames[2].y[2].toFixed(2), frames[0].y[2].toFixed(2), 'the floor band settles')
+  assert.deepEqual(frames[0].frame, frames[1].frame)
+  assert.deepEqual(frames[0].frame, frames[2].frame)
   await update('Check negative fees too. Keep the examples in euros.')
   await log.getByText('Accepted by Codex', { exact: true }).waitFor()
   await message.blur()

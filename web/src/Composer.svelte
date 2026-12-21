@@ -559,13 +559,13 @@
   .reply-note { color: var(--soft); margin: 0 3px 8px }
   .alert, .notice { margin-bottom: 6px }
   .notice { padding: 6px 4px; color: var(--amber); overflow-wrap: anywhere }
-  .box { border: 1px solid var(--edge); background: var(--panel); border-radius: 14px; padding: 12px; box-shadow: 0 6px 18px #0001 }
-  .box:focus-within { border-color: #537499; box-shadow: 0 0 0 3px #7cb2ff0c }
+  .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
+  .box:focus-within { border-color: var(--blue-edge) }
   .box.live { border-color: var(--blue-edge) }
-  .steer { min-height: 34px; border-radius: 9px }
+  .steer { min-height: 34px }
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
   .controls { gap: 12px; margin-top: 8px }
-  .send { width: 34px; min-height: 34px; padding: 0; border-radius: 10px; margin-left: auto }
+  .send { width: 34px; min-height: 34px; padding: 0; margin-left: auto }
   .send:disabled { opacity: .6 }
   .launch { margin-left: auto; min-height: 34px }
   .meta { font-size: 11px; color: var(--muted); padding: 5px 2px 0; gap: 5px }

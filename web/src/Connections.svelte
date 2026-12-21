@@ -9,6 +9,7 @@
   import { api, message, type OpenCodeProfile } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { attention } from './attention.svelte'
+  import { Button } from './lib/ui'
 
   let { openVault }: { openVault?: () => void } = $props()
 
@@ -111,9 +112,9 @@
     <div class="row wrap">
       <strong class={status === 'connected' ? 'good' : 'warn'}>{states[status]}</strong>
       {#if accounts?.local && service.command && (['disconnected','stopped'].includes(status) || soon || lapsed)}
-        <button class="btn" aria-label={'Sign in to ' + service.name} onclick={() => open(key)} disabled={busy}>
+        <Button aria-label={'Sign in to ' + service.name} onclick={() => open(key)} disabled={busy}>
           <ExternalLink size={14}/>{status === 'stopped' ? 'Connect' : 'Sign in'}
-        </button>
+        </Button>
       {/if}
     </div>
   </article>
@@ -121,7 +122,7 @@
 
 <div class="row wrap heading">
   <h2 class="grow">Accounts on {location.host}</h2>
-  <button class="btn" onclick={load} disabled={busy}><RefreshCw size={14} class={busy ? 'spin' : ''}/>{busy ? 'Checking…' : 'Refresh'}</button>
+  <Button onclick={load} disabled={busy}><RefreshCw size={14} class={busy ? 'spin' : ''}/>{busy ? 'Checking…' : 'Refresh'}</Button>
 </div>
 {#if error && !confirming}<p role="alert" class="alert">{error}</p>{/if}
 {#if info}<p role="status" class="accent">{info}</p>{/if}
@@ -160,10 +161,10 @@
             <strong class="warn">Unavailable</strong>
           {/if}
           {#if profile.legacy && accounts.local}
-            <button class="btn" onclick={importKey} disabled={busy}>Import</button>
+            <Button onclick={importKey} disabled={busy}>Import</Button>
           {/if}
           {#if openVault && !profile.message}
-            <button class="btn" onclick={openVault}>{profile.providers?.length ? 'Keys in Vault' : 'Add a key in Vault'}</button>
+            <Button onclick={openVault}>{profile.providers?.length ? 'Keys in Vault' : 'Add a key in Vault'}</Button>
           {/if}
         </div>
       </article>
@@ -197,8 +198,8 @@
         {#if serve.managed}
           <span class="dim small">Configured by host</span>
         {:else if serve.access.host || (serve.device.host && serve.device.login)}
-          <button class="btn" disabled={busy || (!serve.access.host && (serve.binding === 'public' || !serve.port))}
-            onclick={() => { error = ''; confirming = true }}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
+          <Button disabled={busy || (!serve.access.host && (serve.binding === 'public' || !serve.port))}
+            onclick={() => { error = ''; confirming = true }}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</Button>
         {/if}
       </div>
       {#if serve.access.operators || serve.device.server}
@@ -255,7 +256,7 @@
       {/if}
       {#if error}<p role="alert" class="alert">{error}</p>{/if}
       <div class="actions">
-        <button class="btn" disabled={busy} onclick={() => confirming = false}>Cancel</button>
+        <Button disabled={busy} onclick={() => confirming = false}>Cancel</Button>
         <button class={['btn', serve.access.host ? 'danger' : 'primary']} disabled={busy} onclick={pair}>{serve.access.host ? 'Disable access' : 'Pair Tailscale'}</button>
       </div>
     </div>

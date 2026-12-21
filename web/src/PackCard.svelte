@@ -5,6 +5,7 @@
   import ComponentLines from './ComponentLines.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { packStatus, platforms, supportsTest, toolStatus, type Pack, type Environment } from './environments'
+  import { Button } from './lib/ui'
 
   let { target, pack, packs, now, busy, attempt, configure, test, check, children }: {
     target: Environment; pack: Pack; packs: Pack[]; now: number; busy: boolean
@@ -70,14 +71,14 @@
   <div class="row wrap bottom">
     {#if enabled}
       {#if version !== pack.version}
-        <button class="btn" disabled={busy} onclick={() => configure('update')}>Review v{pack.version}</button>
+        <Button disabled={busy} onclick={() => configure('update')}>Review v{pack.version}</Button>
       {:else}
-        <button class="btn" disabled={busy || !canTest} onclick={test}>{testing ? 'Testing…' : 'Test setup'}</button>
+        <Button disabled={busy || !canTest} onclick={test}>{testing ? 'Testing…' : 'Test setup'}</Button>
       {/if}
       <button class="link dim" aria-label={'Remove ' + pack.name} disabled={busy || !!depends} onclick={() => configure()}>Remove</button>
     {:else if applicable}
       <span class="small dim">{toolStatus(target, pack.id, now)}</span>
-      <button class="btn" aria-label={'Add ' + pack.name} disabled={busy} onclick={() => configure()}>Add</button>
+      <Button aria-label={'Add ' + pack.name} disabled={busy} onclick={() => configure()}>Add</Button>
     {:else}
       <span class="small dim">Requires {pack.platforms.map(p => platforms[p]).join(' or ')}</span>
       {@render children()}

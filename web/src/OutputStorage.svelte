@@ -3,13 +3,14 @@
   import { fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
   import DiskUsage, { type Storage } from './DiskUsage.svelte'
+  import { Button } from './lib/ui'
   let reading = $state.raw(api<Storage>('/outputs/usage'))
 </script>
 
 <section class="surface record" aria-label="Output storage">
   <div class="row wrap">
     <h2>Output storage</h2>
-    <button class="btn" onclick={() => reading = api<Storage>('/outputs/usage')}>Refresh storage</button>
+    <Button onclick={() => reading = api<Storage>('/outputs/usage')}>Refresh storage</Button>
     {#if ws.data?.can_maintain && !ws.stale}
       <DiskUsage update={usage => reading = Promise.resolve(usage)}/>
     {/if}

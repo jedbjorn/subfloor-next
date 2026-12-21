@@ -4,6 +4,7 @@
   import { api, message } from './api'
   import { modes, sourceLabel, type GitHubSettings, type CheckKey } from './github'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { settings, checks = [], saved, cancel }: {
     settings: GitHubSettings; checks?: CheckKey[]; saved: (next: GitHubSettings) => void; cancel?: () => void
@@ -91,9 +92,9 @@
           {#if tooLong}<span class="warn">Use a name up to 160 UTF-8 bytes.</span>{/if}
         </label>
         <div class="actions full">
-          <button class="btn" disabled={busy || required.length >= 16 || !name || tooLong || name !== name.trim() ||
+          <Button disabled={busy || required.length >= 16 || !name || tooLong || name !== name.trim() ||
             !/^[1-9]\d*$/.test(issuer) || !Number.isSafeInteger(manual.issuer) || selected(manual)}
-            onclick={() => { add(manual); name = issuer = '' }}>Add check</button>
+            onclick={() => { add(manual); name = issuer = '' }}>Add check</Button>
         </div>
       </div>
     </details>
@@ -104,9 +105,9 @@
   {/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   <div class="actions">
-    {#if cancel}<button class="btn" disabled={busy} onclick={cancel}>Cancel</button>{/if}
-    <button class="btn primary" disabled={busy || ws.stale || !changed || (ci === 'required' && !required.length)}
-      onclick={save}>{busy ? 'Saving…' : 'Save project CI'}</button>
+    {#if cancel}<Button disabled={busy} onclick={cancel}>Cancel</Button>{/if}
+    <Button variant="primary" disabled={busy || ws.stale || !changed || (ci === 'required' && !required.length)}
+      onclick={save}>{busy ? 'Saving…' : 'Save project CI'}</Button>
   </div>
 </section>
 

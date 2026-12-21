@@ -19,6 +19,7 @@
   import RecordPicker from './RecordPicker.svelte'
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
+  import { Button } from './lib/ui'
 
   let { feature, initial, close }: { feature?: Feature; initial: FeatureStatus; close: () => void } = $props()
   let editing = $state(untrack(() => ws.route.feature === 'new'))
@@ -96,7 +97,7 @@
   <Dialog title={editing ? feature ? 'Edit feature' : 'Add feature' : 'Feature'} {close}>
     {#snippet actions()}
       {#if !editing && feature}
-        <button class="btn" onclick={edit}><Pencil size={14}/> Edit feature</button>
+        <Button onclick={edit}><Pencil size={14}/> Edit feature</Button>
       {/if}
     {/snippet}
     {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -146,8 +147,8 @@
           </div>
         </details>
         <div class="actions">
-          <button type="button" class="btn" onclick={() => { error = ''; if (feature) editing = false; else close() }}>Cancel</button>
-          <button type="submit" class="btn primary" disabled={busy || !title.trim()}>{feature ? 'Save changes' : 'Add feature'}</button>
+          <Button type="button" onclick={() => { error = ''; if (feature) editing = false; else close() }}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={busy || !title.trim()}>{feature ? 'Save changes' : 'Add feature'}</Button>
         </div>
       </form>
     {:else if feature}
@@ -204,7 +205,7 @@
                   <option value={doc.id}>{documentLabel(doc)}</option>
                 {/each}
               </RecordPicker>
-              <button class="btn" disabled={!selected || busy} onclick={attach}>Link document</button>
+              <Button disabled={!selected || busy} onclick={attach}>Link document</Button>
             </div>
           {/if}
         </section>

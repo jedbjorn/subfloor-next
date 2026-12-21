@@ -9,6 +9,7 @@
   import { streamLabel } from './references'
   import type { Stream } from './planning'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { stream, close }: { stream: Stream; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'stream-split', stream.id].join('/'))
@@ -68,11 +69,11 @@
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
     <div class="actions">
       <div class="grow"></div>
-      <button class="btn" onclick={close}>Cancel</button>
+      <Button onclick={close}>Cancel</Button>
       {#if !pending && cards.length <= 80}
-        <button class="btn primary" disabled={busy || !!issue} onclick={send}>
+        <Button variant="primary" disabled={busy || !!issue} onclick={send}>
           <Send size={14}/>{busy ? 'Sending…' : 'Send'}
-        </button>
+        </Button>
       {/if}
     </div>
   </div>

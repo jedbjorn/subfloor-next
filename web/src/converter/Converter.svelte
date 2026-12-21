@@ -6,6 +6,7 @@
   import { api, ApiError, type Output } from '../api'
   import { workspace as ws } from '../workspace.svelte'
   import { profiles, styles, type Options, type Source } from './options'
+  import { Button, Segmented } from '../lib/ui'
 
   let { title, source, record, outputs = [], close, tools, preview, footer }: {
     title: string; source: Source; record?: string; outputs?: Output[]
@@ -97,11 +98,11 @@
     {#if record}<p class="record-label small">{record}</p>{/if}
     <div class="tools row">
       {#if !record}<h3 class="row"><BookOpen size={17} class="accent"/> MD Converter</h3>{/if}
-      <div class="segments" role="group" aria-label="Converter profile">
+      <Segmented label="Converter profile">
         {#each profiles as item}
           <button aria-pressed={options.profile === item.id} onclick={() => options.profile = item.id}>{item.label}</button>
         {/each}
-      </div>
+      </Segmented>
       <select class="control" aria-label="Converter style" bind:value={options.style}>
         {#each styles as item}<option value={item.id}>{item.label}</option>{/each}
       </select>
@@ -111,7 +112,7 @@
         <FileWarning size={28}/>
         <h2>MD Converter couldn’t open this file</h2>
         <p>{error}</p>
-        <button class="btn" onclick={preview ?? close}>Back to preview</button>
+        <Button onclick={preview ?? close}>Back to preview</Button>
       </div>
     {:else}
       {#if text === undefined}<div class="empty" role="status">Opening in MD Converter…</div>{/if}

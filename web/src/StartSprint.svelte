@@ -12,6 +12,7 @@
   import type { SprintDraft } from './devSetup.svelte'
   import { needsSetup, repairLimit } from './deliveryDefaults'
   import { models, type Selection } from './models.svelte'
+  import { Button } from './lib/ui'
 
   let { close, conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false, initialDrive, initialReviewer, initialPlanner, resume }: {
     initialReviewer?: Selection; initialPlanner?: Selection; resume?: SprintDraft
@@ -157,8 +158,8 @@
       <button type="button" class="link" onclick={() => snapshot = settings()}>Use current settings</button>
     {/if}
     <div class="actions">
-      <button type="button" class="btn" disabled={busy} onclick={dismiss}>Cancel</button>
-      <button type="submit" class="btn primary" disabled={disabled || !!pending}><Play size={14}/> {busy ? 'Starting…' : 'Start sprint'}</button>
+      <Button type="button" disabled={busy} onclick={dismiss}>Cancel</Button>
+      <Button type="submit" variant="primary" disabled={disabled || !!pending}><Play size={14}/> {busy ? 'Starting…' : 'Start sprint'}</Button>
     </div>
   </form>
 </Dialog>

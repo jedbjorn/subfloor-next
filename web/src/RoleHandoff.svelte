@@ -7,6 +7,7 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
+  import { Button } from './lib/ui'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -89,13 +90,13 @@
   </div>
   {#snippet footer()}
     <div class="actions">
-      <button class="btn" onclick={close}>Cancel</button>
+      <Button onclick={close}>Cancel</Button>
       {#if occupied && available}
-        <button class="btn" disabled={ws.stale} onclick={() => ws.newChat(role)}>Open {role} draft</button>
+        <Button disabled={ws.stale} onclick={() => ws.newChat(role)}>Open {role} draft</Button>
       {:else}
-        <button class="btn primary" disabled={!available || ws.stale || oversized || !question.trim()} onclick={prepare}>
+        <Button variant="primary" disabled={!available || ws.stale || oversized || !question.trim()} onclick={prepare}>
           Draft for {role}
-        </button>
+        </Button>
       {/if}
     </div>
   {/snippet}

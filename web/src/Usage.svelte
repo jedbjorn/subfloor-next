@@ -12,6 +12,7 @@
   import { now as serverNow } from './clock.svelte'
   import { currentUsage } from './usage'
   import { models, providers, workloads, type FamilyRefresh as RefreshReceipt } from './models.svelte'
+  import { Button } from './lib/ui'
 
   let { showUsage }: { showUsage: boolean } = $props()
   let open = $state(false)
@@ -98,11 +99,11 @@
           <section>
             <div class="row wrap">
               <h3 class="grow">Your usage limits</h3>
-                <button class="btn compact" disabled={models.refreshing} onclick={async () => { refreshed = await models.refresh() }}
+                <Button size="sm" disabled={models.refreshing} onclick={async () => { refreshed = await models.refresh() }}
                   title="Check Codex models, limits and followed presets">
                   <RefreshCw size={13} class={models.refreshing ? 'spin' : ''}/>
                   {models.refreshing ? 'Checking…' : 'Refresh Codex'}
-                </button>
+                </Button>
             </div>
             {#if models.error}<p class="alert age" role="alert">{models.error}</p>{/if}
             <FamilyRefresh result={refreshed} previous={models.data?.family_refresh}/>

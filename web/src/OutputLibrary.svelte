@@ -14,6 +14,7 @@
   import { fileDate, fileSize, types, unavailable } from './output'
   import { serverTime } from './timing'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   type Item = Output & WorkRefs & { run_id: string; conversation_id: string; run_kind: Kind; created_at: string }
   type Page = {
@@ -90,10 +91,10 @@
 
 <WorkspacePage title="My outputs" panes>
   {#snippet actions()}
-    <button class="btn secondary-icon" aria-label="Refresh outputs" disabled={loading} onclick={() => refresh++}>
+    <Button class="secondary-icon" aria-label="Refresh outputs" disabled={loading} onclick={() => refresh++}>
       <RefreshCw size={14} class={loading ? 'spin' : ''}/><span class="secondary-label">Refresh</span>
-    </button>
-    <button class="btn" onclick={() => ws.navigate({ outputs: undefined })}>Project docs</button>
+    </Button>
+    <Button onclick={() => ws.navigate({ outputs: undefined })}>Project docs</Button>
   {/snippet}
   <div class="page-body" bind:this={list}>
     <p class="page-note">
@@ -167,8 +168,8 @@
       {/each}
       {#if result.total > limit}
         <div class="actions">
-          <button class="btn" disabled={!offset} onclick={() => page(offset - limit)}>Previous</button>
-          <button class="btn" disabled={offset + limit >= result.total} onclick={() => page(offset + limit)}>Next</button>
+          <Button disabled={!offset} onclick={() => page(offset - limit)}>Previous</Button>
+          <Button disabled={offset + limit >= result.total} onclick={() => page(offset + limit)}>Next</Button>
         </div>
       {/if}
     {:else}<p class="dim" role="status">Loading outputs…</p>{/if}

@@ -21,6 +21,7 @@
   import Status from './Status.svelte'
   import JobPanel from './JobPanel.svelte'
   import ListChecks from '@lucide/svelte/icons/list-checks'
+  import { Button, RoleCode, SectionLabel, Working } from './lib/ui'
 
   let jobs = $state(false)
 
@@ -52,11 +53,11 @@
     {#if activeCount}<span class="accent">{activeCount} active</span>{/if}
   {/snippet}
   {#snippet actions()}
-    <button class="btn" aria-label="Background jobs" title="Background jobs" onclick={() => jobs = true}>
+    <Button aria-label="Background jobs" title="Background jobs" onclick={() => jobs = true}>
       <ListChecks size={16}/> <span class="jobs-title">Jobs</span>
       {#if ws.project!.active_jobs}<span class="mono accent">{ws.project!.active_jobs}</span>{/if}
-    </button>
-    <button class="btn primary" onclick={() => open(selectedRole && roleList.includes(selectedRole) ? selectedRole : 'DEV')}><Plus size={16}/> New chat</button>
+    </Button>
+    <Button variant="primary" onclick={() => open(selectedRole && roleList.includes(selectedRole) ? selectedRole : 'DEV')}><Plus size={16}/> New chat</Button>
   {/snippet}
   {#if ws.syncMessage}
     <div class="sync-notice row small warn" role="status">
@@ -72,14 +73,15 @@
           {#each roleList as role}
             {const Icon = $derived(icons[role])}
             {const list = $derived(ws.data!.conversations.filter(t => t.role === role))}
-            <button class="role" aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
-              <Icon size={16}/>{role}
-              {#if list.some(t => active(t.status))}<span title="Active"></span>{/if}
+            {const live = $derived(list.some(t => active(t.status)))}
+            <button class={['role', { live }]} aria-pressed={ws.role === role} onclick={() => open(role, list[0]?.id)}>
+              <Icon size={15}/>{role}
+              {#if live}<span title="Active"><Working size={14}/></span>{/if}
             </button>
           {/each}
           {#if ws.data!.is_owner}
             <button class="role ops" aria-label="DevOps" title="DevOps · Manage server machines" onclick={() => ws.devOps()}>
-              <Server size={16}/>OPS
+              <Server size={15}/>OPS
             </button>
           {/if}
           <button class="mode" title="Project settings" onclick={() => ws.navigate({ tab: 'Settings' })}>{ws.project!.mode}</button>
@@ -98,7 +100,7 @@
             </div>
           {:else}
             <div class="pane-bar">
-              <h2 class="eyebrow grow">Conversations</h2>
+              <SectionLabel as="h2" class="grow">Conversations</SectionLabel>
               <small class="mono dim">{threads.length}</small>
             </div>
           {/if}
@@ -117,7 +119,7 @@
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
-                  {#if inbox}<b class="mono accent">{t.role}</b>{/if}
+                  {#if inbox}<RoleCode live code={t.role}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
                   <Status status={t.status} label={t.live_question_id ? 'Live question' : undefined}/>
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
@@ -142,7 +144,7 @@
             {#if compact.current}
               <button class="icon" aria-label="Back to chats" onclick={() => ws.showInbox()}><ArrowLeft size={18}/></button>
             {/if}
-            <span class="mono accent">{ws.role}</span>
+            <RoleCode live code={ws.role}/>
             <span class="sep">/</span>
             <h3 class="grow">{title}</h3>
             {#if reviewable.length}
@@ -173,7 +175,7 @@
           <div class="empty">
             <h2>{ws.role} requires Team mode</h2>
             <p>This draft can’t be sent in Solo mode.</p>
-            <button class="btn" onclick={() => open('DEV')}>Open DEV chat</button>
+            <Button onclick={() => open('DEV')}>Open DEV chat</Button>
           </div>
         {:else if current}
           <Deferred label="review" load={() => import('./Review.svelte')}>
@@ -197,56 +199,68 @@
   .feature small { flex: none }
   aside { display: flex }
   .rail, .history, section { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-  .rail { flex: 0 0 var(--role-width); padding: 0 7px; overflow-y: auto; border-right: 1px solid var(--line) }
-  .rail h2 { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 9px }
+  /* The role rail: one step darker than the page, codes in mono, the chosen role raised. */
+  .rail { flex: 0 0 var(--role-width); padding: 0 8px; overflow-y: auto; background: var(--rail); border-right: 1px solid var(--line) }
+  .rail h2 { min-height: var(--pane-bar-height); display: flex; align-items: center; padding-left: 10px }
   .role {
-    padding: 9px;
+    position: relative;
+    flex: none;
+    height: 38px;
+    padding: 0 10px;
     justify-content: flex-start;
     gap: 9px;
-    border-radius: 7px;
-    font: 520 13px var(--mono);
-    color: var(--soft);
-    margin-bottom: 5px;
+    border-radius: 9px;
+    font: 500 12px/1 var(--mono);
+    letter-spacing: .06em;
+    color: var(--dim);
+    margin-bottom: 4px;
   }
-  .role:hover { background: var(--raised) }
-  .ops { margin-top: 8px; border-top: 1px solid var(--line) }
-  .role[aria-pressed=true] { color: var(--accent); background: var(--selection) }
-  .role span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent) }
-  .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--dim); font-size: 10px; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
-  .mode:hover { color: var(--accent) }
-  .history { flex: 1; background: var(--panel) }
-  .history .pane-bar { background: inherit; padding-inline: 16px }
-  .threads { min-height: 0; overflow-y: auto; padding: 8px }
+  .role :global(.lucide) { color: var(--faint) }
+  .role:hover { color: var(--ink) }
+  .ops { margin-top: 9px }
+  .ops::after { content: ""; position: absolute; left: 2px; right: 2px; top: -7px; height: 1px; background: var(--line) }
+  .role[aria-pressed=true] { color: var(--blue-text); background: var(--raised); box-shadow: var(--lit), var(--lift-1) }
+  .role[aria-pressed=true] :global(.lucide) { color: var(--blue-text) }
+  /* A role with work in hand: the lit edge. */
+  .role.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
+  .role span { margin-left: auto }
+  .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
+  .mode:hover { color: var(--blue-text) }
+  .history { flex: 1; background: var(--bg) }
+  .history .pane-bar { background: inherit; padding-inline: 18px; border-bottom-color: transparent }
+  .threads { min-height: 0; overflow-y: auto; padding: 0 12px 12px }
   .item {
     overflow-wrap: anywhere;
     width: 100%;
-    margin-bottom: 4px;
-    padding: 10px;
+    margin-bottom: 6px;
+    padding: 12px 14px;
     display: grid;
     grid-template-columns: minmax(0,1fr);
-    gap: 6px;
+    gap: 5px;
     text-align: left;
     border: 1px solid transparent;
-    border-radius: 9px;
-    font-size: 13px;
-    font-weight: 470;
-    color: var(--soft);
+    border-radius: 11px;
+    font-size: 14px;
+    line-height: 1.35;
+    font-weight: 500;
+    letter-spacing: -.005em;
+    color: var(--dim);
   }
-  .item:hover { background: var(--raised) }
-  .item[aria-current] { border-color: var(--edge); background: var(--hover); color: var(--ink) }
-  .item small { font-size: 11px; color: var(--dim); font-weight: 400; text-transform: capitalize }
+  .item:hover { color: var(--ink) }
+  .item[aria-current] { border-color: var(--line); background: var(--panel); color: var(--ink); font-weight: 560; box-shadow: var(--lit), var(--lift-1) }
+  .item small { font-size: 12px; color: var(--faint); font-weight: 400; text-transform: capitalize; font-variant-numeric: tabular-nums; letter-spacing: 0 }
   .item time { margin-left: auto; text-transform: none }
   .hint { margin: 18px 10px; font-size: 12px; line-height: 1.65; color: var(--muted) }
   section { flex: 1 }
   .chat-info { flex: none }
   .chatbar { gap: 11px }
-  .chatbar h3 { font-weight: 520; overflow-wrap: anywhere; max-height: 16dvh; overflow-y: auto }
-  .sep { color: #565664 }
-  .mono { font-size: 13px; font-weight: 580 }
+  .chatbar h3 { font-size: 15px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; max-height: 16dvh; overflow-y: auto }
+  .sep { color: var(--line-2) }
+  .mono { font-size: 12.5px; font-weight: 500; letter-spacing: .06em }
   .target { color: var(--dim); font-size: 12px; max-width: 30% }
   .roles { padding: 10px var(--gutter); border-bottom: 1px solid var(--line) }
-  .roles button { font: 550 12px var(--mono); color: var(--dim); padding: 8px 0; flex: 1; border-radius: 7px }
-  .roles button[aria-pressed=true] { color: var(--accent); background: var(--selection) }
+  .roles button { font: 500 12px var(--mono); letter-spacing: .06em; color: var(--dim); padding: 8px 0; flex: 1; border-radius: 9px }
+  .roles button[aria-pressed=true] { color: var(--blue-text); background: var(--raised); box-shadow: var(--lit), var(--lift-1) }
   .preview { font-size: 12.5px; color: var(--dim); font-weight: 400; display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere }
   .preview.question { color: var(--accent) }
   .question :global(svg) { margin-right: 5px; vertical-align: -2px }
@@ -256,9 +270,8 @@
     .chat-info { max-height: max(var(--pane-bar-height), calc(100% - 204px)); overflow-y: auto }
     .chatbar { padding: 6px var(--gutter) 6px 6px; gap: 7px }
     .threads { padding: 0 }
-    .item { padding: 14px var(--gutter); margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; gap: 6px; font-size: 14px; font-weight: 560 }
+    .item, .item[aria-current] { padding: 14px var(--gutter); margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; gap: 6px; font-size: 14px; font-weight: 560; box-shadow: none }
     .item small { order: -1 }
-    .item .mono { font-size: 11.5px }
   }
   @media (max-width: 600px) {
     .segments span, .feature small { display: none }

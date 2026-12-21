@@ -4,6 +4,7 @@
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import { models, describeLead, type Lead, type Provider } from './models.svelte'
+  import { Button } from './lib/ui'
 
   let { current, saved, saving, apply, close }: {
     current: Lead; saved: Lead; saving: boolean; apply: (choice: Lead, save: boolean) => void; close: () => void
@@ -23,8 +24,8 @@
     <p class="small dim">Your next send shares recent chat history.</p>
     <label class="row"><input type="checkbox" bind:checked={save}/> Also use for new DevOps chats</label>
     <div class="actions">
-      <button class="btn" onclick={() => apply(saved, false)}>Use default</button>
-      <button class="btn primary" disabled={!!issue} onclick={() => apply({ provider, model: model.trim() || null, effort: effort || null }, save)}>Apply to chat</button>
+      <Button onclick={() => apply(saved, false)}>Use default</Button>
+      <Button variant="primary" disabled={!!issue} onclick={() => apply({ provider, model: model.trim() || null, effort: effort || null }, save)}>Apply to chat</Button>
     </div>
   </div>
 </Dialog>

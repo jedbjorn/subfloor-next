@@ -11,6 +11,11 @@ export async function layout(page, shot) {
     if (!await destination.isVisible()) await button('More pages').click()
     await destination.click()
     await toolbar.getByRole('heading', { name: tab === 'Admin' ? 'Project admin' : tab, exact: true }).waitFor()
+    // A menu choice can leave the pointer over the primary action, which lifts under it.
+    // Measure the page at rest.
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => Promise.allSettled(document.getAnimations()
+      .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished)))
   }
   // 1707 CSS pixels matches the 2560-pixel desktop at 150% scaling.
   const sizes = [1920, 1707, 1411, 1366, 1280, 1081, 1024, 961, 861, 768, 390, 320]

@@ -51,7 +51,7 @@ install -m 644 README.md INSTALL.md LICENSE NOTICE THIRD_PARTY_NOTICES.txt "$bas
 install -m 644 desktop/README.md "$base/desktop/"
 web_dest="$base/$web"
 mkdir -p "$web_dest"/{assets,help/preview,guide/preview,servers,licenses} "$base/web/public"
-install -m 644 "$web"/{index.html,mark.svg} "$web_dest/"
+install -m 644 "$web"/{index.html,mark.svg,favicon-16.svg,favicon-32.svg} "$web_dest/"
 install -m 644 "$web"/assets/*.{js,css,woff2} "$web_dest/assets/"
 install -m 644 "$web"/guide/{index.html,script.js} "$web_dest/guide/"
 install -m 644 "$web"/help/{admin,delivery,jobs,models,tailscale,workspace}.html "$web"/help/{style.css,script.js} "$web_dest/help/"

@@ -4,6 +4,7 @@
   import { api, message } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null }
   type Settings = { backend: Option['id']; revision: number; options: Option[]; ready: boolean; message?: string }
@@ -118,7 +119,7 @@
         {#each missing as option (option.id)}
           <li class="row">
             <span class="grow">{option.label}</span>
-            <button class="btn compact" aria-label={'Add ' + option.label + ' key'} onclick={() => addKey(kinds[option.id])}>Add key</button>
+            <Button size="sm" aria-label={'Add ' + option.label + ' key'} onclick={() => addKey(kinds[option.id])}>Add key</Button>
           </li>
         {/each}
       </ul>

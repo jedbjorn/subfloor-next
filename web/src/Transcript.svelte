@@ -32,6 +32,7 @@
   import { jobLabel, wakeLabel } from './jobs'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
+  import { Button } from './lib/ui'
 
   let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
   let job = $state<number>()
@@ -157,9 +158,9 @@
           {#if exhausted}
             <p class="dim small" role="status">Start of conversation</p>
           {:else}
-            <button type="button" class="btn" disabled={loading} onclick={older}>
+            <Button type="button" disabled={loading} onclick={older}>
               <History size={15}/>{loading ? 'Loading…' : 'Load older turns'}
-            </button>
+            </Button>
             {#if error}<p class="bad small" role="alert">{error}</p>{/if}
           {/if}
         </div>
@@ -351,22 +352,26 @@
   .scroll { height: 100%; overflow-y: auto; overflow-anchor: none; padding: 24px var(--gutter) }
   .history { align-self: center; display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 36px }
   .messages { display: flex; flex-direction: column; align-items: flex-start }
-  .meta { font-size: 11.5px; gap: 10px; margin: 18px 0 7px; color: var(--dim); max-width: 100%; overflow-wrap: anywhere }
+  .meta { font-size: 12px; gap: 10px; margin: 20px 0 8px; color: var(--faint); font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere }
   .user { align-self: flex-end; margin-top: 26px; justify-content: flex-end }
   .user:first-child { margin-top: 0 }
   .spec { margin-top: 6px; align-self: flex-end; justify-content: flex-end; max-width: 100% }
   .spec .link { text-align: left; white-space: normal; overflow-wrap: anywhere; max-width: 100% }
   strong { color: var(--soft); font-size: 12px }
-  .role { color: var(--accent); font: 600 12.5px var(--mono); gap: 6px }
+  .role { color: var(--blue-text); font: 500 12px var(--mono); letter-spacing: .06em; gap: 6px }
   .reply, .prompt {
     overflow-wrap: anywhere;
     max-width: 94%;
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 4px 12px 12px;
-    padding: 12px 16px;
+    border-radius: 4px 14px 14px;
+    padding: 14px 17px;
+    box-shadow: var(--lit), var(--lift-1);
   }
-  .prompt { white-space: pre-wrap; background: var(--selection); border-color: var(--blue-edge); align-self: flex-end; border-radius: 12px 4px 12px 12px }
+  .prompt {
+    white-space: pre-wrap; background: var(--blue-wash); border-color: color-mix(in srgb, var(--blue) 28%, transparent);
+    align-self: flex-end; border-radius: 14px 14px 4px 14px; padding: 11px 15px; box-shadow: none;
+  }
   .update { margin-top: 8px; padding-block: 9px }
   .receipt, .recovery { white-space: normal; font-size: 11.5px; gap: 8px }
   .receipt { margin-bottom: 4px }
@@ -374,7 +379,7 @@
   .recovery { margin-top: 6px }
   .good { color: var(--green) }
   .jobs { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px }
-  .jobs button { text-align: left; font-size: 12px; color: var(--soft); border-radius: 7px; padding: 8px; background: var(--canvas); border: 1px solid var(--line) }
+  .jobs button { text-align: left; font-size: 12px; color: var(--soft); border-radius: 8px; padding: 8px; background: var(--well); border: 1px solid var(--line) }
   .jobs button:hover { border-color: var(--blue-edge) }
   .jobs button > :last-child { flex: none }
   .reply { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px }
@@ -386,7 +391,7 @@
   .unit { border-left: 2px solid var(--accent); padding-left: 9px }
   .research { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
   .summary { border-top: 1px solid var(--line); padding-top: 10px; gap: 12px }
-  .latest { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--edge); box-shadow: var(--shadow); border-radius: 50% }
+  .latest { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--line-2); box-shadow: var(--lit), var(--lift-2); border-radius: 50% }
   @media (max-width: 600px) {
     .reply, .prompt { max-width: 100%; padding: 10px 12px }
     .pending { width: 100% }

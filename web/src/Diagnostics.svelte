@@ -11,6 +11,7 @@
   import { createAskDraft } from './drafts'
   import { models } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { Button, SectionLabel } from './lib/ui'
 
   const project = ws.project!.id
   const path = '/projects/' + project + '/diagnostics'
@@ -102,13 +103,13 @@
   }
 </script>
 
-<button class="btn" aria-haspopup="dialog" onclick={() => load()}>
+<Button aria-haspopup="dialog" onclick={() => load()}>
   <Activity size={15} class="accent"/> Production health
-</button>
+</Button>
 
 {#snippet windowInfo(label: string, w: Snapshot)}
   <div class="window">
-    <h3 class="eyebrow">{label} · {w.window_minutes} min</h3>
+    <SectionLabel as="h3">{label} · {w.window_minutes} min</SectionLabel>
     <div class="row wrap reading">
       <strong class={{ bad: w.availability === 'down', warn: ['unknown', 'degraded'].includes(w.availability) }}>
         {w.availability}

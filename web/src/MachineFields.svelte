@@ -2,6 +2,7 @@
   import { platforms, type Registration } from './environments'
   import { api, message } from './api'
   import HelpLink from './HelpLink.svelte'
+  import { Button } from './lib/ui'
 
   // Every machine is a tailnet device: tag:sf-test means the server may work
   // there. Production devices are listed but never selectable.
@@ -30,7 +31,7 @@
 <div class="field">
   <div class="row wrap">
     {#if !existing}
-      <button class="btn" type="button" disabled={busy} onclick={discover}>{busy ? 'Looking…' : 'Find tagged devices'}</button>
+      <Button type="button" disabled={busy} onclick={discover}>{busy ? 'Looking…' : 'Find tagged devices'}</Button>
     {/if}
     <HelpLink page="tailscale" section="1-set-up-access-in-tailscale" label="How to tag a device"/>
   </div>

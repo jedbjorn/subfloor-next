@@ -8,6 +8,7 @@
   import { modes as ciModes } from './github'
   import { describeLead, type Provider } from './models.svelte'
   import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
+  import { Button } from './lib/ui'
 
   let { choice, dashboard, current, save, close, disabled }: {
     choice: Edit; dashboard: Dashboard; current: Dashboard; save: (action: Action) => void; close: () => void; disabled: boolean
@@ -144,10 +145,10 @@
       </div>
     {/if}
     <div class="actions">
-      <button class="btn" onclick={close}>Cancel</button>
-      <button class="btn primary" disabled={!!invalid} onclick={submit}>
+      <Button onclick={close}>Cancel</Button>
+      <Button variant="primary" disabled={!!invalid} onclick={submit}>
         {choice.kind === 'lead' ? 'Save lead' : choice.kind === 'mode' ? 'Save mode' : item ? 'Queue reviewed Build' : 'Sync and pick up one'}
-      </button>
+      </Button>
     </div>
   </div>
 </Dialog>
