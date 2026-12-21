@@ -25,6 +25,7 @@
   import Decisions from './Decisions.svelte'
   import NavigationDrawer from './NavigationDrawer.svelte'
   import Badge from './Badge.svelte'
+  import { HeaderCount } from './lib/ui'
   import { levelLabels } from './attention'
   import { attention } from './attention.svelte'
 
@@ -75,6 +76,8 @@
   let checking = $state(false)
   let canCheck = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
   let questions = $derived(ws.stale ? 0 : ws.data?.questions ?? 0)
+  // The header count: what has stopped, then what waits on you. Warnings are not counted.
+  let stopped = $derived(ws.stale ? 0 : attention.items.filter(item => item.level === 'red').length)
   let chatView = $state(0)
   function trayCheckIn() {
     // Restoring a hidden window can put the workspace into reconnecting
@@ -181,11 +184,13 @@
     {/if}
     <div class="tools row">
       {#if canCheck}
+        <HeaderCount blocked={stopped} you={questions} blockedLabel={stopped + (stopped === 1 ? ' needs attention now' : ' need attention now')}
+          youLabel={questions + (questions === 1 ? ' question for you' : ' questions for you')}
+          onselect={kind => { if (kind === 'you') checking = true; else navigation = true }}/>
         <Button size="sm" class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
           <MessageCircleQuestionMark size={15}/> Check in
-          {#if questions}<span>{questions}</span>{/if}
         </Button>
         <span hidden id="question-count">{questions} {questions === 1 ? 'question' : 'questions'}</span>
       {/if}
@@ -397,15 +402,6 @@
   }
   .tools { grid-column: 2; min-width: 0; gap: 10px; justify-content: flex-end }
   .workspace .tools { grid-column: 3 }
-  /* Questions wait on the operator: the amber notification level. */
-  .tools :global(.check-in.waiting) {
-    color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, var(--bg));
-    background: color-mix(in srgb, var(--amber) 13%, var(--bg));
-  }
-  .tools :global(.check-in span) {
-    min-width: 17px; padding: 2px 4px; background: var(--amber-fill); color: var(--on-amber);
-    border-radius: 999px; font: 700 11px/1 var(--mono);
-  }
   .loading { display: inline-flex; align-items: center; gap: 10px; font-size: 13px }
   .pending { width: min(100%,520px); margin: auto }
   .pending p { font-size: 13px; margin: 8px 0 24px; overflow-wrap: anywhere }

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { ciStates } from './statusMap'
   import { sourceLabel, type Receipt } from './github'
   let { result: r }: { result: Pick<Receipt, 'ci' | 'checks'> } = $props()
 </script>
@@ -10,7 +12,7 @@
         <strong><bdi>{check.name}</bdi></strong>
         <div class="small dim">{check.required ? 'Required' : 'Advisory'} · {sourceLabel(check)}</div>
       </div>
-      <span class={['state', check.state === 'failure' ? 'bad' : check.state === 'success' ? '' : 'warn']}>{check.state}</span>
+      <span class="state"><Status state={ciStates[check.state]} label={check.state} size="dense" written/></span>
     </div>
   {/each}
 {/snippet}

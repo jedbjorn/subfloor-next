@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { combine } from './statusMap'
   import { timestamp } from './api'
   import { platforms, type Match, type ServerMachine } from './environments'
 
@@ -6,28 +8,22 @@
   let checked = $derived(machine.checked_at && Date.parse(machine.checked_at))
   let stale = $derived(!checked || now - checked > 300_000 || checked > now)
   let runner = $derived(!stale && machine.observation?.available && machine.observation.runner)
+  // One status for the machine: the most serious fact first, the rest after it.
+  let fit = $derived(combine(
+    runner && match.recommended ? ['done', 'Recommended at last refresh']
+      : machine.paused ? ['warning', 'New work paused']
+      : (machine.in_flight || machine.queued || machine.follow_ups) && ['warning', 'Work assigned'],
+    stale ? ['warning', 'Check needed']
+      : machine.observation?.available === false ? ['offline', 'Machine offline']
+      : !runner ? ['warning', machine.runner ? 'Runner unavailable' : 'Runner setup needed']
+      : match.missing?.length ? ['warning', 'Missing ' + match.missing.map(id => id === machine.platform ? platforms[machine.platform] + ' tools' : id).join(', ')]
+      : !match.missing && ['warning', 'Tools unconfirmed']))
 </script>
 
 <div class="fit small">
   <div class="row wrap">
-    {#if runner && match.recommended}
-      <strong class="good">Recommended at last refresh</strong>
-    {:else if machine.paused}
-      <strong class="warn">New work paused</strong>
-    {:else if machine.in_flight || machine.queued || machine.follow_ups}
-      <strong class="warn">Work assigned</strong>
-    {/if}
-    {#if stale}
-      <strong class="warn">Check needed</strong>
-    {:else if machine.observation?.available === false}
-      <strong class="warn">Machine offline</strong>
-    {:else if !runner}
-      <strong class="warn">{machine.runner ? 'Runner unavailable' : 'Runner setup needed'}</strong>
-    {:else if match.missing?.length}
-      <strong class="warn">Missing {match.missing.map(id => id === machine.platform ? platforms[machine.platform] + ' tools' : id).join(', ')}</strong>
-    {:else if !match.missing}
-      <strong class="warn">Tools unconfirmed</strong>
-    {:else}
+    {#if fit}<strong><Status state={fit.state} label={fit.name} written/></strong>{/if}
+    {#if !stale && machine.observation?.available !== false && runner && match.missing && !match.missing.length}
       <span>Runner and required tools confirmed</span>
     {/if}
   </div>

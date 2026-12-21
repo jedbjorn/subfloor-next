@@ -45,7 +45,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   async function finished(title) {
     const item = card(title)
     await item.getByRole('link', { name: 'Open report' }).waitFor({ timeout: 20000 })
-    assert.match(await item.innerText(), /sprint concluded/i)
+    await item.getByLabel(/sprint concluded/i).waitFor()
     assert.equal(await item.getByRole('progressbar').getAttribute('aria-valuenow'),
       await item.getByRole('progressbar').getAttribute('aria-valuemax'))
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import TurnDocs from './TurnDocs.svelte'
   import { historyStats, type Run } from './api'
@@ -19,8 +20,8 @@
       <span>{label || 'Turn details'}</span>
       {#if stats?.resumed}<span class="accent">Session resumed</span>{/if}
       {#if stats?.switched}<span class="accent">Model switched</span>{/if}
-      {#if stats?.native_compacted}<span class="warn">Native compaction</span>{/if}
-      {#if stats?.compacted && !stats.resumed}<span class="warn">History compacted</span>{/if}
+      {#if stats?.native_compacted}<Status state="warning" label="Native compaction" size="dense" written/>{/if}
+      {#if stats?.compacted && !stats.resumed}<Status state="warning" label="History compacted" size="dense" written/>{/if}
       {#if skills.length}<span>{skills.length} {skills.length === 1 ? 'skill' : 'skills'}</span>{/if}
     </summary>
     <div class="info">

@@ -1,0 +1,163 @@
+// The one place the app's own state strings become states of the status
+// language (lib/ui/status). Screens ask here which state to draw; none of
+// them picks a glyph or a colour itself.
+import { mostSerious, type StatusState } from './lib/ui/status/states.ts'
+import type { JobSummary, ProjectBadge, Status as RunStatus } from './api'
+import type { Level } from './attention'
+
+/** What a run row knows beyond its status. */
+export type RunView = {
+  /** The delivery or timing stage of a running run. */
+  stage?: string | null
+  /** The workspace is reconnecting: the status is the last one known. */
+  stale?: boolean
+  stopping?: boolean
+  /** The run waits for the owner's answer. */
+  question?: boolean
+  /** The run waits for its background jobs. */
+  jobs?: boolean
+  /** An earlier turn in a log: history, with a later turn after it. */
+  past?: boolean
+}
+
+/**
+ * A run. Finished work is quiet. Work that stopped and wants a person is a
+ * sign; the same stop in an earlier turn of a log is history, so it is the
+ * plain red cross.
+ */
+export function runState(status: RunStatus, view: RunView = {}): StatusState {
+  const live = status === 'queued' || status === 'running'
+  if (view.stale && live) return 'offline'
+  if (live && view.stopping) return 'waiting'
+  if (status === 'running' && view.question) return 'you'
+  if (status === 'running' && view.jobs) return 'waiting'
+  switch (status) {
+    case 'queued': return 'waiting'
+    case 'running': return view.stage === 'review' ? 'review' : view.stage === 'repair' ? 'returned' : 'working'
+    case 'complete':
+    case 'verified': return 'done'
+    case 'cancelled': return 'stopped'
+    case 'failed':
+    case 'blocked': return view.past ? 'failed' : 'blocked'
+  }
+}
+
+/** A background job. A failed job is a result to read, not a stop: its turn carries the sign. */
+export const jobStates: Record<JobSummary['state'], StatusState> = {
+  queued: 'waiting', running: 'working', succeeded: 'done', failed: 'failed',
+  cancelled: 'stopped', timed_out: 'failed', lost: 'failed',
+}
+
+/** A saved check, a named check or a component test. */
+export const checkStates: Record<'passed' | 'failed' | 'blocked' | 'pending' | 'running' | 'skipped', StatusState> = {
+  passed: 'done', failed: 'failed', blocked: 'blocked', pending: 'waiting', running: 'working', skipped: 'stopped',
+}
+
+/** A project's activity badge in the drawer. Finished work does not ask for the eye. */
+export const projectStates: Record<Exclude<ProjectBadge, 'idle'>, StatusState> = {
+  attention: 'you', running: 'working', finished: 'done',
+}
+
+/** A settings item: amber is a warning where the thing is, red has stopped work. */
+export function settingsState(level: Level): StatusState | undefined {
+  return level === 'red' ? 'blocked' : level === 'amber' ? 'warning' : undefined
+}
+
+/** A project's activity level. */
+export function activityState(level: Level): StatusState | undefined {
+  return level === 'red' ? 'blocked' : level === 'amber' ? 'you' : level === 'blue' ? 'working'
+    : level === 'green' ? 'done' : undefined
+}
+
+/** A machine, a device or the server's own link. Offline is amber, never red. */
+export const linkState = (online: boolean): StatusState => online ? 'connected' : 'offline'
+
+/** A conversation: a question for the owner outranks whatever the run is doing. */
+export function questionLabel(thread: { question?: string | null; live_question_id?: string | null }) {
+  return thread.live_question_id ? 'Live question' : thread.question ? 'Question for you' : undefined
+}
+
+/** A work unit inside a sprint. */
+export function unitStatus(label: string): StatusState {
+  return ({ Done: 'done', Active: 'working', Pending: 'waiting', Stopped: 'stopped', Skipped: 'stopped' } as const)[label] ?? 'waiting'
+}
+
+/** A live update sent to a running agent. */
+export const deliveryStates: Record<'pending' | 'sending' | 'accepted' | 'missed' | 'unconfirmed', StatusState> = {
+  pending: 'waiting', sending: 'working', accepted: 'done', missed: 'failed', unconfirmed: 'warning',
+}
+
+/** The columns of the sprint board. */
+export const columnStates: Record<'Queued' | 'Running' | 'Needs attention' | 'Finished', StatusState> = {
+  Queued: 'waiting', Running: 'working', 'Needs attention': 'you', Finished: 'done',
+}
+
+/**
+ * One status per row. Of several facts about the same row the most serious is
+ * drawn with its own words; the name carries the rest after them. A third
+ * part is detail, such as when: it is said in the name only, so a sign's
+ * label stays short.
+ */
+export function combine(...items: ([StatusState, string, string?] | undefined | null | false | '' | 0)[]) {
+  const list = items.filter(item => !!item) as [StatusState, string, string?][]
+  const state = mostSerious(...list.map(([state]) => state))
+  if (!state) return undefined
+  const first = list.findIndex(item => item[0] === state)
+  return { state, label: list[first][1],
+    name: [list[first], ...list.filter((_, i) => i !== first)].map(item => item[2] ? item[1] + ' · ' + item[2] : item[1]).join(' · ') }
+}
+
+/** A provider CLI, the tailnet link or OpenCode on the server. */
+export const connectionStates: Record<'connected' | 'disconnected' | 'missing' | 'unavailable' | 'pending' | 'stopped' | 'configured', StatusState> = {
+  connected: 'connected', configured: 'done', pending: 'waiting',
+  disconnected: 'offline', missing: 'offline', unavailable: 'offline', stopped: 'offline',
+}
+
+/** The last test of a vault key against its provider. */
+export const keyCheckStates: Record<'ok' | 'rejected' | 'unreachable', StatusState> = {
+  ok: 'done', rejected: 'blocked', unreachable: 'offline',
+}
+
+/** A dev machine as last observed: true, false, or not known. */
+export function machineState(available: boolean | null | undefined, checking = false): StatusState {
+  return checking ? 'working' : available ? 'connected' : available === false ? 'offline' : 'waiting'
+}
+
+/** An add-on's readiness on a machine. */
+export function packState(status: { state: string; attention: boolean }): StatusState {
+  return status.state === 'passed' ? 'done' : status.attention ? 'warning' : 'waiting'
+}
+
+/** A test box. One that needs a look waits on the owner. */
+export const boxStates: Record<'idle' | 'in_use' | 'needs_look' | 'paused', StatusState> = {
+  idle: 'connected', in_use: 'working', needs_look: 'you', paused: 'waiting',
+}
+
+/** A required or advisory check reported by GitHub. */
+export const ciStates: Record<'success' | 'failure' | 'pending' | 'missing' | 'unknown' | 'ambiguous', StatusState> = {
+  success: 'done', failure: 'failed', pending: 'waiting', missing: 'warning', unknown: 'warning', ambiguous: 'warning',
+}
+
+/** A helper request inside a mixed turn. */
+export const helperStates: Record<'running' | 'complete' | 'failed' | 'held' | 'cancelled', StatusState> = {
+  running: 'working', complete: 'done', failed: 'failed', held: 'waiting', cancelled: 'stopped',
+}
+
+/** An estimate against what the run took. */
+export const forecastStates: Record<'early' | 'within' | 'late', StatusState> = {
+  early: 'done', within: 'done', late: 'warning',
+}
+
+/** The integration check on the dev target. */
+export function integrationState(check: { status: string; current?: boolean; stale?: unknown }, active: boolean, pending: boolean): StatusState {
+  if (active || (check.current && pending)) return 'working'
+  if (check.status === 'failed') return 'failed'
+  if (check.status === 'blocked') return 'blocked'
+  if (check.stale) return 'warning'
+  return check.status === 'cancelled' ? 'stopped' : check.current ? 'done' : 'waiting'
+}
+
+/** Production health over a window. */
+export function healthState(availability: string): StatusState {
+  return availability === 'down' ? 'failed' : availability === 'unknown' || availability === 'degraded' ? 'warning' : 'done'
+}

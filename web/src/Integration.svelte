@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { integrationState } from './statusMap'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { api, ApiError, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -114,8 +116,8 @@
     <section class="block" aria-label="Latest check">
       <div class="row wrap">
         <div class="grow" role="status">
-          <h3 class={{good: latest.current && !pending, warn: !!latest.stale || latest.status === 'blocked',
-            bad: latest.status === 'failed', accent: active}}>
+          <h3>
+            <Status state={integrationState(latest, active, pending)} size="heading" live={false} decorative/>
             {#if latest.current && pending}Refreshing evidence…
             {:else}{latest.stale ? 'Historical · ' : ''}{statuses[latest.status]}{/if}
           </h3>

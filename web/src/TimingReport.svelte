@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
   import Copy from '@lucide/svelte/icons/copy'
@@ -147,8 +149,7 @@
                 {#if forecast && forecast.result && forecast.actual_seconds !== null}
                   <span class="dim">{source === 'initial' ? 'History · ' + modelHistory(forecast.samples, forecast.mixed_routes) : names.planner}</span>
                   <span>{estimate(forecast)} → {duration(forecast.actual_seconds)}
-                    <b class={{good: forecast.result === 'within', warn: forecast.result === 'late',
-                      accent: forecast.result === 'early'}}>{labels[forecast.result]}</b>
+                    <b><Status state={forecastStates[forecast.result]} label={labels[forecast.result]} size="dense" written/></b>
                   </span>
                 {:else if source === 'initial' || run.kind === 'sprint'}
                   <span class="dim">No {source === 'initial' ? 'historical' : 'PLN'} estimate</span>

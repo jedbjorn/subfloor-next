@@ -7,7 +7,7 @@
   import { featureScope, type Feature } from './planning'
   import { featureLabel } from './references'
   import { workLabel } from './delivery'
-  import Status from './Status.svelte'
+  import RunStatus from './RunStatus.svelte'
   import StartSprint from './StartSprint.svelte'
   import { Button } from './lib/ui'
   let { feature }: {feature:Feature} = $props()
@@ -41,7 +41,7 @@
           <span>At launch · {featureLabel(turn.feature_ref)}</span>
         {/if}
       </span>
-      <Status status={turn.status}/>{timestamp(turn.created_at,true)}<ArrowUpRight size={14}/>
+      <RunStatus status={turn.status} embedded/>{timestamp(turn.created_at,true)}<ArrowUpRight size={14}/>
     </button>
   {/each}
 </section>

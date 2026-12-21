@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { healthState } from './statusMap'
   import { onDestroy } from 'svelte'
   import Activity from '@lucide/svelte/icons/activity'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
@@ -111,13 +113,11 @@
   <div class="window">
     <SectionLabel as="h3">{label} · {w.window_minutes} min</SectionLabel>
     <div class="row wrap reading">
-      <strong class={{ bad: w.availability === 'down', warn: ['unknown', 'degraded'].includes(w.availability) }}>
-        {w.availability}
-      </strong>
+      <strong><Status state={healthState(w.availability)} label={w.availability} written/></strong>
       <code>v{w.version}</code>
     </div>
     <div>Ended {utc(w.observed_at)}</div>
-    <div>Coverage · <span class={{ warn: w.coverage !== 'complete' }}>{w.coverage}</span></div>
+    <div>Coverage · {#if w.coverage !== 'complete'}<Status state="warning" label={w.coverage} size="dense" written/>{:else}{w.coverage}{/if}</div>
   </div>
 {/snippet}
 

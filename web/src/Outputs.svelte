@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
   import Image from '@lucide/svelte/icons/image'
   import Video from '@lucide/svelte/icons/video'
   import FileText from '@lucide/svelte/icons/file-text'
@@ -19,7 +20,7 @@
       title={expired ? 'Expired' : item.kept_at ? 'Kept ' + timestamp(item.kept_at, true) : 'Expires ' + timestamp(item.expires_at, true)}>
       <Icon size={16}/>
       <span class="truncate">{item.name}</span>
-      {#if expired}<span>Expired</span>{:else if item.kept_at}<span class="good">Kept</span>{/if}
+      {#if expired}<span>Expired</span>{:else if item.kept_at}<Status state="done" label="Kept" size="dense" embedded written/>{/if}
     </a>
   {/each}
 </div>

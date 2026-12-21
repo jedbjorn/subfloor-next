@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { Status } from './lib/ui'
+  import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
   import { now } from './clock.svelte'
@@ -79,11 +81,11 @@
               <strong>{names[source]}</strong>
               <span>{estimate(forecast)} estimated</span>
               {#if forecast.result && forecast.actual_seconds !== null}
-                <span>{duration(forecast.actual_seconds)} actual · <b class={{good: forecast.result === 'within', warn: forecast.result === 'late'}}>{labels[forecast.result]}</b></span>
+                <span>{duration(forecast.actual_seconds)} actual · <b><Status state={forecastStates[forecast.result]} label={labels[forecast.result]} size="dense" written/></b></span>
               {:else if run.status === 'running' && current && !run.cancel_requested && !timing.interrupted}
                 {const overlap = $derived(beyondLimit(forecast, limit, wait.extra))}
-                {#if exceeded(forecast, current, wait.extra)}<span class="warn">Past estimate</span>{/if}
-                {#if overlap}<span class="warn">{overlap === 'all' ? 'Entire window' : 'Part of window'} exceeds run limit</span>{/if}
+                {#if exceeded(forecast, current, wait.extra)}<Status state="warning" label="Past estimate" size="dense" written/>{/if}
+                {#if overlap}<span><Status state="warning" label={(overlap === 'all' ? 'Entire window' : 'Part of window') + ' exceeds run limit'} size="dense" written/></span>{/if}
               {/if}
               {#if forecast.wait_ms || wait.paused || wait.extra}
                 <span>Original finish {originalWindow(forecast, current ?? forecast.at_ms)} · {duration(((forecast.wait_ms ?? 0) + wait.extra) / 1000)} wait</span>

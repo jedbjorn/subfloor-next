@@ -60,7 +60,7 @@ try {
     ['brave', 'Brave · no key', true], ['tavily', 'Tavily · no key', true]])
   assert.equal(await section.getByLabel('Web').inputValue(), 'native')
   await chip(page).getByText('Ready · harness web tools').waitFor()
-  assert.match(await chip(page).getAttribute('class'), /\bgood\b/)
+  await chip(page).locator('[data-status=done]').waitFor()
   console.log('✓ Research section: one sentence, no docs link, Native first and ready, clients without a key disabled')
 
   // Add key opens the Vault add form for that kind (global only).
@@ -94,7 +94,7 @@ try {
   await row.waitFor({ state: 'detached' })
   section = await research(page)
   await chip(page).getByText('Not ready').waitFor()
-  assert.match(await chip(page).getAttribute('class'), /\bwarn\b/)
+  await chip(page).locator('[data-status=warning]').waitFor()
   await section.getByText(MISSING, { exact: true }).waitFor()
   assert.equal(await section.getByLabel('Web').inputValue(), 'brave')
   const flagged = segment(page, 'Research')

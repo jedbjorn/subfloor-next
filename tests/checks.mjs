@@ -141,13 +141,15 @@ async function configureChecks() {
   console.log('✓ Add-ons and Settings preserve the command, Live drive and checks. Build and Sprint previews show their order.')
 }
 
+// Each result is one mark in the row; its word is the accessible name.
+const marks = list => list.locator('strong [data-status]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))
+
 async function verifyResults(scope, passed) {
   const list = results(scope)
   await list.waitFor()
   assert.deepEqual(await list.locator('bdi').allTextContents(), names)
-  assert.deepEqual(await list.locator('strong').allInnerTexts(),
-    passed ? names.map(() => 'Passed') : ['Passed', 'Passed', 'Failed', 'Skipped'])
-  const elapsed = await list.locator('span').allTextContents()
+  assert.deepEqual(await marks(list), passed ? names.map(() => 'Passed') : ['Passed', 'Passed', 'Failed', 'Skipped'])
+  const elapsed = await list.locator('li > span').allTextContents()
   assert(elapsed.slice(0, passed ? 4 : 3).every(text => /\d+ ?m?s/.test(text)))
   if (!passed) assert.equal(elapsed[3], '—')
   assert(await list.locator('time').evaluateAll(nodes => nodes.length === 4 && nodes.every(n => Date.parse(n.dateTime))))
@@ -160,7 +162,7 @@ async function reviewChecks() {
   assert.equal(await results().count(), 0)
   await go(blocked)
   await results().waitFor()
-  assert.deepEqual(await results().locator('strong').allInnerTexts(), ['Blocked', 'Skipped', 'Skipped', 'Skipped'])
+  assert.deepEqual(await marks(results()), ['Blocked', 'Skipped', 'Skipped', 'Skipped'])
   await go(direct)
   await verifyResults(page, false)
   await page.getByText(/Candidate tree ·/).waitFor()
