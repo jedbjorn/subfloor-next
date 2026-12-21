@@ -1,11 +1,23 @@
-use crate::{Api, App, connections::Access, denied};
+use crate::{
+    Api, App,
+    connections::{self, Access},
+    denied,
+};
 use axum::{
     extract::{Request, State},
     http::StatusCode,
-    http::{HeaderValue, Method, header},
+    http::{HeaderMap, HeaderValue, Method, header},
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::Semaphore;
 
 // Enabling or changing the Serve login must not strand existing projects.
 pub const LOCAL: &str = "local";
@@ -58,6 +70,112 @@ fn paired(access: &Access, forwarded: &str) -> bool {
     access.address().as_deref() == Some(forwarded)
 }
 
+/// Devices carrying this tag are the owner's own clients.
+pub const OPERATOR_TAG: &str = "tag:sf-operator";
+/// How long a node lookup is reused: removing the tag locks a device out within this time.
+pub const NODE_TTL: Duration = Duration::from_secs(20);
+const FAILED_TTL: Duration = Duration::from_secs(5);
+
+/// An operator device's visit; its live connections check it again.
+#[derive(Clone, Copy)]
+pub struct OperatorDevice(pub IpAddr);
+
+/// The one tailnet address Serve names for a visit. A list, a second header
+/// or anything that is not a bare address is refused.
+fn visitor_address(headers: &HeaderMap) -> Option<IpAddr> {
+    let mut values = headers.get_all("x-forwarded-for").iter();
+    match (values.next(), values.next()) {
+        (Some(value), None) => value.to_str().ok()?.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Whether `tailscale whois` names a node of the paired tailnet (`domain`,
+/// such as example.ts.net) that owns `ip` and carries the operator tag.
+fn operator_node(whois: &Value, ip: IpAddr, domain: &str) -> bool {
+    let node = &whois["Node"];
+    let tagged = node["Tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == OPERATOR_TAG));
+    let shared = !node["Sharer"].is_null() && node["Sharer"] != 0;
+    let owns = node["Addresses"].as_array().is_some_and(|all| {
+        all.iter().filter_map(Value::as_str).any(|prefix| {
+            prefix.split_once('/').is_some_and(|(addr, bits)| {
+                addr.parse() == Ok(ip) && (bits == "32" || bits == "128")
+            })
+        })
+    });
+    let home = node["Name"]
+        .as_str()
+        .and_then(|name| name.strip_suffix('.'))
+        .and_then(|name| name.strip_suffix(domain))
+        .and_then(|label| label.strip_suffix('.'))
+        .is_some_and(|label| !label.is_empty() && !label.contains('.'));
+    tagged && !shared && owns && home
+}
+
+/// Each lookup's outcome and when it expires.
+type Lookups = HashMap<(IpAddr, String), (bool, Instant)>;
+static NODES: LazyLock<Mutex<Lookups>> = LazyLock::new(Mutex::default);
+static LOOKUPS: Semaphore = Semaphore::const_new(4);
+
+/// Who a login-less Serve visit is: the owner when it comes from an
+/// operator-tagged device of this tailnet, otherwise nobody.
+///
+/// Trust: Serve replaces any client X-Forwarded-For with the address of the
+/// node the connection came from, and tailscaled maps that address to a node
+/// by its WireGuard key. The node's tags come from the tailnet policy, which
+/// strips tags from nodes shared in from other tailnets. A tailnet client
+/// can therefore neither name another address nor give itself the tag.
+pub async fn operator_device(access: &Access, ip: IpAddr) -> bool {
+    let Some(domain) = access
+        .host
+        .as_deref()
+        .and_then(|h| h.split_once('.'))
+        .map(|(_, d)| d)
+    else {
+        return false;
+    };
+    if !access.operators {
+        return false;
+    }
+    let key = (ip, domain.to_owned());
+    if let Some((owner, until)) = NODES.lock().expect("node lookups").get(&key)
+        && Instant::now() < *until
+    {
+        return *owner;
+    }
+    let Ok(_permit) = LOOKUPS.acquire().await else {
+        return false;
+    };
+    let found = connections::tailscale(&["whois", "--json", &ip.to_string()]).await;
+    let owner = found
+        .as_ref()
+        .is_ok_and(|whois| operator_node(whois, ip, domain));
+    match &found {
+        Ok(whois) => eprintln!(
+            "Serve visit without a login from {} (tags: {}): {}",
+            whois["Node"]["Name"].as_str().unwrap_or("an unnamed node"),
+            whois["Node"]["Tags"].as_array().map_or("none".into(), |t| t
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")),
+            if owner { "owner" } else { "no access" }
+        ),
+        Err(_) => {
+            eprintln!("Serve visit without a login from {ip}: Tailscale lookup failed, no access")
+        }
+    }
+    // A failed lookup is retried sooner so a passing Tailscale hiccup clears quickly.
+    let now = Instant::now();
+    let until = now + if found.is_ok() { NODE_TTL } else { FAILED_TTL };
+    let mut nodes = NODES.lock().expect("node lookups");
+    nodes.retain(|_, (_, until)| now < *until);
+    nodes.insert(key, (owner, until));
+    owner
+}
+
 // Only the private Unix socket is a proxy target. Never elevate a forwarded
 // login (or a forwarded request without one) to the loopback owner.
 pub async fn identify(
@@ -65,6 +183,7 @@ pub async fn identify(
     mut req: Request,
     next: Next,
 ) -> Api<Response> {
+    let mut device = None;
     let headers = req.headers();
     let host = headers
         .get(header::HOST)
@@ -84,24 +203,33 @@ pub async fn identify(
         if !paired(&access, host) {
             return Err(denied());
         }
-        let Some(login) = headers
-            .get("tailscale-user-login")
-            .and_then(|v| v.to_str().ok())
-        else {
-            return unavailable(&req);
-        };
-        if login == LOCAL || (login != access.owner && !permitted(&app, login).await?) {
-            return unavailable(&req);
-        }
-        (
-            if login == access.owner {
-                LOCAL.to_owned()
-            } else {
-                login.to_owned()
+        let login = match headers.get("tailscale-user-login") {
+            // Serve sends no login for a tagged device. Funnel visits never qualify.
+            None => match visitor_address(headers) {
+                Some(ip)
+                    if !headers.contains_key("tailscale-funnel-request")
+                        && operator_device(&access, ip).await =>
+                {
+                    device = Some(OperatorDevice(ip));
+                    LOCAL.to_owned()
+                }
+                _ => return unavailable(&req),
             },
-            "https",
-            host,
-        )
+            Some(value) => {
+                let Ok(login) = value.to_str() else {
+                    return unavailable(&req);
+                };
+                if login == LOCAL || (login != access.owner && !permitted(&app, login).await?) {
+                    return unavailable(&req);
+                }
+                if login == access.owner {
+                    LOCAL.to_owned()
+                } else {
+                    login.to_owned()
+                }
+            }
+        };
+        (login, "https", host)
     } else {
         if !loopback(host)
             || [
@@ -142,6 +270,9 @@ pub async fn identify(
     }
     req.extensions_mut().insert(Operator(login));
     req.extensions_mut().insert(LocalConnection(!proxy));
+    if let Some(device) = device {
+        req.extensions_mut().insert(device);
+    }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     h.insert(
@@ -160,7 +291,9 @@ pub async fn identify(
 
 #[cfg(test)]
 mod tests {
-    use super::{Access, loopback, paired};
+    use super::{Access, loopback, operator_node, paired, visitor_address};
+    use axum::http::{HeaderMap, HeaderValue};
+    use serde_json::{Value, json};
 
     #[test]
     fn only_the_paired_address_exactly() {
@@ -168,6 +301,7 @@ mod tests {
             owner: "tester@example.com".into(),
             host: Some("box.example.ts.net".into()),
             port,
+            operators: false,
         };
         for (access, host) in [
             (at(None), "box.example.ts.net"),
@@ -224,6 +358,149 @@ mod tests {
             "",
         ] {
             assert!(!loopback(host), "{host}");
+        }
+    }
+
+    fn node(name: &str, tags: &[&str], addresses: &[&str]) -> Value {
+        json!({"Node":{"Name":name,"Tags":tags,"Addresses":addresses},
+            "UserProfile":{"LoginName":"tagged-devices"}})
+    }
+
+    #[test]
+    fn only_an_operator_tagged_node_of_this_tailnet_that_owns_the_address() {
+        let (v4, v6) = (
+            "100.64.0.7".parse().unwrap(),
+            "fd7a:115c:a1e0::7".parse().unwrap(),
+        );
+        let addresses = ["100.64.0.7/32", "fd7a:115c:a1e0::7/128"];
+        let laptop = node("laptop.example.ts.net.", &["tag:sf-operator"], &addresses);
+        assert!(operator_node(&laptop, v4, "example.ts.net"));
+        assert!(operator_node(&laptop, v6, "example.ts.net"));
+        let both = node(
+            "server.example.ts.net.",
+            &["tag:sf-server", "tag:sf-operator"],
+            &addresses,
+        );
+        assert!(operator_node(&both, v4, "example.ts.net"));
+        let mut shared = laptop.clone();
+        shared["Node"]["Sharer"] = json!(12345);
+        let mut unshared = laptop.clone();
+        unshared["Node"]["Sharer"] = json!(0);
+        assert!(operator_node(&unshared, v4, "example.ts.net"));
+        let refused = [
+            (
+                node("laptop.example.ts.net.", &["tag:sf-server"], &addresses),
+                v4,
+            ),
+            (
+                node("laptop.example.ts.net.", &["tag:sf-operators"], &addresses),
+                v4,
+            ),
+            (
+                node("laptop.example.ts.net.", &["TAG:SF-OPERATOR"], &addresses),
+                v4,
+            ),
+            (node("laptop.example.ts.net.", &[], &addresses), v4),
+            (
+                json!({"Node":{"Name":"laptop.example.ts.net.","Addresses":addresses},
+                "UserProfile":{"LoginName":"tester@example.com"}}),
+                v4,
+            ),
+            // Another tailnet's node, or a name that only ends like this one.
+            (
+                node("laptop.other.ts.net.", &["tag:sf-operator"], &addresses),
+                v4,
+            ),
+            (
+                node(
+                    "laptop.evil-example.ts.net.",
+                    &["tag:sf-operator"],
+                    &addresses,
+                ),
+                v4,
+            ),
+            (
+                node("a.laptop.example.ts.net.", &["tag:sf-operator"], &addresses),
+                v4,
+            ),
+            (
+                node("example.ts.net.", &["tag:sf-operator"], &addresses),
+                v4,
+            ),
+            (
+                node(".example.ts.net.", &["tag:sf-operator"], &addresses),
+                v4,
+            ),
+            (
+                node("laptop.example.ts.net", &["tag:sf-operator"], &addresses),
+                v4,
+            ),
+            // The node must own the address Serve named.
+            (
+                node(
+                    "laptop.example.ts.net.",
+                    &["tag:sf-operator"],
+                    &["100.64.0.8/32"],
+                ),
+                v4,
+            ),
+            (
+                node(
+                    "laptop.example.ts.net.",
+                    &["tag:sf-operator"],
+                    &["100.64.0.0/10"],
+                ),
+                v4,
+            ),
+            (
+                node(
+                    "laptop.example.ts.net.",
+                    &["tag:sf-operator"],
+                    &["100.64.0.7"],
+                ),
+                v4,
+            ),
+            (
+                node("laptop.example.ts.net.", &["tag:sf-operator"], &[]),
+                v4,
+            ),
+            (shared, v4),
+            (json!({}), v4),
+            (json!(null), v4),
+        ];
+        for (whois, ip) in refused {
+            assert!(!operator_node(&whois, ip, "example.ts.net"), "{whois}");
+        }
+    }
+
+    #[test]
+    fn exactly_one_bare_forwarded_address() {
+        let headers = |values: &[&str]| {
+            let mut map = HeaderMap::new();
+            for v in values {
+                map.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+            }
+            map
+        };
+        assert_eq!(
+            visitor_address(&headers(&["100.64.0.7"])),
+            Some("100.64.0.7".parse().unwrap())
+        );
+        assert_eq!(
+            visitor_address(&headers(&["fd7a:115c:a1e0::7"])),
+            Some("fd7a:115c:a1e0::7".parse().unwrap())
+        );
+        for refused in [
+            &[][..],
+            &["100.64.0.7", "100.64.0.8"],
+            &["100.64.0.7, 100.64.0.8"],
+            &["100.64.0.7:443"],
+            &[" 100.64.0.7"],
+            &["laptop.example.ts.net"],
+            &[""],
+            &["unknown"],
+        ] {
+            assert_eq!(visitor_address(&headers(refused)), None, "{refused:?}");
         }
     }
 }

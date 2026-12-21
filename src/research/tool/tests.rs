@@ -20,6 +20,7 @@ fn app() -> App {
             owner: "local".into(),
             host: None,
             port: None,
+            operators: false,
         })),
         harness: Arc::default(),
     }

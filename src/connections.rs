@@ -44,7 +44,14 @@ pub struct Access {
     /// The Serve HTTPS port when another app already uses 443. Absent means 443.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// Visits from devices tagged `tag:sf-operator` are the owner. With no
+    /// owner login the owner is `local`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operators: bool,
 }
+
+/// The tag a machine needs before it may give operator devices access.
+pub const SERVER_TAG: &str = "tag:sf-server";
 
 impl Access {
     /// The paired address as a browser sends it in Host: the bare name on 443.
@@ -59,7 +66,7 @@ impl Access {
             ensure!(
                 saved.host.as_deref().is_none_or(valid_host)
                     && saved.port != Some(0)
-                    && valid_login(&saved.owner),
+                    && (valid_login(&saved.owner) || (saved.operators && saved.owner == LOCAL)),
                 "Check the Tailscale settings in serve.json"
             );
             return Ok(saved);
@@ -68,6 +75,7 @@ impl Access {
             host: cfg.tailnet_host.clone(),
             owner: cfg.owner.clone(),
             port: None,
+            operators: false,
         })
     }
 
@@ -368,6 +376,8 @@ struct Device {
     login: Option<String>,
     /// Owned by tags, not a user: only the server's terminal can name the owner.
     tagged: bool,
+    /// Carries tag:sf-server, so it may give operator devices access.
+    server: bool,
 }
 
 fn identity(info: &Value) -> Device {
@@ -391,9 +401,9 @@ fn identity(info: &Value) -> Device {
         .map(|s| s.trim_end_matches('.'))
         .filter(|host| valid_host(host))
         .map(String::from);
-    device.tagged = info["Self"]["Tags"]
-        .as_array()
-        .is_some_and(|tags| !tags.is_empty());
+    let tags = info["Self"]["Tags"].as_array();
+    device.tagged = tags.is_some_and(|tags| !tags.is_empty());
+    device.server = tags.is_some_and(|tags| tags.iter().any(|t| t == SERVER_TAG));
     if !device.tagged
         && let Some(id) = info["Self"]["UserID"].as_u64()
     {
@@ -405,7 +415,7 @@ fn identity(info: &Value) -> Device {
     device
 }
 
-async fn tailscale(args: &[&str]) -> Result<Value> {
+pub(crate) async fn tailscale(args: &[&str]) -> Result<Value> {
     let binary = program("SF_TAILSCALE", "/usr/bin/tailscale");
     let mut cmd = process::command(&binary, Path::new("/"));
     let data = timeout(
@@ -417,18 +427,54 @@ async fn tailscale(args: &[&str]) -> Result<Value> {
 }
 
 async fn device() -> Device {
+    device_status().await.0
+}
+
+/// This device and, when Tailscale answered, its full status.
+async fn device_status() -> (Device, Option<Value>) {
     match tailscale(&["status", "--json"]).await {
-        Ok(info) => identity(&info),
-        Err(_) => Device {
-            state: if program("SF_TAILSCALE", "/usr/bin/tailscale").is_file() {
-                "unavailable"
-            } else {
-                "missing"
-            }
-            .into(),
-            ..Default::default()
-        },
+        Ok(info) => (identity(&info), Some(info)),
+        Err(_) => (
+            Device {
+                state: if program("SF_TAILSCALE", "/usr/bin/tailscale").is_file() {
+                    "unavailable"
+                } else {
+                    "missing"
+                }
+                .into(),
+                ..Default::default()
+            },
+            None,
+        ),
     }
+}
+
+/// Devices the tailnet reports with tag:sf-operator, this one included.
+fn operator_devices(info: &Value) -> Vec<Value> {
+    let me = std::iter::once((&info["Self"], true));
+    let peers = info["Peer"].as_object().into_iter().flat_map(|peers| {
+        peers
+            .values()
+            .map(|peer| (peer, peer["Online"].as_bool().unwrap_or(false)))
+    });
+    let mut devices: Vec<Value> = me
+        .chain(peers)
+        .filter(|(node, _)| {
+            node["Tags"]
+                .as_array()
+                .is_some_and(|tags| tags.iter().any(|t| t == crate::auth::OPERATOR_TAG))
+        })
+        .filter_map(|(node, online)| {
+            let name = node["DNSName"]
+                .as_str()
+                .and_then(|dns| dns.split('.').next())
+                .filter(|name| !name.is_empty())
+                .or_else(|| node["HostName"].as_str())?;
+            Some(json!({"name":name,"online":online}))
+        })
+        .collect();
+    devices.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    devices
 }
 
 fn shell_arg(text: &str) -> String {
@@ -539,7 +585,8 @@ fn command(path: &str, port: u16) -> String {
 }
 
 async fn server(app: &App) -> Value {
-    let local = device().await;
+    let (local, info) = device_status().await;
+    let operators = info.as_ref().map_or_else(Vec::new, operator_devices);
     let access = app.access();
     let path = format!("unix:{}", app.cfg.state.join("serve.sock").display());
     let host = access.host.as_ref().or(local.host.as_ref());
@@ -556,7 +603,7 @@ async fn server(app: &App) -> Value {
         bound = port.map_or("in_use", |p| binding(&info, host, &path, p));
         taken = used(&info, host, &path, &open);
     }
-    json!({"device":local,"access":access,"managed":app.cfg.tailnet_host.is_some(),
+    json!({"device":local,"access":access,"managed":app.cfg.tailnet_host.is_some(),"operators":operators,
         "binding":bound,"route":path,"port":port,"used":taken,
         "address":host.zip(port).map(|(h, p)| address(h, p)),
         "command":command(&path, port.unwrap_or(443))})
@@ -695,6 +742,9 @@ struct Pair {
     /// The Serve HTTPS port; absent means 443.
     #[serde(default)]
     port: Option<u16>,
+    /// Give devices tagged tag:sf-operator owner access. `login` may then be empty.
+    #[serde(default)]
+    operators: bool,
 }
 async fn pair(
     State(app): State<App>,
@@ -710,15 +760,22 @@ async fn pair(
             return Err(conflict("Disable the current pairing first."));
         }
         // A tagged device has no user login, so the local owner names one.
-        // Visitors from tagged devices carry no login and still get no access.
+        // Only a tag:sf-server machine may give operator-tagged devices access.
         let current = device().await;
+        let named = !req.login.is_empty();
         let owner = match current.login.as_deref() {
+            _ if !named => req.operators,
             Some(login) => login == req.login,
             None => current.tagged && valid_login(&req.login),
         };
         if current.host.as_deref() != Some(&req.host) || !owner {
             return Err(conflict(
                 "Check the signed-in Tailscale device and reload Connections.",
+            ));
+        }
+        if req.operators && !current.server {
+            return Err(conflict(
+                "Add tag:sf-server to this device in Tailscale, then try again.",
             ));
         }
         let collision = sqlx::query_scalar::<_, bool>(
@@ -728,7 +785,7 @@ async fn pair(
         .bind(&req.login)
         .fetch_one(&app.db)
         .await?;
-        if collision {
+        if named && collision {
             return Err(conflict(
                 "This Tailscale login already has a separate invitation or membership.",
             ));
@@ -744,9 +801,10 @@ async fn pair(
             return Err(conflict("That HTTPS port already serves something else."));
         }
         Access {
-            owner: req.login,
+            owner: if named { req.login } else { LOCAL.to_owned() },
             host: Some(req.host),
             port: (port != 443).then_some(port),
+            operators: req.operators,
         }
         .set(&app, None)
     } else {
@@ -757,6 +815,7 @@ async fn pair(
             owner: app.cfg.owner.clone(),
             host: None,
             port: None,
+            operators: false,
         }
         .set(&app, Some(&req.host))
     }
