@@ -21,9 +21,6 @@ fi
 umask 077
 # Applications launched from the desktop may not inherit a login shell's PATH.
 export PATH="$PATH:$HOME/.local/bin"
-if ! command -v initdb >/dev/null && command -v pg_config >/dev/null; then
-    export PATH="$(pg_config --bindir):$PATH"
-fi
 # Never target another project's generic connection string or PostgreSQL service.
 unset DATABASE_URL PGSERVICE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD
 
