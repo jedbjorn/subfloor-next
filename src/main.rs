@@ -296,6 +296,7 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/runs/{id}/report", get(report::open))
         .route("/api/projects/{id}/decisions", post(api::decide))
         .route("/api/decisions/{id}/accept", post(api::accept))
+        .route("/api/projects/{id}/decisions/accept", post(api::accept_many))
         .route("/api/preferences", post(api::preferences))
         .route("/api/{*rest}", get(|| async { missing() }))
         .fallback_service(files)

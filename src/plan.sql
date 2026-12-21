@@ -12,7 +12,10 @@ SELECT jsonb_build_object(
         WHERE fd.feature_id=f.id AND d.project_id=f.project_id AND d.status='active'))
     FROM features f JOIN feature_numbers n ON n.feature_id=f.id WHERE f.project_id=$1 ORDER BY f.updated_at DESC,f.id),
  'docs',ARRAY(SELECT to_jsonb(d) FROM (
-    SELECT id,number,title,kind,feature_id,revision,updated_at,retired,frozen FROM documents d
+    SELECT id,number,title,kind,feature_id,revision,updated_at,retired,frozen,
+        EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
+            WHERE l.kind='task' AND l.id=d.id AND i.undone_at IS NULL) AS task_list
+    FROM documents d
     JOIN document_numbers n ON n.document_id=d.id
     WHERE d.project_id=$1 ORDER BY updated_at DESC,frozen,id) d),
  'flags',ARRAY(SELECT to_jsonb(t)||jsonb_build_object('number',n.number)
