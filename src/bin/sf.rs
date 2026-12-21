@@ -636,7 +636,14 @@ async fn main() -> Result<()> {
         Action::Env(command) => command.build(&client, &base).await?,
         Action::Maintenance(command) => return command.execute(&client, &base).await,
         Action::Github(command) => command.build(&client, &base).await?,
-        Action::Tailnet(command) => return command.execute(&client, &base).await,
+        Action::Tailnet(command) => {
+            // One line, and an exit code that says what to do: see tailnet::code.
+            if let Err(error) = command.execute(&client, &base).await {
+                eprintln!("Error: {error:#}");
+                std::process::exit(tailnet::code(&error));
+            }
+            return Ok(());
+        }
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Remove Subfloor Next from this machine in one command: turn tailnet access
+# off (only this app's own Serve routes), stop the server and its database,
+# then delete its state directory. Installed packages, the checkout and every
+# other route stay. Run through scripts/subfloor uninstall.
+# Exit codes: 0 done, 1 other issue, 2 unknown option, 3 needs --yes,
+# 4 needs root (sudo refused), 7 could not start the server to turn access off.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+usage='Usage: scripts/subfloor uninstall [--yes] [--keep-data]'
+yes=false keep=false
+for arg; do
+    case $arg in
+        -y|--yes) yes=true ;;
+        --keep-data) keep=true ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
+done
+say() { printf '%s\n' "$*"; }
+fail() {
+    local code=1
+    if [[ $1 =~ ^[0-9]+$ ]]; then code=$1; shift; fi
+    printf 'Issue: %s\n' "$*" >&2
+    exit "$code"
+}
+(( EUID != 0 )) || fail "Run uninstall as the user that runs Subfloor, not root."
+explicit=${SF_STATE:-}
+source scripts/env
+export PATH="$PATH:$HOME/.local/bin"
+state=$(realpath -m -- "$SF_STATE")
+expected=$(realpath -m -- "${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next")
+say "Subfloor state: $state"
+if [[ ! -e $state ]]; then
+    say "Subfloor Next is not installed here: $state does not exist."
+    exit 0
+fi
+# Delete only a directory that is this app's state: the expected path, or an
+# SF_STATE you set that holds Subfloor's own files. Never a link, your home,
+# the filesystem root or anything that contains this checkout.
+if ! "$keep"; then
+    [[ ! -L ${SF_STATE%/} && -d $state ]] || fail "$state is not a directory: nothing removed."
+    [[ $state != / && $state != "$(realpath -m -- "$HOME")" && $PWD/ != "$state/"* ]] ||
+        fail "$state is not Subfloor's state directory: nothing removed."
+    if [[ $state != "$expected" ]]; then
+        [[ -n $explicit && $(stat -c '%u:%a' -- "$state") == "$(id -u):700" ]] &&
+            [[ -e $state/proxy-port || -e $state/daemon.log || -e $state/postgres/PG_VERSION ]] ||
+            fail "$state is not the expected state path ($expected): nothing removed."
+    fi
+fi
+if "$keep"; then
+    question="Stop Subfloor and turn its tailnet access off? Data stays in $state."
+else
+    question="Stop Subfloor, turn its tailnet access off and delete $state?"
+fi
+if ! "$yes"; then
+    [[ -t 0 ]] || fail 3 "No terminal to confirm: run again with --yes."
+    read -r -p "$question [y/N] " reply
+    [[ $reply == [yY]* ]] || fail 3 "Stopped. Nothing changed."
+fi
+# Tailnet access first, through the pairing's own --off: it removes only this
+# app's routes. Needed when paired or when Serve still routes to this app.
+ts=${SF_TAILSCALE:-}
+[[ $ts == /* ]] || ts=$(command -v tailscale || true)
+routed=false
+if [[ -n $ts ]]; then
+    proxy=
+    if [[ -r $state/proxy-port ]]; then proxy=$(<"$state/proxy-port"); fi
+    if "$ts" serve status --json 2>/dev/null | python3 -IS -c '
+import json, sys
+config, targets = json.load(sys.stdin), sys.argv[1:]
+routes = [h.get("Proxy") for web in (config.get("Web") or {}).values()
+          for h in (web.get("Handlers") or {}).values()]
+sys.exit(0 if any(r in targets for r in routes) else 1)' "unix:$state/serve.sock" ${proxy:+"http://127.0.0.1:$proxy"}; then
+        routed=true
+    fi
+fi
+if [[ -e $state/serve.json ]] || "$routed"; then
+    if ! scripts/subfloor status >/dev/null 2>&1; then
+        scripts/subfloor start >/dev/null 2>&1 ||
+            fail 7 "Could not start Subfloor to turn its tailnet access off: check $state/daemon.log."
+    fi
+    errors=$(mktemp)
+    trap 'rm -f "$errors"' EXIT
+    code=0
+    scripts/subfloor cli tailnet --off 2>"$errors" || code=$?
+    if (( code )); then
+        case $code in 4) ;; *) code=1 ;; esac
+        fail "$code" "$(sed 's/^Error: //' "$errors" | tail -n1)"
+    fi
+fi
+scripts/subfloor stop
+launcher="${XDG_DATA_HOME:-$HOME/.local/share}/applications/dev.subfloor.next.local.desktop"
+if [[ -f $launcher ]] && grep -qxF "Exec=\"$PWD/scripts/subfloor\" desktop" "$launcher"; then
+    rm -f -- "$launcher"
+    say "Removed Subfloor Next from Applications."
+fi
+if "$keep"; then
+    say "Subfloor Next is stopped and off the tailnet; its data stays in $state."
+    exit 0
+fi
+rm -rf -- "$state"
+say "Removed Subfloor Next and its data in $state."

@@ -127,6 +127,9 @@ static LOOKUPS: Semaphore = Semaphore::const_new(4);
 /// by its WireGuard key. The node's tags come from the tailnet policy, which
 /// strips tags from nodes shared in from other tailnets. A tailnet client
 /// can therefore neither name another address nor give itself the tag.
+/// Any process on this server can connect to the loopback proxy port and
+/// write these headers itself, so that port grants nothing the server's own
+/// loopback port, which is the owner by design, does not already grant.
 pub async fn operator_device(access: &Access, ip: IpAddr) -> bool {
     let Some(domain) = access
         .host
@@ -176,8 +179,10 @@ pub async fn operator_device(access: &Access, ip: IpAddr) -> bool {
     owner
 }
 
-// Only the private Unix socket is a proxy target. Never elevate a forwarded
-// login (or a forwarded request without one) to the loopback owner.
+// Only the Serve proxy port is a proxy target. Never elevate a forwarded
+// login (or a forwarded request without one) to the loopback owner. On the
+// proxy port nothing is local: a loopback Host without forwarded headers is
+// not the paired address and is refused.
 pub async fn identify(
     State((app, proxy)): State<(App, bool)>,
     mut req: Request,
@@ -191,9 +196,9 @@ pub async fn identify(
         .ok_or_else(denied)?;
     let (login, scheme, host) = if proxy {
         let access = app.access();
-        // Tailscale Serve sets Host to "localhost" for a Unix socket and
-        // reports the name the visitor used in X-Forwarded-Host. Never accept
-        // more than one.
+        // Tailscale Serve keeps the Host the visitor used for a TCP target and
+        // reports it in X-Forwarded-Host as well (an older Unix-socket route
+        // sent Host "localhost"). Never accept more than one.
         let mut forwarded = headers.get_all("x-forwarded-host").iter();
         let host = match (forwarded.next(), forwarded.next()) {
             (None, _) => host,

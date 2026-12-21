@@ -11,7 +11,7 @@ Tailscale is the access boundary: Subfloor is reached only over your tailnet, ne
 | Test box | `tag:sf-test` | Disposable box agents install onto and test on |
 | Production | Keep separate, including `tag:sf-prod` | Kept out of Subfloor dev environments |
 
-One machine may carry both `tag:sf-server` and `tag:sf-operator`. Collaborators sign in on untagged devices: a tag replaces a device's user identity, and Subfloor matches invitations by login. Local verification and libvirt VMs work without Tailscale.
+One machine may carry both `tag:sf-server` and `tag:sf-operator`. Collaborators sign in on untagged devices: a tag replaces a device's user identity, and Subfloor matches invitations by login. Every machine Subfloor links to is on your tailnet, local VMs included.
 
 ## 1. Set up access in Tailscale
 
@@ -19,7 +19,7 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 
 1. In [Access controls](https://login.tailscale.com/admin/acls), merge the policy below into your existing one and run its tests before saving.
 2. Tag each machine. In [Machines](https://login.tailscale.com/admin/machines), open the machine's **…** menu, choose **Edit ACL tags**, add the tags and save. On the machine itself you can instead run `sudo tailscale up --advertise-tags=tag:sf-server,tag:sf-operator`. That list replaces the machine's tags, so include every tag it should keep. `tailscale up` also asks you to repeat any other settings it was started with.
-3. On the server, run `./scripts/subfloor cli tailnet` (see [below](#pair-the-host-and-use-official-sign-in)).
+3. On the server, run `./scripts/subfloor setup` ([INSTALL.md](../INSTALL.md)). Its last step pairs the server (see [below](#pair-the-host-and-use-official-sign-in)).
 
 ```json
 {
@@ -30,7 +30,7 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
     "tag:sf-test": ["autogroup:admin"]
   },
   "grants": [
-    {"src": ["tag:sf-operator"], "dst": ["tag:sf-server"], "ip": ["tcp:443", "tcp:8443-8449"]},
+    {"src": ["tag:sf-operator"], "dst": ["tag:sf-server"], "ip": ["tcp:443", "tcp:39443-39449"]},
     {"src": ["tag:sf-server"], "dst": ["tag:sf-dev", "tag:sf-test"], "ip": ["tcp:22"]}
   ],
   "ssh": [
@@ -39,36 +39,13 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 }
 ```
 
-- **Operators to servers.** Subfloor's Serve address uses HTTPS 443. When another app already holds 443, it takes the first free port from 8443 upward and prints it. `tcp:8443-8449` covers a server with a few other HTTPS apps; widen it if `cli tailnet` prints a higher port. To reach the server from your phone, add a grant with your login, such as `"src": ["you@example.com"]`, and pair that login too.
+- **Operators to servers.** Subfloor's Serve address uses HTTPS 443. When another app already holds 443, it takes the first free port from 39443 upward and prints it. `tcp:39443-39449` covers a server with a few other HTTPS apps; widen it if setup prints a higher port. To reach the server from your phone, add a grant with your login, such as `"src": ["you@example.com"]`, and pair that login too.
 - **Servers to dev and test boxes.** The dev runner uses OpenSSH on TCP 22. Test boxes use Tailscale SSH as the `sf-test` account, so the `ssh` rule names the server as its source.
 - Existing broad grants still apply. Keep production devices out of these rules.
 
 ### Test boxes
 
-A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. Then add a tag owner, one grant and one SSH rule. The source is the machine that hosts the Subfloor server, `tag:sf-server`.
-
-```json
-{
-  "tagOwners": {
-    "tag:sf-test": ["admin@example.com"]
-  },
-  "grants": [
-    {
-      "src": ["tag:sf-server"],
-      "dst": ["tag:sf-test"],
-      "ip": ["tcp:22"]
-    }
-  ],
-  "ssh": [
-    {
-      "action": "accept",
-      "src": ["tag:sf-server"],
-      "dst": ["tag:sf-test"],
-      "users": ["sf-test"]
-    }
-  ]
-}
-```
+A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. The policy above already holds its tag owner, its grant and its SSH rule, all with the server (`tag:sf-server`) as the source.
 
 - Add no grant with `tag:sf-test` as its source. A test box then reaches nothing on your tailnet.
 - Never give a test box a `prod` tag. Subfloor refuses any device with one.
@@ -88,17 +65,15 @@ On the local host, open **Check connections** on the welcome page or **Settings 
 
 Connections reads status from the official tools. Keep authorization codes and credentials inside those tools. GitHub sign-in checks the operator's GitHub CLI access. For project membership use the separate Subfloor invitation flow.
 
-On a server tagged `tag:sf-server`, run `./scripts/subfloor cli tailnet`. It asks `Give devices tagged tag:sf-operator full owner access through ADDRESS? [y/N]`, stores the answer as the server's pairing, routes Serve and prints the address to open. A visit from a device tagged `tag:sf-operator` in your tailnet is then the server owner. Subfloor asks Tailscale for the visiting device's tags on each visit and reuses the answer for at most 20 seconds, so removing the tag locks the device out quickly. Add `--yes` to answer yes without a terminal, or `--no-operators` to skip it. Without `tag:sf-server` the command stops and tells you to add that tag. **Settings → Connections** shows whether operator access is on and lists the `tag:sf-operator` devices Tailscale reports, with their online state.
+`./scripts/subfloor setup` ends by pairing the server; `./scripts/subfloor cli tailnet` asks the same questions on its own. On a server tagged `tag:sf-server` it asks `Give devices tagged tag:sf-operator full owner access through ADDRESS? [y/N]`, stores the answer, routes Serve and prints the address to open. A visit from a device tagged `tag:sf-operator` in your tailnet is then the server owner. Subfloor asks Tailscale for the visiting device's tags on each visit and reuses the answer for at most 20 seconds, so removing the tag locks the device out quickly. Without a terminal give the answer as `--operators` or `--no-operators`: `--yes` never answers it. **Settings → Connections** shows whether operator access is on and lists the `tag:sf-operator` devices Tailscale reports, with their online state.
 
-A server can also give one Tailscale login owner access, for a phone or another untagged device. After the operator question, `cli tailnet` asks whether to add one and lists the logins on your tailnet to pick from; a tagged server without `tag:sf-server` goes straight to the list. `--owner you@example.com` names one yourself: use the exact login that device shows in Tailscale. A server can have operator access, an owner login, or both. Visits from tagged devices without `tag:sf-operator` carry no login and get no access.
+A server can also give one Tailscale login owner access, for a phone or another untagged device. After the operator question, `cli tailnet` asks whether to add one and lists the logins on your tailnet to pick from; a tagged server without `tag:sf-server` goes straight to the list. `--owner you@example.com` names one yourself: use the exact login that device shows in Tailscale. On a workstation signed in to Tailscale as yourself, that login is offered, and `--yes` confirms it. A server can have operator access, an owner login, or both. On a paired server the same flags change who has access in place, with the address, port and Serve route untouched: `--operators` adds operator access, `--no-operators` removes it, `--owner LOGIN` sets or replaces the owner login and `--no-owner` removes it. Each change asks once (or needs `--yes` without a terminal), a change that would leave no access is refused (use `--off`), and anyone whose access was just removed is disconnected at once. Visits from tagged devices without `tag:sf-operator` carry no login and get no access.
 
-On a workstation signed in to Tailscale as yourself, sign in on the server, check the device name and login shown, then select **Pair Tailscale** in Connections or run `./scripts/subfloor cli tailnet`. This gives that login full server owner access, including the local owner's projects, private records and provider setup.
+Serve routes HTTPS to a second loopback port the server opens for it, the proxy port (`$SF_STATE/proxy-port`); nothing reaching that port is the local owner. Any local process can connect to a loopback port and write Serve's headers itself, so the proxy port grants nothing beyond what the main loopback port already does. Changing Serve needs root unless this account is Tailscale's operator: setup offers `sudo tailscale set --operator=$USER` in its one sudo step (`--no-tailscale-operator` skips it), and otherwise `cli tailnet` says what it runs with sudo. The first visit can take a minute while Tailscale gets a certificate. Keep Funnel disabled.
 
-`cli tailnet` shows what it will do and asks first. If Tailscale needs root it prints the same command with `sudo` for you to run, then run `cli tailnet` again to check it. The first visit can take a minute while Tailscale gets a certificate. If 443 is already in use, Subfloor picks another port and tells you the address, such as `https://box.example.ts.net:8443`. It keeps that port across restarts and never changes other Serve routes. Add `--port N` to choose the port yourself. The pairing survives restarts. To change it, run `./scripts/subfloor cli tailnet --off`, then pair again. `--off` removes the pairing and Subfloor's own Serve route and leaves other routes alone. **Disable access** in Connections keeps the route: `tailscale serve --https=443 off` removes it (use the port Subfloor showed).
+If 443 is in use, Subfloor takes the first free port from 39443, prints it and keeps it. To move it later, run `./scripts/subfloor cli tailnet --port N`: only Subfloor's own route moves and the pairing stays. The local port moves with `./scripts/subfloor port N`. `--off` removes the pairing and Subfloor's own Serve routes and leaves other routes alone.
 
-Otherwise run the exact Serve command shown by Subfloor in a terminal on that host. It routes HTTPS to a private Unix socket (`unix:$SF_STATE/serve.sock`). Some installations require administrator privileges for a Unix socket. Check `tailscale serve status` before making changes and preserve existing routes. Keep the loopback operator port private and use private Serve with Funnel disabled.
-
-You can still manage a server's pairing from the host instead: set `SF_TAILNET_HOST` to its full DNS name without a scheme, port or trailing dot, and set `SF_OWNER` to the human owner's login before starting the host. These settings override a stored pairing while they are set. All methods use the same private socket. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.
+You can still manage a server's pairing from the host instead: set `SF_TAILNET_HOST` to its full DNS name without a scheme, port or trailing dot, and set `SF_OWNER` to the human owner's login before starting the host. These settings override a stored pairing while they are set. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.
 
 ### Invite collaborators
 
@@ -204,6 +179,6 @@ Enter `dev-builder` as the **Dev runner SSH alias** under **Admin → Server →
 - **No devices listed** — check `tailscale status` on the server. Confirm the peer has `tag:sf-dev`, is visible to the server, and has a supported OS. Discovery excludes production-tagged devices. Changes to tags may take a moment to appear.
 - **Permission denied** — check the login, invitation and server address. A tagged device gets in only with `tag:sf-operator` on a server whose pairing has operator access. Other tagged devices carry no login. To return a personal device to a user identity, reauthenticate it as the intended person in Tailscale. Review the [Serve identity documentation](https://tailscale.com/docs/features/tailscale-serve).
 - **Available with incomplete setup** — verify the SSH alias and key, runner ID, non-interactive PATH, saved check and required tools. Refresh after changing a machine. The assigned remote runner must pass the saved check for a remote result to be verified.
-- **Remote access no longer needed** — choose **Disable access** in local Connections or run `./scripts/subfloor cli tailnet --off`. `--off` also removes Subfloor's own Serve route. If configured through environment variables, remove the host setting and restart when idle. Otherwise review the matching [Serve route](https://tailscale.com/docs/reference/tailscale-cli/serve) separately.
+- **Remote access no longer needed** — run `./scripts/subfloor cli tailnet --off`, which also removes Subfloor's own Serve route. **Disable access** in local Connections keeps the route. If configured through environment variables, remove the host setting and restart when idle.
 
 The repository's integration tests exercise Serve identity routing using a proxy fixture and remote verification using disposable paired runners. Confirm your own tailnet routing, platform and project verification after setup.

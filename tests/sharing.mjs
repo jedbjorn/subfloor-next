@@ -2,6 +2,7 @@ import http from 'node:http'
 import { dirname, join } from 'node:path'
 import { strict as assert } from 'node:assert'
 import { helpShot, openHelp, settingsHelp, githubMarkdown } from './help.mjs'
+import { proxyPort } from './serve.mjs'
 
 const invited = 'collaborator@example.test'
 const host = 'subfloor.example.ts.net'
@@ -22,7 +23,7 @@ export async function collaborator(browser, path, login = invited) {
     const response = await new Promise((resolve,reject) => {
       const req = http.request({
         path:url.pathname + url.search, method:original.method(), headers,
-        socketPath:join(dirname(path),'state','serve.sock'),
+        host:'127.0.0.1', port:proxyPort(join(dirname(path),'state','proxy-port')),
       },res => {
         const chunks = []
         res.on('data', chunk => chunks.push(chunk))

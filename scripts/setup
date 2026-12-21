@@ -1,30 +1,55 @@
 #!/usr/bin/env bash
-# First run on a clean Linux box: system packages, Rust, build, launcher and a
-# running host. Run through scripts/subfloor setup. Safe to run again.
+# One command from a clean Linux box to the address to open: system packages
+# (Tailscale among them), Rust, build, launcher, a running host and, last,
+# tailnet access through scripts/subfloor cli tailnet. Run through
+# scripts/subfloor setup. Running it again is the update path.
+# Every question has a flag. The last line is the result: the address to
+# open, or "Issue: ..." with what to do. Exit codes (also in INSTALL.md):
+#   0 running and reachable as configured   3 needs a choice (the line names the flag)
+#   1 any other issue                       4 needs root (sudo missing or refused)
+#   2 unknown option                        5 a dependency could not be installed
+#   6 build failed   7 could not start      8 not connected to Tailscale
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Tests point this at a fake filesystem root (os-release, Bubblewrap).
 root=${SF_SETUP_ROOT:-}
-usage='Usage: scripts/subfloor setup [--yes] [--host-only|--desktop] [--dry-run]'
-yes=false dry=false desktop=auto
-for arg; do
-    case $arg in
+usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]'
+yes=false dry=false desktop=auto tailnet=true operator_user=true
+pair=()
+while (( $# )); do
+    case $1 in
         -y|--yes) yes=true ;;
         --dry-run) dry=true ;;
         --host-only) desktop=false ;;
         --desktop) desktop=true ;;
+        --no-tailnet) tailnet=false ;;
+        --no-tailscale-operator) operator_user=false ;;
+        --operators|--no-operators|--no-owner) pair+=("$1") ;;
+        --owner|--port)
+            (( $# > 1 )) || { echo "$usage" >&2; exit 2; }
+            pair+=("$1" "$2"); shift ;;
+        --owner=*|--port=*) pair+=("$1") ;;
         -h|--help) echo "$usage"; exit 0 ;;
         *) echo "$usage" >&2; exit 2 ;;
     esac
+    shift
 done
+if ! "$tailnet" && (( ${#pair[@]} )); then echo "$usage" >&2; exit 2; fi
 say() { printf '%s\n' "$*"; }
 elapsed() { local t=$(( SECONDS - $1 )); printf '%dm %02ds' $(( t / 60 )) $(( t % 60 )); }
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+# fail [CODE] MESSAGE: the result line, then exit.
+fail() {
+    local code=1
+    if [[ $1 =~ ^[0-9]+$ ]]; then code=$1; shift; fi
+    printf 'Issue: %s\n' "$*" >&2
+    exit "$code"
+}
 have() { command -v "$1" >/dev/null 2>&1; }
+user=${USER:-$(id -un)}
 # True when version $1 >= $2.
 at_least() { [[ -n $1 && $(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1) == "$2" ]]; }
 
-(( EUID != 0 )) || fail "Run setup as your normal user, not root. It asks for sudo when needed."
+(( EUID != 0 )) || fail "Run setup as your normal user, not root: it asks for sudo when needed."
 user_jobs=${CARGO_BUILD_JOBS:-}
 source scripts/env
 # Applications and provider CLIs often install here; scripts/subfloor adds it too.
@@ -61,6 +86,7 @@ fi
 packages_for() {
     case $family:$1 in
         *:git) echo git ;;
+        arch:tailscale|fedora:tailscale) echo tailscale ;;
         *:curl) echo curl ;;
         arch:python) echo python ;;
         *:python) echo python3 ;;
@@ -142,7 +168,11 @@ detect() {
         fi
     fi
     if "$desktop"; then desktop_libs || need desktop "Desktop libraries (GTK, WebKitGTK, AppIndicator)"; fi
+    # Every machine is on the tailnet: Tailscale is a dependency like the others.
+    if "$tailnet"; then have "$ts" || need tailscale Tailscale; fi
 }
+ts=${SF_TAILSCALE:-}
+[[ $ts == /* ]] || ts=$(command -v tailscale || echo tailscale)
 package_command() {
     local list=($(printf '%s\n' "${packages[@]}" | awk '!seen[$0]++'))
     case $family in
@@ -158,25 +188,65 @@ list() {
     printf '%s' "$out"
 }
 
+# Root steps beside the packages: start tailscaled, and make this user
+# Tailscale's operator so pairing, port changes and removal need no sudo.
+tailscale_steps() {
+    root_steps=()
+    "$tailnet" || return 0
+    local up=false
+    if have "$ts" && "$ts" status --json >/dev/null 2>&1; then up=true; fi
+    if ! "$up" && have systemctl && { have "$ts" || [[ " ${packages[*]} " == *" tailscale "* ]]; } &&
+        ! systemctl is-active --quiet tailscaled 2>/dev/null; then
+        root_steps+=("systemctl enable --now tailscaled")
+    fi
+    if "$operator_user" && { ! "$up" || [[ $("$ts" debug prefs 2>/dev/null |
+        python3 -IS -c 'import json, sys; print(json.load(sys.stdin).get("OperatorUser", ""))' 2>/dev/null) != "$user" ]]; }; then
+        root_steps+=("tailscale set --operator=$user")
+    fi
+}
 detect
+tailscale_steps
 if "$headless"; then say "No display found: setting up the browser host only (--desktop to change)."; fi
 if (( ${#missing[@]} )); then
     say "Missing: $(list "${missing[@]}")"
     if "$unpackaged"; then
-        fail "Install these with your package manager, then run setup again."
+        fail 5 "Install these with your package manager, then run setup again."
     fi
     if (( ${#packages[@]} )); then say "Will run: $(package_command)"; fi
     if "$rustup"; then say "Will install Rust for this checkout with rustup (no sudo)."; fi
-    if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+fi
+for step in "${root_steps[@]}"; do say "Will run: sudo $step"; done
+if (( ${#packages[@]} + ${#root_steps[@]} )); then
+    say "These need sudo once, now; tailnet pairing and updates then need none."
+fi
+if "$dry"; then
+    (( ${#missing[@]} + ${#root_steps[@]} )) || say "Nothing to install."
+elif (( ${#missing[@]} + ${#root_steps[@]} )); then
     if ! "$yes"; then
-        [[ -t 0 ]] || fail "No terminal to confirm. Run again with --yes, or run the command above yourself."
+        [[ -t 0 ]] || fail 3 "No terminal to confirm: run again with --yes, or run the commands above yourself."
         read -r -p "Continue? [y/N] " reply
-        [[ $reply == [yY]* ]] || fail "Stopped. Nothing changed."
+        [[ $reply == [yY]* ]] || fail 3 "Stopped. Nothing changed."
+    fi
+    if (( ${#packages[@]} + ${#root_steps[@]} )); then
+        have sudo || fail 4 "sudo not found: ask an administrator to run the commands above, then run setup again."
+        sudo=(sudo)
+        if [[ -t 0 ]]; then
+            # The one password prompt of this run; kept fresh through the build.
+            sudo -v || fail 4 "sudo refused, so nothing changed: run setup again, or run the commands above yourself."
+            ( while sleep 50; do sudo -n -v 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
+            keepalive=$!
+            trap 'kill "$keepalive" 2>/dev/null || true' EXIT
+        else
+            sudo=(sudo -n)
+        fi
+        # sudo's own refusal, as opposed to the command failing.
+        refused() {
+            if tail -n "+$1" "$log" | grep -q '^sudo: '; then
+                fail 4 "sudo refused ($(tail -n "+$1" "$log" | sed -n 's/^sudo: //p' | head -n1)), so nothing changed: run setup in a terminal, or run the commands above yourself."
+            fi
+        }
     fi
     if (( ${#packages[@]} )); then
-        have sudo || fail "sudo not found. Ask an administrator to run the command above, then run setup again."
-        sudo=(sudo)
-        if [[ ! -t 0 ]]; then sudo=(sudo -n); fi
         names=($(printf '%s\n' "${packages[@]}" | awk '!seen[$0]++'))
         say "Installing packages…"
         logged true
@@ -186,39 +256,52 @@ if (( ${#missing[@]} )); then
             debian) logged "${sudo[@]}" apt-get update && logged "${sudo[@]}" apt-get install -y "${names[@]}" ;;
             fedora) logged "${sudo[@]}" dnf install -y "${names[@]}" ;;
         esac || {
+            refused "$from"
             # A stale package database names versions the mirrors have dropped.
             if [[ $family == arch ]] && tail -n "+$from" "$log" |
                 grep -qE 'failed retrieving file|failed to retrieve some files'; then
-                fail "The package database is out of date: run a full system upgrade (sudo pacman -Syu), then run setup again."
+                fail 5 "The package database is out of date: run a full system upgrade (sudo pacman -Syu), then run setup again."
             fi
-            fail "Package install failed (log: .local/setup.log). Run the command above yourself, then run setup again."
+            fail 5 "Package install failed (log: .local/setup.log): run the command above yourself, then run setup again."
         }
         hash -r
         source scripts/env
+        [[ $ts == /* && -x $ts ]] || ts=$(command -v tailscale || echo tailscale)
     fi
     if "$rustup"; then
         say "Installing Rust…"
         export CARGO_HOME="$PWD/.local/cargo" RUSTUP_HOME="$PWD/.local/rustup"
         logged bash -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
             sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable" ||
-            fail "Rust install failed (log: .local/setup.log). Check the network, then run setup again."
+            fail 5 "Rust install failed (log: .local/setup.log): check the network, then run setup again."
         source scripts/env
     fi
+    for step in "${root_steps[@]}"; do
+        logged true
+        from=$(wc -l < "$log")
+        read -ra words <<< "$step"
+        [[ ${words[0]} != tailscale ]] || words[0]=$ts
+        logged "${sudo[@]}" "${words[@]}" || {
+            refused "$from"
+            fail 5 "sudo $step failed (log: .local/setup.log): run it yourself, then run setup again."
+        }
+        case $step in
+            systemctl*) say "Started Tailscale." ;;
+            *) say "Tailscale now lets $user change Serve without sudo." ;;
+        esac
+    done
     detect
     if (( ${#missing[@]} )); then
-        fail "Still missing: $(list "${missing[@]}"). Install it yourself, then run setup again."
+        fail 5 "Still missing: $(list "${missing[@]}"). Install it yourself, then run setup again."
     fi
     changed=true
-elif "$dry"; then
-    say "Nothing to install."
 fi
 changed=${changed:-false}
 
-# The host sandboxes checks and helpers with these flags.
-"$root/usr/bin/bwrap" --unshare-all --unshare-user --disable-userns --die-with-parent \
+# The host sandboxes checks and helpers with these flags (in a dry run, once Bubblewrap is there).
+[[ $dry == true && ! -x $root/usr/bin/bwrap ]] || "$root/usr/bin/bwrap" --unshare-all --unshare-user --disable-userns --die-with-parent \
     --ro-bind / / --proc /proc --dev /dev true >/dev/null 2>&1 ||
-    fail "Bubblewrap can't create user namespaces. Enable unprivileged user namespaces, then run setup again."
-if "$dry"; then exit 0; fi
+    fail "Bubblewrap can't create user namespaces: enable unprivileged user namespaces, then run setup again."
 
 running() { scripts/subfloor status >/dev/null 2>&1; }
 # A daemon this checkout recorded, even one the status check refuses to answer for.
@@ -230,7 +313,7 @@ was_running=false adopted=false
 # A failed build must not leave a service that was running stopped.
 build_failed() {
     if "$was_running" && logged scripts/subfloor start; then say "Started the previous build again."; fi
-    fail "$@"
+    fail 6 "$@"
 }
 if "$source_tree"; then
     fingerprint=$( { git rev-parse HEAD && git status --porcelain && git diff HEAD; } 2>/dev/null | sha256sum | cut -d' ' -f1) ||
@@ -252,21 +335,30 @@ if "$source_tree"; then
     # A hand-built checkout has no stamp. Keep its build only when every output
     # is newer than every tracked and untracked source file, none of them missing.
     if [[ -z $built && -n ${fingerprint:-} ]] && current "${outputs[@]}"; then
-        mkdir -p .local
-        echo "$fingerprint $mode" > "$stamp"
-        built=$(<"$stamp")
+        built="$fingerprint $mode"
+        if ! "$dry"; then
+            mkdir -p .local
+            echo "$built" > "$stamp"
+        fi
         adopted=true
     fi
+    stale=
     if [[ -z ${fingerprint:-} || ! -x $SF_HOST || ! -s $SF_WEB/index.html || $built != "$fingerprint"* ]] ||
        { "$desktop" && [[ $built != *" desktop" || ! -x $SF_CLIENT ]]; }; then
+        stale=true
+    fi
+    if [[ -n $stale ]] && "$dry"; then
+        if "$desktop"; then say "Will build the web app, host and desktop app."; else say "Will build the web app and host."; fi
+        if service_up; then say "Will stop the running older build, then start the new one."; fi
+    elif [[ -n $stale ]]; then
         if service_up; then
             # Only scripts/subfloor stop decides what is this checkout's own service.
             if now=$(scripts/subfloor status 2>/dev/null); then say "$now"; fi
             say "That is an older build. Replacing it interrupts running work."
             if ! "$yes"; then
-                [[ -t 0 ]] || fail "No terminal to confirm. Run again with --yes, or stop it when idle (./scripts/subfloor stop)."
+                [[ -t 0 ]] || fail 3 "No terminal to confirm: run again with --yes, or stop it when idle (./scripts/subfloor stop)."
                 read -r -p "Stop it, rebuild and start it again? [y/N] " reply
-                [[ $reply == [yY]* ]] || fail "Left it running. Nothing changed."
+                [[ $reply == [yY]* ]] || fail 3 "Left it running. Nothing changed."
             fi
             stopping=$(scripts/subfloor stop 2>&1) || fail "Not stopped, nothing touched: $stopping"
             if service_up; then
@@ -315,91 +407,105 @@ fi
 if "$desktop"; then
     entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/dev.subfloor.next.local.desktop"
     if ! [[ -f $entry ]] || ! grep -qxF "Exec=\"$PWD/scripts/subfloor\" desktop" "$entry"; then
-        logged scripts/subfloor install || fail "Launcher install failed (log: .local/setup.log)."
-        say "Added Subfloor Next to Applications."
-        changed=true
+        if "$dry"; then
+            say "Will add Subfloor Next to Applications."
+        else
+            logged scripts/subfloor install || fail "Launcher install failed (log: .local/setup.log)."
+            say "Added Subfloor Next to Applications."
+            changed=true
+        fi
     fi
 fi
 
-if ! running; then
+if "$dry"; then
+    running || say "Will start Subfloor."
+elif ! running; then
     logged scripts/subfloor start ||
-        fail "Start failed (log: .local/setup.log). Check $SF_STATE/daemon.log, then run setup again."
+        fail 7 "Start failed (log: .local/setup.log): check $SF_STATE/daemon.log, then run setup again."
     changed=true
 fi
 # A first start stores another port when 39170 was taken.
 sf_port
-
-if "$changed"; then
-    if "$adopted"; then say "Using the existing build."; fi
-else
-    say "Already set up. Nothing changed."
+if ! "$dry"; then
+    if [[ $SF_PORT != 39170 && $SF_PORT_DEFAULT == 1 ]]; then say "Subfloor uses local port $SF_PORT on this server."; fi
+    if "$changed"; then
+        if "$adopted"; then say "Using the existing build."; fi
+    else
+        say "Already set up. Nothing changed."
+    fi
 fi
-address="http://127.0.0.1:$SF_PORT"
-if "$display"; then
-    say "Subfloor is running at $address"
-else
-    # Loopback only: on a headless box the first visit comes over Tailscale.
-    tailnet=none
-    if have tailscale; then
-        tailnet=$(tailscale status --json 2>/dev/null | python3 -IS -c '
+
+cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }
+if ! "$dry"; then
+    found=() absent=()
+    cli codex "${SF_CODEX:-}" && found+=(Codex) || absent+=(Codex)
+    cli claude "${SF_CLAUDE:-}" && found+=("Claude Code") || absent+=("Claude Code")
+    # Found like the host does: SF_OPENCODE, PATH, then the official installer's folder.
+    case ${SF_OPENCODE:-} in
+        off) ;;
+        '') if have opencode || [[ -x $HOME/.opencode/bin/opencode ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
+        *) if [[ -x $SF_OPENCODE ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
+    esac
+    if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
+    if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
+    if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then
+        say "Next: open the app and ask the DevOps or admin chat to walk you through setup."
+    elif [[ " ${found[*]} " == *" OpenCode "* ]]; then
+        say "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."
+    else
+        say "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."
+    fi
+fi
+
+# Last: tailnet access, with the questions and flags of cli tailnet.
+local_address="http://127.0.0.1:$SF_PORT"
+if ! "$tailnet"; then
+    if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+    say "Open $local_address on this machine."
+    exit 0
+fi
+if [[ -n ${SF_TAILNET_HOST:-} ]]; then
+    if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+    say "Open https://$SF_TAILNET_HOST"
+    exit 0
+fi
+backend=$("$ts" status --json 2>/dev/null | python3 -IS -c '
 import json, sys
 info = json.load(sys.stdin)
-me = info.get("Self") or {}
-host = (me.get("DNSName") or "").rstrip(".")
-if info.get("BackendState") != "Running" or not host:
-    print("off")
-else:
-    tags = me.get("Tags") or []
-    kind = "server" if "tag:sf-server" in tags else "tagged" if tags else "user"
-    print(kind + " " + host)' 2>/dev/null) || tailnet=none
+host = ((info.get("Self") or {}).get("DNSName") or "").rstrip(".")
+state = info.get("BackendState")
+print("connected" if state == "Running" and host else "pending" if state == "NeedsMachineAuth" else "off")' 2>/dev/null) ||
+    backend=off
+if [[ $backend != connected ]]; then
+    if "$dry"; then
+        say "Will stop here until this machine is connected to Tailscale (sudo tailscale up)."
+        say "Dry run: nothing changed."
+        exit 0
     fi
-    paired=${SF_TAILNET_HOST:-}
-    if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
-        # The stored pairing names its Serve port when 443 was already in use.
-        paired=$(python3 -IS -c '
-import json, sys
-saved = json.load(open(sys.argv[1]))
-host, port = saved.get("host") or "", saved.get("port") or 443
-print(host + (f":{port}" if host and port != 443 else ""))' "$SF_STATE/serve.json" 2>/dev/null) || paired=
+    if [[ $backend == pending ]]; then
+        fail 8 "Approve this machine in the Tailscale admin console, then run setup again."
     fi
-    case $tailnet in
-        user\ *|server\ *)
-            if [[ -n $paired ]]; then
-                say "Subfloor is running. From your tailnet: https://$paired"
-            else
-                say "Subfloor is running on this server only."
-                say "To open it from your tailnet, run:"
-                say "  ./scripts/subfloor cli tailnet"
-            fi ;;
-        tagged\ *)
-            if [[ -n $paired ]]; then
-                say "Subfloor is running. From your tailnet: https://$paired"
-            else
-                say "Subfloor is running on this server only."
-                say "This device is tagged. To open it from your tailnet, run:"
-                say "  ./scripts/subfloor cli tailnet"
-            fi ;;
-        *)
-            say "Subfloor is running at $address on this machine only."
-            say "To open it from your other devices, connect this machine to Tailscale and run setup again." ;;
-    esac
+    fail 8 "Connect this machine to Tailscale (sudo tailscale up), then run setup again."
 fi
-cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }
-found=() absent=()
-cli codex "${SF_CODEX:-}" && found+=(Codex) || absent+=(Codex)
-cli claude "${SF_CLAUDE:-}" && found+=("Claude Code") || absent+=("Claude Code")
-# Found like the host does: SF_OPENCODE, PATH, then the official installer's folder.
-case ${SF_OPENCODE:-} in
-    off) ;;
-    '') if have opencode || [[ -x $HOME/.opencode/bin/opencode ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
-    *) if [[ -x $SF_OPENCODE ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
-esac
-if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
-if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
-if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then
-    say "Next: open the app and ask the DevOps or admin chat to walk you through setup."
-elif [[ " ${found[*]} " == *" OpenCode "* ]]; then
-    say "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."
-else
-    say "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."
+if "$dry"; then
+    if [[ -n ${stale:-} ]] || ! running; then
+        say "Will then pair this server with your tailnet (the questions of cli tailnet)."
+        say "Dry run: nothing changed."
+        exit 0
+    fi
+    pair+=(--dry-run)
+elif "$yes"; then
+    pair+=(--yes)
 fi
+code=0
+# stdout streams through; stderr is kept so its last line becomes the result line.
+{ errors=$(scripts/subfloor cli tailnet "${pair[@]}" 2>&1 1>&3 3>&-) || code=$?; } 3>&1
+if (( code )); then
+    mapfile -t said <<< "${errors//Error: /}"
+    [[ -n ${said[*]} ]] || said=()
+    (( ${#said[@]} )) || said=("Tailnet pairing failed: run ./scripts/subfloor cli tailnet to see why.")
+    for line in "${said[@]:0:${#said[@]}-1}"; do printf '%s\n' "$line" >&2; done
+    case $code in 3|4) ;; *) code=1 ;; esac
+    fail "$code" "${said[-1]}"
+fi
+[[ -z $errors ]] || printf '%s\n' "$errors" >&2

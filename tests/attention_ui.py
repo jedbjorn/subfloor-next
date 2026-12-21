@@ -11,7 +11,7 @@ def check(h, project, fresh):
     expires = config / "fixture-expires"
 
     def browser(phase, **extra):
-        fixture = dict(project=project["id"], socket=str(h.state / "serve.sock"), host=h.HOST,
+        fixture = dict(project=project["id"], socket=str(h.state / "proxy-port"), host=h.HOST,
                        member=h.USER, **extra)
         subprocess.run(["node", "tests/attention.mjs", str(h.port), phase, json.dumps(fixture)],
                        check=True, timeout=180)
