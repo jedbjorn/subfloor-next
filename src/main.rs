@@ -354,6 +354,8 @@ async fn main() -> Result<()> {
     )
     .await?;
     vault::scrub::install(&vault).await;
+    // Key proxy for OpenCode runs: a 0600 unix socket, no host TCP port.
+    vault::proxy::start(&cfg.state, cfg.port).await?;
     sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(auth::LOCAL)
         .execute(&db)

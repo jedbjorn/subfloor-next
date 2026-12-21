@@ -41,7 +41,7 @@ CREATE UNIQUE INDEX vault_names ON vault_entries
 CREATE TABLE vault_events (
     id bigserial PRIMARY KEY,
     entry_id uuid,
-    action text NOT NULL CHECK (action IN ('create','rotate','reveal','delete','import','reset')),
+    action text NOT NULL CHECK (action IN ('create','rotate','reveal','delete','import','reset','edit','test')),
     remote boolean NOT NULL,
     at timestamptz NOT NULL DEFAULT now()
 );

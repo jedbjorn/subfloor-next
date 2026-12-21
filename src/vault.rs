@@ -2,7 +2,9 @@
 //! Values are sealed with a key file outside the database. No response, log
 //! line, error or Debug output carries a value except the explicit reveal route.
 mod crypto;
+mod probe;
 pub(crate) mod providers;
+pub(crate) mod proxy;
 mod routes;
 pub(crate) mod scrub;
 mod store;
@@ -22,6 +24,7 @@ pub(crate) const LOCKED: &str = "Restore vault.key or reset the vault key and re
 pub(crate) const KEY_FILE: &str =
     "The vault key file is not private. Keep vault.key at mode 0600 in a private directory.";
 pub(crate) const UNREADABLE: &str = "This value could not be opened. Rotate it.";
+pub(crate) const NO_VALUE: &str = "This entry needs a value. Paste it again with Rotate.";
 
 static VAULT: OnceLock<Arc<Vault>> = OnceLock::new();
 
@@ -59,6 +62,8 @@ pub(crate) enum Error {
     Locked,
     KeyFile,
     Unreadable,
+    /// The value was dropped by a key reset and has not been entered again.
+    NoValue,
     Db(sqlx::Error),
 }
 
@@ -73,10 +78,19 @@ impl From<sqlx::Error> for Error {
 #[allow(dead_code)] // Read by the key proxy and consumer slices.
 pub(crate) struct Resolved {
     pub id: Uuid,
+    /// Value version, so a check result is never recorded on a newer value.
+    pub version: i32,
     pub project_id: Option<Uuid>,
     pub alias: Option<String>,
     pub base_url: Option<String>,
     pub models: Vec<String>,
+    pub value: Secret,
+}
+
+/// One entry opened for the Test probe.
+pub(super) struct Target {
+    pub version: i32,
+    pub base_url: Option<String>,
     pub value: Secret,
 }
 
@@ -215,12 +229,13 @@ impl Vault {
         let Keyring::Ready(key) = &*guard else {
             return Err(Error::Locked);
         };
-        let sealed = entry.sealed.as_deref().ok_or(Error::Locked)?;
+        let sealed = entry.sealed.as_deref().ok_or(Error::NoValue)?;
         let value = key
             .open(entry.id, kind, entry.version, sealed)
             .ok_or(Error::Unreadable)?;
         Ok(Some(Resolved {
             id: entry.id,
+            version: entry.version,
             project_id: entry.project_id,
             alias: entry.alias,
             base_url: entry.base_url,
@@ -255,8 +270,65 @@ impl Vault {
         Ok(out)
     }
 
+    /// One entry's value for the Test probe, by id. None when there is no
+    /// such entry.
+    pub(super) async fn open_entry(&self, id: Uuid) -> Result<Option<Target>, Error> {
+        let row = sqlx::query_as::<_, (String, i32, Option<String>, Option<Vec<u8>>)>(
+            "SELECT kind, version, base_url, sealed FROM vault_entries WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_optional(&self.db)
+        .await?;
+        let Some((kind, version, base_url, sealed)) = row else {
+            return Ok(None);
+        };
+        let guard = self.reader().await?;
+        let Keyring::Ready(key) = &*guard else {
+            return Err(Error::Locked);
+        };
+        let sealed = sealed.ok_or(Error::NoValue)?;
+        let value = key
+            .open(id, &kind, version, &sealed)
+            .ok_or(Error::Unreadable)?;
+        Ok(Some(Target {
+            version,
+            base_url,
+            value: Secret(value),
+        }))
+    }
+
+    /// Store a check result for one value version. Returns the stored
+    /// `checked_at` (as the listing renders it), or None when the entry was
+    /// rotated or deleted meanwhile. `test` also records an audit event.
+    pub(super) async fn record_check(
+        &self,
+        id: Uuid,
+        version: i32,
+        status: &str,
+        test: Option<bool>,
+    ) -> Result<Option<serde_json::Value>, Error> {
+        let mut tx = self.db.begin().await?;
+        let at: Option<serde_json::Value> = sqlx::query_scalar(
+            "UPDATE vault_entries SET check_status=$3, checked_at=now()
+             WHERE id=$1 AND version=$2 RETURNING to_jsonb(checked_at)",
+        )
+        .bind(id)
+        .bind(version)
+        .bind(status)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let (Some(_), Some(remote)) = (&at, test) {
+            sqlx::query("INSERT INTO vault_events(entry_id,action,remote) VALUES ($1,'test',$2)")
+                .bind(id)
+                .bind(remote)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(at)
+    }
+
     /// Record that a consumer used an entry.
-    #[allow(dead_code)] // Called by the key proxy and consumer slices.
     pub(crate) async fn touch(&self, id: Uuid) -> Result<(), Error> {
         sqlx::query("UPDATE vault_entries SET last_used_at=now() WHERE id=$1")
             .bind(id)

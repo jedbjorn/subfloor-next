@@ -1976,6 +1976,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "clap",
+ "futures-util",
  "hmac",
  "libc",
  "reqwest",

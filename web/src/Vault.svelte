@@ -11,6 +11,7 @@
     id: string; name: string; kind: string; project_id: string | null; alias: string | null; base_url: string | null
     models: string[]; hint: string | null; note: string; expires_at: string | null; version: number
     locked: boolean; integrated: boolean; revealable: boolean; previous_hint: string | null
+    check_status: 'ok' | 'rejected' | 'unreachable' | 'unsupported' | null; checked_at: string | null
   }
   type Listing = { state: 'empty' | 'ready' | 'locked'; local: boolean; entries: Entry[]; kinds: Kind[] }
 
@@ -20,6 +21,8 @@
   let error = $state('')
   let reminder = $state<{ id: string; hint: string }>()
   let revealed = $state<Record<string, string>>({})
+  let testing = $state<Record<string, boolean>>({})
+  let clock = $state(Date.now())
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry } | { mode: 'reset' }>()
   let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' })
@@ -35,6 +38,31 @@
       data = await api<Listing>('/vault' + (project ? '?project=' + project : ''))
       error = ''
     } catch (e) { error = message(e) }
+  }
+  const CHECKS = {
+    ok: { text: 'Key works', tone: 'good' },
+    rejected: { text: 'Rejected by provider', tone: 'bad' },
+    unreachable: { text: 'Could not reach provider', tone: 'warn' },
+  } as const
+  function check(entry: Entry) {
+    return entry.check_status && entry.check_status !== 'unsupported' ? CHECKS[entry.check_status] : undefined
+  }
+  function ago(at: string | null) {
+    if (!at) return ''
+    const minutes = Math.floor((clock - Date.parse(at)) / 60_000)
+    if (minutes < 1) return 'just now'
+    if (minutes < 60) return minutes + ' min ago'
+    if (minutes < 48 * 60) return Math.floor(minutes / 60) + ' h ago'
+    return Math.floor(minutes / 1440) + ' days ago'
+  }
+  async function test(entry: Entry) {
+    testing[entry.id] = true
+    error = ''
+    try {
+      await api('/vault/entries/' + entry.id + '/test', {})
+      clock = Date.now()
+      await load()
+    } catch (e) { error = message(e) } finally { delete testing[entry.id] }
   }
   function label(kind: string) { return data?.kinds.find(k => k.kind === kind)?.label ?? kind }
   function days(entry: Entry) {
@@ -102,8 +130,9 @@
     try { await navigator.clipboard.writeText(revealed[entry.id] ?? await value(entry)) }
     catch (e) { error = message(e) }
   }
+  const tick = setInterval(() => { clock = Date.now() }, 30_000)
   onMount(() => { void load() })
-  onDestroy(() => { for (const id of timers.keys()) hide(id) })
+  onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) hide(id) })
 </script>
 
 <div class="row wrap heading">
@@ -128,6 +157,7 @@
     <section class="surface entries" aria-label="Tokens">
       {#each data.entries as entry (entry.id)}
         {const left = $derived(days(entry))}
+        {const checked = $derived(check(entry))}
         <article class="row wrap" aria-label={entry.name}>
           <div class="grow">
             <h3>{entry.name}</h3>
@@ -138,8 +168,12 @@
           </div>
           <div class="row wrap">
             {#if entry.locked && data.state === 'ready'}<strong class="warn">Needs a value</strong>{/if}
+            {#if checked && !entry.locked}<span class={['chip', checked.tone]} role="status" aria-label={'Check ' + entry.name}>{checked.text} · {ago(entry.checked_at)}</span>{/if}
             {#if left !== null && left <= 0}<strong class="warn">Expired</strong>
             {:else if left !== null && left < 14}<strong class="warn">Expires in {left} {left === 1 ? 'day' : 'days'}</strong>{/if}
+            {#if entry.kind !== 'custom' && !entry.locked && data.state === 'ready'}
+              <button class="btn compact" aria-label={'Test ' + entry.name} onclick={() => test(entry)} disabled={busy || testing[entry.id]}>{testing[entry.id] ? 'Testing…' : 'Test'}</button>
+            {/if}
             {#if data.state !== 'locked'}
               <button class="btn compact" aria-label={'Rotate ' + entry.name} onclick={() => open({ mode: 'rotate', entry })} disabled={busy}>Rotate</button>
             {/if}
@@ -218,6 +252,7 @@
   h3 + p, small { display: block; color: var(--dim); margin-top: 4px }
   .empty p + p { margin-top: 6px; color: var(--dim) }
   .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
+  .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; background: var(--selection); white-space: nowrap }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
   @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
 </style>

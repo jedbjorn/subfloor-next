@@ -5,7 +5,7 @@
 //! Later slices add their routes (test, import) to `routes()` and keep the
 //! same checks: `owner()` first, then `loopback()` where the table says so.
 use super::{
-    Error, KEY_FILE, LOCKED, State as VaultState, UNREADABLE, Vault,
+    Error, KEY_FILE, LOCKED, NO_VALUE, State as VaultState, UNREADABLE, Vault,
     providers::{self, Provider, RESERVED_ALIASES},
     store::{Edit, Failure, NewEntry, Refused},
 };
@@ -34,6 +34,7 @@ pub fn routes() -> Router<App> {
         .route("/api/vault/entries/{id}/rotate", post(rotate))
         .route("/api/vault/entries/{id}/delete", post(delete))
         .route("/api/vault/entries/{id}/reveal", post(reveal))
+        .route("/api/vault/entries/{id}/test", post(test))
         .route("/api/vault/reset", post(reset))
 }
 
@@ -73,6 +74,7 @@ fn failure(f: Failure) -> ApiError {
     match f {
         Failure::Vault(Error::Locked) => conflict(LOCKED),
         Failure::Vault(Error::Unreadable) => conflict(UNREADABLE),
+        Failure::Vault(Error::NoValue) => conflict(NO_VALUE),
         Failure::Vault(Error::KeyFile) => {
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, KEY_FILE.to_owned())
         }
@@ -181,7 +183,7 @@ pub(super) fn expiry(raw: &str, today: i64) -> Result<String, &'static str> {
 }
 
 /// An OpenCode provider id for an openai-compatible entry.
-pub(super) fn alias(raw: &str) -> Result<String, &'static str> {
+pub(crate) fn alias(raw: &str) -> Result<String, &'static str> {
     let ok = (1..=32).contains(&raw.len())
         && raw.as_bytes()[0].is_ascii_lowercase()
         && raw
@@ -193,7 +195,8 @@ pub(super) fn alias(raw: &str) -> Result<String, &'static str> {
 }
 
 fn base_url(raw: &str) -> Result<String, &'static str> {
-    crate::runner::opencode::endpoint(raw)
+    // Never the daemon's own listener (the key proxy and probe check again).
+    super::proxy::safe_base(raw, super::proxy::daemon_port())
         .then(|| raw.to_owned())
         .ok_or("Use an HTTPS or local loopback base URL without credentials or query.")
 }
@@ -431,6 +434,21 @@ async fn reveal(
         .await
         .map_err(failure)?;
     Ok(Json(json!({"value": secret.expose()})))
+}
+
+/// Check the stored key with the provider. Allowed for the owner over Serve;
+/// only the outcome is returned, never provider text.
+async fn test(
+    (Extension(Operator(login)), Extension(LocalConnection(local))): Caller,
+    Path(id): Path<Uuid>,
+) -> Api {
+    owner(&login)?;
+    let (status, checked_at) = super::probe::test(vault()?, id, !local)
+        .await
+        .map_err(failure)?;
+    Ok(Json(
+        json!({"check_status": status, "checked_at": checked_at}),
+    ))
 }
 
 #[derive(Deserialize)]
