@@ -535,7 +535,7 @@ def connections(url):
     assert all(status[name]=="connected" for name in ("codex","claude","github"))
     assert not any(word in json.dumps(status) for word in ("other-private","fake-private","sensitive","sample-access-key"))
     assert status["serve"]["binding"]=="missing" and status["serve"]["managed"]
-    assert request("connections/devices")["devices"]==[{"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True}]
+    assert request("connections/devices")["devices"]==[{"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True,"role":"dev"}]
     request("connections/devices",remote=USER,status=403)
     request("connections/serve", {"enable":False,"host":HOST}, status=403)
     request("connections/open", {"service":"tailscale"}, status=409)
