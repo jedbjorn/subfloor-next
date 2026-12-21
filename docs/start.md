@@ -10,7 +10,7 @@ Start with [two small projects](workspace.md#try-next-on-two-small-projects) on 
 
 Select the Subfloor logo to [switch projects](workspace.md#switch-projects) and see which agents need you. The drawer also opens **Global settings** for appearance, chat history and connections. Project presets stay under **Settings**.
 
-Page actions sit beside the title. Search appears below the centered tabs. Open the **Status** gauge beside **Check in** for your connection, model usage and the current repository. Choose **Docs** beside a feature to open the corresponding section of this manual. Agents can look up the same procedures through the offline `sf docs` command.
+Page actions sit beside the title. Search appears below the centered tabs. Open the **Status** gauge beside **Check in** for your connection, model usage and the current repository. Where setup takes several steps, a circled **i** opens the matching section of this manual. For anything else, ask DevOps or ADM. Agents can look up the same procedures through the offline `sf docs` command.
 
 For an illustrated overview of these and other workflows, open the [feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html).
 
