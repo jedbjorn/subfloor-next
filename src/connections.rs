@@ -142,12 +142,16 @@ pub async fn profile(app: &App, login: &str) -> Result<Option<PathBuf>> {
 // settings never starts OpenCode, contacts the provider, opens a key or
 // implies successful auth. Collaborators get one fixed message.
 pub(crate) async fn opencode(app: &App, login: &str) -> Value {
-    if app.cfg.opencode.is_none() {
-        return Value::Null;
-    }
-    if login != LOCAL {
-        return json!({"status":"unavailable","models":[],"providers":[],
-            "message":crate::runner::opencode::MEMBER});
+    use crate::runner::opencode::{Executable, MEMBER, MISSING, UNTRUSTED, locate};
+    let blocked = match locate(&app.cfg) {
+        Executable::Off => return Value::Null,
+        _ if login != LOCAL => Some(MEMBER),
+        Executable::Missing => Some(MISSING),
+        Executable::Untrusted => Some(UNTRUSTED),
+        Executable::Found(_) => None,
+    };
+    if let Some(message) = blocked {
+        return json!({"status":"unavailable","models":[],"providers":[],"message":message});
     }
     let legacy = crate::vault::import::legacy_found(&app.cfg.state);
     match crate::runner::opencode::models(&app.cfg, login, None).await {

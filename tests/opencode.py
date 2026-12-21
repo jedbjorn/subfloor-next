@@ -403,7 +403,7 @@ def check(h, project, fresh):
     print("✓ Imported the plaintext key file, deleted it, and kept the saved lead choice working", flush=True)
 
     h.stop()
-    h.env.pop("SF_OPENCODE")
+    h.env["SF_OPENCODE"] = "off"
     h.launch()
     for path in ("state", "connections", "models"):
         assert request(path)["opencode"] is None
@@ -413,3 +413,26 @@ def check(h, project, fresh):
     fallback = wait(launch("Default choice", selection={"workload": "quick"}), "complete")
     assert fallback["provider"] == "codex"
     print("✓ Disabled server rejects saved choices until explicitly reset", flush=True)
+
+    # Found like Codex and Claude Code, without SF_OPENCODE: nothing installed
+    # says so, the official installer's folder is found on the next read, and
+    # a file other accounts can change is named instead of silently skipped.
+    h.stop()
+    del h.env["SF_OPENCODE"]
+    h.launch()
+    blocked = {"status": "unavailable", "models": [], "providers": []}
+    assert request("connections")["opencode"] == {**blocked, "message": "Install OpenCode on the server to use it."}
+    assert request("connections", remote=h.USER)["opencode"] == member_view
+    installed = Path(h.env["HOME"]) / ".opencode/bin/opencode"
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes((h.state / "fixture-opencode").read_bytes())
+    installed.chmod(0o700)
+    found = request("connections")["opencode"]
+    assert found["status"] == "configured" and "message" not in found, found
+    installed.chmod(0o777)
+    assert request("connections")["opencode"] == {**blocked, "message": (
+        "Use the standalone OpenCode executable, owned by you or root and writable only by its owner.")}
+    reject()
+    installed.unlink()
+    print("✓ OpenCode found in the installer's folder without SF_OPENCODE; missing and unsafe files are named",
+          flush=True)

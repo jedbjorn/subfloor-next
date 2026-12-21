@@ -9,7 +9,9 @@ mod sandbox;
 use super::{Job, Progress, Reply, process};
 use crate::models::Telemetry;
 use anyhow::{Context, Result, ensure};
-pub(crate) use profile::{Launch, MEMBER, check, endpoint, models, valid_model};
+pub(crate) use profile::{
+    Executable, Launch, MEMBER, MISSING, UNTRUSTED, check, endpoint, locate, models, valid_model,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -76,7 +78,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     let mut command = launch.command(cwd, scratch.path(), &data, model, job, &account)?;
     let mut cli = process::Interactive::spawn(&mut command)
-        .context("Cannot start OpenCode. Check Bubblewrap and SF_OPENCODE")?;
+        .context("Cannot start OpenCode: check Bubblewrap and the OpenCode executable.")?;
     let sid = acp::connect(
         &mut cli,
         saved.as_deref(),

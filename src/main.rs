@@ -68,7 +68,8 @@ struct Config {
     codex: PathBuf,
     #[arg(long, env = "SF_CLAUDE", default_value = "claude")]
     claude: PathBuf,
-    /// Opt in to manual OpenCode profiles with an absolute executable path.
+    /// OpenCode's absolute executable path, or `off`. Unset: found on PATH
+    /// or in `~/.opencode/bin`.
     #[arg(long, env = "SF_OPENCODE")]
     opencode: Option<PathBuf>,
     #[arg(long, env = "SF_MODEL")]

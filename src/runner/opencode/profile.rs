@@ -81,19 +81,84 @@ pub(super) fn private(path: &Path) -> bool {
             .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o777 == 0o700)
 }
 
-/// The trusted OpenCode executable, or the fixed setup message.
-fn binary(cfg: &Config) -> Result<PathBuf> {
-    cfg.opencode
-        .as_ref()
+pub(crate) const MISSING: &str = "Install OpenCode on the server to use it.";
+pub(crate) const UNTRUSTED: &str =
+    "Use the standalone OpenCode executable, owned by you or root and writable only by its owner.";
+const OFF: &str = "OpenCode is turned off on this server.";
+
+/// Where this server's OpenCode stands. Found like Codex and Claude Code: on
+/// PATH, then the official installer's `~/.opencode/bin`. `SF_OPENCODE`
+/// names an executable instead, or `off` hides OpenCode.
+pub(crate) enum Executable {
+    Off,
+    Missing,
+    Untrusted,
+    Found(PathBuf),
+}
+
+pub(crate) fn locate(cfg: &Config) -> Executable {
+    let candidate = match cfg.opencode.as_deref() {
+        Some(path) if path == Path::new("off") => return Executable::Off,
+        Some(path) => path.to_owned(),
+        None => match search() {
+            Some(path) => path,
+            None => return Executable::Missing,
+        },
+    };
+    match Some(candidate)
         .filter(|path| path.is_absolute())
         .and_then(|path| path.canonicalize().ok())
-        .filter(|p| trusted(p))
-        .context("Set SF_OPENCODE to the absolute path of a trusted OpenCode executable")
+        .filter(|p| trusted(p) && owned(p) && !node_launcher(p))
+    {
+        Some(path) => Executable::Found(path),
+        None => Executable::Untrusted,
+    }
+}
+
+fn search() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let installer = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".opencode/bin"));
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .chain(installer)
+        .map(|dir| dir.join("opencode"))
+        .find(|file| file.is_file())
+}
+
+/// The trusted OpenCode executable, or the fixed setup message.
+fn binary(cfg: &Config) -> Result<PathBuf> {
+    match locate(cfg) {
+        Executable::Found(path) => Ok(path),
+        Executable::Off => anyhow::bail!(OFF),
+        Executable::Missing => anyhow::bail!(MISSING),
+        Executable::Untrusted => anyhow::bail!(UNTRUSTED),
+    }
 }
 
 fn trusted(path: &Path) -> bool {
     path.metadata()
         .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0 && m.mode() & 0o022 == 0)
+}
+
+/// Another account could replace its own file between checks and runs.
+fn owned(path: &Path) -> bool {
+    // SAFETY: geteuid takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    path.metadata()
+        .is_ok_and(|m| m.uid() == uid || m.uid() == 0)
+}
+
+/// npm's `opencode` is a Node launcher for a package the sandbox can't see.
+fn node_launcher(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 2];
+    path.components().any(|c| c.as_os_str() == "node_modules")
+        && std::fs::File::open(path)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok_and(|()| &head == b"#!")
 }
 
 /// Vault accounts for an owner run in `project`.
@@ -239,6 +304,42 @@ pub(crate) async fn check(
 ) -> Result<()> {
     binary(cfg)?;
     pick(accounts(login, project).await?, model).map(drop)
+}
+
+#[test]
+fn explicit_executables_keep_every_trust_check() -> Result<()> {
+    use clap::Parser;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir()?;
+    let found = |value: &Path| {
+        let cfg = Config::parse_from(
+            ["subfloord", "--state", "/tmp"]
+                .into_iter()
+                .chain(["--opencode", value.to_str().expect("path")]),
+        );
+        match locate(&cfg) {
+            Executable::Found(path) => Some(path),
+            Executable::Off => Some("off".into()),
+            Executable::Missing | Executable::Untrusted => None,
+        }
+    };
+    let file = tmp.path().join("opencode");
+    std::fs::write(&file, "#!/bin/sh\n")?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
+    let canonical = file.canonicalize()?;
+    assert_eq!(found(&file), Some(canonical.clone()));
+    assert_eq!(found(Path::new("off")), Some("off".into()));
+    assert_eq!(found(Path::new("opencode")), None);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o775))?;
+    assert_eq!(found(&file), None);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    assert_eq!(found(&file), None);
+    let npm = tmp.path().join("node_modules/opencode-ai/bin");
+    std::fs::create_dir_all(&npm)?;
+    std::fs::write(npm.join("opencode"), "#!/usr/bin/env node\n")?;
+    std::fs::set_permissions(npm.join("opencode"), std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!(found(&npm.join("opencode")), None);
+    Ok(())
 }
 
 #[test]

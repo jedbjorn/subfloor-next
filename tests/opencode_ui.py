@@ -34,7 +34,7 @@ def check(h, project, fresh):
     h.request("vault/entries/" + entry["id"], {"revision": entry["revision"], "models": ["office-8108", "r" * 123]})
     browser("removed")
     h.stop()
-    h.env.pop("SF_OPENCODE")
+    h.env["SF_OPENCODE"] = "off"
     h.launch()
     browser("disabled")
     assert not h.request("state?project=" + pid)["presets"]
