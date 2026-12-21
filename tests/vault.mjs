@@ -82,6 +82,7 @@ try {
   await shown.waitFor({ state: 'detached' })
   await clean(page)
   await button('Copy Deploy notes').waitFor()
+  assert.equal(await button('Test Deploy notes').count(), 0)
   console.log('✓ Add a stash token without showing it, rotate, reveal and auto-hide after 30 s')
 
   // Integrated kind: write-only, hint and the delete-at-provider reminder.
@@ -96,6 +97,12 @@ try {
   assert.match(await row('OpenAI').innerText(), /OpenAI · Integrated · ••9e7c/)
   assert.match(await row('OpenAI').innerText(), /Expires in [45] days/)
   assert.equal(await row('OpenAI').getByRole('button', { name: /Reveal|Copy/ }).count(), 0)
+  // Test: the daemon asks the provider (a loopback fake here) and keeps only the outcome.
+  const chip = row('OpenAI').getByRole('status', { name: 'Check OpenAI' })
+  await button('Test OpenAI').click()
+  await chip.getByText(/^Rejected by provider · (just now|\d+ min ago)$/).waitFor()
+  assert.match(await chip.getAttribute('class'), /\bbad\b/)
+  await shot(page, 'test-rejected')
   await button('Rotate OpenAI').click()
   form = dialog('Rotate OpenAI')
   await form.getByLabel('New value').fill(OPENAI_NEW)
@@ -103,8 +110,13 @@ try {
   await row('OpenAI').getByText('Old key ••9e7c: delete it at the provider.').waitFor()
   assert.match(await row('OpenAI').innerText(), /••2d4f/)
   await clean(page)
+  assert.equal(await chip.count(), 0)
+  await button('Test OpenAI').click()
+  await chip.getByText(/^Key works · (just now|\d+ min ago)$/).waitFor()
+  assert.match(await chip.getAttribute('class'), /\bgood\b/)
+  await button('Test OpenAI').waitFor()
   await shot(page, 'list')
-  console.log('✓ Integrated key is write-only with hint, expiry badge and old-key reminder')
+  console.log('✓ Integrated key is write-only with hint, expiry badge and old-key reminder; Test shows the outcome')
 
   // Delete with confirmation.
   await button('Delete Deploy notes').click()
@@ -132,9 +144,10 @@ try {
   await remote.getByRole('button', { name: 'Vault', exact: true }).click()
   await remote.getByRole('article', { name: 'OpenAI', exact: true }).waitFor()
   await remote.getByRole('button', { name: 'Rotate OpenAI', exact: true }).waitFor()
+  await remote.getByRole('button', { name: 'Test OpenAI', exact: true }).waitFor()
   assert.equal(await remote.getByRole('button', { name: /^(Reveal|Copy|Delete) / }).count(), 0)
   await shot(remote, 'remote-phone')
-  console.log('✓ Remote owner can rotate but not reveal or delete')
+  console.log('✓ Remote owner can rotate and test but not reveal or delete')
 
   // A member sees neither the Vault nor the Tokens section.
   const memberUrl = await serve(socket, host, member, servers)
