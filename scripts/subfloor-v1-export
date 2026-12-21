@@ -817,8 +817,10 @@ def summarize(payload, predicted, written, backup=None):
         for entry in changes:
             print("  " + describe(entry))
     superseded = {row["supersedes"] for row in payload["decisions"] if row["supersedes"] is not None}
-    if len(payload["decisions"]) - len(superseded) > 500:
-        print("Review warning: this export has more than 500 current decisions. Next's preview requires a smaller reviewed list.")
+    current = len(payload["decisions"]) - len(superseded)
+    if current > 500:
+        print(f"Review warning: this export has {current} current decisions and Next imports up to 500. "
+              "Retire or supersede some in v1, then export again.")
     print("Conversations, shell identities, jobs, runtime settings and credentials are excluded.")
     print("Skills require separate review. Check all included text for private data and obsolete instructions "
           "before sharing or importing the file.")
