@@ -4,6 +4,7 @@ from pathlib import Path
 import http.client
 import json
 import os
+import pty
 import socket
 import subprocess
 import sys
@@ -643,6 +644,7 @@ def pair_serve():
     # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
     wrapper=state/"tailscale"
     wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' FIXTURE_TAGGED='{state}/fixture-tagged' "
+                       f"FIXTURE_LOGINS='{state}/fixture-logins' "
                        f"exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
     wrapper.chmod(0o700)
     env["SF_TAILSCALE"]=str(wrapper)
@@ -680,6 +682,7 @@ def pair_serve():
     assert request("state")["is_owner"]
     print("✓ Explicit Serve pairing, identity and origin validation, restart and immediate remote disable",flush=True)
     pair_tagged()
+    pair_pick()
     pair_beside()
     tunnel_ports()
 
@@ -687,6 +690,18 @@ def pair_serve():
 def tailnet(*args):
     return subprocess.run(["scripts/subfloor","cli","tailnet",*args],env=env,text=True,
                           stdin=subprocess.DEVNULL,capture_output=True)
+
+
+def typed(answers, *args):
+    """The CLI at a terminal: a pty stands in for the keyboard and holds the typed lines."""
+    master,slave=pty.openpty()
+    try:
+        os.write(master,answers.encode())
+        return subprocess.run(["scripts/subfloor","cli","tailnet",*args],env=env,text=True,
+                              stdin=slave,capture_output=True)
+    finally:
+        os.close(master)
+        os.close(slave)
 
 
 def visit():
@@ -749,6 +764,84 @@ def pair_tagged():
         (state/"fixture-tagged").unlink(missing_ok=True)
         (state/"fixture-serve").unlink(missing_ok=True)
     print("✓ Tagged server pairs from its terminal with a named owner, survives restart, refuses tagged visitors and turns off",flush=True)
+
+
+def pair_pick():
+    # A tagged server lists the tailnet's logins instead of asking for one to be typed.
+    first,second="tester@example.com","second@example.com"
+    names=state/"fixture-logins"
+    hint="Error: This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
+    (state/"fixture-tagged").touch()
+
+    def untouched(result):
+        assert result.returncode!=0 and not (state/"serve.json").exists(),result
+        assert request("connections")["serve"]["access"]["host"] is None
+
+    def unpair():
+        assert tailnet("--off").returncode==0
+        (state/"fixture-serve").unlink(missing_ok=True)
+    try:
+        # No user owns a device: only the hint. The fixture's own users never count.
+        untouched(tailnet())
+        assert tailnet().stderr.strip().splitlines()[-1]==hint
+        assert "logins" not in request("connections")["serve"]["device"]
+        # One login: asked directly, nothing to pick.
+        names.write_text(first+"\n")
+        assert request("connections")["serve"]["device"]["logins"]==[first]
+        ask=f"Give {first} full owner access through {HOST}? [y/N] "
+        declined=typed("n\n")
+        untouched(declined)
+        assert declined.stdout==ask and "Stopped. Nothing changed." in declined.stderr,declined
+        # Without a terminal nothing is chosen: the logins and the exact command are printed.
+        silent=tailnet("--yes")
+        untouched(silent)
+        assert silent.stdout=="" and silent.stderr.splitlines()==[f"Error: Tailnet logins: {first}.",
+            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        paired=typed("y\n")
+        assert paired.returncode==0 and paired.stdout==(ask+f"Paired {HOST} with {first}.\nOpen https://{HOST}\n"
+            "The first visit can take a minute while Tailscale gets a certificate.\n"),paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":first,"host":HOST}
+        unpair()
+        # Several logins: a numbered list, sorted, then the same confirmation.
+        names.write_text(f"{first}\n{second}\n{first}\n")
+        assert request("connections")["serve"]["device"]["logins"]==[second,first]
+        menu=f"  1) {second}\n  2) {first}\nWhich login is yours? [1-2] "
+        for wrong in ("0","3","x",""):
+            refused=typed(wrong+"\n")
+            untouched(refused)
+            assert refused.stdout==menu and "Choose a number from 1 to 2. Nothing changed." in refused.stderr,refused
+        unconfirmed=typed("2\nn\n")
+        untouched(unconfirmed)
+        assert unconfirmed.stdout==menu+f"Give {first} full owner access through {HOST}? [y/N] ",unconfirmed
+        silent=tailnet("--yes")
+        untouched(silent)
+        assert silent.stderr.splitlines()==[f"Error: Tailnet logins: {second}, {first}.",
+            "To give one full owner access, run:",f"  ./scripts/subfloor cli tailnet --owner {second} --yes",
+            f"  ./scripts/subfloor cli tailnet --owner {first} --yes"],silent
+        paired=typed("1\ny\n")
+        assert paired.returncode==0 and paired.stdout.startswith(menu+f"Give {second} full owner access"),paired
+        assert json.loads((state/"serve.json").read_text())=={"owner":second,"host":HOST}
+        unpair()
+        # A placeholder shows the same list; a login that is not on it still works as before.
+        placeholder=typed("2\nn\n","--owner","YOUR_LOGIN")
+        untouched(placeholder)
+        assert placeholder.stdout.startswith(menu),placeholder
+        untouched(tailnet("--owner","YOUR_LOGIN","--yes"))
+        named=tailnet("--owner",first,"--yes")
+        assert named.returncode==0 and named.stdout.splitlines()[0]==f"Paired {HOST} with {first}.",named
+        unpair()
+        names.unlink()
+        # With no list to show, a placeholder is only an error.
+        bad=tailnet("--owner","YOUR_LOGIN","--yes")
+        untouched(bad)
+        assert bad.stderr.strip()=="Error: Use your Tailscale login, such as name@example.com.",bad
+        named=tailnet("--owner",OWNER,"--yes")
+        assert named.returncode==0,named
+        unpair()
+    finally:
+        for name in ("fixture-tagged","fixture-logins","fixture-serve"):
+            (state/name).unlink(missing_ok=True)
+    print("✓ Tagged server lists the tailnet's logins to pick from, asks once, and never chooses without a terminal",flush=True)
 
 
 def pair_beside():
