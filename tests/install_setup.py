@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
         "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat", "id", "touch", "sleep",
         "readlink", "realpath"]
-HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
+HEADLESS = "No desktop session found: setting up the browser host only."
+LATER = "To add the desktop app later, run setup again with --desktop."
+INSTALL_CLI = "Install Codex or Claude Code, then ask the DevOps or admin chat to walk you through setup."
+ONCE_OPEN = "Once it's open, ask the DevOps or admin chat to walk you through setup."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 USER = pwd.getpwuid(os.getuid()).pw_name
 VERSION = next(line.split("=", 1)[1] for line in (ROOT / "scripts/env").read_text().splitlines()
@@ -109,9 +112,12 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
 SERVICE = r'''d=$(dirname "$0")/..; mkdir -p "$d/.local"
 if [[ $1 == cli ]]; then
   # cli tailnet stand-in: .local/tailnet holds "CODE" and the lines to print.
+  args=() notes=()
+  while (( $# )); do if [[ $1 == --note ]]; then notes+=("$2"); shift; else args+=("$1"); fi; shift; done
+  set -- "${args[@]}"
   echo "$*" >> "$d/.local/tailnet-calls"
   if [[ -e $d/.local/tailnet ]]; then source "$d/.local/tailnet"; fi
-  if [[ $* == *--off* ]]; then echo "Remote access is off."; else echo "Open https://box.example.ts.net"; fi
+  if [[ $* == *--off* ]]; then echo "Remote access is off."; else printf '%s\n' "${notes[@]}"; echo "Open https://box.example.ts.net"; fi
   exit 0
 fi
 echo "$1" >> "$d/.local/calls"
@@ -166,8 +172,9 @@ def builds(commands):
     """Stage progress, adopting a hand-built checkout, replacing a running build and the last step."""
     real = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
     commands = {**commands, **real}
-    tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode",
-            "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."]
+    tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode"]
+    # The closing lines come just before the address.
+    end = [LATER, INSTALL_CLI, OPEN]
     built = ["Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s", "Built in 0m 00s."]
     calls = [".local/calls", ".local/tailnet-calls"]
 
@@ -180,23 +187,23 @@ def builds(commands):
 
     # Item 5: a hand-built checkout is adopted and started; the line says so once.
     first = go()
-    expect(first, 0, [HEADLESS, "Using the existing build.", *tail, OPEN])
+    expect(first, 0, [HEADLESS, "Using the existing build.", *tail, *end])
     # The last step is cli tailnet with setup's --yes; it decides nothing else itself.
     assert first[3][".local/tailnet-calls"] == ["cli tailnet --yes"], first
     # A second run changes nothing and says so once, with no build and no restart.
     twice = go(age=-100, repeat=2)
-    expect(twice, 0, [HEADLESS, "Already set up. Nothing changed.", *tail, OPEN])
+    expect(twice, 0, [HEADLESS, "Already set up. Nothing changed.", *tail, *end])
     assert seen(twice) == ["start"], twice
     adopted = go(flags=("up",))
-    expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *tail, OPEN])
+    expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *tail, *end])
     assert seen(adopted) == [], adopted
-    expect(go(age=-100), 0, [HEADLESS, *built, *tail, OPEN])
+    expect(go(age=-100), 0, [HEADLESS, *built, *tail, *end])
 
     # Item 2: a running older build is stopped, rebuilt and started again after asking.
     swap = go(age=-100, flags=("up",))
     expect(swap, 0, [
         HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
-        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *tail, OPEN])
+        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *tail, *end])
     assert seen(swap) == ["stop", "start"], swap
     # Without --yes and without a terminal it asks nothing, stops nothing and changes nothing.
     ask = run(commands=commands, prepare=checkout(-100, flags=("up",)), files=calls)
@@ -257,31 +264,31 @@ def builds(commands):
     local = {**commands}
     del local["tailscale"]
     alone = run("--yes", "--no-tailnet", commands=local, prepare=checkout(100), files=calls)
-    expect(alone, 0, [HEADLESS, "Using the existing build.", *tail, "Open http://127.0.0.1:39170 on this machine."])
+    expect(alone, 0, [HEADLESS, "Using the existing build.", *tail, LATER, INSTALL_CLI, "Open http://127.0.0.1:39170 on this machine."])
     assert alone[3][".local/tailnet-calls"] == [], alone
     expect(run("--no-tailnet", "--operators", commands=local), 2, [USAGE])
     # A port chosen with SF_PORT is used as it is.
     chosen = run("--yes", "--no-tailnet", commands=local, prepare=checkout(100), extra_env={"SF_PORT": "39555"})
-    expect(chosen, 0, [HEADLESS, "Using the existing build.", *tail, "Open http://127.0.0.1:39555 on this machine."])
+    expect(chosen, 0, [HEADLESS, "Using the existing build.", *tail, LATER, INSTALL_CLI, "Open http://127.0.0.1:39555 on this machine."])
     # A taken local port is claimed once and said in one line.
     moved = run("--yes", "--no-tailnet", commands=local, prepare=checkout(100, flags=("taken",)))
     expect(moved, 0, [HEADLESS, "Subfloor uses local port 39172 on this server.", "Using the existing build.", *tail,
-                      "Open http://127.0.0.1:39172 on this machine."])
+                      LATER, INSTALL_CLI, "Open http://127.0.0.1:39172 on this machine."])
     # A desktop session pairs too.
     expect(run("--yes", "--host-only", display=True, commands=commands, prepare=checkout(100)), 0, [
-        "Using the existing build.", *tail, OPEN])
+        "Using the existing build.", *tail, INSTALL_CLI, OPEN])
     # Item 3: only OpenCode installed points to the Vault, not to installing another CLI.
     open_only = {**commands, "opencode": "exit 0"}
     expect(run("--yes", commands=open_only, prepare=checkout(100)), 0, [
         HEADLESS, "Using the existing build.", "Provider CLIs found: OpenCode",
         "Provider CLIs missing: Codex, Claude Code",
-        "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup.",
-        OPEN])
+        LATER, "Once it's open, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to "
+        "walk you through setup.", OPEN])
     codex = {**commands, "codex": "exit 0", "opencode": "exit 0"}
     expect(run("--yes", commands=codex, prepare=checkout(100)), 0, [
         HEADLESS, "Using the existing build.", "Provider CLIs found: Codex, OpenCode",
         "Provider CLIs missing: Claude Code",
-        "Next: open the app and ask the DevOps or admin chat to walk you through setup.", OPEN])
+        LATER, ONCE_OPEN, OPEN])
     # Dry run: the plan, and nothing runs. On a current running install it asks cli tailnet for its plan.
     plan = run("--dry-run", "--operators", commands=commands, prepare=checkout(-100, flags=("up",)), files=calls)
     expect(plan, 0, [HEADLESS, "Nothing to install.", "Will build the web app and host.",
@@ -425,9 +432,7 @@ def one_install(commands):
     assert result[0] == 0 and result[1][-1] == "Dry run: nothing changed.", result
     result = go("--yes", prepare=lambda tree, home: entry(home, tree), files=[".local/calls"], repeat=2)
     expect(result, 0, [HEADLESS, "Already set up. Nothing changed.",
-                       "Provider CLIs missing: Codex, Claude Code, OpenCode",
-                       "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk "
-                       "you through setup.", OPEN])
+                       "Provider CLIs missing: Codex, Claude Code, OpenCode", LATER, INSTALL_CLI, OPEN])
 
     # The server this state records runs from another install.
     def program(where, tree, home, source):
@@ -490,9 +495,7 @@ kill $holder; wait $holder 2>/dev/null; exit $code'''
         seen["left"] = sorted(p.name for p in (home / ".local/share/applications").iterdir())
     result = run("--yes", commands=commands, prepare=lambda t, h: (checkout(100)(t, h), trials(t, h)), check=remaining)
     expect(result, 0, [HEADLESS, "Removed Subfloor Next Trial from Applications.", "Using the existing build.",
-                       "Provider CLIs missing: Codex, Claude Code, OpenCode",
-                       "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk "
-                       "you through setup.", OPEN])
+                       "Provider CLIs missing: Codex, Claude Code, OpenCode", LATER, INSTALL_CLI, OPEN])
     assert seen["left"] == ["custom.desktop"], seen
     stubs = {**commands, "realpath": "exec /usr/bin/realpath \"$@\"", "rm": "exec /usr/bin/rm \"$@\""}
     result = run("--yes", "--keep-data", commands=stubs, script="scripts/uninstall", check=remaining,
@@ -561,6 +564,24 @@ def check():
         "Will run: sudo pacman -S --needed --noconfirm postgresql rust webkit2gtk-4.1 gtk3 libayatana-appindicator",
         SUDO_ONCE, "Will build the web app, host and desktop app.", "Will add Subfloor Next to Applications.", *DRY[1:],
     ])
+    # Over SSH (no display here) this user's graphical login on the machine counts as a display,
+    # read from loginctl; a text login, none at all, or no loginctl means the browser host only.
+    def loginctl(kind):
+        return f"""case "$1 $2 $3 $4" in
+  "show-user {USER} -p Display") echo '{'' if kind is None else '3'}' ;;
+  "show-session 3 -p Type") echo '{kind}' ;;
+  *) exit 1 ;;
+esac"""
+    no_libs = {"pkg-config": "exit 1", **rust_pkg}
+    for kind in ("wayland", "x11"):
+        expect(run("--dry-run", commands=tools(loginctl=loginctl(kind), **no_libs)), 0, [
+            "Missing: Desktop libraries (GTK, WebKitGTK, AppIndicator)",
+            "Will run: sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 libayatana-appindicator",
+            SUDO_ONCE, "Will build the web app, host and desktop app.", "Will add Subfloor Next to Applications.",
+            *DRY[1:]])
+    for other in (tools(loginctl=loginctl(None), **no_libs), tools(loginctl=loginctl("tty"), **no_libs),
+                  tools(**no_libs)):
+        expect(run("--dry-run", commands=other), 0, [HEADLESS, "Nothing to install.", *DRY])
     # Either AppIndicator flavour satisfies the tray; the flag skips the client.
     expect(run("--dry-run", display=True, commands=tools(**{"pkg-config": '[[ $2 != ayatana-* ]]'})), 0,
            ["Nothing to install.", "Will build the web app, host and desktop app.",
@@ -779,9 +800,10 @@ def live(it):
     real = " ".join(f"{k}={shlex.quote(v)}" for k, v in it.env.items())
     cli = f"cd {shlex.quote(str(ROOT))} && exec env -i {real} scripts/subfloor \"$@\"\n"
     sudo = {"sudo": f'exec {shlex.quote(str(state / "fake-bin/sudo"))} "$@"'}
-    tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode",
-            "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."]
+    tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode"]
     ready = [HEADLESS, "Already set up. Nothing changed.", *tail]
+    # The closing lines, just before the address.
+    end = [LATER, INSTALL_CLI]
     real_tools = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
 
     def setup(*args):
@@ -802,14 +824,14 @@ def live(it):
         reset()
         tagged.write_text("tag:sf-server\n")
         happy = setup("--yes", "--operators")
-        expect(happy, 0, [*ready, it.uses(443), f"Paired {host} with devices tagged tag:sf-operator.", cert,
+        expect(happy, 0, [*ready, it.uses(443), f"Paired {host} with devices tagged tag:sf-operator.", cert, *end,
                           f"Open https://{host}"])
         assert it.sudo_calls() == [] and json.loads(served.read_text())["Web"][f"{host}:443"] == {
             "Handlers": {"/": {"Proxy": route}}}
         # The update path: run again (no flags beyond --yes); pairing and port stay, same last line.
         before = snapshot()
         again = setup("--yes")
-        expect(again, 0, [*ready, f"Open https://{host}"])
+        expect(again, 0, [*ready, *end, f"Open https://{host}"])
         assert snapshot() == before
         # Dry run: cli tailnet's plan, nothing changes.
         plan = setup("--dry-run", "--port", "39500")
@@ -835,22 +857,22 @@ def live(it):
         # A user-owned device: --yes gives the signed-in login owner access.
         reset()
         user = setup("--yes")
-        expect(user, 0, [*ready, it.uses(443), f"Paired {host} with {owner}.", cert, f"Open https://{host}"])
+        expect(user, 0, [*ready, it.uses(443), f"Paired {host} with {owner}.", cert, *end, f"Open https://{host}"])
         it.tailnet("--off")
         # An already paired server: the same flags change who has access, with the address and port kept.
         reset()
         tagged.write_text("tag:sf-server\n")
         expect(setup("--yes", "--no-operators", "--owner", "second@example.com"), 0,
-               [*ready, it.uses(443), f"Paired {host} with second@example.com.", cert, f"Open https://{host}"])
+               [*ready, it.uses(443), f"Paired {host} with second@example.com.", cert, *end, f"Open https://{host}"])
         before = served.read_bytes()
         added = setup("--yes", "--operators")
-        expect(added, 0, [*ready, "Added devices tagged tag:sf-operator.", f"Open https://{host}"])
+        expect(added, 0, [*ready, "Added devices tagged tag:sf-operator.", *end, f"Open https://{host}"])
         assert json.loads(pairing.read_text()) == {"owner": "second@example.com", "host": host, "operators": True}
         assert served.read_bytes() == before
         noop = snapshot()
-        expect(setup("--yes", "--operators"), 0, [*ready, f"Open https://{host}"])
+        expect(setup("--yes", "--operators"), 0, [*ready, *end, f"Open https://{host}"])
         assert snapshot() == noop
-        expect(setup("--yes", "--no-owner"), 0, [*ready, "Removed the owner login second@example.com.", f"Open https://{host}"])
+        expect(setup("--yes", "--no-owner"), 0, [*ready, "Removed the owner login second@example.com.", *end, f"Open https://{host}"])
         assert json.loads(pairing.read_text()) == {"owner": "local", "host": host, "operators": True}
         last = setup("--yes", "--no-operators")
         expect(last, 1, [*ready, "Issue: That would leave no access. Use --off to turn remote access off."])
@@ -867,7 +889,7 @@ def live(it):
                                                     f"login, one of: {listed}."), stop
             assert snapshot() == (b"", b"")
         named = setup("--yes", "--owner", "second@example.com")
-        expect(named, 0, [*ready, it.uses(443), f"Paired {host} with second@example.com.", cert, f"Open https://{host}"])
+        expect(named, 0, [*ready, it.uses(443), f"Paired {host} with second@example.com.", cert, *end, f"Open https://{host}"])
         it.tailnet("--off")
         # 443 used by another app: the first free port from 39443 is chosen, printed and kept.
         reset()
@@ -875,10 +897,10 @@ def live(it):
                  "Web": {f"{host}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
         served.write_text(json.dumps(taken, indent=2, sort_keys=True))
         moved = setup("--yes")
-        expect(moved, 0, [*ready, it.uses(39443), f"Paired {host}:39443 with {owner}.", cert,
+        expect(moved, 0, [*ready, it.uses(39443), f"Paired {host}:39443 with {owner}.", cert, *end,
                           f"Open https://{host}:39443"])
         kept = setup("--yes")
-        expect(kept, 0, [*ready, f"Open https://{host}:39443"])
+        expect(kept, 0, [*ready, *end, f"Open https://{host}:39443"])
         it.tailnet("--off")
         assert json.loads(served.read_text()) == taken
         # Not yet Tailscale's operator: setup's one sudo moment makes this user the operator,

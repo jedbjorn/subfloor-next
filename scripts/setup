@@ -134,8 +134,18 @@ desktop_libs() {
         [[ -x bin/subfloor-desktop ]] && have ldd && ! ldd bin/subfloor-desktop 2>/dev/null | grep -q 'not found'
     fi
 }
+# A display here, or (over SSH) this user's graphical login on the machine.
+desktop_session() {
+    have loginctl || return 1
+    local id
+    id=$(loginctl show-user "$user" -p Display --value 2>/dev/null) && [[ -n $id ]] || return 1
+    case $(loginctl show-session "$id" -p Type --value 2>/dev/null) in
+        x11|wayland|mir) return 0 ;;
+    esac
+    return 1
+}
 display=false
-if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then display=true; fi
+if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]] || desktop_session; then display=true; fi
 headless=false
 if [[ $desktop == auto ]]; then
     if "$display" || desktop_libs; then
@@ -218,7 +228,7 @@ tailscale_steps() {
 }
 detect
 tailscale_steps
-if "$headless"; then say "No display found: setting up the browser host only (--desktop to change)."; fi
+if "$headless"; then say "No desktop session found: setting up the browser host only."; fi
 if (( ${#missing[@]} )); then
     say "Missing: $(list "${missing[@]}")"
     if "$unpackaged"; then
@@ -469,24 +479,29 @@ if ! "$dry"; then
     esac
     if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
     if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
-    if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then
-        say "Next: open the app and ask the DevOps or admin chat to walk you through setup."
-    elif [[ " ${found[*]} " == *" OpenCode "* ]]; then
-        say "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."
-    else
-        say "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."
-    fi
+fi
+# The closing lines, just before the address.
+notes=()
+if "$headless"; then notes+=("To add the desktop app later, run setup again with --desktop."); fi
+if [[ " ${found[*]-} " == *" Codex "* || " ${found[*]-} " == *" Claude Code "* ]]; then
+    notes+=("Once it's open, ask the DevOps or admin chat to walk you through setup.")
+elif [[ " ${found[*]-} " == *" OpenCode "* ]]; then
+    notes+=("Once it's open, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup.")
+else
+    notes+=("Install Codex or Claude Code, then ask the DevOps or admin chat to walk you through setup.")
 fi
 
 # Last: tailnet access, with the questions and flags of cli tailnet.
 local_address="http://127.0.0.1:$SF_PORT"
 if ! "$tailnet"; then
     if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+    printf '%s\n' "${notes[@]}"
     say "Open $local_address on this machine."
     exit 0
 fi
 if [[ -n ${SF_TAILNET_HOST:-} ]]; then
     if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
+    printf '%s\n' "${notes[@]}"
     say "Open https://$SF_TAILNET_HOST"
     exit 0
 fi
@@ -515,8 +530,9 @@ if "$dry"; then
         exit 0
     fi
     pair+=(--dry-run)
-elif "$yes"; then
-    pair+=(--yes)
+else
+    if "$yes"; then pair+=(--yes); fi
+    for note in "${notes[@]}"; do pair+=(--note "$note"); done
 fi
 code=0
 # stdout streams through; stderr is kept so its last line becomes the result line.
