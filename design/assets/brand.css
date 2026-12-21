@@ -26,12 +26,13 @@
   --panel: #1a1a1f;
   --raised: #212127;
   --well: #101013;
+  --hover: #28282f;
   --line: #2a2a31;
   --line-2: #3a3a45;
   /* ink */
   --ink: #ebebf0;
   --dim: #9c9ca9;
-  --faint: #828290;
+  --faint: #888896;            /* meta: 4.5 or better on every resting surface, --raised included */
   /* blue: the three slabs */
   --blue-hi: #a9cdff;
   --blue: #6ea8fe;
@@ -72,11 +73,12 @@
   --panel: #ffffff;
   --raised: #ffffff;
   --well: #eef0f6;
+  --hover: #e8ebf3;
   --line: #dde1ea;
   --line-2: #c5cad7;
   --ink: #191d2b;
   --dim: #596074;
-  --faint: #666c7f;
+  --faint: #62687b;
   --blue-hi: #6ea2f6;
   --blue: #1f5fc4;
   --blue-lo: #174a9c;
@@ -148,6 +150,11 @@ img, svg { display: block; }
   letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim);
 }
 .mono { font-family: var(--mono); font-feature-settings: "calt" 0; }
+
+/* Meta text keeps 4.5:1. --faint holds on every resting surface. On a row that is hovered or
+   selected the surface is lighter, so meta inside it takes --dim. */
+.on, [aria-current], [aria-pressed="true"], [aria-selected="true"],
+:is(a, button, label, summary, [role="button"]):hover { --faint: var(--dim); }
 
 /* ---- pills --------------------------------------------------------------------------- */
 .pill {

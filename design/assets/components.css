@@ -132,6 +132,23 @@
 .card.ask p { margin: 0; font-size: 14px; line-height: 1.45; color: var(--ink); }
 .card.ask .acts { display: flex; gap: 8px; margin-top: 2px; }
 
+/* ---- field: a label over its control, one short hint under it ---- */
+.field { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink); }
+.field input, .field select, .field textarea {
+  width: 100%; font: 420 13px/1.6 var(--sans); color: var(--ink); background: var(--well);
+  border: 1px solid var(--line-2); border-radius: 9px; padding: 8px 12px;
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+.field input::placeholder, .field textarea::placeholder { color: var(--faint); opacity: 1; }
+.field input:focus, .field select:focus, .field textarea:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
+.field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
+/* ---- checkbox: a choice in a form, or a pick from a list. The browser's own box in the system's
+   blue, 16 px, with its words beside it as the label. ---- */
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
+.check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.check:has(input:disabled) { color: var(--dim); cursor: default; }
+
 /* ---- image viewer: the one translucent surface. The scrim dims the chat and carries no text;
    the picture, its caption and the controls are solid and sit on top of it. ---- */
 .viewer { position: absolute; inset: 0; z-index: 60; display: none; place-items: center; background: var(--scrim); }
