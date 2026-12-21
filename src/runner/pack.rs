@@ -2,7 +2,7 @@
 //! local verification. Only the empty scratch directory is mounted writable.
 //! The private PID namespace and tmpfs also cover cancellation and timeouts.
 use super::{check_dev, process};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 pub(super) async fn test(pack: &str) -> Result<Option<String>> {
     let script = match pack {
@@ -43,6 +43,17 @@ trap - EXIT
 printf 'observed PM2 %s / Node %s\n' "$version" "$node"
 "#
         }
+        // Chrome's shared libraries, read with ldd. No browser is started.
+        "browser" => {
+            r#"
+test -x "$SF_CHROME"
+for f in "$SF_CHROME" "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/*/chrome-headless-shell; do
+    test -e "$f" || continue
+    if ldd "$f" 2>/dev/null | grep -q 'not found'; then echo missing; exit 3; fi
+done
+echo 'observed ok'
+"#
+        }
         _ => bail!("Unsupported local setup test"),
     };
     let tmp = process::scratch()?;
@@ -55,6 +66,14 @@ printf 'observed PM2 %s / Node %s\n' "$version" "$node"
         .lines()
         .find_map(|s| s.strip_prefix("observed "))
         .context("Missing version from local setup test")?;
+    if pack == "browser" {
+        let p = crate::components::browser::local().context("Missing browsers")?;
+        ensure!(observed == "ok", "Unexpected browser test result");
+        return Ok(Some(format!(
+            "Playwright {} / Chrome {}",
+            p.version, p.chrome_version
+        )));
+    }
     Ok(Some(observed.into()))
 }
 
@@ -98,6 +117,10 @@ pub(super) fn valid_observation(pack: &str, s: &str, year: &str) -> bool {
                 && crate::components::catalog::Version::parse(desktop).is_some()
         }
         ("macos", ["Xcode", "tools", "/", "Apple", "clang", clang]) => version(clang),
+        ("browser", ["Playwright", playwright, "/", "Chrome", chrome]) => {
+            crate::components::catalog::Version::parse(playwright).is_some()
+                && crate::components::catalog::dotted(chrome)
+        }
         ("revit", ["Revit", found, build, "/", ".NET", "SDK", sdk]) => {
             super::dev::valid_year(found)
                 && (year.is_empty() || *found == year)
@@ -145,6 +168,21 @@ mod tests {
             ""
         ));
         assert!(!valid_observation("pm2", "PM2  / Node v24.22.3", ""));
+        assert!(valid_observation(
+            "browser",
+            "Playwright 1.57.0 / Chrome 143.0.7499.4",
+            ""
+        ));
+        assert!(!valid_observation(
+            "browser",
+            "Playwright 1.57.0-beta / Chrome 143.0.7499.4",
+            ""
+        ));
+        assert!(!valid_observation(
+            "browser",
+            "Playwright 1.57.0 / Chrome libnss3.so => not found",
+            ""
+        ));
         assert!(!valid_observation(
             "postgres",
             "PostgreSQL 18.7\nprivate",

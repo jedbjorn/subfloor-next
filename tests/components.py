@@ -355,7 +355,8 @@ def exercise(h, project, fresh):
     check()
 
     observed = check(linux)
-    assert observed["components"] == {} and "components" not in target(linux)
+    # Linux reports its own add-on (the browsers, none prepared) and no line without the Browser add-on.
+    assert observed["components"] == {"playwright-browsers": {"version": None}} and "components" not in target(linux)
     assert not calls(h, platform="linux", operation="component") and calls(h, platform="linux", operation="status")
     assert sql(f"SELECT count(*) FROM component_installs WHERE machine_id='{linux}'") == "0"
     print("✓ A Linux machine never gets the Windows component", flush=True)

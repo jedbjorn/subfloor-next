@@ -29,6 +29,8 @@ export type ComponentLine = {
   newer?: string | null; revision?: number
   /** Owner only: a download problem the line does not already say. */
   download?: string
+  /** Owner only: how an adopted version was checked when nothing upstream signs it. */
+  note?: string
 }
 export type Machine = Snapshot & {
   id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number

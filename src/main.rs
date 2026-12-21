@@ -408,7 +408,7 @@ async fn daemon() -> Result<()> {
         "another Subfloor daemon controls this database"
     );
     sqlx::migrate!().run(&db).await?;
-    components::seed(&db).await?;
+    components::seed(&db, &cfg.state).await?;
     // Sandboxes bind this copy, so rebuilding the checkout under a running
     // server leaves OpenCode and research working until the next restart.
     if let Err(e) = runner::opencode::pin(&cfg.state) {

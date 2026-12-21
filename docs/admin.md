@@ -228,11 +228,22 @@ curl -fs --retry 5 --retry-connrefused --retry-delay 1 "$url" > "$TMPDIR/page"
 grep -F 'Live result: 5' "$TMPDIR/page"
 ```
 
-If Firefox is preinstalled and works in the dev sandbox, append the following to capture a screenshot of the real page.
+With the [Browser](#browser-testing) add-on on a Linux target, append the following to open the real page in Chrome and save a screenshot. The project's own `playwright` package drives the host's prepared browser; nothing is downloaded.
 
 ```sh
-firefox --headless --window-size 720,320 --screenshot "$SF_PROOF_DIR/answer.png" "$url"
+URL="$url" node <<'SHOT'
+const { chromium } = require('playwright')
+;(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.SF_CHROME })
+  const page = await browser.newPage({ viewport: { width: 720, height: 320 } })
+  await page.goto(process.env.URL)
+  await page.screenshot({ path: process.env.SF_PROOF_DIR + '/answer.png' })
+  await browser.close()
+})().catch(e => { console.error(e.message); process.exit(1) })
+SHOT
 ```
+
+For a video, pass `recordVideo: { dir: process.env.SF_PROOF_DIR }` to `newPage` and close the page before the browser. Traces stay out of proof.
 
 `SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire exactly 24 hours after capture. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
 
@@ -250,8 +261,18 @@ Open **Admin → Add-ons**, choose an attached environment and select **Add** on
 | PostgreSQL (Linux/macOS) | The runner needs the PostgreSQL tools `initdb`, `pg_ctl`, `createdb` and `psql`. A disposable private database is created for the saved check, with `PGHOST`, `PGDATABASE` and `DATABASE_URL` set. |
 | PM2 (Linux/macOS) | Node.js and pm2. The check receives a temporary `PM2_HOME` and its processes are cleaned up afterward. |
 | Revit add-in (Windows) | Windows pack, .NET and Revit in its default Autodesk directory. Optionally select a specific installed year. The check receives `REVIT_EXE`. Include the actual add-in loading test in your saved check. |
+| Browser testing (Linux) | The host prepares Playwright's pinned Chrome for Testing. The operator installs Chrome's system libraries. The check receives `PLAYWRIGHT_BROWSERS_PATH`, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, `SF_CHROME` and `SF_PLAYWRIGHT_VERSION`. |
 
 Revit also enables its required Windows pack. Removing an add-on changes the selected project's requirements. Tool detection and a Ready environment report prerequisites. Actual test coverage and any application's behavior depend on the saved verification command. Keep dev-only systems and credentials in the selected environments.
+
+### Browser testing
+
+Each Subfloor release pins one Playwright version and its browser builds. The host downloads them once, checks every archive's SHA-256 against the pin and prepares them on Local, on Linux dev machines and on Linux test boxes where a project uses the add-on. The line reads, for example, `Chrome for Testing · Playwright 1.57.0 · Ready`.
+
+- The project's lockfile must name the pinned Playwright. If it names another version, checks stop with one sentence; ask ADM to propose the update.
+- Playwright publishes no checksums for its browsers. A newer version the owner **Use**s is hashed on its first download and pinned from then on.
+- The setup test reads Chrome's libraries with `ldd`. Install what it names with the machine's package manager: nss, atk, cups, libdrm, mesa (gbm), libxkbcommon, pango and alsa-lib.
+- On a test box the browsers live in `/opt/subfloor/browser`. They are the host's: the cleanup check never counts them as the agent's leftovers.
 
 ### Desktop control on Windows
 

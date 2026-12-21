@@ -699,6 +699,55 @@ fn check_setup(packs: &[String]) -> String {
     setup
 }
 
+/// The candidate's root lockfiles at `tree`, read and compared, never run.
+pub(super) async fn lockfiles(repo: &Path, tree: &str) -> Result<Vec<(String, String)>> {
+    let mut files = Vec::new();
+    for name in crate::components::browser::LOCKFILES {
+        let mut cmd = git::git(repo);
+        cmd.args(["cat-file", "blob", &format!("{tree}:{name}")]);
+        let (status, out, _) =
+            process::execute(&mut cmd, &[], |p| process::capture(p, 64 << 20)).await?;
+        if status.success() && !out.truncated {
+            files.push((
+                name.to_owned(),
+                String::from_utf8_lossy(&out.bytes).into_owned(),
+            ));
+        }
+    }
+    Ok(files)
+}
+
+/// A Local check with the Browser add-on: the project's Playwright must be
+/// the version whose browsers the host prepared.
+fn browser_matches(dir: &Path, packs: &[String]) -> Result<()> {
+    if !packs.iter().any(|p| p == "browser") {
+        return Ok(());
+    }
+    let files: Vec<_> = crate::components::browser::LOCKFILES
+        .iter()
+        .filter_map(|name| {
+            let path = dir.join(name);
+            let meta = std::fs::symlink_metadata(&path).ok()?;
+            (meta.is_file() && meta.len() <= 64 << 20)
+                .then(|| std::fs::read(&path).ok())
+                .flatten()
+                .map(|bytes| {
+                    (
+                        (*name).to_owned(),
+                        String::from_utf8_lossy(&bytes).into_owned(),
+                    )
+                })
+        })
+        .collect();
+    let prepared = crate::components::browser::local().map(|p| p.version);
+    ensure!(
+        !crate::components::browser::mismatch(prepared, &files),
+        "{}",
+        crate::components::browser::MISMATCH
+    );
+    Ok(())
+}
+
 // Set npm defaults inside the private Linux shell, including for named
 // checks and Live drive. Only the operator's saved script follows them.
 fn local_script(script: &str, bot_pr: bool) -> std::borrow::Cow<'_, str> {
@@ -727,6 +776,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
         "The candidate copy changed."
     );
     authorized().await?;
+    browser_matches(&dir, packs)?;
     let result = check_dev_mode(&dir, script, packs, true).await?;
     if !checkout.copy_matches(&dir, tree).await? {
         return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
@@ -748,6 +798,7 @@ async fn check_dev_mode(
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
     let mut cmd = sandbox(cwd, &scratch)?;
+    cmd.args(crate::components::browser::sandbox_args(packs)?);
     cmd.args(["--", "/bin/sh", "-e", "-s"]);
     let mut setup = check_setup(packs);
     // A red assertion is reviewable. A sandbox that never reached the

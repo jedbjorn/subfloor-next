@@ -797,11 +797,18 @@ impl Caller {
     }
 
     async fn held(&self, machine: Uuid) -> Api<Value> {
-        type Held = (String, i64, Option<Value>, String, Option<i64>);
-        let (name, minutes_left, residue, mode, age) = sqlx::query_as::<_, Held>(
+        type Held = (
+            String,
+            i64,
+            Option<Value>,
+            String,
+            Option<i64>,
+            Option<Value>,
+        );
+        let (name, minutes_left, residue, mode, age, layer) = sqlx::query_as::<_, Held>(
             "SELECT m.name,greatest(0,ceil(extract(epoch FROM l.until-now())/60))::bigint,l.residue,b.reset,
                 (SELECT extract(epoch FROM now()-i.os_checked_at)::bigint FROM box_images i
-                 WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.state='current')
+                 WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.state='current'),l.pack_layer
              FROM box_leases l JOIN dev_machines m ON m.id=l.machine_id JOIN test_boxes b ON b.machine_id=l.machine_id
              WHERE l.machine_id=$1 AND l.run_id=$2",
         )
@@ -817,6 +824,32 @@ impl Caller {
             json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"rolling",
                 "notes":["Rolling box: undo everything you create before you release it."]})
         };
+        if let Some(layer) = layer {
+            use crate::components::browser;
+            if let Some(version) = layer["browser"].as_str() {
+                reply["browser"] = json!(version);
+                reply["notes"]
+                    .as_array_mut()
+                    .expect("notes")
+                    .push(json!(browser::BOX_READY));
+            }
+            // Only the host's own sentences reach the agent.
+            let note = layer["note"].as_str().and_then(|n| {
+                [
+                    browser::NOT_IN_BUILD,
+                    browser::BOX_FAILED,
+                    browser::LIBRARIES,
+                ]
+                .into_iter()
+                .find(|known| *known == n)
+            });
+            if let Some(note) = note {
+                reply["notes"]
+                    .as_array_mut()
+                    .expect("notes")
+                    .push(json!(note));
+            }
+        }
         if let Some(changes) = residue {
             reply["changes"] = changes;
             reply["guidance"] = json!(CLEANUP);
@@ -876,9 +909,28 @@ impl Caller {
                 "The lease ends before this timeout. Extend it first.",
             ));
         }
+        // The pack layer's variables, written by the host, then the agent's words.
+        let layer = sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT pack_layer FROM box_leases WHERE machine_id=$1 AND run_id=$2",
+        )
+        .bind(machine)
+        .bind(self.run)
+        .fetch_optional(&self.app.db)
+        .await?
+        .flatten();
+        let prefix = layer
+            .as_ref()
+            .and_then(|l| {
+                let version = l["browser"]
+                    .as_str()
+                    .and_then(crate::components::catalog::Version::parse)?;
+                let chrome = l["chrome"].as_str()?;
+                Some(crate::components::browser::box_env(version, chrome))
+            })
+            .unwrap_or_default();
         let ran = transport::exec(
             &target,
-            &transport::agent_command(&argv),
+            &format!("{prefix}{}", transport::agent_command(&argv)),
             vec![],
             64 * 1024,
             Duration::from_secs(timeout as u64),

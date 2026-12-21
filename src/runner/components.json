@@ -12,6 +12,52 @@
       "signer": "AnJ Arch-Tech LLC",
       "max_size": 268435456,
       "source": { "kind": "github", "repo": "jedbjorn/dos-win-mcp", "sums": "SHA256SUMS.txt" }
+    },
+    {
+      "id": "playwright-browsers",
+      "name": "Chrome for Testing",
+      "program": "Playwright",
+      "pack": "browser",
+      "platform": "linux",
+      "version": "1.57.0",
+      "max_size": 1073741824,
+      "source": {
+        "kind": "playwright",
+        "package": "playwright-core",
+        "integrity": "placeholder",
+        "chrome": "chrome-linux64/chrome",
+        "archives": [
+          {
+            "name": "chromium",
+            "revision": "placeholder",
+            "browser_version": "placeholder",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/cft/{browser_version}/linux64/chrome-linux64.zip",
+            "dir": "chromium-{revision}",
+            "size": 0,
+            "sha256": "placeholder"
+          },
+          {
+            "name": "chromium-headless-shell",
+            "revision": "placeholder",
+            "browser_version": "placeholder",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/cft/{browser_version}/linux64/chrome-headless-shell-linux64.zip",
+            "dir": "chromium_headless_shell-{revision}",
+            "size": 0,
+            "sha256": "placeholder"
+          },
+          {
+            "name": "ffmpeg",
+            "revision": "placeholder",
+            "host": "cdn.playwright.dev",
+            "path": "/dbazure/download/playwright/builds/ffmpeg/{revision}/ffmpeg-linux.zip",
+            "dir": "ffmpeg-{revision}",
+            "size": 0,
+            "sha256": "placeholder"
+          }
+        ]
+      }
     }
   ]
 }

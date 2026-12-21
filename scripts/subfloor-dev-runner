@@ -33,14 +33,24 @@ SHELL = (shutil.which("pwsh") or shutil.which("powershell")) if SYSTEM == "windo
 GIT = shutil.which("git")
 MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
-RUNNER_VERSION = "1.1.0"
+MAX_BROWSERS = 1024 * 1024 * 1024
+MAX_UNPACKED = 3 * 1024 * 1024 * 1024
+RUNNER_VERSION = "1.2.0"
 PACK_VERSIONS = {
-    "linux": {"linux": 1, "postgres": 1, "pm2": 1},
+    "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1},
     "windows": {"windows": 2, "revit": 1},
 }
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}")
 DESKTOP_PORT = 8765
+# Playwright's browser builds, as the host delivered them. One version is
+# kept; a check binds it read-only at the same path on every Linux target.
+BROWSERS = PAIR.with_name("components") / "browser"
+BROWSER_MOUNT = "/opt/subfloor/browser"
+MARKER = ".subfloor-component.json"
+PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+DOTTED = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){0,5}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def capabilities():
@@ -65,6 +75,8 @@ def capabilities():
             tools.append("postgres")
         if all(map(shutil.which, ("pm2", "node"))):
             tools.append("pm2")
+    if SYSTEM == "linux" and browser_status(BROWSERS):
+        tools.append("browser")
     return tools, revit
 
 
@@ -267,7 +279,7 @@ def sandbox_observation():
     print(json.dumps(result))
 
 
-def linux_sandbox(root, repo=None):
+def linux_sandbox(root, repo=None, browser=None):
     # Same private home, PID tree, filesystem and loopback as the local runner.
     passwd = root / "passwd"
     passwd.write_text(f"subfloor:x:{os.getuid()}:{os.getgid()}:Dev checks:/home/subfloor:/bin/sh\n")
@@ -282,13 +294,18 @@ def linux_sandbox(root, repo=None):
     else:
         command += ["--bind", str(repo), "/workspace", "--tmpfs", "/workspace/.git",
                     "--remount-ro", "/workspace/.git"]
-    command += ["--chdir", "/workspace", "--"]
     env = dict(PATH="/usr/local/bin:/usr/bin:/bin", LANG="C.UTF-8", HOME="/home/subfloor", NO_COLOR="1")
+    if browser:
+        mount = f"{BROWSER_MOUNT}/{browser['version']}"
+        command += ["--ro-bind", str(BROWSERS / browser["version"]), mount]
+        env.update(browser_env(mount, browser))
+    command += ["--chdir", "/workspace", "--"]
     return command, env
 
 
 def sandbox_drive(request, repo, root):
-    command, env = linux_sandbox(root, repo)
+    browser = browser_status(BROWSERS) if "browser" in request["packs"] else None
+    command, env = linux_sandbox(root, repo, browser)
     command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
     with tempfile.TemporaryFile(dir=root) as data:
         data.write(json.dumps(dict(script=request["script"], setup=request["setup"])).encode())
@@ -331,6 +348,15 @@ stop_database
 trap - EXIT
 printf 'PostgreSQL %s\n' "${version%% *}"
 """,
+    # Chrome's shared libraries, read with ldd. No browser is started.
+    "browser": r"""
+test -x "$SF_CHROME"
+for f in "$SF_CHROME" "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/*/chrome-headless-shell; do
+    test -e "$f" || continue
+    if ldd "$f" 2>/dev/null | grep -q 'not found'; then echo missing; exit 0; fi
+done
+echo ok
+""",
     "pm2": r"""
 export PM2_HOME=/tmp/pm2
 mkdir -m 700 "$PM2_HOME"
@@ -371,13 +397,14 @@ def check_manifest(root):
 def test_setup(pack, revit, root):
     """Accept only a small, well-formed version line. Never relay tool logs."""
     number = r"[0-9]+(?:\.[0-9]+)+"
+    browser = browser_status(BROWSERS) if pack == "browser" else None
     if SYSTEM == "linux":
         # A fresh PID namespace ensures detached daemons and descendants die
         # on every exit path, even if a cleanup command or SSH itself fails.
-        command, env = linux_sandbox(root)
+        command, env = linux_sandbox(root, browser=browser)
         command += ["/bin/sh", "-ec", LINUX_TESTS[pack]]
         pattern = {"linux": f"git version {number}", "postgres": f"PostgreSQL {number}",
-                   "pm2": f"PM2 {number} / Node v{number}"}[pack]
+                   "pm2": f"PM2 {number} / Node v{number}", "browser": "ok"}[pack]
     elif SYSTEM == "macos":
         env = check_environment(root)
         command = [SHELL, "-ec", "xcode-select -p >/dev/null\nxcrun clang --version"]
@@ -414,6 +441,8 @@ dotnet --version"""
             version += f" / dos-win-mcp {desktop_version()}"
     if pack == "revit":
         version = f"Revit {revit.parent.name[-4:]} ({match[1]}) / .NET SDK {match[2]}"
+    if pack == "browser":
+        version = f"Playwright {browser['version']} / Chrome {browser['chrome_version']}"
     return version if len(version) <= 160 else ""
 
 
@@ -541,7 +570,175 @@ def install_component(request, root):
     return result
 
 
+# Playwright's browser builds on a Linux dev account. The server sends each
+# verified archive; this runner checks every SHA-256 again, unpacks them into
+# a private folder and keeps one version. Archive contents are never read
+# back to the server: only versions and fixed words.
+def browser_env(mount, browser):
+    """What a check receives. Playwright itself never downloads a browser."""
+    return dict(PLAYWRIGHT_BROWSERS_PATH=mount, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1",
+                SF_CHROME=f"{mount}/{browser['chrome']}", SF_PLAYWRIGHT_VERSION=browser["version"])
+
+
+def relative(path):
+    parts = path.split("/")
+    return len(path) <= 200 and all(PLAIN.fullmatch(p) and p not in (".", "..") for p in parts)
+
+
+def browser_marker(folder, version=None):
+    """The installer's own record of a complete unpack, or None."""
+    try:
+        marker = json.loads((folder / MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not (isinstance(marker, dict) and set(marker) == {"id", "version", "sha256", "chrome", "chrome_version"}
+            and marker["id"] == "playwright-browsers" and isinstance(marker["version"], str)
+            and VERSION.fullmatch(marker["version"]) and marker["version"] == (version or folder.name)
+            and isinstance(marker["sha256"], str) and SHA256.fullmatch(marker["sha256"])
+            and isinstance(marker["chrome"], str) and relative(marker["chrome"])
+            and isinstance(marker["chrome_version"], str) and DOTTED.fullmatch(marker["chrome_version"])):
+        return None
+    chrome = folder / marker["chrome"]
+    if chrome.is_symlink() or not chrome.is_file() or not os.access(chrome, os.X_OK):
+        return None
+    return marker
+
+
+def browser_status(root):
+    """The one complete version under root, if there is one."""
+    found = []
+    with contextlib.suppress(OSError):
+        for entry in root.iterdir():
+            if VERSION.fullmatch(entry.name) and not entry.is_symlink() and entry.is_dir():
+                marker = browser_marker(entry)
+                if marker:
+                    found.append(marker)
+    found.sort(key=lambda m: tuple(map(int, m["version"].split("."))))
+    return found[-1] if found else None
+
+
+def unzip_into(archive, target):
+    """Plain files, folders and links that stay inside target. Never setuid."""
+    import zipfile
+    target.mkdir(mode=0o755, parents=True)
+    base = target.resolve()
+    total = 0
+    with zipfile.ZipFile(archive) as z:
+        entries = z.infolist()
+        require(len(entries) <= 100000)
+        for info in entries:
+            name = info.filename
+            require(name and not name.startswith("/") and "\\" not in name and "\0" not in name)
+            parts = [part for part in name.split("/") if part]
+            require(parts and all(part not in (".", "..") for part in parts))
+            out = target.joinpath(*parts)
+            if info.is_dir():
+                out.mkdir(mode=0o755, parents=True, exist_ok=True)
+                continue
+            out.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            require(out.parent.resolve().is_relative_to(base) and not out.exists() and not out.is_symlink())
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                link = z.read(info).decode("utf-8")
+                require(0 < len(link) <= 400 and not link.startswith("/")
+                        and (out.parent / link).resolve().is_relative_to(base))
+                os.symlink(link, out)
+                continue
+            total += info.file_size
+            require(total <= MAX_UNPACKED)
+            with z.open(info) as source, out.open("xb") as sink:
+                shutil.copyfileobj(source, sink, 1 << 20)
+            os.chmod(out, 0o755 if mode & 0o111 else 0o644)
+
+
+def receive(size, sha256, path):
+    """Exactly size bytes from stdin into path. Whether the SHA-256 matched."""
+    digest = hashlib.sha256()
+    left = size
+    with path.open("xb") as out:
+        while left:
+            chunk = sys.stdin.buffer.read(min(left, 1 << 20))
+            if not chunk:
+                return None
+            digest.update(chunk)
+            out.write(chunk)
+            left -= len(chunk)
+    return digest.hexdigest() == sha256
+
+
+def install_browser(request, root, dest):
+    """Receive, verify and unpack the browsers. Never relays archive text."""
+    import zipfile
+    result = dict(id=request["id"], version=request["version"])
+    received = []
+    for n, item in enumerate(request["archives"]):
+        path = root / f"{n}.zip"
+        matched = receive(item["size"], item["sha256"], path)
+        if matched is None:
+            return dict(result, outcome="failed", error="incomplete transfer")
+        if not matched:
+            return dict(result, outcome="checksum")
+        received.append((item, path))
+    if sys.stdin.buffer.read(1):
+        return dict(result, outcome="failed", error="unexpected input")
+    dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stage = dest / (".partial-" + uuid.uuid4().hex)
+    try:
+        for item, path in received:
+            unzip_into(path, stage / item["dir"])
+            (stage / item["dir"] / "INSTALLATION_COMPLETE").write_text("")
+            path.unlink()
+        marker = dict(id=request["id"], version=request["version"], sha256=request["sha256"],
+                      chrome=request["chrome"], chrome_version=request["chrome_version"])
+        (stage / MARKER).write_text(json.dumps(marker))
+    except (OSError, ValueError, UnicodeError, zipfile.BadZipFile):
+        shutil.rmtree(stage, ignore_errors=True)
+        return dict(result, outcome="failed", error="unpack")
+    if browser_marker(stage, request["version"]) is None:
+        shutil.rmtree(stage, ignore_errors=True)
+        return dict(result, outcome="failed", error="layout")
+    final = dest / request["version"]
+    if final.is_dir() and not final.is_symlink():
+        shutil.rmtree(final)
+    stage.rename(final)
+    # One version is kept: the one just installed.
+    for entry in dest.iterdir():
+        if entry.name != final.name:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+    status = browser_status(dest)
+    return dict(result, outcome="installed", installed_version=status and status["version"])
+
+
+def browser_request(request):
+    require(SYSTEM == "linux" and set(request) == {
+        "protocol", "operation", "machine", "id", "version", "sha256", "size", "signer",
+        "archives", "chrome", "chrome_version"})
+    archives = request["archives"]
+    require(request["id"] == "playwright-browsers" and request["signer"] == ""
+            and type(request["version"]) is str and VERSION.fullmatch(request["version"])
+            and type(request["sha256"]) is str and SHA256.fullmatch(request["sha256"])
+            and type(request["chrome"]) is str and relative(request["chrome"])
+            and type(request["chrome_version"]) is str and DOTTED.fullmatch(request["chrome_version"])
+            and type(archives) is list and 1 <= len(archives) <= 8)
+    dirs = set()
+    for item in archives:
+        require(type(item) is dict and set(item) == {"name", "dir", "size", "sha256"}
+                and type(item["dir"]) is str and PLAIN.fullmatch(item["dir"]) and item["dir"] not in dirs
+                and type(item["name"]) is str and PLAIN.fullmatch(item["name"])
+                and type(item["size"]) is int and 0 < item["size"] <= MAX_BROWSERS
+                and type(item["sha256"]) is str and SHA256.fullmatch(item["sha256"]))
+        dirs.add(item["dir"])
+    require(any(item["name"] == "chromium" and request["chrome"].startswith(item["dir"] + "/") for item in archives))
+    require(type(request["size"]) is int and request["size"] == sum(i["size"] for i in archives) <= MAX_BROWSERS)
+
+
 def component_request(request):
+    if request.get("id") == "playwright-browsers":
+        browser_request(request)
+        return
     require(SYSTEM == "windows" and set(request) == {
         "protocol", "operation", "machine", "id", "version", "sha256", "size", "signer"})
     require(request["id"] == "dos-win-mcp" and type(request["version"]) is str
@@ -585,6 +782,10 @@ def verify(request, revit, root):
                    env=env, cwd=root, check=True, timeout=30)
         if "revit" in request["packs"]:
             env["REVIT_EXE"] = str(revit)
+        if "browser" in request["packs"]:
+            browser = browser_status(BROWSERS)
+            require(browser)
+            env.update(browser_env(str(BROWSERS / browser["version"]), browser))
         sockets = root
         # A long home path can exceed the Unix socket limit. On Linux keep
         # a short name for this same directory until the add-ons have stopped.
@@ -625,9 +826,25 @@ def verify(request, revit, root):
                 "code":code, "unchanged":unchanged}
 
 
+def install_local(dest):
+    """The server's own Local target: the same verified unpack, no pairing."""
+    header = sys.stdin.buffer.readline(65537)
+    require(len(header) <= 65536 and header.endswith(b"\n"))
+    request = json.loads(header)
+    require(request.get("operation") == "component" and request.get("protocol") == 1)
+    browser_request(request)
+    require(dest.is_absolute() and dest.name == "browser")
+    with tempfile.TemporaryDirectory(prefix="unpack-", dir=dest.parent) as tmp:
+        result = install_browser(request, Path(tmp), dest)
+    print(json.dumps(dict(protocol=1, component=result)))
+
+
 def main():
     if sys.argv == ["-c", "--observe"]:
         sandbox_observation()
+        return
+    if len(sys.argv) == 3 and sys.argv[:2] == ["-c", "--browser-local"]:
+        install_local(Path(sys.argv[2]))
         return
     if len(sys.argv)==3 and sys.argv[1]=="--pair":
         machine=str(uuid.UUID(sys.argv[2]))
@@ -679,9 +896,15 @@ def main():
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
                 entry = desktop_status(Path(tmp))
             result["components"] = {"dos-win-mcp": entry or dict(version=None, desktop="missing", elevated=False)}
+        if SYSTEM == "linux" and request["operation"] == "status" and ready:
+            browser = browser_status(BROWSERS)
+            result["components"] = {"playwright-browsers": dict(version=browser and browser["version"])}
         if request["operation"] == "component" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch, ignore_cleanup_errors=True) as tmp:
-                result["component"] = install_component(request, Path(tmp))
+                if request["id"] == "playwright-browsers":
+                    result["component"] = install_browser(request, Path(tmp), BROWSERS)
+                else:
+                    result["component"] = install_component(request, Path(tmp))
         if request["operation"] == "test" and ready:
             with tempfile.TemporaryDirectory(prefix="candidate-", dir=scratch) as tmp:
                 observed = test_setup(request["pack"], revit, Path(tmp))

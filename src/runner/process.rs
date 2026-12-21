@@ -165,7 +165,7 @@ impl Drop for ProcessGroup {
     }
 }
 
-pub(super) struct Capture {
+pub(crate) struct Capture {
     pub bytes: Vec<u8>,
     pub truncated: bool,
 }
@@ -229,21 +229,24 @@ pub(super) async fn execute<T, F: Future<Output = Result<T>>>(
     Ok((status, out, err))
 }
 
-/// A header line, then exactly `size` bytes of a file, on the command's
-/// input. Reports whether all of it was accepted: a runner that answers
-/// busy closes its input without reading the file.
-pub(super) async fn stream(
+/// A header line, then exactly the given bytes of each file in order, on
+/// the command's input. Reports whether all of it was accepted: a runner
+/// that answers busy closes its input without reading the files.
+pub(crate) async fn stream(
     cmd: &mut Command,
     header: Vec<u8>,
-    file: &std::path::Path,
-    size: u64,
+    files: &[(std::path::PathBuf, u64)],
     limit: usize,
 ) -> Result<(ExitStatus, Capture, bool)> {
-    let source = tokio::fs::File::open(file).await?;
-    ensure!(
-        source.metadata().await?.len() == size,
-        "the file changed size"
-    );
+    let mut sources = Vec::new();
+    for (file, size) in files {
+        let source = tokio::fs::File::open(file).await?;
+        ensure!(
+            source.metadata().await?.len() == *size,
+            "the file changed size"
+        );
+        sources.push((source, *size));
+    }
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -254,12 +257,16 @@ pub(super) async fn stream(
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let send = async move {
-        let mut body = tokio::io::AsyncReadExt::take(source, size);
         let sent = async {
             stdin.write_all(&header).await?;
-            let copied = tokio::io::copy(&mut body, &mut stdin).await?;
+            for (source, size) in sources {
+                let mut body = tokio::io::AsyncReadExt::take(source, size);
+                if tokio::io::copy(&mut body, &mut stdin).await? != size {
+                    return Ok(false);
+                }
+            }
             stdin.shutdown().await?;
-            Ok::<_, std::io::Error>(copied == size)
+            Ok::<_, std::io::Error>(true)
         }
         .await;
         drop(stdin);

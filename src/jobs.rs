@@ -629,6 +629,13 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     } else {
         None
     };
+    // The host prepares add-on components this run's checks will need.
+    if let Some(machine) = a
+        .machine_id
+        .filter(|_| !ask && a.packs.iter().any(|p| p == "browser"))
+    {
+        crate::components::prepare(app, machine).await;
+    }
     let mut job = Job {
         bot_pr,
         mixed: None,

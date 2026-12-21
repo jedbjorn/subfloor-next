@@ -101,6 +101,15 @@ def agent(request):
     elif scenario == "snapblocked":
         record["take"] = sc("take", "fresh", "--why", "should not get it", "--wait", "20", status=None)
         save("snapblocked")
+    elif scenario in ("browser", "snapbrowser"):
+        # The Browser add-on's files and variables, then a clean release.
+        image = ["fresh"] if scenario == "snapbrowser" else []
+        record["take"] = sc("take", *image, "--why", "browser tests", "--for", "30m", "--wait", "90")
+        record["env"] = sc("run", "--", "sh", "-c",
+                           'echo "$PLAYWRIGHT_BROWSERS_PATH|$PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD|'
+                           '$SF_PLAYWRIGHT_VERSION|$SF_CHROME"; "$SF_CHROME"')
+        record["release"] = sc("release")
+        save(scenario)
     elif scenario == "live":
         record["take"] = sc("take", "fresh", "--why", "live snapshot check", "--for", "30m", "--wait", "840")
         record["run"] = sc("run", "--timeout", "60", "--", "uname", "-s")
