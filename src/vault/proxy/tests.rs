@@ -342,6 +342,11 @@ fn bases_never_target_the_daemon() {
         assert!(safe_base(ok, 39170), "{ok}");
     }
     assert!(!safe_base("http://127.0.0.1/v1", 80));
+    // The Serve proxy port is refused like the daemon port itself.
+    for bad in ["http://127.0.0.1:39172/v1", "http://localhost:39172", "http://127.0.0.1:39170/v1"] {
+        assert!(!safe_base_of(bad, &[39170, 39172]), "{bad}");
+    }
+    assert!(safe_base_of("http://127.0.0.1:39173/v1", &[39170, 39172]));
 }
 
 #[tokio::test]

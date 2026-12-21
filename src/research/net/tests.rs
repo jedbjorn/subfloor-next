@@ -275,6 +275,10 @@ fn the_hook_is_exact() {
         assert!(!p.hooked(&parse_host(other).unwrap(), 4556), "{other}");
     }
     assert!(!Policy::strict().hooked(&lo, 4556));
+    // Never the Serve proxy port either, even when the hook names it.
+    crate::connections::set_proxy_port(4557);
+    let p = Policy::with_loopback(&[4557, 4558], &[]);
+    assert!(!p.hooked(&lo, 4557) && p.hooked(&lo, 4558));
 }
 
 fn fake(answers: &'static [&'static str]) -> Policy {

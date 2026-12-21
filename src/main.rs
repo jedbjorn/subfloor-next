@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
-    net::{TcpListener, UnixListener},
+    net::TcpListener,
     sync::{broadcast, watch},
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -81,7 +81,7 @@ struct Config {
     effort: Option<String>,
     #[arg(long, env = "SF_TIMEOUT", default_value_t = 3600)]
     timeout: u64,
-    /// Optional Tailscale Serve HTTPS host. Only the private Unix socket accepts proxy identity.
+    /// Optional Tailscale Serve HTTPS host. Only the Serve proxy port accepts proxy identity.
     #[arg(long, env = "SF_TAILNET_HOST")]
     tailnet_host: Option<String>,
     /// Tailscale login to map to the host operator.
@@ -321,6 +321,37 @@ fn router(app: App, proxy: bool) -> Router {
         .with_state(app)
 }
 
+/// The loopback port Tailscale Serve proxies to. Chosen once, counting up
+/// from two above the local port, then kept in SF_STATE/proxy-port. A paired
+/// server's route points there, so it never moves silently.
+async fn proxy_listener(cfg: &Config) -> Result<TcpListener> {
+    let file = cfg.state.join("proxy-port");
+    // The private socket of earlier versions; its route is replaced on pairing.
+    let _ = std::fs::remove_file(cfg.state.join("serve.sock"));
+    let stored = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|p| *p != 0 && *p != cfg.port);
+    if let Some(port) = stored {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
+            return Ok(listener);
+        }
+        ensure!(
+            cfg.tailnet_host.is_none() && !cfg.state.join("serve.json").try_exists()?,
+            "Another program took the Serve proxy port {port}: stop it, then start Subfloor again."
+        );
+    }
+    for port in cfg.port.saturating_add(2)..=u16::MAX {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", port)).await {
+            let mut temp = tempfile::NamedTempFile::new_in(&cfg.state)?;
+            std::io::Write::write_all(&mut temp, format!("{port}\n").as_bytes())?;
+            temp.persist(&file)?;
+            return Ok(listener);
+        }
+    }
+    anyhow::bail!("No free loopback port for Tailscale Serve.")
+}
+
 fn main() -> Result<()> {
     // The OpenCode sandbox entrypoint runs before any runtime or settings.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -357,6 +388,8 @@ async fn daemon() -> Result<()> {
     );
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
     let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
+    let serve = proxy_listener(&cfg).await?;
+    connections::set_proxy_port(serve.local_addr()?.port());
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
     let db = PgPoolOptions::new()
@@ -417,22 +450,17 @@ async fn daemon() -> Result<()> {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let (shutdown, mut stop) = watch::channel(false);
     {
-        // Disabled until the operator explicitly pairs Serve. This socket is
-        // private even on a shared filesystem. Never proxy to the owner port.
-        let path = app.cfg.state.join("serve.sock");
-        if path.try_exists()? {
-            std::fs::remove_file(&path)?
-        }
-        let listener = UnixListener::bind(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        // Nobody is the local owner here: every request needs the paired
+        // Serve identity. Never proxy to the owner port.
+        let port = serve.local_addr()?.port();
         let routes = router(app.clone(), true);
         tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, routes).await {
-                eprintln!("Serve socket stopped: {e}")
+            if let Err(e) = axum::serve(serve, routes).await {
+                eprintln!("Serve proxy port stopped: {e}")
             }
         });
         if app.access().host.is_some() {
-            eprintln!("Private Tailscale Serve socket ready at {}", path.display());
+            eprintln!("Tailscale Serve proxy port ready at 127.0.0.1:{port}");
         }
     }
     let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));

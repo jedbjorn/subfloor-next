@@ -427,9 +427,7 @@ def check_pending_position(h, url, sprint, queued):
         assert ahead() == expected
 
     # Cancellation must refresh the waiting operator while the Ask still runs.
-    with socket.socket(socket.AF_UNIX) as ws:
-        ws.settimeout(4)
-        ws.connect(str(h.state / "serve.sock"))
+    with socket.create_connection(("127.0.0.1", h.proxy_port()), timeout=4) as ws:
         ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {h.HOST}\r\nOrigin: https://{h.HOST}\r\n"
                     f"Tailscale-User-Login: {h.USER}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                     "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())

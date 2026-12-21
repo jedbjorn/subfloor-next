@@ -43,7 +43,7 @@ def check(h, project, fresh):
             INSERT INTO run_inputs(id,run_id,body,status)
               VALUES (gen_random_uuid(),'{plan["id"]}','A private steering note','accepted')""")
     fixture = dict(project=pid, other=other, plan=plan, solo=solo, long=long, archive=archive,
-                   build=build, guest=guest, socket=str(h.state / "serve.sock"), host=h.HOST, login=h.USER)
+                   build=build, guest=guest, socket=str(h.state / "proxy-port"), host=h.HOST, login=h.USER)
     subprocess.run(["node", "tests/role_handoff.mjs", str(h.port), json.dumps(fixture)], check=True)
     assert sql(f"SELECT status FROM runs WHERE id='{plan['id']}'") == "complete"
     assert sql(f"SELECT status FROM runs WHERE id='{build['id']}'") == "verified"

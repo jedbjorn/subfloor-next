@@ -1,5 +1,5 @@
-//! The local operator pairs an existing Tailscale identity with the private
-//! Serve socket. No incoming forwarded headers can configure that pairing.
+//! The local operator pairs an existing Tailscale identity with the Serve
+//! proxy port. No incoming forwarded headers can configure that pairing.
 use crate::{
     Api, App, Config,
     auth::{LOCAL, LocalConnection, Operator},
@@ -22,7 +22,7 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{io::AsyncReadExt, sync::Semaphore, time::timeout};
@@ -507,17 +507,55 @@ fn shell_arg(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// Where the search for a free HTTPS port starts when 443 is in use.
-const FIRST_PORT: u16 = 8443;
+/// Where the search for a free HTTPS port starts when 443 is in use: this
+/// app's own number, beside its local ports. Only use counts, never a number.
+const FIRST_PORT: u16 = 39443;
 
-fn binding(status: &Value, host: &str, path: &str, port: u16) -> &'static str {
+static PROXY_PORT: OnceLock<u16> = OnceLock::new();
+
+/// The loopback port Serve proxies to, set once at startup.
+pub fn set_proxy_port(port: u16) {
+    let _ = PROXY_PORT.set(port);
+}
+
+/// The Serve proxy port, once the server listens on it. Outbound guards
+/// refuse it like the main port.
+pub fn proxy_port() -> Option<u16> {
+    PROXY_PORT.get().copied()
+}
+
+/// What this server's own Serve routes point at: its proxy port, and the
+/// private Unix socket earlier versions routed to.
+pub(crate) struct Ours {
+    pub target: String,
+    pub legacy: String,
+}
+
+impl Ours {
+    fn of(app: &App) -> Option<Self> {
+        Some(Self {
+            target: format!("http://127.0.0.1:{}", proxy_port()?),
+            legacy: format!("unix:{}", app.cfg.state.join("serve.sock").display()),
+        })
+    }
+
+    fn owns(&self, status: &Value, host: &str, port: u16) -> bool {
+        matches!(binding(status, host, self, port), "connected" | "legacy")
+    }
+}
+
+fn binding(status: &Value, host: &str, ours: &Ours, port: u16) -> &'static str {
     let listener = format!("{host}:{port}");
     if status["AllowFunnel"][&listener] == true {
         return "public";
     }
     let route = &status["Web"][&listener]["Handlers"]["/"];
-    if route["Proxy"] == path {
+    if route["Proxy"] == ours.target.as_str() {
         return "connected";
+    }
+    // An earlier version's route: rerouting replaces it, --off removes it.
+    if route["Proxy"] == ours.legacy.as_str() {
+        return "legacy";
     }
     let tcp = port.to_string();
     let foreground = status["Foreground"]
@@ -562,9 +600,9 @@ fn listeners(table: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Ports Serve already uses for anything other than this server's socket,
-/// plus `exposed` ports.
-fn used(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Vec<u16> {
+/// Ports Serve already uses for anything other than this server's own
+/// routes, plus `exposed` ports.
+fn used(status: &Value, host: &str, ours: &Ours, exposed: &[u16]) -> Vec<u16> {
     let mut ports: Vec<u16> = std::iter::once(&status["TCP"])
         .chain(
             status["Foreground"]
@@ -575,25 +613,33 @@ fn used(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Vec<u16> {
         .filter_map(Value::as_object)
         .flat_map(|tcp| tcp.keys().filter_map(|p| p.parse().ok()))
         .chain(exposed.iter().copied())
-        .filter(|p| binding(status, host, path, *p) != "connected")
+        .filter(|p| !ours.owns(status, host, *p))
         .collect();
     ports.sort_unstable();
     ports.dedup();
     ports
 }
 
-/// This socket's existing route first, then 443, then the first free port
+/// Ports this server's own routes hold, current or from an earlier version.
+fn owned(status: &Value, host: &str, ours: &Ours) -> Vec<u16> {
+    let mut ports: Vec<u16> = status["Web"]
+        .as_object()
+        .into_iter()
+        .flat_map(|web| web.keys())
+        .filter_map(|listener| listener.strip_prefix(host)?.strip_prefix(':')?.parse().ok())
+        .filter(|p| ours.owns(status, host, *p))
+        .collect();
+    ports.sort_unstable();
+    ports
+}
+
+/// This server's existing route first, then 443, then the first free port
 /// counting up from FIRST_PORT, so the same machine always gets the same answer.
-fn choose(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Option<u16> {
-    let own = status["Web"].as_object().and_then(|web| {
-        web.iter()
-            .filter_map(|(listener, _)| {
-                listener.strip_prefix(host)?.strip_prefix(':')?.parse().ok()
-            })
-            .filter(|p| binding(status, host, path, *p) == "connected")
-            .min_by_key(|p| *p != 443)
-    });
-    let taken = used(status, host, path, exposed);
+fn choose(status: &Value, host: &str, ours: &Ours, exposed: &[u16]) -> Option<u16> {
+    let own = owned(status, host, ours)
+        .into_iter()
+        .min_by_key(|p| *p != 443);
+    let taken = used(status, host, ours, exposed);
     own.or_else(|| {
         std::iter::once(443)
             .chain(FIRST_PORT..=u16::MAX)
@@ -601,38 +647,46 @@ fn choose(status: &Value, host: &str, path: &str, exposed: &[u16]) -> Option<u16
     })
 }
 
-fn command(path: &str, port: u16) -> String {
+fn command(target: &str, port: u16) -> String {
     let https = if port == 443 {
         String::new()
     } else {
         format!("--https={port} ")
     };
-    format!("tailscale serve --bg {https}{}", shell_arg(path))
+    format!("tailscale serve --bg {https}{}", shell_arg(target))
 }
 
 async fn server(app: &App) -> Value {
     let (local, info) = device_status().await;
     let operators = info.as_ref().map_or_else(Vec::new, operator_devices);
     let access = app.access();
-    let path = format!("unix:{}", app.cfg.state.join("serve.sock").display());
+    let ours = Ours::of(app);
     let host = access.host.as_ref().or(local.host.as_ref());
     // Paired: its own port. Unpaired: the port pairing would use now.
     let (mut port, mut bound, mut taken) = (Some(access.port.unwrap_or(443)), "unknown", vec![]);
+    let mut legacy = vec![];
     if let Some(host) = host
+        && let Some(ours) = &ours
         && local.state == "connected"
         && let Ok(info) = tailscale(&["serve", "status", "--json"]).await
     {
         let open = exposed();
         if access.host.is_none() {
-            port = choose(&info, host, &path, &open);
+            port = choose(&info, host, ours, &open);
         }
-        bound = port.map_or("in_use", |p| binding(&info, host, &path, p));
-        taken = used(&info, host, &path, &open);
+        bound = port.map_or("in_use", |p| binding(&info, host, ours, p));
+        taken = used(&info, host, ours, &open);
+        // Routes of this server other than the current one, for --off to remove.
+        legacy = owned(&info, host, ours)
+            .into_iter()
+            .filter(|p| Some(*p) != port || bound == "legacy")
+            .collect();
     }
+    let target = ours.as_ref().map(|o| o.target.clone());
     json!({"device":local,"access":access,"managed":app.cfg.tailnet_host.is_some(),"operators":operators,
-        "binding":bound,"route":path,"port":port,"used":taken,
+        "binding":bound,"route":target,"port":port,"used":taken,"legacy":legacy,
         "address":host.zip(port).map(|(h, p)| address(h, p)),
-        "command":command(&path, port.unwrap_or(443))})
+        "command":target.map(|t| command(&t, port.unwrap_or(443)))})
 }
 
 static CHECKS: Semaphore = Semaphore::const_new(2);
@@ -782,13 +836,42 @@ async fn pair(
     }
     let access = app.access();
     if req.enable {
-        if access.host.is_some() {
-            return Err(conflict("Disable the current pairing first."));
+        let named = !req.login.is_empty();
+        let port = req.port.unwrap_or(443);
+        if port == 0 {
+            return Err(bad("Use an HTTPS port from 1 to 65535."));
+        }
+        if let Some(ours) = Ours::of(&app)
+            && let Ok(info) = tailscale(&["serve", "status", "--json"]).await
+            && used(&info, &req.host, &ours, &exposed()).contains(&port)
+        {
+            return Err(conflict("That HTTPS port already serves something else."));
+        }
+        if let Some(paired) = access.host.clone() {
+            // The same pairing on another port moves it; anything else is a new pairing.
+            let owner = if named { req.login.as_str() } else { LOCAL };
+            if paired != req.host || access.owner != owner || access.operators != req.operators {
+                return Err(conflict("Disable the current pairing first."));
+            }
+            if device().await.host.as_deref() != Some(&req.host) {
+                return Err(conflict(
+                    "Check the signed-in Tailscale device and reload Connections.",
+                ));
+            }
+            return save(
+                &app,
+                Access {
+                    port: (port != 443).then_some(port),
+                    ..access
+                },
+                Some(&paired),
+                true,
+            )
+            .await;
         }
         // A tagged device has no user login, so the local owner names one.
         // Only a tag:sf-server machine may give operator-tagged devices access.
         let current = device().await;
-        let named = !req.login.is_empty();
         let owner = match current.login.as_deref() {
             _ if !named => req.operators,
             Some(login) => login == req.login,
@@ -816,41 +899,34 @@ async fn pair(
                 "This Tailscale login already has a separate invitation or membership.",
             ));
         }
-        let port = req.port.unwrap_or(443);
-        if port == 0 {
-            return Err(bad("Use an HTTPS port from 1 to 65535."));
-        }
-        let path = format!("unix:{}", app.cfg.state.join("serve.sock").display());
-        if let Ok(info) = tailscale(&["serve", "status", "--json"]).await
-            && used(&info, &req.host, &path, &exposed()).contains(&port)
-        {
-            return Err(conflict("That HTTPS port already serves something else."));
-        }
-        Access {
+        let access = Access {
             owner: if named { req.login } else { LOCAL.to_owned() },
             host: Some(req.host),
             port: (port != 443).then_some(port),
             operators: req.operators,
-        }
-        .set(&app, None)
+        };
+        save(&app, access, None, true).await
     } else {
         if access.host.as_deref() != Some(&req.host) {
             return Err(conflict("The current pairing changed."));
         }
-        Access {
+        let access = Access {
             owner: app.cfg.owner.clone(),
             host: None,
             port: None,
             operators: false,
-        }
-        .set(&app, Some(&req.host))
+        };
+        save(&app, access, Some(&req.host), false).await
     }
-    .map_err(|_| {
+}
+
+async fn save(app: &App, access: Access, previous: Option<&str>, enabled: bool) -> Api {
+    access.set(app, previous).map_err(|_| {
         conflict("Unable to save remote access. Refresh and check private state permissions.")
     })?;
     app.access_changed();
-    crate::maintenance::events::pairing_changed(&app).await?;
-    Ok(Json(json!({"enabled":req.enable})))
+    crate::maintenance::events::pairing_changed(app).await?;
+    Ok(Json(json!({"enabled":enabled})))
 }
 
 #[derive(Deserialize)]
@@ -915,11 +991,19 @@ async fn open(
 
 #[cfg(test)]
 mod tests {
-    use super::{choose, claude_expiry, listeners, logins, used};
+    use super::{Ours, binding, choose, claude_expiry, listeners, logins, owned, used};
     use serde_json::json;
 
-    const SOCK: &str = "unix:/state/serve.sock";
+    const SOCK: &str = "http://127.0.0.1:39172";
+    const OLD: &str = "unix:/state/serve.sock";
     const HOST: &str = "box.example.ts.net";
+
+    fn ours() -> Ours {
+        Ours {
+            target: SOCK.into(),
+            legacy: OLD.into(),
+        }
+    }
 
     fn web(routes: &[(u16, &str)]) -> serde_json::Value {
         let tcp: serde_json::Map<_, _> = routes
@@ -941,19 +1025,32 @@ mod tests {
     #[test]
     fn serve_port_is_443_when_free_then_the_next_free_one_upward() {
         let other = "http://127.0.0.1:3000";
-        assert_eq!(choose(&json!({}), HOST, SOCK, &[]), Some(443));
-        assert_eq!(choose(&web(&[(8804, other)]), HOST, SOCK, &[]), Some(443));
-        let taken = web(&[(443, other), (8443, other), (8804, other)]);
-        assert_eq!(choose(&taken, HOST, SOCK, &[]), Some(8444));
-        assert_eq!(choose(&taken, HOST, SOCK, &[8444, 8445]), Some(8446));
-        assert_eq!(used(&taken, HOST, SOCK, &[22]), [22, 443, 8443, 8804]);
+        assert_eq!(choose(&json!({}), HOST, &ours(), &[]), Some(443));
+        assert_eq!(choose(&web(&[(8804, other)]), HOST, &ours(), &[]), Some(443));
+        // 443 in use: the first free port from 39443. A port is skipped only
+        // because something uses it.
+        assert_eq!(choose(&web(&[(443, other)]), HOST, &ours(), &[]), Some(39443));
+        assert_eq!(choose(&json!({}), HOST, &ours(), &[443]), Some(39443));
+        let taken = web(&[(443, other), (39443, other), (8804, other)]);
+        assert_eq!(choose(&taken, HOST, &ours(), &[]), Some(39444));
+        assert_eq!(choose(&taken, HOST, &ours(), &[39444, 39445]), Some(39446));
+        assert_eq!(used(&taken, HOST, &ours(), &[22]), [22, 443, 8804, 39443]);
         // Its own route is found again on any port and is never "used".
         let own = web(&[(443, other), (9000, SOCK)]);
-        assert_eq!(choose(&own, HOST, SOCK, &[]), Some(9000));
-        assert_eq!(used(&own, HOST, SOCK, &[]), [443]);
+        assert_eq!(choose(&own, HOST, &ours(), &[]), Some(9000));
+        assert_eq!(used(&own, HOST, &ours(), &[]), [443]);
         // A foreground `tailscale serve` session holds its port too.
-        let foreground = json!({"TCP":{"443":{"HTTPS":true}},"Foreground":{"s":{"TCP":{"8443":{"HTTPS":true}}}}});
-        assert_eq!(choose(&foreground, HOST, SOCK, &[]), Some(8444));
+        let foreground = json!({"TCP":{"443":{"HTTPS":true}},"Foreground":{"s":{"TCP":{"39443":{"HTTPS":true}}}}});
+        assert_eq!(choose(&foreground, HOST, &ours(), &[]), Some(39444));
+        // An earlier version's socket route is still this server's own: it is
+        // found again, never "used", and reported apart from the current target.
+        let old = web(&[(443, other), (39500, OLD)]);
+        assert_eq!(choose(&old, HOST, &ours(), &[]), Some(39500));
+        assert_eq!(binding(&old, HOST, &ours(), 39500), "legacy");
+        assert_eq!(used(&old, HOST, &ours(), &[]), [443]);
+        let both = web(&[(39443, SOCK), (39500, OLD)]);
+        assert_eq!(owned(&both, HOST, &ours()), [39443, 39500]);
+        assert_eq!(binding(&both, HOST, &ours(), 39443), "connected");
     }
 
     #[test]

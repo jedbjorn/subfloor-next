@@ -300,6 +300,7 @@ fn daemon_ports() -> Vec<u16> {
     if live != 0 {
         ports.push(live);
     }
+    ports.extend(crate::connections::proxy_port());
     if let Some(p) = std::env::var("SF_PORT")
         .ok()
         .and_then(|p| p.trim().parse::<u16>().ok())
@@ -354,6 +355,7 @@ impl Policy {
         matches!(host, Host::Ip(IpAddr::V4(ip)) if *ip == Ipv4Addr::LOCALHOST)
             && self.loopback.contains(&port)
             && port != live
+            && Some(port) != crate::connections::proxy_port()
     }
 
     /// The port is one of `standard`, or the hook admits it on 127.0.0.1.

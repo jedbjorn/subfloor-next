@@ -710,8 +710,14 @@ fn json_reply(status: StatusCode, body: Value) -> Response {
 }
 
 /// HTTPS or a literal loopback http base (the vault's own rule), and never
-/// the daemon's own listener on any loopback address.
+/// the daemon's own listeners (its port and its Serve proxy port) on any
+/// loopback address.
 pub(super) fn safe_base(raw: &str, daemon_port: u16) -> bool {
+    let ours = [Some(daemon_port), crate::connections::proxy_port()];
+    safe_base_of(raw, &ours.into_iter().flatten().collect::<Vec<_>>())
+}
+
+fn safe_base_of(raw: &str, daemon_ports: &[u16]) -> bool {
     if !crate::runner::opencode::endpoint(raw) {
         return false;
     }
@@ -732,7 +738,10 @@ pub(super) fn safe_base(raw: &str, daemon_port: u16) -> bool {
         }
         Err(_) => host.is_empty() || host == "localhost" || host.ends_with(".localhost"),
     };
-    !(local && url.port_or_known_default() == Some(daemon_port))
+    !(local
+        && url
+            .port_or_known_default()
+            .is_some_and(|p| daemon_ports.contains(&p)))
 }
 
 enum Matched {
