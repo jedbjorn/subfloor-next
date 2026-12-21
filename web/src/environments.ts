@@ -31,11 +31,17 @@ export type TestBox = {
   holder: null | { other: true; minutes_left: number } |
     { other?: undefined; role: string; title: string; why: string; minutes_left: number; project?: string; login?: string }
   waiting: number
-  cleanup: { result: 'clean' | 'left' | 'credentials' | 'unreachable' | 'accepted'; at: number } | null
-  look: null | { reason: 'changes' | 'credentials' | 'unreachable'; residue?: string[]; more?: number
-    credentials?: string[]; note?: string | null; at?: number }
+  cleanup: { result: keyof typeof cleanupWords; at: number } | null
+  look: null | { reason: keyof typeof lookWords; residue?: string[]; more?: number
+    credentials?: string[]; note?: string | null; operation?: string; at?: number }
   revision: number
   account?: string
+  /** Snapshot boxes only: last seen power and the image a take starts from. */
+  power?: keyof typeof powerWords
+  images?: { kind: 'fresh'; gen: number | null; since: number | null }[]
+  /** Owner only: the VM and the adopted snapshot kept for recovery. */
+  vm?: string
+  recovery?: string | null
 }
 
 export const boxModes = { rolling: 'Rolling', snapshots: 'Snapshots' } as const
@@ -51,9 +57,14 @@ export function boxState(box: TestBox) {
 }
 
 const cleanupWords = { clean: 'Last cleanup passed', left: 'Last run left changes', credentials: 'Saved credentials found',
-  unreachable: 'Could not check after the last run', accepted: 'Accepted as normal' } as const
+  unreachable: 'Could not check after the last run', accepted: 'Accepted as normal', reset: 'Reset to its image',
+  unknown: 'Reset outcome unknown', reset_failed: 'Reset refused', no_answer: 'No answer after a reset' } as const
 export const lookWords = { changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
-  unreachable: 'The host could not check the box after a run.' } as const
+  unreachable: 'The host could not check the box after a run.', unknown: 'The host could not confirm the last reset.',
+  reset_failed: 'The last reset was refused.', no_answer: 'The box did not answer after a reset.' } as const
+export const powerWords = { off: 'Off', running: 'On', paused: 'Paused', unknown: 'Power unknown' } as const
+/** Reasons a snapshot box waits for the owner's Reset now. */
+export const resetReasons = ['unknown', 'reset_failed', 'no_answer'] as const
 
 export function ago(seconds: number, now: number) {
   const minutes = Math.max(0, Math.round((now / 1000 - seconds) / 60))
@@ -62,6 +73,18 @@ export function ago(seconds: number, now: number) {
 
 export function boxCleanup(box: TestBox, now: number) {
   return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) + ' ago' : ''
+}
+
+/** The images line of a snapshot box, e.g. "Fresh 3 h". */
+export function boxImages(box: TestBox, now: number) {
+  return (box.images ?? []).filter(i => i.since != null)
+    .map(i => ({ fresh: 'Fresh' }[i.kind] + ' ' + ago(i.since!, now))).join(' · ')
+}
+
+/** Dev runner hints and actions apply to a test box only when it is also used for dev. */
+export function forDev(m: Machine & { runner?: string; selected?: number; active?: boolean; has_runner?: boolean }) {
+  if (!m.box) return true
+  return Boolean(m.observation?.runner || m.runner || m.selected || m.active || (m.has_runner && m.kind !== 'local'))
 }
 type SetupTest = {
   status: 'passed' | 'failed' | 'unknown'; checked_at: string; machine_revision: number
