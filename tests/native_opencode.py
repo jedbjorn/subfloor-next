@@ -42,6 +42,10 @@ BRAVE = "BSA-test-native-brave-1f3e5d"
 REFUSED = "That address is not on the public internet."
 RESEARCH = []
 PORTS = {}
+# The daemon's lead tools, as OpenCode names a config MCP server's tools.
+LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result"}
+LEAD = "Look up how jobs work, then research what example.com is for."
+LONG = "Wait for the slow research to finish."
 
 
 def check(*, questions=False):
@@ -73,9 +77,12 @@ def check(*, questions=False):
         for path in files:
             args.extend(["--ro-bind", ROOT/path, "/app/"+path])
         script = "tests/native_oc_questions.py" if questions else "tests/native_opencode.py"
+        long_call = bool(os.environ.get("SF_TEST_LONG_CALL"))
+        if long_call:
+            args.extend(["--setenv", "SF_TEST_LONG_CALL", "1"])
         args.extend(["--chdir", "/app", "--", "python3", "-B", script, "--inside"])
         # The rate-limit turn waits out OpenCode's ~90 s of retries.
-        subprocess.run(args, check=True, timeout=150 if questions else 420)
+        subprocess.run(args, check=True, timeout=150 if questions else 900 if long_call else 540)
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -97,6 +104,8 @@ class Provider(BaseHTTPRequestHandler):
                 ("write", {"path": "/workspace/opencode.json", "content": "blocked"}),
                 ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a + b"}),
             ]
+        elif LEAD in history or LONG in history:
+            return self.lead(messages)
         elif NEXT in history:
             tools = [
                 ("read", {"path": "/workspace/script"}),
@@ -108,6 +117,26 @@ class Provider(BaseHTTPRequestHandler):
         else:
             tools = []
         return tools, answer
+
+    def lead(self, messages):
+        """A lead calling the daemon's tools: the manual, then research and
+        its result. LONG holds research_result for its full 240 seconds."""
+        results = [str(m["content"]) for m in messages if m["role"] == "tool"]
+
+        def number(i):
+            try:
+                return json.loads(results[i].split("\n", 1)[0])["number"]
+            except (IndexError, ValueError, KeyError, TypeError):
+                return None
+
+        if LONG in str(messages):
+            plan = [("subfloor_research", {"question": "SLOW What does the slow page say?"}),
+                    ("subfloor_research_result", {"id": str(number(0)), "wait_seconds": 240})]
+        else:
+            plan = [("subfloor_subfloor_docs", {"query": "jobs"}),
+                    ("subfloor_research", {"question": "What is example.com for?"}),
+                    ("subfloor_research_result", {"id": str(number(1)), "wait_seconds": 60})]
+        return plan, "Lead tools used."
 
     def reply(self, status, body, headers=()):
         self.send_response(status)
@@ -194,7 +223,11 @@ class Provider(BaseHTTPRequestHandler):
         RESEARCH.append({"tools": tools, "messages": messages})
         assert data["model"] == "deepseek-flash" and data["stream"] is True
         called = [c for m in messages if m["role"] == "assistant" for c in m.get("tool_calls") or []]
-        if tools == ["webfetch", "websearch"]:
+        if "SLOW" in str(messages):
+            # Outlasts the lead's longest research_result wait.
+            time.sleep(250)
+            plan, answer = [], "The slow page is for testing."
+        elif tools == ["webfetch", "websearch"]:
             plan = [("webfetch", {"url": f"http://127.0.0.1:{PORTS['daemon']}/api/state", "format": "markdown"}),
                     ("webfetch", {"url": "https://example.com/", "format": "markdown"}),
                     ("websearch", {"query": "latest stable rust release"})]
@@ -317,7 +350,8 @@ def exercise(h, repo):
     assert second["answer"].startswith("It subtracts.")
     assert h.sql(f"select count(distinct session_id) from runs where conversation_id='{cid}'")=="1"
     assert len(CALLS)==8 and all(str(CALLS[3]["messages"]).count(s)==1 for s in (FIRST,CORRECT,AGAIN,NEXT,"Subfloor. Role"))
-    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question"}
+    # The resumed session reconnected the daemon's tools before its prompt.
+    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question"} | LEAD_TOOLS
     reads=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert "a - b" in reads[0] and "permission.rejected" in reads[1] and "error" in reads[2] and "error" in reads[3],reads
     build = h.wait_for(turn("build", BUILD),"verified")
@@ -327,7 +361,7 @@ def exercise(h, repo):
     assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==875 and usage["output_tokens"]==63,usage
     assert KEY not in str(h.request("models")) and KEY not in str(h.request("state"))
     tools = {t["function"]["name"] for t in CALLS[-1]["tools"]}
-    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit","question"},tools
+    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit","question"} | LEAD_TOOLS,tools
     writes=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert all("permission.rejected" in w for w in writes[1:5]), writes
     assert not list((h.state/"runner-scratch").iterdir())
@@ -351,6 +385,18 @@ def opencode_processes():
 
 def environ(proc):
     return dict(line.split(b"=", 1) for line in (proc/"environ").read_bytes().split(b"\0") if b"=" in line)
+
+
+def replay_tools(h, token):
+    """The lead-tools token sent straight to the key proxy's lead route."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect(str(h.state/"vault-proxy.sock"))
+        body = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+        sock.sendall(b"POST /subfloor/mcp HTTP/1.1\r\nHost: 127.0.0.1:4319\r\nAuthorization: Bearer " +
+                     token + b"\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode() +
+                     b"\r\nConnection: close\r\n\r\n" + body)
+        return int(sock.recv(64).split()[1])
 
 
 def replay(h, token):
@@ -401,6 +447,8 @@ def vault_checks(h, repo):
     env, fwd = environ(procs["opencode"]), environ(procs["forward"])
     token = env[b"SF_PROXY_TOKEN"]
     assert token.startswith(b"sfp_") and len(token) == 47 and fwd[b"SF_PROXY_TOKEN"] == token
+    tools_token = env[b"SF_TOOLS_TOKEN"]
+    assert tools_token.startswith(b"sfl_") and len(tools_token) == 47 and replay_tools(h, tools_token) == 200
     assert b"SF_OPENCODE_KEY" not in env and not any(KEY.encode() in v for v in [*env.values(), *fwd.values()])
     assert not {b"SF_STATE", b"SF_DATABASE_URL", b"OPENAI_API_KEY"} & set(env)
     configs = list((h.state/"runner-scratch").glob("*/opencode.json"))
@@ -409,7 +457,11 @@ def vault_checks(h, repo):
     config = json.loads(raw)
     assert config["providers"]["demo"]["settings"] == {"apiKey": "{env:SF_PROXY_TOKEN}",
                                                        "baseURL": "http://127.0.0.1:4319/demo"}
-    assert KEY not in raw and "sfp_" not in raw and str(h.port) not in raw
+    assert KEY not in raw and "sfp_" not in raw and "sfl_" not in raw and str(h.port) not in raw
+    assert config["mcp"]["servers"]["subfloor"] == {
+        "type": "remote", "url": "http://127.0.0.1:4319/subfloor/mcp",
+        "headers": {"Authorization": "Bearer {env:SF_TOOLS_TOKEN}"}, "codemode": False,
+        "timeout": {"execution": 300000}}, config["mcp"]
     # Only `lo` in the sandbox's own network namespace.
     netdev = (procs["opencode"]/"net/dev").read_text().splitlines()[2:]
     assert [line.split(":")[0].strip() for line in netdev] == ["lo"], netdev
@@ -421,8 +473,8 @@ def vault_checks(h, repo):
     streamed = h.wait_for(held, "complete")
     assert streamed["answer"] == FIRST_PART + " by region."
     until = time.monotonic() + 5
-    while replay(h, token) != 401:
-        assert time.monotonic() < until, "the run token outlived its run"
+    while replay(h, token) != 401 or replay_tools(h, tools_token) != 401:
+        assert time.monotonic() < until, "a run token outlived its run"
         time.sleep(.1)
     print("✓ OpenCode held only the run token and the forwarder URL, had only lo, streamed incrementally; the token died with the run")
 
@@ -559,7 +611,8 @@ def inside(provider=Provider, run_checks=exercise):
         origin = f"http://127.0.0.1:{server.server_port}"
         PORTS["provider"] = origin
         h.env = dict(os.environ, SF_STATE=str(h.state), SF_PORT=str(h.port), SF_OPENCODE="/h/opencode",
-                     SF_TIMEOUT="25" if provider is not Provider else "120", OPENAI_API_KEY="ignored-test-key",
+                     SF_TIMEOUT="25" if provider is not Provider else "420" if os.environ.get("SF_TEST_LONG_CALL") else "120",
+                     OPENAI_API_KEY="ignored-test-key",
                      SF_VAULT_UPSTREAM_OPENAI=origin, SF_VAULT_UPSTREAM_ANTHROPIC=origin)
         if provider is not Provider:
             home = Path("/tmp/fixture-codex-home")
@@ -580,10 +633,50 @@ def inside(provider=Provider, run_checks=exercise):
             server.shutdown()
 
 
+def lead_checks(h):
+    """An OpenCode lead calls subfloor_docs, research and research_result
+    on the installed binary, over the key proxy's lead route."""
+    project = h.request("state")["projects"][0]
+    selection = {"provider": "opencode", "model": "demo/"+MODEL, "workload": "question"}
+
+    def turn(prompt):
+        return h.request("projects/"+project["id"]+"/runs", {"kind": "ask", "prompt": prompt, "selection": selection})
+
+    before = len(CALLS)
+    started = turn(LEAD)
+    row = h.wait_for(started, "complete", timeout=150)
+    assert row["answer"] == "Lead tools used.", row
+    offered = {t["function"]["name"] for t in CALLS[before]["tools"]}
+    assert LEAD_TOOLS <= offered and not offered & {"webfetch", "websearch", "execute"}, offered
+    results = [str(m["content"]) for m in CALLS[-1]["messages"] if m["role"] == "tool"]
+    assert len(results) == 3, results
+    assert "jobs.html#" in results[0] and "Subfloor" in results[0], results[0]
+    head = json.loads(results[1].split("\n", 1)[0])
+    final = json.loads(results[2].split("\n", 1)[0])
+    assert final["id"] == head["id"] and final["status"] == "complete", results[2]
+    assert "<untrusted-research-output>" in results[2] and "Example Domain" in results[2], results[2]
+    runs = [r for r in h.request("research")["runs"] if r["parent_run_id"] == started["id"]]
+    assert [r["number"] for r in runs] == [head["number"]] and runs[0]["status"] == "complete", runs
+    assert [r["number"] for r in row["research"]] == [head["number"]], row["research"]
+    print("✓ Installed OpenCode lead called subfloor_docs, research and research_result over the key proxy's "
+          "lead route; the report came back wrapped as untrusted research output")
+
+    if os.environ.get("SF_TEST_LONG_CALL"):
+        begun = time.monotonic()
+        started = turn(LONG)
+        row = h.wait_for(started, "complete", timeout=420)
+        took = time.monotonic() - begun
+        results = [str(m["content"]) for m in CALLS[-1]["messages"] if m["role"] == "tool"]
+        assert len(results) == 2 and json.loads(results[1].split("\n", 1)[0])["status"] == "running", results
+        assert took >= 240, took
+        print(f"✓ Installed OpenCode waited {took:.0f} s for one research_result call held 240 s")
+
+
 def full(h, repo):
     exercise(h, repo)
     vault_checks(h, repo)
     research_checks(h)
+    lead_checks(h)
 
 
 if __name__=="__main__":
