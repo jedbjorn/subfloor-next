@@ -240,7 +240,9 @@ async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<
         .execute(&app.db)
         .await?;
     let Some(next) = plan.adopt else {
-        if listing.0.as_deref() == Some("unreachable") {
+        // Keep only a refusal of the pinned version itself: nothing newer replaced it.
+        let pinned = listing.1.as_deref() == Some(&current.version.to_string());
+        if listing.0.is_some() && (listing.0.as_deref() == Some("unreachable") || !pinned) {
             set_problem(app, c, None).await;
         }
         return Ok(());

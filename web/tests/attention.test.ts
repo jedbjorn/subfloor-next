@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { highest, levelLabels, projectLevel, rollup, type AttentionItem } from '../src/attention.ts'
+import { highest, levelLabels, projectLevel, rollup, serverLabel, type AttentionItem } from '../src/attention.ts'
 
 test('the highest level wins and nothing is neutral', () => {
   assert.equal(highest(), 'none')
@@ -62,4 +62,14 @@ test('project tokens stay with their project, out of Global settings', () => {
   assert.deepEqual(result.areas, { connections: 'none', vault: 'none', research: 'none' })
   assert.deepEqual(result.projectSettings, { a: 'red' })
   assert.equal(result.drawer, 'red')
+})
+
+test('the Server badge names what needs a look', () => {
+  const item = (source: string, level: 'amber' | 'red'): AttentionItem => ({ area: 'server', source, level })
+  assert.equal(serverLabel([item('test-box-changes', 'red')]), 'Test box needs a look')
+  assert.equal(serverLabel([item('addon-update', 'amber')]), 'Add-on needs a look')
+  assert.equal(serverLabel([item('addon-download', 'amber'), item('test-box-reset', 'red')]), 'Server needs a look')
+  const rolled = rollup({}, [item('addon-install', 'amber')])
+  assert.equal(rolled.server, 'amber')
+  assert.equal(rolled.settings, 'none')
 })

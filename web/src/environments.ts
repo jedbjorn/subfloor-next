@@ -18,11 +18,21 @@ export type Snapshot = {
     available: boolean | null; runner: boolean; live_drive?: boolean; named_checks?: boolean; tools: string[]; detail: string
     runner_version?: string; pack_versions?: Record<string, number>; revit_years?: string[]
     setup_test?: boolean; test_packs?: string[]
+    components?: Record<string, { version: string | null; desktop: string; elevated: boolean }>
   } | null
+}
+/** A program the host installs and keeps current on this machine, as one fixed line. */
+export type ComponentLine = {
+  id: string; name: string; program: string; pack: string; installed: string | null; pinned: string | null
+  label: string; level: 'good' | 'warn' | 'accent'; message: string
+  /** Owner only: a newer minor or major release waiting for Use, and the pin's revision. */
+  newer?: string | null; revision?: number
+  /** Owner only: a download problem the line does not already say. */
+  download?: string
 }
 export type Machine = Snapshot & {
   id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number
-  paused: boolean; pause_note: string; box?: TestBox
+  paused: boolean; pause_note: string; box?: TestBox; components?: ComponentLine[]
 }
 /** A machine agents install onto and test on. Holder detail follows the privacy rule. */
 export type TestBox = {

@@ -176,11 +176,17 @@ fn line(
         };
         (label, "warn", message)
     };
-    let mut line = json!({"id": c.id, "name": c.name, "program": c.id, "installed": installed,
+    let mut line = json!({"id": c.id, "name": c.name, "program": c.id, "pack": c.pack, "installed": installed,
         "pinned": pinned, "label": label, "level": level, "message": message});
     if owner && let Some(s) = state {
         line["revision"] = json!(s.revision);
         line["newer"] = json!(s.newer);
+        // A refused or unreachable download the machine line does not already say.
+        if let Some(problem) = s.problem.as_deref().map(problem_code_message)
+            && problem != message
+        {
+            line["download"] = json!(problem);
+        }
     }
     line
 }
@@ -217,16 +223,16 @@ pub async fn annotate(app: &App, machines: &mut Value, owner: bool) -> sqlx::Res
 /// download problem, a machine whose install was refused or failed.
 pub async fn attention(app: &App) -> sqlx::Result<Vec<&'static str>> {
     let (held, problem, install) = sqlx::query_as::<_, (bool, bool, bool)>(
-        "WITH windows AS (SELECT id,platform,observation FROM dev_machines WHERE runner<>'' OR kind='local'),
+        "WITH paired AS (SELECT id,platform,observation FROM dev_machines WHERE runner<>''),
          latest AS (SELECT DISTINCT ON (machine_id,component) machine_id,component,version,outcome
                     FROM component_installs ORDER BY machine_id,component,id DESC)
          SELECT
            EXISTS(SELECT FROM component_listings l JOIN component_pins p USING (component,platform)
                   WHERE p.state='current' AND l.newer IS NOT NULL
-                    AND EXISTS(SELECT FROM windows w WHERE w.platform=l.platform)),
+                    AND EXISTS(SELECT FROM paired w WHERE w.platform=l.platform)),
            EXISTS(SELECT FROM component_listings l
-                  WHERE l.problem IS NOT NULL AND EXISTS(SELECT FROM windows w WHERE w.platform=l.platform)),
-           EXISTS(SELECT FROM latest a JOIN windows w ON w.id=a.machine_id
+                  WHERE l.problem IS NOT NULL AND EXISTS(SELECT FROM paired w WHERE w.platform=l.platform)),
+           EXISTS(SELECT FROM latest a JOIN paired w ON w.id=a.machine_id
                   JOIN component_pins p ON p.component=a.component AND p.platform=w.platform AND p.state='current'
                   WHERE a.version=p.version AND a.outcome NOT IN ('installed','busy')
                     AND w.observation->'components'->a.component->>'version' IS DISTINCT FROM p.version)",
@@ -377,6 +383,11 @@ mod tests {
         let unreachable = State_ { problem: Some("unreachable".into()), ..state };
         let offline = line(c, &json!({}), Some(&unreachable), None, false, true);
         assert_eq!(offline["message"], UNREACHABLE);
+        assert!(offline.get("download").is_none());
+        let current = line(c, &seen("0.5.1", "ready", false), Some(&unreachable), None, false, true);
+        assert_eq!((current["label"].as_str(), current["download"].as_str()), (Some("Ready"), Some(UNREACHABLE)));
+        let member = line(c, &seen("0.5.1", "ready", false), Some(&unreachable), None, false, false);
+        assert!(member.get("download").is_none());
         let busy = line(c, &json!({}), Some(&unreachable), None, true, true);
         assert_eq!(busy["message"], INSTALLING);
     }
