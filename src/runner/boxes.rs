@@ -48,6 +48,15 @@ pub async fn status() -> Result<Value> {
 /// Whether the tailnet still offers this device as a test box. One fixed
 /// sentence for each refusal.
 pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
+    if !tagged(overview, address)? {
+        return Err("The test box is offline.");
+    }
+    Ok(())
+}
+
+/// The same checks without requiring the device to be online, for a VM that
+/// is powered off between runs. Ok(online) when the device qualifies.
+pub fn tagged(overview: &Value, address: &str) -> Result<bool, &'static str> {
     if overview["BackendState"] != "Running" {
         return Err("Connect the server to Tailscale first.");
     }
@@ -78,10 +87,7 @@ pub fn device(overview: &Value, address: &str) -> Result<(), &'static str> {
     {
         return Err("The device must carry tag:sf-test.");
     }
-    if peer["Online"].as_bool() != Some(true) {
-        return Err("The test box is offline.");
-    }
-    Ok(())
+    Ok(peer["Online"].as_bool() == Some(true))
 }
 
 /// Quote one argument for the box's POSIX login shell.

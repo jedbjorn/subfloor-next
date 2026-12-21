@@ -146,16 +146,17 @@ fn research_items(not_ready: bool) -> Vec<Item> {
 }
 
 /// One red item per test box that needs a look: changes left after a run,
-/// saved credentials, or a box the host could not check.
+/// saved credentials, a box the host could not check, or a snapshot box
+/// whose reset stopped or has an unknown outcome.
 fn box_items(reasons: &[String]) -> Vec<Item> {
     reasons
         .iter()
         .map(|reason| Item {
             area: "server",
-            source: if reason == "credentials" {
-                "test-box-credentials"
-            } else {
-                "test-box-changes"
+            source: match reason.as_str() {
+                "credentials" => "test-box-credentials",
+                "unknown" | "reset_failed" | "no_answer" => "test-box-reset",
+                _ => "test-box-changes",
             },
             level: Level::Red,
             until: None,
@@ -341,13 +342,22 @@ mod tests {
 
     #[test]
     fn test_boxes_needing_a_look_are_red() {
-        let reasons = ["changes", "credentials", "unreachable"].map(String::from);
+        let reasons = [
+            "changes",
+            "credentials",
+            "unreachable",
+            "unknown",
+            "reset_failed",
+        ]
+        .map(String::from);
         assert_eq!(
             levels(&box_items(&reasons)),
             vec![
                 ("server", "test-box-changes", Level::Red),
                 ("server", "test-box-credentials", Level::Red),
-                ("server", "test-box-changes", Level::Red)
+                ("server", "test-box-changes", Level::Red),
+                ("server", "test-box-reset", Level::Red),
+                ("server", "test-box-reset", Level::Red)
             ]
         );
         assert!(box_items(&[]).is_empty());

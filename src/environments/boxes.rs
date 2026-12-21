@@ -2,8 +2,10 @@
 //! marks a machine as a test box once. The host holds every lease, runs every
 //! command and checks the cleanup. Agents use `sc box` and never see an
 //! address, account, key or the transport.
+pub(crate) mod exclusion;
 pub(crate) mod lease;
 mod rules;
+mod snapshot;
 
 pub(crate) use lease::{driver, heartbeat};
 use rules::{Viewer, may_take};
@@ -16,8 +18,8 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Extension, Path, State},
-    routing::post,
+    extract::{Extension, Path, Query, State},
+    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,10 +34,16 @@ pub fn routes() -> Router<App> {
             post(force_release),
         )
         .route("/api/machines/{machine}/test-box/accept", post(accept))
+        .route("/api/machines/{machine}/test-box/reset", post(reset))
+        .route("/api/machines/{machine}/test-box/vms", get(vms))
+        .route("/api/machines/{machine}/test-box/snapshots", get(snapshots))
 }
 
 /// Guidance for a DEV lead whose project has a test box attached.
-pub const GUIDANCE: &str = "A test box is attached to this project: a disposable Linux machine for install and system tests. Take it with sc box take --why \"one line\" [--for 45m]; it waits in a fair queue and prints when the box is yours. sc box put copies this checkout's current files (no .git) to ~/work on the box and prints the path. sc box run [--timeout SECONDS] -- COMMAND ARGS runs one command there as the box account with sudo available and returns its output and exit code. If the connection drops mid-command the result is reported as uncertain: check the box before doing anything again, never assume it ran or failed. sc box extend 30m adds time; sc box list shows the boxes. This box is rolling: it is not reset between runs. Undo everything you create (packages, services, users, files, ports, containers, cron entries, tailscale serve routes). Never store credentials, keys or tokens on it. Release it with sc box release before you finish; the host then compares the box with how you found it and gives any leftovers back to you once.\n";
+pub const GUIDANCE: &str = "A test box is attached to this project: a disposable Linux machine for install and system tests. Take it with sc box take [fresh] --why \"one line\" [--for 45m]; it waits in a fair queue and prints when the box is yours. sc box put sends this checkout to ~/work on the box as a git repository: HEAD with its history, plus one commit with your uncommitted changes; it prints the path. sc box run [--timeout SECONDS] -- COMMAND ARGS runs one command there as the box account with sudo available and returns its output and exit code. If the connection drops mid-command the result is reported as uncertain: check the box before doing anything again, never assume it ran or failed. sc box extend 30m adds time; sc box list shows each box and its mode. A snapshot box starts from its Fresh image (the OS, no project dependencies, no credentials) and is reset to it when you release it. A rolling box is not reset: undo everything you create (packages, services, users, files, ports, containers, cron entries, tailscale serve routes); the host compares it with how you found it and gives any leftovers back to you once. Never store credentials, keys or tokens on any box. Release it with sc box release before you finish.\n";
+
+/// The answer to `sc box take ready` until slice 3 builds Ready images.
+const READY: &str = "The Ready image is not built yet. Use sc box take fresh.";
 
 /// What a releasing agent reads when the host finds changes.
 const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. Whatever is still there after that goes to the owner for review.";
@@ -61,6 +69,11 @@ struct Row {
     minutes_left: i64,
     run_id: Option<Uuid>,
     waiting: i64,
+    domain: Option<String>,
+    power: Option<String>,
+    fresh_gen: Option<i32>,
+    fresh_since: Option<i64>,
+    recovery: Option<String>,
 }
 
 async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
@@ -70,8 +83,12 @@ async fn rows(app: &App, project: Option<Uuid>) -> sqlx::Result<Vec<Row>> {
             coalesce(l.role,'') AS role,coalesce(c.title,'') AS title,coalesce(l.login,'') AS login,
             coalesce(l.why,'') AS why,
             coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint AS minutes_left,
-            l.run_id,(SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id) AS waiting
-         FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
+            l.run_id,(SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id) AS waiting,
+            b.domain,b.power,f.gen AS fresh_gen,extract(epoch FROM f.os_checked_at)::bigint AS fresh_since,
+            (SELECT i.snapshot FROM box_images i WHERE i.machine_id=b.machine_id AND i.kind='recovery') AS recovery
+         FROM test_boxes b
+         LEFT JOIN box_images f ON f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current'
+            AND f.project_id IS NULL JOIN dev_machines m ON m.id=b.machine_id
          JOIN machine_maintenance s ON s.machine_id=b.machine_id
          LEFT JOIN box_leases l ON l.machine_id=b.machine_id LEFT JOIN projects p ON p.id=l.project_id
          LEFT JOIN runs r ON r.id=l.run_id LEFT JOIN conversations c ON c.id=r.conversation_id
@@ -119,8 +136,16 @@ fn view(row: &Row, viewer: Viewer) -> Value {
     });
     let mut out = json!({"mode":row.reset,"state":state,"holder":holder,"waiting":row.waiting,
         "cleanup":row.cleanup,"look":look,"revision":row.revision});
+    if row.reset == "snapshots" {
+        out["power"] = json!(row.power.as_deref().unwrap_or("unknown"));
+        out["images"] = json!([{"kind":"fresh","gen":row.fresh_gen,"since":row.fresh_since}]);
+    }
     if owner {
         out["account"] = json!(row.account);
+        if let Some(domain) = &row.domain {
+            out["vm"] = json!(domain);
+            out["recovery"] = json!(row.recovery);
+        }
     }
     out
 }
@@ -181,6 +206,11 @@ struct Registration {
     account: String,
     #[serde(default)]
     remove: bool,
+    /// Snapshot mode: a VM and a snapshot picked from the live lists.
+    #[serde(default)]
+    vm: Option<String>,
+    #[serde(default)]
+    snapshot: Option<String>,
 }
 fn rolling() -> String {
     "rolling".into()
@@ -219,17 +249,45 @@ async fn register(
         if removed.rows_affected() == 0 {
             return Err(conflict("Release the box and clear its queue first."));
         }
+        // Only the records go. The VM and every snapshot on it stay as they are.
         app.changed();
         return Ok(Json(json!({"ok":true})));
     }
     if kind != "tailscale" {
         return Err(bad("Only tagged Tailscale devices can be test boxes."));
     }
-    if reg.reset != "rolling" {
-        return Err(bad("Only rolling test boxes are available for now."));
-    }
     if !transport::valid_account(&reg.account) {
         return Err(bad("Use a Linux account name such as sf-test."));
+    }
+    let registered =
+        sqlx::query_scalar::<_, String>("SELECT reset FROM test_boxes WHERE machine_id=$1")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?;
+    // A snapshot box keeps its images until the owner stops using it.
+    if registered.as_deref() == Some("snapshots") {
+        return Err(conflict(snapshot::REREGISTER));
+    }
+    match reg.reset.as_str() {
+        "rolling" if reg.vm.is_none() && reg.snapshot.is_none() => {}
+        "snapshots" => {
+            let (Some(vm), Some(picked)) = (reg.vm.as_deref(), reg.snapshot.as_deref()) else {
+                return Err(bad(snapshot::PICK_SNAPSHOT));
+            };
+            snapshot::adopt(
+                &app,
+                snapshot::Adoption {
+                    machine: id,
+                    address,
+                    account: reg.account,
+                    domain: vm,
+                    snapshot: picked,
+                },
+            )
+            .await?;
+            return Ok(Json(json!({"ok":true})));
+        }
+        _ => return Err(bad("Choose snapshots or rolling.")),
     }
     let status = transport::status()
         .await
@@ -308,8 +366,8 @@ async fn accept(
     if login != LOCAL {
         return Err(denied());
     }
-    let (account, address) = sqlx::query_as::<_, (String, String)>(
-        "SELECT b.account,m.address FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
+    let (account, address, reset) = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT b.account,m.address,b.reset FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
          WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'",
     )
     .bind(id)
@@ -317,6 +375,9 @@ async fn accept(
     .fetch_optional(&app.db)
     .await?
     .ok_or_else(|| conflict("The test box changed. Refresh the server inventory."))?;
+    if reset == "snapshots" {
+        return Err(conflict("Use Reset now for a snapshot box."));
+    }
     let _claim =
         lease::Claim::take(id).ok_or_else(|| conflict("The host is already checking this box."))?;
     let fingerprint = transport::fingerprint(&Target { address, account })
@@ -342,6 +403,120 @@ async fn accept(
     Ok(Json(json!({"ok":true})))
 }
 
+/// The owner's choice for a snapshot box that needs a look: reset it to its
+/// Fresh image now. This is the owner asking, not the host retrying.
+async fn reset(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Json(edit): Json<Accept>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    let found = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'
+            AND b.reset='snapshots' AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id))",
+    )
+    .bind(id)
+    .bind(edit.revision)
+    .fetch_one(&app.db)
+    .await?;
+    if !found {
+        return Err(conflict(
+            "The test box changed. Refresh the server inventory.",
+        ));
+    }
+    let _claim =
+        lease::Claim::take(id).ok_or_else(|| conflict("The host is already checking this box."))?;
+    {
+        let _gate = exclusion::gate().await;
+        if exclusion::checking(id) {
+            return Err(conflict(snapshot::CHECKING));
+        }
+    }
+    let (Some(vm), Some(image)) = (
+        snapshot::Vm::load(&app, id).await?,
+        snapshot::image(&app, id, "fresh").await?,
+    ) else {
+        return Err(conflict(snapshot::NO_IMAGE));
+    };
+    lease::event(&app, id, "owner_reset", None, None, json!({})).await;
+    match snapshot::reset(&app, &vm, &image, None).await? {
+        Ok(()) => {
+            sqlx::query(
+                "UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1,
+                    cleanup=jsonb_build_object('result','reset','at',extract(epoch FROM now())::bigint)
+                 WHERE machine_id=$1",
+            )
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+            app.changed();
+            lease::poke();
+            Ok(Json(json!({"ok":true})))
+        }
+        Err(stop) => {
+            snapshot::blocked(&app, id, &stop).await?;
+            Err(conflict(match stop {
+                snapshot::Stop::Unknown(_) => snapshot::RESET_UNKNOWN,
+                _ => snapshot::RESET_REFUSED,
+            }))
+        }
+    }
+}
+
+/// The VMs on this server, for the owner's registration form.
+async fn vms(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    known_machine(&app, id).await?;
+    let provider = transport::hypervisor::Provider::for_box(crate::environments::HERE)
+        .ok_or_else(|| conflict(snapshot::NO_VMS))?;
+    Ok(Json(json!({"vms": snapshot::domains(&provider).await?})))
+}
+
+#[derive(Deserialize)]
+struct VmQuery {
+    vm: String,
+}
+
+/// The snapshots of one listed VM that a box can adopt.
+async fn snapshots(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<VmQuery>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    known_machine(&app, id).await?;
+    let provider = transport::hypervisor::Provider::for_box(crate::environments::HERE)
+        .ok_or_else(|| conflict(snapshot::NO_VMS))?;
+    let domain = snapshot::picked_domain(&provider, &query.vm).await?;
+    Ok(Json(
+        json!({"snapshots": snapshot::adoptable(&provider, &domain).await?}),
+    ))
+}
+
+async fn known_machine(app: &App, id: Uuid) -> Api<()> {
+    let kind = sqlx::query_scalar::<_, String>("SELECT kind FROM dev_machines WHERE id=$1")
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?
+        .ok_or_else(crate::missing)?;
+    if kind != "tailscale" {
+        return Err(bad("Only tagged Tailscale devices can be test boxes."));
+    }
+    Ok(())
+}
+
 // ---------- The agent's `sc box` requests ----------
 
 #[derive(Deserialize)]
@@ -353,6 +528,9 @@ pub enum Request {
     Take {
         #[serde(default)]
         name: Option<String>,
+        /// fresh or ready; snapshot boxes default to fresh.
+        #[serde(default)]
+        image: Option<String>,
         minutes: i64,
         why: String,
         request_key: Uuid,
@@ -419,10 +597,11 @@ impl Caller {
             Request::List => self.list().await,
             Request::Take {
                 name,
+                image,
                 minutes,
                 why,
                 request_key,
-            } => self.take(name, minutes, why, request_key).await,
+            } => self.take(name, image, minutes, why, request_key).await,
             Request::Run { argv, timeout } => self.run(argv, timeout).await,
             Request::Put => self.put(&worktree).await,
             Request::Release { note } => self.release(note).await,
@@ -445,7 +624,19 @@ impl Caller {
         Ok(json!({"boxes":boxes}))
     }
 
-    async fn take(&self, name: Option<String>, minutes: i64, why: String, key: Uuid) -> Api<Value> {
+    async fn take(
+        &self,
+        name: Option<String>,
+        image: Option<String>,
+        minutes: i64,
+        why: String,
+        key: Uuid,
+    ) -> Api<Value> {
+        match image.as_deref() {
+            None | Some("fresh") => {}
+            Some("ready") => return Err(conflict(READY)),
+            Some(_) => return Err(bad("Ask for fresh or ready.")),
+        }
         let why = line(&why, 80, "Use a single-line reason of up to 80 characters.")?;
         if !(5..=rules::MAX_MINUTES).contains(&minutes) {
             return Err(bad("Lease length must be 5–240 minutes."));
@@ -506,11 +697,13 @@ impl Caller {
             }
             return self.waiting(machine, &box_name).await;
         }
-        let machine = self.choose(name.as_deref()).await?;
+        let machine = self.choose(name.as_deref(), image.is_some()).await?;
         sqlx::query(
-            "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,request_key,seen_until)
-             SELECT $1,$2,'run',r.id,c.project_id,c.owner_login,c.role,$4,$5,$6,now()+make_interval(secs=>$7)
-             FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$3",
+            "INSERT INTO box_queue(machine_id,lane,holder_kind,run_id,project_id,login,role,why,minutes,request_key,seen_until,image)
+             SELECT $1,$2,'run',r.id,c.project_id,c.owner_login,c.role,$4,$5,$6,now()+make_interval(secs=>$7),
+                CASE WHEN b.reset='snapshots' THEN 'fresh' END
+             FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN test_boxes b ON b.machine_id=$1
+             WHERE r.id=$3",
         )
         .bind(machine.0)
         .bind(rules::lane(&self.login))
@@ -536,8 +729,8 @@ impl Caller {
     }
 
     /// Pick a box attached to this project: the named one, else an idle one,
-    /// else the one with the shortest queue.
-    async fn choose(&self, name: Option<&str>) -> Api<(Uuid, String)> {
+    /// else the one with the shortest queue. An image asks for a snapshot box.
+    async fn choose(&self, name: Option<&str>, image: bool) -> Api<(Uuid, String)> {
         let candidates = sqlx::query_as::<_, (Uuid, String, String, String, bool, bool, i64)>(
             "SELECT b.machine_id,m.name,b.state,b.reset,s.paused,
                 EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id),
@@ -552,6 +745,15 @@ impl Caller {
         .await?;
         if candidates.is_empty() {
             return Err(conflict("No test box is attached to this project."));
+        }
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|c| !image || c.3 == "snapshots")
+            .collect();
+        if candidates.is_empty() {
+            return Err(conflict(
+                "No snapshot test box is attached to this project.",
+            ));
         }
         let pick = match name {
             Some(name) => candidates
@@ -569,9 +771,6 @@ impl Caller {
         }
         if pick.4 {
             return Err(conflict("This test box is paused."));
-        }
-        if pick.3 != "rolling" {
-            return Err(conflict("Only rolling test boxes are available for now."));
         }
         Ok((pick.0, pick.1.clone()))
     }
@@ -598,16 +797,26 @@ impl Caller {
     }
 
     async fn held(&self, machine: Uuid) -> Api<Value> {
-        let (name, minutes_left, residue) = sqlx::query_as::<_, (String, i64, Option<Value>)>(
-            "SELECT m.name,greatest(0,ceil(extract(epoch FROM l.until-now())/60))::bigint,l.residue
-             FROM box_leases l JOIN dev_machines m ON m.id=l.machine_id WHERE l.machine_id=$1 AND l.run_id=$2",
+        type Held = (String, i64, Option<Value>, String, Option<i64>);
+        let (name, minutes_left, residue, mode, age) = sqlx::query_as::<_, Held>(
+            "SELECT m.name,greatest(0,ceil(extract(epoch FROM l.until-now())/60))::bigint,l.residue,b.reset,
+                (SELECT extract(epoch FROM now()-i.os_checked_at)::bigint FROM box_images i
+                 WHERE i.machine_id=l.machine_id AND i.kind='fresh' AND i.state='current')
+             FROM box_leases l JOIN dev_machines m ON m.id=l.machine_id JOIN test_boxes b ON b.machine_id=l.machine_id
+             WHERE l.machine_id=$1 AND l.run_id=$2",
         )
         .bind(machine)
         .bind(self.run)
         .fetch_one(&self.app.db)
         .await?;
-        let mut reply = json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"rolling",
-            "notes":["Rolling box: undo everything you create before you release it."]});
+        let mut reply = if mode == "snapshots" {
+            json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"snapshots",
+                "image":"fresh","image_age_hours":age.map(|s| s / 3600),
+                "notes":["Snapshot box on its Fresh image: the OS, no project dependencies, no credentials. It is reset when you release it."]})
+        } else {
+            json!({"state":"held","box":name,"minutes_left":minutes_left,"mode":"rolling",
+                "notes":["Rolling box: undo everything you create before you release it."]})
+        };
         if let Some(changes) = residue {
             reply["changes"] = changes;
             reply["guidance"] = json!(CLEANUP);
@@ -763,6 +972,9 @@ impl Caller {
                 "guidance":CLEANUP}),
             lease::Released::NeedsLook => json!({"state":"released","result":"needs_look",
                 "message":"Changes remain on the box. The owner will review them."}),
+            lease::Released::Reset => json!({"state":"released","result":"reset"}),
+            lease::Released::Blocked => json!({"state":"released","result":"needs_look",
+                "message":"The box could not be reset. The owner will look at it."}),
         })
     }
 
@@ -803,6 +1015,7 @@ fn fixed(message: &str) -> &'static str {
         "Production devices cannot be test boxes.",
         "The device must carry tag:sf-test.",
         "The test box is offline.",
+        snapshot::NO_IMAGE,
     ];
     KNOWN
         .iter()
