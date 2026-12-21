@@ -1,0 +1,503 @@
+//! Pins in the database and bringing machines to them. A Check on a machine
+//! starts this in the background: read the live list (at most every ten
+//! minutes), adopt a newer patch within the pinned minor, hold a newer minor
+//! or major for the owner's Use, then install the pin if the machine lacks
+//! it. A failure keeps the installed version working.
+use super::{
+    catalog::{self, Component, Version},
+    fetch::{self, Problem, Upstream},
+    outcome_message,
+};
+use crate::{App, environments::boxes::exclusion, runner::dev::Machine};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+use uuid::Uuid;
+
+/// One download or listing at a time, server-wide.
+static FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Machines with an install running now.
+static INSTALLING: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
+/// How long a read of the live list stays good.
+const LISTING: &str = "10 minutes";
+/// How long a machine may take to receive and run an installer.
+const INSTALL: Duration = Duration::from_secs(20 * 60);
+
+pub fn installing(machine: Uuid) -> bool {
+    INSTALLING
+        .lock()
+        .expect("install registry")
+        .contains(&machine)
+}
+
+struct Running(Uuid);
+impl Running {
+    fn start(machine: Uuid) -> Option<Self> {
+        INSTALLING
+            .lock()
+            .expect("install registry")
+            .insert(machine)
+            .then_some(Self(machine))
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        INSTALLING.lock().expect("install registry").remove(&self.0);
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    version: String,
+    sha256: String,
+    size: i64,
+    signer: String,
+    source: String,
+    pinned_by: String,
+    /// Epoch seconds.
+    pinned_at: i64,
+    revision: i64,
+}
+
+pub struct Pin {
+    pub version: Version,
+    pub sha256: String,
+    pub size: i64,
+    pub signer: String,
+    pub source: String,
+    pub pinned_by: String,
+    pub pinned_at: i64,
+    pub revision: i64,
+}
+
+pub async fn current(db: &sqlx::PgPool, c: &Component) -> sqlx::Result<Pin> {
+    let row: Row = sqlx::query_as(
+        "SELECT version,sha256,size,signer,source,pinned_by,extract(epoch FROM pinned_at)::bigint AS pinned_at,revision
+         FROM component_pins WHERE component=$1 AND platform=$2 AND state='current'",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .fetch_one(db)
+    .await?;
+    Ok(Pin {
+        version: Version::parse(&row.version).ok_or(sqlx::Error::RowNotFound)?,
+        sha256: row.sha256,
+        size: row.size,
+        signer: row.signer,
+        source: row.source,
+        pinned_by: row.pinned_by,
+        pinned_at: row.pinned_at,
+        revision: row.revision,
+    })
+}
+
+/// Record the bundled pins. A Subfloor release that ships a newer pin than
+/// the stored one moves the stored one to previous; a newer pin the owner
+/// adopted stays.
+pub async fn seed(db: &sqlx::PgPool) -> sqlx::Result<()> {
+    for c in catalog::all() {
+        let mut tx = db.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(1820103372)")
+            .execute(&mut *tx)
+            .await?;
+        let stored = sqlx::query_scalar::<_, String>(
+            "SELECT version FROM component_pins WHERE component=$1 AND platform=$2 AND state='current'",
+        )
+        .bind(&c.id)
+        .bind(&c.platform)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if stored
+            .as_deref()
+            .and_then(Version::parse)
+            .is_none_or(|v| v < c.version)
+        {
+            pin(
+                &mut tx,
+                c,
+                c.version,
+                &c.sha256,
+                c.size as i64,
+                "bundled",
+                "bundled",
+            )
+            .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(())
+}
+
+async fn pin(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    c: &Component,
+    version: Version,
+    sha256: &str,
+    size: i64,
+    source: &str,
+    by: &str,
+) -> sqlx::Result<()> {
+    let revision = sqlx::query_scalar::<_, i64>(
+        "UPDATE component_pins SET state='previous' WHERE component=$1 AND platform=$2 AND state='current'
+         RETURNING revision",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(0);
+    sqlx::query(
+        "INSERT INTO component_pins(component,platform,version,sha256,size,signer,source,pinned_by,state,revision)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,'current',$9)",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .bind(version.to_string())
+    .bind(sha256)
+    .bind(size)
+    .bind(&c.signer)
+    .bind(source)
+    .bind(by)
+    .bind(revision + 1)
+    .execute(&mut **tx)
+    .await?;
+    // A held release at or below the new pin is no longer newer.
+    sqlx::query(
+        "UPDATE component_listings SET newer=NULL WHERE component=$1 AND platform=$2
+           AND newer IS NOT NULL AND string_to_array(newer,'.')::int[] <= string_to_array($3,'.')::int[]",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .bind(version.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn set_problem(app: &App, c: &Component, problem: Option<(Problem, Option<Version>)>) {
+    let result = sqlx::query(
+        "INSERT INTO component_listings(component,platform,problem,problem_version) VALUES($1,$2,$3,$4)
+         ON CONFLICT(component,platform) DO UPDATE SET problem=excluded.problem,problem_version=excluded.problem_version",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .bind(problem.map(|p| p.0.code()))
+    .bind(problem.and_then(|p| p.1).map(|v| v.to_string()))
+    .execute(&app.db)
+    .await;
+    if let Err(e) = result {
+        eprintln!("Component listing not saved: {e}");
+    }
+}
+
+/// A download or listing failure, in the server log only.
+fn log(c: &Component, what: &str, p: Problem) {
+    eprintln!("Component {} {what}: {}", c.id, p.code());
+}
+
+async fn record(
+    c: &Component,
+    pinned: Version,
+    by: &str,
+    fetched: &fetch::Fetched,
+    app: &App,
+) -> sqlx::Result<()> {
+    let mut tx = app.db.begin().await?;
+    pin(
+        &mut tx,
+        c,
+        pinned,
+        &fetched.sha256,
+        fetched.size as i64,
+        "adopted",
+        by,
+    )
+    .await?;
+    tx.commit().await?;
+    let keep = sqlx::query_scalar::<_, String>(
+        "SELECT version FROM component_pins WHERE component=$1 AND platform=$2
+         ORDER BY state='current' DESC,id DESC LIMIT 2",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .fetch_all(&app.db)
+    .await?;
+    fetch::prune(&app.cfg.state, c, &keep).await;
+    Ok(())
+}
+
+/// Read the live list when it is older than ten minutes. A newer patch
+/// within the pinned minor is fetched, verified and pinned here; a newer
+/// minor or major is remembered for the owner.
+async fn refresh(app: &App, upstream: &Upstream, c: &Component) -> sqlx::Result<()> {
+    let due = sqlx::query_scalar::<_, bool>(&format!(
+        "SELECT NOT EXISTS(SELECT FROM component_listings WHERE component=$1 AND platform=$2
+           AND checked_at > clock_timestamp()-interval '{LISTING}')"
+    ))
+    .bind(&c.id)
+    .bind(&c.platform)
+    .fetch_one(&app.db)
+    .await?;
+    if !due {
+        return Ok(());
+    }
+    let releases = upstream.releases(c).await;
+    let listing = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        "INSERT INTO component_listings(component,platform,checked_at) VALUES($1,$2,clock_timestamp())
+         ON CONFLICT(component,platform) DO UPDATE SET checked_at=excluded.checked_at
+         RETURNING problem,problem_version",
+    )
+    .bind(&c.id)
+    .bind(&c.platform)
+    .fetch_one(&app.db)
+    .await?;
+    let releases = match releases {
+        Ok(r) => r,
+        Err(p) => {
+            log(c, "release list", p);
+            set_problem(app, c, Some((p, None))).await;
+            return Ok(());
+        }
+    };
+    let current = current(&app.db, c).await?;
+    let plan = catalog::plan(current.version, &releases);
+    sqlx::query("UPDATE component_listings SET newer=$3 WHERE component=$1 AND platform=$2")
+        .bind(&c.id)
+        .bind(&c.platform)
+        .bind(plan.held.map(|v| v.to_string()))
+        .execute(&app.db)
+        .await?;
+    let Some(next) = plan.adopt else {
+        // Keep only a refusal of the pinned version itself: nothing newer replaced it.
+        let pinned = listing.1.as_deref() == Some(&current.version.to_string());
+        if listing.0.is_some() && (listing.0.as_deref() == Some("unreachable") || !pinned) {
+            set_problem(app, c, None).await;
+        }
+        return Ok(());
+    };
+    // A release already refused is not fetched again until a newer one appears.
+    if listing.0.as_deref().is_some_and(|p| p != "unreachable")
+        && listing.1.as_deref() == Some(&next.to_string())
+    {
+        return Ok(());
+    }
+    match upstream.download(&app.cfg.state, c, next, None).await {
+        Ok(fetched) => {
+            record(c, next, "auto", &fetched, app).await?;
+            set_problem(app, c, None).await;
+        }
+        Err(p) => {
+            log(c, "patch release", p);
+            set_problem(app, c, Some((p, Some(next)))).await;
+        }
+    }
+    Ok(())
+}
+
+pub enum AdoptError {
+    Stale,
+    NotListed,
+    Fetch(Problem),
+    Db(sqlx::Error),
+}
+
+impl From<sqlx::Error> for AdoptError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Db(e)
+    }
+}
+
+/// The owner's Use of a newer release from the live list.
+pub async fn adopt(
+    app: &App,
+    c: &Component,
+    version: Version,
+    revision: i64,
+    by: &str,
+) -> Result<(), AdoptError> {
+    let _one = FETCH.lock().await;
+    let pin = current(&app.db, c).await?;
+    if pin.revision != revision {
+        return Err(AdoptError::Stale);
+    }
+    let upstream = Upstream::new().map_err(|_| AdoptError::Fetch(Problem::Unreachable))?;
+    let listed = match upstream.releases(c).await {
+        Ok(r) => r,
+        Err(p) => {
+            log(c, "release list", p);
+            set_problem(app, c, Some((p, None))).await;
+            return Err(AdoptError::Fetch(p));
+        }
+    };
+    if version <= pin.version || !listed.contains(&version) {
+        return Err(AdoptError::NotListed);
+    }
+    match upstream.download(&app.cfg.state, c, version, None).await {
+        Ok(fetched) => {
+            record(c, version, by, &fetched, app).await?;
+            set_problem(app, c, None).await;
+            Ok(())
+        }
+        Err(p) => {
+            log(c, "adopted release", p);
+            set_problem(app, c, Some((p, Some(version)))).await;
+            Err(AdoptError::Fetch(p))
+        }
+    }
+}
+
+/// After a Check: bring this machine's components to their pins, in the
+/// background. The Check itself has already been answered and saved.
+pub fn ensure(app: &App, machine: Machine, observation: &Value) {
+    if observation["runner"] != true || observation["busy"] == true || machine.kind == "local" {
+        return;
+    }
+    let wanted: Vec<_> = catalog::for_platform(&machine.platform).collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let Some(running) = Running::start(machine.id) else {
+        return;
+    };
+    let app = app.clone();
+    let observation = observation.clone();
+    tokio::spawn(async move {
+        let _running = running;
+        let mut changed = false;
+        for c in wanted {
+            match bring(&app, &machine, &observation, c).await {
+                Ok(sent) => changed |= sent,
+                Err(e) => eprintln!("Component {} upkeep stopped: {e}", c.id),
+            }
+        }
+        if changed {
+            let probe = machine.inspect(&app.cfg.state).await;
+            if let Ok(mut tx) = app.db.begin().await
+                && crate::environments::setup::save(&mut tx, &machine, &probe, None)
+                    .await
+                    .is_ok()
+            {
+                let _ = tx.commit().await;
+            }
+        }
+        drop(_running);
+        app.changed();
+    });
+}
+
+/// Returns whether an installer was sent to the machine.
+async fn bring(
+    app: &App,
+    machine: &Machine,
+    observation: &Value,
+    c: &Component,
+) -> anyhow::Result<bool> {
+    let upstream = Upstream::new()?;
+    let (pin, path) = {
+        let _one = FETCH.lock().await;
+        refresh(app, &upstream, c).await?;
+        let pin = current(&app.db, c).await?;
+        let installed = observation["components"][&c.id]["version"].as_str();
+        if installed == Some(pin.version.to_string().as_str()) {
+            return Ok(false);
+        }
+        let size = pin.size as u64;
+        let path = match fetch::cached(&app.cfg.state, c, pin.version, &pin.sha256, size).await {
+            Some(path) => path,
+            None => {
+                let refused = sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM component_listings WHERE component=$1 AND platform=$2
+                       AND problem IN ('checksum','invalid') AND problem_version=$3)",
+                )
+                .bind(&c.id)
+                .bind(&c.platform)
+                .bind(pin.version.to_string())
+                .fetch_one(&app.db)
+                .await?;
+                if refused {
+                    return Ok(false);
+                }
+                match upstream
+                    .download(&app.cfg.state, c, pin.version, Some((&pin.sha256, size)))
+                    .await
+                {
+                    Ok(fetched) => {
+                        set_problem(app, c, None).await;
+                        fetched.path
+                    }
+                    Err(p) => {
+                        log(c, "pinned release", p);
+                        set_problem(app, c, Some((p, Some(pin.version)))).await;
+                        return Ok(false);
+                    }
+                }
+            }
+        };
+        (pin, path)
+    };
+    // The machine's exclusion gate: a check and an install never overlap.
+    let Ok(_gate) = exclusion::begin(&app.db, machine.id).await else {
+        return Ok(false);
+    };
+    let header = json!({"protocol": 1, "operation": "component", "machine": machine.id, "id": c.id,
+        "version": pin.version.to_string(), "sha256": pin.sha256, "size": pin.size, "signer": pin.signer});
+    let reply = tokio::time::timeout(
+        INSTALL,
+        machine.install_component(&app.cfg.state, header, &path, pin.size as u64),
+    )
+    .await;
+    let (outcome, error) = match reply {
+        Ok(Ok(v)) if v["busy"] == true => ("busy", None),
+        Ok(Ok(v)) => {
+            let r = &v["component"];
+            let installed =
+                r["installed_version"].as_str() == Some(pin.version.to_string().as_str());
+            match r["outcome"].as_str() {
+                Some("installed") if installed && r["elevated"] == true => ("elevated", None),
+                Some("installed") if installed => ("installed", None),
+                Some("busy") => ("busy", None),
+                Some("checksum") => ("checksum", None),
+                Some("signer") => ("signer", None),
+                _ => (
+                    "failed",
+                    r["error"]
+                        .as_str()
+                        .map(|s| s.chars().take(200).collect::<String>()),
+                ),
+            }
+        }
+        Ok(Err(e)) => ("no_answer", Some(format!("{e:#}"))),
+        Err(_) => ("no_answer", Some("timed out".into())),
+    };
+    if let Some(e) = error {
+        // Tool text stays in the server log.
+        eprintln!(
+            "Component {} install on {}: {outcome}: {e}",
+            c.id, machine.id
+        );
+    }
+    let stored = if outcome == "no_answer" {
+        "failed"
+    } else {
+        outcome
+    };
+    let detail = if outcome == "installed" {
+        ""
+    } else {
+        outcome_message(outcome)
+    };
+    sqlx::query(
+        "INSERT INTO component_installs(machine_id,component,version,outcome,detail) VALUES($1,$2,$3,$4,$5)",
+    )
+    .bind(machine.id)
+    .bind(&c.id)
+    .bind(pin.version.to_string())
+    .bind(stored)
+    .bind(detail)
+    .execute(&app.db)
+    .await?;
+    Ok(true)
+}

@@ -14,6 +14,7 @@
   import MachineWork from './MachineWork.svelte'
   import TestBox from './TestBox.svelte'
   import PackCard from './PackCard.svelte'
+  import ComponentLines from './ComponentLines.svelte'
   import MachineRequest from './MachineRequest.svelte'
   import MachineFit from './MachineFit.svelte'
   import MachineRequestEditor from './MachineRequestEditor.svelte'
@@ -200,6 +201,13 @@
     const timer = setInterval(() => { now = Date.now() }, 1000)
     return () => clearInterval(timer)
   })
+  // The host installs add-on components after a Check; follow it until it ends.
+  let installing = $derived([...targets, ...machines].some(m => m.components?.some(line => line.label === 'Installing')))
+  $effect(() => {
+    if (!installing) return
+    const timer = setInterval(() => { if (!edit && !change && !busy) void refresh('reload') }, 3000)
+    return () => clearInterval(timer)
+  })
   let context = $derived([view, ws.project!.environment_revision, ws.project!.dev_paused].join('/'))
   let revision = untrack(() => context)
   $effect(() => {
@@ -246,6 +254,9 @@
     {/if}
     {#if view !== 'Environments' && dev}
       <div class="dim small">{stale ? 'Last runner' : 'Runner'} {m.observation?.runner_version || 'version unknown'} · Connection revision {m.revision}</div>
+    {/if}
+    {#if view === 'Server' && m.components?.length}
+      <ComponentLines lines={m.components} {owner} {busy} checked={() => refresh('one', m.id)}/>
     {/if}
   </div>
 {/snippet}
@@ -464,7 +475,7 @@
         <PackCard target={selected} {pack} {packs} {now} {busy}
           attempt={testing?.id === selected.id && testing.pack === pack.id ? testing : undefined}
           configure={change => edit = { action: 'pack', target: selected!, pack, change }}
-          test={() => testSetup(selected!, pack.id)}>
+          test={() => testSetup(selected!, pack.id)} check={() => refresh('one', selected!.id)}>
           {#if other}
             <button class="btn" onclick={() => addons(other)}>View {platforms[other.platform]}</button>
           {:else if owner}

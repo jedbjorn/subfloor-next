@@ -1,0 +1,17 @@
+{
+  "components": [
+    {
+      "id": "dos-win-mcp",
+      "name": "Desktop control",
+      "pack": "windows",
+      "platform": "windows",
+      "version": "0.5.0",
+      "file": "dos-win-mcp-setup.exe",
+      "size": 112617696,
+      "sha256": "6ff7243e5783287a36205c832dff1117313e001dae58a4d98f6d7bb2d5d125e2",
+      "signer": "AnJ Arch-Tech LLC",
+      "max_size": 268435456,
+      "source": { "kind": "github", "repo": "jedbjorn/dos-win-mcp", "sums": "SHA256SUMS.txt" }
+    }
+  ]
+}

@@ -18,7 +18,8 @@ RUNNER = "scripts/subfloor-dev-runner"
 
 
 def setup(status, pack, year=""):
-    return dict(status, operation="test", run=str(uuid.uuid4()), pack=pack, version=1, revit_year=year)
+    return dict(status, operation="test", run=str(uuid.uuid4()), pack=pack, version=2 if pack == "windows" else 1,
+                revit_year=year)
 
 
 def check_failure_cleanup(runner, root):
@@ -161,7 +162,7 @@ def exercise():
             return json.loads(answer.stdout)
 
         info = invoke(status)
-        assert info["ready"] and info["runner_version"] == "1.0.0" and info["setup_test"]
+        assert info["ready"] and info["runner_version"] == "1.1.0" and info["setup_test"]
         assert info["pack_versions"] == {"linux": 1, "postgres": 1, "pm2": 1}
         assert set(info["test_packs"]) == set(info["pack_versions"])
         request = setup(status, "linux")

@@ -1,0 +1,390 @@
+"""Only run via integration.py --components, with its disposable host and database.
+
+A loopback fake of GitHub's releases stands in for every download host, and a
+fake Windows dev account runs the real runner with only setup, PowerShell's
+signature check and dos-win-mcp's status replaced. Nothing is downloaded from
+the internet and no downloaded file is run.
+"""
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+
+from fleet import until
+
+REPO = "jedbjorn/dos-win-mcp"
+SETUP = "dos-win-mcp-setup.exe"
+CHECKSUM = "The download did not match its checksum. Nothing was installed."
+INVALID = "The release could not be verified. Nothing was installed."
+UNREACHABLE = "Add-on downloads could not be reached. The installed version keeps working."
+SIGNER = "The installer is not signed by the expected publisher."
+POSTPONED = "The update was postponed because the desktop was in use."
+FAILED = "The installer did not finish. Check again later."
+ELEVATED = "Desktop control runs as administrator. Reinstall it from a normal account."
+SIGN_IN = "Sign the dev account in to the Windows desktop."
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Releases:
+    """GitHub's release list, release records, sums files and asset redirects."""
+
+    def __init__(self):
+        self.items = {}
+        self.downloads = []
+        self.server = None
+        self.port = 0
+
+    def publish(self, version, *, sums=None, digest=None):
+        data = f"MZ fake dos-win-mcp setup {version}".encode()
+        self.items[version] = dict(data=data, sums=sums or sha(data), digest=digest or sha(data))
+        return self.items[version]
+
+    @property
+    def origin(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self):
+        releases = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                path = self.path.split("?", 1)[0]
+                ordered = sorted(releases.items, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+                if path == f"/repos/{REPO}/releases":
+                    listed = [{"tag_name": "v9.0.0-rc.1", "draft": False, "prerelease": True},
+                              {"tag_name": "v8.0.0", "draft": True, "prerelease": False}]
+                    listed += [{"tag_name": "v" + v, "draft": False, "prerelease": False} for v in ordered]
+                    return self.send(200, json.dumps(listed).encode())
+                if m := re.fullmatch(rf"/repos/{REPO}/releases/tags/v([0-9.]+)", path):
+                    item = releases.items.get(m[1])
+                    if not item:
+                        return self.send(404, b"{}")
+                    sums = self.sums(m[1], item)
+                    return self.send(200, json.dumps({"tag_name": "v" + m[1], "draft": False, "prerelease": False,
+                        "assets": [{"name": SETUP, "size": len(item["data"]), "digest": "sha256:" + item["digest"]},
+                                   {"name": "SHA256SUMS.txt", "size": len(sums), "digest": "sha256:" + sha(sums)}]}).encode())
+                if m := re.fullmatch(rf"/{REPO}/releases/download/v([0-9.]+)/(SHA256SUMS\.txt|{SETUP})", path):
+                    item = releases.items.get(m[1])
+                    if not item:
+                        return self.send(404, b"")
+                    if m[2] == SETUP:
+                        self.send_response(302)
+                        self.send_header("Location", f"/assets/{m[1]}/{SETUP}?signature=fixture")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    return self.send(200, self.sums(m[1], item))
+                if m := re.fullmatch(rf"/assets/([0-9.]+)/{SETUP}", path):
+                    releases.downloads.append(m[1])
+                    return self.send(200, releases.items[m[1]]["data"])
+                self.send(404, b"")
+
+            def sums(self, version, item):
+                return f"{item['sums']}  {SETUP}\n{'1' * 64}  dos_win_mcp-{version}-py3-none-any.whl\n".encode()
+
+            def send(self, code, body):
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+upstream = Releases()
+
+
+def install(h):
+    """Before the daemon starts: the fake release host and the fake SSH."""
+    upstream.start()
+    h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
+    script = h.state.parent / "components-ssh"
+    log = h.state.parent / "runner-calls.jsonl"
+    script.write_text(f"""#!/usr/bin/python3 -I
+import json, subprocess, sys
+from pathlib import Path
+state = Path(sys.argv[2]).parent
+if sys.argv[-2] == "windows-fixture":
+    child = ["/usr/bin/python3", "-I", {str(h.ROOT / "tests/fixture_windows_runner.py")!r},
+             {str(h.ROOT / "scripts/subfloor-dev-runner")!r}, str(state / "windows-home"), {str(log)!r}]
+    sys.exit(subprocess.run(child).returncode)
+head = sys.stdin.buffer.readline()
+with open({str(log)!r}, "a") as out:
+    out.write(json.dumps(dict(json.loads(head), platform="linux")) + "\\n")
+run = subprocess.run([{str(h.ROOT / "tests/fixture-dev")!r}] + sys.argv[1:], input=head + sys.stdin.buffer.read())
+sys.exit(run.returncode)
+""")
+    script.chmod(0o700)
+    h.env["SF_DEV_SSH"] = str(script)
+
+
+def calls(h, **match):
+    path = h.state.parent / "runner-calls.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [r for r in rows if all(r.get(k) == v for k, v in match.items())]
+
+
+def exercise(h, project, fresh):
+    call, cli, sql = h.request, h.cli, h.sql
+    pid = project["id"]
+    endpoint = f"projects/{pid}/environments"
+    config = h.state / "dev_ssh_config"
+    config.write_text("fixture only")
+    config.chmod(0o600)
+
+    def register(name, platform, address, runner, home):
+        machine = cli("env", "register", pid, "--name", name, "--kind", "vm", "--address", address,
+                      "--platform", platform, "--runner", runner)["id"]
+        subprocess.run(["scripts/subfloor-dev-runner", "--pair", machine], check=True, capture_output=True,
+                       env={"PATH": os.environ["PATH"], "HOME": str(h.state / home)})
+        return machine
+
+    linux = register("Shared Linux", "linux", "linux-dev", "runner-fixture", "dev-home")
+    win = register("Windows dev", "windows", "win-dev", "windows-fixture", "windows-home")
+    home = h.state / "windows-home"
+    record = home / "AppData/Local/dos-win-mcp/install.json"
+    fault = home / "fault"
+
+    def target(machine, remote=None):
+        return next(t for t in call(endpoint, remote=remote)["environments"] if t["id"] == machine)
+
+    def machine(machine_id):
+        return next(m for m in call("machines")["machines"] if m["id"] == machine_id)
+
+    def line(remote=None):
+        lines = target(win, remote)["components"]
+        assert len(lines) == 1 and lines[0]["id"] == "dos-win-mcp" and lines[0]["pack"] == "windows", lines
+        return lines[0]
+
+    def items():
+        return [(i["area"], i["source"], i["level"]) for i in call("attention")["items"]]
+
+    def check(machine_id=win, remote=None):
+        """Check, then wait for the background upkeep the Check started."""
+        observed = call(f"{endpoint}/{machine_id}/check", {}, remote=remote)["observation"]
+        assert observed["available"] is True and observed["runner"] is True, observed
+        if machine_id == win:
+            until(lambda: line()["label"], lambda label: label != "Installing", timeout=60)
+        return observed
+
+    def relist():
+        sql("UPDATE component_listings SET checked_at=now()-interval '1 hour'")
+
+    def installed():
+        return json.loads(record.read_text())["version"] if record.exists() else None
+
+    def pinned():
+        return call("components")["components"][0]["pinned"]
+
+    cli("env", "configure", pid, win, "--revision", "1", "--pack", "windows", "--verify", "echo check")
+    assert target(win)["pack_versions"] == {"windows": 2}
+    windows = next(p for p in call(endpoint)["packs"] if p["id"] == "windows")
+    assert windows["version"] == 2 and "desktop control" in windows["summary"]
+    assert pinned()["version"] == "0.5.0" and pinned()["source"] == "bundled"
+    assert "components" not in target(linux)
+    call("components", remote=h.USER, status=403)
+
+    # The bundled pin's recorded SHA-256 is that of the real release, so these
+    # fixture bytes are refused before anything reaches the machine.
+    upstream.publish("0.5.0")
+    check()
+    current = line()
+    assert current["installed"] is None and current["label"] == "Not installed", current
+    assert current["message"] == CHECKSUM, current
+    assert upstream.downloads == ["0.5.0"] and not calls(h, op="component") and installed() is None
+    assert items() == [("server", "addon-download", "amber")], items()
+    assert not list((h.state / "components").rglob(SETUP))
+    print("✓ A download that does not match the bundled pin is refused with one fixed message", flush=True)
+
+    # A pin recorded against the fixture release, as a Subfloor release would be.
+    fake = upstream.items["0.5.0"]
+    sql(f"""UPDATE component_pins SET sha256='{fake["digest"]}',size={len(fake["data"])} WHERE state='current'""")
+    sql("UPDATE component_listings SET problem=NULL,problem_version=NULL")
+    check()
+    current = line()
+    assert installed() == current["installed"] == current["pinned"] == "0.5.0", current
+    assert current["label"] == "Ready" and current["level"] == "good" and current["message"] == "", current
+    sent = calls(h, op="component")
+    assert [(c["version"], c["size"]) for c in sent] == [("0.5.0", len(fake["data"]))]
+    setup = calls(h, op="setup")
+    assert setup[0]["args"][:4] == ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MODE=quiet"], setup
+    assert not any(a.startswith("/PORT=") for a in setup[0]["args"]), "8765 was free"
+    assert items() == [], items()
+    observed = machine(win)["observation"]["components"]
+    assert observed == {"dos-win-mcp": {"version": "0.5.0", "desktop": "ready", "elevated": False}}
+    assert machine(win)["components"][0]["installed"] == "0.5.0"
+    assert sql(f"SELECT outcome FROM component_installs WHERE machine_id='{win}'") == "installed"
+    cached = h.state / "components/dos-win-mcp/0.5.0" / SETUP
+    assert cached.read_bytes() == fake["data"] and cached.stat().st_mode & 0o077 == 0
+    test = call(f"{endpoint}/{win}/test", {"revision": target(win)["settings_revision"],
+                                           "machine_revision": target(win)["revision"], "pack": "windows"})
+    assert test["status"] == "passed" and test["observed"].endswith(" / dos-win-mcp 0.5.0"), test
+    print("✓ First install sends the verified installer once and shows 0.5.0 in machine status and Add-ons", flush=True)
+
+    check()
+    assert len(calls(h, op="component")) == 1 and upstream.downloads == ["0.5.0", "0.5.0"]
+    print("✓ Already current: nothing is downloaded or sent", flush=True)
+
+    upstream.publish("0.5.1")
+    relist()
+    check()
+    assert installed() == line()["installed"] == "0.5.1" and line()["label"] == "Ready"
+    assert pinned()["source"] == "adopted" and pinned()["pinned_by"] == "auto"
+    assert items() == []
+    print("✓ A patch release within the pinned minor is adopted and installed at Check", flush=True)
+
+    upstream.publish("0.6.0")
+    relist()
+    check()
+    current = line()
+    assert installed() == current["installed"] == current["pinned"] == "0.5.1" and current["newer"] == "0.6.0"
+    assert items() == [("server", "addon-update", "amber")], items()
+    assert len(calls(h, op="component")) == 2 and "0.6.0" not in upstream.downloads
+    call(f"projects/{pid}/members", {"login": h.USER, "role": "admin"})
+    member = line(remote=h.USER)
+    assert "newer" not in member and "revision" not in member and "download" not in member, member
+    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"]},
+         remote=h.USER, status=403)
+    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"] - 1}, status=409)
+    call("components/dos-win-mcp/adopt", {"version": "0.7.0", "revision": current["revision"]}, status=400)
+    call("components/dos-win-mcp/adopt", {"version": "0.6.0;x", "revision": current["revision"]}, status=400)
+    print("✓ A new minor is held with one amber item; only the owner can Use it", flush=True)
+
+    call("components/dos-win-mcp/adopt", {"version": "0.6.0", "revision": current["revision"]})
+    assert pinned()["version"] == "0.6.0" and pinned()["pinned_by"] == "local"
+    assert "newer" in line() and line()["newer"] is None and items() == []
+    assert installed() == "0.5.1"
+    check()
+    assert installed() == line()["installed"] == "0.6.0"
+    assert sorted(p.name for p in (h.state / "components/dos-win-mcp").iterdir()) == ["0.5.1", "0.6.0"]
+    print("✓ After the owner's Use the next Check installs 0.6.0; older downloads are pruned", flush=True)
+
+    fault.write_text("busy")
+    upstream.publish("0.6.1")
+    relist()
+    check()
+    current = line()
+    assert installed() == current["installed"] == "0.6.0" and current["pinned"] == "0.6.1"
+    assert current["label"] == "Update waiting" and current["message"] == POSTPONED, current
+    assert items() == []
+    fault.unlink()
+    check()
+    assert installed() == "0.6.1" and upstream.downloads.count("0.6.1") == 1
+    print("✓ Setup exit 7 postpones the update; the next Check installs it from the cache", flush=True)
+
+    fault.write_text("unsigned")
+    upstream.publish("0.6.2")
+    relist()
+    check()
+    current = line()
+    assert installed() == current["installed"] == "0.6.1" and current["message"] == SIGNER, current
+    assert items() == [("server", "addon-install", "amber")], items()
+    assert len(calls(h, op="setup", version="0.6.2")) == 0
+    fault.write_text("failed")
+    check()
+    current = line()
+    assert installed() == "0.6.1" and current["message"] == FAILED, current
+    private = json.dumps([call(endpoint), call("machines"), call("attention"), call("components")])
+    for text in ("private tool text", "private:", "private warning", "ERROR"):
+        assert text not in private, text
+    fault.unlink()
+    check()
+    assert installed() == line()["installed"] == "0.6.2" and items() == []
+    print("✓ A wrong signer and a failed setup install nothing and say so in one fixed line", flush=True)
+
+    installs = len(calls(h, op="setup"))
+    upstream.publish("0.6.3", sums="0" * 64)
+    relist()
+    check()
+    current = line()
+    assert installed() == current["pinned"] == "0.6.2" and current["label"] == "Ready", current
+    assert current["download"] == CHECKSUM and items() == [("server", "addon-download", "amber")]
+    assert "download" not in line(remote=h.USER)
+    assert not list((h.state / "components/dos-win-mcp").glob("0.6.3/*"))
+    del upstream.items["0.6.3"]
+    upstream.publish("0.6.4", digest="0" * 64)
+    relist()
+    check()
+    assert line()["download"] == CHECKSUM and pinned()["version"] == "0.6.2"
+    assert upstream.downloads.count("0.6.4") == 1
+    relist()
+    check()
+    assert upstream.downloads.count("0.6.4") == 1, "a refused release is not fetched again"
+    assert len(calls(h, op="setup")) == installs
+    del upstream.items["0.6.4"]
+    print("✓ A sums or digest mismatch is refused once with one fixed message; nothing is installed", flush=True)
+
+    upstream.stop()
+    relist()
+    observed = check()
+    assert observed["components"]["dos-win-mcp"]["version"] == "0.6.2"
+    current = line()
+    assert current["label"] == "Ready" and current["download"] == UNREACHABLE, current
+    assert items() == [("server", "addon-download", "amber")], items()
+    assert machine(win)["observation"]["available"] is True
+    upstream.start()
+    relist()
+    check()
+    assert "download" not in line() and items() == []
+    print("✓ With the download host unreachable the machine stays usable and one amber item shows", flush=True)
+
+    fault.write_text("elevated")
+    check()
+    assert line()["message"] == ELEVATED and line()["label"] == "Administrator"
+    fault.write_text("stopped")
+    check()
+    assert line()["message"] == SIGN_IN and line()["label"] == "Not running"
+    fault.unlink()
+    check()
+
+    observed = check(linux)
+    assert observed["components"] == {} and "components" not in target(linux)
+    assert not calls(h, platform="linux", operation="component") and calls(h, platform="linux", operation="status")
+    assert sql(f"SELECT count(*) FROM component_installs WHERE machine_id='{linux}'") == "0"
+    print("✓ A Linux machine never gets the Windows component", flush=True)
+
+    import components_runner
+    components_runner.exercise(h.ROOT)
+    screens(h, pid, win)
+
+
+def screens(h, pid, win):
+    """The Add-ons line and the attention item, in light, dark and on a phone."""
+    fixture = json.dumps(dict(project=pid, machine=win))
+    fault = h.state / "windows-home/fault"
+
+    def check():
+        h.sql("UPDATE component_listings SET checked_at=now()-interval '1 hour'")
+        h.request(f"projects/{pid}/environments/{win}/check", {})
+        until(lambda: h.request(f"projects/{pid}/environments")["environments"],
+              lambda targets: all(line["label"] != "Installing" for t in targets for line in t.get("components", [])),
+              timeout=60)
+
+    fault.write_text("busy")
+    upstream.publish("0.6.5")
+    check()
+    subprocess.run(["node", "tests/components.mjs", str(h.port), "waiting", fixture], check=True, timeout=180)
+    fault.unlink()
+    check()
+    upstream.publish("0.7.0")
+    check()
+    assert [i["source"] for i in h.request("attention")["items"]] == ["addon-update"]
+    subprocess.run(["node", "tests/components.mjs", str(h.port), "newer", fixture], check=True, timeout=180)
+    print("✓ Add-ons line, Server machine line and the Server badge render in light, dark and phone", flush=True)

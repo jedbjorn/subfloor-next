@@ -2,13 +2,17 @@
   import type { Snippet } from 'svelte'
   import Check from '@lucide/svelte/icons/check'
   import { timestamp } from './api'
+  import ComponentLines from './ComponentLines.svelte'
+  import { workspace as ws } from './workspace.svelte'
   import { packStatus, platforms, supportsTest, toolStatus, type Pack, type Environment } from './environments'
 
-  let { target, pack, packs, now, busy, attempt, configure, test, children }: {
+  let { target, pack, packs, now, busy, attempt, configure, test, check, children }: {
     target: Environment; pack: Pack; packs: Pack[]; now: number; busy: boolean
     attempt?: { error?: string }; configure: (change?: 'year' | 'update') => void
-    test: () => void; children: Snippet
+    test: () => void; check: () => void; children: Snippet
   } = $props()
+  // Programs the host installs with this add-on, whether or not it is enabled.
+  let lines = $derived((target.components ?? []).filter(line => line.pack === pack.id))
   let enabled = $derived(target.packs.includes(pack.id))
   let applicable = $derived(pack.platforms.includes(target.platform))
   let depends = $derived(packs.find(p => p.requires === pack.id && target.packs.includes(p.id)))
@@ -27,6 +31,7 @@
     {#if enabled}<span class="chip row"><Check size={13}/>Enabled</span>{/if}
   </div>
   <p>{pack.summary}</p>
+  {#if lines.length}<ComponentLines {lines} owner={ws.data!.is_owner} {busy} checked={check}/>{/if}
   {#if enabled}
     {#if pack.id === 'revit'}
       <div class="row wrap small">

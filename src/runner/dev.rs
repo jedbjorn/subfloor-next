@@ -32,13 +32,13 @@ pub struct Pack {
 const PACKS: &[Pack] = &[
     Pack {
         id: "windows",
-        version: 1,
-        test: "Check PowerShell and Git in a temporary Windows workspace.",
+        version: 2,
+        test: "Check PowerShell and Git in a temporary Windows workspace, and report the installed desktop control.",
         name: "Windows",
         platforms: &["windows"],
         requires: None,
-        summary: "Git and PowerShell on Windows.",
-        setup: "Pair a Windows dev runner with Git and PowerShell installed.",
+        summary: "PowerShell, Git and desktop control on Windows.",
+        setup: "Pair a Windows dev runner with Git and PowerShell installed. Desktop control is installed by the host.",
     },
     Pack {
         id: "postgres",
@@ -136,7 +136,7 @@ pub fn validate_packs(packs: &[String], platform: &str) -> Api<()> {
     Ok(())
 }
 
-#[derive(sqlx::FromRow, Debug)]
+#[derive(sqlx::FromRow, Debug, Clone)]
 pub struct Machine {
     pub id: Uuid,
     pub revision: i64,
@@ -480,7 +480,8 @@ impl Machine {
                     .collect();
                 years.sort_unstable();
                 years.dedup();
-                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,
+                let components = crate::components::observed(&self.platform, &v["components"]);
+                json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,
                     "detail":"Paired dev runner is online.","named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
                     "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
                     "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()})
@@ -496,6 +497,52 @@ impl Machine {
 }
 
 impl Machine {
+    /// Send a verified component and run its installer. The header names
+    /// the version, SHA-256, size and signer; the bytes stream from the
+    /// server's cache. A busy runner may close its input early.
+    pub async fn install_component(
+        &self,
+        state: &Path,
+        header: Value,
+        file: &Path,
+        size: u64,
+    ) -> Result<Value> {
+        let target = self.preflight(state).await?;
+        let mut line = serde_json::to_vec(&header)?;
+        line.push(b'\n');
+        let mut cmd = match &target {
+            Some(t) => t.ssh(state, self, false)?,
+            None => self.manual_ssh(state).await?,
+        };
+        let (status, out, sent) = process::stream(&mut cmd, line, file, size, 64 * 1024).await?;
+        ensure!(
+            status.success() && !out.truncated,
+            "Runner did not return a bounded response"
+        );
+        let value: Value = serde_json::from_slice(&out.bytes)?;
+        ensure!(
+            value["protocol"] == 1
+                && value["machine"] == self.id.to_string()
+                && value["platform"] == self.platform,
+            "Wrong dev runner identity"
+        );
+        ensure!(
+            sent || value["busy"] == true,
+            "The runner closed its input early"
+        );
+        if value["busy"] != true {
+            ensure!(
+                value["component"]["id"] == header["id"]
+                    && value["component"]["version"] == header["version"],
+                "Mismatched component response"
+            );
+        }
+        if let Some(t) = &target {
+            t.current(state)?;
+        }
+        Ok(value)
+    }
+
     /// The caller has already checked the target, binding and status. A
     /// status-only response or a receipt for a different test proves nothing.
     pub async fn test_setup(
