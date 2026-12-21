@@ -45,6 +45,13 @@ impl Secret {
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
+
+    /// A value made up by a test (tests outside the vault module cannot
+    /// reach the private field).
+    #[cfg(test)]
+    pub(crate) fn for_tests(value: &str) -> Self {
+        Self(Zeroizing::new(value.to_owned()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
