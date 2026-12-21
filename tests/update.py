@@ -199,7 +199,8 @@ def clone_install(scratch, port):
     pusher = scratch / "pusher"
     subprocess.run([*GIT, "clone", "--quiet", str(upstream), str(pusher)], check=True)
     # This checkout's outputs, newer than every source: setup adopts them.
-    subprocess.run(["cp", "-a", "--reflink=auto", str(ROOT / "target"), str(tree / "target")], check=True)
+    # The folder itself, also when target links to a build cache: the clone's builds stay its own.
+    subprocess.run(["cp", "-a", "--reflink=auto", str((ROOT / "target").resolve()), str(tree / "target")], check=True)
     (tree / "web/dist").mkdir(parents=True)
     shutil.copytree(ROOT / "web/dist" / VERSION, tree / "web/dist" / VERSION)
     later = time.time() + 5
