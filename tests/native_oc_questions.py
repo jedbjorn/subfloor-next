@@ -26,6 +26,11 @@ SECTIONS = dict(header="Sections", question="Which sections should the report in
                 options=[dict(label="Trends", description="Compare results over time."),
                          dict(label="Forecast", description="Estimate future orders.")])
 FOOTER = dict(header="Footer", question="What belongs at the bottom of the page?", options=[])
+# Shape recorded from a real gpt-oss:20b call: OpenCode accepts the extra keys.
+COLOR = dict(header="Color Preference", question="Which color do you prefer?", type="single_select",
+             options=[dict(label=c, description=c, value=c) for c in ("red", "blue")])
+RECORDED = "Pick the chart color."
+UNSUPPORTED = "OpenCode asked a question in a form Subfloor cannot show. Follow up in chat to tell it how to proceed."
 BLOCKED = {
     "Assess the archive.": [dict(FORMAT, question="What is your password?")],
     "Check the shared folder.": [dict(FORMAT, question="Grant access to all folders?")],
@@ -58,6 +63,8 @@ class Provider(oc.Provider):
             return [question(FORMAT)], "Unexpected continuation."
         if RESUME in history:
             return [], "Subtitle omitted."
+        if RECORDED in history:
+            return [question(COLOR)], "Using the chosen color."
         if SKIP in history or CANCEL in history or EXPIRE in history:
             return [question(FORMAT)], "Unexpected continuation."
         for marker, fields in BLOCKED.items():
@@ -170,14 +177,23 @@ def exercise(h, repo):
     print("✓ ADM Skip stopped for an explicit new request. Cancellation closed its own question without continuation", flush=True)
 
     for marker in BLOCKED:
-        failed = h.wait_for(ask(marker), "failed")
-        assert not failed["questions"] and not failed.get("question") and len(calls(marker)) == 1, failed
+        stopped = h.wait_for(ask(marker), "blocked")
+        assert stopped["question"] == UNSUPPORTED and not stopped["questions"] and len(calls(marker)) == 1, stopped
     checked = h.wait_for(ask(DENY), "complete")
     assert not checked["questions"] and not (repo/"unwanted").exists()
     attempts = outputs(calls(DENY)[-1])
     assert len(attempts) == 4 and "a - b" in attempts[0] and "permission.rejected" in attempts[1]
     assert all("error" in result for result in attempts[2:]), attempts
-    print("✓ Secret, permission, duplicate and unsupported fields were refused. Read-only Ask still denied external reads, edits and shell", flush=True)
+    print("✓ Secret, permission, duplicate and unsupported fields were refused and stopped visibly. Read-only Ask still denied external reads, edits and shell", flush=True)
+
+    colored = ask(RECORDED)
+    url, (color,) = pending(colored)
+    assert [o["label"] for o in color["options"]] == ["red", "blue"] and color["custom"] and not color["multiple"]
+    answer(url, ([1],""))
+    done = h.wait_for(colored, "complete")
+    assert done["answer"] == "Using the chosen color." and [q["status"] for q in done["questions"]] == ["sent"]
+    assert len(calls(RECORDED)) == 2 and "blue" in outputs(calls(RECORDED)[-1])[0]
+    print("✓ A question with model-added type and value keys reached the operator and returned the chosen value", flush=True)
 
     reviewed = dict(kind="build", selection=dict(selection,workload="medium"),
                     reviewer={"provider":"codex","workload":"medium"}, repairs=1)

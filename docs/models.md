@@ -61,7 +61,7 @@ This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) a
 | Other modes | Choose Codex or Claude Code for independent inspection or several work units. Background job follow-ups require Codex. |
 | Usage | A manual ID has no effort selection or automatic fallback. The host records token counts where supplied. It has no provider quota reading for this route. |
 
-OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up.
+OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.
 
 The server uses a dedicated OpenCode session profile and [restricted file tools](https://opencode.ai/docs/permissions/). Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Keep provider files outside the checkout. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the [handoff rules](#history-and-provider-changes).
 

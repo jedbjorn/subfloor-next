@@ -193,6 +193,25 @@ def check(h, project, fresh):
     assert not wait(launch("test unsupported permission"),"failed")["questions"]
     print("✓ Bound ACP request and tool IDs, native values, selection limits, withdrawal and clean handoff", flush=True)
 
+    # The fake child asserts the wire content: {"q0":"blue"} or {"q0_custom":"teal"}.
+    for suffix, answer in (("", dict(choices=[1], text="")), (" typed", dict(choices=[], text="teal"))):
+        color = launch("Choose a recorded color" + suffix)
+        h.await_input(color, lambda r:r["questions"] and r["questions"][0]["status"] == "pending")
+        form, = request("questions")
+        item, = form["fields"]
+        assert item["header"] == "Color Preference" and item["question"] == "Which color do you prefer?"
+        assert item["custom"] and not item["multiple"] and item["min"] == item["max"] == 1
+        assert [o["label"] for o in item["options"]] == ["red", "blue"] and "single_select" not in str(form)
+        request(f"runs/{color['id']}/questions/{form['id']}", {"id":str(uuid.uuid4()),"answers":[answer]})
+        done = wait(color, "complete")
+        assert [q["status"] for q in done["questions"]] == ["sent"] and done["answer"] == "OpenCode checked the calculator."
+        assert done["questions"][0]["answers"] == [answer]
+    unsupported = wait(launch("Choose a recorded color unsupported"), "blocked")
+    assert unsupported["question"] == ("OpenCode asked a question in a form Subfloor cannot show. "
+                                       "Follow up in chat to tell it how to proceed."), unsupported
+    assert not unsupported["questions"] and not request("questions")
+    print("✓ Recorded OpenCode question with model-added keys answered by choice and by text. An unsupported form stopped visibly", flush=True)
+
     direct = wait(launch("Fix addition", kind="build"), "verified")
     assert "a + b" in direct["diff"] and not direct["jobs"]
     assert "a - b" in (h.repo / "calculator.py").read_text()
