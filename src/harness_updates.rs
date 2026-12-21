@@ -416,14 +416,43 @@ async fn execute(app: &App, t: &Task) -> Outcome {
     }
 }
 
-pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<bool> {
-    if *stop.borrow()
-        || !(allowed("codex") || allowed("claude"))
-        || !sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM harness_updates WHERE state='requested')",
+// Claude Code updates itself in the background. When it replaces its binary
+// after a verified check, ask for the same version and capability check an
+// operator would, once the host is idle, instead of leaving assignments
+// suspended until someone clicks. A failed or interrupted check stays put for
+// the operator. Only a busy installation (open external sessions) is retried,
+// at most every 5 minutes. Codex changes only through a host-requested update
+// or a deliberate operator action, so a changed Codex still waits for a person.
+async fn recheck(app: &App) -> sqlx::Result<()> {
+    for provider in ["claude"] {
+        let Some(target) = Policy::new(app, provider).target else {
+            continue;
+        };
+        sqlx::query(
+            "UPDATE harness_updates SET revision=gen_random_uuid(),action='check',automatic=true,
+            target=$2,state='requested',at=now(),detail=NULL
+            WHERE provider=$1 AND verified<>$2 AND NOT blocked AND (
+                state IN ('checked','changed','unchanged')
+                OR (state='failed' AND automatic AND action='check' AND at<=now()-interval '5 minutes'))",
         )
-        .fetch_one(&app.db)
-        .await?
+        .bind(provider)
+        .bind(target)
+        .execute(&app.db)
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<bool> {
+    if *stop.borrow() || !(allowed("codex") || allowed("claude")) {
+        return Ok(false);
+    }
+    recheck(app).await?;
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM harness_updates WHERE state='requested')",
+    )
+    .fetch_one(&app.db)
+    .await?
     {
         return Ok(false);
     }

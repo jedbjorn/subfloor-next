@@ -983,7 +983,7 @@ async fn dispatch_inner(
 ) -> Result<runner::Outcome> {
     ensure!(
         crate::harness_updates::ready(app, &job.provider).await,
-        "Check the {} installation in Connections before using it again.",
+        "The {} installation changed or needs a version check. Choose Check version under Connections → CLI updates, then retry. Claude Code is re-checked automatically when idle.",
         job.provider
     );
     let reviewed = !matches!(phase, runner::Phase::Direct);

@@ -78,6 +78,22 @@ fn link(path: &Path, uid: u32, hash: &mut Sha256) -> Result<PathBuf> {
     Ok(path.read_link()?)
 }
 
+// The runners spawn a bare launcher name through PATH. Resolve it the same way
+// so the default SF_CLAUDE=claude can match the official ~/.local/bin launcher.
+fn launcher(path: &Path) -> PathBuf {
+    resolve(path, &env::var_os("PATH").unwrap_or_default())
+}
+
+fn resolve(path: &Path, search: &std::ffi::OsStr) -> PathBuf {
+    if path.components().count() != 1 {
+        return path.to_owned();
+    }
+    env::split_paths(search)
+        .map(|dir| dir.join(path))
+        .find(|candidate| candidate.is_absolute() && candidate.is_file())
+        .unwrap_or_else(|| path.to_owned())
+}
+
 pub(super) fn open(cfg: &Config, provider: &str) -> Result<Install> {
     ensure!(super::allowed(provider));
     // SAFETY: these system calls have no arguments or preconditions.
@@ -89,10 +105,11 @@ pub(super) fn open(cfg: &Config, provider: &str) -> Result<Install> {
     let bin = home.join(".local/bin");
     trusted(&bin, &home, uid)?;
     let (provider, root, target, release) = if provider == "codex" {
-        ensure!(cfg.codex == bin.join("codex"));
+        let launcher = launcher(&cfg.codex);
+        ensure!(launcher == bin.join("codex"));
         let root = home.join(".codex/packages/standalone");
         trusted(&root, &home, uid)?;
-        ensure!(link(&cfg.codex, uid, &mut hash)? == root.join("current/bin/codex"));
+        ensure!(link(&launcher, uid, &mut hash)? == root.join("current/bin/codex"));
         let current = link(&root.join("current"), uid, &mut hash)?;
         ensure!(current.parent() == Some(root.join("releases").as_path()));
         let release = current
@@ -103,9 +120,10 @@ pub(super) fn open(cfg: &Config, provider: &str) -> Result<Install> {
             .to_owned();
         ("codex", root, current.join("bin/codex"), release)
     } else {
-        ensure!(provider == "claude" && cfg.claude == bin.join("claude"));
+        let launcher = launcher(&cfg.claude);
+        ensure!(provider == "claude" && launcher == bin.join("claude"));
         let root = home.join(".local/share/claude");
-        let target = link(&cfg.claude, uid, &mut hash)?;
+        let target = link(&launcher, uid, &mut hash)?;
         ensure!(target.parent() == Some(root.join("versions").as_path()));
         let release = target
             .file_name()
@@ -275,5 +293,23 @@ impl Install {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_launcher_names_resolve_through_the_search_path_only() {
+        let dir = env::temp_dir().join(format!("sf-launcher-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("claude"), "").unwrap();
+        let search = env::join_paths(["relative", dir.to_str().unwrap()]).unwrap();
+        assert_eq!(resolve(Path::new("claude"), &search), dir.join("claude"));
+        assert_eq!(resolve(Path::new("codex"), &search), Path::new("codex"));
+        let absolute = Path::new("/opt/claude");
+        assert_eq!(resolve(absolute, &search), absolute);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
