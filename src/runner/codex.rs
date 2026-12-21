@@ -18,6 +18,7 @@ use uuid::Uuid;
 mod documentation;
 mod input;
 mod inspection;
+mod research;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
     process::provider(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
@@ -91,6 +92,9 @@ fn posture(config: &Value, delegation: bool) -> Result<()> {
 }
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    if let Some(child) = &job.research {
+        return research::invoke(job, child, cwd, progress).await;
+    }
     let feature = if job.isolated() || job.bot_pr || job.helpers().is_some() {
         None
     } else {
