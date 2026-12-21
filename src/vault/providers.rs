@@ -100,6 +100,20 @@ pub(crate) struct Provider {
     pub ai: Option<Ai>,
     /// GET probe for the Test action, relative to the AI base or absolute.
     pub probe: Option<&'static str>,
+    /// Web search API for research, when research may use this key.
+    pub search: Option<Search>,
+}
+
+/// A research search client. Values are opened only by the daemon's own
+/// search adapter and the Test probe; no child process ever receives one.
+pub(crate) struct Search {
+    /// Upstream API base, rebased by the loopback test hook like `probe`.
+    pub upstream: &'static str,
+    /// Header carrying the key towards the provider.
+    pub auth: Auth,
+    /// Statuses besides 401 and 403 that mean the key itself was refused
+    /// (Brave answers an unknown subscription token with 422).
+    pub rejects: &'static [u16],
 }
 
 const CHAT_PATHS: &[(&str, &str)] = &[("POST", "/chat/completions")];
@@ -125,6 +139,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             keep_query: false,
         }),
         probe: Some("/models"),
+        search: None,
     },
     Provider {
         kind: "anthropic",
@@ -146,6 +161,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             keep_query: true,
         }),
         probe: Some("/models"),
+        search: None,
     },
     Provider {
         kind: "deepseek",
@@ -167,6 +183,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             keep_query: false,
         }),
         probe: Some("/models"),
+        search: None,
     },
     Provider {
         kind: "ollama-cloud",
@@ -188,6 +205,12 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             keep_query: false,
         }),
         probe: Some("/models"),
+        // The same key serves OpenCode and, when chosen, research search.
+        search: Some(Search {
+            upstream: "https://ollama.com/api",
+            auth: Auth::Bearer,
+            rejects: &[],
+        }),
     },
     Provider {
         kind: "openai-compatible",
@@ -209,6 +232,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             keep_query: false,
         }),
         probe: Some("/models"),
+        search: None,
     },
     Provider {
         kind: "github",
@@ -220,6 +244,42 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         consumer: Some("github"),
         ai: None,
         probe: Some("https://api.github.com/user"),
+        search: None,
+    },
+    Provider {
+        kind: "brave",
+        label: "Brave Search",
+        scope: Scope::Global,
+        integrated: true,
+        revealable: false,
+        rule: Rule::Token,
+        consumer: Some("research"),
+        ai: None,
+        // The cheapest authenticated call: one result for a fixed query
+        // (counts as one search against the plan).
+        probe: Some("https://api.search.brave.com/res/v1/web/search?q=subfloor&count=1"),
+        search: Some(Search {
+            upstream: "https://api.search.brave.com/res/v1",
+            auth: Auth::Header("x-subscription-token"),
+            rejects: &[422],
+        }),
+    },
+    Provider {
+        kind: "tavily",
+        label: "Tavily",
+        scope: Scope::Global,
+        integrated: true,
+        revealable: false,
+        rule: Rule::Token,
+        consumer: Some("research"),
+        ai: None,
+        // Account usage: authenticated and free of credits.
+        probe: Some("https://api.tavily.com/usage"),
+        search: Some(Search {
+            upstream: "https://api.tavily.com",
+            auth: Auth::Bearer,
+            rejects: &[],
+        }),
     },
     Provider {
         kind: "cloudflare",
@@ -231,6 +291,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         consumer: None,
         ai: None,
         probe: Some("https://api.cloudflare.com/client/v4/user/tokens/verify"),
+        search: None,
     },
     Provider {
         kind: "custom",
@@ -242,6 +303,7 @@ pub(crate) static PROVIDERS: &[Provider] = &[
         consumer: None,
         ai: None,
         probe: None,
+        search: None,
     },
 ];
 
@@ -346,7 +408,7 @@ mod tests {
 
     #[test]
     fn table_matches_the_rulings() {
-        // Kept in step with the CHECK constraint in migrations/0055_vault.sql.
+        // Kept in step with the CHECK constraints in migrations 0055 and 0056.
         let kinds: Vec<_> = PROVIDERS.iter().map(|p| p.kind).collect();
         assert_eq!(
             kinds,
@@ -357,13 +419,19 @@ mod tests {
                 "ollama-cloud",
                 "openai-compatible",
                 "github",
+                "brave",
+                "tavily",
                 "cloudflare",
                 "custom"
             ]
         );
         let sql = include_str!("../../migrations/0055_vault.sql");
+        let research = include_str!("../../migrations/0056_research.sql");
         for kind in &kinds {
-            assert!(sql.contains(&format!("'{kind}'")), "{kind}");
+            assert!(
+                sql.contains(&format!("'{kind}'")) || research.contains(&format!("'{kind}'")),
+                "{kind}"
+            );
         }
         for p in PROVIDERS {
             // Revealable exactly for kinds with no in-app consumer.
@@ -377,6 +445,34 @@ mod tests {
         assert!(!sql.contains("claude-token"));
         assert!(!find("github").unwrap().scope.allows(false));
         assert!(find("nope").is_none());
+        // Search clients: integrated, global only, never an OpenCode provider.
+        for kind in ["brave", "tavily"] {
+            let p = find(kind).unwrap();
+            assert!(p.integrated && !p.revealable && p.ai.is_none(), "{kind}");
+            assert_eq!(p.consumer, Some("research"));
+            assert!(p.scope.allows(false) && !p.scope.allows(true), "{kind}");
+            assert!(p.search.is_some() && p.probe.is_some(), "{kind}");
+        }
+        // One Ollama key serves OpenCode and research search.
+        let ollama = find("ollama-cloud").unwrap();
+        assert!(ollama.ai.is_some() && ollama.search.is_some());
+        let searchable: Vec<_> = PROVIDERS
+            .iter()
+            .filter(|p| p.search.is_some())
+            .map(|p| p.kind)
+            .collect();
+        assert_eq!(searchable, ["ollama-cloud", "brave", "tavily"]);
+        // The hint and global-only constraints name both kinds.
+        let hint = research.split("vault_entries_check1 CHECK").nth(1).unwrap();
+        let hint = hint.split(';').next().unwrap();
+        let global = research
+            .split("vault_entries_search_global")
+            .nth(1)
+            .unwrap();
+        for kind in ["brave", "tavily"] {
+            assert!(hint.contains(&format!("'{kind}'")), "{kind}");
+            assert!(global.contains(&format!("'{kind}'")), "{kind}");
+        }
     }
 
     #[test]
