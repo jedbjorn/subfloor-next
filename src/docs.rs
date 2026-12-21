@@ -535,6 +535,14 @@ mod tests {
                 "admin#live-drive",
             ),
             ("Windows Revit", "admin#add-ons"),
+            (
+                "migrate my old subfloor project",
+                "admin#transfer-v1-project-knowledge",
+            ),
+            (
+                "onboard a legacy project",
+                "admin#transfer-v1-project-knowledge",
+            ),
             ("add-ons", "admin#add-ons"),
             ("configure SSH", "tailscale#what-a-person-does-once"),
             (

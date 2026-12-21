@@ -18,7 +18,8 @@
   let project = $derived(ws.project!)
   let version = $derived(JSON.stringify([project.name, project.path, project.mode, project.environment_revision,
     project.plan_revision, project.shared, ws.data!.conversations.length, ws.data!.decisions.length]))
-  let occupied = $derived(project.shared || project.active_jobs || ws.data!.conversations.length || ws.data!.decisions.length ||
+  // The ADM chat may walk the owner through this; other chats mean work started.
+  let occupied = $derived(project.shared || project.active_jobs || ws.data!.conversations.some(t => t.role !== 'ADM') || ws.data!.decisions.length ||
     ws.plan.streams.length || ws.plan.features.length || ws.plan.docs.length || ws.plan.flags.length)
   let observed = $state('')
   let changed = $derived(observed && observed !== version)
@@ -144,7 +145,8 @@
         {#if occupied}
           <p class="warn">Choose an empty personal project before inviting anyone or starting work.</p>
         {:else}
-          <p>Pause v1 and keep a backup. Remove secrets from the JSON export.</p>
+          <p>Pause v1, then make the JSON in the Next folder on v1's machine. ADM can walk you through it.</p>
+          <code class="command">./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json</code>
           <div class="row wrap">
             <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}
               onchange={e => {
@@ -195,6 +197,11 @@
               </label>
               <p class={report.activate ? 'warn' : 'dim'}>{report.activate
                 ? 'Agents may receive these decisions.' : 'Import as proposals by default.'}</p>
+              {#if report.counts.crowded_features}
+                <p class={report.activate ? 'warn' : 'dim'}>{report.counts.crowded_features}
+                  {report.counts.crowded_features === 1 ? 'feature has' : 'features have'} more decisions than one run takes
+                  (20 or 16 KiB). Retire some before working there.</p>
+              {/if}
             </div>
           {/if}
         {:else}
@@ -216,6 +223,7 @@
             <code>Backup SHA-256 {report.source.sha256}</code>
             <code>JSON SHA-256 {report.file_sha256}</code>
             <p>Frozen and retired counts can overlap. Tasks become checklist documents.</p>
+            {#if report.counts.flag_documents}<p>{report.counts.flag_documents} long {report.counts.flag_documents === 1 ? 'flag keeps its' : 'flags keep their'} full text in a linked doc.</p>{/if}
             <div class="row wrap">
               {#each Object.entries(report.skipped) as [key, count]}<span>{count} {key.replaceAll('_', ' ')}</span>{/each}
             </div>
@@ -260,6 +268,7 @@
   .identity { display: grid; gap: 3px }
   .identity strong { font-size: 14px }
   code { font-size: 12px }
+  .command { display: block; padding: 8px 10px; background: var(--bg); border-radius: 6px; user-select: all }
   input[type=file] { display: none }
   input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
   .choice { padding: 12px 14px; background: var(--bg); border-radius: 8px }
