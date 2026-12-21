@@ -1,9 +1,14 @@
 //! ACP has no isolated workspace capability. The CLI sees only one checkout,
 //! a generated read-only config, and its own session's private data directory.
-use super::{Launch, profile::Account};
+//! It has no network: the only way out is the forwarder (this daemon's own
+//! executable as the sandbox entrypoint) on the sandbox loopback, which
+//! carries bytes to the vault key proxy's socket. OpenCode holds a run token,
+//! never a provider key.
+use super::{Launch, forward};
 use crate::{
     questions,
     runner::{Job, process},
+    vault::{accounts::Account, providers, proxy},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -91,12 +96,13 @@ impl Launch {
 
     pub(super) async fn checked(&self, model: Option<&str>, cwd: &Path) -> Result<Account> {
         ensure!(model.is_some(), "Choose an OpenCode provider/model");
-        let account = self.account(model)?;
+        let account = self.account(model).await?;
         let root = cwd.canonicalize()?;
         ensure!(
             !self.home.starts_with(&root)
                 && !root.starts_with(&self.home)
-                && !self.binary.starts_with(&root),
+                && !self.binary.starts_with(&root)
+                && !self.forwarder.starts_with(&root),
             "Keep OpenCode profiles and executable separate from the checkout"
         );
         tokio::task::spawn_blocking(move || inspect(root)).await??;
@@ -110,20 +116,21 @@ impl Launch {
         data: &Path,
         model: &str,
         job: &Job,
-        account: Account,
+        account: &Account,
     ) -> Result<Command> {
         let ask = job.kind == "ask";
+        let token = self.token(account)?;
         let config = scratch.join("opencode.json");
         fs::write(
             &config,
-            serde_json::to_vec(&settings(&account, model, ask, questions::enabled(job))?)?,
+            serde_json::to_vec(&settings(account, model, ask, questions::enabled(job))?)?,
         )?;
         let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
-        // External connectivity is needed by the manually selected API. The
-        // installed-CLI acceptance suite nests this inside an offline namespace.
+        // No network namespace is shared: bwrap gives the sandbox its own
+        // network with only `lo`, so OpenCode cannot reach the host's
+        // loopback (and this daemon's API), the LAN or the internet.
         cmd.args([
             "--unshare-all",
-            "--share-net",
             "--unshare-user",
             "--disable-userns",
             "--die-with-parent",
@@ -140,9 +147,6 @@ impl Launch {
             "/lib",
             "/lib64",
             "/etc/ld.so.cache",
-            "/etc/resolv.conf",
-            "/etc/ssl/certs",
-            "/etc/ca-certificates",
         ] {
             cmd.args(["--ro-bind-try", path, path]);
         }
@@ -161,6 +165,12 @@ impl Launch {
         ])
         .arg(&self.binary)
         .arg("/h/opencode")
+        .arg("--ro-bind")
+        .arg(&self.forwarder)
+        .arg("/h/forward")
+        .arg("--bind")
+        .arg(&self.socket)
+        .arg(forward::SOCKET)
         .arg("--ro-bind")
         .arg(&config)
         .arg("/home/agent/.config/opencode/opencode.json")
@@ -190,6 +200,10 @@ impl Launch {
             "--remount-ro",
             "/",
             "--",
+            "/h/forward",
+            forward::ARG,
+            &proxy::SANDBOX_PORT.to_string(),
+            "--",
             "/h/opencode",
             "acp",
             "--log-level",
@@ -209,17 +223,23 @@ impl Launch {
         .env("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1")
         .env("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1")
         .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
-        // process::command clears the inherited environment. Keep the
-        // profile key off disk, off the command line and out of JSONL.
-        .env("SF_OPENCODE_KEY", account.api_key);
+        // process::command clears the inherited environment. The run token
+        // stays off disk, off the command line and out of JSONL; it is
+        // revoked when the run ends.
+        .env("SF_PROXY_TOKEN", token.as_str());
         Ok(cmd)
     }
 }
 
+/// The provider block points at the forwarder with the run token; the policy
+/// allows exactly this provider (hiding OpenCode's own hosted models). The
+/// chosen model is always declared by its bare name: OpenCode merges that
+/// over its bundled catalog entry and needs it for models missing there.
 fn settings(account: &Account, model: &str, ask: bool, interactive: bool) -> Result<Value> {
-    let (_, name) = model
+    let (provider, name) = model
         .split_once('/')
         .context("Choose an OpenCode provider/model")?;
+    ensure!(provider == account.id, "Choose an OpenCode provider/model");
     let mut permissions = vec![json!({"action":"*","resource":"*","effect":"deny"})];
     for tool in ["read", "glob", "grep"] {
         permissions.push(json!({"action":tool,"resource":"*","effect":"allow"}));
@@ -242,16 +262,68 @@ fn settings(account: &Account, model: &str, ask: bool, interactive: bool) -> Res
             permissions.push(json!({"action":"edit","resource":file,"effect":"deny"}));
         }
     }
+    let mut block = json!({
+        "settings":{
+            "apiKey":"{env:SF_PROXY_TOKEN}",
+            "baseURL":format!("http://{}/{}", proxy::AUTHORITY, account.id),
+        },
+        "models":{(name):{"name":name}},
+    });
+    if account.kind == "openai-compatible" {
+        let package = providers::find(account.kind)
+            .and_then(|p| p.ai.as_ref()?.package)
+            .context("Choose an OpenCode provider/model")?;
+        block["name"] = json!(account.id);
+        block["package"] = json!(package);
+    }
     Ok(json!({
-        "model":model, "providers":{(&account.provider):{
-            "name":account.provider,"env":["SF_OPENCODE_KEY"],
-            "package":"@opencode/ai/providers/openai-compatible",
-            "settings":{"baseURL":account.base_url},"models":{(name):{"name":name}}
-        }},
+        "model":model, "providers":{(&account.id):block},
+        "policies":[
+            {"action":"provider.use","resource":"*","effect":"deny"},
+            {"action":"provider.use","resource":account.id,"effect":"allow"},
+        ],
         "permissions":permissions,
         "agents":{"title":{"disabled":true},"summary":{"disabled":true}},
         "lsp":false, "formatter":false, "update":"disable"
     }))
+}
+
+#[test]
+fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
+    let account = |kind: &'static str, id: &str| Account {
+        kind,
+        id: id.into(),
+        alias: (kind == "openai-compatible").then(|| id.into()),
+        upstream: "https://upstream.example.test/v1".into(),
+        models: vec!["m-1".into()],
+    };
+    for (kind, id) in [
+        ("openai", "openai"),
+        ("anthropic", "anthropic"),
+        ("deepseek", "deepseek"),
+        ("ollama-cloud", "ollama-cloud"),
+        ("openai-compatible", "demo"),
+    ] {
+        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true)?;
+        let block = &cfg["providers"][id];
+        assert_eq!(block["settings"]["apiKey"], "{env:SF_PROXY_TOKEN}");
+        assert_eq!(
+            block["settings"]["baseURL"],
+            format!("http://127.0.0.1:4319/{id}")
+        );
+        assert_eq!(block["models"], json!({"m-1":{"name":"m-1"}}));
+        assert_eq!(
+            block.get("package").is_some(),
+            kind == "openai-compatible",
+            "{kind}"
+        );
+        assert_eq!(cfg["policies"][1]["resource"], id);
+        assert_eq!(cfg["providers"].as_object().unwrap().len(), 1);
+        let text = cfg.to_string();
+        assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
+    }
+    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false).is_err());
+    Ok(())
 }
 
 #[test]

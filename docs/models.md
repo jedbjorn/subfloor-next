@@ -31,27 +31,27 @@ To inspect the same local controls from a terminal, run `./scripts/subfloor cli 
 
 ## Configure OpenCode
 
-This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) and a manually selected [OpenAI-compatible endpoint](https://opencode.ai/docs/providers/). The server creates a restricted configuration for each launch. Each login supplies one provider and an explicit model list. Use a trusted endpoint that may receive project work.
+This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) with AI provider keys from the [token vault](workspace.md#token-vault). OpenCode never holds a real key: each run gets a throwaway run token, and the vault's [key proxy](workspace.md#key-proxy) swaps it for the stored key on the way to the provider. Use a provider you trust with project work.
 
 1. Install a supported standalone Linux executable on the server. Use OpenCode 2.x with ACP 1 and session resume. We tested 2.6.3. Set `SF_OPENCODE` to the absolute path of that executable in the server's environment before starting the host. Leaving it unset disables this integration.
-2. As the runtime account, use `$SF_STATE/profiles/local` for the local owner. The default `SF_STATE` is `${XDG_STATE_HOME:-$HOME/.local/state}/subfloor-next`. For another member, use the exact `home` returned by [the profile command](tailscale.md#connect-a-members-provider-account). Inside the selected profile, create an `opencode` directory with mode 0700. Keep it outside every project.
-3. Create `opencode/account.json` with mode 0600. The runtime account must own both. Enter the key privately on the host. Keep it out of chat, the repository, command history and screenshots. Use an alias of your choosing and supply the actual API URL and model IDs. The following example uses a dummy local endpoint.
+2. Add the key in **Global settings → Vault → Add token**. Choose OpenAI, Anthropic, DeepSeek or Ollama Cloud, or **OpenAI-compatible** for any other endpoint with a provider id of your choosing (up to 32 lowercase letters, digits or hyphens starting with a letter) and its API base URL. Use HTTPS for a remote endpoint; plain HTTP is limited to loopback. List the model IDs you want to choose under **Models**, without the provider prefix. Model IDs can include subpaths. The same works from a terminal, with the key typed hidden or piped on standard input:
 
-```json
-{
-  "provider": "office",
-  "base_url": "http://127.0.0.1:12345/v1",
-  "api_key": "local-example",
-  "models": ["fast", "large"]
-}
+```sh
+./scripts/subfloor cli vault add "Office LLM" --kind openai-compatible --alias office \
+  --base-url http://127.0.0.1:12345/v1 --models fast,large
 ```
 
-4. Use HTTPS for a remote endpoint. Plain HTTP is limited to loopback. Keep authentication in the private key field. Use a provider alias of up to 32 lowercase letters, digits or hyphens starting with a letter. Model IDs can include subpaths.
-5. Check **Settings → Connections**. Configured means the server can read the executable and profile. Checking configuration spends no model turn. Pick the full ID, for example `office/fast`, under a supported chat lead or project preset. To submit an actual Ask from the local CLI, adapt this command.
+3. Check **Settings → Connections**. The OpenCode row lists the providers that have a key and the models you can pick. Checking it reads only vault names and spends no model turn. Pick the full ID, for example `office/fast` or `openai/gpt-5.5`, under a supported chat lead or project preset. To submit an actual Ask from the local CLI, adapt this command.
 
 ```sh
 ./scripts/subfloor cli run PROJECT_ID ask 'Where are totals calculated?' --provider opencode --model office/fast
 ```
+
+A project's own key of the same kind (**Settings → Tokens**) replaces the global key for that project's runs; the model list stays on the global entry. **Rotate** in the vault applies to the next provider request, even during a run. A rejected key fails the turn with "The provider rejected the API key. Rotate the … key in Settings → Vault" and the vault entry shows **Rejected by provider**. A locked vault, or a provider without a usable key, fails the turn at once with a message pointing to **Settings → Vault**.
+
+**Earlier setups.** Before the vault, OpenCode read a plaintext key from `profiles/local/opencode/account.json` in the state directory. When that file is still there, **Connections** and **Vault** show **Plaintext OpenCode key found** with an **Import** button (on the server itself), and `./scripts/subfloor cli vault import` does the same. The import keeps your model IDs and provider id, so saved lead choices keep working, refuses to replace a key already in the vault, and deletes the file afterwards. The key was stored in plain text: rotate it at the provider, then **Rotate** it in the vault.
+
+**Collaborators.** Vault keys serve the server owner's runs only. For other members OpenCode is unavailable, with the message "OpenCode uses the server owner's vault keys and is not yet available to collaborators." Their Codex and Claude Code accounts are unaffected, and any file they kept in their own profile is left alone.
 
 | Use | Scope |
 | --- | --- |
@@ -63,7 +63,7 @@ This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) a
 
 OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.
 
-The server uses a dedicated OpenCode session profile and [restricted file tools](https://opencode.ai/docs/permissions/). Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Keep provider files outside the checkout. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the [handoff rules](#history-and-provider-changes).
+The server uses a dedicated OpenCode session profile and [restricted file tools](https://opencode.ai/docs/permissions/). OpenCode runs in a sandbox with no network of its own: it can reach only the key proxy, not the server's other ports, your network or the internet, and its settings name only the chosen provider. Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the [handoff rules](#history-and-provider-changes).
 
 ## Set up the four workloads
 

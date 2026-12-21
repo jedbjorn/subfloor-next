@@ -301,8 +301,17 @@ fn router(app: App, proxy: bool) -> Router {
         .with_state(app)
 }
 
+fn main() -> Result<()> {
+    // The OpenCode sandbox entrypoint runs before any runtime or settings.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(runner::opencode::forward::ARG) {
+        std::process::exit(runner::opencode::forward::main(&args[1..]));
+    }
+    daemon()
+}
+
 #[tokio::main(worker_threads = 2)]
-async fn main() -> Result<()> {
+async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),

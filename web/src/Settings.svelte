@@ -128,7 +128,7 @@
         <p class="alert" role="alert">Couldn’t open GitHub settings. Reload this page to try again.</p>
       {/await}
     {:else if section === 'connections'}
-      <Connections/>
+      <Connections openVault={global && ws.data?.is_owner ? () => globalSection = 'vault' : undefined}/>
     {:else if section === 'vault' && ws.data?.is_owner}
       <Vault/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}

@@ -90,7 +90,7 @@ env -i PATH="$PATH" TERM="${TERM:-xterm}" HOME="$profile_home" \
 
 Follow the login prompts and use the browser link from the terminal if needed. Use the same profile environment for `claude auth login` or the supported provider credential setup. For service credentials, configure the official CLI within that profile. The host starts providers with a limited environment. The owner should preserve the profile directory and private permissions. Refresh Connections as the member to check sign-in. Agent assignments require that member's connected provider. Member usage checks, native sessions and credentials use the profile directories. All provider processes run under the server OS account, so this is application-level privacy and account separation for trusted collaborators. Use separate servers and accounts where OS isolation is required. Protect the server and keep production credentials outside it.
 
-For a server with manual OpenCode enabled, use the same member's `home` as the profile root and follow [Configure OpenCode](models.md#configure-opencode). Its private `opencode/account.json` stays on the server.
+OpenCode uses the server owner's [vault keys](workspace.md#token-vault) and is not yet available to members; their OpenCode row says so. Codex and Claude Code work as described here.
 
 ### Switch between shared servers
 

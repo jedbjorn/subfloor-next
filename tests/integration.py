@@ -21,6 +21,8 @@ HOST = "subfloor.example.ts.net"
 # The isolated OpenCode fixture imports launch() without running main.
 diagnostics_test = False
 vault_test = False
+# Called after every daemon start, e.g. to store fixture vault entries once.
+ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
@@ -174,6 +176,8 @@ def launch():
         assert daemon.poll() is None, "daemon exited"
         try:
             request("status")
+            for hook in ready:
+                hook()
             return
         except ConnectionError:
             time.sleep(.1)

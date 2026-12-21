@@ -90,14 +90,15 @@ pub(super) async fn test(
 ) -> Result<(&'static str, Value), Failure> {
     let (kind, _, _) = v.scope(id).await?.ok_or(Refused::Missing)?;
     let p = providers::find(&kind).ok_or(Refused::Missing)?;
-    let (version, status) = match p.probe {
+    let (version, base_url, status) = match p.probe {
         None => {
-            let version: i32 = sqlx::query_scalar("SELECT version FROM vault_entries WHERE id=$1")
-                .bind(id)
-                .fetch_optional(&v.db)
-                .await?
-                .ok_or(Refused::Missing)?;
-            (version, "unsupported")
+            let (version, base_url): (i32, Option<String>) =
+                sqlx::query_as("SELECT version, base_url FROM vault_entries WHERE id=$1")
+                    .bind(id)
+                    .fetch_optional(&v.db)
+                    .await?
+                    .ok_or(Refused::Missing)?;
+            (version, base_url, "unsupported")
         }
         Some(probe) => {
             let target = v.open_entry(id).await?.ok_or(Refused::Missing)?;
@@ -105,11 +106,11 @@ pub(super) async fn test(
                 Some(url) => check(&url, p, target.value.expose()).await,
                 None => "unreachable",
             };
-            (target.version, status)
+            (target.version, target.base_url.clone(), status)
         }
     };
     let at = v
-        .record_check(id, version, status, Some(remote))
+        .record_check(id, version, base_url.as_deref(), status, Some(remote))
         .await?
         .ok_or(Refused::Stale)?;
     Ok((status, at))

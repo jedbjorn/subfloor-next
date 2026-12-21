@@ -33,8 +33,12 @@ ANTHROPIC = "sk-test-anthropic-5c7e9a1b3d"
 DEEPSEEK = "sk-test-deepseek-8b6d4f2a0e"
 OLLAMA = "sk-test-ollama-1f3b5d7a9c"
 COMPAT_TEST = "sk-test-compat-probe-4e6a8c"
+IMPORT_BUILTIN = "sk-test-import-ollama-6c8e0a2b4d"
+IMPORT_COMPAT = "sk-test-import-compat-1a3c5e7b9d"
+IMPORT_KEPT = "sk-test-import-kept-0f2d4b6a8c"
 VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
           CLI, CLI_NEW, AFTER_RESET, DOOMED, ANTHROPIC, DEEPSEEK, OLLAMA, COMPAT_TEST,
+          IMPORT_BUILTIN, IMPORT_COMPAT, IMPORT_KEPT,
           *REDACTION]
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
          "github", "cloudflare", "custom"}
@@ -332,6 +336,7 @@ def check(h, project, fresh):
     assert sql(f"SELECT count(*) FROM vault_entries WHERE id='{doomed['id']}'") == "0"
     print("✓ Project deletion cascades to its entries", flush=True)
 
+    import_legacy(h, get, error)
     vault_redaction.check(h, project, key)
 
     h.stop()
@@ -342,6 +347,62 @@ def check(h, project, fresh):
     assert PROVIDER_TEXT not in log
     h.launch()
     print("✓ No value in the daemon log", flush=True)
+
+
+def import_legacy(h, get, error):
+    """The owner's plaintext OpenCode account.json moves into the vault once."""
+    from opencode import legacy
+    api, sql = h.request, h.sql
+    home = h.state / "profiles/local/opencode"
+    assert not get("vault/import")["found"]
+    assert error("vault/import", {}, 404) == "No plaintext OpenCode key file was found."
+    # A built-in id at its canonical base becomes that built-in kind.
+    file = legacy(home, provider="ollama-cloud", key=IMPORT_BUILTIN, base="https://ollama.com/v1",
+                  models=("gpt-oss:20b",))
+    assert get("vault/import")["found"]
+    get("vault/import", remote=h.USER, status=403)
+    error("vault/import", {}, 403, remote=h.USER)
+    error("vault/import", {}, 403, remote=h.OWNER)
+    assert file.exists()
+    for found in [e for e in get()["entries"] if e["kind"] == "ollama-cloud"]:
+        assert "already has a key" in error("vault/import", {}, 409) and file.exists()
+        api(f"vault/entries/{found['id']}/delete", {"version": found["version"]})
+    receipt = api("vault/import", {})
+    clean(json.dumps(receipt), "import")
+    assert receipt["kind"] == "ollama-cloud" and receipt["provider"] == "ollama-cloud" and receipt["deleted"]
+    assert receipt["message"] == ("Imported. The old key was stored in plain text: rotate it at the provider, "
+                                  "then Rotate here.")
+    assert not file.exists() and not get("vault/import")["found"]
+    entry = next(e for e in get()["entries"] if e["kind"] == "ollama-cloud")
+    assert entry["models"] == ["gpt-oss:20b"] and entry["alias"] is None and entry["base_url"] is None
+    assert entry["project_id"] is None and entry["name"] == "OpenCode ollama-cloud (imported)"
+    assert sql(f"SELECT count(*) FROM vault_events WHERE entry_id='{entry['id']}' AND action='import'") == "1"
+    # Anything else becomes an openai-compatible entry whose alias is the file's provider.
+    file = legacy(home, provider="legacy-llm", key=IMPORT_COMPAT, base="https://llm.example.test/v1", models=("m-1",))
+    cli = subprocess.run(["scripts/subfloor", "cli", "vault", "import"], env=h.env, capture_output=True, text=True)
+    assert cli.returncode == 0 and "rotate it at the provider" in cli.stderr, cli.stderr
+    clean(cli.stdout + cli.stderr, "sf vault import")
+    receipt = json.loads(cli.stdout)
+    assert receipt["kind"] == "openai-compatible" and receipt["provider"] == "legacy-llm" and not file.exists()
+    entry = next(e for e in get()["entries"] if e["alias"] == "legacy-llm")
+    assert entry["base_url"] == "https://llm.example.test/v1" and entry["models"] == ["m-1"]
+    # Refusals keep the file and change nothing.
+    before = len(get()["entries"])
+    for provider, base in (("legacy-llm", "https://llm.example.test/v1"), ("openai", "https://proxy.example.test/v1"),
+                           ("groq", "https://api.groq.example.test/v1"), ("legacy-two", "http://llm.example.test/v1")):
+        file = legacy(home, provider=provider, key=IMPORT_KEPT, base=base)
+        said = error("vault/import", {}, 400 if provider == "legacy-two" else 409)
+        assert said and file.exists(), (provider, said)
+    file.write_text("not json " + IMPORT_KEPT)
+    error("vault/import", {}, 400)
+    file.unlink()
+    assert len(get()["entries"]) == before
+    dump = subprocess.run(["pg_dump", "--no-owner", "postgres"], capture_output=True, check=True,
+                          env={**h.env, "PGHOST": str(h.state / "pg")}).stdout
+    for value in (IMPORT_BUILTIN, IMPORT_COMPAT, IMPORT_KEPT):
+        assert value.encode() not in dump, value
+    print("✓ Plaintext account.json import: built-in or alias mapping, never overwrites, owner on loopback only, "
+          "file deleted, no key in responses or pg_dump", flush=True)
 
 
 def proxy_call(h, method, path, headers):

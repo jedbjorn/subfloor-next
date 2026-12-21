@@ -1,22 +1,34 @@
-//! Only a server-side allowlist is accepted. Never parse native CLI config,
+//! OpenCode's account comes from the vault: the provider ids, model lists and
+//! real upstream base URLs from vault metadata, the key never. Each turn gets
+//! a run token from the key proxy instead. Never parse native CLI config,
 //! interpolate an operator's login into a path, or launch a CLI for status.
-use crate::Config;
-use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
-use std::{
-    fs,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+use crate::{
+    Config,
+    auth::LOCAL,
+    vault::{
+        accounts::{self, Account},
+        proxy,
+    },
 };
+use anyhow::{Context, Result, ensure};
+use std::{
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Account {
-    pub provider: String,
-    pub base_url: String,
-    pub api_key: String,
-    models: Vec<String>,
-}
+/// Members' OpenCode is off: vault keys serve the server owner's runs only.
+pub(crate) const MEMBER: &str =
+    "OpenCode uses the server owner's vault keys and is not yet available to collaborators.";
+const NO_ACCOUNT: &str =
+    "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode.";
+const NO_MODEL: &str = "Choose an OpenCode provider/model listed on a key in Settings → Vault.";
+const UNAVAILABLE: &str = "The vault is unavailable. Check Settings → Vault.";
+/// Lease lifetime beyond the turn timeout.
+const MARGIN: Duration = Duration::from_secs(60);
 
 pub(crate) fn valid_model(id: &str) -> bool {
     let Some((provider, model)) = id.split_once('/') else {
@@ -69,89 +81,164 @@ pub(super) fn private(path: &Path) -> bool {
             .is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o777 == 0o700)
 }
 
+/// The trusted OpenCode executable, or the fixed setup message.
+fn binary(cfg: &Config) -> Result<PathBuf> {
+    cfg.opencode
+        .as_ref()
+        .filter(|path| path.is_absolute())
+        .and_then(|path| path.canonicalize().ok())
+        .filter(|p| trusted(p))
+        .context("Set SF_OPENCODE to the absolute path of a trusted OpenCode executable")
+}
+
+fn trusted(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0 && m.mode() & 0o022 == 0)
+}
+
+/// Vault accounts for an owner run in `project`.
+async fn accounts(login: &str, project: Option<Uuid>) -> Result<Vec<Account>> {
+    ensure!(login == LOCAL, MEMBER);
+    accounts::list(project).await.ok().context(UNAVAILABLE)
+}
+
+fn pick(list: Vec<Account>, model: Option<&str>) -> Result<Account> {
+    let model = model.context("Choose an OpenCode provider/model")?;
+    ensure!(!list.is_empty(), NO_ACCOUNT);
+    let id = accounts::pick(&list, model).map(|a| (a.kind, a.id.clone()));
+    let (kind, id) = id.context(NO_MODEL)?;
+    Ok(list
+        .into_iter()
+        .find(|a| a.kind == kind && a.id == id)
+        .expect("picked account"))
+}
+
+/// A run token held for the current turn. Replaced per turn; dropped (and so
+/// revoked) with the launch when the run ends.
+struct Held {
+    lease: proxy::Lease,
+    kind: &'static str,
+    alias: Option<String>,
+    minted: Instant,
+}
+
 pub(crate) struct Launch {
     pub(super) binary: PathBuf,
+    /// This daemon's own executable, the sandbox entrypoint.
+    pub(super) forwarder: PathBuf,
+    pub(super) socket: PathBuf,
     pub(super) home: PathBuf,
+    project: Option<Uuid>,
+    timeout: Duration,
+    held: Mutex<Option<Held>>,
 }
 
 impl Launch {
-    pub(crate) fn new(cfg: &Config, profile: Option<&Path>) -> Result<Self> {
-        let binary = cfg
-            .opencode
-            .as_ref()
-            .filter(|path| path.is_absolute())
-            .and_then(|path| path.canonicalize().ok())
-            .filter(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0 && m.mode() & 0o022 == 0)
-            })
-            .context("Set SF_OPENCODE to the absolute path of a trusted OpenCode executable")?;
+    /// For the server owner only. Mints the first run token when `model`
+    /// names a vault-backed provider; later turns renew it.
+    pub(crate) async fn new(
+        cfg: &Config,
+        login: &str,
+        project: Option<Uuid>,
+        model: Option<&str>,
+        timeout: Duration,
+    ) -> Result<Self> {
+        ensure!(login == LOCAL, MEMBER);
+        let binary = binary(cfg)?;
+        let forwarder = std::env::current_exe()
+            .and_then(|p| p.canonicalize())
+            .ok()
+            .filter(|p| trusted(p))
+            .context("The Subfloor executable changed on disk. Restart Subfloor to use OpenCode")?;
+        let socket = proxy::socket()
+            .context("The vault key proxy is not running. Restart Subfloor to use OpenCode")?
+            .to_owned();
         let root = cfg.state.join("profiles");
-        let home = profile
-            .map_or_else(|| root.join("local"), Path::to_owned)
-            .join("opencode");
+        let home = root.join("local/opencode");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&home)?;
         ensure!(
             home.starts_with(root) && private(&home),
-            "Create your private OpenCode profile directory with permissions 0700"
+            "Keep the private OpenCode profile directory at permissions 0700"
         );
-        Ok(Self { binary, home })
-    }
-
-    pub(super) fn account(&self, model: Option<&str>) -> Result<Account> {
-        let path = self.home.join("account.json");
-        // SAFETY: geteuid takes no arguments.
-        let uid = unsafe { libc::geteuid() };
-        ensure!(
-            private(&self.home)
-                && path.symlink_metadata().is_ok_and(|m| m.is_file()
-                    && m.uid() == uid
-                    && m.mode() & 0o077 == 0
-                    && m.nlink() == 1
-                    && m.len() <= 65536),
-            "Create a private OpenCode account.json with permissions 0600"
-        );
-        let mut account: Account = fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .context("Check the fields in your OpenCode account.json")?;
-        ensure!(
-            endpoint(&account.base_url),
-            "Set an HTTPS or local loopback API base URL in your OpenCode account.json"
-        );
-        ensure!(
-            !account.api_key.is_empty()
-                && account.api_key.len() <= 8192
-                && account.api_key.bytes().all(|b| b.is_ascii_graphic()),
-            "Check the API key in your OpenCode account.json"
-        );
-        ensure!(
-            account.provider.len() <= 32
-                && !account.provider.contains('/')
-                && !account.models.is_empty(),
-            "Check the provider and model IDs in your OpenCode account.json"
-        );
-        for name in &mut account.models {
-            *name = format!("{}/{}", account.provider, name);
-            ensure!(
-                valid_model(name),
-                "Check the provider and model IDs in your OpenCode account.json"
-            );
+        let launch = Self {
+            binary,
+            forwarder,
+            socket,
+            home,
+            project,
+            timeout,
+            held: Mutex::default(),
+        };
+        if model.is_some() {
+            let account = launch.account(model).await?;
+            launch.token(&account)?;
         }
-        ensure!(
-            model.is_none_or(|id| account.models.iter().any(|s| s == id)),
-            "Choose a provider/model listed in your OpenCode account.json"
-        );
-        Ok(account)
+        Ok(launch)
+    }
+
+    /// The vault account serving `model` for this run's project.
+    pub(super) async fn account(&self, model: Option<&str>) -> Result<Account> {
+        pick(accounts(LOCAL, self.project).await?, model)
+    }
+
+    /// Recheck a lead choice against the vault, e.g. before a repair turn.
+    pub(crate) async fn check_model(&self, model: Option<&str>) -> Result<()> {
+        self.account(model).await.map(drop)
+    }
+
+    /// The run token for one turn on `account`. A token minted moments ago
+    /// for the same provider is reused; otherwise a fresh one replaces it.
+    pub(super) fn token(&self, account: &Account) -> Result<Zeroizing<String>> {
+        let mut held = self.held.lock().expect("OpenCode lease");
+        let fresh = held.as_ref().is_some_and(|h| {
+            h.kind == account.kind && h.alias == account.alias && h.minted.elapsed() < MARGIN / 2
+        });
+        if !fresh {
+            *held = None;
+            let lease = proxy::lease(
+                LOCAL,
+                self.project,
+                account.kind,
+                account.alias.as_deref(),
+                self.timeout + MARGIN,
+            )
+            .context("The vault key proxy refused this run. Restart Subfloor to use OpenCode")?;
+            *held = Some(Held {
+                lease,
+                kind: account.kind,
+                alias: account.alias.clone(),
+                minted: Instant::now(),
+            });
+        }
+        let token = held.as_ref().expect("held lease").lease.token().expose();
+        Ok(Zeroizing::new(token.to_owned()))
     }
 }
 
-pub(crate) fn models(cfg: &Config, profile: Option<&Path>) -> Result<Vec<String>> {
-    Ok(Launch::new(cfg, profile)?.account(None)?.models)
+/// `(provider ids, provider/model ids)` the server owner may choose.
+pub(crate) async fn models(
+    cfg: &Config,
+    login: &str,
+    project: Option<Uuid>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    binary(cfg)?;
+    let list = accounts(login, project).await?;
+    let ids = list.iter().map(|a| a.id.clone()).collect();
+    let models = list.iter().flat_map(Account::model_ids).collect();
+    Ok((ids, models))
 }
 
-pub(crate) fn check(cfg: &Config, profile: Option<&Path>, model: Option<&str>) -> Result<()> {
-    Launch::new(cfg, profile)?.account(model)?;
-    Ok(())
+pub(crate) async fn check(
+    cfg: &Config,
+    login: &str,
+    project: Option<Uuid>,
+    model: Option<&str>,
+) -> Result<()> {
+    binary(cfg)?;
+    pick(accounts(login, project).await?, model).map(drop)
 }
 
 #[test]

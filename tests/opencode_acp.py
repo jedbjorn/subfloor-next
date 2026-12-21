@@ -1,8 +1,10 @@
 #!/usr/bin/python3 -I
 """Fake ACP child. Never contacts a provider. Run only on integration.py's calculator."""
+import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import time
 import uuid
@@ -142,12 +144,49 @@ assert Path(".test-repository").read_text() == "Subfloor integration test"
 assert Path.home() == Path("/home/agent") and not Path(".git/config").exists()
 assert not set(os.environ).intersection({
     "DATABASE_URL", "SF_STATE", "CODEX_HOME", "SF_DATABASE_URL", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
-key = os.environ["SF_OPENCODE_KEY"]
+# Only a run token: no provider key in the environment or the config.
+token = os.environ["SF_PROXY_TOKEN"]
+assert token.startswith("sfp_") and len(token) == 47
+assert "SF_OPENCODE_KEY" not in os.environ
+assert not any("fixture-private" in v for v in os.environ.values())
 raw = Path.home().joinpath(".config/opencode/opencode.json").read_text()
-assert key not in raw
+assert token not in raw and "fixture-private" not in raw and "12345" not in raw
 config = json.loads(raw)
 model = config["model"]
-assert model.split("/")[0] + "-fixture-private" == key
+provider = model.split("/")[0]
+assert list(config["providers"]) == [provider]
+assert config["providers"][provider]["settings"] == {
+    "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": f"http://127.0.0.1:4319/{provider}"}
+assert config["policies"] == [{"action": "provider.use", "resource": "*", "effect": "deny"},
+                              {"action": "provider.use", "resource": provider, "effect": "allow"}]
+# Hostile provider text: it must never reach the operator.
+key = "provider text fixture-private " + token
+
+
+def probe(request):
+    """From inside the sandbox: the host and the internet are unreachable;
+    only the forwarder on 127.0.0.1:4319 answers, through the key proxy."""
+    daemon = int(request.split("network ")[1].split()[0])
+    results = []
+    for host, port in (("127.0.0.1", daemon), ("10.255.255.1", 80), ("1.1.1.1", 443)):
+        try:
+            socket.create_connection((host, port), timeout=1).close()
+            results.append("open")
+        except OSError:
+            results.append("closed")
+    Path("/data/probe-token").write_text(token)
+    conn = http.client.HTTPConnection("127.0.0.1", 4319, timeout=10)
+    body = json.dumps({"model": model.split("/", 1)[1], "stream": True,
+                       "messages": [{"role": "user", "content": "probe"}]})
+    conn.request("POST", f"/{provider}/chat/completions", body,
+                 {"authorization": "Bearer " + token, "content-type": "application/json"})
+    res = conn.getresponse()
+    chunks = []
+    while chunk := res.read1(65536):
+        chunks.append(chunk.decode())
+    conn.close()
+    streamed = "".join(chunks)
+    return f"network {'/'.join(results)} proxy {res.status} {'probe-ok' in streamed} {len(chunks)}"
 allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
 assert allowed - {"question"} in ({"read", "glob", "grep"}, {"read", "glob", "grep", "edit"})
 if "edit" not in allowed:
@@ -244,6 +283,8 @@ while True:
         else:
             Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
             answer = "Changed calculator.py."
+    elif "probe the sandbox network" in request:
+        answer = probe(request)
     elif "ask for decision" in request:
         answer = "Question for you: Which currency?"
     elif "repeat context" in request:

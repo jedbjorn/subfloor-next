@@ -323,7 +323,11 @@ export interface Decision extends ItemRef {
   status: 'active' | 'proposed'
 }
 
-export type OpenCodeProfile = { status: 'configured' | 'unavailable'; models: string[] }
+/** OpenCode as served from the owner's vault: provider ids (names only), `<id>/<model>`
+ * choices, whether a legacy plaintext account.json awaits import, or the collaborator message. */
+export type OpenCodeProfile = {
+  status: 'configured' | 'unavailable'; models: string[]; providers?: string[]; legacy?: boolean; message?: string
+}
 
 export interface State {
   server_ms: number

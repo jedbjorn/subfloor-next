@@ -11,6 +11,8 @@
   import { workspace as ws } from './workspace.svelte'
   import { attention } from './attention.svelte'
 
+  let { openVault }: { openVault?: () => void } = $props()
+
   const states = {
     connected: 'Connected', disconnected: 'Signed out', missing: 'Not installed',
     unavailable: 'Unavailable', pending: 'Awaiting device approval', stopped: 'Stopped',
@@ -54,6 +56,16 @@
     try {
       await api('/connections/open', { service })
       info = 'Finish signing in to ' + services[service].name + ' here, then refresh.'
+    } catch (e) { error = message(e) }
+    finally { busy = false }
+  }
+  async function importKey() {
+    busy = true
+    error = info = ''
+    try {
+      const done = await api<{ message: string }>('/vault/import', {})
+      await load()
+      info = done.message
     } catch (e) { error = message(e) }
     finally { busy = false }
   }
@@ -124,18 +136,36 @@
       <article class="row wrap" aria-label="OpenCode">
         <div class="grow">
           <h3>OpenCode</h3>
-          {#if profile.status === 'configured'}
-            <p>Profile · <code>opencode/account.json</code> <HelpLink page="models" section="configure-opencode"/></p>
-            <code>{profile.models.join(' · ')}</code>
+          {#if profile.message}
+            <p>{profile.message} <HelpLink page="models" section="configure-opencode"/></p>
           {:else}
-            <p>Ask the owner to check your OpenCode profile. <HelpLink page="models" section="configure-opencode"/></p>
+            <p>
+              {#if profile.providers?.length}Keys in Vault · {profile.providers.join(' · ')}{:else}No AI provider key in Vault.{/if}
+              <HelpLink page="models" section="configure-opencode"/>
+            </p>
+            {#if profile.models.length}
+              <code>{profile.models.join(' · ')}</code>
+            {:else if profile.providers?.length}
+              <small>List model IDs on a key in Vault to choose them.</small>
+            {/if}
+            {#if profile.legacy}
+              <small class="warn" role="status">Plaintext OpenCode key found{accounts.local ? '' : ' · Import it in Vault on the server'}.</small>
+            {/if}
           {/if}
         </div>
-        {#if profile.status === 'configured'}
-          <strong class="good">Configured</strong>
-        {:else}
-          <strong class="warn">Unavailable</strong>
-        {/if}
+        <div class="row wrap">
+          {#if profile.status === 'configured'}
+            <strong class="good">Configured</strong>
+          {:else}
+            <strong class="warn">Unavailable</strong>
+          {/if}
+          {#if profile.legacy && accounts.local}
+            <button class="btn" onclick={importKey} disabled={busy}>Import</button>
+          {/if}
+          {#if openVault && !profile.message}
+            <button class="btn" onclick={openVault}>{profile.providers?.length ? 'Keys in Vault' : 'Add a key in Vault'}</button>
+          {/if}
+        </div>
       </article>
     {/if}
     {#if accounts.github}{@render serviceRow('github', accounts.github)}{/if}

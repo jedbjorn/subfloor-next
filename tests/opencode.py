@@ -1,7 +1,10 @@
-"""Private OpenCode profiles, manual selection and conversational ACP with only a fake child."""
+"""Vault-backed OpenCode, manual selection and conversational ACP with only a fake child."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import socket
 import subprocess
+import threading
 import time
 import uuid
 
@@ -9,33 +12,90 @@ import uuid
 MODEL = "demo/office-8107"
 SECOND = "demo/office-8108"
 DEV = {"workload": "quick", "provider": "opencode", "model": MODEL}
-MEMBER = {**DEV, "model": "guest/office-8107"}
 CODEX = {"workload": "medium", "provider": "codex"}
+# Made-up values. The key lives only in the vault; OpenCode gets a run token.
+KEY = "demo-fixture-private"
+ENTRY = "Demo OpenCode"
+MEMBER_MESSAGE = "OpenCode uses the server owner's vault keys and is not yet available to collaborators."
 
 
-def configure(h, login=None):
-    """Populate only this disposable daemon's private profile and executable."""
-    if login:
-        profile = Path(h.request("connections/profile", {"login": login})["home"])
-        alias = "guest"
-    else:
-        h.state.mkdir(mode=0o700, exist_ok=True)
-        profile = h.state / "profiles/local"
-        profile.parent.mkdir(mode=0o700, exist_ok=True)
-        profile.mkdir(mode=0o700, exist_ok=True)
-        alias = "demo"
-        fake = h.state / "fixture-opencode"
-        fake.write_bytes(Path(__file__).with_name("opencode_acp.py").read_bytes())
-        fake.chmod(0o700)
-        h.env["SF_OPENCODE"] = str(fake)
-    folder = profile / "opencode"
-    folder.mkdir(mode=0o700, exist_ok=True)
+def store(h):
+    """Store the fixture key through the API once per database."""
+    if not any(e["alias"] == "demo" for e in h.request("vault")["entries"]):
+        h.request("vault/entries", {"name": ENTRY, "kind": "openai-compatible", "alias": "demo",
+                                    "base_url": "http://127.0.0.1:12345/v1", "value": KEY,
+                                    "models": ["office-8107", "office-8108"]})
+
+
+def configure(h):
+    """Install the fake ACP child for this disposable daemon; its vault entry
+    is stored through the API after each start."""
+    h.state.mkdir(mode=0o700, exist_ok=True)
+    fake = h.state / "fixture-opencode"
+    fake.write_bytes(Path(__file__).with_name("opencode_acp.py").read_bytes())
+    fake.chmod(0o700)
+    h.env["SF_OPENCODE"] = str(fake)
+    h.ready.append(lambda: store(h))
+
+
+def legacy(folder, provider="demo", key=KEY, base="http://127.0.0.1:12345/v1", models=("office-8107",)):
+    """A pre-vault plaintext account.json, as people created by hand."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     file = folder / "account.json"
-    file.write_text(json.dumps({"provider": alias, "api_key": alias + "-fixture-private",
-                                "base_url": "http://127.0.0.1:12345/v1",
-                                "models": ["office-8107"] if login else ["office-8107", "office-8108"]}))
+    file.write_text(json.dumps({"provider": provider, "api_key": key, "base_url": base, "models": list(models)}))
     file.chmod(0o600)
     return file
+
+
+PROBE_KEY, PROBE_ROTATED = "sk-test-probe-5b7d9f1a3c", "sk-test-probe-rot-2e4a6c"
+
+
+class Upstream:
+    """Loopback fake provider behind the key proxy. Streams in three parts."""
+
+    def __init__(self):
+        self.seen = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["content-length"]))
+                fake.seen.append({"path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "body": body.decode()})
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("transfer-encoding", "chunked")
+                self.end_headers()
+                for part in ("data: probe", "-ok\n\n", "data: [DONE]\n\n"):
+                    self.wfile.write(f"{len(part):x}\r\n{part}\r\n".encode())
+                    self.wfile.flush()
+                    time.sleep(.3)
+                self.wfile.write(b"0\r\n\r\n")
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}/v1"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def replay(h, token):
+    """Send the run token to the key proxy socket directly, as a process on
+    the host could after the run. Returns the status code."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
+        sock.connect(str(h.state / "vault-proxy.sock"))
+        body = b'{"model":"net","stream":true,"messages":[]}'
+        sock.sendall(b"POST /probe/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:4319\r\n"
+                     b"Authorization: Bearer " + token.encode() + b"\r\nContent-Type: application/json\r\n"
+                     b"Content-Length: " + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
+        return int(sock.recv(64).split()[1])
 
 
 def check(h, project, fresh):
@@ -44,10 +104,15 @@ def check(h, project, fresh):
     url = f"projects/{pid}"
     runs = url + "/runs"
     presets = url + "/presets"
-    account = h.state / "profiles/local/opencode/account.json"
-    initial = account.read_text()
-    configured = {"status": "configured", "models": [MODEL, SECOND]}
-    unavailable = {"status": "unavailable", "models": []}
+    home = h.state / "profiles/local/opencode"
+    configured = {"status": "configured", "models": [MODEL, SECOND], "providers": ["demo"], "legacy": False}
+    member_view = {"status": "unavailable", "models": [], "providers": [], "message": MEMBER_MESSAGE}
+
+    def entry(name=ENTRY):
+        return next(e for e in request("vault")["entries"] if e["name"] == name)
+
+    def edit(name=ENTRY, **change):
+        request("vault/entries/" + entry(name)["id"], {"revision": entry(name)["revision"], **change})
 
     def launch(prompt, **options):
         return request(runs, {"kind": "ask", "selection": DEV, "prompt": prompt, **options})
@@ -61,21 +126,17 @@ def check(h, project, fresh):
 
     for path in ("connections", "state", "models"):
         assert request(path)["opencode"] == configured
-        assert request(path, remote=h.USER)["opencode"] == unavailable
+        assert request(path, remote=h.USER)["opencode"] == member_view
     assert h.cli("usage", "--refresh")["opencode"] == configured
-    assert not list(account.parent.glob("*/data"))
-    account.chmod(0o644)
-    assert request("state")["opencode"] == unavailable
+    assert not list(home.glob("*/data"))
+    # Models come from the vault entry: none listed, nothing to choose.
+    edit(models=[])
+    assert request("state")["opencode"] == {**configured, "status": "unavailable", "models": []}
     reject()
-    account.chmod(0o600)
-    for change in ({"api_key": ""}, {"base_url": "http://example.test/v1"}, {"plugins": ["extra"]}):
-        account.write_text(json.dumps({**json.loads(initial), **change}))
-        assert request("state")["opencode"] == unavailable
-        reject()
-    account.write_text(initial)
+    edit(models=["office-8107", "office-8108"])
     request(url, {**project, "mode": "team"})
     preset = {"role": "DEV", **DEV}
-    for model in (None, "unnamed", "demo/unknown", "demo/../bad", "guest/office-8107"):
+    for model in (None, "unnamed", "demo/unknown", "demo/../bad", "guest/office-8107", "openai/office-8107"):
         selection = {**DEV, "model": model}
         reject(selection=selection)
         request(presets, {"role": "DEV", **selection}, status=400)
@@ -116,7 +177,7 @@ def check(h, project, fresh):
 
     # A preset change cannot retarget an existing turn, including across restart.
     sid = session(first)
-    assert uuid.UUID(sid) and (account.parent / sid / "data/fixture-session").is_file()
+    assert uuid.UUID(sid) and (home / sid / "data/fixture-session").is_file()
     request(presets, {**preset, "model": SECOND})
     stale = {"workload": "quick", "expected": {"provider": "opencode", "model": MODEL}}
     request(runs, {"kind": "ask", "prompt": "Review", "selection": stale}, status=409)
@@ -244,55 +305,68 @@ def check(h, project, fresh):
     assert [r["provider"] for r in request("models")["recent"][:4]] == ["claude", "codex", "opencode", "claude"]
     print("✓ Verified private Build, independent REV, DEV repair, Live drive and single-unit Team sprint", flush=True)
 
-    # Member credentials, presets and session data are independent even on the same project.
-    guest_body = {"kind": "ask", "selection": MEMBER, "prompt": "Member question"}
-    request(runs, guest_body, remote=h.USER, status=400)
-    guest_account = configure(h, h.USER)
-    request(runs, {**guest_body, "selection": DEV}, remote=h.USER, status=400)
-    request(presets, {"role": "DEV", **MEMBER}, remote=h.USER)
-    guest_state = request("state", remote=h.USER)
-    assert guest_state["opencode"]["models"] == [MEMBER["model"]]
-    assert guest_state["presets"][0]["model"] == MEMBER["model"]
-    assert request("state?project=" + pid)["presets"][0]["model"] == SECOND
-    guest = request(runs, {**guest_body, "selection": {"workload": "quick"}}, remote=h.USER)
+    # The network probe: no route to the host or the internet from the
+    # sandbox; the forwarder reaches only the key proxy, which swaps the run
+    # token for the vault key, streams the answer and forgets the token after
+    # the run. A rotated key applies to the next request without a restart.
+    upstream = Upstream()
+    try:
+        request("vault/entries", {"name": "Probe", "kind": "openai-compatible", "alias": "probe",
+                                  "base_url": upstream.base, "value": PROBE_KEY, "models": ["net"]})
+        probe = {**DEV, "model": "probe/net"}
+        tokens = []
+        for expected in (PROBE_KEY, PROBE_ROTATED):
+            done = wait(launch(f"probe the sandbox network {h.port} now", selection=probe), "complete")
+            words = done["answer"].split()
+            assert words[:5] == ["network", "closed/closed/closed", "proxy", "200", "True"], done["answer"]
+            assert int(words[5]) >= 2, "the answer did not stream through the forwarder"
+            seen = upstream.seen[-1]
+            assert seen["path"] == "/v1/chat/completions"
+            assert seen["headers"]["authorization"] == "Bearer " + expected
+            assert "sfp_" not in json.dumps(seen) and "fixture-private" not in json.dumps(seen)
+            assert not set(seen["headers"]) & {"x-opencode-session", "origin", "cookie"}
+            token = (home / session(done) / "data/probe-token").read_text()
+            assert token.startswith("sfp_") and token not in json.dumps(request("state?conversation=" + done["conversation_id"]))
+            tokens.append(token)
+            if expected == PROBE_KEY:
+                found = entry("Probe")
+                request(f"vault/entries/{found['id']}/rotate", {"version": found["version"], "value": PROBE_ROTATED})
+        assert tokens[0] != tokens[1]
+        until = time.monotonic() + 5
+        while any(replay(h, t) != 401 for t in tokens):
+            assert time.monotonic() < until, "a run token outlived its run"
+            time.sleep(.1)
+        assert len(upstream.seen) == 2
+    finally:
+        upstream.close()
+    print("✓ No network in the sandbox, run token swapped for the vault key, streamed, revoked after the run, rotation without restart", flush=True)
 
-    def await_guest(run, condition):
-        until = time.monotonic() + 10
-        while time.monotonic() < until:
-            row = request("state?conversation=" + run["conversation_id"], remote=h.USER)["runs"][-1]
-            if condition(row):
-                return row
-            time.sleep(.05)
-        raise AssertionError(row)
-
-    row = await_guest(guest, lambda r: r["status"] == "complete")
-    assert row["model"] == MEMBER["model"] and not row["model_override"]
-    assert (guest_account.parent / session(row) / "data/fixture-session").is_file()
-    assert not (account.parent / session(row)).exists()
-    assert request("models", remote=h.USER)["recent"][0]["requested_model"] == MEMBER["model"]
-    assert MEMBER["model"] not in json.dumps(request("models"))
-    request("state?conversation=" + guest["conversation_id"], status=404)
-    request("state?conversation=" + first["conversation_id"], remote=h.USER, status=404)
-
-    active = request(runs, {**guest_body, "prompt": "hold for steering"}, remote=h.USER)
-    await_guest(active, lambda r: r["input_open"])
-    queued = request(runs, guest_body, remote=h.USER)
-    request(url + "/members", {"login": h.USER, "role": "remove"})
-    request("state", remote=h.USER, status=403)
-    for _ in range(80):
-        if sql(f"""SELECT count(*) FROM runs WHERE id IN ('{queued["id"]}', '{active["id"]}')
-                   AND status='cancelled' AND NOT input_open""") == "2":
-            break
-        time.sleep(.05)
-    else:
-        raise AssertionError("Revoked work remained active")
+    # Collaborators: vault keys serve the owner's runs only. A member's own
+    # pre-vault account.json is never read, imported or deleted.
+    member_home = Path(request("connections/profile", {"login": h.USER})["home"])
+    guest_file = legacy(member_home / "opencode", provider="guest", key="guest-fixture-private")
+    guest_bytes = guest_file.read_bytes()
+    for path in ("connections", "state", "models"):
+        assert request(path, remote=h.USER)["opencode"] == member_view
+    for selection in (DEV, {**DEV, "model": "guest/office-8107"}):
+        denied = request(runs, {"kind": "ask", "selection": selection, "prompt": "Member question"},
+                         remote=h.USER, status=400)
+        assert denied["error"] == MEMBER_MESSAGE, denied
+        denied = request(presets, {"role": "DEV", **selection}, remote=h.USER, status=400)
+        assert denied["error"] == MEMBER_MESSAGE, denied
+    request("vault/import", None, remote=h.USER, status=403)
+    request("vault/import", {}, remote=h.USER, status=403)
+    assert guest_file.read_bytes() == guest_bytes
+    assert request("connections")["opencode"] == {**configured, "providers": ["demo", "probe"],
+                                                  "models": [MODEL, SECOND, "probe/net"]}
     assert not sql("SELECT 1 FROM model_presets WHERE login <> 'local'")
+    print("✓ Collaborators get one fixed message and keep their own files untouched; the owner is unaffected", flush=True)
 
     # An edited host config after queueing cannot buy a planning turn.
     held = launch("hold for steering")
     h.await_input(held)
     queued = launch("Planned assignment", kind="sprint", reviewer=CODEX, planner=CODEX)
-    account.unlink()
+    edit(models=[])
     request("runs/" + held["id"] + "/cancel", {})
     wait(held, "cancelled")
     stopped = wait(queued, "blocked")
@@ -300,11 +374,33 @@ def check(h, project, fresh):
     assert not sql(f"SELECT 1 FROM model_usage WHERE run_id='{queued['id']}'")
     for path in ("connections", "state", "models", "check-in"):
         data = json.dumps(request(path))
-        assert not any(token in data for token in ("fixture-private", "127.0.0.1:12345", "ses_"))
+        assert not any(token in data for token in ("fixture-private", "127.0.0.1:12345", "ses_", "sfp_"))
     for table in ("runs", "model_usage", "model_presets", "run_inputs", "run_requests"):
         assert not sql(f"""SELECT 1 FROM {table} t WHERE to_jsonb(t)::text
-                         ~ '(fixture-private|127[.]0[.]0[.]1:12345|ses_[a-f0-9]{{32}})'""")
-    print("✓ Separate member profile, private sessions, revocation and no credential or native ID leaks", flush=True)
+                         ~ '(fixture-private|127[.]0[.]0[.]1:12345|ses_[a-f0-9]{{32}}|sfp_|sk-test-probe)'""")
+    edit(models=["office-8107", "office-8108"])
+    print("✓ A vault change after queueing stops planning; no credential, token or native ID leaks", flush=True)
+
+    # Import: a saved choice made against a hand-written account.json keeps
+    # working once the file becomes an openai-compatible entry with that alias.
+    old = legacy(home, models=("office-8107", "office-8108"))
+    assert request("connections")["opencode"]["legacy"] and request("vault/import")["found"]
+    refused = request("vault/import", {}, status=409)
+    assert "already has a key" in refused["error"] and old.exists()
+    request("vault/import", {}, remote=h.OWNER, status=403)
+    demo = entry()
+    request(f"vault/entries/{demo['id']}/delete", {"version": demo["version"]})
+    reject(selection={"workload": "quick"})
+    receipt = request("vault/import", {})
+    assert receipt["kind"] == "openai-compatible" and receipt["provider"] == "demo" and receipt["deleted"]
+    assert receipt["message"].startswith("Imported. The old key was stored in plain text")
+    assert not old.exists() and not request("vault/import")["found"]
+    assert "fixture-private" not in json.dumps(receipt) + json.dumps(request("vault"))
+    imported = next(e for e in request("vault")["entries"] if e["alias"] == "demo")
+    assert imported["models"] == ["office-8107", "office-8108"] and imported["base_url"] == "http://127.0.0.1:12345/v1"
+    kept = wait(launch("Default choice after import", selection={"workload": "quick"}), "complete")
+    assert kept["model"] == SECOND and kept["answer"] == "OpenCode checked the calculator."
+    print("✓ Imported the plaintext key file, deleted it, and kept the saved lead choice working", flush=True)
 
     h.stop()
     h.env.pop("SF_OPENCODE")

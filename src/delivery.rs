@@ -931,7 +931,11 @@ async fn select(app: &App, job: &mut Job, kind: &str, lead: Lead) -> Result<()> 
             job.opencode.is_some() && matches!(kind, "build" | "sprint"),
             "OpenCode cannot perform independent review or planning."
         );
-        runner::opencode::check(&app.cfg, job.profile.as_deref(), lead.model.as_deref())?;
+        job.opencode
+            .as_ref()
+            .context("OpenCode cannot perform independent review or planning.")?
+            .check_model(lead.model.as_deref())
+            .await?;
     } else {
         ensure!(
             connections::provider_status(app, &lead.provider, job.profile.as_deref()).await

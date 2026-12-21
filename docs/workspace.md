@@ -169,19 +169,21 @@ A reset never deletes the old key file: it is kept beside the new one as `vault.
 
 The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.
 
-A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. OpenCode starts using the AI provider keys in a later update.
+A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, for the server owner's runs only.
 
 **Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records an agent writes through `sf`. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
 
 ### Key proxy
 
-OpenCode will never hold a real AI provider key. Each run gets a throwaway run token instead, and a key proxy inside Subfloor swaps it for the current vault key on the way to the provider. The proxy is ready in this release; runs switch to it in a later update.
+OpenCode never holds a real AI provider key. Each run gets a throwaway run token instead, and a key proxy inside Subfloor swaps it for the current vault key on the way to the provider.
 
 - It listens only on a private socket in the state directory (`vault-proxy.sock`, owner-only), not on a network port.
+- OpenCode's sandbox has no network of its own. A small forwarder inside the sandbox (Subfloor's own program) listens on the sandbox's private loopback address and passes bytes unchanged to that socket, which is the sandbox's only way out. OpenCode therefore cannot reach the Subfloor API, other programs on the server, your network or the internet.
 - A run token works for one owner run, one provider and that project's key (the project entry, else the global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.
 - The key is looked up for every request, so a rotated key applies to the next request without restarting anything.
 - Only the one request path OpenCode uses for each provider is forwarded, to the provider's fixed address (or the base URL of an OpenAI-compatible entry). Redirects are not followed, and only the headers the provider needs are passed on, in both directions.
-- When the provider rejects the key, the run sees the fixed message "Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault." and the entry shows **Rejected by provider**. Rate limits and other provider errors pass through so OpenCode can retry.
+- When the provider rejects the key, the request gets the fixed message "Subfloor vault: the provider rejected the stored key. Rotate it in Settings → Vault." and the entry shows **Rejected by provider**. Rate limits and other provider errors pass through so OpenCode can retry.
+- The vault's own conditions get statuses providers do not use, so the turn fails at once with a fixed message instead of retrying: 423 when the vault is locked, 424 when there is no usable key for that provider (none stored, a value lost in a key reset, or a base URL that cannot be used).
 - Limits: 32 MiB per request, 16 requests at once (more get a retry-later answer), 10 minutes for the provider to start answering and 5 minutes between streamed chunks.
 
 ## Appearance and motion

@@ -71,7 +71,7 @@ impl Keys for Arc<Fake> {
     async fn touch(&self, id: Uuid) {
         self.touched.lock().unwrap().push(id);
     }
-    async fn rejected(&self, id: Uuid, version: i32) {
+    async fn rejected(&self, id: Uuid, version: i32, _base_url: Option<String>) {
         self.rejected.lock().unwrap().push((id, version));
     }
 }
@@ -956,18 +956,18 @@ async fn vault_states_get_fixed_errors() {
     let r = rig().await;
     let lease = r.lease("openai", None, None);
     let path = "/openai/responses";
-    fixed(r.post(path, &lease).send().await.unwrap(), 404, NO_KEY).await;
+    fixed(r.post(path, &lease).send().await.unwrap(), 424, NO_KEY).await;
     let id = r.add("openai", None, None, KEY);
     r.fake
         .locked
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    fixed(r.post(path, &lease).send().await.unwrap(), 503, LOCKED).await;
+    fixed(r.post(path, &lease).send().await.unwrap(), 423, LOCKED).await;
     r.fake
         .locked
         .store(false, std::sync::atomic::Ordering::SeqCst);
     // A value dropped by a key reset.
     r.fake.entries.lock().unwrap()[0].value = None;
-    fixed(r.post(path, &lease).send().await.unwrap(), 503, NO_VALUE).await;
+    fixed(r.post(path, &lease).send().await.unwrap(), 424, NO_VALUE).await;
     r.rotate(id, KEY);
     assert_eq!(r.post(path, &lease).send().await.unwrap().status(), 200);
     // A stored base URL aimed at the daemon itself is never contacted.
@@ -979,7 +979,7 @@ async fn vault_states_get_fixed_errors() {
             .send()
             .await
             .unwrap(),
-        502,
+        424,
         BAD_BASE,
     )
     .await;

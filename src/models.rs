@@ -129,18 +129,13 @@ pub(crate) fn validate_lead(provider: &str, model: Option<&str>, effort: Option<
     Ok(())
 }
 
-async fn check_opencode(
-    app: &App,
-    tx: &mut Transaction<'_, Postgres>,
-    login: &str,
-    role: &str,
-    model: Option<&str>,
-) -> Api<()> {
+async fn check_opencode(app: &App, login: &str, role: &str, model: Option<&str>) -> Api<()> {
     if !matches!(role, "DEV" | "ADM") {
         return Err(bad("OpenCode is available for DEV and read-only ADM only."));
     }
-    let profile = crate::connections::profile_path(&mut **tx, &app.cfg, login).await?;
-    opencode::check(&app.cfg, profile.as_deref(), model).map_err(|e| bad(&e.to_string()))
+    opencode::check(&app.cfg, login, None, model)
+        .await
+        .map_err(|e| bad(&e.to_string()))
 }
 
 fn claude_effort(s: &str) -> bool {
@@ -304,7 +299,7 @@ pub async fn select(
         ));
     }
     if lead.provider == "opencode" {
-        check_opencode(app, tx, login, role, lead.model.as_deref()).await?;
+        check_opencode(app, login, role, lead.model.as_deref()).await?;
     }
     Ok((lead, custom, fallback))
 }
