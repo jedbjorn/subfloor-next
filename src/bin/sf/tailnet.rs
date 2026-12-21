@@ -4,6 +4,8 @@
 //! server, asks the owner to confirm it and posts it back. A tagged device has
 //! no user login, so the owner names theirs with --owner; only this local
 //! connection can do that, and the server stores it like any other pairing.
+//! On a machine tagged tag:sf-server it first offers owner access to devices
+//! tagged tag:sf-operator; a login is then optional, for a phone.
 //! When another app already uses HTTPS 443, Serve gets another port and every
 //! other route stays exactly as it was.
 use super::{Client, Context, Result, Value, json, request};
@@ -27,9 +29,26 @@ pub(super) struct Command {
     #[arg(long, value_name = "N", conflicts_with = "off",
           value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
+    /// Give devices tagged tag:sf-operator full owner access (needs tag:sf-server here)
+    #[arg(long, conflicts_with_all = ["off", "no_operators"])]
+    operators: bool,
+    /// Do not give devices tagged tag:sf-operator access
+    #[arg(long, conflicts_with = "off")]
+    no_operators: bool,
     /// Turn remote access off (the pairing and this server's own route are removed)
     #[arg(long)]
     off: bool,
+}
+
+const OPERATOR_TAG: &str = "tag:sf-operator";
+
+/// Who a pairing lets in, for the terminal.
+fn who(login: Option<&str>, operators: bool) -> String {
+    match (login, operators) {
+        (Some(login), true) => format!("{login} and devices tagged {OPERATOR_TAG}"),
+        (Some(login), false) => login.to_owned(),
+        (None, _) => format!("devices tagged {OPERATOR_TAG}"),
+    }
 }
 
 /// What a browser shows for this host and port.
@@ -73,13 +92,19 @@ async fn serve_state(client: &Client, base: &str) -> Result<Value> {
     }
 }
 
-fn confirm(address: &str, login: &str) -> Result<()> {
-    print!("Give {login} full owner access through {address}? [y/N] ");
+fn ask(question: &str) -> Result<bool> {
+    print!("{question} [y/N] ");
     std::io::stdout().flush()?;
     let mut reply = String::new();
     std::io::stdin().read_line(&mut reply)?;
+    Ok(reply.trim_start().starts_with(['y', 'Y']))
+}
+
+fn confirm(address: &str, login: &str) -> Result<()> {
     ensure!(
-        reply.trim_start().starts_with(['y', 'Y']),
+        ask(&format!(
+            "Give {login} full owner access through {address}?"
+        ))?,
         "Stopped. Nothing changed."
     );
     Ok(())
@@ -179,25 +204,37 @@ impl Command {
         let Some(host) = device["host"].as_str().map(String::from) else {
             bail!("Tailscale did not give this device a name. Check `tailscale status`.");
         };
+        let server = device["server"] == true;
+        if self.operators && !server {
+            bail!("Add tag:sf-server to this device in Tailscale, then run this again.");
+        }
         let paired = serve["access"]["host"].as_str();
+        let stored = &serve["access"];
+        let stored_login = stored["owner"].as_str().filter(|owner| *owner != "local");
+        let stored_operators = stored["operators"] == true;
+        let operators = match (self.operators, self.no_operators) {
+            (true, _) => Some(true),
+            (_, true) => Some(false),
+            _ => None,
+        };
         let used: Vec<u16> = serve["used"]
             .as_array()
             .map(|ports| ports.iter().filter_map(port).collect())
             .unwrap_or_default();
+        let tagged = device["tagged"] == true;
         let login = match (device["login"].as_str(), &self.owner) {
             (Some(own), Some(named)) if own != named => {
                 bail!("This device is signed in as {own}. Run again without --owner.")
             }
-            (Some(own), _) => own.to_owned(),
-            (None, Some(named)) if device["tagged"] == true => named.clone(),
+            (Some(own), _) => Some(own.to_owned()),
+            (None, Some(named)) if tagged => Some(named.clone()),
             // Restarting or rerouting an existing pairing needs no login.
-            (None, None) if device["tagged"] == true && paired == Some(host.as_str()) => {
-                serve["access"]["owner"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned()
+            (None, None) if tagged && paired == Some(host.as_str()) => {
+                stored_login.map(String::from)
             }
-            (None, None) if device["tagged"] == true => {
+            // A server can give access to operator devices alone.
+            (None, None) if server && operators != Some(false) => None,
+            (None, None) if tagged => {
                 bail!(
                     "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
                 )
@@ -210,10 +247,11 @@ impl Command {
         match paired {
             Some(paired)
                 if paired != host
-                    || serve["access"]["owner"] != login.as_str()
+                    || login.as_deref() != stored_login
+                    || operators.is_some_and(|o| o != stored_operators)
                     || self.port.is_some_and(|p| Some(p) != port) =>
             {
-                let owner = serve["access"]["owner"].as_str().unwrap_or_default();
+                let owner = who(stored_login, stored_operators);
                 let paired = address(paired, port.unwrap_or(443));
                 bail!(
                     "Already paired: {owner} through {paired}. Run with --off first to change it."
@@ -240,22 +278,47 @@ impl Command {
                 if chosen != 443 && used.contains(&443) {
                     println!("Port 443 is in use here, so Subfloor will use https://{address}");
                 }
-                if !self.yes {
-                    ensure!(
-                        std::io::stdin().is_terminal(),
-                        "Run again with --yes to give {login} full owner access through {address}."
-                    );
-                    confirm(&address, &login)?;
+                let terminal = std::io::stdin().is_terminal();
+                let operators = match operators {
+                    Some(choice) => choice,
+                    None if !server => false,
+                    None if self.yes => true,
+                    None => {
+                        ensure!(
+                            terminal,
+                            "Run again with --yes to give devices tagged {OPERATOR_TAG} full owner access through {address}."
+                        );
+                        ask(&format!(
+                            "Give devices tagged {OPERATOR_TAG} full owner access through {address}?"
+                        ))?
+                    }
+                };
+                match &login {
+                    None if !operators => bail!(
+                        "This device is tagged: run again with --owner YOUR_LOGIN (your Tailscale login)."
+                    ),
+                    Some(login) if !self.yes => {
+                        ensure!(
+                            terminal,
+                            "Run again with --yes to give {login} full owner access through {address}."
+                        );
+                        confirm(&address, login)?;
+                    }
+                    _ => {}
                 }
                 request(
                     client
                         .post(format!("{base}/connections/serve"))
                         .json(&json!({
-                            "enable":true,"host":host,"login":login,"port":chosen
+                            "enable":true,"host":host,"login":login.as_deref().unwrap_or(""),
+                            "port":chosen,"operators":operators
                         })),
                 )
                 .await?;
-                println!("Paired {address} with {login}.");
+                println!(
+                    "Paired {address} with {}.",
+                    who(login.as_deref(), operators)
+                );
                 serve = serve_state(client, base).await?;
             }
         }
