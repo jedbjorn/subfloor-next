@@ -112,12 +112,14 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
 SERVICE = r'''d=$(dirname "$0")/..; mkdir -p "$d/.local"
 if [[ $1 == cli ]]; then
   # cli tailnet stand-in: .local/tailnet holds "CODE" and the lines to print.
-  args=() notes=()
-  while (( $# )); do if [[ $1 == --note ]]; then notes+=("$2"); shift; else args+=("$1"); fi; shift; done
-  set -- "${args[@]}"
-  echo "$*" >> "$d/.local/tailnet-calls"
+  # Recorded without setup's closing lines (--note), which it prints before the address.
+  args=() notes=() i=1
+  while (( i <= $# )); do
+    if [[ ${!i} == --note ]]; then i=$((i + 1)); notes+=("${!i}"); else args+=("${!i}"); fi; i=$((i + 1))
+  done
+  echo "${args[*]}" >> "$d/.local/tailnet-calls"
   if [[ -e $d/.local/tailnet ]]; then source "$d/.local/tailnet"; fi
-  if [[ $* == *--off* ]]; then echo "Remote access is off."; else printf '%s\n' "${notes[@]}"; echo "Open https://box.example.ts.net"; fi
+  if [[ ${args[*]} == *--off* ]]; then echo "Remote access is off."; else printf '%s\n' "${notes[@]}"; echo "Open https://box.example.ts.net"; fi
   exit 0
 fi
 echo "$1" >> "$d/.local/calls"
