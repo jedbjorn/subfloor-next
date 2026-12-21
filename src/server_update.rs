@@ -364,6 +364,8 @@ async fn act(
     if login != LOCAL {
         return Err(denied());
     }
+    // A run that just finished is recorded first, so "seen" covers its outcome.
+    let in_flight = ingest(&app).await;
     match req.action.as_str() {
         "check" => {
             if supported(&app).is_none() {
@@ -379,7 +381,7 @@ async fn act(
             app.private_changed(LOCAL);
         }
         "cancel" => {
-            if ingest(&app).await != Some("waiting") {
+            if in_flight != Some("waiting") {
                 return Err(conflict(NOT_WAITING));
             }
             std::fs::write(folder(&app).join("cancel"), b"")
@@ -389,7 +391,7 @@ async fn act(
             let Some(install) = supported(&app) else {
                 return Err(conflict(UNSUPPORTED));
             };
-            if ingest(&app).await.is_some() {
+            if in_flight.is_some() {
                 return Err(conflict(IN_PROGRESS));
             }
             if !newer(install, &row(&app).await?) {

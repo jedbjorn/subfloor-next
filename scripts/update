@@ -48,6 +48,10 @@ finish() {
     if (( status )); then printf 'Issue: %s\n' "$*" >&2; else say "$*"; fi
     exit "$status"
 }
+untrack() {
+    if "$tracking"; then rm -f "$upd/status.json"; fi
+    tracking=false
+}
 fail() {
     local status=1
     if [[ $1 =~ ^[0-9]+$ ]]; then status=$1; shift; fi
@@ -155,8 +159,9 @@ else
             if "$check"; then say "Newest: $current"; fi
             finish current 0 "Already up to date." ;;
         platform) finish platform 1 "Release $newest has no download for linux-$arch. Nothing changed." ;;
-        missing) finish invalid 1 "Release $to is not published. Nothing changed." ;;
-        older) finish current 1 "$to is not newer than the running $current. Nothing changed." ;;
+        # A wrong --to is the caller's, not an outcome for the app.
+        missing) untrack; finish invalid 1 "Release $to is not published. Nothing changed." ;;
+        older) untrack; finish current 1 "$to is not newer than the running $current. Nothing changed." ;;
         *) finish invalid 1 "The release list could not be read. Nothing changed." ;;
     esac
 fi

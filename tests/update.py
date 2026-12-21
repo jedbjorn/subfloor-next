@@ -116,7 +116,8 @@ class Install:
         body = res.read()
         conn.close()
         assert res.status == status, (path, status, res.status, body[:300])
-        return json.loads(body) if body else None
+        # Axum's own refusals of a malformed body are plain text.
+        return json.loads(body) if res.getheader("content-type") == "application/json" else body.decode()
 
     def update_state(self):
         return self.request("server-update")
@@ -285,7 +286,7 @@ def clone_suite(scratch, port):
 
         # The fix and a migration; the update waits for running work, then goes through.
         def probe(p):
-            subprocess.run([*GIT, "-C", str(p), "revert", "--no-edit", "-q", "HEAD"], check=True)
+            subprocess.run([*GIT, "-C", str(p), "revert", "--no-edit", "HEAD"], check=True, stdout=subprocess.DEVNULL)
             (p / "migrations/0064_update_probe.sql").write_text("CREATE TABLE update_probe (id integer);\n")
             main = p / "src/main.rs"
             main.write_text(main.read_text() + "// Update probe: the migration above is embedded.\n")
