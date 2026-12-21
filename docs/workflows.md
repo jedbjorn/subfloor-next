@@ -4,7 +4,7 @@
 
 ## Connect your first project
 
-1. From the extracted Linux package, run `./scripts/subfloor trial desktop`. This opens the [Linux tray app](#use-the-linux-tray) alongside your existing installation. For a browser, run `./scripts/subfloor trial` and open the printed address. For a regular installation, see [Operate and upgrade the host](#operate-and-upgrade-the-host).
+1. From the extracted Linux package, run `./scripts/subfloor setup` and open the address it prints, or the [Linux tray app](#use-the-linux-tray). See [Operate and upgrade the host](#operate-and-upgrade-the-host).
 2. Open **Check connections**, sign in on the server and choose **Refresh**. Then choose **Ask DevOps** on Welcome. DevOps walks you through the rest of setup and can take over supported machine setup once Codex or Claude Code is connected.
 3. Choose **Existing repo** and enter its absolute path on the server. For **New project**, enter a new folder name under an existing parent. Subfloor creates the initial Git commit.
 4. Start with **Solo** and **Local · this server**. Enter a trusted verification command if you have one. Choose **Add project** or **Create project**. If you’re bringing over records from v1, [transfer them](#transfer-v1-knowledge) before starting a chat.
@@ -18,16 +18,16 @@ Checks I01 I02 A01 D01 U04 U05
 
 ## Use the Linux tray
 
-1. From the extracted directory, run `./scripts/subfloor trial install` once. Open **Subfloor Next Trial** from Applications. For the regular app use `./scripts/subfloor install` and **Subfloor Next**. Give each launcher a permanent directory.
-2. Close the window to hide it. Select **Show** in the tray or open the app again to restore it. The two trays can run side by side. They need a session D-Bus and an AppIndicator-compatible panel.
-3. Look for the Subfloor mark, two blue tiles over an orange one, for the regular app or a mint top for the trial. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
+1. Setup adds **Subfloor Next** to Applications on a machine with a display. Open it from there. Keep the install in a permanent directory.
+2. Close the window to hide it. Select **Show** in the tray or open the app again to restore it. The tray needs a session D-Bus and an AppIndicator-compatible panel.
+3. Look for the Subfloor mark, two blue tiles over an orange one. An amber dot means **Action needed**. Open the menu for counts or a connection warning.
 4. Choose [Check in](#check-in-across-projects) for questions. A lead waiting for a live answer counts in both **Running** and **Action needed**. Check **Jobs** for failed background commands.
-5. **Switch server** changes the client’s destination. **Quit** leaves the host and its work running. When idle, use `./scripts/subfloor trial stop` for the trial or `./scripts/subfloor stop` for a regular local host.
+5. **Switch server** changes the client’s destination. **Quit** leaves the host and its work running. When idle, `./scripts/subfloor stop` stops the local host.
 
 Checks U04 S03 S04 U08 W06
 
 ![Regular app on KDE](preview/desktop-kde-regular.png)
-![Trial needs attention](preview/desktop-kde-trial.png)
+![Tray needs attention](preview/desktop-kde-trial.png)
 ![Waiting for an answer](preview/desktop-trial-question.png)
 ![Check in from the tray](preview/desktop-trial-check-in.png)
 ![First launch](preview/desktop-trial-welcome.png)
@@ -67,15 +67,15 @@ Checks U01 U02 U03 U07 P03
 
 ## Compare two projects in the Linux pilot
 
-1. Open **Subfloor Next Trial** from [Applications](#use-the-linux-tray). Use one local project in a separate clone or pause its original runtime. Tasks use your provider accounts. [Ask ADM to set up a check](#set-up-a-project-with-adm), then [save Quality](#set-up-quality-once) and deliver a quick feature. Check the evidence and send a follow-up.
+1. Open **Subfloor Next** from [Applications](#use-the-linux-tray). Use one local project in a separate clone or pause its original runtime. Tasks use your provider accounts. [Ask ADM to set up a check](#set-up-a-project-with-adm), then [save Quality](#set-up-quality-once) and deliver a quick feature. Check the evidence and send a follow-up.
 2. On another project, choose the actual dev environment. Look at availability, the add-ons the project needs and a passing project check. Your two projects can use the same machine and still keep different settings.
 3. Switch projects while DEV works. Check the active agent in another tab or on a paired phone. On a Team project, try a numbered sprint. Compare review, automatic repairs, the report and the final handoff with the original workflow.
 4. Use the original Subfloor comparison from the documentation index to see the remaining differences. If something slows you down, keep a short example with the goal, the result and the missing step. Keep secrets out of the example.
-5. For original Subfloor, [transfer project knowledge](#transfer-v1-knowledge) before starting a chat in each destination. For a previous Next build, use the [backup and upgrade procedure](#operate-and-upgrade-the-host). When idle, `./scripts/subfloor trial stop` keeps the trial data for next time.
+5. For original Subfloor, [transfer project knowledge](#transfer-v1-knowledge) before starting a chat in each destination. For a previous Next build, use the [backup and upgrade procedure](#operate-and-upgrade-the-host).
 
 Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 
-![Separate trial tray menu](preview/desktop-trial-tray.png)
+![Tray menu with counts](preview/desktop-trial-tray.png)
 
 ## Onboard a machine with DevOps
 
@@ -390,7 +390,7 @@ Checks S01 S08 U04 U07 U08 W12 D19
 2. Select one or more answers as indicated, or type your own when offered. For a group, complete every question. **Skip all** returns the whole group unanswered.
 3. Choose **Answer** once. The same lead receives your reply in the current assignment. Check the receipt and the next response. You can steer again when the question clears. Codex, Claude Code and OpenCode use their own question tools.
 4. If time runs out, read the chat before replying. Copy an unsent draft before reloading. A stopped lead needs a new request to continue. OpenCode 2.6.3 also stops on Skip.
-5. For a live question at the terminal, run `./scripts/subfloor trial cli questions` against the running trial or `./scripts/subfloor cli questions` against the regular server. Use the displayed IDs with `answer` and the numbered choices.
+5. For a live question at the terminal, run `./scripts/subfloor cli questions` on the server. Use the displayed IDs with `answer` and the numbered choices.
 
 Checks U04 U07 U08 U11 W07
 
@@ -641,7 +641,7 @@ Checks O01 O02 O06 O07 O08
 
 ## Check disk usage
 
-1. From the local server as owner, open **Admin → Server → Output storage → Check disk usage**. You can also use `./scripts/subfloor trial cli disk` or `./scripts/subfloor cli disk`.
+1. From the local server as owner, open **Admin → Server → Output storage → Check disk usage**. You can also use `./scripts/subfloor cli disk`.
 2. Read **Free on state volume** first. The database already includes stored outputs. Expired bytes become reusable after cleanup. Database files can stay the same size.
 3. Check what will expire in the next 24 hours. Choose **My kept outputs** for your largest retained files here. [Review the deadline](#save-a-finished-file) before releasing one.
 4. To investigate a large worktree, follow its chat link. A partial result can omit files or whole conversations. Nothing is deleted by this check.
@@ -806,8 +806,8 @@ Checks Q01 Q02 Q03 V04 V15 V17
 
 ## Operate and upgrade the host
 
-1. Use a dedicated Linux account with Git, PostgreSQL tools including `psql`, curl, Python 3.9+, Bubblewrap with user namespaces and your chosen provider CLI. The desktop client also needs GTK 3 and WebKitGTK 4.1. For the regular app, run `./scripts/subfloor install`, then launch **Subfloor Next** from Applications. For a browser, use `./scripts/subfloor start` and open `http://127.0.0.1:39170`.
-2. To upgrade, save drafts and let work finish across all logins. In the new directory, run `./scripts/subfloor install` or `./scripts/subfloor trial install` for a trial. It closes the matching tray, stops its idle local host and private database, then updates Applications. If work is pending, wait and retry.
+1. Use a dedicated Linux account with Git, PostgreSQL tools including `psql`, curl, Python 3.9+, Bubblewrap with user namespaces and your chosen provider CLI. The desktop client also needs GTK 3 and WebKitGTK 4.1. Run `./scripts/subfloor setup` once: it installs, starts and pairs the one install this computer allows, then prints the address to open. Launch **Subfloor Next** from Applications or open that address.
+2. To upgrade, run `./scripts/subfloor update` or choose **Update** in **Admin → Server**. For a release without the update command, save drafts and let work finish, then run `./scripts/subfloor install` in the new directory. It closes the tray, stops the idle local host and private database, then updates Applications. If work is pending, wait and retry.
 3. Back up the stopped state, database, repositories and provider configuration privately before opening the app. Preserve the host account, paths, database settings and PostgreSQL major version. Launch from Applications, refresh clients and check projects and remote runner assignments. Restoring an older release requires its pre-upgrade backup.
 4. This Linux release handles one delivery candidate at a time. Multi-branch orchestration, automatic PR integration and CI dispatch remain open. Real subscription, remote machine and platform pilots are separate from the local test results. Keep production credentials off dev hosts and runners.
 

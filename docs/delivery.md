@@ -149,10 +149,10 @@ Codex and Claude Code can continue after a skip if the choice was optional. **Op
 
 Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls, ADM Manage and server DevOps. A question printed as ordinary text cannot create a live form.
 
-**From a terminal**, run `./scripts/subfloor cli questions` on your server. To reach the running trial from its own installation, use `./scripts/subfloor trial cli questions` and the same prefix for your reply. The list prints both IDs. Replace RUN and QUESTION with those IDs.
+**From a terminal**, run `./scripts/subfloor cli questions` on your server. The list prints both IDs. Replace RUN and QUESTION with those IDs.
 
 ```sh
-./scripts/subfloor trial cli answer RUN QUESTION 1
+./scripts/subfloor cli answer RUN QUESTION 1
 ```
 
 Give one argument per question, in order. The first choice is `1`. Use `1,3` for two choices in one field, or `1 -` for a first choice followed by a typed answer to a second field. Each `-` reads one line from standard input. Use `--skip` alone to decline the whole request. If the receipt is lost, check the chat before repeating the identical command and input with the printed `--request-id`.

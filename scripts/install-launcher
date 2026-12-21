@@ -3,10 +3,6 @@
 set -euo pipefail
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     cd "$(dirname "$0")/.."
-    if [[ ${1:-} == trial ]]; then
-        export XDG_STATE_HOME=${2:-} SF_TRIAL_PORT=${3:-}
-        exec scripts/subfloor trial install
-    fi
     exec scripts/subfloor install
 fi
 if [[ ! -f $SF_HOST || ! -x $SF_HOST || ! -f $SF_CLIENT || ! -x $SF_CLIENT || ! -s $SF_WEB/index.html ]]; then
@@ -25,15 +21,6 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 profile=local
 name="Subfloor Next"
 description="Open the shared Subfloor workspace"
-if "$trial"; then
-    if ! compatible_path "$base"; then
-        echo "Use scripts/subfloor trial install with a simple absolute XDG_STATE_HOME." >&2
-        exit 1
-    fi
-    profile=trial
-    name="Subfloor Next Trial"
-    description="Open the separate local trial workspace"
-fi
 # gtk-launch derives a D-Bus object path from the desktop ID. Hyphens in
 # older IDs trigger a GLib critical, so only keep them for existing pins.
 launcher="$apps/dev.subfloor.next.$profile.desktop"
@@ -41,10 +28,6 @@ legacy="$apps/dev.subfloor.next-$profile.desktop"
 
 desktop_entry() {
     local command="\"$1/scripts/subfloor\" desktop"
-    if [[ $profile == trial ]]; then
-        # Pin the selected state root and port even in a different desktop session.
-        command="env SF_TRIAL_PORT=$3 \"XDG_STATE_HOME=$2\" \"$1/scripts/subfloor\" trial desktop"
-    fi
     cat <<ENTRY
 [Desktop Entry]
 Type=Application
@@ -56,30 +39,24 @@ Terminal=false
 Categories=Development;
 StartupNotify=true
 ENTRY
-    if [[ ${4:-} == "$legacy" ]]; then
+    if [[ ${2:-} == "$legacy" ]]; then
         echo "# Keep existing Subfloor pins without a second Applications entry."
         echo NoDisplay=true
     fi
 }
 
-# Reconstruct the old entry from its install path and trial settings. Only
-# replace an exact match, including the icon path and any extra lines.
+# Reconstruct the old entry from its install path. Only replace an exact
+# match, including the icon path and any extra lines.
 generated_entry() {
-    local file=$1 command pattern root state= port=
+    local file=$1 command pattern root
     [[ -f $file && ! -L $file && -O $file && $(stat -c %h -- "$file") == 1 ]] || return 1
     command=$(sed -n 's/^Exec=//p' -- "$file")
-    if [[ $profile == trial ]]; then
-        pattern='^env SF_TRIAL_PORT=([1-9][0-9]{3,4}) "XDG_STATE_HOME=(/[^"]*)" "(/[^"]*)/scripts/subfloor" trial desktop$'
-        [[ $command =~ $pattern ]] || return 1
-        port=${BASH_REMATCH[1]} state=${BASH_REMATCH[2]} root=${BASH_REMATCH[3]}
-    else
-        pattern='^"(/[^"]*)/scripts/subfloor" desktop$'
-        [[ $command =~ $pattern ]] || return 1
-        root=${BASH_REMATCH[1]}
-    fi
-    compatible_path "$root" && compatible_path "$state" || return 1
-    cmp -s -- "$file" <(desktop_entry "$root" "$state" "$port") && return 0
-    [[ $file == "$legacy" ]] && cmp -s -- "$file" <(desktop_entry "$root" "$state" "$port" "$legacy")
+    pattern='^"(/[^"]*)/scripts/subfloor" desktop$'
+    [[ $command =~ $pattern ]] || return 1
+    root=${BASH_REMATCH[1]}
+    compatible_path "$root" || return 1
+    cmp -s -- "$file" <(desktop_entry "$root") && return 0
+    [[ $file == "$legacy" ]] && cmp -s -- "$file" <(desktop_entry "$root" "$legacy")
 }
 
 mkdir -p "$apps"
@@ -96,7 +73,7 @@ trap 'for tmp in "${staged[@]}"; do if [[ -f $tmp ]]; then unlink "$tmp"; fi; do
 for file in "${targets[@]}"; do
     tmp=$(mktemp "$apps/.subfloor-XXXXXX.desktop")
     staged+=("$tmp")
-    desktop_entry "$PWD" "${base:-}" "$SF_PORT" "$file" > "$tmp"
+    desktop_entry "$PWD" "$file" > "$tmp"
     if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$tmp"; fi
 done
 
@@ -105,4 +82,7 @@ python3 -IS scripts/install-stop "$profile"
 for i in "${!targets[@]}"; do
     mv -T -- "${staged[i]}" "${targets[i]}"
 done
+# One client: an older build's separate trial entry goes too.
+source scripts/one-install
+retire_trial_entries || true
 echo "Installed $name in $apps"

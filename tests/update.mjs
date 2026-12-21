@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
-const [port, phase, project] = process.argv.slice(2)
+const [port, phase, project, version] = process.argv.slice(2)
 const local = 'http://127.0.0.1:' + port
 const admin = view => local + '/?project=' + project + '&tab=admin&admin=' + view
 
@@ -29,7 +29,7 @@ try {
     const badge = page.getByRole('group', { name: 'Project admin sections' }).getByRole('img', { name: 'Update available' })
     await badge.waitFor()
     await page.getByRole('group', { name: 'Project admin sections' }).getByRole('button', { name: /^Server/ }).click()
-    await card().getByText('Version 0.3.4 is available.').waitFor()
+    await card().getByText(`Version ${version} is available.`).waitFor()
     await card().getByText('Updating restarts the server. Running work must finish first, or choose Update when idle.').waitFor()
     await card().getByRole('button', { name: 'Update', exact: true }).waitFor()
     await card().getByRole('button', { name: 'Update when idle' }).waitFor()
@@ -40,14 +40,14 @@ try {
     console.log('✓ The Server tab shows Update available once; the card names the newer version')
   } else {
     await page.goto(admin('Server'))
-    await card().getByText('Version 0.3.4 is available.').waitFor()
+    await card().getByText(`Version ${version} is available.`).waitFor()
     await card().getByRole('button', { name: 'Update', exact: true }).click()
     await card().getByText(/Preparing the update|Restarting the server/).waitFor()
     await shot(card(), 'updating')
     // The server stops and the next one starts; the page reconnects, loads the new assets
     // and shows the outcome once.
-    await card().getByText('Updated to 0.3.4.').waitFor({ timeout: 300_000 })
-    await card().getByText('Subfloor Next 0.3.4').waitFor()
+    await card().getByText(`Updated to ${version}.`).waitFor({ timeout: 300_000 })
+    await card().getByText(`Subfloor Next ${version}`).waitFor()
     await shot(card(), 'updated')
     assert.equal(await card().getByRole('button', { name: 'Update', exact: true }).count(), 0)
     console.log('✓ Update from the page follows the restart and shows the result')

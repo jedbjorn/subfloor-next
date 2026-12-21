@@ -1,4 +1,4 @@
-# Subfloor Next 0.3.3 requirements checklist
+# Subfloor Next 0.4.0-alpha.1 requirements checklist
 
 The conversation defines the scope. Later decisions replace earlier proposals. Each row says where to look and what would demonstrate the result.
 
@@ -35,7 +35,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | U01 | Available | Preserve the familiar Subfloor workspace. | Chats and Sprints | Compact tabs, role rail, conversation list, active chat, review and sprint cards stay together. |
 | U02 | Available | Use full page width and consistent navigation. | All main tabs | On wide screens the tabs and search share the screen center. Search spans 61.8% of the tab group. Page actions follow the title. Jobs aligns with the divider between Roles and Conversations. Check compact screens for access to all controls. |
 | U03 | Available | Restore light mode alongside dark and system themes. | Settings → General → Appearance | Save an app theme, reload and switch projects. Markdown has independent style choices. |
-| U04 | Available | Offer a Linux launcher, tray and single desktop window. | scripts/subfloor trial desktop or regular desktop | Install a separate application entry for the trial or use the regular launcher. Close to hide, restore on second launch, check in, reload, switch servers and quit. Both profiles can run together. The trial icon has a mint top. An amber dot signals pending action. |
+| U04 | Available | Offer a Linux launcher, tray and single desktop window. | scripts/subfloor setup or desktop | Setup adds one application entry per computer. Close to hide, restore on second launch, check in, reload, switch servers and quit. An amber dot signals pending action. |
 | U05 | Available | Use the same workspace in a browser. | Server root URL | Open the same project on a second authorized client. A change refreshes the other client. |
 | U06 | Later | Ship native desktop clients for macOS and Windows. | After the Linux pilot | Start with the Linux host and tray, browser and CLI in U04 and U05. Decide when to take on native client packaging, installer tests and signing after using Next for real work. |
 | U07 | Available | Make a phone useful for quick checks and replies. | Chats → conversation, Sprints, Docs, More | Inspect status, read previews and a full spec, steer the lead and return to the inbox on a narrow screen. |
@@ -219,7 +219,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | I04 | Retired | Replay old chats, agent sessions, wakes or credentials into Next. | Migration decision | Leave historical transcripts in the old archive. Carry forward useful project knowledge separately. |
 | I05 | Available | Upgrade existing Next databases without losing prior projects. | Upgrade instructions | Run install from the new build, back up the stopped state and database, then launch and check your projects. Tests restore 0.1 and 0.2 backups under the original releases and reopen later work separately on the new host. |
 | I06 | Later | Maintain Next from a separate established Subfloor instance. | Development workflow | Using a separate development instance is an option after the MVP. Starting one is a separate operator decision. |
-| I07 | Partial | Evaluate the Linux build on two small projects before switching the rest. | Linux pilot and migration guides | Run trial desktop or trial from the extracted Linux package. The isolated two-project test passed across restart. Keep the original install and backups. Actual environment and add-on feedback comes from daily use. |
+| I07 | Partial | Evaluate the Linux build on two small projects before switching the rest. | Linux pilot and migration guides | Set up the extracted Linux package as the computer's one install. The isolated two-project test passed across restart. Keep the original install and backups. Actual environment and add-on feedback comes from daily use. |
 
 ## Delivery and parity
 

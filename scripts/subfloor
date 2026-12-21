@@ -47,8 +47,8 @@ if [[ $action == trial ]]; then
     if [[ $action == cli ]]; then
         if [[ -z ${3:-} ]]; then echo 'Usage: scripts/subfloor trial cli COMMAND ...' >&2; exit 2; fi
     elif [[ $action == status && ${3:-} == --json && $# == 3 ]]; then :
-    elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|install|status|stop)$ ]]; then
-        echo 'Usage: scripts/subfloor trial [start|desktop|install|status|stop] or trial cli COMMAND ...' >&2
+    elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|status|stop)$ ]]; then
+        echo 'Usage: scripts/subfloor trial [start|desktop|status|stop] or trial cli COMMAND ...' >&2
         exit 2
     fi
     if [[ $action == desktop && ! -x $SF_CLIENT ]]; then refuse "Build the desktop client first."; fi
@@ -385,5 +385,5 @@ PY
             database) echo "Stopped $what's database." ;;
             *) echo "${what^} was not running." ;;
         esac ;;
-    *) echo 'Usage: scripts/subfloor [setup|update|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|update|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac

@@ -95,6 +95,8 @@ if [[ -f $launcher ]] && grep -qxF "Exec=\"$PWD/scripts/subfloor\" desktop" "$la
     rm -f -- "$launcher"
     say "Removed Subfloor Next from Applications."
 fi
+source scripts/one-install
+if retire_trial_entries; then say "Removed Subfloor Next Trial from Applications."; fi
 if "$keep"; then
     say "Subfloor Next is stopped and off the tailnet; its data stays in $state."
     exit 0
