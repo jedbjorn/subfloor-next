@@ -158,7 +158,7 @@
     <ul class="leads" aria-label="Research leads">
       {#each leads.leads as lead (lead.id)}
         <li class="row">
-          <span class="grow">{lead.label}{#if lead.available && (lead.resolved ?? lead.model)}<span class="dim"> · {lead.resolved ?? lead.model}{lead.effort ? ' · ' + lead.effort : ''}</span>{/if}</span>
+          <span class="grow">{lead.label}{#if lead.available && (lead.resolved ?? lead.model)}<span class="dim">{' · ' + (lead.resolved ?? lead.model) + (lead.effort ? ' · ' + lead.effort : '')}</span>{/if}</span>
           <span class={['state', leads.selected === lead.id ? 'good' : lead.available ? 'dim' : 'warn']}>{leadState(lead)}</span>
         </li>
       {/each}

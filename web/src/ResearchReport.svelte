@@ -67,7 +67,7 @@
   const host = (url: string) => { try { return new URL(url).host } catch { return '' } }
 </script>
 
-<Dialog title={run ? researchTitle(run) : 'Research'} {close} large>
+<Dialog title={run ? researchTitle(run) : 'Research'} {close} large footer={run?.status === 'complete' && run.report ? followUp : undefined}>
   {#if run}
     {const open = $derived(activeResearch(run.status))}
     <div class="report">
@@ -80,7 +80,7 @@
           <time datetime={new Date(run.created_at * 1000).toISOString()}>{timestamp(new Date(run.created_at * 1000).toISOString(), true)}</time>
           {#if run.follow_up_number}<span>Follows #{run.follow_up_number}</span>{/if}
         </div>
-        <h2>{run.question}</h2>
+        {#if run.question !== run.title}<h2>{run.question}</h2>{/if}
         {#if run.context}<p class="small dim context">{run.context}</p>{/if}
         <div class="row wrap actions">
           {#if run.status === 'complete' && run.report && ws.project}
@@ -104,28 +104,24 @@
         {:else if run.status !== 'complete' || !run.report}
           <p class="empty warn" role="status">{researchMessage(run)}</p>
         {:else}
-          <MarkdownReader text={reportBody(run.report)}/>
-          {#if run.sources?.length}
-            <section class="sources" aria-label="Sources">
-              <h3>Sources</h3>
-              <ol>
-                {#each run.sources as source (source.n)}
-                  <li value={source.n}>
-                    {#if safe(source.url)}
-                      <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title || source.url}</a>
-                    {:else}<span>{source.title || source.url}</span>{/if}
-                    <small class="dim">{host(source.url)}</small>
-                    {#if !source.observed}<small class="chip warn">Reported by the model</small>{/if}
-                  </li>
-                {/each}
-              </ol>
-            </section>
-          {/if}
-          <form class="row follow" onsubmit={follow}>
-            <input class="control grow" aria-label="Follow-up question" placeholder="Ask a follow-up…" maxlength="1024"
-              bind:value={question} disabled={busy}/>
-            <button type="submit" class="btn primary compact" disabled={busy || !question.trim()}>Follow up <ArrowRight size={14}/></button>
-          </form>
+          <MarkdownReader text={reportBody(run.report)}>
+            {#if run.sources?.length}
+              <section class="sources" aria-label="Sources">
+                <h3>Sources</h3>
+                <ol>
+                  {#each run.sources as source (source.n)}
+                    <li value={source.n}>
+                      {#if safe(source.url)}
+                        <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title || source.url}</a>
+                      {:else}<span>{source.title || source.url}</span>{/if}
+                      <small>{host(source.url)}</small>
+                      {#if !source.observed}<small class="chip">Reported by the model</small>{/if}
+                    </li>
+                  {/each}
+                </ol>
+              </section>
+            {/if}
+          </MarkdownReader>
         {/if}
       </div>
     </div>
@@ -136,24 +132,29 @@
   {/if}
 </Dialog>
 
+{#snippet followUp()}
+  <form class="row follow" onsubmit={follow}>
+    <input class="control grow" aria-label="Follow-up question" placeholder="Ask a follow-up…" maxlength="1024"
+      bind:value={question} disabled={busy}/>
+    <button type="submit" class="btn primary compact" disabled={busy || !question.trim()}>Follow up <ArrowRight size={14}/></button>
+  </form>
+{/snippet}
+
 <style>
   .report { display: flex; flex-direction: column; height: 100% }
   .metadata { padding: 14px var(--gutter); overflow-wrap: anywhere; border-bottom: 1px solid var(--line); background: var(--panel) }
   .facts { gap: 4px 12px }
-  h2 { margin-top: 8px; font-size: 17px; white-space: pre-wrap }
+  h2 { margin-top: 8px; font-size: 15px; white-space: pre-wrap }
   .context { margin-top: 4px; white-space: pre-wrap }
   .actions { margin-top: 10px; gap: 8px }
   .alert { margin-top: 8px }
-  .content { overflow: auto; flex: 1; padding-bottom: var(--section-gap) }
+  .content { overflow: auto; flex: 1 }
   .empty { padding: var(--gutter) }
-  .sources { padding: 0 var(--gutter); max-width: 760px; margin: auto; overflow-wrap: anywhere }
+  .sources { margin: auto; padding-top: 18px; overflow-wrap: anywhere; font-size: 14px }
   .sources h3 { font-size: 14px; margin-bottom: 6px }
-  .sources ol { padding-left: 1.6em; display: grid; gap: 6px; font-size: 14px }
-  .sources small { margin-left: 6px }
-  .chip { padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--amber) 13%, transparent) }
-  .follow { gap: 8px; padding: var(--section-gap) var(--gutter) 0; max-width: 760px; margin: auto }
-  @media (max-width: 600px) {
-    .follow { flex-wrap: wrap }
-    .follow .btn { margin-left: auto }
-  }
+  .sources ol { padding-left: 1.6em; display: grid; gap: 6px }
+  .sources small { margin-left: 6px; opacity: .7 }
+  .sources .chip { padding: 0 6px; border: 1px solid currentColor; border-radius: 6px; white-space: nowrap }
+  .follow { gap: 8px; padding: 12px var(--gutter); border-top: 1px solid var(--line); flex: none }
+  :global([data-profile=Reading]) .sources { max-width: 680px }
 </style>

@@ -71,9 +71,9 @@
       <textarea class="control" rows="2" maxlength="1024" required bind:value={question}
         placeholder="What do you want to know?"></textarea>
     </label>
-    <label class="field">Context <span class="dim">optional</span>
+    <label class="field">Context
       <textarea class="control" rows="2" maxlength="4096" bind:value={context}
-        placeholder="Only what you would put in a public search"></textarea>
+        placeholder="Optional. Only what you would put in a public search."></textarea>
     </label>
     <div class="row submit">
       {#if failure}<p class="alert grow" role="alert">{failure}</p>{/if}
@@ -86,7 +86,7 @@
     {#if runs}
       {#each runs as run (run.id)}
         {const live = $derived(activeResearch(run.status))}
-        {const note = $derived(live || run.status === 'complete' ? '' : researchMessage(run))}
+        {const note = $derived(run.status === 'failed' ? researchMessage(run) : '')}
         <article class="surface" aria-label={researchTitle(run)}>
           <div class="row wrap top">
             <button class="link title grow" onclick={() => open(run)}>{researchTitle(run)}</button>
@@ -102,7 +102,7 @@
               {#if live}
                 <button class="link bad" disabled={!!busy} onclick={() => cancel(run)}>Cancel</button>
               {:else}
-                <button class="link dim" disabled={!!busy} aria-label={'Delete research #' + run.number} onclick={() => remove(run)}>Delete</button>
+                <button class="link quiet" disabled={!!busy} aria-label={'Delete research #' + run.number} onclick={() => remove(run)}>Delete</button>
               {/if}
             </span>
           </div>
@@ -128,7 +128,6 @@
 <style>
   .ask { display: grid; gap: 12px; padding: var(--panel-padding); max-width: 760px; margin-bottom: var(--section-gap) }
   textarea { resize: vertical; min-height: 0; padding: 8px 10px; line-height: 1.45; font: inherit }
-  .field .dim { font-weight: 400 }
   .submit { gap: 12px; justify-content: flex-end }
   section { display: grid; gap: 8px; max-width: 760px }
   article { padding: 10px 14px; overflow-wrap: anywhere }
@@ -138,6 +137,8 @@
   .facts { gap: 2px 12px; margin-top: 4px; font-variant-numeric: tabular-nums }
   .buttons { margin-left: auto; gap: 14px }
   .buttons .link { min-height: 30px }
+  .quiet { color: var(--dim) }
+  .quiet:hover { color: var(--red) }
   article p { margin-top: 4px }
   @media (max-width: 600px) {
     .buttons .link { min-height: 40px }

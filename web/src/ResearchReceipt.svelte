@@ -1,12 +1,12 @@
 <script lang="ts">
   import Telescope from '@lucide/svelte/icons/telescope'
-  import { counts, activeResearch, leadLabel, researchMessage, researchTitle, statusLabels, type ResearchReceipt } from './research'
+  import { counts, leadLabel, researchMessage, researchTitle, statusLabels, type ResearchReceipt } from './research'
   import Status from './Status.svelte'
   import ResearchReport from './ResearchReport.svelte'
 
   let { receipt }: { receipt: ResearchReceipt } = $props()
   let open = $state(false)
-  let note = $derived(activeResearch(receipt.status) || receipt.status === 'complete' ? '' : researchMessage(receipt))
+  let note = $derived(receipt.status === 'failed' ? researchMessage(receipt) : '')
 </script>
 
 <div class="receipt small" role="group" aria-label={'Research #' + receipt.number}>
