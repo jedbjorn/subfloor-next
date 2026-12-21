@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { collaborator } from './sharing.mjs'
 import { openHelp, helpUrl } from './help.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 export async function operations(page, browser, url, { repo, guest, head, offline, trust, config }, shot) {
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
@@ -37,7 +38,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   }
   async function selectModel(name, save = false) {
     await click('Choose DevOps model')
-    await page.getByLabel('Model ID', { exact: true }).fill(name)
+    await pickModel(page, name)
     await page.getByLabel('Reasoning effort', { exact: true }).selectOption('medium')
     if (save) await page.getByLabel('Also use for new DevOps chats').check()
     await click('Apply to chat')

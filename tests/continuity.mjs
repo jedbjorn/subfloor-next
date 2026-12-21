@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { pickModel, modelValue } from './model_field.mjs'
 
 // Run only in browser.mjs against the disposable repository and both fixture CLIs.
 export async function continuity(page, shot) {
@@ -63,7 +64,7 @@ export async function continuity(page, shot) {
 
     await lead.click()
     await page.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
-    await field('Model ID').fill('sonnet')
+    await pickModel(page, 'sonnet')
     await field('Reasoning effort').selectOption('medium')
     await button('Apply to chat').click()
     const selected = await lead.innerText()

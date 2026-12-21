@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { pickModel, modelValue } from './model_field.mjs'
 
 // Runs against the real candidate, saved HTTP interaction and optional browser
 // captures in sprint_report.py. The operator stays in the same authenticated tab.
@@ -172,7 +173,7 @@ export async function roleFlow(page, browser, shot) {
     await dialog.getByText(/Live drive · Up to 1 automatic repair/).waitFor()
     await button('Choose REV model').click()
     await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')
-    await dialog.getByLabel('Model ID').fill('sonnet')
+    await pickModel(dialog, 'sonnet')
     await button('Apply to build').click()
     await dialog.getByText('Up to 4 model turns').waitFor()
     await shot('build-live-drive')

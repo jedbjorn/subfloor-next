@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { openHelp } from './help.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
@@ -96,7 +97,7 @@ try {
   assert(await allow.isDisabled())
   await button('Choose lead model', dialog).click()
   await dialog.waitFor({state:'hidden'})
-  await page.getByLabel('Model ID', { exact:true }).fill('lead')
+  await pickModel(page, 'lead')
   await button('Apply to chat').click()
   await mixed.click()
   assert(await allow.isDisabled())

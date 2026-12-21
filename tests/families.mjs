@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { openHelp } from './help.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 
 export async function families(page, browser, url, { project, phase }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -9,7 +10,6 @@ export async function families(page, browser, url, { project, phase }, shot) {
   const lead = button('Choose lead model')
   const refresh = button('Refresh Codex')
   const message = field('Message')
-  const model = field('Model ID')
   const effort = field('Reasoning effort')
   const follow = dialog.getByRole('checkbox', { name: /^Follow latest/ })
   const draft = url + '/?project=' + project + '&draft=DEV'
@@ -90,9 +90,14 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await page.goto(draft)
     await message.fill('Keep this draft')
     await lead.click()
-    await refresh.waitFor()
+    // The picker lists the CLI's models by itself. Listing never moves a
+    // followed preset: that stays the explicit Refresh Codex in Status.
+    await field('Model choices').getByText('gpt-6.2-sol', { exact: true }).waitFor()
+    assert.equal(await refresh.count(), 0)
     assert.equal(posts.length, 0)
     await size(320, 568)
+    await page.keyboard.press('Escape')
+    await button('Status').click()
     await refresh.click()
     await dialog.getByText('16 updated · 16 followed').waitFor()
     assert.equal(await rows.count(), 1)
@@ -101,7 +106,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await size(390, 844, 'families-search-phone')
     await button('Close').click()
     assert.equal(await message.inputValue(), 'Keep this draft')
-    console.log('✓ Explicit refresh from empty search, cross-project change and no lost draft')
+    console.log('✓ Listed models without a refresh, explicit refresh in Status, cross-project change and no lost draft')
     return
   }
   if (phase === 'failed' || phase === 'missing') {
@@ -164,11 +169,11 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await button('Edit DEV preset').click()
   assert(await follow.isDisabled())
   for (const id of ['astra', 'gpt-0-astra', 'gpt-6.01-astra', 'gpt-7-astra-preview', 'gpt-7-ASTRA', 'v/gpt-7-sol']) {
-    await model.fill(id)
+    await pickModel(page, id)
     await effort.selectOption('xhigh')
     assert(await follow.isDisabled(), id)
   }
-  await model.fill('gpt-6.9-astra')
+  await pickModel(page, 'gpt-6.9-astra')
   assert(await follow.isDisabled())
   await effort.selectOption('xhigh')
   assert(!await follow.isChecked())
@@ -181,7 +186,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await size(390, 844, 'families-primary-phone')
   await size(320, 568)
   await field('Switch to Claude Code at 90% usage').check()
-  await field('Fallback model ID').fill('opus')
+  await pickModel(page, 'opus', { fallback: true })
   await field('Fallback effort').selectOption('high')
   assert.equal((await save()).follow_latest, true)
   const first = await preset('DEV')
@@ -198,10 +203,10 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await button('Edit PLN preset').click()
   await field('Provider').selectOption('claude')
   assert.equal(await follow.count(), 0)
-  await model.fill('my-fable')
+  await pickModel(page, 'my-fable')
   await effort.selectOption('high')
   await field('Switch to Codex at 90% usage').check()
-  await field('Fallback model ID').fill('gpt-6.2-sol')
+  await pickModel(page, 'gpt-6.2-sol', { fallback: true })
   await field('Fallback effort').selectOption('high')
   await follow.check()
   await field('Allow fallback with unknown usage').check()
@@ -218,7 +223,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await button('Cancel').click()
 
   await button('Edit REV preset').click()
-  await model.fill(first.model)
+  await pickModel(page, first.model)
   await effort.selectOption('xhigh')
   assert.equal((await save()).follow_latest, false)
   const fixed = await preset('REV')
@@ -276,7 +281,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
 
     await button('Save preset', editor).click()
     await editor.getByRole('alert').getByText(/This preset changed/).waitFor()
-    assert.equal(await field('Model ID', editor).inputValue(), first.model)
+    assert.equal(await modelValue(editor), first.model)
     assert.equal(await field('Reasoning effort', editor).inputValue(), 'medium')
     assert.deepEqual(await preset('DEV'), promoted)
     await button('Use current settings', pending).waitFor()
@@ -321,7 +326,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await page.goto(settings)
   await button('Edit DEV preset').click()
   assert(await follow.isChecked())
-  await model.fill(first.model)
+  await pickModel(page, first.model)
   await effort.selectOption(first.effort)
   assert(!await follow.isChecked())
   assert.equal((await save()).follow_latest, false)

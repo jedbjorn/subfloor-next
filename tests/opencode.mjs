@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { pickModel, modelValue } from './model_field.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload, mode] = process.argv.slice(2)
 const { project, other, repo, guest } = JSON.parse(payload)
@@ -291,7 +292,7 @@ async function delivery() {
   await button('Choose REV model').click()
   await ordinaryOnly()
   await provider.selectOption('claude')
-  await modelId.fill('sonnet')
+  await pickModel(page, 'sonnet')
   await button('Apply to sprint').click()
   await dialog.getByLabel('Live drive', { exact: true }).check()
   await shot('sprint')
