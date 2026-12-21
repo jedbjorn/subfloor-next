@@ -3,7 +3,6 @@
   import FlagIcon from '@lucide/svelte/icons/flag'
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw'
   import Check from '@lucide/svelte/icons/check'
-  import RecordPicker from './RecordPicker.svelte'
   import { featureLabel, reference } from './references'
   import Dialog from './Dialog.svelte'
   import Markdown from './Markdown.svelte'
@@ -11,7 +10,7 @@
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
   import type { Flag } from './planning'
-  import { Button, Card, Field, Segmented } from './lib/ui'
+  import { Button, Card, Field, Picker, Segmented } from './lib/ui'
 
   let { items }: { items: Flag[] } = $props()
   let flagId = $derived(ws.route.flag)
@@ -102,10 +101,10 @@
       <Field label="Flag title"><input data-focus required maxlength="240" bind:value={title}/></Field>
       <Field label="Details"><textarea rows="5" bind:value={body} placeholder="What needs attention?"></textarea></Field>
       <Field label="Linked feature">
-        <RecordPicker label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'Project-wide'}>
+        <Picker wrap label="Linked feature" bind:value={linked} selected={linked ? featureLabel(featureFor(linked)) : 'Project-wide'}>
           <option value="">Project-wide</option>
           {#each ws.plan.features as f}<option value={f.id}>{featureLabel(f)}</option>{/each}
-        </RecordPicker>
+        </Picker>
       </Field>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">

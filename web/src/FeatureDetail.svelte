@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, Field, Status } from './lib/ui'
+  import { Button, Checkbox, Field, Picker, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import Pencil from '@lucide/svelte/icons/pencil'
   import Plus from '@lucide/svelte/icons/plus'
@@ -15,7 +15,6 @@
   import DocumentEditor from './DocumentEditor.svelte'
   import Markdown from './Markdown.svelte'
   import FeatureWork from './FeatureWork.svelte'
-  import RecordPicker from './RecordPicker.svelte'
   import { documentLabel, featureLabel, reference, streamLabel } from './references'
   import StreamHints from './StreamHints.svelte'
 
@@ -110,10 +109,10 @@
             </select>
           </Field>
           <Field label="Stream" class="grow">
-            <RecordPicker label="Stream" bind:picker bind:value={stream} selected={destination ? streamLabel(destination) : 'Unassigned'}>
+            <Picker wrap label="Stream" bind:element={picker} bind:value={stream} selected={destination ? streamLabel(destination) : 'Unassigned'}>
               <option value="">Unassigned</option>
               {#each destinations() as s}<option value={s.id}>{streamLabel(s)}</option>{/each}
-            </RecordPicker>
+            </Picker>
           </Field>
         </div>
         <StreamHints {stream} {title} {summary} editing={feature?.id} choose={id => { stream = id; picker?.focus() }}/>
@@ -196,12 +195,12 @@
           {/if}
           {#if unlinked.length}
             <div class="row attach">
-              <RecordPicker label="Link document" bind:value={linked} selected={selected ? documentLabel(selected) : 'Choose an unlinked document…'}>
+              <Picker wrap label="Link document" bind:value={linked} selected={selected ? documentLabel(selected) : 'Choose an unlinked document…'}>
                 <option value="">Choose an unlinked document…</option>
                 {#each unlinked as doc}
                   <option value={doc.id}>{documentLabel(doc)}</option>
                 {/each}
-              </RecordPicker>
+              </Picker>
               <Button disabled={!selected || busy} onclick={attach}>Link document</Button>
             </div>
           {/if}
