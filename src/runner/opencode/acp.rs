@@ -16,12 +16,17 @@ fn session_id(id: &str) -> bool {
     })
 }
 
-async fn send(cli: &mut Interactive, id: u64, method: &str, params: Value) -> Result<()> {
+pub(super) async fn send(
+    cli: &mut Interactive,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<()> {
     cli.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
         .await
 }
 
-fn result(frame: &Value, id: u64, error: &str) -> Result<Option<Value>> {
+pub(super) fn result(frame: &Value, id: u64, error: &str) -> Result<Option<Value>> {
     ensure!(
         frame["jsonrpc"] == "2.0",
         "Invalid or oversized OpenCode response"
@@ -59,7 +64,7 @@ async fn request(
     }
 }
 
-fn selected(options: &Value, model: &str) -> Result<()> {
+pub(super) fn selected(options: &Value, model: &str) -> Result<()> {
     let mut values = options
         .as_array()
         .into_iter()
@@ -178,7 +183,7 @@ pub(super) async fn connect(
 /// (bad run token or a key the provider rejected) arrives as the bare
 /// AUTH_REQUIRED frame; the proxy's vault conditions use 423 and 424, which
 /// providers do not send.
-fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<String> {
+pub(super) fn provider_error(frame: &Value, id: u64, model: &str, host: &str) -> Option<String> {
     let error = frame["error"].as_object().filter(|_| {
         frame["jsonrpc"] == "2.0" && frame["id"] == id && frame.get("method").is_none()
     })?;
@@ -228,7 +233,7 @@ pub(super) fn host(base_url: &str) -> String {
 
 /// Sum the observed, bounded token counts of every prompt in this turn,
 /// including prompts cancelled by a correction. Missing fields stay null.
-fn spend(total: &mut Value, usage: &Value) {
+pub(super) fn spend(total: &mut Value, usage: &Value) {
     for key in [
         "inputTokens",
         "outputTokens",

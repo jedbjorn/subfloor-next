@@ -269,12 +269,27 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     let wall = child.limits().wall;
     // A sandboxed native harness reaches the web only through this run's
     // egress lease, revoked when the run ends.
-    if native && lead.provider == "claude" {
+    if native && matches!(lead.provider.as_str(), "claude" | "opencode") {
         match egress::lease(&a.login, wall + LEASE_MARGIN) {
             Some(lease) => child = child.with_egress(lease),
             None => return Ok(fail(app, id, Failure::Harness).await?),
         }
     }
+    // OpenCode gets the owner's vault key only as a key-proxy run token.
+    let opencode = if lead.provider == "opencode" {
+        match runner::opencode::Launch::new(&app.cfg, &a.login, None, lead.model.as_deref(), wall)
+            .await
+        {
+            Ok(launch) => Some(launch),
+            Err(e) => {
+                let reason = crate::vault::scrub::scrub_owned(format!("{e:#}"));
+                eprintln!("Research run {id} could not start OpenCode: {reason}");
+                return Ok(fail(app, id, Failure::Harness).await?);
+            }
+        }
+    } else {
+        None
+    };
     let prompt = prompt(app, &a, &child).await?;
     let child = Arc::new(child);
     let job = Job {
@@ -287,7 +302,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         profile: connections::profile(app, &a.login).await?,
         codex: app.cfg.codex.clone(),
         claude: app.cfg.claude.clone(),
-        opencode: None,
+        opencode,
         repo: Default::default(),
         worktree: Default::default(),
         inbox: None,

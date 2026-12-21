@@ -13,7 +13,7 @@ fn owner() -> Facts {
         owner: true,
         native: true,
         sandbox: true,
-        opencode: true,
+        opencode: OpenCode::Found,
         flash: FlashKey::Present(vec![
             "deepseek/deepseek-chat".into(),
             "deepseek/deepseek-flash".into(),
@@ -97,27 +97,28 @@ fn newest_flash_prefers_the_moving_alias_then_the_highest_version() {
 #[test]
 fn automatic_order_is_flash_then_sol_then_sonnet() {
     let facts = owner();
-    // Codex and Claude Code can run research; OpenCode reports a fixed reason.
+    // Every lead can run research; the first available one is used.
     let all = statuses(&facts, None, &[]);
     assert_eq!(
         all.iter().map(|s| s.pick).collect::<Vec<_>>(),
         [Pick::Flash, Pick::Sol, Pick::Sonnet]
     );
-    assert_eq!(all[0].reason, Some(LATER_OPENCODE));
+    assert!(all.iter().all(|s| s.reason.is_none()), "{all:?}");
+    let flash = all[0].lead.as_ref().unwrap();
+    assert_eq!(flash.model.as_deref(), Some("deepseek/deepseek-flash"));
+    assert_eq!(flash.requested, "deepseek-flash");
     assert_eq!(
-        all[0].lead.as_ref().unwrap().model.as_deref(),
-        Some("deepseek/deepseek-flash")
+        (flash.provider.as_str(), flash.effort.as_deref()),
+        ("opencode", None)
     );
-    assert_eq!(all[1].reason, None);
-    assert_eq!(all[2].reason, None);
     let sonnet = all[2].lead.as_ref().unwrap();
     assert_eq!(sonnet.requested, "sonnet");
     assert_eq!(sonnet.resolved.as_deref(), Some("claude-sonnet-5-5"));
-    let lead = select(&all, None).unwrap();
-    assert_eq!(lead.id, Pick::Sol);
-    assert_eq!(lead.requested, "sol");
-    assert_eq!(lead.model.as_deref(), Some("gpt-6.2-sol"));
-    assert_eq!(lead.effort.as_deref(), Some("medium"));
+    assert_eq!(select(&all, None).unwrap().id, Pick::Flash);
+    let sol = all[1].lead.as_ref().unwrap();
+    assert_eq!(sol.requested, "sol");
+    assert_eq!(sol.model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(sol.effort.as_deref(), Some("medium"));
 
     // With every lead runnable the owner's order decides.
     let order = |facts: &Facts, reserved: &[Pick]| {
@@ -149,8 +150,17 @@ fn availability_reasons_are_fixed() {
     let base = owner();
     let reason = |f: &Facts, pick| resolve(pick, f, None).err();
     let mut f = base.clone();
-    f.opencode = false;
-    assert_eq!(reason(&f, Pick::Flash), Some(OPENCODE_OFF));
+    for (state, message) in [
+        (OpenCode::Off, OPENCODE_OFF),
+        (OpenCode::Missing, OPENCODE_MISSING),
+        (OpenCode::Untrusted, OPENCODE_UNTRUSTED),
+    ] {
+        f.opencode = state;
+        assert_eq!(reason(&f, Pick::Flash), Some(message));
+    }
+    f = base.clone();
+    f.flash = FlashKey::Missing;
+    assert_eq!(reason(&f, Pick::Flash), Some(NO_AI_KEY));
     f = base.clone();
     f.flash = FlashKey::Rejected;
     assert_eq!(reason(&f, Pick::Flash), Some(AI_KEY_REJECTED));
@@ -166,12 +176,15 @@ fn availability_reasons_are_fixed() {
     assert_eq!(reason(&f, Pick::Sonnet), Some(NO_SONNET));
     f.claude.connected = false;
     assert_eq!(reason(&f, Pick::Sonnet), Some(CLAUDE_OFF));
-    // Native Claude research needs the sandbox; client mode does not.
+    // Native Claude and OpenCode research need the sandbox; client mode
+    // does not.
     f = base.clone();
     f.sandbox = false;
     assert_eq!(reason(&f, Pick::Sonnet), Some(NO_SANDBOX));
+    assert_eq!(reason(&f, Pick::Flash), Some(NO_OPENCODE_SANDBOX));
     f.native = false;
     assert_eq!(reason(&f, Pick::Sonnet), None);
+    assert_eq!(reason(&f, Pick::Flash), None);
     let mut members = f.clone();
     members.owner = false;
     assert_eq!(reason(&members, Pick::Sonnet), Some(MEMBER));
@@ -184,10 +197,13 @@ fn availability_reasons_are_fixed() {
     assert_eq!(all[1].reason, None);
     assert_eq!(all[2].reason, Some(MEMBER));
     // Usage at 90% skips a lead.
-    let held = statuses(&base, None, &[Pick::Sol]);
+    let held = statuses(&base, None, &[Pick::Flash]);
+    assert_eq!(held[0].reason, Some(RESERVED));
+    assert_eq!(select(&held, None).map(|l| l.id), Ok(Pick::Sol));
+    let held = statuses(&base, None, &[Pick::Flash, Pick::Sol]);
     assert_eq!(held[1].reason, Some(RESERVED));
     assert_eq!(select(&held, None).map(|l| l.id), Ok(Pick::Sonnet));
-    let held = statuses(&base, None, &[Pick::Sol, Pick::Sonnet]);
+    let held = statuses(&base, None, &[Pick::Flash, Pick::Sol, Pick::Sonnet]);
     assert_eq!(held[2].reason, Some(RESERVED));
     assert_eq!(select(&held, None), Err(NO_LEAD));
 }
@@ -237,9 +253,16 @@ fn a_pick_is_validated_and_used_alone() {
             .as_deref(),
         Some("deepseek/deepseek-chat")
     );
-    // A pick never falls back to another lead.
+    // A pick is used alone and never falls back to another lead.
     let all = statuses(&facts, Some(&flash), &[]);
-    assert_eq!(select(&all, Some(&flash)), Err(LATER_OPENCODE));
+    let chosen = select(&all, Some(&flash)).unwrap();
+    assert_eq!(chosen.model.as_deref(), Some("deepseek/deepseek-chat"));
+    let mut no_sandbox = facts.clone();
+    no_sandbox.sandbox = false;
+    assert_eq!(
+        select(&statuses(&no_sandbox, Some(&flash), &[]), Some(&flash)),
+        Err(NO_OPENCODE_SANDBOX)
+    );
     let sol = pick(Pick::Sol, None, None);
     assert_eq!(
         select(&statuses(&facts, Some(&sol), &[]), Some(&sol))

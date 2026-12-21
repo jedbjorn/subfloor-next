@@ -8,7 +8,7 @@
 //! Members research with their own Codex only: the OpenCode lead uses the
 //! owner's vault keys, and Claude research needs an egress lease (native)
 //! or the owner's client key, which members cannot get yet. Native Claude
-//! research also needs the research sandbox on this host.
+//! and OpenCode research also need the research sandbox on this host.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -27,8 +27,10 @@ use sqlx::types::Json as DbJson;
 pub(crate) const NO_LEAD: &str =
     "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.";
 const MEMBER: &str = "Members research with their own Codex for now.";
-const LATER_OPENCODE: &str = "Research on OpenCode arrives in a later update.";
 const OPENCODE_OFF: &str = "OpenCode is not enabled on this server.";
+const OPENCODE_MISSING: &str = crate::runner::opencode::MISSING;
+const OPENCODE_UNTRUSTED: &str = crate::runner::opencode::UNTRUSTED;
+const NO_OPENCODE_SANDBOX: &str = "This server cannot sandbox OpenCode for web research.";
 const NO_AI_KEY: &str = "Add a DeepSeek or Ollama Cloud key in the Vault.";
 const AI_KEY_REJECTED: &str = "The provider rejected the DeepSeek or Ollama Cloud key.";
 const NO_FLASH: &str = "No DeepSeek Flash model is listed on that key.";
@@ -67,19 +69,6 @@ impl Pick {
             Pick::Flash => "DeepSeek Flash",
             Pick::Sol => "Sol",
             Pick::Sonnet => "Sonnet",
-        }
-    }
-
-    /// Whether this build can run research on the lead's harness. The
-    /// OpenCode slice switches its own on here.
-    pub(crate) fn runnable(self) -> bool {
-        matches!(self, Pick::Sol | Pick::Sonnet)
-    }
-
-    fn later(self) -> &'static str {
-        match self {
-            Pick::Flash => LATER_OPENCODE,
-            Pick::Sol | Pick::Sonnet => "",
         }
     }
 }
@@ -136,6 +125,17 @@ pub(crate) enum FlashKey {
     Present(Vec<String>),
 }
 
+/// Where this server's OpenCode stands, as `runner::opencode::locate`
+/// finds it now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OpenCode {
+    #[default]
+    Off,
+    Missing,
+    Untrusted,
+    Found,
+}
+
 /// What the host knows about each harness for one login.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
@@ -144,7 +144,7 @@ pub(crate) struct Facts {
     pub native: bool,
     /// The research sandbox works on this host.
     pub sandbox: bool,
-    pub opencode: bool,
+    pub opencode: OpenCode,
     pub flash: FlashKey,
     pub codex: Harness,
     pub claude: Harness,
@@ -220,7 +220,7 @@ fn listed<'a>(models: &'a [Row], id: &str) -> Option<&'a Row> {
 }
 
 /// The lead `pick` would run with, or the fixed reason it cannot. Usage
-/// readings are checked separately; `runnable` is not applied here.
+/// readings are checked separately.
 pub(crate) fn resolve(
     pick: Pick,
     facts: &Facts,
@@ -242,8 +242,11 @@ pub(crate) fn resolve(
             if !facts.owner {
                 return Err(MEMBER);
             }
-            if !facts.opencode {
-                return Err(OPENCODE_OFF);
+            match facts.opencode {
+                OpenCode::Found => {}
+                OpenCode::Off => return Err(OPENCODE_OFF),
+                OpenCode::Missing => return Err(OPENCODE_MISSING),
+                OpenCode::Untrusted => return Err(OPENCODE_UNTRUSTED),
             }
             let ids = match &facts.flash {
                 FlashKey::Missing => return Err(NO_AI_KEY),
@@ -253,14 +256,18 @@ pub(crate) fn resolve(
             if effort.is_some() {
                 return Err(EFFORT_GONE);
             }
-            match model {
-                Some(m) if ids.contains(&m) => Ok(lead(&m.clone(), Some(m), None, None)),
-                Some(_) => Err(MODEL_GONE),
+            let found = match model {
+                Some(m) if ids.contains(&m) => lead(&m.clone(), Some(m), None, None),
+                Some(_) => return Err(MODEL_GONE),
                 None => {
                     let id = newest_flash(ids).ok_or(NO_FLASH)?;
-                    Ok(lead("deepseek-flash", Some(id.to_owned()), None, None))
+                    lead("deepseek-flash", Some(id.to_owned()), None, None)
                 }
+            };
+            if facts.native && !facts.sandbox {
+                return Err(NO_OPENCODE_SANDBOX);
             }
+            Ok(found)
         }
         Pick::Sol => {
             if !facts.codex.connected {
@@ -336,7 +343,6 @@ pub(crate) fn statuses(facts: &Facts, choice: Option<&Choice>, reserved: &[Pick]
             let resolved = resolve(pick, facts, choice);
             let reason = match &resolved {
                 Err(reason) => Some(*reason),
-                Ok(_) if !pick.runnable() => Some(pick.later()),
                 Ok(_) if reserved.contains(&pick) => Some(RESERVED),
                 Ok(_) => None,
             };
@@ -445,8 +451,15 @@ async fn harness(app: &App, login: &str, provider: &'static str) -> Harness {
 pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Result<Facts> {
     let owner = login == LOCAL;
     let wants = |p| picks.contains(&p);
+    // Found on every read: an OpenCode installed after startup counts.
+    let opencode = match crate::runner::opencode::locate(&app.cfg) {
+        crate::runner::opencode::Executable::Found(_) => OpenCode::Found,
+        crate::runner::opencode::Executable::Off => OpenCode::Off,
+        crate::runner::opencode::Executable::Missing => OpenCode::Missing,
+        crate::runner::opencode::Executable::Untrusted => OpenCode::Untrusted,
+    };
     let flash = async {
-        if owner && wants(Pick::Flash) && app.cfg.opencode.is_some() {
+        if owner && wants(Pick::Flash) && opencode == OpenCode::Found {
             flash_key(app).await
         } else {
             Ok(FlashKey::Missing)
@@ -468,15 +481,18 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
     };
     let native = super::settings::current(&app.db).await? == super::settings::Backend::Native;
     let sandbox = async {
-        // Probed only when native Claude research could run.
-        owner && native && wants(Pick::Sonnet) && super::sandbox::available().await
+        // Probed only when native Claude or OpenCode research could run.
+        owner
+            && native
+            && (wants(Pick::Sonnet) || wants(Pick::Flash))
+            && super::sandbox::available().await
     };
     let (flash, codex, claude, sandbox) = tokio::join!(flash, codex, claude, sandbox);
     Ok(Facts {
         owner,
         native,
         sandbox,
-        opencode: app.cfg.opencode.is_some(),
+        opencode,
         flash: flash?,
         codex,
         claude,
@@ -635,8 +651,10 @@ pub(crate) async fn write(
 pub(crate) const MESSAGES: &[&str] = &[
     NO_LEAD,
     MEMBER,
-    LATER_OPENCODE,
     OPENCODE_OFF,
+    OPENCODE_MISSING,
+    OPENCODE_UNTRUSTED,
+    NO_OPENCODE_SANDBOX,
     NO_AI_KEY,
     AI_KEY_REJECTED,
     NO_FLASH,
