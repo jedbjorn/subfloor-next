@@ -310,8 +310,9 @@ impl Session<'_> {
                 packs,
                 note,
             } => {
+                let what = if kind == "vm" { "VM" } else { "machine" };
                 let receipt = format!(
-                    "Requested a {platform} {kind} for this project. The current dev target stays active."
+                    "Requested a {platform} {what} for this project. The current dev target stays active."
                 );
                 (
                     requests::Action::Request {

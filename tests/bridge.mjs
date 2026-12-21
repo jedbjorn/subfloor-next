@@ -114,7 +114,7 @@ try {
   assert.deepEqual((await api(env)).request.packs, ['revit', 'windows'])
   assert.equal((await api('projects/' + other + '/environments')).request, null)
   await owner.goto(serverURL)
-  await request.getByText(/No additional Windows Tailscale/).waitFor()
+  await request.getByText(/No additional Windows machines/).waitFor()
   await button(request, 'Needs setup').click()
   assert(await button(review, 'Send answer').isDisabled())
   await review.getByLabel(/Answer/).fill(blocked)
