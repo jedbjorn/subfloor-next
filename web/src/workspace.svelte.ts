@@ -31,7 +31,7 @@ type Location = {
   flag?: string
   context?: string
   inbox?: '1'
-  settings?: 'presets' | 'skills' | 'members' | 'github' | 'connections'
+  settings?: 'presets' | 'skills' | 'members' | 'github' | 'connections' | 'tokens'
   preset?: string
   admin?: AdminView
   target?: string
@@ -90,7 +90,7 @@ function readLocation(): Location {
     tab, draft,
     inbox: tab === 'Chats' && !draft && !linked && (params.get('inbox') === '1' ||
       (compact.current && !params.has('conversation'))) ? '1' : undefined,
-    settings: settings === 'presets' || settings === 'skills' || settings === 'members' || settings === 'github' || settings === 'connections' ? settings : undefined,
+    settings: settings === 'presets' || settings === 'skills' || settings === 'members' || settings === 'github' || settings === 'connections' || settings === 'tokens' ? settings : undefined,
     preset: params.get('preset') || undefined,
     admin: adminViews.find(t => t === params.get('admin')),
     target: params.get('target') || undefined,

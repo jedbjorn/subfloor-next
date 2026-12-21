@@ -9,6 +9,7 @@
   import Skills from './Skills.svelte'
   import Members from './Members.svelte'
   import Connections from './Connections.svelte'
+  import Vault from './Vault.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
@@ -18,8 +19,8 @@
   import { workspace as ws } from './workspace.svelte'
 
   let { global = false }: { global?: boolean } = $props()
-  let showConnections = $state(false)
-  let section = $derived(global ? (showConnections ? 'connections' : undefined) : ws.route.settings)
+  let globalSection = $state<'general' | 'connections' | 'vault'>('general')
+  let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
   let theme = $state(ws.data!.preferences.theme)
   let profile = $state(ws.data!.preferences.profile)
   let style = $state(ws.data!.preferences.style)
@@ -60,6 +61,9 @@
         <button aria-pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</button>
       {/if}
       <button aria-pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}>Connections</button>
+      {#if ws.data!.is_owner}
+        <button aria-pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}>Tokens</button>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -88,8 +92,11 @@
     {#if global}
       <div class="page-tools">
         <div class="segments" role="group" aria-label="Global settings sections">
-          <button aria-pressed={!showConnections} onclick={() => showConnections = false}>General</button>
-          <button aria-pressed={showConnections} onclick={() => showConnections = true}>Connections</button>
+          <button aria-pressed={globalSection === 'general'} onclick={() => globalSection = 'general'}>General</button>
+          <button aria-pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}>Connections</button>
+          {#if ws.data!.is_owner}
+            <button aria-pressed={globalSection === 'vault'} onclick={() => globalSection = 'vault'}>Vault</button>
+          {/if}
         </div>
       </div>
     {:else}
@@ -107,6 +114,10 @@
       {/await}
     {:else if section === 'connections'}
       <Connections/>
+    {:else if section === 'vault' && ws.data?.is_owner}
+      <Vault/>
+    {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
+      {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
     {:else}
       <div class={['panels', { personal: global }]}>
         {#if !global}

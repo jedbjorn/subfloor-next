@@ -1,0 +1,223 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte'
+  import Plus from '@lucide/svelte/icons/plus'
+  import KeyRound from '@lucide/svelte/icons/key-round'
+  import Dialog from './Dialog.svelte'
+  import HelpLink from './HelpLink.svelte'
+  import { api, message } from './api'
+
+  type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
+  type Entry = {
+    id: string; name: string; kind: string; project_id: string | null; alias: string | null; base_url: string | null
+    models: string[]; hint: string | null; note: string; expires_at: string | null; version: number
+    locked: boolean; integrated: boolean; revealable: boolean; previous_hint: string | null
+  }
+  type Listing = { state: 'empty' | 'ready' | 'locked'; local: boolean; entries: Entry[]; kinds: Kind[] }
+
+  let { project }: { project?: string } = $props()
+  let data = $state.raw<Listing>()
+  let busy = $state(false)
+  let error = $state('')
+  let reminder = $state<{ id: string; hint: string }>()
+  let revealed = $state<Record<string, string>>({})
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  let dialog = $state<{ mode: 'add' } | { mode: 'rotate' | 'delete'; entry: Entry } | { mode: 'reset' }>()
+  let form = $state({ kind: '', name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' })
+  let formError = $state('')
+
+  let kinds = $derived((data?.kinds ?? []).filter(k =>
+    (project ? k.scope !== 'global' : k.scope !== 'project') && (k.kind !== 'openai-compatible' || data?.local)))
+  let chosen = $derived(kinds.find(k => k.kind === form.kind))
+  const LOCKED = 'Restore vault.key or reset the vault key and re-enter values.'
+
+  async function load() {
+    try {
+      data = await api<Listing>('/vault' + (project ? '?project=' + project : ''))
+      error = ''
+    } catch (e) { error = message(e) }
+  }
+  function label(kind: string) { return data?.kinds.find(k => k.kind === kind)?.label ?? kind }
+  function days(entry: Entry) {
+    return entry.expires_at === null ? null : Math.ceil((Date.parse(entry.expires_at) - Date.now()) / 86_400_000)
+  }
+  function open(next: NonNullable<typeof dialog>) {
+    const first = kinds[0]?.kind ?? ''
+    form = { kind: first, name: '', value: '', note: '', expires: '', alias: '', base_url: '', models: '', confirm: '' }
+    formError = ''
+    dialog = next
+  }
+  function close() { if (!busy) { form.value = ''; dialog = undefined } }
+  async function run(work: () => Promise<void>) {
+    busy = true
+    formError = ''
+    try {
+      await work()
+      form.value = ''
+      dialog = undefined
+      await load()
+    } catch (e) { formError = message(e) } finally { busy = false }
+  }
+  function submit(e: SubmitEvent) {
+    e.preventDefault()
+    const current = dialog
+    if (!current) return
+    if (current.mode === 'add') return run(async () => {
+      const models = form.models.split(',').map(m => m.trim()).filter(Boolean)
+      await api('/vault/entries', {
+        name: form.name.trim() || chosen?.label, kind: form.kind, project_id: project ?? null, value: form.value,
+        note: form.note, expires_at: form.expires || null, models,
+        ...(form.kind === 'openai-compatible' ? { alias: form.alias, base_url: form.base_url } : {}),
+      })
+    })
+    if (current.mode === 'rotate') return run(async () => {
+      const entry = current.entry
+      const result = await api<{ previous_hint: string | null }>('/vault/entries/' + entry.id + '/rotate', { value: form.value, version: entry.version })
+      hide(entry.id)
+      reminder = entry.integrated && result.previous_hint ? { id: entry.id, hint: result.previous_hint } : undefined
+    })
+    if (current.mode === 'delete') return run(async () => {
+      await api('/vault/entries/' + current.entry.id + '/delete', { version: current.entry.version })
+      hide(current.entry.id)
+    })
+    return run(async () => { await api('/vault/reset', { confirm: form.confirm }) })
+  }
+  async function value(entry: Entry) {
+    return (await api<{ value: string }>('/vault/entries/' + entry.id + '/reveal', {})).value
+  }
+  function hide(id: string) {
+    clearTimeout(timers.get(id))
+    timers.delete(id)
+    delete revealed[id]
+  }
+  async function reveal(entry: Entry) {
+    if (revealed[entry.id] !== undefined) return hide(entry.id)
+    error = ''
+    try {
+      revealed[entry.id] = await value(entry)
+      timers.set(entry.id, setTimeout(() => hide(entry.id), 30_000))
+    } catch (e) { error = message(e) }
+  }
+  async function copy(entry: Entry) {
+    error = ''
+    try { await navigator.clipboard.writeText(revealed[entry.id] ?? await value(entry)) }
+    catch (e) { error = message(e) }
+  }
+  onMount(() => { void load() })
+  onDestroy(() => { for (const id of timers.keys()) hide(id) })
+</script>
+
+<div class="row wrap heading">
+  <h2 class="row grow"><KeyRound size={18} class="accent"/> {project ? 'Project tokens' : 'Token vault'}</h2>
+  {#if data && data.state !== 'locked'}
+    <button class="btn" onclick={() => open({ mode: 'add' })} disabled={busy}><Plus size={14}/>Add token</button>
+  {/if}
+</div>
+{#if error}<p role="alert" class="alert">{error}</p>{/if}
+{#if data}
+  <p class="page-note">{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'}
+    Integrated keys are write-only. <HelpLink page="workspace" section="token-vault"/></p>
+  {#if data.state === 'locked'}
+    <section class="surface record" aria-label="Vault locked">
+      <p class="warn">{LOCKED}</p>
+      {#if data.local && !project}
+        <div class="actions"><button class="btn danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</button></div>
+      {/if}
+    </section>
+  {/if}
+  {#if data.entries.length}
+    <section class="surface entries" aria-label="Tokens">
+      {#each data.entries as entry (entry.id)}
+        {const left = $derived(days(entry))}
+        <article class="row wrap" aria-label={entry.name}>
+          <div class="grow">
+            <h3>{entry.name}</h3>
+            <p>{label(entry.kind)}{entry.alias ? ' · ' + entry.alias : ''} · {entry.integrated ? 'Integrated' : 'Stash'}{entry.hint ? ' · ••' + entry.hint : ''}</p>
+            {#if entry.note}<small>{entry.note}</small>{/if}
+            {#if revealed[entry.id] !== undefined}<code class="secret" aria-label="Revealed value">{revealed[entry.id]}</code>{/if}
+            {#if reminder?.id === entry.id}<small class="warn" role="status">Old key ••{reminder.hint}: delete it at the provider.</small>{/if}
+          </div>
+          <div class="row wrap">
+            {#if entry.locked && data.state === 'ready'}<strong class="warn">Needs a value</strong>{/if}
+            {#if left !== null && left <= 0}<strong class="warn">Expired</strong>
+            {:else if left !== null && left < 14}<strong class="warn">Expires in {left} {left === 1 ? 'day' : 'days'}</strong>{/if}
+            {#if data.state !== 'locked'}
+              <button class="btn compact" aria-label={'Rotate ' + entry.name} onclick={() => open({ mode: 'rotate', entry })} disabled={busy}>Rotate</button>
+            {/if}
+            {#if entry.revealable && data.local && !entry.locked}
+              <button class="btn compact" aria-label={(revealed[entry.id] !== undefined ? 'Hide ' : 'Reveal ') + entry.name} onclick={() => reveal(entry)}>{revealed[entry.id] !== undefined ? 'Hide' : 'Reveal'}</button>
+              <button class="btn compact" aria-label={'Copy ' + entry.name} onclick={() => copy(entry)}>Copy</button>
+            {/if}
+            {#if data.local}
+              <button class="btn compact danger" aria-label={'Delete ' + entry.name} onclick={() => open({ mode: 'delete', entry })} disabled={busy}>Delete</button>
+            {/if}
+          </div>
+        </article>
+      {/each}
+    </section>
+  {:else if data.state !== 'locked'}
+    <section class="surface record empty">
+      <p>Global tokens serve every project; a project token overrides the global one of its kind.</p>
+      <p>Integrated keys (AI providers for OpenCode, GitHub) are write-only. Stash values (Cloudflare, Other) can be revealed here.</p>
+    </section>
+  {/if}
+{/if}
+
+{#if dialog}
+  <Dialog title={dialog.mode === 'add' ? 'Add token' : dialog.mode === 'reset' ? 'Reset vault key' : (dialog.mode === 'rotate' ? 'Rotate ' : 'Delete ') + dialog.entry.name} {close}>
+    <form class="fields" onsubmit={submit}>
+      {#if dialog.mode === 'add'}
+        <label class="field">Kind
+          <select bind:value={form.kind} data-focus>
+            {#each kinds as kind}<option value={kind.kind}>{kind.label}</option>{/each}
+          </select>
+        </label>
+        <label class="field">Name <input bind:value={form.name} maxlength="80" placeholder={chosen?.label}/></label>
+        {#if form.kind === 'openai-compatible'}
+          <div class="pair">
+            <label class="field">Provider id <input bind:value={form.alias} required placeholder="my-llm"/></label>
+            <label class="field">Base URL <input bind:value={form.base_url} required type="url" placeholder="https://…/v1"/></label>
+          </div>
+        {/if}
+        <label class="field">Value <input bind:value={form.value} type="password" required autocomplete="off" spellcheck="false"/></label>
+        {#if chosen?.ai && !project}
+          <label class="field">Models <input bind:value={form.models} placeholder="Optional, comma separated"/></label>
+        {/if}
+        <div class="pair">
+          <label class="field">Note <input bind:value={form.note} maxlength="2000"/></label>
+          <label class="field">Expires <input bind:value={form.expires} type="date"/></label>
+        </div>
+      {:else if dialog.mode === 'rotate'}
+        <label class="field">New value
+          <input bind:value={form.value} type="password" required autocomplete="off" spellcheck="false" data-focus/>
+        </label>
+      {:else if dialog.mode === 'delete'}
+        <p>Delete <strong>{dialog.entry.name}</strong>? The stored value is gone for good.</p>
+      {:else}
+        <p>Start a new key and drop every stored value. Names and notes stay; paste each value again with Rotate.</p>
+        <label class="field">Type reset to confirm <input bind:value={form.confirm} autocomplete="off" data-focus/></label>
+      {/if}
+      {#if formError}<p role="alert" class="alert">{formError}</p>{/if}
+      <div class="actions">
+        <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>
+        <button type="submit" class={['btn', dialog.mode === 'delete' || dialog.mode === 'reset' ? 'danger' : 'primary']}
+          disabled={busy || (dialog.mode === 'reset' && form.confirm !== 'reset')}>
+          {dialog.mode === 'add' ? 'Save token' : dialog.mode === 'rotate' ? 'Rotate' : dialog.mode === 'delete' ? 'Delete' : 'Reset key'}
+        </button>
+      </div>
+    </form>
+  </Dialog>
+{/if}
+
+<style>
+  .heading { margin-bottom: 8px }
+  section { padding: var(--panel-padding); margin-bottom: var(--section-gap); overflow-wrap: anywhere }
+  article { gap: var(--section-gap) }
+  article + article { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line) }
+  h2.row { flex-basis: max-content }
+  p, article strong { font-size: 13px }
+  h3 + p, small { display: block; color: var(--dim); margin-top: 4px }
+  .empty p + p { margin-top: 6px; color: var(--dim) }
+  .secret { display: block; margin-top: 8px; font-size: 12px; color: var(--accent); white-space: pre-wrap; word-break: break-all }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+  @media (max-width: 630px) { article > .grow { flex-basis: max-content } .pair { grid-template-columns: minmax(0,1fr) } }
+</style>
