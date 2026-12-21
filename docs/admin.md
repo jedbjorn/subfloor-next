@@ -122,7 +122,7 @@ Assignments keep their original target. A project can remain in this view after 
 
 A test box is a disposable Linux machine that agents install onto and test on. It is a Tailscale machine the owner marks once. The host takes and releases it for each run, runs every command on it over Tailscale SSH and checks that the run cleaned up. Agents never see its address or account.
 
-1. Tag the device `tag:sf-test` and give the server a Tailscale SSH rule for the box account, `sf-test` by default, with passwordless sudo. Keep no credentials on the box. A device with any `prod` tag is refused.
+1. Tag the device `tag:sf-test` and give the server, tagged `tag:sf-server`, a Tailscale SSH rule for the box account, `sf-test` by default, with passwordless sudo ([policy](tailscale.md#1-set-up-access-in-tailscale)). Keep no credentials on the box. A device with any `prod` tag is refused.
 2. Register it as a Tailscale machine, then choose **Use as test box** on its **Server** card. Only **Rolling — no snapshots, checked cleanup** is available for now: the box is not reset between runs. Saving checks the SSH rule, the account and that no credentials are stored.
 3. Attach it to each project that may use it. DEV and ADM Builds and sprints of an attached project can take it. Review, planning, Ask and research cannot.
 
