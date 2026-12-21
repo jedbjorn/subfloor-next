@@ -200,11 +200,13 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 
 `sf research "What changed in the latest stable Rust release?" --wait` researches a question on the web and prints the report with its sources. Add `--project ID` to file it under a project, or `--follow N` to follow up on your research number N. `sf research list`, `sf research show N --wait`, `sf research cancel N` and `sf research delete N` manage your runs; only you see them.
 
-- The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. `sf research lead` shows which are available and why not; `sf research lead sol` picks yours, and `sf research lead auto` goes back to Automatic. A picked lead is never swapped for another. In this version, runs use Codex or Claude Code; DeepSeek Flash is listed for later.
+- The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. `sf research lead` shows which are available and why not; `sf research lead sol` picks yours, and `sf research lead auto` goes back to Automatic. A picked lead is never swapped for another. DeepSeek Flash needs OpenCode on the server and a DeepSeek or Ollama Cloud key in the vault.
 - The web comes from the [research web](#research-web) setting when the run starts. With a client, research uses only that client and stops with a fixed message if its key is not usable.
 - Each run gets 15 minutes, 20 searches and 40 page reads. Sources the harness did not actually see are marked "reported by the model". A server restart stops a run; start it again.
 - With **Native**, a Claude Code run gets only its web search and page tools, in a sandbox with no checkout and no files. It reaches the internet only through the server's egress proxy, which refuses this machine, its local network and the tailnet; the run lists each host it reached. If the server cannot build that sandbox, Sonnet is shown as unavailable.
 - With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.
+- With **Native**, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.
+- With a client, an OpenCode run stays offline like any OpenCode run and gets only the server's own search and page tools for that run.
 - Members research with their own Codex while the web setting is **Native**.
 
 ## Appearance and motion
