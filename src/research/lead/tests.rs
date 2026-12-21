@@ -11,6 +11,8 @@ fn row(id: &str, efforts: &[&str]) -> Row {
 fn owner() -> Facts {
     Facts {
         owner: true,
+        native: true,
+        sandbox: true,
         opencode: true,
         flash: FlashKey::Present(vec![
             "deepseek/deepseek-chat".into(),
@@ -95,7 +97,7 @@ fn newest_flash_prefers_the_moving_alias_then_the_highest_version() {
 #[test]
 fn automatic_order_is_flash_then_sol_then_sonnet() {
     let facts = owner();
-    // Today only Codex can run research; the others report a fixed reason.
+    // Codex and Claude Code can run research; OpenCode reports a fixed reason.
     let all = statuses(&facts, None, &[]);
     assert_eq!(
         all.iter().map(|s| s.pick).collect::<Vec<_>>(),
@@ -107,7 +109,7 @@ fn automatic_order_is_flash_then_sol_then_sonnet() {
         Some("deepseek/deepseek-flash")
     );
     assert_eq!(all[1].reason, None);
-    assert_eq!(all[2].reason, Some(LATER_CLAUDE));
+    assert_eq!(all[2].reason, None);
     let sonnet = all[2].lead.as_ref().unwrap();
     assert_eq!(sonnet.requested, "sonnet");
     assert_eq!(sonnet.resolved.as_deref(), Some("claude-sonnet-5-5"));
@@ -164,6 +166,15 @@ fn availability_reasons_are_fixed() {
     assert_eq!(reason(&f, Pick::Sonnet), Some(NO_SONNET));
     f.claude.connected = false;
     assert_eq!(reason(&f, Pick::Sonnet), Some(CLAUDE_OFF));
+    // Native Claude research needs the sandbox; client mode does not.
+    f = base.clone();
+    f.sandbox = false;
+    assert_eq!(reason(&f, Pick::Sonnet), Some(NO_SANDBOX));
+    f.native = false;
+    assert_eq!(reason(&f, Pick::Sonnet), None);
+    let mut members = f.clone();
+    members.owner = false;
+    assert_eq!(reason(&members, Pick::Sonnet), Some(MEMBER));
 
     // Members research with their own Codex only.
     let mut member = base.clone();
@@ -175,6 +186,9 @@ fn availability_reasons_are_fixed() {
     // Usage at 90% skips a lead.
     let held = statuses(&base, None, &[Pick::Sol]);
     assert_eq!(held[1].reason, Some(RESERVED));
+    assert_eq!(select(&held, None).map(|l| l.id), Ok(Pick::Sonnet));
+    let held = statuses(&base, None, &[Pick::Sol, Pick::Sonnet]);
+    assert_eq!(held[2].reason, Some(RESERVED));
     assert_eq!(select(&held, None), Err(NO_LEAD));
 }
 
