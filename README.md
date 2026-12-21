@@ -12,7 +12,7 @@
   <a href="https://github.com/jedbjorn/subfloor-next/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jedbjorn/subfloor-next?style=flat-square&amp;color=3974ed"></a>
   <a href="https://github.com/jedbjorn/subfloor-next/releases"><img alt="Release asset downloads" src="https://img.shields.io/github/downloads/jedbjorn/subfloor-next/total?label=asset%20downloads&amp;style=flat-square&amp;color=357dcc"></a>
   <a href="https://jedbjorn.github.io/subfloor-next/help/start.html#run-the-app"><img alt="Linux x86_64 preview" src="https://img.shields.io/badge/Linux-x86__64%20preview-3767bd?style=flat-square&amp;logo=linux&amp;logoColor=white"></a>
-  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/license-Apache%202.0-6454c8?style=flat-square"></a>
+  <a href="LICENSE"><img alt="EUPL 1.2" src="https://img.shields.io/badge/license-EUPL%201.2-6454c8?style=flat-square"></a>
 </p>
 
 **Subfloor Next runs your coding agents across Git projects on one Linux server.** Ask a question, hand off a quick fix or start a sprint. Close the app while the server works. When you come back, see the patch, what passed and what still needs you.
@@ -63,4 +63,4 @@ To try it beside another installation, use `./scripts/subfloor trial desktop` in
 - [Browse the illustrated guide](https://jedbjorn.github.io/subfloor-next/guide/index.html) or [download it for offline use](https://github.com/jedbjorn/subfloor-next/releases/latest/download/feature-guide.html).
 - [Build from source](https://jedbjorn.github.io/subfloor-next/help/desktop.html#build-and-package) · [Test results](https://jedbjorn.github.io/subfloor-next/help/verification.html) · [Report a problem](https://github.com/jedbjorn/subfloor-next/issues).
 
-Subfloor Next is licensed under [Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_NOTICES.txt).
+Subfloor Next is licensed under the [EUPL 1.2](LICENSE). See [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_NOTICES.txt).

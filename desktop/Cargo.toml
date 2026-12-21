@@ -1,7 +1,7 @@
 [package]
 name = "subfloor-desktop"
 version = "0.3.3"
-license = "Apache-2.0"
+license = "EUPL-1.2"
 repository = "https://github.com/jedbjorn/subfloor-next"
 description = "Subfloor desktop client"
 rust-version = "1.92"
