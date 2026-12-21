@@ -195,6 +195,11 @@
               </label>
               <p class={report.activate ? 'warn' : 'dim'}>{report.activate
                 ? 'Agents may receive these decisions.' : 'Import as proposals by default.'}</p>
+              {#if report.counts.crowded_features}
+                <p class={report.activate ? 'warn' : 'dim'}>{report.counts.crowded_features}
+                  {report.counts.crowded_features === 1 ? 'feature has' : 'features have'} more decisions than one run takes
+                  (20 or 16 KiB). Retire some before working there.</p>
+              {/if}
             </div>
           {/if}
         {:else}
