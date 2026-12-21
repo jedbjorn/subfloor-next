@@ -18,7 +18,6 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
 
@@ -142,8 +141,6 @@
         <h2>{ws.plan.docs.length ? 'No matching documents' : 'Your project library'}</h2>
         {#if ws.plan.docs.length}
           <p>Try changing the filters.</p>
-        {:else}
-          <HelpLink page="workspace" section="decisions-and-documents" label="About project docs"/>
         {/if}
       </div>
     {/if}

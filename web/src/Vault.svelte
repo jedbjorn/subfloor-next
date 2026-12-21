@@ -3,7 +3,6 @@
   import Plus from '@lucide/svelte/icons/plus'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
   import { attention } from './attention.svelte'
 
@@ -181,7 +180,7 @@
 {#if notice}<p role="status" class="page-note">{notice}</p>{/if}
 {#if data}
   <p class="page-note">{project ? 'This project only. Replaces a global key of the same kind.' : 'Available to every project.'}
-    Integrated keys are write-only. <HelpLink page="workspace" section="token-vault"/></p>
+    Integrated keys are write-only.</p>
   {#if data.state === 'locked'}
     <section class="surface record" aria-label="Vault locked">
       <p class="warn">{data.message}</p>
@@ -193,8 +192,7 @@
   {#if legacy && !project}
     <section class="surface record" aria-label="Plaintext OpenCode key">
       <div class="row wrap">
-        <p class="warn grow">Plaintext OpenCode key found. Import it into the vault; the file is deleted afterwards.
-          <HelpLink page="models" section="configure-opencode"/></p>
+        <p class="warn grow">Plaintext OpenCode key found. Import it into the vault; the file is deleted afterwards.</p>
         {#if data.local}
           <button class="btn primary" onclick={importKey} disabled={busy}>Import</button>
         {:else}

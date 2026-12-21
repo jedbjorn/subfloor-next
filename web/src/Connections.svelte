@@ -5,7 +5,6 @@
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import Deferred from './Deferred.svelte'
   import Dialog from './Dialog.svelte'
-  import GuideLink from './GuideLink.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message, type OpenCodeProfile } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -122,11 +121,7 @@
 {#if info}<p role="status" class="accent">{info}</p>{/if}
 {#if accounts}
   <p class="page-note"><strong>{ws.data!.user}</strong> · Model accounts cover all your projects here.
-    {#if accounts.local}
-      <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/>
-    {:else}
-      <HelpLink page="tailscale" section="connect-a-members-provider-account"/>
-    {/if}
+    {#if !accounts.local}<HelpLink page="tailscale" section="connect-a-members-provider-account" label="How to connect your account"/>{/if}
   </p>
   <section class="surface accounts" aria-label="Accounts">
     {@render serviceRow('codex', accounts.codex)}
@@ -137,11 +132,10 @@
         <div class="grow">
           <h3>OpenCode</h3>
           {#if profile.message}
-            <p>{profile.message} <HelpLink page="models" section="configure-opencode"/></p>
+            <p>{profile.message}</p>
           {:else}
             <p>
               {#if profile.providers?.length}Keys in Vault · {profile.providers.join(' · ')}{:else}No AI provider key in Vault.{/if}
-              <HelpLink page="models" section="configure-opencode"/>
             </p>
             {#if profile.models.length}
               <code>{profile.models.join(' · ')}</code>
@@ -174,7 +168,7 @@
     <section class="surface record" aria-label="Tailscale access">
       <div class="row wrap">
         <h2 class="row grow"><Network size={18} class="accent"/> Remote access</h2>
-        <GuideLink/>
+        <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in" label="How remote access works"/>
       </div>
       {@render serviceRow('tailscale', serve.device.state)}
       <div class="row wrap pairing">
@@ -205,8 +199,7 @@
         {:else if serve.binding === 'missing'}
           <div class="setup">
             <h3>Finish connecting this server</h3>
-            <p>Run on the server. Keep the local operator port private.
-              <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/></p>
+            <p>Run on the server. Keep the local operator port private.</p>
             <code>{serve.command}</code>
           </div>
         {:else if serve.binding === 'in_use'}
@@ -219,7 +212,6 @@
   {:else}
     <section class="surface record">
       <h3>Tailscale · {ws.data!.user}</h3>
-      <GuideLink/>
       <p>Sign in to Tailscale on this device. Ask the owner for a server profile.</p>
     </section>
   {/if}
@@ -237,8 +229,7 @@
       {#if serve.access.host}
         <p>Disable remote access for everyone? Local work continues. Serve routes stay in place.</p>
       {:else}
-        <p>Grant <strong>{serve.device.login}</strong> full server owner access via <strong>{serve.device.host}</strong>?
-          <HelpLink page="tailscale" section="pair-the-host-and-use-official-sign-in"/></p>
+        <p>Grant <strong>{serve.device.login}</strong> full server owner access via <strong>{serve.device.host}</strong>?</p>
       {/if}
       {#if error}<p role="alert" class="alert">{error}</p>{/if}
       <div class="actions">

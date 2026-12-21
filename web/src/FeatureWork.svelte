@@ -9,7 +9,6 @@
   import { workLabel } from './delivery'
   import Status from './Status.svelte'
   import StartSprint from './StartSprint.svelte'
-  import HelpLink from './HelpLink.svelte'
   let { feature }: {feature:Feature} = $props()
   let sprint = $state(false)
   let team = $derived(ws.project!.mode === 'team')
@@ -28,7 +27,6 @@
   <p class="dim small">
     {#if team}
       Chat shortcut · <code>sprint. feature {feature.number}. go</code>
-      <HelpLink page="delivery" section="start-a-sprint-from-chat" label="Sprint docs"/>
     {:else}
       Chats use the saved scope, criteria and active specs.
     {/if}

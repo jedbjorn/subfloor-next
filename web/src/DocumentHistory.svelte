@@ -8,7 +8,6 @@
   import { reviewStatus, type PlanDoc, type SavedDoc, type SpecReview } from './planning'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
   import ReviewSpec from './ReviewSpec.svelte'
   import SpecReport from './SpecReport.svelte'
@@ -48,9 +47,6 @@
   <ReviewSpec {doc} {close} reviews={() => tab = 'reviews'}/>
 {:else}
   <Dialog title="History" {close} drawer>
-    {#snippet actions()}
-      <HelpLink page="delivery" section="review-a-spec-or-recover-an-edit"/>
-    {/snippet}
     <div class="fields">
       {#if ws.project!.mode === 'team'}
         <div class="segments" role="group" aria-label="Document history">

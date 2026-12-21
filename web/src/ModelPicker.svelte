@@ -1,7 +1,6 @@
 <script lang="ts">
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import LeadFields from './LeadFields.svelte'
   import { choiceIssue } from './leadChoices'
   import { compact } from './viewport.svelte'
@@ -73,7 +72,6 @@
       <div class="editor">{@render fields()}</div>
     {:else}
       <Dialog title="Choose lead model" close={() => editing = false}>
-        {#snippet actions()}<HelpLink page="models" section="choose-a-lead"/>{/snippet}
         {@render fields()}
       </Dialog>
     {/if}
@@ -85,7 +83,6 @@
     <div class="summary small">
       <div class="row">
         <strong class="grow">{role} · {selection.workload === 'question' && action ? 'Question preset' : workloads[selection.workload]}</strong>
-        {#if inline}<HelpLink page="models" section="choose-a-lead"/>{/if}
       </div>
       <div class="dim">Preset · {preset.label}</div>
       {#if preset.alternate}<div class="dim">90% → {describeLead(preset.alternate)}</div>{/if}

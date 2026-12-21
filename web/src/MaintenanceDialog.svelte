@@ -3,7 +3,6 @@
   import DevSetup from './DevSetup.svelte'
   import { devSetup } from './devSetup.svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import LeadFields from './LeadFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { modes as ciModes } from './github'
@@ -81,8 +80,7 @@
     {#if stale}
       <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
     {:else if choice.kind === 'lead'}
-      <p>{warning ? 'DEV stops at 90% usage.' : 'DEV handles fixes across projects and stops at 90% reported usage.'}
-        <HelpLink page="delivery" section="maintain-dependencies-across-projects"/></p>
+      <p>{warning ? 'DEV stops at 90% usage.' : 'DEV handles fixes across projects and stops at 90% reported usage.'}</p>
       <LeadFields role="DEV" reviewed bind:provider bind:model bind:effort/>
       {#if model && !valid}
         <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
@@ -99,7 +97,6 @@
         {#if mode === 'off'}Stop syncing and hide items.
         {:else if mode === 'track'}Reads GitHub. No model calls.
         {:else}Saving starts no work.{/if}
-        <HelpLink page="delivery" section="maintain-dependencies-across-projects"/>
       </p>
       {#if !canDrive}
         <div class="dim">
@@ -131,11 +128,9 @@
         <h3>New alerts · highest severity first</h3>
       {/if}
       {#if pr}
-        <p>Allow one paid Build for a supported npm update. You merge and release.
-          <HelpLink page="delivery" section="verify-a-dependabot-pr"/></p>
+        <p>Allow one paid Build for a supported npm update. You merge and release.</p>
       {:else}
-        <p>Allow one paid, reviewed Build on committed HEAD. You merge and release.
-          <HelpLink page="delivery" section="maintain-dependencies-across-projects"/></p>
+        <p>Allow one paid, reviewed Build on committed HEAD. You merge and release.</p>
       {/if}
     {/if}
     {#if !stale && warning}<p class="warn">{warning}</p>{/if}

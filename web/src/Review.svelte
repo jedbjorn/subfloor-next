@@ -7,7 +7,6 @@
   import Status from './Status.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
-  import HelpLink from './HelpLink.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
   import Timeline from './Timeline.svelte'
   import Dialog from './Dialog.svelte'
@@ -89,7 +88,6 @@
     <div class="details surface">
       <div class="row wrap">
         <h3 class="grow">Verification · {run.dev}</h3>
-        <HelpLink page="delivery" section="read-the-result-of-each-dev-check"/>
         <Status {run} {...outcome(run, changedDev(run, ws.project!))}/>
       </div>
       {#if run.progress}<p>{run.progress}</p>{/if}

@@ -5,7 +5,6 @@
   import Users from '@lucide/svelte/icons/users'
   import WorkspacePage from './WorkspacePage.svelte'
   import Dialog from './Dialog.svelte'
-  import GuideLink from './GuideLink.svelte'
   import HelpLink from './HelpLink.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { api, message, type Project } from './api'
@@ -76,8 +75,7 @@
   {/snippet}
   {@render sections()}
   <h2 class="row"><Users size={18} class="accent"/>{ws.project!.name}</h2>
-  <p class="page-note">{ws.project!.shared ? 'Shared project' : 'Personal project'} · Chats and model presets stay private.
-    <HelpLink page="workspace" section="share-a-project"/></p>
+  <p class="page-note">{ws.project!.shared ? 'Shared project' : 'Personal project'} · Chats and model presets stay private.</p>
   {#if error && !mode}<p class="alert" role="alert">{error}</p>{/if}
   {#if roster}
     <div class="surface">
@@ -104,7 +102,6 @@
         {#if ws.data!.is_owner}<button class="link" onclick={() => ws.navigate({settings:'connections'})}>Open Connections</button>{/if}
       {/if}
     </p>
-    <GuideLink/>
   {/if}
 </WorkspacePage>
 
@@ -128,7 +125,7 @@
         </label>
         {#if !editing}
           <p class="dim small">Invite trusted people to run tools here. They join in Subfloor. No email is sent.
-            <HelpLink page="tailscale" section="invite-collaborators"/></p>
+            <HelpLink page="tailscale" section="invite-collaborators" label="How invitations work"/></p>
         {/if}
       {/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
