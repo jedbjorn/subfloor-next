@@ -640,6 +640,11 @@ def pair_serve():
     stop()
     env.pop("SF_OWNER")
     env.pop("SF_TAILNET_HOST")
+    # The server cleans its children's environment, so a wrapper names where this Tailscale keeps its route.
+    wrapper=state/"tailscale"
+    wrapper.write_text(f"#!/bin/sh\nFIXTURE_SERVE='{state}/fixture-serve' exec '{ROOT}/tests/fixture-dev' \"$@\"\n")
+    wrapper.chmod(0o700)
+    env["SF_TAILSCALE"]=str(wrapper)
     launch()
     request("state", remote=OWNER, status=403)
     assert (state/"serve.sock").stat().st_mode & 0o777==0o600
@@ -649,7 +654,8 @@ def pair_serve():
     # The CLI pairs the signed-in device and routes Serve, with the same server checks.
     refused=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True)
     assert refused.returncode!=0 and "--yes" in refused.stderr and not (state/"serve.json").exists(),refused
-    paired=subprocess.run(["scripts/subfloor","cli","tailnet","--yes"],env=env,text=True,capture_output=True,check=True)
+    paired=subprocess.run(["scripts/subfloor","cli","tailnet","--yes"],env=env,text=True,capture_output=True)
+    assert paired.returncode==0,paired
     assert paired.stdout.splitlines()==[f"Paired {HOST} with {OWNER}.",f"Open https://{HOST}",
         "The first visit can take a minute while Tailscale gets a certificate."],paired
     again=subprocess.run(["scripts/subfloor","cli","tailnet"],env=env,text=True,stdin=subprocess.DEVNULL,capture_output=True,check=True)
