@@ -257,9 +257,9 @@
       {/if}
       <div class="actions">
         <Button data-focus onclick={() => confirming = false}>Cancel</Button>
-        <button class={['btn', preview ? 'primary' : 'danger']} onclick={() => run(preview ? 'import' : 'undo')}>
+        <Button variant={preview ? 'primary' : 'danger'} onclick={() => run(preview ? 'import' : 'undo')}>
           {preview ? 'Confirm import' : 'Confirm undo'}
-        </button>
+        </Button>
       </div>
     </div>
   </Dialog>

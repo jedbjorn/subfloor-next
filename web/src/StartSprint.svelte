@@ -137,10 +137,10 @@
             {#each specs as spec}<p>{specLabel(spec)}</p>{/each}
           </details>
         {/if}
-        <Field label="Scope">
+        <Field dense label="Scope">
           <textarea data-focus required rows="3" placeholder="What should change?" bind:value={scope}></textarea>
         </Field>
-        <Field label="Acceptance criteria">
+        <Field dense label="Acceptance criteria">
           <textarea required rows="2" placeholder="How will you know it works?" bind:value={criteria}></textarea>
         </Field>
       {/snippet}

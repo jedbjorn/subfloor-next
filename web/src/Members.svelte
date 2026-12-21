@@ -135,10 +135,10 @@
           <button type="button" class="link bad" disabled={busy} onclick={() => mode = 'remove'}>{remove}</button>
         {/if}
         <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
-        <button type="submit" class={['btn', mode === 'remove' ? 'danger' : 'primary']}
+        <Button type="submit" variant={mode === 'remove' ? 'danger' : 'primary'}
           disabled={busy || !login.trim() || (mode === 'edit' && role === editing?.role)}>
           {mode === 'remove' ? remove : editing ? 'Save role' : 'Create invitation'}
-        </button>
+        </Button>
       </div>
     </form>
   </Dialog>

@@ -73,7 +73,7 @@
 {/if}
 <div class={['fields', {alternate, search}]}>
   {#if !alternate}
-    <Field label="Provider">
+    <Field dense label="Provider">
       <select aria-label="Provider" value={provider} onchange={e => choose(e.currentTarget.value as Provider)}>
         <option value="codex">{providers.codex}</option>
         <option value="claude">{providers.claude}</option>
@@ -85,7 +85,7 @@
   {/if}
   {#if provider === 'opencode'}
     {#if available}
-      <Field label="Model ID" class="model opencode">
+      <Field dense label="Model ID" class="model opencode">
         <select required aria-label="Model ID" bind:value={model}>
           <option value="" disabled>Choose provider/model</option>
           {#each ids as value}<option value={value}>{value}</option>{/each}
@@ -101,7 +101,7 @@
     {/if}
   {:else}
     {#snippet modelLabel()}Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}{/snippet}
-    <Field label={modelLabel} for={id + '-model'} class="model">
+    <Field dense label={modelLabel} for={id + '-model'} class="model">
       <select id={id + '-model'} aria-label={alternate ? 'Fallback model' : 'Model'} required={!inherited}
         value={custom ? OTHER : trimmed} onchange={e => pick(e.currentTarget.value)}>
         <option value="" disabled={!inherited}>{first()}</option>
@@ -132,7 +132,7 @@
         {/if}
       </div>
     </Field>
-    <Field label="Reasoning effort">
+    <Field dense label="Reasoning effort">
       <select bind:value={effort} required={!inherit} aria-label={alternate ? 'Fallback effort' : 'Reasoning effort'}>
         <option value="" disabled={!inherit}>{inherit ? 'Inherit · ' + inherited!.effort : 'Choose effort'}</option>
         {#each levels as level}

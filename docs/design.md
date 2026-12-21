@@ -29,7 +29,7 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
 | `SectionLabel` | The spaced-capitals label above a group or column. |
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
-| `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. |
+| `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. `dense` in a packed form. |
 | `Checkbox` | An on or off choice in a form, with its words. Without children it is the bare box for a row that has its own label. `bind:group` and `value` pick from a list. |
 | `ProgressLine` | Sprint and run progress: the 2 px sunset line. Never a thick bar, never blue. A step that failed or is blocked is red, a cancelled one grey, the same as the row's mark. |
 | `Mark` | The flat mark, 16 to 47 px. |

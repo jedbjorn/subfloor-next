@@ -65,10 +65,10 @@
       <p>GitHub App installation <strong>{events.installation_id}</strong> · <strong>{project.repository}</strong>
         <HelpLink page="delivery" section="connect-an-existing-receiver" label="How to set up the relay"/></p>
       <div class="options row wrap">
-        <Field label="Repository ID">
+        <Field dense label="Repository ID">
           <input inputmode="numeric" autocomplete="off" bind:value={repository} placeholder="Numeric ID" aria-invalid={!!repository && !valid}/>
         </Field>
-        <Field label="On import">
+        <Field dense label="On import">
           <select bind:value={action}>
             <option value="sync">{actions.sync}</option>
             <option value="prepare" disabled={!canFix}>{actions.prepare}</option>

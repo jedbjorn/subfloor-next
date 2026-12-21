@@ -131,7 +131,7 @@
       {/each}
     </div>
     <h3>Estimate vs actual · {visible.length} {visible.length === 1 ? 'run' : 'runs'}</h3>
-    <div class={['list', 'surface', {mini: !sprints.length}]}>
+    <Card class={['runs', {mini: !sprints.length}]}>
       {#each visible as run (run.id)}
         <button onclick={() => ws.openThread(run.conversation_id, run.id)}>
           <span class="title">
@@ -159,7 +159,7 @@
           <ArrowUpRight size={16} class="accent"/>
         </button>
       {/each}
-    </div>
+    </Card>
   {/if}
 </div>
 
@@ -181,13 +181,13 @@
   .distribution i + i, .key span + span i { background: var(--green) }
   .distribution i:last-child, .key span:last-child i { background: var(--amber) }
   .key i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px }
-  .list { margin-top: 10px }
-  .list button { display: grid; grid-template-columns: minmax(0,1.3fr) repeat(2, minmax(0,1fr)) auto; width: 100%; text-align: left; padding: 14px; gap: 12px }
-  .list.mini button { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto }
-  .list button:hover { background: var(--hover) }
-  .list button + button { border-top: 1px solid var(--line) }
+  :global(.surface.runs) { margin-top: 10px }
+  :global(.surface.runs) button { display: grid; grid-template-columns: minmax(0,1.3fr) repeat(2, minmax(0,1fr)) auto; width: 100%; text-align: left; padding: 14px; gap: 12px }
+  :global(.surface.runs.mini) button { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) auto }
+  :global(.surface.runs) button:hover { background: var(--hover) }
+  :global(.surface.runs) button + button { border-top: 1px solid var(--line) }
   .title, .comparison { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px }
-  .list .dim { font-size: 12px }
+  :global(.surface.runs) .dim { font-size: 12px }
   b { margin-left: 6px }
   @media (max-width: 760px) {
     select { flex: 1 1 150px }
@@ -197,9 +197,9 @@
     .exports :global(.btn) { flex: 1 1 auto }
     .totals { display: flex; flex-direction: column }
     :global(.surface.total) { gap: 6px }
-    .list button, .list.mini button { grid-template-columns: minmax(0,1fr) auto; gap: 8px }
+    :global(.surface.runs) button, :global(.surface.runs.mini) button { grid-template-columns: minmax(0,1fr) auto; gap: 8px }
     .comparison { grid-column: 1 / -1; gap: 2px }
     .comparison:empty { display: none }
-    .list :global(svg) { grid-row: 1; grid-column: 2 }
+    :global(.surface.runs svg) { grid-row: 1; grid-column: 2 }
   }
 </style>

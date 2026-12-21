@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Card, Status } from './lib/ui'
   import { forecastStates } from './statusMap'
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
@@ -23,7 +23,7 @@
   const labels = { early: 'Early', within: 'In range', late: 'Late' }
 </script>
 
-<details class="timeline surface" bind:open={expanded}>
+<Card as="details" class="timeline" open={expanded} ontoggle={event => expanded = (event.currentTarget as HTMLDetailsElement).open}>
   <summary>
     <strong>Timeline</strong>
     <span class="dim">
@@ -106,10 +106,10 @@
       </div>
     </div>
   {/if}
-</details>
+</Card>
 
 <style>
-  .timeline { padding: 0 16px; margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+  :global(.surface.timeline) { padding: 0 16px; margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
   summary { cursor: pointer; padding: 12px 0 }
   .history { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 300px),1fr)); gap: var(--section-gap); padding: 14px 0; align-items: start }
   ol { padding: 0; list-style: none }
@@ -132,7 +132,7 @@
   .forecast strong { color: var(--ink) }
   .forecasts .link { justify-self: start }
   @media (max-width: 460px) {
-    .timeline { padding-inline: 12px }
+    :global(.surface.timeline) { padding-inline: 12px }
     li { gap: 6px }
   }
 </style>

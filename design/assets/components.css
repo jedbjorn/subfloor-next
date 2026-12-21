@@ -145,6 +145,8 @@
 .field input::placeholder, .field textarea::placeholder { color: var(--faint); opacity: 1; }
 .field input:focus, .field select:focus, .field textarea:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
 .field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
+/* packed into a dialog column or a row of filters: the label sits 4 px from its control */
+.field--dense { gap: 4px; }
 /* ---- checkbox: a choice in a form, or a pick from a list. The browser's own box in the system's
    blue, 16 px, with its words beside it as the label. ---- */
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }

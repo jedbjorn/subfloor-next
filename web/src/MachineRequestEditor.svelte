@@ -122,10 +122,10 @@
     {#if error}<p class="alert" role="alert">{error}{stale ? ' Close to refresh.' : ''}</p>{/if}
     <div class="actions">
       <Button type="button" disabled={busy} onclick={close}>{current.action === 'cancel' ? 'Keep request' : 'Cancel'}</Button>
-      <button type="submit" class={['btn', current.action === 'cancel' ? 'danger' : 'primary']}
+      <Button type="submit" variant={current.action === 'cancel' ? 'danger' : 'primary'}
         disabled={busy || stale || (current.action === 'block' && !note.trim())}>
         {current.action === 'request' ? (changing ? 'Save changes' : 'Send request') : current.action === 'block' ? 'Send answer' : title}
-      </button>
+      </Button>
     </div>
   </form>
 </Dialog>

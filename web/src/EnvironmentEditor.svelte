@@ -244,9 +244,9 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         <button type="button" class="link remove" onclick={() => forget = true}>Forget machine</button>
       {/if}
       <Button type="button" disabled={busy} onclick={() => close(stale)}>Cancel</Button>
-      <button type="submit" class={['btn', removing || forget || current.action === 'detach' ? 'danger' : 'primary']} disabled={busy || stale || invalid}>
+      <Button type="submit" variant={removing || forget || current.action === 'detach' ? 'danger' : 'primary'} disabled={busy || stale || invalid}>
         {forget ? 'Forget machine' : current.action === 'activate' ? 'Use for dev' : change === 'year' ? 'Save year' : current.action === 'machine' || current.action === 'edit' ? 'Save changes' : title}
-      </button>
+      </Button>
     </div>
   </form>
 </Dialog>

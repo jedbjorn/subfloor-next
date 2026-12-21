@@ -118,25 +118,25 @@
   {#if joining}
     <section class="box" aria-label={'Use ' + machine.name + ' as a test box'}>
       <div class="row wrap">
-        <Field label="Reset" class="grow">
+        <Field dense label="Reset" class="grow">
           <select aria-label="Reset" value={reset} onchange={e => chooseMode(e.currentTarget.value as 'rolling' | 'snapshots')}>
             <option value="rolling">Rolling — no snapshots, checked cleanup</option>
             <option value="snapshots">Snapshots — reset after every run</option>
           </select>
         </Field>
-        <Field label="Box account" class="grow">
+        <Field dense label="Box account" class="grow">
           <input maxlength="32" bind:value={account}/>
         </Field>
       </div>
       {#if reset === 'snapshots'}
         <div class="row wrap">
-          <Field label="VM" class="grow">
+          <Field dense label="VM" class="grow">
             <select aria-label="VM" value={vm} disabled={!vms} onchange={e => chooseVm(e.currentTarget.value)}>
               <option value="" disabled>{vms ? (vms.length ? 'Choose a VM' : 'No VMs on this server') : 'Loading…'}</option>
               {#each vms ?? [] as v}<option value={v.name}>{v.name} · {powerWords[v.power as keyof typeof powerWords] ?? v.power}</option>{/each}
             </select>
           </Field>
-          <Field label="Start from snapshot" class="grow">
+          <Field dense label="Start from snapshot" class="grow">
             <select aria-label="Start from snapshot" bind:value={snapshot} disabled={!snapshots}>
               <option value="" disabled>{!vm ? 'Choose a VM first' : !snapshots ? 'Loading…' : snapshots.length ? 'Choose a snapshot' : 'No snapshot taken with the VM off'}</option>
               {#each snapshots ?? [] as s}<option value={s.name}>{s.name}{s.created ? ' · ' + date(s.created) : ''}</option>{/each}
