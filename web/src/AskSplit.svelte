@@ -2,7 +2,6 @@
   import { untrack } from 'svelte'
   import Send from '@lucide/svelte/icons/arrow-up'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import ModelPicker from './ModelPicker.svelte'
   import RetrySubmission from './RetrySubmission.svelte'
   import { initialSelection, models } from './models.svelte'
@@ -68,7 +67,7 @@
     {/if}
     {#if issue}<p class="warn small" role="status">{issue}</p>{/if}
     <div class="actions">
-      <div class="grow"><HelpLink page="delivery" section="keep-roadmap-streams-specific"/></div>
+      <div class="grow"></div>
       <button class="btn" onclick={close}>Cancel</button>
       {#if !pending && cards.length <= 80}
         <button class="btn primary" disabled={busy || !!issue} onclick={send}>

@@ -3,7 +3,6 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { serve } from './serve.mjs'
-import { helpUrl } from './help.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
@@ -219,8 +218,7 @@ try {
   assert(!text.includes('\ufffd') && text.includes('> Role DEV\n> -- end --'))
   assert(text.includes('💡'.repeat(400)))
   assert.equal(await dialog.locator('.body a, img, iframe, script').count(), 0)
-  assert.deepEqual(await dialog.locator('a').evaluateAll(links => links.map(a => a.getAttribute('href'))),
-    [helpUrl('delivery.html#ask-another-role-about-a-result')])
+  assert.equal(await dialog.locator('a').count(), 0)
   await input.fill('💡'.repeat(8300))
   assert(await button('Draft for DEV').isDisabled())
   await input.fill('Check these currency formats')

@@ -10,7 +10,6 @@
   import { workspace as ws } from './workspace.svelte'
   import Markdown from './Markdown.svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { sections }: { sections: Snippet } = $props()
   const triggers = {
@@ -131,7 +130,6 @@
   {@render sections()}
   <p class="page-note">
     Use <code>$skill-name</code> in your prompt.
-    <HelpLink page="workspace" section="skills"/>
   </p>
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   {#if data?.skills.length}
@@ -182,9 +180,6 @@
 
 {#if draft && data && admin}
   <Dialog title={draft.id ? 'Edit skill' : 'New skill'} close={() => draft = undefined}>
-    {#snippet actions()}
-      <HelpLink page="workspace" section="skills"/>
-    {/snippet}
     <form class="fields" onsubmit={save}>
       <label class="field">Skill name
         <input data-focus required class="mono" aria-label="Skill name" bind:value={draft.name} maxlength="63"

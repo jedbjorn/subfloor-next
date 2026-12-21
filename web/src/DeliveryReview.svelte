@@ -12,7 +12,6 @@
   import Outputs from './Outputs.svelte'
   import Cancel from './Cancel.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { botLabel } from './github'
   import GitHubResults from './GitHubResults.svelte'
 
@@ -33,7 +32,6 @@
 <section class="surface" aria-label={title}>
   <div class="row wrap">
     <h3 class="grow">{title}</h3>
-    <HelpLink page="delivery" section="inspect-and-close"/>
     <Status {run} {...outcome(run, outdated)}/>
     {#if units.length && canSteer(run)}
       <button class="link" disabled={ws.stale} onclick={() => ws.openThread(run.conversation_id)}>Steer DEV</button>
@@ -53,8 +51,7 @@
       <a href={'https://github.com/' + source.repository + '/pull/' + source.number} target="_blank" rel="noopener noreferrer">
         Dependabot {botLabel(source)} <ExternalLink size={13}/>
       </a>
-      <p>Locked <code>{source.from}</code> → <code>{source.to}</code>
-        <HelpLink page="delivery" section="verify-a-dependabot-pr"/></p>
+      <p>Locked <code>{source.from}</code> → <code>{source.to}</code></p>
       {#if current?.tree && current.tree !== source.tree && run.status !== 'verified'}
         <p class="warn">The local repair differs from the original PR.</p>
       {/if}

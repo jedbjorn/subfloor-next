@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import HelpLink from './HelpLink.svelte'
   import { api, ApiError, message, roles, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
@@ -70,7 +69,6 @@
     <div class="grow">
       <div class="row wrap">
         <h2>Suggested presets</h2>
-        <HelpLink page="models" section="set-up-the-four-workloads"/>
       </div>
       <p class="small dim"><strong>{preview.user}</strong> · {ws.project!.name} · Existing chats keep their lead.</p>
     </div>
@@ -138,7 +136,6 @@
   {#if choice === 'both'}
     <p class="small dim">
       <strong>At 90% usage</strong>, the fallback provider may receive chat history and project context.
-      <HelpLink page="models" section="optional-90-reserve" label="Fallback docs"/>
     </p>
   {/if}
   {#if error}<p role="alert" class="alert">{error}</p>{/if}

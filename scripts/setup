@@ -18,6 +18,7 @@ for arg; do
     esac
 done
 say() { printf '%s\n' "$*"; }
+elapsed() { local t=$(( SECONDS - $1 )); printf '%dm %02ds' $(( t / 60 )) $(( t % 60 )); }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 # True when version $1 >= $2.
@@ -178,11 +179,20 @@ if (( ${#missing[@]} )); then
         if [[ ! -t 0 ]]; then sudo=(sudo -n); fi
         names=($(printf '%s\n' "${packages[@]}" | awk '!seen[$0]++'))
         say "Installing packages…"
+        logged true
+        from=$(wc -l < "$log")
         case $family in
             arch) logged "${sudo[@]}" pacman -S --needed --noconfirm "${names[@]}" ;;
             debian) logged "${sudo[@]}" apt-get update && logged "${sudo[@]}" apt-get install -y "${names[@]}" ;;
             fedora) logged "${sudo[@]}" dnf install -y "${names[@]}" ;;
-        esac || fail "Package install failed (log: .local/setup.log). Run the command above yourself, then run setup again."
+        esac || {
+            # A stale package database names versions the mirrors have dropped.
+            if [[ $family == arch ]] && tail -n "+$from" "$log" |
+                grep -qE 'failed retrieving file|failed to retrieve some files'; then
+                fail "The package database is out of date: run a full system upgrade (sudo pacman -Syu), then run setup again."
+            fi
+            fail "Package install failed (log: .local/setup.log). Run the command above yourself, then run setup again."
+        }
         hash -r
         source scripts/env
     fi
@@ -217,6 +227,25 @@ if "$source_tree"; then
     stamp=.local/setup-build
     built=
     if [[ -r $stamp ]]; then built=$(<"$stamp"); fi
+    current() {
+        local oldest newest
+        oldest=$(stat -c %Y -- "$@" 2>/dev/null | sort -n | head -n1) || return 1
+        newest=$(git ls-files -z -c -o --exclude-standard | xargs -0 -r stat -c %Y -- 2>/dev/null |
+            sort -n | tail -n1) || return 1
+        [[ -n $oldest && -n $newest ]] && (( newest < oldest ))
+    }
+    outputs=("$SF_HOST" "$SF_WEB/index.html")
+    if "$desktop"; then outputs+=("$SF_CLIENT"); fi
+    mode=host
+    if "$desktop"; then mode=desktop; fi
+    # A hand-built checkout has no stamp. Keep its build only when every output
+    # is newer than every tracked and untracked source file, none of them missing.
+    if [[ -z $built && -n ${fingerprint:-} ]] && current "${outputs[@]}"; then
+        mkdir -p .local
+        echo "$fingerprint $mode" > "$stamp"
+        built=$(<"$stamp")
+        say "Using the existing build."
+    fi
     if [[ -z ${fingerprint:-} || ! -x $SF_HOST || ! -s $SF_WEB/index.html || $built != "$fingerprint"* ]] ||
        { "$desktop" && [[ $built != *" desktop" || ! -x $SF_CLIENT ]]; }; then
         running && fail "Subfloor is running an older build. Stop it when idle (./scripts/subfloor stop), then run setup again."
@@ -228,22 +257,31 @@ if "$source_tree"; then
             (( jobs >= 1 )) || jobs=1
             export CARGO_BUILD_JOBS=$jobs
         fi
-        what="the host and desktop app"
-        build=(scripts/build)
-        if ! "$desktop"; then what="the host"; build+=(--host-only); fi
-        say "Building $what (log: .local/setup.log)…"
+        stages=(web host)
+        if "$desktop"; then stages+=(desktop); fi
+        say "Building (log: .local/setup.log)"
         started=$SECONDS
-        if ! logged "${build[@]}"; then
-            if grep -q 'SIGKILL' "$log"; then
-                fail "Build ran out of memory. Run again with CARGO_BUILD_JOBS=1 or add swap."
+        for stage in "${stages[@]}"; do
+            case $stage in
+                web) printf '  Web app… ' ;;
+                host) printf '  Host… ' ;;
+                desktop) printf '  Desktop app… ' ;;
+            esac
+            began=$SECONDS
+            logged true
+            from=$(wc -l < "$log")
+            if ! logged scripts/build "--only=$stage"; then
+                echo
+                if tail -n "+$from" "$log" | grep -q 'SIGKILL'; then
+                    fail "Build ran out of memory. Run again with CARGO_BUILD_JOBS=1 or add swap."
+                fi
+                reason=$(tail -n "+$from" "$log" | grep -m1 -E '^(error|npm (ERR!|error))' || true)
+                fail "Build failed${reason:+: $reason}. See .local/setup.log, fix it, then run setup again."
             fi
-            reason=$(grep -m1 -E '^(error|npm (ERR!|error))' "$log" || true)
-            fail "Build failed${reason:+: $reason}. See .local/setup.log, fix it, then run setup again."
-        fi
-        mode=host
-        if "$desktop"; then mode=desktop; fi
+            say "$(elapsed "$began")"
+        done
         echo "$fingerprint $mode" > "$stamp"
-        say "Built in $(( (SECONDS - started) / 60 ))m $(( (SECONDS - started) % 60 ))s."
+        say "Built in $(elapsed "$started")."
         changed=true
     fi
 fi
@@ -267,6 +305,21 @@ fi
 address="http://127.0.0.1:$SF_PORT"
 if ! "$display"; then
     say "Subfloor is running at $address (from another computer: ssh -L $SF_PORT:127.0.0.1:$SF_PORT $(uname -n))"
+    # Tailnet access needs the owner to confirm a pairing in the app first.
+    if have tailscale && tailscale status --json 2>/dev/null | python3 -IS -c '
+import json, sys
+sys.exit(json.load(sys.stdin).get("BackendState") != "Running")' 2>/dev/null; then
+        paired=${SF_TAILNET_HOST:-}
+        if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
+            paired=$(python3 -IS -c 'import json, sys; print(json.load(open(sys.argv[1])).get("host") or "")' \
+                "$SF_STATE/serve.json" 2>/dev/null) || paired=
+        fi
+        if [[ -n $paired ]]; then
+            say "From your tailnet: https://$paired"
+        else
+            say "To open it from your tailnet, choose Pair Tailscale in Settings → Connections, or ask the DevOps chat."
+        fi
+    fi
 else
     say "Subfloor is running at $address"
 fi
@@ -274,9 +327,12 @@ cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }
 found=() absent=()
 cli codex "${SF_CODEX:-}" && found+=(Codex) || absent+=(Codex)
 cli claude "${SF_CLAUDE:-}" && found+=("Claude Code") || absent+=("Claude Code")
-if [[ -n ${SF_OPENCODE:-} && -x ${SF_OPENCODE:-} ]]; then found+=(OpenCode)
-elif have opencode; then absent+=("OpenCode (set SF_OPENCODE to use it)")
-else absent+=(OpenCode); fi
+# Found like the host does: SF_OPENCODE, PATH, then the official installer's folder.
+case ${SF_OPENCODE:-} in
+    off) ;;
+    '') if have opencode || [[ -x $HOME/.opencode/bin/opencode ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
+    *) if [[ -x $SF_OPENCODE ]]; then found+=(OpenCode); else absent+=(OpenCode); fi ;;
+esac
 if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
 if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
 if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then

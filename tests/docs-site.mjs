@@ -287,12 +287,13 @@ try {
     await page.locator('#download').scrollIntoViewIfNeeded()
     assert.equal(await page.getByRole('link', { name: 'Download .tar.gz' }).getAttribute('href'), release)
     assert.equal(await page.getByRole('link', { name: 'SHA-256 checksum' }).getAttribute('href'), release + '.sha256')
-    const clients = page.getByRole('group', { name: 'Trial client' })
-    for (const [name, suffix] of [['Browser', ''], ['Tray app', ' desktop']]) {
+    const clients = page.getByRole('group', { name: 'Start' })
+    assert.match(await page.locator('#commands').textContent(), /\n\.\/scripts\/subfloor setup$/)
+    for (const [name, command] of [['Trial', 'trial desktop'], ['Install', 'setup']]) {
       await clients.getByRole('button', { name, exact: true }).click()
       const commands = await page.locator('#commands').textContent()
-      assert.equal(commands, `sha256sum -c ${archive}.sha256 &&\ntar -xzf ${archive} &&\ncd ${archive.replace('.tar.gz', '')} &&\n./scripts/subfloor trial${suffix}`)
-      await clients.getByRole('button', { name: 'Copy trial commands' }).click()
+      assert.equal(commands, `sha256sum -c ${archive}.sha256 &&\ntar -xzf ${archive} &&\ncd ${archive.replace('.tar.gz', '')} &&\n./scripts/subfloor ${command}`)
+      await clients.getByRole('button', { name: 'Copy commands' }).click()
       await page.waitForFunction(() => document.querySelector('#copy span').textContent === 'Copied')
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commands)
       await fits()
@@ -325,7 +326,7 @@ try {
   await page.waitForURL(origin + 'index.html')
   assert.deepEqual([...new Set(errors)], [])
   console.log('✓', pages.size, 'static pages,', count, 'links and assets,', publishedLinks.length, 'canonical Pages links')
-  console.log('✓ Landing tour, proof replay, guide zoom, trial command copy, keyboard and reduced motion at desktop and 390/320 px phone widths')
+  console.log('✓ Landing tour, proof replay, guide zoom, setup and trial command copy, keyboard and reduced motion at desktop and 390/320 px phone widths')
 } finally {
   await browser.close()
 }

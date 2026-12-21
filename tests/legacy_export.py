@@ -204,10 +204,13 @@ class ExportTest(unittest.TestCase):
         self.assertFalse(list(self.root.glob(".subfloor-v1-export-*")))
 
     def test_no_read_from_sidecars_or_symlinks(self):
-        for suffix in ("-wal", "-shm", "-journal"):
+        for suffix in ("-wal", "-journal"):
             sidecar = Path(str(self.backup) + suffix)
-            sidecar.touch()
-            self.reject("sidecar")
+            sidecar.write_bytes(b"pending pages")
+            self.reject("sidecar has data")
+            sidecar.unlink()
+            sidecar.symlink_to(self.backup)
+            self.reject("sidecar has data")
             sidecar.unlink()
         alias = self.root / "alias.db"
         alias.symlink_to(self.backup)
@@ -235,6 +238,84 @@ class ExportTest(unittest.TestCase):
         result = invoke(copied, "--output", self.output)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(copied.read_bytes(), before)
+
+    def test_empty_sidecars_left_by_a_read_only_look(self):
+        # v1 backups keep a WAL header. Merely opening one read-only (as v1's
+        # own backup folders show) leaves an empty -wal and a -shm behind.
+        copied = self.root / "inspected.db"
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(copied) as dest:
+            source.execute("PRAGMA journal_mode=WAL")
+            source.backup(dest)
+        look = sqlite3.connect(copied.as_uri() + "?mode=ro", uri=True)
+        look.execute("SELECT count(*) FROM documents").fetchone()
+        look.close()
+        wal, shm = Path(str(copied) + "-wal"), Path(str(copied) + "-shm")
+        self.assertTrue(wal.exists() and shm.exists())
+        self.assertEqual(wal.stat().st_size, 0)
+        before = copied.read_bytes()
+        result = invoke(copied, "--output", self.output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(copied.read_bytes(), before)
+        self.assertEqual(len(json.loads(self.output.read_bytes())["documents"]), 77)
+
+    def test_from_v1_folder_takes_an_online_backup(self):
+        repo = self.root / "Billing app"
+        engine = repo / ".super-coder"
+        engine.mkdir(parents=True)
+        legacy = engine / "shell_db.db"
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(legacy) as dest:
+            source.backup(dest)
+        state = self.root / "state"
+        env = {**os.environ, "XDG_STATE_HOME": str(state)}
+
+        def run(destination, *args):
+            return subprocess.run([str(EXPORT), "--from", str(repo), str(destination), *map(str, args)],
+                                  capture_output=True, text=True, timeout=30, env=env)
+
+        # A running v1 keeps the database open in WAL mode with pages in -wal.
+        live = sqlite3.connect(legacy)
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute("UPDATE roadmap SET title='Renamed while running' WHERE feature_id=1")
+        live.commit()
+        self.assertGreater(Path(str(legacy) + "-wal").stat().st_size, 0)
+        copy = self.root / "v1-backup.db"
+        result = run(copy, "--output", self.output)
+        live.close()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("v1 backup written", result.stdout)
+        self.assertEqual(stat.S_IMODE(copy.stat().st_mode), 0o600)
+        self.assertEqual(copy.read_bytes()[18:20], b"\x01\x01")  # rollback journal, no sidecars
+        payload = json.loads(self.output.read_bytes())
+        self.assertEqual(payload["source"]["name"], "Billing app")
+        self.assertEqual(payload["source"]["sha256"], hashlib.sha256(copy.read_bytes()).hexdigest())
+        self.assertEqual(payload["features"][0]["title"], "Renamed while running")
+        self.assertFalse(list(self.root.glob(".subfloor-v1-backup-*")))
+        self.assertNotEqual(run(copy).returncode, 0)
+
+        # A bound v1 instance keeps its database in private state.
+        instance = "0123456789abcdef0123456789abcdef"
+        (engine / "instance.json").write_text(json.dumps({"repo": "x", "instance_id": instance}))
+        private = state / "subfloor" / "instances" / instance
+        private.mkdir(parents=True)
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(private / "shell_db.db") as dest:
+            source.backup(dest)
+        result = run(self.root / "two.db")
+        self.assertIn("two databases", result.stderr)
+        (private / "relocation.json").write_text(json.dumps({"instance_id": instance, "status": "private"}))
+        result = run(self.root / "private.db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (private / "relocation.json").write_text(json.dumps({"instance_id": instance, "status": "publishing"}))
+        self.assertIn("Finish v1 maintenance", run(self.root / "moving.db").stderr)
+        (private / "relocation.json").unlink()
+        legacy.unlink()
+        Path(str(legacy) + "-wal").unlink(missing_ok=True)
+        Path(str(legacy) + "-shm").unlink(missing_ok=True)
+        self.assertEqual(run(self.root / "bound.db").returncode, 0)
+        (private / "shell_db.db").unlink()
+        self.assertIn("No v1 database found", run(self.root / "none.db").stderr)
+        result = subprocess.run([str(EXPORT), "--from", str(self.root), str(self.root / "x.db")],
+                                capture_output=True, text=True, timeout=30, env=env)
+        self.assertIn("contains .super-coder", result.stderr)
 
     def test_missing_table_or_partial_migration(self):
         self.mutate("ALTER TABLE documents DROP COLUMN retired_date")
@@ -344,6 +425,19 @@ class ExportTest(unittest.TestCase):
         self.reject("oversized document body")
         self.mutate("UPDATE documents SET body=? WHERE document_id BETWEEN 6 AND 25", ("x" * (1024 * 1024),))
         self.reject("16 MiB")
+
+    def test_long_flag_text_is_exported_whole(self):
+        # Real flags hold pasted logs past 16 KiB. Next moves such text to a
+        # linked document, so the exporter must not refuse or cut it.
+        log = "trace line ü\n" * 2000
+        self.mutate("UPDATE flags SET description=?, resolution_notes=? WHERE flag_id=2", (log, log))
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        flag = json.loads(self.output.read_bytes())["flags"][1]
+        self.assertEqual((flag["body"], flag["resolution_notes"]), (log, log))
+        self.output.unlink()
+        self.mutate("UPDATE flags SET description=? WHERE flag_id=2", ("x" * (1024 * 1024 + 1),))
+        self.reject("oversized flag description")
 
     def test_too_many_rows_is_not_truncated(self):
         with sqlite3.connect(self.backup) as con:

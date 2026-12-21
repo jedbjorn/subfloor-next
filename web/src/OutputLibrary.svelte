@@ -8,7 +8,6 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import WorkspacePage from './WorkspacePage.svelte'
   import OutputRetention from './OutputRetention.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { api, message, timestamp, type Kind, type Output, type WorkRefs } from './api'
   import { workLabel } from './delivery'
   import { featureLabel } from './references'
@@ -99,7 +98,6 @@
   <div class="page-body" bind:this={list}>
     <p class="page-note">
       Private files in <strong>{ws.project!.name}</strong>. Keep linked files separately.
-      <HelpLink page="delivery" section="keep-a-finished-output" label="Keep and expiry"/>
     </p>
     {#if ws.stale}<p class="warn" role="status">Reconnecting…</p>
     {:else if error}<p class="alert" role="alert">{error}</p>

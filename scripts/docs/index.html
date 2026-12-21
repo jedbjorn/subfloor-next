@@ -122,7 +122,7 @@
       <div>
         <div class="eyebrow">Linux x86_64 &nbsp;/&nbsp; v{{version}}</div>
         <h2 id="download-title">Try it on one repo.</h2>
-        <p>Start a separate trial on a trusted Linux machine. It uses its own database and your real files and provider accounts.</p>
+        <p>Install it on a trusted Linux machine. One command adds what's missing, builds and starts the app.</p>
         <div class="actions">
           <a class="button primary" href="{{archive}}">{{icon:download}} Download .tar.gz</a>
           <a class="jump" href="{{archive}}.sha256">SHA-256 checksum {{icon:down}}</a>
@@ -130,17 +130,17 @@
         <div class="needs"><a href="help/start.html#run-the-app">System requirements</a><span>·</span><a href="{{repo}}/releases/tag/v{{version}}">Release notes</a></div>
       </div>
       <div class="quickstart">
-        <div class="switch" aria-label="Trial client" role="group">
-          <button type="button" aria-pressed="true" data-command="desktop">{{icon:screen}} Tray app</button>
-          <button type="button" aria-pressed="false" data-command="browser">{{icon:browser}} Browser</button>
-          <button id="copy" aria-label="Copy trial commands" title="Copy trial commands" hidden>{{icon:copy}} <span aria-live="polite">Copy</span></button>
+        <div class="switch" aria-label="Start" role="group">
+          <button type="button" aria-pressed="true" data-command="setup">{{icon:download}} Install</button>
+          <button type="button" aria-pressed="false" data-command="trial">{{icon:screen}} Trial</button>
+          <button id="copy" aria-label="Copy commands" title="Copy commands" hidden>{{icon:copy}} <span aria-live="polite">Copy</span></button>
         </div>
         <p>Save both files in the same folder. From that folder, run</p>
         <pre tabindex="0"><code id="commands">sha256sum -c {{file}}.sha256 &amp;&amp;
 tar -xzf {{file}} &amp;&amp;
 cd {{folder}} &amp;&amp;
-./scripts/subfloor trial<span id="suffix"> desktop</span></code></pre>
-        <p id="tip" aria-live="polite">Choose <b>Check connections</b>, sign in and add an existing repo. Try a read-only question first.</p>
+./scripts/subfloor <span id="suffix">setup</span></code></pre>
+        <p id="tip" aria-live="polite">Open the address it prints. Choose <b>Check connections</b>, sign in and add an existing repo. Try a read-only question first.</p>
       </div>
     </section>
   </main>

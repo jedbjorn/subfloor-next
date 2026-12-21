@@ -3,7 +3,6 @@ import { strict as assert } from 'node:assert'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
-import { openHelp } from './help.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, other, vm, win, local, guest, repo, fault } = JSON.parse(payload)
@@ -52,9 +51,7 @@ async function shot(name, tab = page) {
 try {
   await page.goto(url + route(project, vm))
   await button('Add PostgreSQL').click()
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'admin.html#add-ons')
-  await guide.getByRole('row').filter({ hasText: 'PostgreSQL' }).getByText('initdb', {exact:true}).waitFor()
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   await confirm('Add PostgreSQL')
   await pg.getByText('Tools found').waitFor()
   assert(!requests.some(path => path.endsWith('/test') || path.endsWith('/machines')))

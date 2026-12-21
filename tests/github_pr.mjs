@@ -4,7 +4,6 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { collaborator } from './sharing.mjs'
-import { helpUrl, openHelp } from './help.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, repo, owner, build, direct, run, tree, base, head, scenario } = JSON.parse(payload)
@@ -12,6 +11,9 @@ const origin = 'http://127.0.0.1:' + port
 const url = origin + '/?project=' + project
 const repository = 'example/calculator'
 const log = join(dirname(scenario), 'github.log')
+// GitHub reads only. The drawer's GET /api/attention also runs `gh auth status`
+// (a local sign-in check, logged as "github.com") on its own schedule.
+const reads = () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(l => l && l !== 'github.com') : []
 const executablePath = process.env.CHROMIUM || (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
 const browser = await chromium.launch({ executablePath, args: ['--disable-dev-shm-usage', '--disable-gpu'] })
 const desktop = { width: 1366, height: 900 }
@@ -110,7 +112,7 @@ async function settings() {
     assert(await button('Save project CI', remote).isEnabled())
     await shot('remote-admin', remote)
   } finally { await remote.close() }
-  assert(!existsSync(log))
+  assert.equal(reads().length, 0)
   console.log('✓ Off by default, explicit repository access, admin controls and no automatic CLI activity')
 }
 async function compare() {
@@ -123,17 +125,16 @@ async function compare() {
   }
   await pr.fill('42')
   await shot('number')
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'delivery.html#check-a-github-pull-request')
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert.equal(await pr.inputValue(), '42')
-  assert(!existsSync(log))
+  assert.equal(reads().length, 0)
   await read('success', check)
   await ready.waitFor()
   for (const sha of [tree, base, head]) await dialog.getByText(sha, { exact: true }).waitFor()
   const link = dialog.getByRole('link', { name: 'PR #42 · ' + repository })
   assert.equal(await link.getAttribute('href'), 'https://github.com/' + repository + '/pull/42')
   assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
-  const off = readFileSync(log, 'utf8')
+  const off = reads().join('\n')
   assert.equal(off.trim().split('\n').length, 3)
   assert.doesNotMatch(off, /check-runs|statuses/)
   await shot('match')
@@ -142,7 +143,7 @@ async function compare() {
   assert.equal(await ready.count(), 0)
   await open(run)
   await ready.waitFor()
-  assert.equal(readFileSync(log, 'utf8'), off)
+  assert.equal(reads().join('\n'), off)
   const endpoint = '**/api/runs/' + run + '/github'
   await page.route(endpoint, route => route.request().method() === 'POST' ? route.abort() : route.fallback())
   await refresh.click()
@@ -237,9 +238,9 @@ async function revoke() {
     // The local work title mentions "calculator" even without a repository.
     assert(!(await dialog.innerText()).includes(repository))
     assert.doesNotMatch(await dialog.innerText(), /PR #\d+|Previous PR/)
-    // Disconnect must clear all project and PR links. The manual stays available.
+    // Disconnect must clear all project and PR links.
     const external = await dialog.locator('a[href^="https://"]').evaluateAll(links => links.map(link => link.href))
-    assert.deepEqual(external, [helpUrl('delivery.html#check-a-github-pull-request')])
+    assert.deepEqual(external, [])
   } finally { await admin.close() }
   console.log('✓ Disconnect in another tab invalidates the displayed result without a page reload')
 }

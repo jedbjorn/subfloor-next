@@ -535,6 +535,14 @@ mod tests {
                 "admin#live-drive",
             ),
             ("Windows Revit", "admin#add-ons"),
+            (
+                "migrate my old subfloor project",
+                "admin#transfer-v1-project-knowledge",
+            ),
+            (
+                "onboard a legacy project",
+                "admin#transfer-v1-project-knowledge",
+            ),
             ("add-ons", "admin#add-ons"),
             ("configure SSH", "tailscale#what-a-person-does-once"),
             (
@@ -545,6 +553,10 @@ mod tests {
             ("Tailscale", "tailscale#1-set-up-access-in-tailscale"),
             (
                 "check my login",
+                "tailscale#pair-the-host-and-use-official-sign-in",
+            ),
+            (
+                "How do I connect my phone over Tailscale?",
                 "tailscale#pair-the-host-and-use-official-sign-in",
             ),
             ("project invite", "tailscale#invite-collaborators"),

@@ -49,23 +49,21 @@
   <div class="fields">
     {#if !ready}
       {#if events.availability === 'changed'}
-        <p class="warn">Profile or pairing changed. Turn events off and check settings.
-          <HelpLink page="delivery" section="connect-an-existing-receiver"/></p>
+        <p class="warn">Profile or pairing changed. Turn events off and check settings.</p>
       {:else}
         <p>{events.availability === 'invalid' ? 'Check' : 'Set up'} the signed GitHub relay on the server.
-          <HelpLink page="delivery" section="connect-an-existing-receiver"/></p>
+          <HelpLink page="delivery" section="connect-an-existing-receiver" label="How to set up the relay"/></p>
       {/if}
     {:else if enabled}
       <p>GitHub App installation {events.installation_id} · Repository ID {events.repository_id}
         {#if automatic && lead} · DEV · {describeLead(lead)}{/if}
-        <HelpLink page="delivery" section="respond-to-events-from-github"/>
       </p>
       {#if events.action !== 'off' && events.action !== 'sync'}
         <p>{scope[events.action]} Model fees may apply.</p>
       {/if}
     {:else}
       <p>GitHub App installation <strong>{events.installation_id}</strong> · <strong>{project.repository}</strong>
-        <HelpLink page="delivery" section="connect-an-existing-receiver"/></p>
+        <HelpLink page="delivery" section="connect-an-existing-receiver" label="How to set up the relay"/></p>
       <div class="options row wrap">
         <label class="field">Repository ID
           <input inputmode="numeric" autocomplete="off" bind:value={repository} placeholder="Numeric ID" aria-invalid={!!repository && !valid}/>
@@ -84,8 +82,7 @@
       {#if repository && !valid}<p class="warn" role="alert">Enter the positive numeric ID without spaces or leading zeros.</p>{/if}
       {#if action !== 'sync' && allowed && lead}
         <p>{scope[action]}
-          {#if action !== 'prepare'}<strong>Up to one paid Build per project per UTC day.</strong>{/if}
-          <HelpLink page="delivery" section="respond-to-events-from-github"/></p>
+          {#if action !== 'prepare'}<strong>Up to one paid Build per project per UTC day.</strong>{/if}</p>
         <div class="scope">
           {#if action === 'prepare'}
             <p><strong>Up to one automatic start per project per UTC day.</strong> Model fees may apply.</p>

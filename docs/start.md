@@ -1,6 +1,6 @@
 # Getting started with Subfloor Next
 
-Subfloor Next runs Codex, Claude Code and [manually configured OpenCode](models.md#configure-opencode) against Git repositories from a Linux host. The host owns the queue, database and conversation worktrees. Open the same workspace from the tray client, a browser or your phone on Tailscale. Closing a client leaves the work running.
+Subfloor Next runs Codex, Claude Code and [OpenCode](models.md#configure-opencode) against Git repositories from a Linux host. The host owns the queue, database and conversation worktrees. Open the same workspace from the tray client, a browser or your phone on Tailscale. Closing a client leaves the work running.
 
 Start with [two small projects](workspace.md#try-next-on-two-small-projects) on the Linux pilot. Try an Ask and a direct Quick fix, then configure a check and enable independent review when you're ready. The [delivery guide](delivery.md#delivery-defaults) explains how to grow into a Team sprint and Live drive.
 
@@ -10,7 +10,7 @@ Start with [two small projects](workspace.md#try-next-on-two-small-projects) on 
 
 Select the Subfloor logo to [switch projects](workspace.md#switch-projects) and see which agents need you. The drawer also opens **Global settings** for appearance, chat history and connections. Project presets stay under **Settings**.
 
-Page actions sit beside the title. Search appears below the centered tabs. Open the **Status** gauge beside **Check in** for your connection, model usage and the current repository. Choose **Docs** beside a feature to open the corresponding section of this manual. Agents can look up the same procedures through the offline `sf docs` command.
+Page actions sit beside the title. Search appears below the centered tabs. Open the **Status** gauge beside **Check in** for your connection, model usage and the current repository. Where setup takes several steps, a circled **i** opens the matching section of this manual. For anything else, ask DevOps or ADM. Agents can look up the same procedures through the offline `sf docs` command.
 
 For an illustrated overview of these and other workflows, open the [feature guide](https://jedbjorn.github.io/subfloor-next/guide/index.html).
 
@@ -95,7 +95,7 @@ From the extracted directory, run the command below. If you have an earlier Next
 
 Open **Subfloor Next** from Applications or run `./scripts/subfloor desktop`. The local desktop launch starts a private PostgreSQL instance and the host. Closing the window hides it. Launching again shows it. See [the desktop guide](https://jedbjorn.github.io/subfloor-next/help/desktop.html) for switching servers or running a standalone client. You can also [update or remove the Applications entry](https://jedbjorn.github.io/subfloor-next/help/desktop.html#update-or-remove-an-applications-entry).
 
-For browser use, run `./scripts/subfloor start` and open the printed address, normally `http://127.0.0.1:39170`. Use `./scripts/subfloor status` to check your operator activity and `./scripts/subfloor stop` to stop the background host and its managed database. Keep the host awake during unattended work. Restart marks interrupted turns and jobs for inspection and resumes queued work.
+For browser use, run `./scripts/subfloor start` and open the printed address, normally `http://127.0.0.1:39170`. Use `./scripts/subfloor status` to check your operator activity (`--json` for scripts) and `./scripts/subfloor stop` to stop the background host and its managed database. Keep the host awake during unattended work. Restart marks interrupted turns and jobs for inspection and resumes queued work.
 
 ### Updating an existing Subfloor Next installation
 
@@ -169,7 +169,7 @@ Set variables before starting the host. Restart when idle to change them.
 | `SF_STATE` | `$XDG_STATE_HOME/subfloor-next` or `~/.local/state/subfloor-next`. Private, mode 0700, outside project checkouts. |
 | `SF_PORT` | `39170` on IPv4 loopback. |
 | `SF_CLAUDE`, `SF_CODEX` | `claude` and `codex` on the host PATH. Use an absolute path for another installation. |
-| `SF_OPENCODE` | Optional absolute path to the standalone Linux executable. [Add an AI provider key and its models in the vault](https://jedbjorn.github.io/subfloor-next/help/models.html#configure-opencode). Server owner only. |
+| `SF_OPENCODE` | Unset by default: the host finds `opencode` on PATH or in `~/.opencode/bin`. Set an absolute path to use another standalone executable, or `off` to hide OpenCode. [Add an AI provider key and its models in the vault](https://jedbjorn.github.io/subfloor-next/help/models.html#configure-opencode). Server owner only. |
 | `SF_ALLOW_HARNESS_UPDATES`, `SF_STARTUP_HARNESS_UPDATES` | Unset by default. Server owner opt-in for [native CLI updates when idle](https://jedbjorn.github.io/subfloor-next/help/models.html#update-a-shared-cli). |
 | `SF_GH` | `/usr/bin/gh` for optional GitHub reads. Use a trusted GitHub CLI belonging to the server owner. |
 | `SF_GITHUB_EVENTS_CONFIG` | Optional absolute path to the owner’s private [GitHub App webhook profile](https://jedbjorn.github.io/subfloor-next/help/delivery.html#respond-to-events-from-github). Enable individual projects separately. |

@@ -43,9 +43,9 @@ To inspect the same local controls from a terminal, run `./scripts/subfloor cli 
 
 ## Configure OpenCode
 
-This opt-in Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) with AI provider keys from the [token vault](workspace.md#token-vault). OpenCode never holds a real key: each run gets a throwaway run token, and the vault's [key proxy](workspace.md#key-proxy) swaps it for the stored key on the way to the provider. Use a provider you trust with project work.
+This Linux route uses [OpenCode ACP](https://opencode.ai/docs/cli/acp/) with AI provider keys from the [token vault](workspace.md#token-vault). OpenCode never holds a real key: each run gets a throwaway run token, and the vault's [key proxy](workspace.md#key-proxy) swaps it for the stored key on the way to the provider. Use a provider you trust with project work.
 
-1. Install a supported standalone Linux executable on the server. Use OpenCode 2.x with ACP 1 and session resume. We tested 2.6.3. Set `SF_OPENCODE` to the absolute path of that executable in the server's environment before starting the host. Leaving it unset disables this integration.
+1. Install the standalone OpenCode executable on the server with OpenCode's official installer. Use OpenCode 2.x with ACP 1 and session resume. We tested 2.6.3. The host finds `opencode` on its PATH or in `~/.opencode/bin`, like Codex and Claude Code. The file must be owned by you or root and writable only by its owner. npm's launcher isn't supported. To use a different executable, set `SF_OPENCODE` to its absolute path before starting the host. Set `SF_OPENCODE=off` to hide OpenCode.
 2. Add the key in **Global settings → Vault → Add token**. Choose OpenAI, Anthropic, DeepSeek or Ollama Cloud, or **OpenAI-compatible** for any other endpoint with a provider id of your choosing (up to 32 lowercase letters, digits or hyphens starting with a letter) and its API base URL. Use HTTPS for a remote endpoint; plain HTTP is limited to loopback. List the model IDs you want to choose under **Models**, without the provider prefix. Model IDs can include subpaths. The same works from a terminal, with the key typed hidden or piped on standard input:
 
 ```sh

@@ -2,7 +2,6 @@
   import History from '@lucide/svelte/icons/history'
   import { api, historyStats, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let last = $derived(ws.runs.at(-1))
   let history = $derived(historyStats(last?.context_stats))
@@ -35,7 +34,6 @@
   </label>
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
   <p class="small dim">Your budget applies across projects and limits what new sessions receive. Your full chat stays saved.
-    <HelpLink page="models" section="history-and-provider-changes" label="History docs"/>
   </p>
   {#if ws.thread}
     <div class="dispatch small">

@@ -2,7 +2,6 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Settings2 from '@lucide/svelte/icons/settings-2'
   import AdminNav from './AdminNav.svelte'
-  import HelpLink from './HelpLink.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { devSetup } from './devSetup.svelte'
   import MaintenanceDialog from './MaintenanceDialog.svelte'
@@ -146,8 +145,7 @@
     <div class="summary row wrap">
       <div class="grow">
         <h2>Dependabot · {enabled.length} of {data.projects.length} projects enabled</h2>
-        <p>Sync reads GitHub without model calls.
-          <HelpLink page="delivery" section="maintain-dependencies-across-projects"/></p>
+        <p>Sync reads GitHub without model calls.</p>
       </div>
       <div class="lead row">
         <div class="grow">

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import MachineWork from './MachineWork.svelte'
   import MachineFit from './MachineFit.svelte'
   import { api, ApiError, message, timestamp } from './api'
@@ -64,8 +63,7 @@
     {#if current.action === 'request'}
       <p><strong>{ws.project!.name}</strong> · {request
         ? changing ? 'Replaces the pending request.' : 'Replaces the request and its answer.'
-        : 'Your active target stays the same.'}
-        <HelpLink page="admin" section="request-a-dev-machine"/></p>
+        : 'Your active target stays the same.'}</p>
       <div class="pair">
         <label class="field">Connection
           <select bind:value={kind} data-focus>

@@ -256,6 +256,19 @@ fn title(value: &str) -> bool {
 fn date(value: &Option<String>) -> bool {
     value.as_ref().is_none_or(|v| bounded(v, 128))
 }
+// Title within Next's 240-byte limit and Markdown body for a long flag.
+fn flag_text(id: i64, title: &str, text: &str) -> Api<(String, String)> {
+    let mut name = format!("V1 flag #{id} · {title}");
+    if name.len() > 240 {
+        name.truncate(name.floor_char_boundary(237));
+        name.push('…');
+    }
+    let body = format!("# {name}\n\n{text}\n");
+    if body.len() > MAX_DOC {
+        return Err(bad(&format!("Flag #{id} exceeds the 1 MiB text limit.")));
+    }
+    Ok((body, name))
+}
 
 pub(super) fn decode(bytes: &[u8], activate: bool, preview: bool) -> Api<Rows> {
     let mut de = serde_json::Deserializer::from_slice(bytes);
@@ -414,6 +427,8 @@ impl File {
                 "feature_id":d.feature_id,"seq":d.seq,"doc_kind":d.kind,"frozen":d.frozen,"frozen_date":d.frozen_date,
                 "retired":d.retired,"retired_date":d.retired_date,"superseded_by":d.superseded_by}));
         }
+        // A run takes at most 20 linked active decisions within 16 KiB.
+        let mut context = HashMap::<i64, (usize, usize)>::new();
         for d in &self.decisions {
             if d.decision.trim().is_empty()
                 || !bounded(&d.decision, MAX_NOTE)
@@ -447,6 +462,13 @@ impl File {
             if !d.rationale.is_empty() {
                 write!(body, "\n\nRationale: {}", d.rationale).unwrap();
             }
+            if let Some(fid) = linked_feature
+                && !superseded.contains(&d.id)
+            {
+                let (count, bytes) = context.entry(fid).or_default();
+                *count += 1;
+                *bytes += body.len();
+            }
             if status == "active"
                 && let Some(fid) = feature
             {
@@ -467,10 +489,11 @@ impl File {
             }
             rows.items.push(item);
         }
+        let mut overflow = 0;
         for f in &self.flags {
             if !title(&f.title)
-                || !bounded(&f.body, MAX_NOTE)
-                || !bounded(&f.resolution_notes, MAX_NOTE)
+                || !bounded(&f.body, MAX_DOC)
+                || !bounded(&f.resolution_notes, MAX_DOC)
                 || !matches!(f.priority.as_str(), "High" | "Medium" | "Low")
                 || !bounded(&f.created_date, 128)
                 || !date(&f.resolved_date)
@@ -478,20 +501,27 @@ impl File {
                 return Err(bad(&format!("Invalid flag #{}.", f.id)));
             }
             let id = flags.get(f.id)?;
+            let feature = features.link(f.feature_id)?;
             let mut body = f.body.clone();
             if !f.resolution_notes.is_empty() {
                 write!(body, "\n\nResolution: {}", f.resolution_notes).unwrap();
             }
             if body.len() > MAX_NOTE {
-                return Err(bad(&format!(
-                    "Flag #{} including resolution exceeds Next's 16 KiB edit limit.",
-                    f.id
-                )));
+                // v1 flags can hold pasted logs. Next edits a flag within
+                // 16 KiB, so the complete text moves to a linked document.
+                let (doc, name) = flag_text(f.id, &f.title, &body)?;
+                let note = format!("\n\n… Full v1 text in the document \"{name}\".");
+                body.truncate(body.floor_char_boundary(MAX_NOTE - note.len()));
+                body.push_str(&note);
+                rows.documents.push(
+                    json!({"id":Uuid::new_v4(),"feature_id":feature,"title":name,
+                    "kind":"doc","revision":1,"body":doc,"retired":false,"frozen":false}),
+                );
+                overflow += 1;
             }
-            rows.flags.push(
-                json!({"id":id,"feature_id":features.link(f.feature_id)?,"title":f.title,
-                "body":body,"resolved":f.resolved,"revision":1}),
-            );
+            rows.flags
+                .push(json!({"id":id,"feature_id":feature,"title":f.title,
+                "body":body,"resolved":f.resolved,"revision":1}));
             let status = if f.resolved { "resolved" } else { "open" };
             rows.items.push(
                 json!({"id":id,"kind":"flag","source_id":f.id,"title":f.title,"status":status,
@@ -590,7 +620,113 @@ impl File {
                 "decisions":self.decisions.len(),"superseded":superseded.len(),
                 "flags":self.flags.len(),"open_flags":self.flags.iter().filter(|f|!f.resolved).count(),
                 "tasks":self.tasks.len(),"unfinished_tasks":self.tasks.iter().filter(|t| matches!(t.status.as_str(),"pending"|"in_progress")).count(),
-                "checklists":checklists.len()}});
+                "checklists":checklists.len(),"flag_documents":overflow,
+                "crowded_features":context.values().filter(|(n,b)| *n>20 || *b>16384).count()}});
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(flags: Value) -> Vec<u8> {
+        with(flags, json!([]))
+    }
+
+    fn with(flags: Value, decisions: Value) -> Vec<u8> {
+        let skipped: serde_json::Map<_, _> = [
+            "deleted_streams",
+            "deleted_decisions",
+            "deleted_flags",
+            "system_flags",
+            "skills",
+            "links_to_deleted_streams",
+            "links_to_deleted_decisions",
+            "links_to_excluded_flags",
+        ]
+        .into_iter()
+        .map(|k| (k.to_owned(), json!(0)))
+        .collect();
+        serde_json::to_vec(&json!({
+            "format":"subfloor-v1-knowledge","version":1,
+            "source":{"name":"Synthetic","sha256":"0".repeat(64)},"skipped":skipped,
+            "streams":[],"features":[{"id":1,"stream_id":null,"title":"Feature","summary":"",
+                "status":"next","sort_order":0}],
+            "blockers":[],"documents":[],"decisions":decisions,"flags":flags,"tasks":[]}))
+        .unwrap()
+    }
+
+    fn flag(id: i64, body: String, notes: &str) -> Value {
+        json!({"id":id,"feature_id":1,"title":"Pasted log","body":body,"priority":"High",
+            "resolved":true,"created_date":"2025-01-01","resolved_date":"2025-01-02",
+            "resolution_notes":notes,"parent_id":null})
+    }
+
+    // Real v1 flags carry pasted logs past Next's 16 KiB flag limit.
+    #[test]
+    fn long_flag_keeps_full_text_in_a_linked_document() {
+        let long = "log line é\n".repeat(2400);
+        let Ok(rows) = decode(
+            &file(json!([
+                flag(7, long.clone(), "Fixed."),
+                flag(8, "Short".into(), "")
+            ])),
+            false,
+            false,
+        ) else {
+            panic!("valid synthetic export");
+        };
+        let body = rows.flags[0]["body"].as_str().unwrap();
+        assert!(body.len() <= MAX_NOTE && body.starts_with("log line é\n"));
+        assert!(body.ends_with("… Full v1 text in the document \"V1 flag #7 · Pasted log\"."));
+        assert_eq!(rows.flags[1]["body"], "Short");
+        assert_eq!(rows.documents.len(), 1);
+        let doc = &rows.documents[0];
+        assert_eq!(doc["title"], "V1 flag #7 · Pasted log");
+        assert_eq!(doc["feature_id"], rows.features[0]["id"]);
+        assert!(
+            doc["body"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("{long}\n\nResolution: Fixed."))
+        );
+        assert_eq!(rows.summary["counts"]["flag_documents"], 1);
+        assert_eq!(rows.summary["counts"]["documents"], 0);
+        assert_eq!(rows.summary["counts"]["crowded_features"], 0);
+        let huge = "x".repeat(MAX_DOC + 1);
+        assert!(decode(&file(json!([flag(9, huge, "")])), false, true).is_err());
+    }
+
+    fn decision(id: i64, rationale: &str, supersedes: Option<i64>) -> Value {
+        json!({"id":id,"feature_id":1,"document_id":null,"decision":format!("Rule {id}"),
+            "rationale":rationale,"priority":"M","decision_date":"2025-01-01","supersedes":supersedes})
+    }
+
+    // A real project had a feature with 28 current decisions. Once active,
+    // work on it is refused until they fit one run's 20 / 16 KiB budget.
+    #[test]
+    fn counts_features_with_more_decisions_than_a_run_takes() {
+        let crowded = |decisions: Vec<Value>| {
+            let Ok(rows) = decode(&with(json!([]), json!(decisions)), true, true) else {
+                panic!("valid synthetic export");
+            };
+            rows.summary["counts"]["crowded_features"].clone()
+        };
+        let mut many: Vec<_> = (1..=20).map(|id| decision(id, "", None)).collect();
+        assert_eq!(crowded(many.clone()), 0);
+        many.push(decision(21, "", Some(1)));
+        assert_eq!(
+            crowded(many.clone()),
+            0,
+            "a superseded ruling is not current"
+        );
+        many.push(decision(22, "", None));
+        assert_eq!(crowded(many), 1);
+        let long = "r".repeat(9000);
+        assert_eq!(
+            crowded(vec![decision(1, &long, None), decision(2, &long, None)]),
+            1
+        );
     }
 }

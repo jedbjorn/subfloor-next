@@ -6,6 +6,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Server from '@lucide/svelte/icons/server'
+  import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import { api, active, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { describeLead, providers } from './models.svelte'
@@ -16,7 +17,6 @@
   import DevOpsPicker from './DevOpsPicker.svelte'
   import Status from './Status.svelte'
   import Cancel from './Cancel.svelte'
-  import MachineSetup from './MachineSetup.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
@@ -38,6 +38,8 @@
     (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
   const example = 'Which dev machines are available and what do I need to do next?'
+  // Name the guide so the host supplies it to either provider.
+  const walkthrough = 'Walk me through setup. $subfloor-docs first run'
 
   let check = 0
   async function checkAccounts() {
@@ -101,7 +103,6 @@
     <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"
       title={ws.project ? 'Back to ' + ws.project.name : 'Back to Welcome'}><ArrowLeft size={18}/></button>
     <h1 class="grow row"><Server class="accent" size={18}/>DevOps</h1>
-    <MachineSetup/>
     <button class="link" onclick={() => connections = true}>Connections</button>
     <button class="icon" aria-label="Refresh DevOps" title="Refresh DevOps" disabled={ops.loading || ops.busy}
       onclick={() => { void ops.read(); void checkAccounts() }}><RefreshCw size={15} class={ops.loading ? 'spin' : ''}/></button>
@@ -154,13 +155,18 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>What does this server need?</h2>
-          <p>Set up and manage dev machines.</p>
+          <p>Ask how to set up this server, connect devices or add dev machines.</p>
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
-          <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
-            <Server class="accent" size={15}/> Check available machines
-          </button>
+          <div class="row wrap examples">
+            <button class="btn primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
+              <MessagesSquare size={15}/> Walk me through setup
+            </button>
+            <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
+              <Server class="accent" size={15}/> Check available machines
+            </button>
+          </div>
         </div>
       {/if}
     </div>
@@ -239,6 +245,7 @@
   .art { width: 178px; margin: auto }
   .empty h2 { font-size: clamp(22px, 2vw, 26px) }
   .empty p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
+  .examples { justify-content: center }
   .meta { margin: 18px 0 7px; color: var(--dim); font-size: 11.5px; overflow-wrap: anywhere }
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }

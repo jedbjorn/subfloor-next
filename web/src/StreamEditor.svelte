@@ -3,7 +3,6 @@
   import Plus from '@lucide/svelte/icons/plus'
   import X from '@lucide/svelte/icons/x'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { childStreams, stages } from './planView'
@@ -62,9 +61,6 @@
 </script>
 
 <Dialog title={proposal ? 'Preview split' : parent ? 'Split stream' : 'New stream'} close={() => { if (!busy) close() }}>
-  {#snippet actions()}
-    <HelpLink page="delivery" section="keep-roadmap-streams-specific"/>
-  {/snippet}
   <form class="fields" onsubmit={save} inert={busy}>
     {#if parent}
       <div>
