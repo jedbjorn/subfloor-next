@@ -12,7 +12,9 @@ const { project, repo, owner, repository, scenario, extra } = JSON.parse(payload
 const fixture = JSON.parse(readFileSync(scenario, 'utf8'))
 const { alerts, pulls } = fixture[repository]
 const log = join(dirname(scenario), 'dependabot.log')
-const reads = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').length : 0
+// Count GitHub API reads only. The drawer's GET /api/attention also runs `gh auth status`
+// (a local sign-in check, logged as "github.com") on its own schedule, which is not a read.
+const reads = () => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(l => l.startsWith('/repos/')).length : 0
 function upstream(alerts, pulls) {
   writeFileSync(scenario, JSON.stringify({ ...fixture, [repository]: { alerts, pulls } }))
 }
@@ -136,7 +138,8 @@ async function settings() {
   assert(await save.isDisabled())
   await provider.selectOption('claude')
   await pickModel(dialog, 'sonnet')
-  await effort.selectOption('max')
+  // The fixture CLI reports low, medium and high for sonnet; the effort list follows the model.
+  await effort.selectOption('high')
   await provider.selectOption('codex')
   assert.equal(await modelValue(dialog), '')
   await pickModel(dialog, '--bad')
