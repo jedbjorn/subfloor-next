@@ -261,7 +261,7 @@ pub async fn state(
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,d.id LIMIT 500",
+         ORDER BY d.created_at DESC,n.number LIMIT 500",
     )
     .bind(pid)
     .bind(&login)
