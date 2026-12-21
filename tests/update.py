@@ -584,9 +584,11 @@ def check():
         sys.exit("Commit first: the clone is made from this checkout's HEAD.")
     ports = os.environ.get("SF_UPDATE_TEST_PORTS")
     server, releases = map(int, ports.split(",")) if ports else (free_port(), free_port())
-    parent = os.environ.get("SF_UPDATE_SCRATCH")
-    if parent:
-        Path(parent).mkdir(parents=True, exist_ok=True)
+    # The scratch clone holds a copy of the build output: keep it on disk,
+    # beside the checkout's filesystem, never in a memory-backed /tmp.
+    parent = os.environ.get("SF_UPDATE_SCRATCH") or str(
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "sf-update-test")
+    Path(parent).mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="sf-update-", dir=parent)).resolve()
     try:
         new_server = clone_suite(scratch, server)
