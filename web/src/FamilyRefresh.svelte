@@ -1,7 +1,6 @@
 <script lang="ts">
   import { MediaQuery } from 'svelte/reactivity'
   import { timestamp } from './api'
-  import HelpLink from './HelpLink.svelte'
   import { workloads, type FamilyRefresh } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
 
@@ -32,7 +31,7 @@
 
 <div class="families small">
   {#if disclose}
-    <div class="dim">Refresh updates <HelpLink page="models" section="follow-the-latest-compatible-model" label="followed presets"/> across projects.</div>
+    <div class="dim">Refresh updates followed presets across projects.</div>
   {/if}
   {#if receipt && (result || receipt.following || !receipt.catalog_available)}
     <div role="status">

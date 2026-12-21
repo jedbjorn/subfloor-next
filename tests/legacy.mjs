@@ -2,7 +2,7 @@
 import { strict as assert } from 'node:assert'
 import { createRequire } from 'node:module'
 import { existsSync, readFileSync } from 'node:fs'
-import { openHelp, helpUrl } from './help.mjs'
+import { openHelp } from './help.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, input] = process.argv.slice(2)
@@ -72,10 +72,7 @@ try {
   const switcher = page.getByRole('button', { name:/Switch project, current project Calculator/ })
   await switcher.click()
   await button('Add project').click()
-  const transfer = dialog.getByRole('link', {name:'Import from v1'})
-  assert.equal(await transfer.getAttribute('href'), helpUrl('admin.html#transfer-v1-project-knowledge'))
-  await button('New project').click()
-  assert.equal(await transfer.count(),0)
+  assert.equal(await dialog.locator('.help-link').count(),0)
   await button('Cancel').click()
   await button('Admin').click()
   await button('Import from v1').waitFor()
@@ -83,6 +80,9 @@ try {
   await button('Import from v1').click()
   await choose()
   const importer = page.url()
+  const guide = await openHelp(page, page.getByRole('link', {name:'How importing works'}), 'admin.html#transfer-v1-project-knowledge')
+  await guide.getByText(/subfloor-v1-export BACKUP/).first().waitFor()
+  await guide.close()
   await shot('prepare')
   assert.equal(requests.length,1)
   assert.equal(requests[0].method(),'GET')
@@ -126,10 +126,7 @@ try {
   assert.equal(await activate.isChecked(),true)
   await button('Import records').click()
   await dialog.getByText(/Activate all 2/).waitFor()
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'admin.html#transfer-v1-project-knowledge')
-  await guide.getByText(/subfloor-v1-export BACKUP/).first().waitFor()
-  await guide.close()
-  await dialog.getByText(/Activate all 2/).waitFor()
+  assert.equal(await dialog.locator('.help-link').count(),0)
   await button('Cancel').click()
   assert(!requests.some(r => r.url().includes('/legacy/import')))
   await switcher.click()

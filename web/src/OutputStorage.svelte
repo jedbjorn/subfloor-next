@@ -3,7 +3,6 @@
   import { fileSize } from './output'
   import { workspace as ws } from './workspace.svelte'
   import DiskUsage, { type Storage } from './DiskUsage.svelte'
-  import HelpLink from './HelpLink.svelte'
   let reading = $state.raw(api<Storage>('/outputs/usage'))
 </script>
 
@@ -31,7 +30,6 @@
       {/each}
     </div>
     <p class="dim small">Server totals cover all users. Kept files count toward both limits.
-      <HelpLink page="delivery" section="keep-a-finished-output"/>
     </p>
   {:catch}
     <p role="alert">Couldn’t read storage. Refresh to try again.</p>

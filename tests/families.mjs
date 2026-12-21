@@ -1,5 +1,4 @@
 import { strict as assert } from 'node:assert'
-import { openHelp } from './help.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
 
 export async function families(page, browser, url, { project, phase }, shot) {
@@ -178,8 +177,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await effort.selectOption('xhigh')
   assert(!await follow.isChecked())
   await follow.check()
-  const help = await openHelp(page, dialog.getByRole('link', { name: 'Details' }), 'models.html#follow-the-latest-compatible-model')
-  await help.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert(await follow.isChecked())
   assert.equal(await effort.inputValue(), 'xhigh')
   await size(1366, 850, 'families-primary')

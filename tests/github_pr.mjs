@@ -4,7 +4,6 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { collaborator } from './sharing.mjs'
-import { helpUrl, openHelp } from './help.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, repo, owner, build, direct, run, tree, base, head, scenario } = JSON.parse(payload)
@@ -123,8 +122,7 @@ async function compare() {
   }
   await pr.fill('42')
   await shot('number')
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Docs'}), 'delivery.html#check-a-github-pull-request')
-  await guide.close()
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert.equal(await pr.inputValue(), '42')
   assert(!existsSync(log))
   await read('success', check)
@@ -237,9 +235,9 @@ async function revoke() {
     // The local work title mentions "calculator" even without a repository.
     assert(!(await dialog.innerText()).includes(repository))
     assert.doesNotMatch(await dialog.innerText(), /PR #\d+|Previous PR/)
-    // Disconnect must clear all project and PR links. The manual stays available.
+    // Disconnect must clear all project and PR links.
     const external = await dialog.locator('a[href^="https://"]').evaluateAll(links => links.map(link => link.href))
-    assert.deepEqual(external, [helpUrl('delivery.html#check-a-github-pull-request')])
+    assert.deepEqual(external, [])
   } finally { await admin.close() }
   console.log('✓ Disconnect in another tab invalidates the displayed result without a page reload')
 }

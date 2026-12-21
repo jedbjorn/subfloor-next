@@ -139,7 +139,7 @@
       <section class="surface record">
         <div class="row wrap">
           <h2 class="grow">Import from v1</h2>
-          <HelpLink page="admin" section="transfer-v1-project-knowledge"/>
+          <HelpLink page="admin" section="transfer-v1-project-knowledge" label="How importing works"/>
         </div>
         {@render target(project.name, project.path)}
         {#if occupied}
@@ -170,7 +170,6 @@
             <h2 class="grow row" aria-live="polite">
               {#if preview}Preview{:else}<CircleCheck class="good" size={18}/> Import complete{/if}
             </h2>
-            <HelpLink page="admin" section="transfer-v1-project-knowledge"/>
           </div>
           {#if preview}
             <button class="btn" onclick={() => run('report')}>Discard preview</button>
@@ -246,11 +245,9 @@
             ? 'Activate all ' + current + ' decisions for agents.'
             : 'Keep ' + current + ' decisions as proposals.'}</p>
         {/if}
-        <p>Undo before edits, sharing or work.
-          <HelpLink page="admin" section="transfer-v1-project-knowledge"/></p>
+        <p>Undo before edits, sharing or work.</p>
       {:else}
-        <p>Remove all imported records and checklists?
-          <HelpLink page="admin" section="transfer-v1-project-knowledge"/></p>
+        <p>Remove all imported records and checklists?</p>
       {/if}
       <div class="actions">
         <button class="btn" data-focus onclick={() => confirming = false}>Cancel</button>

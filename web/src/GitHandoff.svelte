@@ -6,7 +6,6 @@
   import { featureLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { run, round, canCheck, linked }: { run: Run; round: DeliveryRound; canCheck: boolean; linked: boolean } = $props()
   let tab = $derived<'local' | 'github' | 'integration'>(linked ? 'integration' : 'local')
@@ -81,8 +80,7 @@
         <h3 class="good grow">Round {run.delivery?.rounds.length} · Approved</h3>
         <a class="btn primary" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</a>
       </div>
-      <p>Keep the bundle private. Import into a clone with the parent commit.
-        <HelpLink page="delivery" section="take-an-approved-result-into-git"/></p>
+      <p>Keep the bundle private. Import into a clone with the parent commit.</p>
       {#if run.worktree_may_be_newer}<p class="warn">This bundle excludes later worktree edits.</p>{/if}
       {#if changedDev(run, ws.project!)}<p class="warn">Dev target changed. Verify on the current target.</p>{/if}
       <dl>

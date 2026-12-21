@@ -11,7 +11,6 @@
   import { devSetup } from './devSetup.svelte'
   import LeadFields from './LeadFields.svelte'
   import PresetChoices from './PresetChoices.svelte'
-  import HelpLink from './HelpLink.svelte'
   import Dialog from './Dialog.svelte'
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
@@ -166,7 +165,6 @@
       <label class="row grow"><input type="checkbox" disabled={!canFollow} bind:checked={following}/>
         Follow latest {family || 'release'}
       </label>
-      <HelpLink page="models" section="follow-the-latest-compatible-model" label="Details"/>
     </div>
     <p class="small dim">
       {#if canFollow}Refresh Codex updates this preset for new work.
@@ -177,7 +175,6 @@
 {/snippet}
 {#if editing}
   <Dialog title={editing.role + ' · ' + workloads[editing.workload]} close={() => { if (!busy) editing = undefined }}>
-    {#snippet actions()}<HelpLink page="models" section={useFallback ? 'optional-90-reserve' : 'set-up-the-four-workloads'}/>{/snippet}
     <form class="fields" onsubmit={e => { e.preventDefault(); void save(false) }}>
       <LeadFields role={editing.role} bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
       {#if provider === 'codex'}{@render follow()}{/if}

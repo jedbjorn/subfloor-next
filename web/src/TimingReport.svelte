@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import HelpLink from './HelpLink.svelte'
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right'
   import Copy from '@lucide/svelte/icons/copy'
   import Download from '@lucide/svelte/icons/download'
@@ -84,7 +83,6 @@
       <strong aria-live="polite">Median AI execution · {duration(typical)} across {visible.length} {visible.length === 1 ? 'run' : 'runs'}</strong>
     {/if}
     <span class="dim">Your last 50 successful runs per kind.</span>
-    <HelpLink page="delivery" section="progress-and-private-timing" label="How estimates work"/>
   </p>
   {#if feedback?.rows === visible}
     {#if feedback.manual}

@@ -14,7 +14,6 @@
   import { ops } from './ops.svelte'
   import { compact } from './viewport.svelte'
   import ProjectForm from './ProjectForm.svelte'
-  import HelpLink from './HelpLink.svelte'
   import Invitations from './Invitations.svelte'
   import Server from '@lucide/svelte/icons/server'
   import Dialog from './Dialog.svelte'
@@ -223,11 +222,10 @@
           <div class="intro">
             <div class="art"><Stack/></div>
             <h1>Welcome to Subfloor</h1>
-            <p>Ask about your code, make changes and review the results.</p>
+            <p>New here? The DevOps chat can walk you through setup.</p>
             <div class="accounts row wrap">
-              <button class="btn" onclick={() => ws.devOps()}><MessagesSquare size={15}/> DevOps</button>
+              <button class="btn primary" onclick={() => ws.devOps()}><MessagesSquare size={15}/> Ask DevOps</button>
               <button class="btn" onclick={() => connections = true}><Server size={15}/> Check connections</button>
-              <HelpLink page="workspace" section="start-the-server-and-connect-an-account" label="Setup guide"/>
             </div>
           </div>
           <div class="surface form">
@@ -245,8 +243,7 @@
         <div class="empty">
           <Stack/>
           <h2>No projects available</h2>
-          <p>Ask a project admin to invite <strong>{ws.data.user}</strong>.
-            <HelpLink page="tailscale" section="invite-collaborators"/></p>
+          <p>Ask a project admin to invite <strong>{ws.data.user}</strong>.</p>
         </div>
       {/if}
     </main>

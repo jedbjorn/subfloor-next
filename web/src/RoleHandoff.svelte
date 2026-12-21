@@ -7,7 +7,6 @@
   import { excerpt, quoteHeading, sourceLine, sourceReference } from './roleHandoff'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { run, close }: { run: Run; close: () => void } = $props()
   let choices = $derived(roles(ws.project!.mode).filter(role => role !== ws.role))
@@ -37,9 +36,6 @@
 </script>
 
 <Dialog title="Ask another role" {close}>
-  {#snippet actions()}
-    <HelpLink page="delivery" section="ask-another-role-about-a-result"/>
-  {/snippet}
   <div class="fields">
     <div class="field">
       <div class="row wrap">

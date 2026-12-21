@@ -234,9 +234,19 @@ mod tests {
                 "admin#live-drive",
             ),
             ("$subfloor-docs", "workspace#ask-an-agent-to-use-the-docs"),
+            (
+                "Walk me through setup. $subfloor-docs first run",
+                "first run",
+            ),
         ] {
             assert_eq!(explicit(input), Some(expected));
         }
+        // The DevOps welcome example names the first-run guide for any provider.
+        let guide = requested("Walk me through setup. $subfloor-docs first run").unwrap();
+        assert_eq!(
+            guide.receipt["section"],
+            "workspace#start-the-server-and-connect-an-account"
+        );
         for input in [
             "$subfloor-docs-extra",
             "$subfloor-docs_other",

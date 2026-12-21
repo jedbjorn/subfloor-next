@@ -6,7 +6,6 @@
   import { decisions, statuses, type Decision, type Preview } from './integration'
   import IntegrationTarget from './IntegrationTarget.svelte'
   import IntegrationProof from './IntegrationProof.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { runId, source }: { runId: string; source?: BotSource } = $props()
   let path = $derived('/runs/' + runId + '/acceptance')
@@ -99,7 +98,6 @@
 
 <div class="row wrap">
   <h3 class="grow">Integration on dev</h3>
-  <HelpLink page="delivery" section="verify-the-integrated-commit-on-dev"/>
   <button class="link" disabled={busy || ws.stale} onclick={() => refresh(preview)}>
     <RefreshCw size={14}/> Refresh
   </button>
@@ -150,8 +148,7 @@
           <button class="btn" disabled={pending || !decision} onclick={() => submit('decision')}>Confirm record</button>
         </div>
         {#if decision === 'needed' && data.maintenance}
-          <p class="small dim">With ntfy on, confirming sends a deployment reminder.
-            <HelpLink page="delivery" section="get-a-private-ntfy-alert"/></p>
+          <p class="small dim">With ntfy on, confirming sends a deployment reminder.</p>
         {/if}
       </section>
     {/if}

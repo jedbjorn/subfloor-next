@@ -1,7 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { openHelp } from './help.mjs'
 
 export async function progress(page, url, { project, active, old, recent }, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -166,10 +165,7 @@ export async function progress(page, url, { project, active, old, recent }, shot
   assert.equal(comparison.pln_at_utc, new Date(medium[0].planner.at_ms).toISOString())
   assert.deepEqual(saved.entries.slice(0, 3).map(row => row.history_result), ['within', 'early', 'late'])
   await shot('progress-timing-filtered')
-  const guide = await openHelp(page, report.getByRole('link', {name:'How estimates work'}),
-    'delivery.html#progress-and-private-timing')
-  await guide.locator('main').getByText(/After five comparisons/).waitFor()
-  await guide.close()
+  assert.equal(await report.locator('.help-link').count(), 0)
   assert.equal(await workload.inputValue(), 'medium')
   assert.doesNotMatch(await report.innerText(), /After five comparisons/)
   // Keep the host clipboard untouched. Exercise success and a WebView

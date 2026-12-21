@@ -6,7 +6,6 @@
   import { acceptsPR, botLabel, modes, sourceLabel, type BotSource, type Handoff, type Receipt } from './github'
   import GitHubResults from './GitHubResults.svelte'
   import GitHubCI from './GitHubCI.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { runId, round, source }: { runId: string; round: number; source?: BotSource } = $props()
   let path = $derived('/runs/' + runId + '/github')
@@ -103,8 +102,7 @@
 {:else if !settings.repository}
   <div class="block">
     <h3>GitHub is off for this project</h3>
-    <p>{settings.can_bind ? 'Connect a repository to compare PRs.' : 'Ask the server owner to connect a repository in Settings → GitHub.'}
-      <HelpLink page="delivery" section="check-a-github-pull-request"/></p>
+    <p>{settings.can_bind ? 'Connect a repository to compare PRs.' : 'Ask the server owner to connect a repository in Settings → GitHub.'}</p>
     {#if settings.can_edit}
       <div><button class="btn" onclick={() => ws.navigate({ tab: 'Settings', settings: 'github' })}>GitHub settings</button></div>
     {/if}
@@ -124,7 +122,6 @@
     <div class="row wrap">
       <div class="grow">
         <span class="dim small">Approved round {round}</span>
-        <HelpLink page="delivery" section="check-a-github-pull-request"/>
         {#if pinned || receipt}
           <h3><a href={'https://github.com/' + settings.repository + '/pull/' + (pinned?.number ?? receipt?.number)}
             target="_blank" rel="noopener noreferrer">{pinned ? botLabel(pinned) : 'PR #' + receipt?.number + ' · ' + settings.repository} <ExternalLink size={13}/></a></h3>

@@ -25,7 +25,6 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import CheckSequence from './CheckSequence.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let { checks = $bindable(), windows, needsUpdate }: { checks: NamedCheck[]; windows: boolean; needsUpdate: boolean } = $props()
   let rows: HTMLDivElement
@@ -48,8 +47,7 @@
     <CheckSequence labels={checks.map((c, i) => c.label.trim() || 'Check ' + (i + 1))}/>
   </summary>
   <div class="rows" bind:this={rows}>
-    <p class="dim small">Up to four {windows ? 'PowerShell' : 'shell'} checks on the same candidate. Keep secrets out.
-      <HelpLink page="admin" section="run-several-checks-on-one-candidate"/></p>
+    <p class="dim small">Up to four {windows ? 'PowerShell' : 'shell'} checks on the same candidate. Keep secrets out.</p>
     {#if needsUpdate}<p class="warn small">Update the paired runner to add checks.</p>{/if}
     {#each checks as check, i (check)}
       {const issue = $derived(checkIssue(check, i, checks))}

@@ -5,7 +5,6 @@
   import Terminal from '@lucide/svelte/icons/terminal'
   import Refresh from '@lucide/svelte/icons/refresh-cw'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import { active, api, message, timestamp, type Job } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { jobLabel, wakeLabel } from './jobs'
@@ -88,7 +87,6 @@
 
 <Dialog title={selected ? 'Job log' : 'Background jobs'} {close}>
   {#snippet actions()}
-    <HelpLink page="jobs" section={selected ? 'inspect-jobs-and-request-a-continuation' : 'start-a-job'}/>
     <button class="icon" title="Refresh jobs" aria-label="Refresh jobs" onclick={() => refresh++}><Refresh size={15}/></button>
   {/snippet}
   <section class="fields">

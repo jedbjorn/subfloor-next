@@ -2,4 +2,4 @@
   import HelpLink from './HelpLink.svelte'
 </script>
 
-<HelpLink page="tailscale" section="let-devops-enroll-a-trusted-dev-machine" label="Machine setup"/>
+<HelpLink page="tailscale" section="let-devops-enroll-a-trusted-dev-machine" label="How to enroll a machine"/>

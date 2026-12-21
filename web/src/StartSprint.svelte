@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Play from '@lucide/svelte/icons/play'
-  import HelpLink from './HelpLink.svelte'
   import Dialog from './Dialog.svelte'
   import { active, message } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -123,7 +122,6 @@
 
 <div class="launch">
 <Dialog title="Start sprint" close={dismiss}>
-  {#snippet actions()}<HelpLink page="delivery" section="delivery-defaults"/>{/snippet}
   <form class="fields" onsubmit={e => { e.preventDefault(); if (!pending) void start() }} inert={busy}>
     <DeliveryFields {project} {pause} bind:choice {canWake} {singleUnit} bind:wake>
       {#snippet assignment()}

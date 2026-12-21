@@ -21,10 +21,7 @@ export async function driveSettings(page, shot) {
   await page.reload()
   await configure.click()
   assert.equal(await drive.inputValue(), example)
-  const guide = await openHelp(page, dialog.locator('a[href$="#live-drive"]'), 'admin.html#live-drive')
-  assert.match(await guide.locator('main').innerText(), /SF_PROOF_DIR/)
-  await guide.close()
-  assert.equal(await drive.inputValue(), example)
+  assert.equal(await dialog.locator('.help-link').count(), 0)
   assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   await shot('live-drive-configure-phone')
   await drive.fill('')
@@ -65,7 +62,7 @@ export async function admin(page, shot) {
   await picker.selectOption('devbox.example.ts.net')
   assert.equal(await picker.locator('option').count(),2)
   await dialog.getByLabel('Machine name').fill('Browser dev')
-  const guide = await openHelp(page, dialog.getByRole('link', {name:'Device tagging guide'}),
+  const guide = await openHelp(page, dialog.getByRole('link', {name:'How to tag a device'}),
     'tailscale.html#1-set-up-access-in-tailscale')
   await guide.getByRole('heading', {name:'Connect devices to Subfloor Next'}).waitFor()
   await guide.close()

@@ -84,7 +84,7 @@ export async function settingsHelp(page) {
   const command = page.getByLabel('Verification command', { exact: true })
   const original = await command.inputValue()
   await command.fill('Keep this edit open')
-  const help = await openHelp(page, page.getByRole('link', { name: 'Subfloor Help' }), 'workspace.html')
+  const help = await openHelp(page, page.getByRole('link', { name: 'Subfloor help', exact: true }), 'workspace.html')
   if (githubMarkdown) {
     await help.close()
     assert.equal(await command.inputValue(), 'Keep this edit open')

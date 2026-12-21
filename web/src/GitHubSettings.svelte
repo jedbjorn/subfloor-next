@@ -4,7 +4,6 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
-  import HelpLink from './HelpLink.svelte'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -53,7 +52,6 @@
   <section class="surface record" aria-label="GitHub repository">
     <div class="row wrap">
       <h2 class="row grow"><GitPullRequest size={18} class="accent"/> GitHub pull requests</h2>
-      <HelpLink page="delivery" section="check-a-github-pull-request"/>
     </div>
     {#if settings}
       <p class="dim">{ws.project!.name} · {settings.repository ? 'Configured' : 'Off'}</p>

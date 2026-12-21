@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import Dialog from './Dialog.svelte'
-  import HelpLink from './HelpLink.svelte'
   import MachineFields from './MachineFields.svelte'
   import MachineWork from './MachineWork.svelte'
   import NamedChecks, { checkIssue } from './NamedChecks.svelte'
@@ -139,8 +138,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
         </label>
       {/if}
       {#if selected}
-        <p class="dim small">Reuse the connection with separate project checks. Active target unchanged.
-          <HelpLink page="admin" section="share-a-machine-across-projects"/></p>
+        <p class="dim small">Reuse the connection with separate project checks. Active target unchanged.</p>
       {:else}
         <MachineFields bind:machine/>
         <p class="dim small">Your active dev target stays the same.</p>
@@ -156,16 +154,14 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           {#if source.pause_note}<p class="warn small">{source.pause_note}</p>{/if}
           <p>Allow new builds and sprints again? This clears the maintenance note.</p>
         {:else}
-          <p>Pause new builds and sprints for all projects here. Accepted work can still run.
-            <HelpLink page="admin" section="prepare-a-machine-for-maintenance"/></p>
+          <p>Pause new builds and sprints for all projects here. Accepted work can still run.</p>
           <label class="field">Maintenance note
             <input data-focus bind:value={note} maxlength="200" placeholder="Updating the SDK" disabled={busy}/>
             <small>Optional · Visible to project admins.</small>
           </label>
         {/if}
       {:else}
-        <p class="small dim">Affects {attached} attached {attached === 1 ? 'project' : 'projects'}.
-          <HelpLink page="admin" section="share-a-machine-across-projects"/></p>
+        <p class="small dim">Affects {attached} attached {attached === 1 ? 'project' : 'projects'}.</p>
         {#if source.in_flight || source.queued || source.follow_ups}
           <p class="warn small">Changes can invalidate checks for assigned work.</p>
         {/if}
@@ -183,8 +179,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           <div class="preview small">
             <h3>{pack.name} {change === 'update' ? 'v' + target.pack_versions[pack.id] + ' → ' : ''}v{change === 'year' ? target.pack_versions[pack.id] : pack.version}
               · {toolStatus(target, pack.id, now)}</h3>
-            <p>{pack.summary} For {ws.project!.name} only. Install tools separately.
-              <HelpLink page="admin" section="add-ons"/></p>
+            <p>{pack.summary} For {ws.project!.name} only. Install tools separately.</p>
             {#if dependency}
               <p>{target.packs.includes(dependency.id) ? 'Uses' : 'Also enables'} {dependency.name} v{target.pack_versions[dependency.id] ?? dependency.version}
                 · {toolStatus(target, dependency.id, now)}</p>
@@ -234,8 +229,7 @@ grep -Fo 'Expected text' "$TMPDIR/page"
           <textarea id="live-drive-script" class="mono" rows={drive ? 7 : 3} maxlength="8192"
             spellcheck="false" autocapitalize="off" bind:value={drive}
             placeholder={target.platform === 'windows' ? '.\\tests\\drive.ps1' : 'sh tests/drive.sh'}></textarea>
-          <small>Fresh checkout. Members see this script. No secrets or production data.
-            <HelpLink page="admin" section="live-drive"/></small>
+          <small>Fresh checkout. Members see this script. No secrets or production data.</small>
           {#if target.observation?.live_drive === false}
             <small class="warn">{target.kind === 'local' ? 'Install Python 3 on the dev host.' : 'Update the runner for Live drive.'}</small>
           {/if}
