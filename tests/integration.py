@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import uuid
+import datetime
 import context_integrity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -531,7 +532,6 @@ def connections(url):
     assert request("connections/devices")["devices"]==[{"name":"devbox","address":"devbox.example.ts.net","platform":"linux","online":True}]
     request("connections/devices",remote=USER,status=403)
     request("connections/serve", {"enable":False,"host":HOST}, status=403)
-    request("connections/open", {"service":"claude"}, status=400)
     request("connections/open", {"service":"tailscale"}, status=409)
     request("connections/open", {"service":"custom command"}, status=400)
     terminal=state/"fake-terminal"
@@ -553,6 +553,24 @@ printf '%s\\n' "$@" > "$0.args"
         time.sleep(.05)
     assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-codex"),"login"]
     assert request("connections",remote=USER)["codex"]=="disconnected"
+    request("connections/open",{"service":"claude"},remote=USER,status=403)
+    Path(str(terminal)+".args").unlink()
+    request("connections/open",{"service":"claude","args":"--foo"})
+    for _ in range(50):
+        if Path(str(terminal)+".args").exists(): break
+        time.sleep(.05)
+    assert Path(str(terminal)+".args").read_text().splitlines()==[str(ROOT/"tests/fixture-claude"),"auth","login"]
+    # A near sign-in expiry is reported as unix seconds; unknown stays null.
+    config=Path(os.environ["HOME"])/".claude"
+    config.mkdir(exist_ok=True)
+    assert request("connections")["claude_expires"] is None
+    soon=datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=3)
+    (config/"fixture-expires").write_text(soon.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+    status=request("connections")
+    assert status["claude"]=="connected" and abs(status["claude_expires"]-soon.timestamp())<2, status
+    (config/"fixture-expires").write_text("not a time")
+    assert request("connections")["claude_expires"] is None
+    (config/"fixture-expires").unlink()
     guest=request(url+"/runs",{"prompt":"First user request","kind":"ask"},remote=USER)
     for _ in range(65):
         run=request("state?conversation="+guest["conversation_id"],remote=USER)["runs"][-1]

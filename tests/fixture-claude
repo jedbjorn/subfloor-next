@@ -10,7 +10,14 @@ import uuid
 
 args = sys.argv[1:]
 if args == ["auth","status"]:
-    print('{"loggedIn":true,"email":"sensitive@example.test","authMethod":"api_key"}')
+    # Tests steer the login state with files in the config directory.
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ.get("HOME", "/nonexistent")) / ".claude")
+    if (config / "fixture-signed-out").exists():
+        sys.exit(1)
+    status = {"loggedIn": True, "email": "sensitive@example.test", "authMethod": "api_key"}
+    if (config / "fixture-expires").is_file():
+        status["loginExpiresAt"] = (config / "fixture-expires").read_text().strip()
+    print(json.dumps(status))
     sys.exit(0)
 if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
