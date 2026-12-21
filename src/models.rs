@@ -54,6 +54,11 @@ pub(crate) fn newest_release(rows: &[Value], family: &str, effort: &str) -> Opti
     presets::families::newest(rows, family, effort)
 }
 
+/// The Codex release family of a model id (`sol` for `gpt-6.2-sol`).
+pub(crate) fn release_family(id: &str) -> Option<&str> {
+    presets::families::family(id)
+}
+
 fn model_id(id: &str) -> bool {
     id.len() <= 128
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)

@@ -275,3 +275,30 @@ fn messages_are_short_fixed_sentences() {
         "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps."
     );
 }
+
+#[test]
+fn the_picker_lists_each_defaults_own_models() {
+    let ids = |pick| {
+        models(&owner(), pick)
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(Pick::Flash), ["deepseek/deepseek-flash"]);
+    assert_eq!(ids(Pick::Sol), ["gpt-6.2-sol", "gpt-6.3-sol"]);
+    assert_eq!(ids(Pick::Sonnet), ["sonnet"]);
+    assert_eq!(
+        models(&owner(), Pick::Sol)[0]["efforts"],
+        json!(["low", "medium", "high"])
+    );
+    // Members get Sol only, and nothing lists for a signed-out harness.
+    let member = Facts {
+        owner: false,
+        ..owner()
+    };
+    assert!(models(&member, Pick::Flash).is_empty() && models(&member, Pick::Sonnet).is_empty());
+    assert_eq!(models(&member, Pick::Sol).len(), 2);
+    let mut signed_out = owner();
+    signed_out.codex.connected = false;
+    assert!(models(&signed_out, Pick::Sol).is_empty());
+}

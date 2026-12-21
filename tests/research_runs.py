@@ -138,6 +138,9 @@ def exercise(h, api, home, fakes, project, fresh):
     assert not by["flash"]["available"] and by["flash"]["reason"] == OPENCODE_OFF
     assert by["sol"]["available"] and by["sol"]["model"] == "gpt-6.2-sol" and by["sol"]["effort"] == "medium"
     assert not by["sonnet"]["available"] and by["sonnet"]["reason"]
+    assert by["sol"]["models"] == [{"id": "gpt-6.2-sol", "efforts": ["low", "medium", "high"]},
+                                   {"id": "gpt-6.1-sol", "efforts": ["low", "medium", "high"]}], by["sol"]
+    assert by["flash"]["models"] == []
     assert api("research/leads", {"choice": {"lead": "flash"}}, method="PUT", status=400)["error"] == OPENCODE_OFF
     api("research/leads", {"choice": {"lead": "sol", "model": "gpt-9-sol"}}, method="PUT", status=400)
     api("research/leads", {"choice": {"lead": "sol", "extra": 1}}, method="PUT", status=400)
