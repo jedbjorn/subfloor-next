@@ -55,6 +55,9 @@ pub(super) struct Command {
     /// Show what would change and change nothing; choices come from the flags
     #[arg(long, conflicts_with = "off")]
     dry_run: bool,
+    /// Lines to print just before the address (setup's closing lines)
+    #[arg(long, value_name = "LINE", conflicts_with = "off", hide = true)]
+    note: Vec<String>,
 }
 
 const OPERATOR_TAG: &str = "tag:sf-operator";
@@ -700,6 +703,7 @@ impl Command {
             );
             println!("The first visit can take a minute while Tailscale gets a certificate.");
         }
+        self.note.iter().for_each(|line| println!("{line}"));
         println!("Open https://{address}");
         Ok(())
     }

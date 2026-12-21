@@ -12,7 +12,7 @@ The icon updates on the next status check, normally within 15 seconds. If the se
 
 ## Launch
 
-On a Linux host with the repository or prebuilt archive ready, run `scripts/subfloor setup` once from the installation directory; on a machine with a display it adds **Subfloor Next** to Applications. Subfloor allows one install per computer, so there is one entry. Open **Subfloor Next** from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with `scripts/subfloor start`.
+On a Linux host with the repository or prebuilt archive ready, run `scripts/subfloor setup` once from the installation directory; when you have a desktop session on that machine (also over SSH) it adds **Subfloor Next** to Applications. Subfloor allows one install per computer, so there is one entry. Open **Subfloor Next** from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with `scripts/subfloor start`.
 
 The default address is `http://127.0.0.1:39170/`. Set `SUBFLOOR_URL` when launching a standalone client to choose a different loopback port or trusted HTTPS server. Use the root origin without credentials, paths, query strings or fragments. Plain HTTP is restricted to loopback. Quit an existing client before using a new environment value.
 
