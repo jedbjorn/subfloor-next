@@ -54,6 +54,10 @@ const POSTURE: &[&str] = &[
     "features.computer_use=false",
     "features.browser_use=false",
     "features.goals=false",
+    // These models ignore the multi_agent flags and the request_user_input
+    // feature flag, so close delegation and questions with their own switches.
+    "agents.enabled=false",
+    "tools.experimental_request_user_input.enabled=false",
     "project_doc_max_bytes=0",
     "skills.bundled.enabled=false",
     "notify=[]",
@@ -106,6 +110,7 @@ pub(super) fn confirm_config(config: &Value, native: bool) -> Result<()> {
             .iter()
             .all(|f| features[*f] == false || features[*f].is_null())
         && config["sandbox_workspace_write"]["network_access"] != true
+        && config["agents"]["enabled"] == false
         && config["mcp_servers"].is_object()
         && config["model_instructions_file"].is_null()
         && config["experimental_compact_prompt_file"].is_null();
@@ -347,6 +352,7 @@ mod tests {
         features.insert("tool_suggest".into(), json!(true));
         json!({"web_search": web_search(native), "tools": null, "features": features,
             "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
+            "agents": {"enabled": false},
             "mcp_servers": {}})
     }
 
