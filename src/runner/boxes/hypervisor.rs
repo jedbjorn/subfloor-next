@@ -154,8 +154,8 @@ pub enum Outcome<T> {
     Unknown,
 }
 
-/// One fixed operation set. A remote hypervisor (`libvirt-tailnet`) is a
-/// second implementation of the same trait.
+/// One fixed operation set: this server's own libvirt. A remote VM host,
+/// if a later slice needs one, is designed then.
 pub trait Hypervisor {
     fn domains(&self) -> impl Future<Output = Outcome<Vec<String>>> + Send;
     fn state(&self, domain: &Domain) -> impl Future<Output = Outcome<Power>> + Send;
