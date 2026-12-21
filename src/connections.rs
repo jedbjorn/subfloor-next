@@ -347,6 +347,8 @@ struct Device {
     state: String,
     host: Option<String>,
     login: Option<String>,
+    /// Owned by tags, not a user: only the server's terminal can name the owner.
+    tagged: bool,
 }
 
 fn identity(info: &Value) -> Device {
@@ -370,7 +372,10 @@ fn identity(info: &Value) -> Device {
         .map(|s| s.trim_end_matches('.'))
         .filter(|host| valid_host(host))
         .map(String::from);
-    if info["Self"]["Tags"].as_array().is_none_or(Vec::is_empty)
+    device.tagged = info["Self"]["Tags"]
+        .as_array()
+        .is_some_and(|tags| !tags.is_empty());
+    if !device.tagged
         && let Some(id) = info["Self"]["UserID"].as_u64()
     {
         device.login = info["User"][id.to_string()]["LoginName"]
@@ -587,10 +592,14 @@ async fn pair(
         if access.host.is_some() {
             return Err(conflict("Disable the current pairing first."));
         }
+        // A tagged device has no user login, so the local owner names one.
+        // Visitors from tagged devices carry no login and still get no access.
         let current = device().await;
-        if current.host.as_deref() != Some(&req.host)
-            || current.login.as_deref() != Some(&req.login)
-        {
+        let owner = match current.login.as_deref() {
+            Some(login) => login == req.login,
+            None => current.tagged && valid_login(&req.login),
+        };
+        if current.host.as_deref() != Some(&req.host) || !owner {
             return Err(conflict(
                 "Check the signed-in Tailscale device and reload Connections.",
             ));
