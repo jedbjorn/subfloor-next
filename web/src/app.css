@@ -13,25 +13,73 @@
 
 :root {
   color-scheme: dark;
-  --canvas: #101013;
-  --bg: #141417;
+  /* Surfaces, lowest to highest. Near-black is home. */
+  --canvas: #0e0e11;
+  --bg: #131316;
   --panel: #1a1a1f;
   --raised: #212127;
-  --hover: #282830;
-  --line: #2b2b33;
-  --edge: #393941;
+  --well: #101013;
+  --hover: #28282f;
+  --line: #2a2a31;
+  --line-2: #3a3a45;
+  /* Ink */
   --ink: #ebebf0;
   --soft: #c1c1cc;
   --dim: #9c9ca9;
-  --muted: #888895;
-  --accent: #7cb2ff;
-  --selection: #202c40;
-  --blue-edge: #344967;
-  --green: #6bd8a1;
-  --amber: #ecb370;
-  --red: #ff929c;
-  --mono: JetBrains, ui-monospace, monospace;
-  --shadow: 0 16px 54px #0007, 0 2px 6px #0003;
+  --faint: #828290;
+  /* Blue: the hero. Fills take --blue with --on-blue text; blue text takes --blue-text. */
+  --blue-hi: #a9cdff;
+  --blue: #6ea8fe;
+  --blue-lo: #3470dc;
+  --on-blue: #0c1730;
+  --blue-wash: rgba(110, 168, 254, 0.13);
+  --blue-text: #8ab9ff;
+  /* Sunset: the light under the floor. Live work, progress, the datum, NEXT. Never a status. */
+  --sunset: #f47b37;
+  --sunset-lo: #c8541a;
+  --sunset-wash: rgba(244, 123, 55, 0.13);
+  --sunset-text: #f58a4d;
+  /* Status colours are for glyphs and signs. */
+  --settled: #7c7c8a;
+  --ok: #62d19b;
+  --ok-wash: rgba(98, 209, 155, 0.12);
+  --amber: #f5d04e;
+  --amber-fill: #f5d04e;
+  --on-amber: #2b2000;
+  --amber-rim: transparent;
+  --amber-wash: rgba(245, 208, 78, 0.13);
+  --danger: #ff8790;
+  --danger-fill: #ff7782;
+  --on-danger: #3a0810;
+  --danger-rim: transparent;
+  --danger-wash: rgba(255, 135, 144, 0.12);
+  /* The one translucent surface: it dims what is behind an overlay and carries no text. */
+  --scrim: rgba(8, 8, 10, 0.74);
+  /* Depth: a surface is a slab, lit on its top edge, with a thin edge underneath. */
+  --lit: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --lift-1: 0 1px 0 rgba(0, 0, 0, 0.5), 0 6px 16px -10px rgba(0, 0, 0, 0.7);
+  --lift-2: 0 2px 0 rgba(0, 0, 0, 0.45), 0 18px 40px -18px rgba(0, 0, 0, 0.85);
+  /* The flat mark keeps its own three fills in each theme. */
+  --mark-1: #a9cdff;
+  --mark-2: #6ea8fe;
+  --mark-3: #f47b37;
+  /* Names from before the design system. Same roles, system values. */
+  --rail: var(--canvas);
+  --edge: var(--line-2);
+  --muted: var(--faint);
+  --accent: var(--blue-text);
+  --selection: color-mix(in srgb, var(--blue) 13%, var(--panel));
+  --blue-edge: color-mix(in srgb, var(--blue) 30%, var(--panel));
+  --green: var(--ok);
+  --red: var(--danger);
+  --shadow: var(--lift-2);
+  --code: #ffffff0f;
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: JetBrains, ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --header-height: 56px;
   --gutter: clamp(14px, 1.65vw, 28px);
   --section-gap: clamp(14px, 1.3vw, 20px);
   --panel-padding: clamp(14px, 1.55vw, 24px);
@@ -41,20 +89,23 @@
   --search-width: 368px;
   --filter-width: clamp(146px, 15vw, 244px);
   --control-height: 34px;
-  --control-radius: 7px;
+  --control-radius: 9px;
+  --card-radius: 13px;
   --tool-gap: 10px;
-  --pane-bar-height: 52px;
-  background: var(--canvas);
+  --pane-bar-height: 54px;
+  background: var(--bg);
   color: var(--ink);
-  font: 14px/1.5 Inter, system-ui, sans-serif;
+  font: 420 14px/1.5 var(--sans);
+  font-feature-settings: "cv11", "ss03", "calt";
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   font-synthesis: none;
 }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #44444f transparent }
 body, h1, h2, h3, h4, p, pre, figure, ul, ol { margin: 0 }
 body, #app { height: 100vh; height: 100dvh; overflow: hidden }
 #app { height: var(--chat-height, 100dvh) }
-a { color: var(--accent); text-underline-offset: 3px }
+a { color: var(--blue-text); text-underline-offset: 3px }
 button, input, select, textarea { font: inherit; color: inherit; min-width: 0 }
 button {
   background: transparent;
@@ -65,27 +116,50 @@ button {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  transition: background-color .12s, border-color .12s, color .12s;
+  transition: background-color .18s var(--ease-out), border-color .18s var(--ease-out), color .18s var(--ease-out);
 }
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: default; opacity: .48 }
 button svg, a svg, .lucide { flex: none; stroke-width: 1.8 }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-::selection { color: #fff; background: #355685 }
-code, pre, .mono { font-family: var(--mono) }
-h1, h2, h3, h4, strong, b { font-weight: 600 }
-h1 { font-size: 23px; letter-spacing: -.035em; line-height: 1.25 }
-h2 { font-size: 17px; letter-spacing: -.02em; line-height: 1.35 }
-h3 { font-size: 14px; letter-spacing: -.01em }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+::selection { color: #fff; background: #2f62b8 }
+
+/* ---- Type. Inter for everything read, JetBrains Mono for everything addressed. ---- */
+code, pre, .mono { font-family: var(--mono); font-feature-settings: "calt" 0 }
+h1, h2, h3, h4 { font-weight: 620 }
+strong, b { font-weight: 600 }
+h1 { font-size: 22px; letter-spacing: -.018em; line-height: 1.2 }
+h2 { font-size: 18px; letter-spacing: -.01em; line-height: 1.3 }
+h3 { font-size: 15px; letter-spacing: -.01em; line-height: 1.35; font-weight: 600 }
 small, .small { font-size: 12px }
+.t-display { font-size: 64px; line-height: 1.02; letter-spacing: -.032em; font-weight: 640 }
+.t-h1 { font-size: 40px; line-height: 1.08; letter-spacing: -.026em; font-weight: 640 }
+.t-h2 { font-size: 26px; line-height: 1.2; letter-spacing: -.018em; font-weight: 620 }
+.t-h3 { font-size: 18px; line-height: 1.3; letter-spacing: -.01em; font-weight: 620 }
+.t-body { font-size: 15px; line-height: 1.55; font-weight: 420 }
+.t-small { font-size: 13px; line-height: 1.45; font-weight: 420 }
+/* The spaced uppercase label: nav, section headings, column heads. */
 .eyebrow {
   text-transform: uppercase;
-  letter-spacing: .12em;
+  letter-spacing: .14em;
   font-weight: 600;
-  font-size: 10.5px;
+  font-size: 11px;
+  line-height: 1;
   color: var(--dim);
 }
+/* The monospace code: roles, units, counts. */
+.code {
+  font-family: var(--mono);
+  font-feature-settings: "calt" 0;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.code.live { color: var(--blue-text) }
 .dim { color: var(--dim) }
-.accent { color: var(--accent) }
+.accent { color: var(--blue-text) }
 .good { color: var(--green) }
 .warn { color: var(--amber) }
 .bad { color: var(--red) }
@@ -93,12 +167,10 @@ small, .small { font-size: 12px }
 .wrap { flex-wrap: wrap }
 .grow { flex: 1; min-width: 0 }
 .truncate { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+
+/* ---- Buttons are pills. One primary per view: a blue slab with dark text. ---- */
 .btn, .icon, .link {
   flex: none;
-  color: var(--soft);
-  border-radius: var(--control-radius);
-  font-size: 12.5px;
-  font-weight: 500;
   white-space: nowrap;
   text-decoration: none;
 }
@@ -107,52 +179,89 @@ small, .small { font-size: 12px }
   justify-content: center;
   align-items: center;
   gap: 7px;
-  height: 32px;
+  height: 34px;
 }
-.btn { background: var(--raised); border: 1px solid var(--edge); padding: 0 12px }
-.btn:hover:not(:disabled) { color: var(--ink); background: var(--hover); border-color: #515161 }
-.btn.primary { background: var(--accent); color: #091932; border-color: transparent; font-weight: 600 }
-.btn.primary:hover:not(:disabled) { background: #97c2ff; color: #091932; border-color: transparent }
-.btn.danger { color: var(--red) }
-.btn.danger:hover:not(:disabled) { border-color: #74434f; background: #38252d; color: #ffacb4 }
-.btn.large { height: 38px; font-size: 13px; padding: 0 16px }
-.btn.compact { height: 27px; padding: 0 9px; font-size: 12px }
-.icon { width: 32px; color: var(--dim) }
+.btn {
+  padding: 0 16px;
+  border-radius: 999px;
+  font: 600 13px/1 var(--sans);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--line-2);
+  transition: transform .18s var(--ease-settle), box-shadow .18s var(--ease-out), background-color .18s var(--ease-out),
+    border-color .18s var(--ease-out), color .18s var(--ease-out);
+}
+.btn:hover:not(:disabled) { border-color: var(--dim) }
+.btn.primary {
+  color: var(--on-blue);
+  background: var(--blue);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 2px 0 var(--blue-lo);
+}
+.btn.primary:hover:not(:disabled) {
+  border-color: transparent;
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 3px 0 var(--blue-lo);
+}
+.btn.primary:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 1px 0 var(--blue-lo);
+}
+.btn.primary:disabled { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38) }
+.btn.quiet { border-color: var(--line); color: var(--dim) }
+.btn.quiet:hover:not(:disabled) { color: var(--ink) }
+.btn.danger { color: var(--danger) }
+.btn.danger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+}
+.btn.large { height: 40px; font-size: 14px; padding: 0 20px }
+.btn.compact { height: 28px; padding: 0 12px; font-size: 12px }
+.icon { width: 34px; color: var(--dim); border-radius: 999px }
 .icon:hover:not(:disabled) { color: var(--ink); background: var(--hover) }
-.link { color: var(--accent); gap: 5px }
+.link { color: var(--blue-text); gap: 5px; font-size: 12.5px; font-weight: 500; border-radius: 5px }
 .link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px }
-.segments { display: flex; padding: 3px; border-radius: 9px; border: 1px solid var(--line); background: var(--canvas) }
-.segments button { padding: 5px 11px; color: var(--dim); font-size: 12px; font-weight: 500; border-radius: 6px }
+
+/* ---- The switch: two or three choices, the chosen one is blue. ---- */
+.segments { display: flex; padding: 3px; border-radius: 16px; border: 1px solid var(--line); background: var(--well) }
+.segments button {
+  min-height: 24px; padding: 3px 13px; color: var(--dim); font: 600 12px/1.2 var(--sans); border-radius: 999px;
+}
 .segments button:hover:not(:disabled) { color: var(--ink) }
-.segments button[aria-pressed=true] { color: var(--accent); background: var(--selection) }
+.segments button[aria-pressed=true] {
+  color: var(--on-blue); background: var(--blue); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+
+/* ---- Fields ---- */
 label { font-size: 13px; color: var(--ink); font-weight: 500 }
 input, textarea, select {
   display: block;
   width: 100%;
-  background: var(--canvas);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
+  background: var(--well);
+  border: 1px solid var(--line-2);
+  border-radius: var(--control-radius);
   line-height: 1.6;
-  padding: 8px 11px;
-  font-weight: 400;
+  padding: 8px 12px;
+  font-weight: 420;
   font-size: 13px;
+  transition: border-color .18s var(--ease-out), box-shadow .18s var(--ease-out);
 }
 textarea { resize: vertical; min-height: 5em }
-input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1 }
+input::placeholder, textarea::placeholder { color: var(--faint); opacity: 1 }
 select { cursor: pointer }
-input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px #7cb2ff17 }
+input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash) }
 .field { display: flex; flex-direction: column; gap: 7px }
-.field small { color: var(--dim); font-weight: 400; line-height: 1.5 }
+.field small { color: var(--dim); font-weight: 420; line-height: 1.5 }
 .fields { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px }
 .alert {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--red);
-  border: 1px solid #562e38;
-  background: #291d24;
-  border-radius: 8px;
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 34%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  border-radius: 10px;
   padding: 10px 12px;
   font-size: 13px;
   word-break: break-word;
@@ -160,6 +269,8 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--acce
   max-height: 10em;
   overflow: auto;
 }
+
+/* ---- Page furniture ---- */
 .page-body, .split-view { flex: 1; min-height: 0; min-width: 0 }
 .page-body { overflow: auto; padding: var(--section-gap) var(--gutter); overflow-wrap: anywhere }
 .page-note { color: var(--dim); font-size: 13px; margin-bottom: var(--section-gap) }
@@ -172,39 +283,41 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--acce
   min-width: 0; min-height: var(--pane-bar-height); padding: 6px var(--gutter);
   border-bottom: 1px solid var(--line); background: var(--bg);
 }
-.control, .page-toolbar select, .page-toolbar .btn {
-  height: var(--control-height); border-radius: var(--control-radius); font-size: 12.5px;
-}
-.control, .page-toolbar select { padding: 0 10px }
+.control, .page-toolbar select, .page-toolbar .btn { height: var(--control-height); font-size: 12.5px }
+.control, .page-toolbar select { padding: 0 12px; border-radius: var(--control-radius) }
 .page-toolbar .btn.primary { min-width: 142px }
 .page-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: var(--section-gap) }
-.page-tools .segments { background: var(--bg) }
 .record { padding: var(--panel-padding); display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; overflow-wrap: anywhere }
 .record + .record { margin-top: 12px }
-.surface { background: var(--panel); border: 1px solid var(--line); border-radius: 12px }
+/* A card is a slab: lit on its top edge, a thin edge underneath. */
+.surface {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius);
+  box-shadow: var(--lit), var(--lift-1);
+}
 .center { min-height: 0; display: grid; place-items: center; padding: 24px; text-align: center }
 .empty { margin: auto; padding: 42px 12px; text-align: center; color: var(--dim); font-size: 13px; max-width: 440px }
 .empty h2, .empty h3 { margin: 12px 0 6px; color: var(--ink) }
 .empty .btn { margin-top: 18px }
 .spin { animation: turn .9s linear infinite }
 @keyframes turn { to { transform: rotate(360deg) } }
+@keyframes sf-fade { from { opacity: 0 } to { opacity: 1 } }
 @media (min-width: 861px) and (max-width: 1024px) {
-  .page-toolbar .btn { padding-inline: 8px; gap: 5px }
+  .page-toolbar .btn { padding-inline: 10px; gap: 5px }
   .page-toolbar .btn.primary { min-width: 0 }
   .page-toolbar .secondary-label { display: none }
   .page-toolbar .secondary-icon { width: var(--control-height); padding: 0 }
 }
 @media (max-width: 860px) {
   :root { --tool-gap: 8px; --control-height: 36px }
-  .page-toolbar .btn { font-size: 12px; padding-inline: 10px }
+  .page-toolbar .btn { font-size: 12px; padding-inline: 12px }
   .page-toolbar .btn.primary { min-width: 0 }
   .split-view { grid-template-columns: minmax(0,1fr) }
   .sidebar { border-right: none }
 }
 @media (max-width: 600px) {
-  h1 { font-size: 21px }
+  h1 { font-size: 20px }
   .btn { min-height: 36px }
-  .page-toolbar .btn { padding-inline: 8px; gap: 5px }
+  .page-toolbar .btn { padding-inline: 10px; gap: 5px }
   .page-toolbar .secondary-label { display: none }
   .page-toolbar .secondary-icon { width: var(--control-height); padding: 0 }
 }
@@ -214,38 +327,66 @@ input:focus, textarea:focus, select:focus { outline: 0; border-color: var(--acce
 
 :root[data-theme=Light] {
   color-scheme: light;
-  --canvas: #f5f6fa;
-  --bg: #fcfcfe;
+  --canvas: #e9ecf3;
+  --bg: #f3f5f9;
   --panel: #ffffff;
-  --raised: #f2f4f9;
-  --hover: #e8ecf5;
-  --line: #dce0ea;
-  --edge: #c3cad9;
-  --ink: #1b2030;
+  --raised: #ffffff;
+  --well: #eef0f6;
+  --hover: #e8ebf3;
+  --line: #dde1ea;
+  --line-2: #c5cad7;
+  --ink: #191d2b;
   --soft: #39445a;
-  --dim: #59647a;
-  --muted: #647086;
-  --accent: #205eba;
-  --selection: #e9f1ff;
-  --blue-edge: #b7cff5;
-  --green: #0e744d;
-  --amber: #915415;
-  --red: #b32c43;
-  --shadow: 0 14px 42px #23335820, 0 1px 5px #13213f12;
+  --dim: #596074;
+  --faint: #666c7f;
+  --blue-hi: #6ea2f6;
+  --blue: #1f5fc4;
+  --blue-lo: #174a9c;
+  --on-blue: #ffffff;
+  --blue-wash: rgba(31, 95, 196, 0.09);
+  --blue-text: #1f5fc4;
+  --sunset: #d9591b;
+  --sunset-lo: #b3440f;
+  --sunset-wash: rgba(217, 89, 27, 0.10);
+  --sunset-text: #b3440f;
+  --settled: #7d8497;
+  --ok: #157347;
+  --ok-wash: rgba(21, 115, 71, 0.10);
+  /* Amber as text or a line glyph has to be dark on white. The sign stays yellow and takes a rim. */
+  --amber: #7a5200;
+  --amber-fill: #ffcb3d;
+  --on-amber: #3a2900;
+  --amber-rim: #a87600;
+  --amber-wash: rgba(196, 140, 14, 0.16);
+  --danger: #b92c3a;
+  --danger-fill: #d43a49;
+  --on-danger: #ffffff;
+  --danger-rim: transparent;
+  --danger-wash: rgba(185, 44, 58, 0.09);
+  --scrim: rgba(22, 26, 40, 0.62);
+  --lit: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --lift-1: 0 1px 0 rgba(25, 29, 43, 0.08), 0 6px 16px -10px rgba(25, 29, 43, 0.22);
+  --lift-2: 0 2px 0 rgba(25, 29, 43, 0.08), 0 20px 40px -20px rgba(25, 29, 43, 0.30);
+  --mark-1: #6ea2f6;
+  --mark-2: #2f6fde;
+  --mark-3: #e56420;
+  --rail: var(--well);
+  --selection: color-mix(in srgb, var(--blue) 9%, var(--panel));
+  --blue-edge: color-mix(in srgb, var(--blue) 28%, var(--panel));
   --code: #1720420c;
 }
 [data-theme=Light] * { scrollbar-color: #b3bbcc transparent }
-[data-theme=Light] .btn.primary { color: #fff }
-[data-theme=Light] .btn.primary:hover:not(:disabled) { background: #144e9a }
-[data-theme=Light] .alert { background: #fff0ef; border-color: #ecbabe }
-[data-theme=Light] .btn.danger:hover:not(:disabled) { background: #ffe6e3; color: var(--red); border-color: #eeadaf }
+/* A dark preview inside the light theme keeps the dark surfaces. */
 [data-theme=Light] [data-style=Dark] {
   color-scheme: dark;
   color: #ebebf0;
   background: #101013;
-  --canvas: #101013;
-  --edge: #393941;
+  --canvas: #0e0e11;
+  --well: #101013;
+  --line: #2a2a31;
+  --line-2: #3a3a45;
+  --blue-text: #8ab9ff;
+  --edge: var(--line-2);
+  --accent: var(--blue-text);
   --code: #ffffff0f;
-  --line: #2b2b33;
-  --accent: #7cb2ff;
 }
