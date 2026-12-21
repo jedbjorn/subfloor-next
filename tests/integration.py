@@ -1044,6 +1044,10 @@ def exercise(root):
         import vault_ui
         vault_ui.check(sys.modules[__name__], project, fresh)
         return
+    if "--research" in sys.argv:
+        import research_runs
+        research_runs.check(sys.modules[__name__], project, fresh)
+        return
     if "--research-ui" in sys.argv:
         import research_ui
         research_ui.check(sys.modules[__name__], project, fresh)
@@ -1284,7 +1288,7 @@ if __name__=="__main__":
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
-    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research-ui"})
+    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
