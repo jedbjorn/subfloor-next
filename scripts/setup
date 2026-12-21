@@ -326,6 +326,8 @@ if ! running; then
         fail "Start failed (log: .local/setup.log). Check $SF_STATE/daemon.log, then run setup again."
     changed=true
 fi
+# A first start stores another port when 39170 was taken.
+sf_port
 
 if "$changed"; then
     if "$adopted"; then say "Using the existing build."; fi

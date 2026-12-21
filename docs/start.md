@@ -95,7 +95,7 @@ From the extracted directory, run the command below. If you have an earlier Next
 
 Open **Subfloor Next** from Applications or run `./scripts/subfloor desktop`. The local desktop launch starts a private PostgreSQL instance and the host. Closing the window hides it. Launching again shows it. See [the desktop guide](https://jedbjorn.github.io/subfloor-next/help/desktop.html) for switching servers or running a standalone client. You can also [update or remove the Applications entry](https://jedbjorn.github.io/subfloor-next/help/desktop.html#update-or-remove-an-applications-entry).
 
-For browser use, run `./scripts/subfloor start` and open the printed address, normally `http://127.0.0.1:39170`. Use `./scripts/subfloor status` to check your operator activity (`--json` for scripts) and `./scripts/subfloor stop` to stop the background host and its managed database. Keep the host awake during unattended work. Restart marks interrupted turns and jobs for inspection and resumes queued work.
+For browser use, run `./scripts/subfloor start` and open the printed address, normally `http://127.0.0.1:39170`. If another app already uses 39170 at the first start, Subfloor takes the next free port, keeps it in `$SF_STATE/port` and prints that address instead. Use `./scripts/subfloor status` to check your operator activity (`--json` for scripts) and `./scripts/subfloor stop` to stop the background host and its managed database. Keep the host awake during unattended work. Restart marks interrupted turns and jobs for inspection and resumes queued work.
 
 ### Updating an existing Subfloor Next installation
 
@@ -167,7 +167,7 @@ Set variables before starting the host. Restart when idle to change them.
 | Variable | Default and purpose |
 | --- | --- |
 | `SF_STATE` | `$XDG_STATE_HOME/subfloor-next` or `~/.local/state/subfloor-next`. Private, mode 0700, outside project checkouts. |
-| `SF_PORT` | `39170` on IPv4 loopback. |
+| `SF_PORT` | `39170` on IPv4 loopback, or the port stored in `$SF_STATE/port` when 39170 was taken at the first start. Setting it overrides both. |
 | `SF_CLAUDE`, `SF_CODEX` | `claude` and `codex` on the host PATH. Use an absolute path for another installation. |
 | `SF_OPENCODE` | Unset by default: the host finds `opencode` on PATH or in `~/.opencode/bin`. Set an absolute path to use another standalone executable, or `off` to hide OpenCode. [Add an AI provider key and its models in the vault](https://jedbjorn.github.io/subfloor-next/help/models.html#configure-opencode). Server owner only. |
 | `SF_ALLOW_HARNESS_UPDATES`, `SF_STARTUP_HARNESS_UPDATES` | Unset by default. Server owner opt-in for [native CLI updates when idle](https://jedbjorn.github.io/subfloor-next/help/models.html#update-a-shared-cli). |
