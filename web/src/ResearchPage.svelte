@@ -9,7 +9,7 @@
   import ResearchReport from './ResearchReport.svelte'
   import RunStatus from './RunStatus.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
-  import { Button, Card, Field } from './lib/ui'
+  import { Button, Card, Field, Stop } from './lib/ui'
 
   let runs = $state.raw<ResearchRun[]>()
   let error = $state('')
@@ -101,7 +101,7 @@
             <span class="row buttons">
               <button class="link" onclick={() => open(run)}>{run.status === 'complete' ? 'Open report' : 'Open'}</button>
               {#if live}
-                <button class="link bad" disabled={!!busy} onclick={() => cancel(run)}>Cancel</button>
+                <Stop disabled={!!busy} onclick={() => cancel(run)}/>
               {:else}
                 <button class="link quiet" disabled={!!busy} aria-label={'Delete research #' + run.number} onclick={() => remove(run)}>Delete</button>
               {/if}
