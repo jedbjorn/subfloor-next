@@ -40,7 +40,7 @@
     Docs: Library, Roadmap: Map, Flags: Flag, Admin: Terminal }
   let visibleTabs = $derived(tabs.filter(t => t !== 'Admin' || ws.project?.role === 'admin'))
   let devOps = $derived(ws.data?.is_owner && !!ws.route.ops)
-  let showWorkspace = $derived(!!ws.project && !devOps && !ws.route.global)
+  let showWorkspace = $derived(!!ws.project && !devOps && !ws.route.global && !ws.route.research)
   const primary: Tab[] = ['Chats', 'Sprints', 'Docs']
   let tabsWidth = $state(0)
   let more = $state(false)
@@ -113,7 +113,7 @@
 </script>
 
 <svelte:head>
-  <title>{devOps ? 'DevOps · ' : ws.route.global ? 'Global settings · ' : ws.project ? ws.route.tab + ' · ' + ws.project.name + ' · ' : ''}Subfloor Next</title>
+  <title>{devOps ? 'DevOps · ' : ws.route.global ? 'Global settings · ' : ws.route.research ? 'Research · ' : ws.project ? ws.route.tab + ' · ' + ws.project.name + ' · ' : ''}Subfloor Next</title>
 </svelte:head>
 <svelte:window
   onclick={e => {
@@ -212,6 +212,10 @@
     </main>
   {:else if ws.loading || !ws.data}
     <main class="center"><span class="row dim"><LoaderCircle size={19} class="spin"/> Loading workspace…</span></main>
+  {:else if ws.route.research && !devOps}
+    <Deferred label="Research" load={() => import('./ResearchPage.svelte')}>
+      {#snippet children(ResearchPage)}<ResearchPage/>{/snippet}
+    </Deferred>
   {:else if ws.route.global && !devOps}
     <Deferred label="Global settings" load={() => import('./Settings.svelte')}>
       {#snippet children(Settings)}<Settings global/>{/snippet}
@@ -331,7 +335,7 @@
       </button>
     {/snippet}
     <Deferred label="check-in" inline load={() => import('./CheckIn.svelte')}>
-      {#snippet children(CheckIn)}<CheckIn {visit}/>{/snippet}
+      {#snippet children(CheckIn)}<CheckIn {visit} research={n => { checking = false; ws.navigate({ research: '1', run: String(n) }) }}/>{/snippet}
     </Deferred>
   </Dialog>
 {/if}

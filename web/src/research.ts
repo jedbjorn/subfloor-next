@@ -1,0 +1,99 @@
+// Research runs as the server lists them. Every sentence an operator reads
+// about a failure is fixed on the server; the receipt carries only its code.
+
+export type ResearchStatus = 'queued' | 'running' | 'complete' | 'failed' | 'cancelled'
+
+export type ResearchLead = {
+  id: 'flash' | 'sol' | 'sonnet'
+  provider: string
+  requested: string
+  model?: string | null
+  resolved?: string | null
+  effort?: string | null
+}
+
+/** A run's receipt under the turn that started it. */
+export type ResearchReceipt = {
+  id: string
+  number: number
+  title: string
+  status: ResearchStatus
+  failure?: string
+  searches: number
+  fetches: number
+  lead?: ResearchLead | null
+  mode: 'native' | 'client'
+}
+
+export type ResearchSource = { n: number; title: string; url: string; observed: boolean; read: boolean }
+
+export type ResearchRun = Omit<ResearchReceipt, 'searches' | 'fetches' | 'failure'> & {
+  failure: string | null
+  message: string | null
+  question: string
+  context: string
+  project_id: string | null
+  conversation_id: string | null
+  follow_up_number: number | null
+  backend: string
+  counts: { searches: number; fetches: number; text_bytes: number; egress_bytes: number }
+  created_at: number
+  finished_at: number | null
+  report?: string | null
+  sources?: ResearchSource[]
+}
+
+export const leadNames: Record<ResearchLead['id'], string> = { flash: 'DeepSeek Flash', sol: 'Sol', sonnet: 'Sonnet' }
+
+/** The server's fixed sentence for each failure code (src/research.rs). */
+export const failures: Record<string, string> = {
+  interrupted: 'The server restarted before this research finished.',
+  no_lead: 'Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.',
+  lead_unavailable: 'Your chosen research lead is not available now.',
+  member: 'Members can research only while the web setting is Native.',
+  key_missing: "Research is paused until the chosen client's key is back in the Vault.",
+  key_rejected: "Research is paused because the provider rejected the chosen client's key.",
+  vault_locked: 'Research is paused because the vault is locked.',
+  posture: 'The harness did not confirm the research settings, so nothing was sent.',
+  budget: 'The research went past its search budget.',
+  timeout: 'The research ran out of time.',
+  empty: 'The research ended without a report.',
+  harness: 'The research harness stopped with an error.',
+}
+
+export const statusLabels: Record<ResearchStatus, string> = {
+  queued: 'Waiting', running: 'Researching', complete: 'Complete', failed: 'Failed', cancelled: 'Cancelled',
+}
+
+export function activeResearch(status: ResearchStatus) {
+  return status === 'queued' || status === 'running'
+}
+
+export function researchTitle(run: { number: number; title: string }) {
+  return 'Research #' + run.number + ' · ' + run.title
+}
+
+/** "Sol · gpt-6.2-sol · medium", or '' before a lead is chosen. */
+export function leadLabel(lead?: ResearchLead | null) {
+  if (!lead) return ''
+  return [leadNames[lead.id] ?? lead.provider, lead.resolved ?? lead.model, lead.effort].filter(Boolean).join(' · ')
+}
+
+/** "3 searches · 1 page" */
+export function counts(searches: number, fetches: number) {
+  const plural = (n: number, one: string, many: string) => n + ' ' + (n === 1 ? one : many)
+  return plural(searches, 'search', 'searches') + ' · ' + plural(fetches, 'page', 'pages')
+}
+
+/** The fixed sentence for a finished run that has one. */
+export function researchMessage(run: { status: ResearchStatus; failure?: string | null; message?: string | null }) {
+  if (run.message) return run.message
+  if (run.status === 'cancelled') return 'Research cancelled.'
+  return run.failure ? failures[run.failure] ?? failures.harness : ''
+}
+
+/** The report's text without the host's source list, which the view lists itself. */
+export function reportBody(report: string) {
+  const at = report.lastIndexOf('\n## Sources\n')
+  return (at < 0 ? report : report.slice(0, at)).trim()
+}

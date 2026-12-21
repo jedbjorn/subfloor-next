@@ -5,7 +5,7 @@
   import { featureLabel, specLabel, streamLabel } from './references'
   import DocumentEditor from './DocumentEditor.svelte'
 
-  let { title, text, run }: { title: string; text: string; run?: Run } = $props()
+  let { title, text, run, label }: { title: string; text: string; run?: Run; label?: string } = $props()
   let open = $state(false)
 
   // Private context is separate from the proposed title and shared Markdown.
@@ -20,7 +20,7 @@
 
 <button class="btn compact" aria-label="Save to Docs" title="Save to Docs" onclick={() => open = true}><FilePlus2 size={14}/><span>Save to Docs</span></button>
 {#if open}
-  <DocumentEditor source={{ title, body: text, label: run && sourceLabel(run) }} close={() => open = false}/>
+  <DocumentEditor source={{ title, body: text, label: label ?? (run && sourceLabel(run)) }} close={() => open = false}/>
 {/if}
 
 <style>

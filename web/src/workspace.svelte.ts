@@ -23,6 +23,9 @@ type Location = {
   output?: string
   ops?: '1'
   global?: '1'
+  research?: '1'
+  /** A research run to open on the Research page, by number or id. */
+  run?: string
   stream?: string
   feature?: string
   doc?: string
@@ -110,6 +113,8 @@ function readLocation(): Location {
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
     global: params.get('global') === '1' && params.get('ops') !== '1' ? '1' : undefined,
+    research: params.get('research') === '1' && params.get('ops') !== '1' && params.get('global') !== '1' ? '1' : undefined,
+    run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
   }
 }
 
@@ -306,7 +311,7 @@ class Workspace {
     // Remember the underlying page in this window. A project switch should
     // return to the selected chat or draft without reopening a dialog.
     if (!this.loading && !this.error && this.route.project && this.route.project !== next.project) {
-      this.previousViews.set(this.route.project, { ...this.route, global: undefined, ops: undefined,
+      this.previousViews.set(this.route.project, { ...this.route, global: undefined, ops: undefined, research: undefined, run: undefined,
         output: undefined, integration: undefined })
     }
     const needsData = this.loading || !!this.error || next.project !== (this.data?.project_id ?? undefined) ||
@@ -330,6 +335,8 @@ class Workspace {
       ...('global' in next ? {} : { turn: undefined, review: undefined }),
       ...(next.global ? { ops: undefined } : {}),
       ...(next.tab || next.ops ? { global: undefined } : {}),
+      ...(next.tab || next.ops || next.global || next.conversation || next.draft ? { research: undefined, run: undefined } : {}),
+      ...(next.research ? { global: undefined, ops: undefined } : {}),
       ...(next.tab ? { ops: undefined, decision: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
         settings: undefined, preset: undefined, admin: undefined, target: undefined, outputs: undefined } : {}), ...next }
     this.openLocation(route)
@@ -347,7 +354,7 @@ class Workspace {
 
   switchProject(project?: string) {
     if (project && project === this.route.project && !this.error) {
-      this.navigate({ global: undefined, ops: undefined })
+      this.navigate({ global: undefined, ops: undefined, research: undefined, run: undefined })
       return
     }
     const previous = project && this.previousViews.get(project)
