@@ -1,0 +1,120 @@
+/* Subfloor Next website: design tokens, shared by the home page and the docs.
+   Blue is the hero. Sunset is the light under the floor: the datum line, live work, NEXT.
+   Near-black surfaces; the light theme follows the reader's system or the theme button.
+   Translucency belongs to the mark and to overlay scrims, never to a surface carrying text. */
+
+:root {
+  color-scheme: light dark;
+  /* surfaces, lowest to highest */
+  --canvas: light-dark(#e9ecf3, #0e0e11);
+  --bg: light-dark(#f3f5f9, #131316);
+  --panel: light-dark(#ffffff, #1a1a1f);
+  --raised: light-dark(#ffffff, #212127);
+  --well: light-dark(#eef0f6, #101013);
+  --line: light-dark(#dde1ea, #2a2a31);
+  --line-2: light-dark(#c5cad7, #3a3a45);
+  /* ink */
+  --ink: light-dark(#191d2b, #ebebf0);
+  --text: light-dark(#2f3445, #d4d4dc);
+  --dim: light-dark(#596074, #9c9ca9);
+  --faint: light-dark(#666c7f, #828290);
+  /* blue: the three slabs */
+  --blue-hi: light-dark(#6ea2f6, #a9cdff);
+  --blue: light-dark(#1f5fc4, #6ea8fe);
+  --blue-lo: light-dark(#174a9c, #3470dc);
+  --on-blue: light-dark(#ffffff, #0c1730);
+  --blue-wash: light-dark(rgba(31, 95, 196, 0.09), rgba(110, 168, 254, 0.13));
+  --blue-text: light-dark(#1f5fc4, #8ab9ff);
+  /* sunset: the light underneath */
+  --sunset: light-dark(#d9591b, #f47b37);
+  --sunset-text: light-dark(#b3440f, #f58a4d);
+  --sunset-wash: light-dark(rgba(217, 89, 27, 0.10), rgba(244, 123, 55, 0.13));
+  /* status, for callouts: a glyph carries it, never a coloured word */
+  --amber: light-dark(#7a5200, #f5d04e);
+  --amber-wash: light-dark(rgba(196, 140, 14, 0.12), rgba(245, 208, 78, 0.10));
+  --scrim: light-dark(rgba(22, 26, 40, 0.62), rgba(8, 8, 10, 0.74));
+  /* depth: a surface is a slab, lit on its top edge, with a thin edge underneath */
+  --lit: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.05));
+  --lift-1: 0 1px 0 light-dark(rgba(25, 29, 43, 0.08), rgba(0, 0, 0, 0.5)), 0 6px 16px -10px light-dark(rgba(25, 29, 43, 0.22), rgba(0, 0, 0, 0.7));
+  --lift-2: 0 2px 0 light-dark(rgba(25, 29, 43, 0.08), rgba(0, 0, 0, 0.45)), 0 20px 40px -20px light-dark(rgba(25, 29, 43, 0.30), rgba(0, 0, 0, 0.85));
+  /* the flat mark */
+  --mark-1: light-dark(#6ea2f6, #a9cdff);
+  --mark-2: light-dark(#2f6fde, #6ea8fe);
+  --mark-3: light-dark(#e56420, #f47b37);
+
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-settle: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+
+*, *::before, *::after { box-sizing: border-box }
+html { -webkit-text-size-adjust: 100% }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 420 15px/1.55 var(--sans);
+  font-feature-settings: "cv11", "ss03", "calt";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+img, svg { display: block }
+[hidden] { display: none !important }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
+[tabindex="-1"]:focus { outline: none }
+.skip { position: fixed; top: -150%; left: 12px; z-index: 50; padding: 8px 14px; border-radius: 999px; background: var(--panel); color: var(--ink) }
+.skip:focus { top: 12px }
+
+/* spaced uppercase label */
+.label {
+  font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--dim);
+}
+/* monospace role code */
+.code {
+  font-family: var(--mono); font-size: 12px; line-height: 1; font-weight: 500;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim);
+}
+
+/* pills: solid blue with dark text for the one primary action, outlined for the rest */
+.pill {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 34px; padding: 0 16px; border-radius: 999px;
+  font: 600 13px/1 var(--sans); color: var(--ink); background: transparent;
+  border: 1px solid var(--line-2); cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: transform 0.18s var(--ease-settle), box-shadow 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+.pill:hover { border-color: var(--dim) }
+.pill--primary {
+  color: var(--on-blue); background: var(--blue); border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 2px 0 var(--blue-lo);
+}
+.pill--primary:hover { transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 3px 0 var(--blue-lo); border-color: transparent }
+.pill--primary:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 1px 0 var(--blue-lo) }
+.pill--sm { height: 28px; padding: 0 12px; font-size: 12px }
+
+/* the lockup and flat mark, drawn inline so they follow the theme */
+.lockup path[fill="#a9cdff"], .sf-mark .l1 { fill: var(--mark-1) }
+.lockup path[fill="#6ea8fe"], .sf-mark .l2 { fill: var(--mark-2) }
+.lockup path[fill="#f47b37"], .sf-mark .l3 { fill: var(--mark-3) }
+.lockup g[fill="#f47b37"] { fill: var(--sunset) }
+.lockup g[fill="#ebebf0"] { fill: var(--ink) }
+/* hover: the stack opens by a pixel and the light comes up */
+.lockup > path { transition: transform 0.32s var(--ease-settle), filter 0.32s var(--ease-out); transform-box: fill-box }
+a:hover > .lockup > path:nth-of-type(1) { transform: translateY(-1.25px) }
+a:hover > .lockup > path:nth-of-type(3) { transform: translateY(1.25px); filter: brightness(1.18) }
+
+/* the theme button: a half-filled disc */
+.theme {
+  display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--dim); cursor: pointer;
+}
+.theme:hover { color: var(--ink); border-color: var(--line-2) }
+
+@media (prefers-reduced-motion: reduce) {
+  .pill, .lockup > path { transition: none }
+}
