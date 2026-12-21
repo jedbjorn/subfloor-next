@@ -204,7 +204,7 @@
       {#if serve.access.operators || serve.device.server}
         <div class="operators" aria-label="Operator devices">
           <h3>Devices tagged tag:sf-operator</h3>
-          {#if !serve.access.operators}<small>No access until <code>./scripts/subfloor cli tailnet</code> turns it on.</small>{/if}
+          {#if !serve.access.operators}<small>No access until <code>./scripts/subfloor cli tailnet --operators</code> turns it on.</small>{/if}
           {#each serve.operators ?? [] as device (device.name)}
             <p class="row"><span class="grow">{device.name}</span><span class={device.online ? 'good' : 'dim'}>{device.online ? 'Online' : 'Offline'}</span></p>
           {:else}

@@ -13,6 +13,8 @@
 //! unpaired route refuses every visit, so a failure leaves nothing half paired.
 //! Serve uses 443 when it is free, else the first free port from 39443; other
 //! routes stay exactly as they were. `--port N` on a paired server moves it.
+//! `--operators`, `--no-operators`, `--owner` and `--no-owner` on a paired
+//! server change who has access in place: the address, port and route stay.
 use super::{Client, Context, Result, Value, json, request};
 use anyhow::{bail, ensure};
 use std::{
@@ -29,9 +31,13 @@ pub(super) struct Command {
     /// Confirm without asking: give this login full owner access
     #[arg(long, short)]
     yes: bool,
-    /// Your Tailscale login, for a tagged server (listed to pick from when left out)
-    #[arg(long, value_name = "LOGIN", conflicts_with = "off")]
+    /// Your Tailscale login, for a tagged server (listed to pick from when left out).
+    /// On a paired server this sets or replaces the owner login.
+    #[arg(long, value_name = "LOGIN", conflicts_with_all = ["off", "no_owner"])]
     owner: Option<String>,
+    /// Remove the owner login (devices tagged tag:sf-operator then stay the only access)
+    #[arg(long, conflicts_with = "off")]
+    no_owner: bool,
     /// HTTPS port for Serve: 443 when free, else the first free one from 39443.
     /// On a paired server this moves its route to N.
     #[arg(long, value_name = "N", conflicts_with = "off",
@@ -411,8 +417,12 @@ impl Command {
                     .into(),
             )
         };
+        if self.no_owner && pairing && !(tagged && server && operators != Some(false)) {
+            bail!("Without a login, --no-owner needs --operators on a tag:sf-server device.");
+        }
         let mut pick_one = false;
         let login = match (device["login"].as_str(), &named) {
+            _ if self.no_owner && pairing => None,
             _ if misnamed && !(tagged && pairing && !logins.is_empty()) => {
                 bail!("Use your Tailscale login, such as name@example.com.")
             }
@@ -427,7 +437,7 @@ impl Command {
             (None, None)
                 if tagged && (!logins.is_empty() || (server && operators != Some(false))) =>
             {
-                pick_one = !logins.is_empty();
+                pick_one = !logins.is_empty() && !self.no_owner;
                 None
             }
             (None, None) if tagged => return Err(tagged_hint()),
@@ -439,29 +449,101 @@ impl Command {
         // The pairing to post: a new one, or the same one on another port.
         let mut post: Option<(Option<String>, bool)> = None;
         let mut moved_from = None;
+        // Whether this run pairs or moves, so it says which port Subfloor uses.
+        let mut fresh = false;
+        // What an access change reports, one line each.
+        let mut lines: Vec<String> = vec![];
         let chosen = match paired {
-            Some(paired)
-                if paired != host
-                    || login.as_deref() != stored_login
-                    || operators.is_some_and(|o| o != stored_operators) =>
-            {
+            Some(paired) if paired != host => {
                 let owner = who(stored_login, stored_operators);
                 let paired = address(paired, current.unwrap_or(443));
                 bail!(
                     "Already paired: {owner} through {paired}. Run with --off first to change it."
                 )
             }
-            Some(_) => match self.port {
-                Some(p) if Some(p) != current => {
-                    if used.contains(&p) {
-                        bail!("Port {p} already serves something else. Choose another --port.");
+            Some(_) => {
+                let chosen = match self.port {
+                    Some(p) if Some(p) != current => {
+                        if used.contains(&p) {
+                            bail!("Port {p} already serves something else. Choose another --port.");
+                        }
+                        moved_from = current;
+                        fresh = true;
+                        p
                     }
-                    post = Some((stored_login.map(String::from), stored_operators));
-                    moved_from = current;
-                    p
+                    _ => current.unwrap_or(443),
+                };
+                let wanted_login = if self.no_owner {
+                    None
+                } else {
+                    named.clone().or_else(|| stored_login.map(String::from))
+                };
+                let wanted_operators = operators.unwrap_or(stored_operators);
+                let (mut give, mut take) = (vec![], vec![]);
+                let (mut done, mut will) = (vec![], vec![]);
+                if wanted_operators != stored_operators {
+                    let (name, now) = if wanted_operators {
+                        give.push(format!("devices tagged {OPERATOR_TAG}"));
+                        ("Added", "add")
+                    } else {
+                        take.push(format!("devices tagged {OPERATOR_TAG}"));
+                        ("Removed", "remove")
+                    };
+                    done.push(format!("{name} devices tagged {OPERATOR_TAG}."));
+                    will.push(format!("Will {now} devices tagged {OPERATOR_TAG}."));
                 }
-                _ => current.unwrap_or(443),
-            },
+                if wanted_login.as_deref() != stored_login {
+                    if let Some(login) = &wanted_login {
+                        give.push(login.clone());
+                        done.push(format!("Owner login is now {login}."));
+                        will.push(format!("Will make {login} the owner login."));
+                    }
+                    if let Some(old) = stored_login
+                        && wanted_login.is_none()
+                    {
+                        done.push(format!("Removed the owner login {old}."));
+                        will.push(format!("Will remove the owner login {old}."));
+                    }
+                    if let Some(old) = stored_login {
+                        take.push(old.to_owned());
+                    }
+                }
+                if wanted_login.is_none() && !wanted_operators {
+                    bail!("That would leave no access. Use --off to turn remote access off.");
+                }
+                if !done.is_empty() {
+                    let address = address(&host, chosen);
+                    let mut action = String::new();
+                    if !give.is_empty() {
+                        action = format!(
+                            "give {} full owner access through {address}",
+                            give.join(" and ")
+                        );
+                    }
+                    if !take.is_empty() {
+                        let removal = format!("remove access for {}", take.join(" and "));
+                        action = if action.is_empty() {
+                            format!("{removal} through {address}")
+                        } else {
+                            format!("{action} and {removal}")
+                        };
+                    }
+                    if !self.dry_run && !self.yes {
+                        if !terminal {
+                            return Err(choice(format!("Run again with --yes to {action}.")));
+                        }
+                        let question = format!("{}{}", action[..1].to_uppercase(), &action[1..]);
+                        if !ask(&format!("{question}?"))? {
+                            return Err(choice("Stopped. Nothing changed.".into()));
+                        }
+                    }
+                    post = Some((wanted_login, wanted_operators));
+                    lines = if self.dry_run { will } else { done };
+                } else if moved_from.is_some() {
+                    post = Some((stored_login.map(String::from), stored_operators));
+                }
+                chosen
+            }
             None => {
                 // Never pair blind: the port choice needs the current Serve config.
                 ensure!(
@@ -525,12 +607,13 @@ impl Command {
                     _ => {}
                 }
                 post = Some((login, operators));
+                fresh = true;
                 chosen
             }
         };
         let address = address(&host, chosen);
         let will = if self.dry_run { "will use" } else { "uses" };
-        if post.is_some() {
+        if fresh {
             println!("Subfloor {will} HTTPS port {chosen} on this server.");
         }
         let target = serve["route"]
@@ -569,8 +652,10 @@ impl Command {
             if self.dry_run {
                 match moved_from {
                     Some(old) => println!("Will move Subfloor from port {old} to {chosen}."),
-                    None => println!("Will pair {address} with {who}."),
+                    None if fresh => println!("Will pair {address} with {who}."),
+                    None => {}
                 }
+                lines.iter().for_each(|line| println!("{line}"));
             } else {
                 let saved = request(client.post(format!("{base}/connections/serve")).json(
                     &json!({
@@ -587,8 +672,10 @@ impl Command {
                 }
                 match moved_from {
                     Some(old) => println!("Moved Subfloor from port {old} to {chosen}."),
-                    None => println!("Paired {address} with {who}."),
+                    None if fresh => println!("Paired {address} with {who}."),
+                    None => {}
                 }
+                lines.iter().for_each(|line| println!("{line}"));
             }
         }
         if self.dry_run {

@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Tests point this at a fake filesystem root (os-release, Bubblewrap).
 root=${SF_SETUP_ROOT:-}
-usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN] [--port N] [--no-tailscale-operator] [--no-tailnet]'
+usage='Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] [--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]'
 yes=false dry=false desktop=auto tailnet=true operator_user=true
 pair=()
 while (( $# )); do
@@ -24,7 +24,7 @@ while (( $# )); do
         --desktop) desktop=true ;;
         --no-tailnet) tailnet=false ;;
         --no-tailscale-operator) operator_user=false ;;
-        --operators|--no-operators) pair+=("$1") ;;
+        --operators|--no-operators|--no-owner) pair+=("$1") ;;
         --owner|--port)
             (( $# > 1 )) || { echo "$usage" >&2; exit 2; }
             pair+=("$1" "$2"); shift ;;

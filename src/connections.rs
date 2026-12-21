@@ -847,42 +847,43 @@ async fn pair(
         {
             return Err(conflict("That HTTPS port already serves something else."));
         }
-        if let Some(paired) = access.host.clone() {
-            // The same pairing on another port moves it; anything else is a new pairing.
-            let owner = if named { req.login.as_str() } else { LOCAL };
-            if paired != req.host || access.owner != owner || access.operators != req.operators {
-                return Err(conflict("Disable the current pairing first."));
-            }
-            if device().await.host.as_deref() != Some(&req.host) {
-                return Err(conflict(
-                    "Check the signed-in Tailscale device and reload Connections.",
-                ));
-            }
-            return save(
-                &app,
-                Access {
-                    port: (port != 443).then_some(port),
-                    ..access
-                },
-                Some(&paired),
-                true,
-            )
-            .await;
+        // The same address may move to another port or change who has access.
+        let paired = access.host.clone();
+        if let Some(paired) = &paired
+            && *paired != req.host
+        {
+            return Err(conflict("Disable the current pairing first."));
+        }
+        let current = device().await;
+        let owner_now = if named { req.login.as_str() } else { LOCAL };
+        // Only a grant that is new needs this device's say: a move or a removal never does.
+        let (new_owner, new_operators) = match &paired {
+            Some(_) => (
+                named && access.owner != owner_now,
+                req.operators && !access.operators,
+            ),
+            None => (named, req.operators),
+        };
+        if !named && !req.operators {
+            return Err(if paired.is_some() {
+                conflict("Keep at least one way in, or turn remote access off.")
+            } else {
+                conflict("Check the signed-in Tailscale device and reload Connections.")
+            });
         }
         // A tagged device has no user login, so the local owner names one.
-        // Only a tag:sf-server machine may give operator-tagged devices access.
-        let current = device().await;
-        let owner = match current.login.as_deref() {
-            _ if !named => req.operators,
-            Some(login) => login == req.login,
-            None => current.tagged && valid_login(&req.login),
-        };
+        let owner = !new_owner
+            || match current.login.as_deref() {
+                Some(login) => login == req.login,
+                None => current.tagged && valid_login(&req.login),
+            };
         if current.host.as_deref() != Some(&req.host) || !owner {
             return Err(conflict(
                 "Check the signed-in Tailscale device and reload Connections.",
             ));
         }
-        if req.operators && !current.server {
+        // Only a tag:sf-server machine may give operator-tagged devices access.
+        if new_operators && !current.server {
             return Err(conflict(
                 "Add tag:sf-server to this device in Tailscale, then try again.",
             ));
@@ -894,18 +895,18 @@ async fn pair(
         .bind(&req.login)
         .fetch_one(&app.db)
         .await?;
-        if named && collision {
+        if new_owner && collision {
             return Err(conflict(
                 "This Tailscale login already has a separate invitation or membership.",
             ));
         }
         let access = Access {
-            owner: if named { req.login } else { LOCAL.to_owned() },
+            owner: owner_now.to_owned(),
             host: Some(req.host),
             port: (port != 443).then_some(port),
             operators: req.operators,
         };
-        save(&app, access, None, true).await
+        save(&app, access, paired.as_deref(), true).await
     } else {
         if access.host.as_deref() != Some(&req.host) {
             return Err(conflict("The current pairing changed."));

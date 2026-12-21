@@ -25,7 +25,7 @@ DRY = ["Will build the web app and host.", "Will start Subfloor.",
        "Will then pair this server with your tailnet (the questions of cli tailnet).", "Dry run: nothing changed."]
 OPEN = "Open https://box.example.ts.net"
 USAGE = ("Usage: scripts/subfloor setup [--yes] [--dry-run] [--host-only|--desktop] [--operators|--no-operators] "
-         "[--owner LOGIN] [--port N] [--no-tailscale-operator] [--no-tailnet]")
+         "[--owner LOGIN|--no-owner] [--port N] [--no-tailscale-operator] [--no-tailnet]")
 
 
 def tailscale(state="Running", operator=True, serve=None, **me):
@@ -227,6 +227,8 @@ def builds(commands):
     flags = go("--operators", "--owner", "tester@example.com", "--port", "39500")
     assert flags[3][".local/tailnet-calls"] == [
         "cli tailnet --operators --owner tester@example.com --port 39500 --yes"], flags
+    nobody = go("--no-operators", "--no-owner")
+    assert nobody[3][".local/tailnet-calls"] == ["cli tailnet --no-operators --no-owner --yes"], nobody
     # cli tailnet's last line becomes the result line, with its exit code for a choice or root.
     for code, line, out in ((3, "Run again with --operators to give devices tagged tag:sf-operator full owner access "
                                   "through box.example.ts.net, or with --no-operators.", 3),
@@ -686,6 +688,25 @@ def live(it):
         reset()
         user = setup("--yes")
         expect(user, 0, [*ready, it.uses(443), f"Paired {host} with {owner}.", cert, f"Open https://{host}"])
+        it.tailnet("--off")
+        # An already paired server: the same flags change who has access, with the address and port kept.
+        reset()
+        tagged.write_text("tag:sf-server\n")
+        expect(setup("--yes", "--no-operators", "--owner", "second@example.com"), 0,
+               [*ready, it.uses(443), f"Paired {host} with second@example.com.", cert, f"Open https://{host}"])
+        before = served.read_bytes()
+        added = setup("--yes", "--operators")
+        expect(added, 0, [*ready, "Added devices tagged tag:sf-operator.", f"Open https://{host}"])
+        assert json.loads(pairing.read_text()) == {"owner": "second@example.com", "host": host, "operators": True}
+        assert served.read_bytes() == before
+        noop = snapshot()
+        expect(setup("--yes", "--operators"), 0, [*ready, f"Open https://{host}"])
+        assert snapshot() == noop
+        expect(setup("--yes", "--no-owner"), 0, [*ready, "Removed the owner login second@example.com.", f"Open https://{host}"])
+        assert json.loads(pairing.read_text()) == {"owner": "local", "host": host, "operators": True}
+        last = setup("--yes", "--no-operators")
+        expect(last, 1, [*ready, "Issue: That would leave no access. Use --off to turn remote access off."])
+        assert served.read_bytes() == before
         it.tailnet("--off")
         # Tagged without sf-server, one login and several: it names the flag and stops.
         for names in (["tester@example.com"], ["tester@example.com", "second@example.com"]):
