@@ -19,42 +19,42 @@
       "program": "Playwright",
       "pack": "browser",
       "platform": "linux",
-      "version": "1.57.0",
+      "version": "1.66.1",
       "max_size": 1073741824,
       "source": {
         "kind": "playwright",
         "package": "playwright-core",
-        "integrity": "placeholder",
+        "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
         "chrome": "chrome-linux64/chrome",
         "archives": [
           {
             "name": "chromium",
-            "revision": "placeholder",
-            "browser_version": "placeholder",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
             "host": "cdn.playwright.dev",
-            "path": "/dbazure/download/playwright/builds/cft/{browser_version}/linux64/chrome-linux64.zip",
+            "path": "/builds/cft/{browser_version}/linux64/chrome-linux64.zip",
             "dir": "chromium-{revision}",
-            "size": 0,
-            "sha256": "placeholder"
+            "size": 218035902,
+            "sha256": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859"
           },
           {
             "name": "chromium-headless-shell",
-            "revision": "placeholder",
-            "browser_version": "placeholder",
+            "revision": "1260",
+            "browser_version": "161.0.8219.4",
             "host": "cdn.playwright.dev",
-            "path": "/dbazure/download/playwright/builds/cft/{browser_version}/linux64/chrome-headless-shell-linux64.zip",
+            "path": "/builds/cft/{browser_version}/linux64/chrome-headless-shell-linux64.zip",
             "dir": "chromium_headless_shell-{revision}",
-            "size": 0,
-            "sha256": "placeholder"
+            "size": 138014538,
+            "sha256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
           },
           {
             "name": "ffmpeg",
-            "revision": "placeholder",
+            "revision": "1013",
             "host": "cdn.playwright.dev",
             "path": "/dbazure/download/playwright/builds/ffmpeg/{revision}/ffmpeg-linux.zip",
             "dir": "ffmpeg-{revision}",
-            "size": 0,
-            "sha256": "placeholder"
+            "size": 2302701,
+            "sha256": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679"
           }
         ]
       }
