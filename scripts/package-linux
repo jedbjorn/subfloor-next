@@ -43,6 +43,12 @@ trap 'python3 -c "import shutil,sys;shutil.rmtree(sys.argv[1])" "$stage"' EXIT
 base="$stage/$name"
 mkdir -p "$dest" "$base"/{bin,scripts,desktop/icons,web}
 install -m 755 target/release/{subfloord,sf} desktop/target/release/subfloor-desktop "$base/bin/"
+# Panic locations keep the paths rustc saw, the Cargo registry's included.
+home=$(realpath -m "$HOME")
+if [[ $home != / ]] && grep -qaF -- "$home/" "$base"/bin/*; then
+    echo "Issue: The binaries contain this machine's home path: rebuild them with RUSTFLAGS=--remap-path-prefix=$home=/build." >&2
+    exit 1
+fi
 install -m 755 scripts/{sc,subfloor,setup,update,uninstall,install-launcher,subfloor-dev-runner,subfloor-dev-runner.cmd,subfloor-v1-export} "$base/scripts/"
 # The release's version: what the server reports and update compares.
 echo "$SF_VERSION" > "$base/VERSION"

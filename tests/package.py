@@ -119,6 +119,7 @@ def operator_docs(tree, headings):
 def contents(tree):
     version = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.MULTILINE)[1]
     web = tree / "web/dist" / version
+    home = str(Path.home().resolve()).encode() + b"/"
     for path in tree.rglob("*"):
         if path.is_symlink():
             assert path.resolve().is_relative_to(tree) and path.exists(), path
@@ -134,7 +135,10 @@ def contents(tree):
         source = ROOT / relative
         if path.parent == tree / "bin":
             source = ROOT / ("desktop" if path.name == "subfloor-desktop" else "") / "target/release" / path.name
-        assert path.read_bytes() == source.read_bytes(), relative
+        data = path.read_bytes()
+        assert data == source.read_bytes(), relative
+        # Nothing from the machine that packaged it, binaries' panic paths included.
+        assert home == b"//" or home not in data, f"{relative} contains the packaging home path"
     assert (tree / "scripts/install-stop").is_file() and (tree / "scripts/one-install").is_file()
     assert (tree / "docs/site-url.txt").is_file()
     assert (tree / "docs/start.md").is_file()
