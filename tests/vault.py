@@ -4,6 +4,9 @@ import os
 import subprocess
 from datetime import date, timedelta
 
+import vault_redaction
+from vault_redaction import VALUES as REDACTION
+
 LOCKED = "Restore vault.key or reset the vault key and re-enter values."
 # Obviously fake values. None may appear anywhere but the reveal route.
 STASH = "sk-test-stash-7f3a9c1e5d"
@@ -19,7 +22,7 @@ CLI_NEW = "sk-test-cli-rot-8f6d4b2a0c"
 AFTER_RESET = "sk-test-after-reset-0d9c8b"
 DOOMED = "sk-test-cascade-1e2d3c4b"
 VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
-          CLI, CLI_NEW, AFTER_RESET, DOOMED]
+          CLI, CLI_NEW, AFTER_RESET, DOOMED, *REDACTION]
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
          "github", "cloudflare", "custom"}
 
@@ -268,6 +271,8 @@ def check(h, project, fresh):
     sql(f"DELETE FROM projects WHERE id='{other}'")
     assert sql(f"SELECT count(*) FROM vault_entries WHERE id='{doomed['id']}'") == "0"
     print("✓ Project deletion cascades to its entries", flush=True)
+
+    vault_redaction.check(h, project, key)
 
     h.stop()
     log = (h.state.parent / "daemon.log").read_text(errors="replace")

@@ -148,6 +148,8 @@ Values are sealed with a key file, `vault.key` in the state directory (or `SF_VA
 
 The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. In this release nothing reads the integrated keys yet: OpenCode and the GitHub integration start using them in a later update.
 
+**Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records an agent writes through `sf`. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
+
 ## Appearance and motion
 
 For light mode, choose **Settings → General → Appearance → App theme → Light**, then **Save preferences**. Choose **Dark** or **System** the same way. The setting follows your account across projects on this server.

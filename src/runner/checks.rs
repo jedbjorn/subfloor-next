@@ -25,7 +25,7 @@ pub(super) struct Execution {
 
 impl Execution {
     pub fn report(self) -> (bool, String) {
-        (self.passed, self.log)
+        (self.passed, crate::vault::scrub::scrub_owned(self.log))
     }
 }
 
@@ -190,7 +190,7 @@ pub(crate) async fn run<F: Future<Output = Result<(bool, String)>> + Send>(
                     error.to_string()
                 }
             };
-            let output = output.replace('\0', "�");
+            let output = crate::vault::scrub::scrub_owned(output.replace('\0', "�"));
             log.push_str(&format!("\n{label}\n"));
             log.push_str(&output[..output.floor_char_boundary(limit.min(output.len()))]);
             if output.len() > limit {

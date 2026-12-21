@@ -287,6 +287,20 @@ pub async fn submit(
     Ok(Json(json!({"id":id,"status":state})))
 }
 
+// The model wrote these fields. The recorded copy never carries a vault value.
+fn redact(mut fields: Vec<Field>) -> Vec<Field> {
+    use crate::vault::scrub::scrub_owned as clean;
+    for f in &mut fields {
+        f.header = clean(std::mem::take(&mut f.header));
+        f.question = clean(std::mem::take(&mut f.question));
+        for o in &mut f.options {
+            o.label = clean(std::mem::take(&mut o.label));
+            o.description = clean(std::mem::take(&mut o.description));
+        }
+    }
+    fields
+}
+
 pub type Pending<'a> = Pin<Box<dyn Future<Output = Result<Reply>> + Send + 'a>>;
 
 pub async fn open<'a>(
@@ -307,6 +321,7 @@ pub async fn open<'a>(
     }
     let inbox = job.inbox.as_ref().unwrap();
     let grant = inbox.questions.as_ref().unwrap();
+    let fields = redact(fields);
     let now = Instant::now();
     let mut tx = inbox.app.db.begin().await?;
     // Serialize opening with a simultaneous steer, cancellation or grant change.
