@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Opt-in LIVE smoke test: the real Subfloor daemon driving the real OpenCode CLI.
 
-OpenCode is opt-in in Subfloor: SF_OPENCODE names the executable and a hand-written, private
-`profiles/local/opencode/account.json` carries the provider, base URL, key and model list
-(see docs/models.md "Configure OpenCode"). This script starts a disposable trial server,
-writes that file into the TRIAL's state only, runs a few small turns against the provider you
-supply and deletes everything afterwards. It never reads your own OpenCode configuration.
+OpenCode is opt-in in Subfloor: SF_OPENCODE names the executable and the server owner's token
+vault holds the provider key and model list (see docs/models.md "Configure OpenCode"). OpenCode
+itself only ever sees a per-run token for the vault key proxy. This script starts a disposable
+trial server, stores the key in the TRIAL's vault through `sf vault add` on stdin, runs a few
+small turns against the provider you supply and deletes everything afterwards. It never reads
+your own OpenCode or Subfloor configuration.
 
 Inputs come only from the environment, never from arguments or files:
     SF_LIVE_OPENCODE_KEY        required. Unset -> prints SKIP and exits 0.
@@ -22,7 +23,7 @@ Inputs come only from the environment, never from arguments or files:
             model" text, and when cached/total token fields are missing from the usage row.
 --fake      exercise this script's control flow against the repository's fake ACP child
             (tests/opencode_acp.py) with a dummy key. No provider and no network are used.
---selftest  only unit-check the account.json writer against the rules in profile.rs.
+--selftest  only unit-check the input rules and the leak scan.
 Exit status: 0 all steps passed (or SKIP), 1 a step failed.
 """
 import argparse
@@ -31,6 +32,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -42,10 +44,13 @@ GENERIC = "Check the manual API, key and model"
 FAKE = {"provider": "demo", "base_url": "http://127.0.0.1:12345/v1", "key": "demo-fixture-private",
         "model": "demo/office-8107"}
 BAD_KEY = "sk-invalid-0000000000000000"
-BAD_FAKE_KEY = "demo-rejected"
+BAD_FAKE_KEY = "demo-rejected-0000"
+# Built-in vault kinds and their canonical bases (src/vault/providers.rs).
+BUILTIN = {"openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com/v1",
+           "deepseek": "https://api.deepseek.com", "ollama-cloud": "https://ollama.com/v1"}
 
 
-# --- account.json rules, mirrored from src/runner/opencode/profile.rs ---------------------
+# --- input rules, mirrored from src/runner/opencode/profile.rs and src/vault ---------------
 def valid_model(identifier):
     provider, slash, model = identifier.partition("/")
     if not slash or len(identifier) > 128 or len(provider) > 32 or not provider:
@@ -76,11 +81,11 @@ def valid_endpoint(raw):
 
 
 def valid_account(provider, base_url, key, models):
-    """Return the first rule broken, or None. `models` are the bare ids, as written in account.json."""
+    """Return the first rule broken, or None. `models` are the bare ids, as stored on the entry."""
     if not valid_endpoint(base_url):
         return "base_url must be https (or http on loopback) without credentials, query or fragment"
-    if not key or len(key) > 8192 or not all(33 <= ord(c) <= 126 for c in key):
-        return "api_key must be 1-8192 printable ASCII characters"
+    if not 8 <= len(key) <= 8192 or not all(33 <= ord(c) <= 126 for c in key):
+        return "the key must be 8-8192 printable ASCII characters"
     if len(provider) > 32 or "/" in provider or not models:
         return "provider must be up to 32 characters without '/', and models must not be empty"
     for name in models:
@@ -89,23 +94,11 @@ def valid_account(provider, base_url, key, models):
     return None
 
 
-def write_account(state, provider, base_url, key, models):
-    """Create or replace account.json: dirs 0700, file 0600, owned by us, single link."""
-    problem = valid_account(provider, base_url, key, models)
-    if problem:
-        raise Fail("refusing to write account.json: " + problem)
-    folder = Path(state) / "profiles" / "local" / "opencode"
-    for path in (folder.parent.parent, folder.parent, folder):
-        path.mkdir(mode=0o700, exist_ok=True)
-        path.chmod(0o700)
-    target = folder / "account.json"
-    staged = folder / ".account.json.new"
-    staged.unlink(missing_ok=True)
-    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        json.dump({"provider": provider, "base_url": base_url, "api_key": key, "models": models}, handle)
-    os.replace(staged, target)  # a rename keeps the link count at 1
-    return target
+def vault_entry(provider, base_url):
+    """`sf vault add` arguments: a built-in kind at its own base, else openai-compatible."""
+    if BUILTIN.get(provider, "").rstrip("/") == base_url.rstrip("/"):
+        return ["--kind", provider]
+    return ["--kind", "openai-compatible", "--alias", provider, "--base-url", base_url]
 
 
 def selftest():
@@ -118,44 +111,32 @@ def selftest():
     for bad in ("http://cloud.example/v1", "https://key@cloud.example", "file:///a", "https://a/{env:key}",
                 "https://a/b?key"):
         assert not valid_endpoint(bad), bad
-    assert valid_account("ollama-cloud", "https://ollama.com/v1", "k", ["gpt-oss:20b"]) is None
-    assert valid_account("ollama-cloud", "https://ollama.com/v1", "", ["gpt-oss:20b"])
-    assert valid_account("ollama-cloud", "https://ollama.com/v1", "k y", ["gpt-oss:20b"])
-    assert valid_account("a/b", "https://ollama.com/v1", "k", ["x"])
-    assert valid_account("demo", "https://ollama.com/v1", "k", [])
+    assert valid_account("ollama-cloud", "https://ollama.com/v1", "k" * 8, ["gpt-oss:20b"]) is None
+    assert valid_account("ollama-cloud", "https://ollama.com/v1", "short", ["gpt-oss:20b"])
+    assert valid_account("ollama-cloud", "https://ollama.com/v1", "key with space", ["gpt-oss:20b"])
+    assert valid_account("a/b", "https://ollama.com/v1", "k" * 8, ["x"])
+    assert valid_account("demo", "https://ollama.com/v1", "k" * 8, [])
+    assert vault_entry("ollama-cloud", "https://ollama.com/v1/") == ["--kind", "ollama-cloud"]
+    assert vault_entry("openai", "https://proxy.example.test/v1")[1] == "openai-compatible"
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        state = Path(tmp) / "s"
-        state.mkdir(mode=0o700)
-        path = write_account(state, "demo", "http://127.0.0.1:1/v1", "secret", ["m"])
-        info = path.lstat()
-        assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
-        assert info.st_uid == os.geteuid() and info.st_nlink == 1
-        for d in (path.parent, path.parent.parent, path.parent.parent.parent):
-            assert stat.S_IMODE(d.stat().st_mode) == 0o700 and d.stat().st_uid == os.geteuid()
-        assert json.loads(path.read_text()) == {"provider": "demo", "base_url": "http://127.0.0.1:1/v1",
-                                                "api_key": "secret", "models": ["m"]}
-        write_account(state, "demo", "http://127.0.0.1:1/v1", "other", ["m"])  # rewrite keeps the rules
-        assert path.lstat().st_nlink == 1 and stat.S_IMODE(path.lstat().st_mode) == 0o600
-        assert not [p for p in path.parent.iterdir() if p.name != "account.json"]
-        (state / "elsewhere").write_text("log: secret leaked")
-        assert leaks("secret", [state], path) == [state / "elsewhere"]
+        state = Path(tmp)
+        (state / "elsewhere").write_text("log: secret-value leaked")
+        assert leaks("secret-value", [state]) == [state / "elsewhere"]
         (state / "elsewhere").write_text("clean")
-        assert leaks("secret", [state], path) == []
-    print("✓ account.json writer matches the rules in profile.rs; leak scan finds a planted key")
+        assert leaks("secret-value", [state]) == []
+    print("✓ Input rules match profile.rs and the vault; leak scan finds a planted key")
 
 
-# --- leak scan: the key may live only in account.json ---------------------------------------
-def leaks(key, roots, allowed):
-    """Paths (not contents) of regular files that contain `key`, other than `allowed`."""
+# --- leak scan: the key may appear in no file at all (the vault stores ciphertext) ----------
+def leaks(key, roots):
+    """Paths (not contents) of regular files that contain `key`."""
     needle = key.encode()
     hits = []
     for top in roots:
         for base, dirs, files in os.walk(top):
             for name in files:
                 path = Path(base, name)
-                if path == allowed:
-                    continue
                 try:
                     if not stat.S_ISREG(path.lstat().st_mode):
                         continue
@@ -229,7 +210,6 @@ def main(args):
     trial = ls.Trial(root, port, directory, extra_env={"SF_OPENCODE": str(binary)}, keep=args.keep,
                      timeout=args.timeout)
     selection = {"provider": "opencode", "workload": "quick", "model": model}
-    account = trial.state / "profiles/local/opencode/account.json"
     S = {}
     began = time.monotonic()
     print(f"Live OpenCode check{' (FAKE ACP child, no provider)' if args.fake else ''}. Checkout {root}, trial port "
@@ -239,18 +219,21 @@ def main(args):
             trial.start()
             return f"trial running on 127.0.0.1:{port} with SF_OPENCODE set"
 
-        def account_file():
-            write_account(trial.state, provider, base_url, key, [bare])
-            info = account.lstat()
-            if stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
-                raise Fail("account.json has the wrong mode or link count")
-            return f"wrote account.json (0600, dirs 0700) in the trial state only, models [{bare}]"
+        def store_key():
+            args_ = ["vault", "add", "Live OpenCode", *vault_entry(provider, base_url), "--models", bare]
+            done = subprocess.run([str(trial.launcher), "trial", "cli", *args_], cwd=trial.root, env=trial.env,
+                                  input=key + "\n", capture_output=True, text=True, timeout=60)
+            if done.returncode or key in done.stdout + done.stderr:
+                raise Abort("sf vault add failed: " + rep.redact(done.stderr.strip()[-300:]))
+            entry = json.loads(done.stdout)
+            S["entry"] = entry["id"]
+            return f"stored the key in the trial vault ({' '.join(vault_entry(provider, base_url)[:2])}) via stdin"
 
         def connections():
             status = trial.api("connections").get("opencode")
             if not status or status.get("status") != "configured":
-                raise Abort(f"OpenCode is {status!r}; the daemon rejected the profile or executable. "
-                            "Check SF_OPENCODE and account.json rules in docs/models.md.")
+                raise Abort(f"OpenCode is {status!r}; the daemon rejected the vault entry or executable. "
+                            "Check SF_OPENCODE and Configure OpenCode in docs/models.md.")
             if model not in status.get("models", []):
                 raise Abort(f"configured models {status.get('models')} do not include {model}")
             return f"opencode configured, models {status['models']}"
@@ -336,15 +319,18 @@ def main(args):
                         found.append("/api/" + path)
                 if key in json.dumps(trial.api("state?project=" + S["pid"])):
                     found.append("/api/state?project")
-                found += [str(p) for p in leaks(key, [trial.state, S["repo"]], account)]
+                found += [str(p) for p in leaks(key, [trial.state, S["repo"]])]
                 if found:
-                    raise Fail("the API key value appears outside account.json in: " + ", ".join(found[:8]))
-                return "the key appears nowhere but account.json (state dir, worktrees, project checkout, API)"
+                    raise Fail("the API key value appears in plain text in: " + ", ".join(found[:8]))
+                return "the key appears in no file or API response (state dir incl. database, worktrees, checkout)"
             return check
 
         def bad_key():
-            write_account(trial.state, provider, base_url, BAD_FAKE_KEY if args.fake else BAD_KEY, [bare])
-            run = trial.run(S["pid"], "ask", "Say hi.", selection)
+            entry = next(e for e in trial.api("vault")["entries"] if e["id"] == S["entry"])
+            trial.api(f"vault/entries/{S['entry']}/rotate",
+                      {"version": entry["version"], "value": BAD_FAKE_KEY if args.fake else BAD_KEY})
+            # The fake child never sees a key: it replays the recorded rejected-key frame.
+            run = trial.run(S["pid"], "ask", "reject the key" if args.fake else "Say hi.", selection)
             if run["status"] == "complete":
                 raise Fail(f"a rejected key still completed: {ls.short(run['answer'])!r}")
             message = ls.failure_message(run)
@@ -355,7 +341,7 @@ def main(args):
             return f"status {run['status']}; user-visible message: {message!r}"
 
         rep.step("1 start trial", start)
-        rep.step("2 write account.json", account_file)
+        rep.step("2 store the key in the vault", store_key)
         rep.step("3 connections", connections)
         rep.step("4 add project", project)
         rep.step("5 ask as DEV", ask)
@@ -367,9 +353,9 @@ def main(args):
             if "follow" in S:
                 rep.step("7b second follow-up resumes the native session", resume)
         rep.step("8 usage recorded", usage)
-        rep.step("9 key stays in account.json only", scan())
+        rep.step("9 key in no plain-text file", scan())
         rep.step("10 rejected key", bad_key)
-        rep.step("11 key still only in account.json", scan())
+        rep.step("11 key still in no plain-text file", scan())
     except Abort:
         pass
     finally:
@@ -390,5 +376,5 @@ if __name__ == "__main__":
     parser.add_argument("--opencode", help="absolute path of the OpenCode executable")
     parser.add_argument("--timeout", type=int, default=240, help="seconds to wait for each run")
     parser.add_argument("--fake", action="store_true", help="use the fake ACP child and a dummy key")
-    parser.add_argument("--selftest", action="store_true", help="unit-check the account.json writer and exit")
+    parser.add_argument("--selftest", action="store_true", help="unit-check the input rules and exit")
     sys.exit(ls.run_script(main, parser.parse_args()))
