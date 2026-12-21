@@ -145,7 +145,8 @@
         {#if occupied}
           <p class="warn">Choose an empty personal project before inviting anyone or starting work.</p>
         {:else}
-          <p>Pause v1 and keep a backup. Remove secrets from the JSON export.</p>
+          <p>Pause v1, then make the JSON in the Next folder on v1's machine. ADM can walk you through it.</p>
+          <code class="command">./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json</code>
           <div class="row wrap">
             <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}
               onchange={e => {
@@ -267,6 +268,7 @@
   .identity { display: grid; gap: 3px }
   .identity strong { font-size: 14px }
   code { font-size: 12px }
+  .command { display: block; padding: 8px 10px; background: var(--bg); border-radius: 6px; user-select: all }
   input[type=file] { display: none }
   input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
   .choice { padding: 12px 14px; background: var(--bg); border-radius: 8px }
