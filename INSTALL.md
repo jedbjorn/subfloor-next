@@ -11,8 +11,8 @@ It installs missing packages (Tailscale included), builds, starts the server and
 | Flag | Meaning |
 | --- | --- |
 | `--yes` | Confirm the install and the owner login; no questions |
-| `--operators` / `--no-operators` | On a `tag:sf-server` machine, give `tag:sf-operator` devices owner access, or not |
-| `--owner LOGIN` | Give this Tailscale login owner access |
+| `--operators` / `--no-operators` | On a `tag:sf-server` machine, give `tag:sf-operator` devices owner access, or not (on a paired server this adds or removes it) |
+| `--owner LOGIN` / `--no-owner` | Give this Tailscale login owner access (on a paired server this sets or replaces it), or remove the owner login |
 | `--port N` | HTTPS port for Serve (default 443, else the first free one from 39443) |
 | `--no-tailscale-operator` | Don't make this user Tailscale's operator (pairing then needs sudo) |
 | `--no-tailnet` | Skip pairing: the server is reachable on this machine only |
