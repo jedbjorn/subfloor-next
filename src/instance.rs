@@ -89,6 +89,14 @@ mod tests {
         let first = bind(&unique).unwrap();
         assert_eq!(bind(&unique).err().unwrap().to_string(), RUNNING);
         drop(first);
-        bind(&unique).unwrap();
+        // Another test may be between fork and exec with a copy of the
+        // socket; it closes on exec, so the name frees a moment later.
+        let freed = (0..200).any(|_| {
+            bind(&unique).is_ok() || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                false
+            }
+        });
+        assert!(freed);
     }
 }
