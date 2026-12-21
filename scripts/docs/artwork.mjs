@@ -1,39 +1,80 @@
-// Rebuild the README and Open Graph artwork from the landing page's vector mark.
-// Run from the repository root with the locked web dependencies and Chromium.
-import { readFileSync } from 'node:fs'
+// Render the README banner and the Open Graph card from the site's own mark geometry and tokens.
+// Run from the repository root with the locked web dependencies and Chromium:
+//   node scripts/docs/artwork.mjs
+// Writes docs/brand/readme-banner.png (1280 × 640 at 2x) and scripts/docs/share.png (1200 × 630).
+// One composition rule: a sunset datum crosses the piece and the mark stands on it, its lit slab
+// on the line; the field above is the room, the field below is under the floor.
+import { readFileSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { stackArt } from './stack.mjs'
 
 const root = new URL('../../', import.meta.url)
-const { chromium } = createRequire(new URL('web/package.json', root))('playwright-core')
+const require = createRequire(new URL('web/package.json', root))
+const { chromium } = require('playwright-core')
+const M = createRequire(import.meta.url)('./mark3d.js')
+const read = path => readFileSync(new URL(path, root))
+const uri = (path, type) => `data:${type};base64,${read(path).toString('base64')}`
+
+const mark = 'data:image/svg+xml;base64,' + Buffer.from(M.svg({ viewBox: '-32 -32 64 64', id: 'dd', stroke: 0.22 })).toString('base64')
+const wordmark = uri('scripts/docs/brand/wordmark.svg', 'image/svg+xml')
+const lockup = uri('scripts/docs/brand/lockup.svg', 'image/svg+xml')
+const fonts = [['Inter', 'inter'], ['JetBrains Mono', 'jetbrains-mono']].map(([family, name]) =>
+  `@font-face { font-family: "${family}"; font-weight: 100 900; src: url(${uri(`web/node_modules/@fontsource-variable/${name}/files/${name}-latin-wght-normal.woff2`, 'font/woff2')}) }`).join('\n')
+const tokens = read('scripts/docs/tokens.css').toString()
+
+// --s is one mark unit in px, --cx the mark's centre; the datum passes 14 units below the centre.
+const page = (w, h, vars, style, body) => `<!doctype html><html data-theme="dark"><meta charset="utf-8"><style>
+${fonts}
+${tokens}
+html, body { margin: 0; width: ${w}px; height: ${h}px; overflow: hidden }
+.stage { position: relative; width: ${w}px; height: ${h}px; overflow: hidden; background: var(--bg); color: var(--ink); ${vars} }
+.stage > * { position: absolute; margin: 0 }
+.under { left: 0; right: 0; bottom: 0; top: var(--datum); background: var(--canvas) }
+.line { left: 0; right: 0; top: calc(var(--datum) - 1px); height: 2px; background: var(--sunset) }
+.mk { width: calc(64 * var(--s)); height: calc(64 * var(--s)); left: calc(var(--cx) - 32 * var(--s)); top: calc(var(--datum) - 46 * var(--s)) }
+${style}
+</style><div class="stage"><div class="under"></div><div class="line"></div><img class="mk" src="${mark}" alt="">${body}</div></html>`
+
+const pieces = [
+  {
+    out: 'docs/brand/readme-banner.png', w: 1280, h: 640, scale: 2,
+    html: page(1280, 640, '--datum: 338px; --s: 5.7px; --cx: 640px;', `
+      .word { left: 50%; top: 452px; height: 58px; transform: translateX(-50%) }
+      .tag { left: 0; right: 0; top: 546px; text-align: center; font-size: 21px; color: var(--dim); letter-spacing: -0.005em }
+      .c { top: 40px } .c.l { left: 48px } .c.r { right: 48px }`, `
+      <img class="word" src="${wordmark}" alt="">
+      <p class="tag">A team of coding agents, on your own machines.</p>
+      <span class="label c l">Second generation</span>
+      <span class="label c r">Self-hosted</span>`),
+  },
+  {
+    out: 'scripts/docs/share.png', w: 1200, h: 630, scale: 1,
+    html: page(1200, 630, '--datum: 430px; --s: 7.9px; --cx: 902px;', `
+      .lock { left: 72px; top: 62px; height: 34px }
+      h1 { left: 72px; top: 168px; width: 560px; font-size: 62px; line-height: 1.03; letter-spacing: -0.034em; font-weight: 640 }
+      .sub { left: 72px; top: 468px; width: 540px; font-size: 22px; line-height: 1.4; color: var(--dim) }
+      .cmd { left: 72px; top: 554px; font: 500 17px/1 var(--mono); color: var(--ink) }
+      .cmd span { color: var(--sunset-text); margin-right: 12px }`, `
+      <img class="lock" src="${lockup}" alt="">
+      <h1>A team of coding agents, on your own machines.</h1>
+      <p class="sub">Roles. Sprints. Verification.</p>
+      <div class="cmd"><span>$</span>./scripts/subfloor setup</div>`),
+  },
+]
+
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
   args: ['--disable-dev-shm-usage', '--disable-gpu'] })
 try {
-  const page = await browser.newPage({ reducedMotion: 'reduce' })
-  const fonts = ['inter', 'jetbrains-mono'].map((name, i) => {
-    const bytes = readFileSync(new URL('web/node_modules/@fontsource-variable/' + name + '/files/' + name + '-latin-wght-normal.woff2', root))
-    return `@font-face { font-family: ${i ? 'Mono' : 'Inter'}; font-weight: 100 900; src: url(data:font/woff2;base64,${bytes.toString('base64')}) }`
-  })
-  for (const [width, height, output] of [[1600, 478, 'docs/preview/subfloor-next.png'], [1200, 630, 'scripts/docs/share.png']]) {
-    const wide = width === 1600
-    await page.setViewportSize({ width, height })
-    await page.setContent(`<!doctype html><meta charset="utf-8"><style>
-      ${fonts.join('')}
-      body { display: flex; align-items: center; margin: 0; height: 100vh; background: radial-gradient(ellipse 52% 140% at 75% 47%,#0b214e 0%, #070b14 86%); overflow: hidden; color:#f6f9ff; font-family: Inter }
-      main { margin-left:${wide ? 103 : 70}px; position: relative; z-index: 1 }
-      h1 { font-weight:680; letter-spacing:-.068em; font-size:${wide ? 112 : 83}px; line-height:1.04; margin:0 0 25px -.045em }
-      span { font-weight:480; color:#8dbfff }
-      p { font-size:${wide ? 39 : 30}px; margin:0; color:#c7d7ee; line-height:1.2; letter-spacing:-.035em }
-      small { display:flex; align-items:center; gap:20px; font:500 ${wide ? 21 : 18}px Mono; margin-top:42px; color:#88b9ff }
-      small b { font-size: .84em; color:#476fb5 }
-      svg { position:absolute; width:${wide ? 708 : 635}px; left:${wide ? 864 : 578}px; overflow:visible }
-    </style>
-    <main><h1>Subfloor <span>Next</span></h1><p>Your coding team, on your server.</p>
-    <small>Codex <b>·</b> Claude Code <b>·</b> OpenCode</small></main>
-    ${stackArt()}`)
-    await page.evaluate(() => document.fonts.ready)
-    await page.screenshot({ path: fileURLToPath(new URL(output, root)) })
+  for (const { out, w, h, scale, html } of pieces) {
+    const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale })
+    const tab = await context.newPage()
+    await tab.setContent(html)
+    await tab.evaluate(() => document.fonts.ready)
+    const path = fileURLToPath(new URL(out, root))
+    mkdirSync(fileURLToPath(new URL('.', new URL(out, root))), { recursive: true })
+    await tab.screenshot({ path })
+    await context.close()
+    console.log('Wrote', out)
   }
 } finally {
   await browser.close()

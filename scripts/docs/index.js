@@ -9,6 +9,7 @@
   var seen = false
   try { seen = sessionStorage.getItem('sf-arrived') === '1'; sessionStorage.setItem('sf-arrived', '1') } catch (e) {}
   var host = document.getElementById('mark')
+  host.dataset.intro = seen || SubfloorMotion.reduced ? 'skipped' : 'played'
   var mark = SubfloorMotion.turntable(host, {
     idle: 'sway',
     intro: !seen,

@@ -101,7 +101,7 @@ footer nav a:hover { color: var(--ink) }
   .wrap { width: calc(100% - 64px) }
   .hero, .install { grid-template-columns: minmax(0, 1fr) 360px }
   .hero { min-height: 400px }
-  .mark { width: 440px; height: 440px; right: -40px; bottom: calc(-440px * 0.325) }
+  .mark { width: 440px; height: 440px; right: -24px; bottom: calc(-440px * 0.325) }
   .layers .grid { gap: 16px }
   .layer { padding: 22px 22px 24px }
   .steps { grid-template-columns: 1fr 1fr; border-top: 0 }
@@ -110,7 +110,7 @@ footer nav a:hover { color: var(--ink) }
   .top nav .wide { display: none }
 }
 @media (max-width: 860px) {
-  .hero, .install { grid-template-columns: 1fr }
+  .hero, .install { grid-template-columns: minmax(0, 1fr) }
   .hero { min-height: 0; padding-top: 40px }
   .hero .txt { padding-bottom: 36px }
   .stagebox { height: 300px }
@@ -134,4 +134,7 @@ footer nav a:hover { color: var(--ink) }
 }
 @media (max-width: 380px) {
   .top nav .mid { display: none }
+  .cmd { font-size: 13px; padding-left: 12px; height: 50px }
+  .cmd .p { margin-right: 8px }
+  .cmd button { margin-left: 10px }
 }
