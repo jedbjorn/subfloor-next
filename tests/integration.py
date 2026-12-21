@@ -770,6 +770,7 @@ def pair_serve():
     pair_pick()
     pair_beside()
     pair_operators()
+    pair_access()
     tunnel_ports()
 
 
@@ -897,7 +898,9 @@ def pair_tagged():
         assert tailnet().stdout.splitlines()==[f"Open https://{HOST}"]
         assert tailnet("--owner",OWNER).stdout.splitlines()==[f"Open https://{HOST}"]
         other=tailnet("--owner","other@example.test","--yes")
-        assert other.returncode!=0 and f"Already paired: {OWNER} through {HOST}. Run with --off first" in other.stderr,other
+        assert other.returncode==0 and other.stdout.splitlines()==["Owner login is now other@example.test.",
+            f"Open https://{HOST}"],other
+        request("state",remote=OWNER,status=403)
         assert visit()[0]==403
         off=tailnet("--off")
         assert off.returncode==0 and off.stdout.splitlines()==["Remote access is off.",
@@ -1151,8 +1154,8 @@ def pair_operators():
         assert refused(owner(laptop)) and refused(visit("/",laptop))
         nodes.write_text(json.dumps(fleet))
         assert tailnet().stdout.splitlines()==[f"Open https://{HOST}"]
-        kept=tailnet("--no-operators")
-        assert kept.returncode!=0 and f"Already paired: devices tagged tag:sf-operator through {HOST}. Run with --off first" in kept.stderr,kept
+        kept=tailnet("--no-operators","--yes")
+        assert kept.returncode==1 and kept.stderr.strip()=="Error: That would leave no access. Use --off to turn remote access off.",kept
         # --off removes it.
         off=tailnet("--off")
         assert off.returncode==0 and not (state/"serve.json").exists(),off
@@ -1196,6 +1199,148 @@ def pair_operators():
         (state/"fixture-logins").unlink(missing_ok=True)
         (state/"fixture-serve").unlink(missing_ok=True)
     print("✓ Operator-tagged devices are the owner only on a tag:sf-server pairing; others, forgeries and failed lookups are refused",flush=True)
+
+
+def watching(ip=None,login=None):
+    """An open events socket as a tailnet visitor, by operator-device address or by login."""
+    import base64
+    sock=socket.create_connection(("127.0.0.1",proxy_port()),timeout=5)
+    lines=["GET /api/events HTTP/1.1",f"Host: {HOST}",f"X-Forwarded-Host: {HOST}","X-Forwarded-Proto: https",
+           "Connection: Upgrade","Upgrade: websocket","Sec-WebSocket-Version: 13",
+           "Sec-WebSocket-Key: "+base64.b64encode(os.urandom(16)).decode()]
+    if ip:
+        lines.append(f"X-Forwarded-For: {ip}")
+    if login:
+        lines.append(f"Tailscale-User-Login: {login}")
+    sock.sendall(("\r\n".join(lines)+"\r\n\r\n").encode())
+    head=b""
+    while b"\r\n\r\n" not in head:
+        head+=sock.recv(1)
+    assert head.startswith(b"HTTP/1.1 101"),head
+    return sock
+
+
+def cut(sock):
+    """Whether the server ends this socket now, saying why."""
+    seen=b""
+    try:
+        while True:
+            more=sock.recv(4096)
+            if not more:
+                break
+            seen+=more
+    except socket.timeout:
+        return False
+    finally:
+        sock.close()
+    return b"access-changed" in seen
+
+
+def pair_access():
+    # On a paired server the access flags change who gets in, in place: the
+    # address, the port and the Serve route stay exactly as they were.
+    tagged,nodes,served=state/"fixture-tagged",state/"fixture-nodes",state/"fixture-serve"
+    laptop="100.64.0.7"
+    other="second@example.com"
+    nodes.write_text(json.dumps({laptop:{"name":"laptop","tags":["tag:sf-operator"]}}))
+    tagged.write_text("tag:sf-server")
+    op="devices tagged tag:sf-operator"
+    owner=lambda ip: visit("/api/state",ip)
+    saved=lambda: json.loads((state/"serve.json").read_text())
+    opened=f"Open https://{HOST}"
+
+    def steady(result,lines):
+        assert result.returncode==0 and result.stdout.splitlines()==lines,result
+        assert served.read_text()==route and saved().get("host")==HOST and "port" not in saved(),result
+
+    def unchanged(result,code,line):
+        assert result.returncode==code and result.stderr.strip().splitlines()==["Error: "+line],result
+        assert served.read_text()==route and saved()==record and request("connections")["serve"]["access"]==record
+
+    try:
+        paired=tailnet("--no-operators","--owner",OWNER,"--yes")
+        assert paired.returncode==0,paired
+        route,record=served.read_text(),saved()
+        assert record=={"owner":OWNER,"host":HOST}
+        assert visit("/api/state",laptop)[0]==403
+        # Without a terminal a change needs --yes; nothing is guessed or applied.
+        unchanged(tailnet("--operators"),3,f"Run again with --yes to give {op} full owner access through {HOST}.")
+        assert visit("/api/state",laptop)[0]==403
+        # Operators are added without a restart; the login keeps working.
+        mine=watching(login=OWNER)
+        added=tailnet("--operators","--yes")
+        steady(added,["Added "+op+".",opened])
+        assert saved()=={"owner":OWNER,"host":HOST,"operators":True}
+        assert request("connections")["serve"]["access"]==saved()
+        assert json.loads(owner(laptop)[2])["is_owner"] and request("state",remote=OWNER)["user"]==OWNER
+        assert cut(mine),"a visitor's open socket ends when the pairing changes"
+        route,record=served.read_text(),saved()
+        # The same flags again change nothing and say nothing extra.
+        steady(tailnet("--operators","--yes"),[opened])
+        steady(tailnet("--owner",OWNER),[opened])
+        # Removing the owner login keeps the operator devices.
+        steady(tailnet("--no-owner","--yes"),[f"Removed the owner login {OWNER}.",opened])
+        route,record=served.read_text(),saved()
+        assert record=={"owner":"local","host":HOST,"operators":True}
+        request("state",remote=OWNER,status=403)
+        assert json.loads(owner(laptop)[2])["is_owner"]
+        # The last way in is never removed: one line points at --off.
+        unchanged(tailnet("--no-operators","--yes"),1,"That would leave no access. Use --off to turn remote access off.")
+        assert json.loads(owner(laptop)[2])["is_owner"]
+        # A login is set again, replaced, and the old one is refused on its next request.
+        steady(tailnet("--owner",OWNER,"--yes"),[f"Owner login is now {OWNER}.",opened])
+        assert request("state",remote=OWNER)["user"]==OWNER
+        route=served.read_text()
+        old=watching(login=OWNER)
+        device=watching(ip=laptop)
+        swapped=tailnet("--owner",other,"--yes")
+        steady(swapped,[f"Owner login is now {other}.",opened])
+        assert saved()=={"owner":other,"host":HOST,"operators":True}
+        assert cut(old) and cut(device)
+        request("state",remote=OWNER,status=403)
+        assert request("state",remote=other)["user"]==other
+        # Checks stay: a bad login, a missing tag and a refused question change nothing.
+        route,record=served.read_text(),saved()
+        bad=tailnet("--owner","not a login","--yes")
+        assert bad.returncode!=0 and "Use your Tailscale login" in bad.stderr and saved()==record,bad
+        tagged.write_text("tag:example")
+        unchanged(tailnet("--operators","--yes"),1,"Add tag:sf-server to this device in Tailscale, then run this again.")
+        tagged.write_text("tag:sf-server")
+        # At a terminal one question says exactly what changes.
+        declined=typed("n\n","--no-operators")
+        assert declined.returncode==3 and declined.stdout==f"Remove access for {op} through {HOST}? [y/N] ",declined
+        assert saved()==record and served.read_text()==route
+        removed=typed("y\n","--no-operators")
+        assert removed.returncode==0 and removed.stdout==(f"Remove access for {op} through {HOST}? [y/N] "
+            f"Removed {op}.\n{opened}\n"),removed
+        assert saved()=={"owner":other,"host":HOST} and served.read_text()==route
+        assert visit("/api/state",laptop)[0]==403
+        unchanged_no_op=tailnet("--no-operators")
+        assert unchanged_no_op.stdout.splitlines()==[opened]
+        both=typed("y\n","--operators","--owner",OWNER)
+        assert both.stdout.startswith(f"Give {op} and {OWNER} full owner access and remove access for {other} through {HOST}? "
+            if False else f"Give {op} and {OWNER} full owner access through {HOST} and remove access for {other}? [y/N] "),both
+        assert both.returncode==0 and both.stdout.endswith(f"[y/N] Added {op}.\nOwner login is now {OWNER}.\n{opened}\n"),both
+        # setup passes the same flags to the same code.
+        assert tailnet("--off").returncode==0
+        # The address and port of a pairing on its own port stay through every change.
+        served.unlink(missing_ok=True)
+        on=tailnet("--operators","--no-owner","--port","39460")
+        assert on.returncode==0 and on.stdout.splitlines()[:2]==[uses(39460),f"Paired {HOST}:39460 with {op}."],on
+        route=served.read_text()
+        step=tailnet("--owner",OWNER,"--yes")
+        assert step.stdout.splitlines()==[f"Owner login is now {OWNER}.",f"Open https://{HOST}:39460"],step
+        assert saved()=={"owner":OWNER,"host":HOST,"port":39460,"operators":True} and served.read_text()==route
+        step=tailnet("--no-operators","--yes")
+        assert step.stdout.splitlines()==[f"Removed {op}.",f"Open https://{HOST}:39460"],step
+        assert saved()=={"owner":OWNER,"host":HOST,"port":39460} and served.read_text()==route
+        assert tailnet("--off").returncode==0
+    finally:
+        tagged.unlink(missing_ok=True)
+        nodes.unlink(missing_ok=True)
+        served.unlink(missing_ok=True)
+        subprocess.run(["scripts/subfloor","cli","tailnet","--off"],env=env,stdin=subprocess.DEVNULL,capture_output=True)
+    print("✓ A paired server changes who has access in place: operators added and removed, the owner login set, replaced and removed, the last way in kept, and removed visitors cut off",flush=True)
 
 
 def tunnel_ports():
