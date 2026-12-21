@@ -5,7 +5,6 @@
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Settings2 from '@lucide/svelte/icons/settings-2'
   import Ellipsis from '@lucide/svelte/icons/ellipsis'
-  import LoaderCircle from '@lucide/svelte/icons/loader-circle'
   import Unplug from '@lucide/svelte/icons/unplug'
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark'
   import { active, type CheckItem } from './api'
@@ -19,6 +18,7 @@
   import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
   import Stack from './Stack.svelte'
+  import { Button, Card, Lockup, NavItem, Working } from './lib/ui'
   import Chats from './Chats.svelte'
   import StartSprint from './StartSprint.svelte'
   import { devSetup } from './devSetup.svelte'
@@ -129,20 +129,16 @@
 
 <div class="shell" style:--search-width={showWorkspace && tabsWidth ? tabsWidth * .618 + 'px' : undefined}>
   <header class={{workspace: showWorkspace}}>
-    <button class="brand row" id="workspace-home" aria-haspopup="dialog" aria-expanded={navigation}
+    <button class="brand sf-hoverable" id="workspace-home" aria-haspopup="dialog" aria-expanded={navigation}
       aria-label={showWorkspace ? 'Switch project, current project ' + ws.project!.name : 'Open navigation'}
       aria-describedby={ws.data?.invitations.length ? 'navigation-status navigation-invitations' : 'navigation-status'}
       title={(showWorkspace ? 'Open navigation · ' + ws.project!.name : 'Open navigation') + ' · ' + levelLabels[drawerLevel]}
       onclick={() => navigation = true}>
-      <span class="mark">
-        <img src="/mark.svg" width="27" height="27" alt=""/>
-        <Badge level={drawerLevel} decorative/>
-      </span>
+      <Lockup size={compact.current ? 23 : 26} idle><Badge level={drawerLevel} decorative/></Lockup>
       <span id="navigation-status" hidden>{levelLabels[drawerLevel]}</span>
-      <span class="brand-label">
-        <span class="product">Subfloor <b>Next</b></span>
-        {#if showWorkspace}<small class="current-name truncate">{ws.project!.name}</small>{/if}
-      </span>
+      {#if showWorkspace}
+        <span class="slash" aria-hidden="true">/</span><span class="current-name truncate">{ws.project!.name}</span>
+      {/if}
       {#if ws.data?.invitations.length}
         <span class="count" aria-hidden="true">{ws.data.invitations.length}</span>
         <span id="navigation-invitations" hidden>{ws.data.invitations.length} pending invitations</span>
@@ -152,20 +148,20 @@
       <nav class={{ condensed: compact.current }} aria-label="Workspace" bind:clientWidth={tabsWidth}>
         {#each compact.current ? primary : visibleTabs as tab}
           {const Icon = $derived(icons[tab])}
-          <button aria-current={ws.route.tab === tab ? 'page' : undefined} onclick={() => navigate(tab)}
+          <NavItem current={ws.route.tab === tab} onclick={() => navigate(tab)}
             aria-describedby={tab === 'Settings' && projectSettings !== 'none' ? 'project-settings-status' : undefined}>
-            <Icon size={15}/>{tab}
+            {#if compact.current}<Icon size={15}/>{/if}{tab}
             {#if tab === 'Settings' && projectSettings !== 'none'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}
             {#if tab === 'Sprints' && liveCount}
               <span class="count" aria-hidden="true">{liveCount}</span>
             {/if}
-          </button>
+          </NavItem>
         {/each}
         {#if compact.current}
           <div class="more" bind:this={moreMenu}>
-            <button class={{ active: !primary.includes(ws.route.tab) }} aria-label="More pages" aria-expanded={more}
+            <NavItem class={{ active: !primary.includes(ws.route.tab) }} aria-label="More pages" aria-expanded={more}
               onclick={() => more = !more}><Ellipsis size={15}/>{primary.includes(ws.route.tab) ? 'More' : ws.route.tab}
-              {#if projectSettings !== 'none' && !primary.includes('Settings') && ws.route.tab !== 'Settings'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}</button>
+              {#if projectSettings !== 'none' && !primary.includes('Settings') && ws.route.tab !== 'Settings'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}</NavItem>
             {#if more}
               <div class="menu">
                 {#each visibleTabs.filter(t => !primary.includes(t)) as tab}
@@ -185,12 +181,12 @@
     {/if}
     <div class="tools row">
       {#if canCheck}
-        <button class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
+        <Button size="sm" class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
-          <MessageCircleQuestionMark size={17}/> Check in
+          <MessageCircleQuestionMark size={15}/> Check in
           {#if questions}<span>{questions}</span>{/if}
-        </button>
+        </Button>
         <span hidden id="question-count">{questions} {questions === 1 ? 'question' : 'questions'}</span>
       {/if}
       {#if ws.data}<Usage showUsage={showWorkspace}/>{/if}
@@ -203,14 +199,14 @@
         <Unplug size={32} class="warn"/>
         <h2>Couldn’t load your workspace</h2>
         <p role="alert">{ws.error}</p>
-        <button class="btn" onclick={() => ws.refresh()}>Try again</button>
+        <Button onclick={() => ws.refresh()}>Try again</Button>
         {#if ws.route.project || ws.route.conversation || ws.route.review || ws.route.output}
-          <button class="btn" onclick={() => ws.switchProject()}>All projects</button>
+          <Button onclick={() => ws.switchProject()}>All projects</Button>
         {/if}
       </div>
     </main>
   {:else if ws.loading || !ws.data}
-    <main class="center"><span class="row dim"><LoaderCircle size={19} class="spin"/> Loading workspace…</span></main>
+    <main class="center"><span class="loading dim" role="status"><Working variant="line"/> Loading workspace…</span></main>
   {:else if ws.route.research && !devOps}
     <Deferred label="Research" load={() => import('./ResearchPage.svelte')}>
       {#snippet children(ResearchPage)}<ResearchPage/>{/snippet}
@@ -225,17 +221,17 @@
         <div class="setup">
           <div class="intro">
             <div class="art"><Stack/></div>
-            <h1>Welcome to Subfloor</h1>
+            <h1 class="t-h2">Welcome to Subfloor</h1>
             <p>New here? The DevOps chat can walk you through setup.</p>
             <div class="accounts row wrap">
-              <button class="btn primary" onclick={() => ws.devOps()}><MessagesSquare size={15}/> Ask DevOps</button>
-              <button class="btn" onclick={() => connections = true}><Server size={15}/> Check connections</button>
+              <Button variant="primary" onclick={() => ws.devOps()}><MessagesSquare size={15}/> Ask DevOps</Button>
+              <Button onclick={() => connections = true}><Server size={15}/> Check connections</Button>
             </div>
           </div>
-          <div class="surface form">
+          <Card class="first-project">
             <h2>Add your first project</h2>
             <ProjectForm/>
-          </div>
+          </Card>
         </div>
       {:else if ws.data.invitations.length}
         <div class="pending">
@@ -363,68 +359,54 @@
     align-items: center;
     gap: 20px;
     padding: 0 var(--gutter);
-    min-height: 55px;
+    height: var(--header-height);
     background: var(--bg);
     border-bottom: 1px solid var(--line);
     position: relative;
     z-index: 4;
   }
   .workspace { grid-template-columns: minmax(0,1fr) max-content minmax(0,1fr) }
+  /* The lockup, NEXT included, then the project after a slash. */
   .brand {
-    white-space: nowrap; gap: 10px; font-size: 17px; font-weight: 640; letter-spacing: -.03em;
-    justify-self: start; justify-content: flex-start; max-width: 100%; height: 45px; border-radius: 8px; text-align: left;
+    justify-self: start; justify-content: flex-start; gap: 0; max-width: 100%; min-width: 0; height: 44px;
+    border-radius: 9px; text-align: left; white-space: nowrap; color: var(--ink);
   }
-  .brand:hover { color: var(--accent) }
-  .brand img { flex: none; display: block }
-  .mark { position: relative; flex: none }
-  .mark :global(.dot) { position: absolute; top: -1px; right: -1px; box-shadow: 0 0 0 2px var(--bg) }
-  .mark :global(.dot.none) { box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 2px var(--bg) }
-  .brand-label { display: grid; min-width: 0; line-height: 1.2 }
-  .product { overflow: hidden; text-overflow: ellipsis }
-  .brand b { font-weight: 440; color: var(--dim) }
-  .current-name { color: var(--dim); font-size: 11px; font-weight: 450; margin-top: 3px; letter-spacing: normal }
-  nav { display: flex; height: 55px; gap: clamp(9px, 1.25vw, 25px); margin: auto; max-width: 100%; overflow-x: auto; scrollbar-width: none }
-  nav button {
-    flex: none; font-size: 11px;
-    text-transform: uppercase;
-    color: var(--dim);
-    letter-spacing: .105em;
-    font-weight: 560;
-    position: relative;
-    padding: 0 3px;
+  .brand :global(.dot) { position: absolute; top: -2px; right: -3px; box-shadow: 0 0 0 2px var(--bg) }
+  .brand :global(.dot.none) { box-shadow: inset 0 0 0 1.5px var(--faint), 0 0 0 2px var(--bg) }
+  .slash { flex: none; color: var(--line-2); font-size: 18px; font-weight: 300; margin: 0 10px 0 12px }
+  .current-name { color: var(--dim); font-size: 14px; font-weight: 500 }
+  .brand:hover .current-name { color: var(--ink) }
+  nav {
+    display: flex; align-items: stretch; height: var(--header-height); gap: clamp(12px, 1.8vw, 26px); margin: auto;
+    max-width: 100%; overflow-x: auto; scrollbar-width: none;
   }
-  nav button:hover, nav button[aria-current], .more > button.active { color: var(--ink) }
-  nav > button[aria-current]::after, .more > button.active::after {
-    content: "";
-    background: var(--accent);
-    height: 2px;
-    position: absolute;
-    inset: auto 0 0;
+  .more > :global(.nav-item.active) { color: var(--ink) }
+  .more > :global(.nav-item.active)::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--blue); border-radius: 2px 2px 0 0;
   }
-  nav button[aria-current] > :global(svg) { color: var(--accent) }
+  nav :global(.nav-item[aria-current] > svg) { color: var(--blue-text) }
   .count {
     flex: none;
     min-width: 16px;
-    padding: 1px 4px;
-    color: var(--accent);
+    padding: 2px 4px;
+    color: var(--blue-text);
     background: var(--selection);
     border-radius: 6px;
-    font: 10px var(--mono);
+    font: 500 10px/1 var(--mono);
+    letter-spacing: 0;
   }
   .tools { grid-column: 2; min-width: 0; gap: 10px; justify-content: flex-end }
   .workspace .tools { grid-column: 3 }
-  .check-in {
-    flex: none; white-space: nowrap; border-radius: 8px; padding: 0 8px; height: 34px;
-    color: var(--soft); font-size: 12.5px; font-weight: 500; gap: 6px;
-  }
-  .check-in:hover { background: var(--hover); color: var(--ink) }
   /* Questions wait on the operator: the amber notification level. */
-  .check-in.waiting { color: var(--amber); background: color-mix(in srgb, var(--amber) 13%, transparent) }
-  .check-in.waiting:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent) }
-  .check-in span {
-    min-width: 17px; padding: 1px 4px; background: var(--amber); color: var(--canvas);
-    border-radius: 6px; font: 600 11px var(--mono);
+  .tools :global(.check-in.waiting) {
+    color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, var(--bg));
+    background: color-mix(in srgb, var(--amber) 13%, var(--bg));
   }
+  .tools :global(.check-in span) {
+    min-width: 17px; padding: 2px 4px; background: var(--amber-fill); color: var(--on-amber);
+    border-radius: 999px; font: 700 11px/1 var(--mono);
+  }
+  .loading { display: inline-flex; align-items: center; gap: 10px; font-size: 13px }
   .pending { width: min(100%,520px); margin: auto }
   .pending p { font-size: 13px; margin: 8px 0 24px; overflow-wrap: anywhere }
   .menu {
@@ -433,12 +415,12 @@
     top: calc(100% + 9px);
     width: min(310px, 92vw);
     padding: 6px;
-    border-radius: 12px;
+    border-radius: var(--card-radius);
     background: var(--raised);
-    border: 1px solid var(--edge);
-    box-shadow: var(--shadow);
+    border: 1px solid var(--line-2);
+    box-shadow: var(--lit), var(--lift-2);
   }
-  .menu button { width: 100%; padding: 9px 10px; justify-content: flex-start; gap: 10px; text-align: left; font-size: 13px; border-radius: 7px }
+  .menu button { width: 100%; padding: 9px 10px; justify-content: flex-start; gap: 10px; text-align: left; font-size: 13px; border-radius: 8px }
   .menu button:hover { background: var(--hover) }
   .welcome { flex: 1; display: flex; overflow: auto; padding: var(--section-gap) var(--gutter) }
   .welcome[hidden] { display: none }
@@ -451,66 +433,55 @@
     align-items: center;
   }
   .intro { text-align: center; padding-bottom: 48px }
-  .accounts { margin-top: 16px; justify-content: center }
+  .accounts { margin-top: 18px; justify-content: center }
   .art { width: min(100%, 340px); margin-inline: auto }
-  .intro h1 { font-size: 28px }
-  .intro p { color: var(--dim); max-width: 335px; margin: 12px auto 0; line-height: 1.65 }
-  .form { padding: clamp(20px, 2.7vw, 32px) }
-  .form h2 { margin-bottom: 22px; font-size: 20px }
-  .empty .btn + .btn { margin-left: 8px }
+  .intro p { color: var(--dim); max-width: 335px; margin: 12px auto 0; line-height: 1.55; font-size: 15px }
+  .setup :global(.first-project) { padding: clamp(20px, 2.7vw, 32px) }
+  .setup :global(.first-project > h2) { margin-bottom: 22px }
+  .empty :global(.btn + .btn) { margin-left: 8px }
   @media (min-width: 781px) and (max-height: 890px) {
-    .form { padding: 22px 26px }
-    .form h2 { margin-bottom: 15px }
-    .form :global(.fields) { gap: 13px }
-    .form :global(.field) { gap: 5px }
+    .setup :global(.first-project) { padding: 22px 26px }
+    .setup :global(.first-project > h2) { margin-bottom: 15px }
+    .setup :global(.fields) { gap: 13px }
+    .setup :global(.field) { gap: 5px }
   }
   @media (max-width: 1530px) {
     .tools { gap: 7px }
   }
-  @media (min-width: 961px) and (max-width: 1530px) {
-    .workspace:has(.count, .check-in.waiting) nav { gap: 6px }
-  }
-  @media (max-width: 1410px) {
-    nav button > :global(svg) { display: none }
-  }
   @media (max-width: 1230px) {
     header { gap: 12px }
-    .workspace .brand b { display: none }
-    nav { gap: 10px }
+    .slash { margin: 0 7px 0 9px }
   }
   @media (max-width: 780px) {
     .setup { grid-template-columns: minmax(0,1fr) }
     .intro { padding: 0 }
-    .intro h1 { font-size: 24px }
     .art { width: 170px; margin: 0 auto }
     .welcome { padding: 14px }
   }
   @media (max-width: 960px) {
-    header, .workspace { grid-template-columns: minmax(0,1fr) max-content; gap: 0 8px }
-    .brand { grid-area: 1 / 1; font-size: 15px; height: 49px; gap: 7px }
-    .brand img { width: 23px; height: 23px }
+    header, .workspace { grid-template-columns: minmax(0,1fr) max-content; gap: 0 8px; height: auto }
+    .brand { grid-area: 1 / 1; height: 49px }
+    .current-name { font-size: 13px }
     .tools, .workspace .tools { grid-area: 1 / 2; justify-self: end }
-    .check-in { height: 36px }
     nav { grid-column: 1 / -1; grid-row: 2; width: 100%; margin: 0; height: 39px; justify-content: space-between; gap: 20px }
-    nav button { font-size: 10px; padding: 0; letter-spacing: .07em }
+    nav :global(.nav-item) { font-size: 10px; padding: 0; letter-spacing: .09em }
     nav .count { display: none }
     .menu { top: calc(100% + 5px); z-index: 1 }
   }
   .condensed { overflow: visible; gap: 6px }
-  .condensed > button, .more { flex: 1 }
+  .condensed > :global(.nav-item), .more { flex: 1 }
   .more { position: relative; display: flex; justify-content: flex-end }
-  .more > button { width: 100% }
+  .more > :global(.nav-item) { width: 100% }
   .more .menu { width: min(222px, 90vw) }
-  .more .menu button { text-transform: none; letter-spacing: normal; font-size: 13px; min-height: 40px }
-  .more .menu button > :global(svg) { display: inline }
-  @media (min-width: 390px) {
-    .condensed button > :global(svg) { display: inline }
+  .more .menu button { min-height: 40px }
+  @media (max-width: 389px) {
+    .condensed :global(.nav-item > svg) { display: none }
   }
   @media (max-width: 460px) {
     .tools { gap: 4px }
-    .check-in { padding-inline: 6px; gap: 5px }
+    .tools :global(.check-in) { padding-inline: 10px; gap: 5px }
   }
   @media (max-width: 359px) {
-    .check-in :global(svg) { display: none }
+    .tools :global(.check-in svg) { display: none }
   }
 </style>
