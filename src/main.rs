@@ -29,6 +29,7 @@ mod planning;
 mod progress;
 mod questions;
 mod report;
+mod research;
 mod runner;
 mod sharing;
 mod skills;
