@@ -291,7 +291,14 @@ impl Interactive {
             .await
             .context("The harness closed before completing the response")?
     }
-    pub async fn finish(mut self) -> Result<()> {
+    pub async fn finish(self) -> Result<()> {
+        let status = self.close().await?;
+        ensure!(status.success(), "The provider exited unsuccessfully");
+        Ok(())
+    }
+    /// Close input and wait for the exit without judging its status. Only for
+    /// adapters that already received the provider's own failure report.
+    pub async fn close(mut self) -> Result<ExitStatus> {
         self.input.take();
         // Keep draining shutdown notifications in case the harness emits
         // more than one channel's worth before flushing the transcript.
@@ -303,11 +310,11 @@ impl Interactive {
                 }
             }
         };
-        let status = tokio::time::timeout(std::time::Duration::from_secs(8), stop)
-            .await
-            .context("Provider did not finish closing the session")??;
-        ensure!(status.success(), "The provider exited unsuccessfully");
-        Ok(())
+        Ok(
+            tokio::time::timeout(std::time::Duration::from_secs(8), stop)
+                .await
+                .context("Provider did not finish closing the session")??,
+        )
     }
 }
 impl Drop for Interactive {
