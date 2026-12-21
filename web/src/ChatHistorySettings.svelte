@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Card, Status } from './lib/ui'
   import History from '@lucide/svelte/icons/history'
   import { api, historyStats, message } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -24,7 +24,7 @@
   }
 </script>
 
-<section class="surface history-settings">
+<Card as="section" class="history-settings">
   <h2 class="row"><History size={18} class="accent"/> Chat history</h2>
   <label class="row wrap">
     <span class="grow">History budget</span>
@@ -66,10 +66,10 @@
   {:else}
     <p class="small dim">Select a chat to inspect its last dispatch here. Individual turn details also show history and compaction.</p>
   {/if}
-</section>
+</Card>
 
 <style>
-  .history-settings { display: grid; gap: 12px; padding: var(--panel-padding) }
+  :global(.history-settings) { display: grid; gap: 12px; padding: var(--panel-padding) }
   select { width: auto; font-size: 13px; padding: 6px 9px }
   .dispatch { display: grid; gap: 5px; border-top: 1px solid var(--line); padding-top: 12px; font-variant-numeric: tabular-nums }
   progress { width: 100%; height: 7px; accent-color: var(--accent) }

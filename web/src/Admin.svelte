@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Status } from './lib/ui'
+  import { Card, SectionLabel, Status } from './lib/ui'
   import { onMount } from 'svelte'
   import GitBranch from '@lucide/svelte/icons/git-branch'
   import AdminNav from './AdminNav.svelte'
@@ -125,14 +125,14 @@
   {:else if !data}
     <p class="dim" role="status">Reading project files…</p>
   {:else}
-    <section class="summary surface" aria-label="Environment">
+    <Card as="section" class="admin-summary" aria-label="Environment">
       <div>
-        <h2 class="eyebrow">Source checkout</h2>
+        <SectionLabel as="h2">Source checkout</SectionLabel>
         {@render revision(data.checkout)}
         <code class="dim location">{project.path}</code>
       </div>
       <div>
-        <h2 class="eyebrow">Dev target</h2>
+        <SectionLabel as="h2">Dev target</SectionLabel>
         <strong>{data.dev}</strong>
         {#if data.dev.toLowerCase() !== 'local'}
           <small><Status state="warning" label="Remote verification" size="dense" written/></small>
@@ -143,7 +143,7 @@
         {/if}
       </div>
       <div>
-        <h2 class="eyebrow">Your latest edit</h2>
+        <SectionLabel as="h2">Your latest edit</SectionLabel>
         {#if latest}
           <span class="row wrap"><strong class="kind">{latest.kind}</strong><RunStatus status={latest.status}/></span>
           <small class="dim">
@@ -153,9 +153,9 @@
           <span class="dim">No builds or sprints yet</span>
         {/if}
       </div>
-    </section>
+    </Card>
 
-    <section class="surface list" aria-label="Project inventory" aria-busy={busy}>
+    <Card as="section" class="admin-list" aria-label="Project inventory" aria-busy={busy}>
       <div class="scope small dim">
         {#if view === 'Worktrees'}
           Your conversation worktrees and the last build or sprint in each.
@@ -181,7 +181,7 @@
           {/if}
         </div>
       {:else if view === 'Worktrees'}
-        <div class="tree columns eyebrow" aria-hidden="true"><span>Conversation</span><span>Git revision</span><span>Latest run</span></div>
+        <div class="tree columns" aria-hidden="true"><SectionLabel>Conversation</SectionLabel><SectionLabel>Git revision</SectionLabel><SectionLabel>Latest run</SectionLabel></div>
         {#each trees.slice(0, limit) as tree (tree.id)}
           <article class="tree entry">
             <div class="title">
@@ -200,10 +200,10 @@
           </article>
         {/each}
       {:else}
-        <div class={['declaration', 'columns', 'eyebrow', { dependency: view === 'Dependencies' }]} aria-hidden="true">
-          <span>{view === 'Dependencies' ? 'Package' : 'Name'}</span>
-          {#if view === 'Dependencies'}<span>Requested</span>{/if}
-          <span>Group</span><span>Source</span>
+        <div class={['declaration', 'columns', { dependency: view === 'Dependencies' }]} aria-hidden="true">
+          <SectionLabel>{view === 'Dependencies' ? 'Package' : 'Name'}</SectionLabel>
+          {#if view === 'Dependencies'}<SectionLabel>Requested</SectionLabel>{/if}
+          <SectionLabel>Group</SectionLabel><SectionLabel>Source</SectionLabel>
         </div>
         {#each entries.slice(0, limit) as row}
           <div class={['declaration', 'entry', { dependency: view === 'Dependencies' }]}>
@@ -216,20 +216,20 @@
       {#if results > limit}
         <footer><Button onclick={() => limit += batch}>Show more ({results - limit} remaining)</Button></footer>
       {/if}
-    </section>
+    </Card>
   {/if}
 </WorkspacePage>
 
 <style>
-  .summary { display: grid; grid-template-columns: minmax(0,1.35fr) repeat(2,minmax(0,1fr)); margin-bottom: var(--section-gap); font-size: 13px }
-  .summary > div { min-width: 0; padding: var(--panel-padding); display: flex; flex-direction: column; align-items: flex-start; gap: 5px }
-  .summary > div + div { border-left: 1px solid var(--line) }
-  .summary h2 { margin-bottom: 5px }
+  :global(.admin-summary) { display: grid; grid-template-columns: minmax(0,1.35fr) repeat(2,minmax(0,1fr)); margin-bottom: var(--section-gap); font-size: 13px }
+  :global(.admin-summary) > div { min-width: 0; padding: var(--panel-padding); display: flex; flex-direction: column; align-items: flex-start; gap: 5px }
+  :global(.admin-summary) > div + div { border-left: 1px solid var(--line) }
+  :global(.admin-summary) :global(.eyebrow) { margin-bottom: 5px }
   .location { font-size: 11px; display: block; max-width: 100% }
   .kind { text-transform: capitalize }
   .revision { font-size: 13px; max-width: 100% }
   .revision code { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--hover); color: var(--soft) }
-  .list { overflow: hidden }
+  :global(.admin-list) { overflow: hidden }
   .scope { padding: 16px var(--panel-padding) }
   .tree, .declaration { display: grid; align-items: center; gap: 15px; padding: 15px 20px; border-top: 1px solid var(--line) }
   .tree { grid-template-columns: minmax(0,2fr) minmax(0,1.25fr) minmax(0,.8fr) 93px }
@@ -239,16 +239,16 @@
   .run { display: grid; gap: 3px }
   .declaration { font-size: 12px; padding-block: 11px; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1.4fr) }
   .dependency { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, .6fr) minmax(0, 1.4fr) }
-  .columns { padding-block: 9px; font-size: 10px; background: var(--bg) }
+  .columns { padding-block: 9px; background: var(--bg) }
   .entry:hover { background: var(--raised) }
   footer { padding: 14px; text-align: center; border-top: 1px solid var(--line) }
   @media (max-width: 850px) {
-    .summary > div { padding: 14px }
+    :global(.admin-summary) > div { padding: 14px }
   }
   @media (max-width: 680px) {
-    .summary { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 14px }
-    .summary > div:first-child { grid-column: 1/-1; border-bottom: 1px solid var(--line) }
-    .summary > div:nth-child(2) { border-left: none }
+    :global(.admin-summary) { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 14px }
+    :global(.admin-summary) > div:first-child { grid-column: 1/-1; border-bottom: 1px solid var(--line) }
+    :global(.admin-summary) > div:nth-child(2) { border-left: none }
     .scope, .entry { padding-inline: 13px }
     .columns { display: none }
     .tree, .declaration { grid-template-columns: minmax(0, 1fr) auto; gap: 10px }

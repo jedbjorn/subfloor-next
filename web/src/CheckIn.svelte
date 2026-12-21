@@ -5,7 +5,7 @@
   import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem } from './api'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Status } from './lib/ui'
+  import { Card, Status } from './lib/ui'
   import QuestionTime from './QuestionTime.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
@@ -89,7 +89,7 @@
       {/if}
       {#each rows as item (item.id)}
         {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
-        <article class={['surface', { question: !!item.question }]}>
+        <Card as="article" class={['item', { question: !!item.question }]}>
           <div class="row wrap meta small dim">
             <span class="row source">
               {#if item.role === 'OPS'}
@@ -132,7 +132,7 @@
               </button>
             {/if}
           </div>
-        </article>
+        </Card>
       {:else}
         <p class="dim small">{group.empty}</p>
       {/each}
@@ -142,14 +142,14 @@
     <section aria-label="Research">
       <h3 class="row"><Telescope size={16} class="accent"/> Research <span class="mono dim">{running.length}</span></h3>
       {#each running as run (run.id)}
-        <article class="surface">
+        <Card as="article" class="item">
           <h4>{researchTitle(run)}</h4>
           <p class="small dim">{counts(run.counts.searches, run.counts.fetches)}</p>
           <div class="row actions">
             <RunStatus status={run.status} label={statusLabels[run.status]}/>
             <button class="link open" onclick={() => research(run.number)}>Open <ArrowRight size={14}/></button>
           </div>
-        </article>
+        </Card>
       {/each}
     </section>
   {/if}
@@ -167,8 +167,8 @@
   section + section { margin-top: 22px }
   h3 .mono { font-weight: 500; font-size: 12px }
   h3 small { margin-left: auto; font-weight: 400 }
-  article { padding: 12px 14px 6px; position: relative; overflow-wrap: anywhere }
-  article:hover { border-color: var(--edge) }
+  section :global(.item) { padding: 12px 14px 6px; position: relative; overflow-wrap: anywhere }
+  section :global(.item:hover) { border-color: var(--edge) }
   .meta { gap: 3px 7px; font-size: 11.5px }
   .meta .row { gap: 7px }
   .source { align-items: flex-start; margin-right: auto }
@@ -176,10 +176,10 @@
   .meta strong { color: var(--soft); font-size: 12px }
   time { font-variant-numeric: tabular-nums }
   h4 { margin: 6px 0 3px; font-size: 13.5px }
-  .question { border-color: var(--blue-edge) }
-  .question:hover { border-color: var(--accent) }
-  .question h4 { color: var(--dim); font-size: 12px; font-weight: 450 }
-  .question p { font-weight: 500; margin: 5px 0 }
+  section :global(.item.question) { border-color: var(--blue-edge) }
+  section :global(.item.question:hover) { border-color: var(--accent) }
+  section :global(.question h4) { color: var(--dim); font-size: 12px; font-weight: 450 }
+  section :global(.question p) { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
   .link { min-height: 34px }
   .open::after { content: ''; position: absolute; inset: 0; border-radius: 12px }
@@ -189,6 +189,6 @@
   .aside { margin-left: auto; color: var(--dim) }
   @media (max-width: 600px) {
     .link { min-height: 40px }
-    article { padding: 12px 12px 4px }
+    section :global(.item) { padding: 12px 12px 4px }
   }
 </style>
