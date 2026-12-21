@@ -135,8 +135,7 @@ pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
                 let msg = match outcome {
                     Ok(()) => None,
                     Err(e) => Some(
-                        format!("{e:#}")
-                            .replace('\0', "")
+                        crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
                             .chars()
                             .take(2048)
                             .collect::<String>(),

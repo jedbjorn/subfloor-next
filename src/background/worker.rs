@@ -89,6 +89,7 @@ async fn next(app: &App, stop: watch::Receiver<bool>) -> Result<bool> {
     .fetch_optional(&app.db)
     .await?;
     let Some(task) = task else { return Ok(false) };
+    crate::vault::scrub::settle().await;
     app.private_changed(&task.owner_login);
     let mut log = Tail::default();
     let result = timeout(
@@ -141,6 +142,8 @@ impl Tail {
         const LIMIT: usize = 32 * 1024;
         const MARKER: &str = "[earlier output discarded]\n";
         let text = String::from_utf8_lossy(&self.bytes).replace('\0', "�");
+        // Redact before cutting so a value at the cut cannot leave a prefix.
+        let text = crate::vault::scrub::scrub_owned(text);
         if self.truncated || text.len() > LIMIT {
             let start = text.ceil_char_boundary(text.len().saturating_sub(LIMIT - MARKER.len()));
             format!("{MARKER}{}", &text[start..])

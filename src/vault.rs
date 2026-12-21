@@ -4,6 +4,7 @@
 mod crypto;
 pub(crate) mod providers;
 mod routes;
+pub(crate) mod scrub;
 mod store;
 
 pub(crate) use routes::routes;
@@ -139,7 +140,6 @@ impl Vault {
 
     /// Register a callback run after every committed change (a scrubber
     /// rebuilds its needles here). Hooks must not block.
-    #[allow(dead_code)] // Registered by the scrubber slice.
     pub(crate) fn on_change(&self, hook: impl Fn() + Send + Sync + 'static) {
         self.hooks.lock().expect("vault hooks").push(Arc::new(hook));
     }
@@ -231,7 +231,6 @@ impl Vault {
 
     /// Every current value plus previous values still inside their grace
     /// window, for exact-match redaction. Unopenable rows are skipped.
-    #[allow(dead_code)] // Called by the scrubber slice.
     pub(crate) async fn scrub_values(&self) -> Result<Vec<Secret>, Error> {
         let rows = sqlx::query_as::<_, (Uuid, String, i32, Option<Vec<u8>>, Option<Vec<u8>>)>(
             "SELECT id, kind, version, sealed,

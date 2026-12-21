@@ -38,6 +38,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+use crate::vault::scrub::{self, scrub};
+
 pub struct Job {
     pub bot_pr: bool,
     pub mixed: Option<crate::helpers::Grant>,
@@ -165,7 +167,8 @@ impl Progress {
     }
 
     fn stage(&self, message: &str) {
-        let _ = self.channel.try_send(Activity::Stage(message.to_owned()));
+        let message = scrub(message).into_owned();
+        let _ = self.channel.try_send(Activity::Stage(message));
     }
 
     // Providers distinguish public assistant messages from tool events and
@@ -175,6 +178,9 @@ impl Progress {
         if text.is_empty() {
             return;
         }
+        // Redact the whole message first so a value cut by the excerpt limit
+        // cannot survive as an unmatched prefix.
+        let text = scrub(text);
         let mut line = text[..text.floor_char_boundary(2048)].replace('\0', "");
         if text.len() > 2048 {
             line.push('…');
@@ -238,13 +244,22 @@ pub async fn run(
         readings,
         count: AtomicUsize::new(0),
     };
-    tokio::select! {
+    // A value stored or rotated before this run is already in the needle set.
+    scrub::settle().await;
+    let mut out = tokio::select! {
         biased;
         Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
         result = timeout(job.timeout, deliver(job, phase, &progress)) => {
-            result.context("Run timed out. Any edits remain in the conversation workspace")?
+            result.context("Run timed out. Any edits remain in the conversation workspace")??
         }
-    }
+    };
+    // Whatever a provider, check or remote runner returned, nothing readable
+    // reaches the database with a vault value in it. The diff is blocked, not
+    // rewritten, in `deliver`.
+    out.answer = scrub::scrub_owned(out.answer);
+    out.verification = scrub::scrub_owned(out.verification);
+    out.question = out.question.map(scrub::scrub_owned);
+    Ok(out)
 }
 
 async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
@@ -263,7 +278,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         base: String::new(),
         tree: String::new(),
         telemetry: reply.telemetry,
-        answer: reply.answer,
+        answer: scrub::scrub_owned(reply.answer),
         question: crate::questions::finish(job).await?,
         session: (!job.snapshot()).then_some(reply.session),
         compacted: reply.compacted,
@@ -287,7 +302,7 @@ async fn confirm(checkout: &git::Checkout, candidate: &Outcome) -> Result<()> {
 pub(crate) async fn planned_checkout(job: &Job) -> Result<Outcome> {
     let checkout = git::Checkout::prepare(job).await?;
     let tree = checkout.snapshot().await?;
-    let diff = checkout.patch_from(&checkout.base, &tree, false).await?;
+    let diff = clean(checkout.patch_from(&checkout.base, &tree, false).await?)?;
     Ok(Outcome {
         base: checkout.base,
         tree,
@@ -309,10 +324,18 @@ pub async fn confirm_delivery(job: &Job, candidate: &Outcome) -> Result<()> {
 }
 
 pub(crate) async fn review_diff(job: &Job, previous: &str, tree: &str) -> Result<String> {
-    git::Checkout::prepare(job)
-        .await?
-        .patch_from(previous, tree, false)
-        .await
+    clean(
+        git::Checkout::prepare(job)
+            .await?
+            .patch_from(previous, tree, false)
+            .await?,
+    )
+}
+
+// A patch is an artifact: rewriting it would corrupt it. Refuse it instead.
+fn clean(diff: String) -> Result<String> {
+    ensure!(!scrub::contains_secret(&diff), scrub::BLOCKED);
+    Ok(diff)
 }
 
 async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Outcome> {
@@ -420,6 +443,8 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         out.verification = format!("{error}. Inspect the conversation worktree.");
         return Ok(out);
     }
+    // Even with a question pending, a candidate holding a vault value stops here.
+    out.diff = clean(std::mem::take(&mut out.diff))?;
     out.verification = format!("Base commit {}\nCandidate tree {}\n", out.base, out.tree);
     if out.question.is_some() {
         out.verification
@@ -708,7 +733,7 @@ async fn check_dev_mode(
         log.push_str(&format!("\n{}", err.display()));
     }
     // PostgreSQL TEXT cannot contain a NUL code point, even in a setup error.
-    let mut log = log.replace('\0', "�");
+    let mut log = scrub::scrub_owned(log.replace('\0', "�"));
     if isolated {
         if !log.contains(&marker) {
             return Err(checks::Stop::NotStarted

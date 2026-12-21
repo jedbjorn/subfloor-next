@@ -344,13 +344,14 @@ async fn main() -> Result<()> {
     if let Err(e) = markdown::recover(&cfg.state) {
         eprintln!("Markdown storage unavailable: {}", e.kind());
     }
-    vault::init(
+    let vault = vault::init(
         db.clone(),
         cfg.vault_key_file
             .clone()
             .unwrap_or_else(|| cfg.state.join("vault.key")),
     )
     .await?;
+    vault::scrub::install(&vault).await;
     sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(auth::LOCAL)
         .execute(&db)
