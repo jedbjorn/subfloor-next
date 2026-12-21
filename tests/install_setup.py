@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
-        "mkdir", "dirname", "nproc", "uname", "rm", "date"]
+        "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat"]
 HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 
@@ -33,7 +33,7 @@ def tools(**over):
     return {name: body for name, body in found.items() if body is not None}
 
 
-def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0"):
+def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0", prepare=None):
     with tempfile.TemporaryDirectory(prefix="subfloor-setup-") as tmp:
         tmp = Path(tmp)
         tree, bin_dir, root, home = tmp / "tree", tmp / "bin", tmp / "root", tmp / "home"
@@ -57,10 +57,56 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
         env = {"PATH": str(bin_dir), "HOME": str(home), "SF_SETUP_ROOT": str(root), "LC_ALL": "C"}
         if display:
             env["WAYLAND_DISPLAY"] = "wayland-0"
+        if prepare:
+            prepare(tree, home)
         result = subprocess.run(["bash", "scripts/setup", *args], cwd=tree, env=env, text=True,
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
         sudo = (tmp / "sudo.log").read_text() if (tmp / "sudo.log").exists() else ""
         return result.returncode, (result.stdout + result.stderr).splitlines(), sudo
+
+
+def builds(commands):
+    """Stage progress, adopting a hand-built checkout, and the tailnet hint."""
+    real = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
+    commands = {**commands, **real}
+    host = os.uname().nodename
+    address = f"Subfloor is running at http://127.0.0.1:39170 (from another computer: ssh -L 39170:127.0.0.1:39170 {host})"
+    tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode",
+            "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."]
+
+    def checkout(age, serve=None):
+        def prepare(tree, home):
+            stub(tree / "scripts/subfloor", '[[ $1 == start ]]')
+            stub(tree / "scripts/build", 'echo "$*" >> "$(dirname "$0")/../built"')
+            git = ["git", "-C", str(tree), "-c", "user.name=T", "-c", "user.email=t@example.test"]
+            subprocess.run([*git, "init", "-q"], check=True)
+            (tree / ".gitignore").write_text(".local/\ntarget/\nweb/dist/\nbuilt\n")
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
+            for name in ("target/debug/subfloord", "web/dist/0.3.3/index.html"):
+                out = tree / name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                stub(out, "exit 0")
+                stamp = out.stat().st_mtime + age
+                os.utime(out, (stamp, stamp))
+            if serve:
+                state = home / ".local/state/subfloor-next"
+                state.mkdir(parents=True, mode=0o700)
+                (state / "serve.json").write_text(serve)
+        return prepare
+
+    expect(run("--yes", commands=commands, prepare=checkout(100)), 0,
+           [HEADLESS, "Using the existing build.", address, *tail])
+    expect(run("--yes", commands=commands, prepare=checkout(-100)), 0, [
+        HEADLESS, "Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s",
+        "Built in 0m 00s.", address, *tail])
+    online = {**commands, "tailscale": "echo '{\"BackendState\": \"Running\"}'"}
+    expect(run("--yes", commands=online, prepare=checkout(100)), 0, [
+        HEADLESS, "Using the existing build.", address,
+        "To open it from your tailnet, choose Pair Tailscale in Settings → Connections, or ask the DevOps chat.", *tail])
+    paired = checkout(100, '{"owner": "owner@example.test", "host": "box.tail0000.ts.net"}')
+    expect(run("--yes", commands=online, prepare=paired), 0, [
+        HEADLESS, "Using the existing build.", address, "From your tailnet: https://box.tail0000.ts.net", *tail])
 
 
 def expect(result, code, lines, sudo=""):
@@ -161,9 +207,21 @@ def check():
         "Will run: sudo pacman -S --needed --noconfirm postgresql",
         "sudo not found. Ask an administrator to run the command above, then run setup again.",
     ])
+    # Mirrors drop old versions: a stale package database needs a full upgrade, not -Sy.
+    stale = tools(initdb=None, sudo="echo \"error: failed retrieving file 'postgresql-18.1-1-x86_64.pkg.tar.zst' "
+                  "from mirror : The requested URL returned error: 404\"; "
+                  "echo 'error: failed to commit transaction (failed to retrieve some files)'; exit 1", **rust_pkg)
+    expect(run("--yes", commands=stale), 1, [
+        HEADLESS, "Missing: PostgreSQL server tools",
+        "Will run: sudo pacman -S --needed --noconfirm postgresql",
+        "Installing packages…",
+        "The package database is out of date: run a full system upgrade (sudo pacman -Syu), then run setup again.",
+    ])
+    builds(tools(**rust_pkg))
     expect(run("--bogus"), 2, ["Usage: scripts/subfloor setup [--yes] [--host-only|--desktop] [--dry-run]"])
-    print("✓ Setup finds missing tools, maps Arch, Debian and Fedora packages, confirms once and never hangs",
-          flush=True)
+    print("✓ Setup finds missing tools, maps Arch, Debian and Fedora packages, confirms once and never hangs", flush=True)
+    print("✓ Setup names a stale Arch package database, times each build stage, keeps a current hand build "
+          "and points a headless tailnet box to pairing", flush=True)
 
 
 if __name__ == "__main__":
