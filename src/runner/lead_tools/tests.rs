@@ -73,7 +73,7 @@ fn ready(answer: Answer) -> Reply {
 
 #[tokio::test]
 async fn each_job_gets_exactly_its_tools_on_every_harness() {
-    for provider in ["codex", "claude"] {
+    for provider in ["codex", "claude", "opencode"] {
         for kind in ["ask", "build", "sprint", "ops"] {
             let tools = LeadTools::new(&job(kind, provider, true));
             assert_eq!(
@@ -98,9 +98,9 @@ async fn each_job_gets_exactly_its_tools_on_every_harness() {
             assert!(!none.handles("subfloor_docs"));
         }
     }
-    // OpenCode has no transport yet: no research, whatever the grant.
+    // A harness without a transport: no research, whatever the grant.
     assert_eq!(
-        LeadTools::new(&job("ask", "opencode", true)).names(),
+        LeadTools::new(&job("ask", "helper", true)).names(),
         ["subfloor_docs"]
     );
     let specs = LeadTools::new(&job("ask", "claude", true)).specs();

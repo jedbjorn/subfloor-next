@@ -3,6 +3,7 @@
 mod acp;
 mod forms;
 pub(crate) mod forward;
+mod lead;
 mod profile;
 mod research;
 mod sandbox;
@@ -82,7 +83,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             .create(&data)?;
         (data, None)
     };
-    let mut command = launch.command(cwd, scratch.path(), &data, model, job, &account)?;
+    // The lead tools for this run only; the lease dies with `daemon`.
+    let mut daemon = lead::Daemon::new(job);
+    daemon.open(job.timeout)?;
+    let mut command = launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
     let mut cli = process::Interactive::spawn(&mut command)
         .context("Cannot start OpenCode: check Bubblewrap and the OpenCode executable.")?;
     let sid = acp::connect(
@@ -93,12 +97,15 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         crate::questions::enabled(job),
     )
     .await?;
+    // OpenCode reads the declared server's tools while it opens the session.
+    daemon.ready()?;
     progress.note(if ask {
         "OpenCode is investigating with read-only file tools"
     } else {
         "OpenCode is working in the conversation checkout"
     });
-    let (answer, usage) = acp::prompt(&mut cli, &sid, model, &host, job, progress).await?;
+    let (answer, usage) =
+        acp::prompt(&mut cli, &sid, model, &host, job, progress, &mut daemon).await?;
     if let Some(inbox) = &job.inbox {
         inbox.close().await?;
     }

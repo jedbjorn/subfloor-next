@@ -43,6 +43,7 @@ class DevOps {
   private selected = $state<string>()
   private reading?: AbortController
   private visible = false
+  private prefill = ''
   page = $state.raw<Page>()
   older = $state.raw<Turn[]>([])
   busy = $state(false)
@@ -79,6 +80,14 @@ class DevOps {
     else ws.devOps()
   }
 
+  /** Open DevOps with a fixed prompt, unless a draft is already there. */
+  start(prompt: string) {
+    if (!ws.data?.is_owner) return
+    this.prefill = prompt
+    if (this.visible) void this.read()
+    else ws.devOps()
+  }
+
   open() {
     this.visible = true
     void this.read()
@@ -111,6 +120,11 @@ class DevOps {
         this.older = first < 0 ? [] : [...this.older, ...this.page.turns.slice(0, first)]
       }
       this.drafts[next] ??= { prompt: '' }
+      if (this.prefill && !this.drafts[next].prompt.trim() && !this.drafts[next].retry) {
+        this.drafts[next].prompt = this.prefill
+        this.drafts[next].expected ??= result.turns.length ? lead(result.turns.at(-1)!) : result.choice
+      }
+      this.prefill = ''
       this.selected = next
       this.page = result
       this.error = ''

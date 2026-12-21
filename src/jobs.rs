@@ -331,6 +331,11 @@ async fn context(
                 instructions += "Delegate to up to five native helpers if useful and available. Integrate their work. ";
             }
             instructions += "For long checks you can run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS. It runs detached in a disposable local sandbox from a snapshot of this checkout. Only logs and the result persist. Use sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. A job cannot certify dev verification.\n";
+            if matches!(a.role.as_str(), "DEV" | "ADM")
+                && crate::environments::boxes::offered(app, a.project_id).await
+            {
+                instructions += crate::environments::boxes::GUIDANCE;
+            }
             if a.wake_on_jobs {
                 dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
             }

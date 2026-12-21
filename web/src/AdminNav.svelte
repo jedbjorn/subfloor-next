@@ -1,6 +1,8 @@
 <script lang="ts">
   import { workspace as ws } from './workspace.svelte'
   import { adminViews } from './environments'
+  import { attention } from './attention.svelte'
+  import Badge from './Badge.svelte'
 </script>
 
 <div class="page-tools">
@@ -8,7 +10,8 @@
     {#each adminViews as item}
       {#if item === 'Maintenance' ? ws.data!.can_maintain : ws.data!.is_owner || (item !== 'Server' && item !== 'Import from v1')}
         <button class={{ wide: item === 'Import from v1' }} aria-pressed={(ws.route.admin ?? 'Environments') === item}
-          onclick={() => ws.navigate({ admin: item, target: undefined })}>{item}</button>
+          onclick={() => ws.navigate({ admin: item, target: undefined })}>{item}{#if item === 'Server' && attention.levels.server !== 'none'}
+          <Badge kind="settings" size="inline" level={attention.levels.server} label="Test box needs a look"/>{/if}</button>
       {/if}
     {/each}
   </div>
