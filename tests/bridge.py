@@ -157,7 +157,7 @@ def exercise(h, project, fresh):
     call(edit, offer, status=409)
     offer["pause_revision"] = 3
     assert not candidate([], True)["paused"]
-    print("✓ Matching OS and kind, explicit checks, missing tools, expired observations and stale connections or pauses", flush=True)
+    print("✓ Matching OS, explicit checks, missing tools, expired observations and stale connections or pauses", flush=True)
 
     # Keep a verified local receipt, a fixture build in progress on Local,
     # and accepted work on the other project's already selected machine.

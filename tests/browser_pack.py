@@ -167,11 +167,13 @@ def install(h):
     components.install(h)
     components.upstream.stop()
     testbox.install(h)
-    # The dev VMs run on the same fake libvirt as the snapshot box.
-    domains = h.state.parent / "testbox/libvirt/domains.json"
-    listed = json.loads(domains.read_text())
-    listed.update({"linux-dev": {"state": "running"}, "win-dev": {"state": "running"}})
-    domains.write_text(json.dumps(listed))
+    # The dev VMs are tag:sf-test devices on the same fake tailnet as the boxes.
+    status = h.state.parent / "testbox/status.json"
+    listed = json.loads(status.read_text())
+    for name, os_name in (("linux-dev", "linux"), ("win-dev", "windows")):
+        listed["Peer"][name] = {"HostName": name, "DNSName": name + ".example.ts.net.", "OS": os_name,
+                                "Tags": ["tag:sf-test"], "Online": True}
+    status.write_text(json.dumps(listed))
     upstream.start()
     h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
 

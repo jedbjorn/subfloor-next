@@ -869,7 +869,7 @@ mod tests {
     use super::*;
     #[test]
     fn checks_only_the_named_dev_peer() {
-        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.70.1.1"],"Online":true,"Tags":["tag:sf-test"]},
+        let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.64.0.8"],"Online":true,"Tags":["tag:sf-test"]},
             "two":{"HostName":"release","Tags":["tag:sf-prod"],"Online":true},
             "three":{"HostName":"untagged","Online":true},
             "four":{"HostName":"retired","Online":true,"Tags":["tag:sf-dev"]}}});
@@ -881,7 +881,7 @@ mod tests {
                 (Some(false), "The device must carry tag:sf-test.")
             );
         }
-        assert_eq!(tailnet(&state, "100.70.1.1", None).0, Some(true));
+        assert_eq!(tailnet(&state, "100.64.0.8", None).0, Some(true));
         assert_eq!(tailnet(&state, "release", None).0, Some(false));
         assert_eq!(tailnet(&state, "other", None).0, None);
     }
@@ -955,7 +955,7 @@ mod tests {
             "box",
             "box.example.ts.net",
             "100.64.0.7",
-            "100.127.255.1",
+            "100.64.0.9",
             "fd7a:115c:a1e0::7",
             "win-dev",
         ] {

@@ -45,7 +45,7 @@ pub enum Machine {
         #[arg(long)]
         note: String,
     },
-    /// Discover tagged Tailscale dev devices visible to the server
+    /// List tag:sf-test devices visible to the server, and production devices as such
     Devices,
     /// Refresh the availability and runner observation
     Check { machine: Uuid },
