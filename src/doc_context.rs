@@ -109,6 +109,8 @@ fn setup_goal(role: &str, prompt: &str) -> bool {
             "provider account",
             "provider login",
             "ssh",
+            "v1",
+            "legacy project",
         ]);
     (product || setup)
         && has(&[
@@ -267,6 +269,10 @@ mod tests {
         }
         assert!(setup_goal("ADM", "Set up local dev."));
         assert!(setup_goal("OPS", "Help me connect a Linux dev VM."));
+        // The project admin chat walks the owner through a v1 transfer.
+        assert!(setup_goal("ADM", "How do I import my v1 project?"));
+        assert!(setup_goal("ADM", "Help me onboard a legacy project."));
+        assert!(!setup_goal("DEV", "How do I import my v1 project?"));
         assert!(continuation("The machine is paired. Continue."));
         assert!(!continuation("Continue the billing edit."));
     }

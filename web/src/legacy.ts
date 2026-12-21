@@ -20,6 +20,7 @@ export type Report = {
     streams: number; features: number; blockers: number; documents: number
     frozen: number; retired: number; drafts: number; decisions: number; superseded: number
     flags: number; open_flags: number; tasks: number; unfinished_tasks: number; checklists: number
+    flag_documents?: number; crowded_features?: number
   }
   items: Entry[]
 }

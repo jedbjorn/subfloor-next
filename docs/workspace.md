@@ -31,7 +31,7 @@ To continue using those projects, restart the trial from the same directory. To 
 
 ## Switch an existing project
 
-**From original Subfloor.** Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. [Preview and transfer selected knowledge](admin.md#transfer-v1-project-knowledge) before starting chats, jobs or sharing. Review the counts and sample a decision, spec and parent feature. Undo is available only while the project remains pristine.
+**From original Subfloor.** Keep the original install and its private backup. Settle the open work you want to keep. Preserve uncommitted changes, outstanding branches and worktrees. Pause work in the old runtime for this project. Make a clean Next project for the same committed repository. [Preview and transfer selected knowledge](admin.md#transfer-v1-project-knowledge) before starting work chats, jobs or sharing; the ADM chat can help. Review the counts and sample a decision, spec and parent feature. Undo is available only while the project remains pristine.
 
 Set the dev target, account and presets in Next. Recreate any local workflows you still need, including trusted runner setup and useful project skills. Old sessions, background jobs and hooks need separate attention. Only one runtime should direct an active checkout. Move the next project when the checks and review process are satisfactory.
 

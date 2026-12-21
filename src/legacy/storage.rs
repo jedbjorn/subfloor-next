@@ -30,14 +30,20 @@ pub(super) async fn target(tx: &mut Tx<'_>, pid: Uuid) -> Api<Target> {
     Ok(Target { project, stamp })
 }
 
+// The project's ADM chat may guide the owner through the transfer itself.
+// Work chats, their jobs and collaborators may not precede it.
 pub(super) async fn personal(tx: &mut Tx<'_>, pid: Uuid) -> Api<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT NOT EXISTS(SELECT FROM members WHERE project_id=$1 AND login<>'local')
+        "WITH setup AS (SELECT r.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+                        WHERE c.project_id=$1 AND c.role='ADM')
+         SELECT NOT EXISTS(SELECT FROM members WHERE project_id=$1 AND login<>'local')
            AND NOT EXISTS(SELECT FROM project_invitations WHERE project_id=$1)
            AND NOT EXISTS(SELECT FROM project_skills WHERE project_id=$1)
-           AND NOT EXISTS(SELECT FROM conversations WHERE project_id=$1)
-           AND NOT EXISTS(SELECT FROM run_requests WHERE project_id=$1)
-           AND NOT EXISTS(SELECT FROM background_jobs WHERE project_id=$1)",
+           AND NOT EXISTS(SELECT FROM conversations WHERE project_id=$1 AND role IS DISTINCT FROM 'ADM')
+           AND NOT EXISTS(SELECT FROM run_requests WHERE project_id=$1
+                          AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM setup)))
+           AND NOT EXISTS(SELECT FROM background_jobs WHERE project_id=$1
+                          AND (source_run IS NULL OR source_run NOT IN (SELECT id FROM setup)))",
     )
     .bind(pid)
     .fetch_one(&mut **tx)
@@ -58,7 +64,7 @@ pub(super) async fn clean(tx: &mut Tx<'_>, pid: Uuid) -> Api<()> {
         .await?
     {
         return Err(conflict(
-            "Import needs an empty personal project without invitations, collaborators, chat, jobs, skills or planning records.",
+            "Import needs an empty personal project without invitations, collaborators, work chats, jobs, skills or planning records.",
         ));
     }
     Ok(())
