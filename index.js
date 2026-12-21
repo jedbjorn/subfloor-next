@@ -1,88 +1,55 @@
-const $ = selector => document.querySelector(selector)
-const $$ = selector => [...document.querySelectorAll(selector)]
-const menu = $('#menu')
-menu.hidden = false
-function toggleMenu(show) {
-  menu.setAttribute('aria-expanded', String(show))
-  $('#nav').classList.toggle('open', show)
-}
-menu.onclick = () => toggleMenu(menu.getAttribute('aria-expanded') !== 'true')
-document.addEventListener('click', event => { if (!menu.contains(event.target)) toggleMenu(false) })
-document.addEventListener('focusin', event => { if (!event.target.closest('header')) toggleMenu(false) })
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
-    toggleMenu(false)
-    menu.focus()
-  }
-})
+// Subfloor Next home page: the live mark, the theme button and the install copy button.
+(function () {
+  'use strict'
+  var root = document.documentElement
+  var system = matchMedia('(prefers-color-scheme: dark)')
+  function dark() { return root.dataset.theme ? root.dataset.theme === 'dark' : system.matches }
 
-// All links still open their screenshots if scripts are disabled.
-const views = $$('[data-view]')
-const frames = $$('.frame')
-function showView(index) {
-  const next = frames[index]
-  for (const [i, tab] of views.entries()) {
-    if (i === index) tab.setAttribute('aria-current', 'true')
-    else tab.removeAttribute('aria-current')
-    frames[i].hidden = i !== index
+  // The slabs arrive once per visit; after that, and with reduced motion, the mark starts at rest.
+  var seen = false
+  try { seen = sessionStorage.getItem('sf-arrived') === '1'; sessionStorage.setItem('sf-arrived', '1') } catch (e) {}
+  var host = document.getElementById('mark')
+  host.dataset.intro = seen || SubfloorMotion.reduced ? 'skipped' : 'played'
+  var mark = SubfloorMotion.turntable(host, {
+    idle: 'sway',
+    intro: !seen,
+    palette: function () { return dark() ? 'dark' : 'light' },
+  })
+  // for the screenshot tool
+  window.__mark = mark
+
+  var theme = document.getElementById('theme')
+  function announce() {
+    theme.setAttribute('aria-label', dark() ? 'Light theme' : 'Dark theme')
+    theme.setAttribute('aria-pressed', String(!dark()))
+    mark.repaint()
   }
-  const source = next.querySelector('source')
-  const image = next.querySelector('img')
-  if (!image.hasAttribute('src')) {
-    source.srcset = source.dataset.srcset
-    image.src = image.dataset.src
-  }
-  $('#description').textContent = next.dataset.caption
-}
-for (const [i, view] of views.entries()) {
-  view.onclick = event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    showView(i)
-  }
-  view.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', ' '].includes(event.key)) return
-    event.preventDefault()
-    const delta = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-    const index = event.key === 'Home' ? 0 : event.key === 'End' ? views.length - 1 : (i + delta + views.length) % views.length
-    views[index].focus()
-    showView(index)
-  }
-  frames[i].querySelector('img').onload = event => { frames[i].href = event.target.currentSrc }
-}
-for (const button of $$('[data-round]')) {
-  button.onclick = () => {
-    for (const item of $$('[data-round]')) {
-      item.setAttribute('aria-pressed', String(button === item))
-      $('#round-' + item.dataset.round).hidden = button !== item
+  theme.hidden = false
+  theme.addEventListener('click', function () {
+    root.dataset.theme = dark() ? 'light' : 'dark'
+    try { sessionStorage.setItem('help-theme', root.dataset.theme) } catch (e) {}
+    announce()
+  })
+  system.addEventListener('change', announce)
+  announce()
+
+  var copy = document.getElementById('copy')
+  var cmd = document.getElementById('cmd')
+  copy.addEventListener('click', function () {
+    function done() {
+      copy.textContent = 'Copied'
+      setTimeout(function () { copy.textContent = 'Copy' }, 1400)
     }
-  }
-}
-
-const copy = $('#copy')
-const label = $('#copy span')
-const initial = $('#tip').innerHTML
-let reset
-for (const button of $$('[data-command]')) {
-  button.onclick = () => {
-    for (const item of $$('[data-command]')) item.setAttribute('aria-pressed', String(button === item))
-    const desktop = button.dataset.command === 'desktop'
-    $('#suffix').textContent = desktop ? ' desktop' : ''
-    if (desktop) $('#tip').innerHTML = initial
-    else $('#tip').textContent = 'Open the address printed in the terminal. Check connections, sign in and add an existing repo.'
-    label.textContent = 'Copy'
-  }
-}
-copy.hidden = false
-copy.onclick = async () => {
-  clearTimeout(reset)
-  try {
-    await navigator.clipboard.writeText($('#commands').textContent)
-    label.textContent = 'Copied'
-  } catch {
-    const selection = window.getSelection()
-    selection.selectAllChildren($('#commands'))
-    label.textContent = 'Selected'
-  }
-  reset = setTimeout(() => { label.textContent = 'Copy' }, 2500)
-}
+    function fallback() {
+      var range = document.createRange()
+      range.selectNodeContents(cmd)
+      var selection = getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      try { if (document.execCommand('copy')) done() } catch (e) {}
+      selection.removeAllRanges()
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(cmd.textContent).then(done, fallback)
+    else fallback()
+  })
+})()
