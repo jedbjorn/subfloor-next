@@ -11,7 +11,7 @@ use axum::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "Only if you need an operator decision to proceed, end the final reply with one standalone line starting \"Question for you:\" and the specific question.\n";
+pub const GUIDANCE: &str = "Only if you need an operator decision to proceed, end the final reply with one standalone line starting \"Question for you:\" and the specific question. Otherwise leave that line out.\n";
 pub const WAITING: &str = "Stopped for your decision.";
 
 // Called only on a successful provider's final reply, outside the JSON-only

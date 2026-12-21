@@ -281,7 +281,7 @@ def main(args):
             return f"answer {ls.short(answer, 80)!r} in {run['_seconds']}s on {run['model']}"
 
         def build():
-            prompt = "Fix add() so it adds. Make only that edit and finish; do not ask me anything."
+            prompt = "Fix add() so it adds."
             run = trial.run(S["pid"], "build", prompt, selection, S["conv"])
             if run["status"] not in ("verified", "complete"):
                 raise Fail(f"status {run['status']}: {ls.failure_message(run)!r}")
