@@ -211,7 +211,7 @@ def verify(archive, args):
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
                            ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
                            ["--legacy"], ["--legacy-ui"], ["--starters"], ["--families"], ["--families-ui"],
-                           ["--check-in"], ["--check-in-ui"],
+                           ["--check-in"], ["--check-in-ui"], ["--vault"], ["--vault-ui"],
                            ["--role-handoff-ui"],
                            ["--units"], ["--units-ui"], ["--git-handoff"], ["--git-handoff-ui"],
                            ["--fleet"], ["--fleet-ui"], ["--media"], ["--outputs"], ["--outputs-ui"],

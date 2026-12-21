@@ -20,6 +20,7 @@ USER = "operator@example.test"
 HOST = "subfloor.example.ts.net"
 # The isolated OpenCode fixture imports launch() without running main.
 diagnostics_test = False
+vault_test = False
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
 
 
@@ -164,8 +165,8 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test:
-        with (state.parent / "diagnostics.log").open("ab") as log:
+    if diagnostics_test or vault_test:
+        with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
         daemon = subprocess.Popen(["scripts/subfloor","serve"],env=env)
@@ -1027,6 +1028,14 @@ def exercise(root):
         import checkin_ui
         checkin_ui.check(sys.modules[__name__], project, fresh, root)
         return
+    if "--vault" in sys.argv:
+        import vault
+        vault.check(sys.modules[__name__], project, fresh)
+        return
+    if "--vault-ui" in sys.argv:
+        import vault_ui
+        vault_ui.check(sys.modules[__name__], project, fresh)
+        return
     if "--role-handoff-ui" in sys.argv:
         import role_handoff_ui
         role_handoff_ui.check(sys.modules[__name__], project, fresh)
@@ -1259,6 +1268,9 @@ if __name__=="__main__":
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
+    vault_test = "--vault" in sys.argv or "--vault-ui" in sys.argv
+    if vault_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable vault fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
     event_test = "--event-intake" in sys.argv or "--event-intake-ui" in sys.argv
     maintenance_pr_test = "--maintenance-pr" in sys.argv or "--maintenance-pr-ui" in sys.argv
@@ -1302,7 +1314,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")

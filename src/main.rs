@@ -32,6 +32,7 @@ mod runner;
 mod sharing;
 mod skills;
 mod steering;
+mod vault;
 
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -80,6 +81,9 @@ struct Config {
     /// Tailscale login to map to the host operator.
     #[arg(long, env = "SF_OWNER", default_value = "local")]
     owner: String,
+    /// Token vault key file. Defaults to vault.key in SF_STATE. Back it up separately.
+    #[arg(long, env = "SF_VAULT_KEY_FILE")]
+    vault_key_file: Option<PathBuf>,
 }
 
 // Workers receive every change. Only the authenticated operator's sockets
@@ -257,6 +261,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(planning::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
+        .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
         .route("/api/check-in", get(checkin::list))
@@ -339,6 +344,13 @@ async fn main() -> Result<()> {
     if let Err(e) = markdown::recover(&cfg.state) {
         eprintln!("Markdown storage unavailable: {}", e.kind());
     }
+    vault::init(
+        db.clone(),
+        cfg.vault_key_file
+            .clone()
+            .unwrap_or_else(|| cfg.state.join("vault.key")),
+    )
+    .await?;
     sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(auth::LOCAL)
         .execute(&db)

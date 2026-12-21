@@ -21,12 +21,9 @@ fn bind(hash: &mut Sha256, meta: Metadata) {
     }
 }
 
-pub(super) fn read<T: DeserializeOwned>(
-    path: &Path,
-    pairing: Option<&Path>,
-) -> Option<(T, Vec<u8>)> {
-    // Reject links and directories writable by anyone other than the
-    // service account or root. A sticky system temp root is safe.
+// Reject links and directories writable by anyone other than the service
+// account or root. A sticky system temp root is safe.
+fn open(path: &Path) -> Option<(File, Metadata)> {
     // SAFETY: geteuid has no arguments or preconditions.
     let uid = unsafe { libc::geteuid() };
     if !path.is_absolute()
@@ -56,6 +53,22 @@ pub(super) fn read<T: DeserializeOwned>(
     if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o7777 != 0o600 || meta.nlink() != 1 {
         return None;
     }
+    Some((file, meta))
+}
+
+/// Raw contents of a private file of at most `max` bytes, under the same checks.
+pub(crate) fn read_bytes(path: &Path, max: usize) -> Option<Vec<u8>> {
+    let (file, _) = open(path)?;
+    let mut bytes = Vec::with_capacity(max + 1);
+    file.take(max as u64 + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() <= max).then_some(bytes)
+}
+
+pub(super) fn read<T: DeserializeOwned>(
+    path: &Path,
+    pairing: Option<&Path>,
+) -> Option<(T, Vec<u8>)> {
+    let (file, meta) = open(path)?;
     let mut bytes = Vec::new();
     file.take(4097).read_to_end(&mut bytes).ok()?;
     if bytes.len() > 4096 || bytes.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {

@@ -5,7 +5,7 @@ pub(crate) mod events;
 mod intake;
 pub(crate) mod notify;
 mod pr;
-mod private_file;
+pub(crate) mod private_file;
 
 use crate::{
     Api, App, api,
