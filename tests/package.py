@@ -126,7 +126,11 @@ def contents(tree):
             continue
         relative = path.relative_to(tree)
         assert relative.parts[0] in ("web", "scripts", "bin", "sc", "README.md", "INSTALL.md", "LICENSE", "NOTICE",
-                                     "THIRD_PARTY_NOTICES.txt", "docs", "desktop"), path
+                                     "THIRD_PARTY_NOTICES.txt", "docs", "desktop", "VERSION"), path
+        if relative.parts == ("VERSION",):
+            # What the server reports and scripts/update compares with releases.
+            assert path.read_text() == version + "\n"
+            continue
         source = ROOT / relative
         if path.parent == tree / "bin":
             source = ROOT / ("desktop" if path.name == "subfloor-desktop" else "") / "target/release" / path.name
@@ -140,7 +144,7 @@ def contents(tree):
         "v1-feature-parity.md", "v1-transfer.md", "role-posture.md"}
     for notice in ("md-converter", "inter", "jetbrains-mono"):
         assert (web / "licenses" / (notice + ".txt")).is_file()
-    for name in ("scripts/subfloor", "scripts/setup", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
+    for name in ("scripts/subfloor", "scripts/setup", "scripts/update", "scripts/install-launcher", "scripts/sc", "scripts/subfloor-dev-runner", "scripts/subfloor-v1-export",
                  "bin/sf", "bin/subfloord", "bin/subfloor-desktop"):
         assert os.access(tree / name, os.X_OK), name
     assert (tree / "sc").is_symlink() and (tree / "sc").resolve() == tree / "scripts/sc"

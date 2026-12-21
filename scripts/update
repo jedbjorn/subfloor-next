@@ -1,0 +1,427 @@
+#!/usr/bin/env bash
+# Update this install in one command. A clone fast-forwards its branch to the
+# upstream it tracks and rebuilds through setup. A release install downloads
+# the newest release for this platform from the project's GitHub releases
+# (pre-releases count), verifies it like add-on downloads and unpacks it
+# beside the current install. Both keep the old server running while the
+# new build is prepared, back up the database before the new build starts
+# (it migrates on start), keep the previous build, and restore both when the
+# new server does not answer with its new version. Run through
+# scripts/subfloor update; the app starts it with --yes, detached.
+# Every choice is a flag. The last line is the result, or "Issue: ...".
+# Exit codes (also in INSTALL.md):
+#   0 updated, already up to date, checked or cancelled
+#   1 any other issue; nothing changed      3 needs a choice (the line names the flag)
+#   2 unknown option                        6 the new version did not build; the previous keeps running
+#   7 the new version did not start; the update was undone
+# The app reads $SF_STATE/update/status.json: {"state", "code", "pid"}.
+set -euo pipefail
+
+main() {
+cd "$(dirname "$0")/.."
+root=$PWD
+usage='Usage: scripts/subfloor update [--check] [--yes] [--to VERSION] [--when-idle] [--dry-run]'
+check=false yes=false when_idle=false dry=false to=
+while (( $# )); do
+    case $1 in
+        --check) check=true ;;
+        -y|--yes) yes=true ;;
+        --when-idle) when_idle=true ;;
+        --dry-run) dry=true ;;
+        --to)
+            (( $# > 1 )) || { echo "$usage" >&2; exit 2; }
+            to=$2; shift ;;
+        --to=*) to=${1#--to=} ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        *) echo "$usage" >&2; exit 2 ;;
+    esac
+    shift
+done
+umask 077
+say() { printf '%s\n' "$*"; }
+tracking=false
+# finish CODE STATUS MESSAGE: the code the app shows, then the result line.
+finish() {
+    local code=$1 status=$2
+    shift 2
+    if "$tracking"; then progress finished "$code"; fi
+    if (( status )); then printf 'Issue: %s\n' "$*" >&2; else say "$*"; fi
+    exit "$status"
+}
+fail() {
+    local status=1
+    if [[ $1 =~ ^[0-9]+$ ]]; then status=$1; shift; fi
+    finish failed "$status" "$@"
+}
+(( EUID != 0 )) || fail "Run update as the user that runs Subfloor, not root."
+source scripts/env
+export PATH="$PATH:$HOME/.local/bin" GIT_TERMINAL_PROMPT=0
+unset DATABASE_URL PGSERVICE PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD
+if [[ -x bin/subfloord ]]; then
+    kind=archive
+elif [[ -f Cargo.toml && -e .git ]]; then
+    kind=clone
+else
+    fail "This folder is neither a Subfloor clone nor a release install."
+fi
+if [[ -n $to && $kind == clone ]]; then
+    echo "--to is for release installs; a clone follows the branch its upstream tracks." >&2
+    exit 2
+fi
+upd=$SF_STATE/update
+arch=$(uname -m)
+# Every lifecycle step goes through the launcher, without the update lock.
+sub() { "$root/scripts/subfloor" "$@" 8>&-; }
+up() { sub status >/dev/null 2>&1; }
+api() { curl -q --noproxy '*' -sf --max-time 5 "http://127.0.0.1:$SF_PORT/api/$1"; }
+field() { python3 -IS -c 'import json, sys
+value = json.load(sys.stdin)
+for key in sys.argv[1:]:
+    value = value.get(key) if isinstance(value, dict) else None
+print("" if value is None else str(value).lower() if isinstance(value, bool) else value)' "$@"; }
+progress() {
+    python3 -IS - "$upd" "$1" "${2:-}" "$$" <<'PY'
+import json, os, sys, tempfile
+folder, state, code, pid = sys.argv[1:]
+body = {"state": state, "pid": int(pid)}
+if code:
+    body["code"] = code
+fd, path = tempfile.mkstemp(dir=folder, prefix=".status-")
+with os.fdopen(fd, "w") as out:
+    json.dump(body, out)
+os.replace(path, os.path.join(folder, "status.json"))
+PY
+}
+
+# ---------- One update at a time; the app follows it in status.json ----------
+if ! "$check" && ! "$dry"; then
+    [[ ! -e $SF_STATE/.subfloor-trial ]] || fail "This is trial state: update the ordinary install instead."
+    mkdir -p "$upd"
+    exec 8>>"$upd/lock"
+    python3 -ISc 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null ||
+        { echo "Issue: Another update is running." >&2; exit 1; }
+    tracking=true
+    progress preparing
+    rm -f "$upd/cancel"
+fi
+
+# ---------- What runs and what is newer ----------
+if [[ $kind == clone ]]; then
+    branch=$(git symbolic-ref -q --short HEAD) ||
+        finish branch 1 "This checkout is not on a branch: check out the branch to follow, then update again."
+    upstream=$(git rev-parse -q --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) ||
+        finish branch 1 "Branch $branch tracks no upstream: set one with git branch --set-upstream-to, then update again."
+    git fetch --quiet --no-tags 8>&- ||
+        finish unreachable 1 "Could not fetch $upstream: check the network and the remote, then update again."
+    counts=$(git rev-list --left-right --count 'HEAD...@{upstream}') && read -r ahead behind <<< "$counts" &&
+        [[ $ahead =~ ^[0-9]+$ && $behind =~ ^[0-9]+$ ]] ||
+        finish branch 1 "Could not compare $branch with $upstream. Nothing changed."
+    old_head=$(git rev-parse HEAD)
+    current="$SF_VERSION ($(git rev-parse --short HEAD))"
+    newest=$(git rev-parse --short '@{upstream}')
+    say "Install: clone, branch $branch following $upstream"
+    say "Running: $current"
+    if (( behind == 0 )); then
+        if "$check"; then say "Newest: $current"; fi
+        finish current 0 "Already up to date."
+    fi
+    (( ahead == 0 )) ||
+        finish diverged 1 "Branch $branch and $upstream have diverged: reconcile them with git, then update again."
+    plural=s
+    (( behind > 1 )) || plural=
+    say "Newest: $behind new commit$plural on $upstream ($newest)"
+    "$check" || [[ -z $(git status --porcelain --untracked-files=no) ]] ||
+        finish dirty 1 "The checkout has local changes: commit or stash them, then update again."
+else
+    rc=0
+    answer=$(bin/subfloord release check ${to:+--to "$to"} 8>&-) || rc=$?
+    (( rc != 2 )) || { echo "Choose a version like 0.4.0-alpha.2 for --to." >&2; exit 2; }
+    current=$(field current <<< "$answer" 2>/dev/null) || current=
+    say "Install: release archive for linux-$arch"
+    say "Running: ${current:-unknown}"
+    case $(field problem <<< "$answer" 2>/dev/null) in
+        '') ;;
+        invalid) finish invalid 1 "The release list could not be read. Nothing changed." ;;
+        *) finish unreachable 1 "GitHub releases could not be reached: check the network, then update again." ;;
+    esac
+    newest=$(field newest <<< "$answer")
+    case $(field state <<< "$answer") in
+        newer) say "Newest: $newest" ;;
+        current)
+            if "$check"; then say "Newest: $current"; fi
+            finish current 0 "Already up to date." ;;
+        platform) finish platform 1 "Release $newest has no download for linux-$arch. Nothing changed." ;;
+        missing) finish invalid 1 "Release $to is not published. Nothing changed." ;;
+        older) finish current 1 "$to is not newer than the running $current. Nothing changed." ;;
+        *) finish invalid 1 "The release list could not be read. Nothing changed." ;;
+    esac
+fi
+if "$check"; then say "Update with ./scripts/subfloor update."; exit 0; fi
+
+if "$dry"; then
+    if [[ $kind == clone ]]; then
+        say "Will fast-forward $branch to $upstream and build it with setup while the server keeps running."
+        say "Will keep the previous build in $upd/previous until the next successful update."
+    else
+        say "Will download subfloor-next-$newest-linux-$arch.tar.gz, verify it and unpack it beside $root."
+        say "Will keep the previous install in $root.previous until the next successful update."
+    fi
+    say "Will stop the server and back up its database to $upd/database (kept until the next successful update)."
+    say "Will start the new version on the same ports with the same pairing and wait for it to answer."
+    say "If it does not, will restore the previous build and the database and start them again."
+    say "Dry run: nothing changed."
+    exit 0
+fi
+
+# The running server's own environment starts the next one: same ports,
+# same pairing, same tools. Values setup or the launcher derive are left out.
+server_env=()
+pidfile=$SF_STATE/subfloord.pid
+if [[ -s $pidfile && -e /proc/$(<"$pidfile")/exe ]]; then
+    up || fail "The recorded server does not answer: check it with ./scripts/subfloor status, then update again."
+    pid=$(<"$pidfile")
+    mapfile -d '' -t raw < "/proc/$pid/environ"
+    for pair in "${raw[@]}"; do
+        case $pair in
+            SF_DATABASE_URL=postgresql:///postgres|PGHOST=$SF_STATE/pg|PGPORT=5432) ;;
+            SF_DATABASE_URL=*|PGHOST=*)
+                fail "Updates back up only Subfloor's own database. Back up SF_DATABASE_URL yourself, then update with git pull and setup." ;;
+        esac
+        case ${pair%%=*} in
+            PG*|SF_DATABASE_URL|SF_PG_SOCKET|SF_WEB|SF_TRIAL_CLI|_|PWD|OLDPWD|SHLVL) ;;
+            *) server_env+=("$pair") ;;
+        esac
+    done
+elif [[ -n ${SF_DATABASE_URL:-} ]]; then
+    fail "Updates back up only Subfloor's own database. Back up SF_DATABASE_URL yourself, then update with git pull and setup."
+fi
+start_server() {
+    if (( ${#server_env[@]} )); then
+        env -i "${server_env[@]}" "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 || true
+    else
+        sub start >/dev/null 2>&1 || true
+    fi
+}
+# Up within the bound and answering with the expected version (any, when empty).
+healthy() {
+    local want=$1 until=$(( SECONDS + 120 )) body pid
+    while (( SECONDS < until )); do
+        if up; then
+            [[ -n $want ]] || return 0
+            if body=$(api server-update); then
+                if [[ $kind == clone ]]; then
+                    [[ $(field running revision <<< "$body") == "$want" ]] && return 0
+                else
+                    [[ $(field running version <<< "$body") == "$want" ]] && return 0
+                fi
+            fi
+            return 1
+        fi
+        # A server that exited is not coming up.
+        pid=
+        if [[ -s $pidfile ]]; then pid=$(<"$pidfile"); fi
+        [[ -n $pid && -e /proc/$pid ]] || return 1
+        sleep 1
+    done
+    return 1
+}
+
+# ---------- Wait for idle ----------
+idle_now() {
+    local body
+    up || return 0
+    if body=$(api server-update); then
+        [[ $(field idle <<< "$body") == true ]]
+    else
+        # An older server: its own count of running work.
+        body=$(api status) && [[ $(field running <<< "$body") == 0 ]]
+    fi
+}
+if ! "$yes"; then
+    [[ -t 0 ]] || finish failed 3 "No terminal to confirm: run again with --yes."
+    read -r -p "Update to $newest? This restarts the server. [y/N] " reply
+    [[ $reply == [yY]* ]] || finish cancelled 3 "Stopped. Nothing changed."
+fi
+if ! idle_now; then
+    "$when_idle" || finish busy 3 "Work is running: run again with --when-idle, or wait until it finishes."
+    progress waiting
+    say "Waiting for running work to finish (cancel in the app, or stop this command)…"
+    until idle_now; do
+        if [[ -e $upd/cancel ]]; then
+            rm -f "$upd/cancel"
+            finish cancelled 0 "Update cancelled. Nothing changed."
+        fi
+        sleep 2
+    done
+    progress preparing
+fi
+trap 'finish failed 1 "The update was interrupted before the server was touched. Nothing changed."' INT TERM HUP
+
+# ---------- Prepare the new build while the old server runs ----------
+if [[ $kind == archive ]]; then
+    next=$root.next
+    say "Downloading $newest…"
+    rm -rf "$upd/download" "$next"
+    mkdir -m 700 "$upd/download"
+    rc=0
+    answer=$(bin/subfloord release fetch "$newest" "$upd/download" 8>&-) || rc=$?
+    if (( rc )); then
+        rm -rf "$upd/download"
+        case $(field problem <<< "$answer" 2>/dev/null) in
+            checksum) finish checksum 1 "The download did not match its checksum. Nothing changed." ;;
+            invalid) finish invalid 1 "The release could not be verified. Nothing changed." ;;
+            *) finish unreachable 1 "The release could not be downloaded: check the network, then update again." ;;
+        esac
+    fi
+    # One top folder, ordinary files only, unpacked beside this install.
+    python3 -I - "$(field file <<< "$answer")" "$next" "subfloor-next-$newest-linux-$arch" "$newest" <<'PY' ||
+import os, shutil, sys, tarfile, tempfile
+archive, target, top, version = sys.argv[1:]
+parent = os.path.dirname(target)
+work = tempfile.mkdtemp(dir=parent, prefix=".subfloor-unpack-")
+try:
+    with tarfile.open(archive, "r:gz") as bundle:
+        names = bundle.getnames()
+        if not names or any(n != top and not n.startswith(top + "/") for n in names):
+            sys.exit(1)
+        bundle.extractall(work, filter="data")
+    tree = os.path.join(work, top)
+    for path in ("bin/subfloord", "scripts/subfloor", "scripts/update", "scripts/env"):
+        if not os.path.isfile(os.path.join(tree, path)) or os.path.islink(os.path.join(tree, path)):
+            sys.exit(1)
+    with open(os.path.join(tree, "VERSION")) as recorded:
+        if recorded.read().strip() != version:
+            sys.exit(1)
+    os.rename(tree, target)
+finally:
+    shutil.rmtree(work, ignore_errors=True)
+PY
+        { rm -rf "$upd/download" "$next"; finish invalid 1 "The release could not be verified. Nothing changed."; }
+    rm -rf "$upd/download"
+    # The install's own logs and settings move with it.
+    if [[ -d $root/.local ]]; then cp -a "$root/.local" "$next/.local"; fi
+    new_label=$newest
+    want=$newest
+else
+    # The previous build: executables, web app and setup's stamp.
+    previous=$upd/previous.new
+    rm -rf "$previous"
+    mkdir -p "$previous/web"
+    old_web=$root/web/dist/$SF_VERSION
+    for file in "$SF_HOST" "$SF_CLI" "$SF_CLIENT"; do
+        if [[ -x $file ]]; then cp -a --reflink=auto "$file" "$previous/${file##*/}"; fi
+    done
+    if [[ -d $old_web ]]; then cp -a --reflink=auto "$old_web" "$previous/web/$SF_VERSION"; fi
+    if [[ -f .local/setup-build ]]; then cp -a .local/setup-build "$previous/setup-build"; fi
+    had_desktop=false
+    if [[ -x $SF_CLIENT ]]; then had_desktop=true; fi
+    # Executables are copied back only when the build changed them: a
+    # running server keeps its own file until it is restarted.
+    replaced=false
+    restore_build() {
+        git reset --quiet --hard "$old_head" 8>&-
+        for file in "$SF_HOST" "$SF_CLI" "$SF_CLIENT"; do
+            if [[ -e $previous/${file##*/} ]] && ! cmp -s "$previous/${file##*/}" "$file"; then
+                cp -a --remove-destination "$previous/${file##*/}" "$file"
+                if [[ $file == "$SF_HOST" ]]; then replaced=true; fi
+            fi
+        done
+        if [[ -d $previous/web/$SF_VERSION ]]; then
+            rm -rf "$old_web"
+            cp -a --reflink=auto "$previous/web/$SF_VERSION" "$old_web"
+        fi
+        if [[ -f $previous/setup-build ]]; then cp -a "$previous/setup-build" .local/setup-build; fi
+    }
+    trap 'restore_build; finish failed 1 "The update was interrupted: the previous build is back and keeps running."' INT TERM HUP
+    git merge --ff-only --quiet '@{upstream}' 8>&- ||
+        { restore_build; finish failed 1 "Could not fast-forward $branch. Nothing changed."; }
+    new_rev=$(git rev-parse --short=12 HEAD)
+    new_label="$(source scripts/env; echo "$SF_VERSION") (${new_rev:0:7})"
+    say "Building $new_label while the server keeps running…"
+    shape=--host-only
+    if "$had_desktop"; then shape=--desktop; fi
+    rc=0
+    "$root/scripts/setup" --build-only --yes "$shape" 8>&- || rc=$?
+    if (( rc )); then
+        restore_build
+        # The server ran the replaced file: start it again from the restored one.
+        if "$replaced" && (( ${#server_env[@]} )); then
+            sub stop >/dev/null 2>&1 || true
+            start_server
+        fi
+        case $rc in
+            4|5) finish build 6 "The new version needs packages installed: run ./scripts/subfloor setup in a terminal, then update again." ;;
+            *) finish build 6 "The new version did not build (log: .local/setup.log). The previous version keeps running." ;;
+        esac
+    fi
+    want=$new_rev
+fi
+
+# ---------- Cut over: stop, back up, start, check ----------
+progress restarting
+say "Restarting Subfloor…"
+undo_files() {
+    if [[ $kind == archive ]]; then
+        if [[ -d $root.outgoing ]]; then
+            rm -rf "$root.failed"
+            mv "$root" "$root.failed"
+            mv "$root.outgoing" "$root"
+            rm -rf "$root.failed"
+        fi
+        rm -rf "$next"
+    else
+        restore_build
+    fi
+}
+undo() {
+    sub stop >/dev/null 2>&1 || true
+    undo_files
+    if [[ -d $upd/database.new ]]; then
+        rm -rf "$SF_STATE/postgres"
+        mv "$upd/database.new" "$SF_STATE/postgres"
+    fi
+    start_server
+    if healthy ""; then
+        finish undone 7 "The new version did not start, so the update was undone: $current is running again."
+    fi
+    finish undone 7 "The update was undone, but the previous version did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
+}
+trap undo INT TERM HUP
+if ! stopping=$(sub stop 2>&1); then
+    undo_files
+    finish failed 1 "Could not stop the server, so nothing changed: $stopping"
+fi
+rm -rf "$upd/database.new"
+if [[ -d $SF_STATE/postgres ]] && ! cp -a --reflink=auto "$SF_STATE/postgres" "$upd/database.new"; then
+    rm -rf "$upd/database.new"
+    undo_files
+    start_server
+    finish database 1 "The database could not be backed up (disk space?), so nothing changed."
+fi
+if [[ $kind == archive ]]; then
+    rm -rf "$root.outgoing"
+    mv "$root" "$root.outgoing"
+    mv "$next" "$root"
+fi
+start_server
+healthy "$want" || undo
+trap - INT TERM HUP
+
+# ---------- Keep what was replaced until the next successful update ----------
+if [[ $kind == archive ]]; then
+    rm -rf "$root.previous"
+    mv "$root.outgoing" "$root.previous"
+else
+    rm -rf "$upd/previous"
+    mv "$previous" "$upd/previous"
+fi
+if [[ -d $upd/database.new ]]; then
+    rm -rf "$upd/database"
+    mv "$upd/database.new" "$upd/database"
+fi
+say "Subfloor is running at http://127.0.0.1:$SF_PORT"
+finish updated 0 "Updated to $new_label."
+}
+
+main "$@"
+exit

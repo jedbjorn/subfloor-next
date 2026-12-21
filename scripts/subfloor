@@ -8,6 +8,7 @@ unset SF_TRIAL_CLI
 if [[ ${1:-} == cli && ${2:-} == job ]]; then shift; exec scripts/sc "$@"; fi
 if [[ ${1:-} == cli ]]; then shift; cd "$caller"; exec "$SF_CLI" "$@"; fi
 if [[ ${1:-} == setup ]]; then shift; exec scripts/setup "$@"; fi
+if [[ ${1:-} == update ]]; then shift; exec scripts/update "$@"; fi
 if [[ ${1:-} == uninstall ]]; then shift; exec scripts/uninstall "$@"; fi
 if [[ ${1:-} == desktop ]]; then
     [[ -x "$SF_CLIENT" ]] || { echo "Build the desktop client first." >&2; exit 1; }
@@ -382,5 +383,5 @@ PY
             database) echo "Stopped $what's database." ;;
             *) echo "${what^} was not running." ;;
         esac ;;
-    *) echo 'Usage: scripts/subfloor [setup|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|update|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|install|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac
