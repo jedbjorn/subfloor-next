@@ -123,23 +123,22 @@ class Npm:
                 if m := re.fullmatch(r"/playwright-core/-/playwright-core-([0-9.]+)\.tgz", path):
                     npm.downloads.append("package " + m[1])
                     return self.send(200, npm.items[m[1]]["tgz"])
-                if m := re.fullmatch(r"/dbazure/download/playwright/builds(/.+)", path):
-                    found = [(v, i["files"][m[1]]) for v, i in npm.items.items() if m[1] in i["files"]]
-                    if not found:
-                        return self.send(404, b"")
-                    if "chrome-linux64" in m[1]:
-                        # The CDN answers with a redirect to the same host.
+                # The archive host answers with a redirect, as Playwright's CDN
+                # does: Chrome for Testing to Google's bucket, ffmpeg to its
+                # Microsoft host. Any other path is not found.
+                for pattern, target in ((r"/builds(/cft/.+)", "/chrome-for-testing-public"),
+                                        (r"/dbazure/download/playwright/builds(/ffmpeg/.+)", "/microsoft")):
+                    if (m := re.fullmatch(pattern, path)) and any(m[1] in i["files"] for i in npm.items.values()):
                         self.send_response(302)
-                        self.send_header("Location", "/blob" + m[1] + "?sig=fixture")
+                        self.send_header("Location", target + m[1] + "?sig=fixture")
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
-                    npm.downloads.append(m[1])
-                    return self.send(200, found[-1][1])
-                if m := re.fullmatch(r"/blob(/.+)", path):
+                if m := re.fullmatch(r"/(?:chrome-for-testing-public|microsoft)(/.+)", path):
                     found = [i["files"][m[1]] for i in npm.items.values() if m[1] in i["files"]]
-                    npm.downloads.append(m[1])
-                    return self.send(200, found[-1])
+                    if found:
+                        npm.downloads.append(m[1])
+                        return self.send(200, found[-1])
                 self.send(404, b"")
 
             def send(self, code, body):
@@ -174,6 +173,24 @@ def install(h):
     domains.write_text(json.dumps(listed))
     upstream.start()
     h.env["SF_COMPONENTS_UPSTREAM"] = upstream.origin
+    h.env["SF_COMPONENTS_PINS"] = str(test_pins(h.state.parent / "test-pins.json"))
+
+
+def test_pins(path):
+    """The shipped pin list with the browsers pin as a release leaves it before
+    a maintainer records it: Playwright 1.57.0, every value a placeholder. The
+    hosts, paths and folders stay the shipped templates. The server reads it
+    only while its downloads go to this loopback fake."""
+    pins = json.loads((Path(__file__).parent.parent / "src/runner/components.json").read_text())
+    entry = next(c for c in pins["components"] if c["id"] == "playwright-browsers")
+    entry["version"] = "1.57.0"
+    entry["source"]["integrity"] = "placeholder"
+    for item in entry["source"]["archives"]:
+        item.update(revision="placeholder", size=0, sha256="placeholder")
+        if "browser_version" in item:
+            item["browser_version"] = "placeholder"
+    path.write_text(json.dumps(pins))
+    return path
 
 
 def calls(h, **match):
@@ -240,7 +257,7 @@ def exercise(h, project, fresh):
 
     local_root = h.state / "components/browser"
 
-    # ---- The bundled pin carries placeholders: refused with one sentence.
+    # ---- The test pin list's browsers pin carries placeholders: refused with one sentence.
     packs = {p["id"]: p for p in call(endpoint)["packs"]}
     assert packs["browser"]["platforms"] == ["linux"] and packs["browser"]["version"] == 1, packs["browser"]
     assert pinned()["pinned"]["version"] == "1.57.0" and pinned()["message"] == NOT_IN_BUILD, pinned()

@@ -852,6 +852,54 @@ mod tests {
     }
 
     #[test]
+    fn a_placeholder_pin_is_unavailable_and_a_recorded_one_is_not() {
+        use catalog::tests::{PLACEHOLDER_PINS, filled};
+        let placeholder = catalog::parse(PLACEHOLDER_PINS).unwrap().remove(0);
+        assert!(unavailable(&placeholder, &placeholder.sha256));
+        // An adopted pin is never the bundled placeholder.
+        assert!(!unavailable(&placeholder, &"a".repeat(64)));
+        let recorded = catalog::parse(&filled(PLACEHOLDER_PINS)).unwrap().remove(0);
+        assert!(!unavailable(&recorded, &recorded.sha256));
+    }
+
+    #[test]
+    fn a_later_version_is_laid_out_from_the_same_templates() {
+        // Trust on first use: a version the owner adopts gets the bundled
+        // pin's hosts and paths with its own revision and browser version.
+        let c = catalog::parse(&catalog::tests::filled(catalog::tests::PLACEHOLDER_PINS))
+            .unwrap()
+            .remove(0);
+        let catalog::Source::Playwright { archives, .. } = &c.source else {
+            panic!("a Playwright source");
+        };
+        let built: Vec<_> = archives
+            .iter()
+            .map(|a| a.built("1300", "170.0.8000.1", 0, catalog::PLACEHOLDER))
+            .map(|b| (b.host, b.path, b.dir))
+            .collect();
+        assert_eq!(
+            built,
+            [
+                (
+                    "cdn.playwright.dev".to_owned(),
+                    "/builds/cft/170.0.8000.1/linux64/chrome-linux64.zip".to_owned(),
+                    "chromium-1300".to_owned()
+                ),
+                (
+                    "cdn.playwright.dev".to_owned(),
+                    "/builds/cft/170.0.8000.1/linux64/chrome-headless-shell-linux64.zip".to_owned(),
+                    "chromium_headless_shell-1300".to_owned()
+                ),
+                (
+                    "cdn.playwright.dev".to_owned(),
+                    "/dbazure/download/playwright/builds/ffmpeg/1300/ffmpeg-linux.zip".to_owned(),
+                    "ffmpeg-1300".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn checks_and_boxes_get_the_same_variables() {
         let v = Version(1, 57, 0);
         let vars = env(
