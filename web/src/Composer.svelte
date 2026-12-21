@@ -446,7 +446,7 @@
               <span class="dim">{latest?.status === 'queued' ? 'Waiting for an agent' : latest && stage ? outcome(latest).label + ' · Input closed' : 'Live input unavailable'}</span>
             {/if}
           </div>
-          <Button variant="primary" disabled={disabled || !live} onclick={send}
+          <Button variant="primary" class="steer" disabled={disabled || !live} onclick={send}
             aria-label="Steer agent" title="Update the active agent (Enter)">Steer <Send size={16}/></Button>
         {:else if preview}
           {#if preview.request || (preview.presetIssue && preview.presetIssue === preview.issue && preview.feature)}
@@ -564,6 +564,7 @@
   textarea { min-height: 52px; max-height: min(250px, 24dvh); padding: 2px 4px; background: transparent; border: 0; resize: none; font-size: 14px; box-shadow: none }
   .controls { gap: 12px; margin-top: 8px }
   .controls :global(.send), .controls :global(.launch) { margin-left: auto }
+  .controls :global(.steer), .controls :global(.launch) { min-height: 34px }
   .meta { font-size: 11px; color: var(--faint); padding: 5px 2px 0; gap: 5px }
   .meta.build { justify-content: space-between; flex-wrap: wrap }
   .extras { column-gap: 14px; row-gap: 1px }

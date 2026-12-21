@@ -225,7 +225,7 @@ small, .small { font-size: 12px }
 /* Beside an input, a pill stands as tall as the input. */
 .btn.beside { height: 38px }
 /* An icon alone: as wide as it is tall. */
-.btn.round { width: 34px; padding: 0 }
+.btn.round { width: 34px; min-height: 0; padding: 0 }
 .btn.round.compact { width: 28px }
 .btn.round.large { width: 40px }
 .icon { width: 34px; color: var(--dim); border-radius: 999px }

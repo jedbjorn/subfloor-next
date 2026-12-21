@@ -238,7 +238,7 @@
   .run { display: grid; gap: 3px }
   .declaration { font-size: 12px; padding-block: 11px; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, 1.4fr) }
   .dependency { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) minmax(0, .6fr) minmax(0, 1.4fr) }
-  .columns { padding-block: 9px; background: var(--bg) }
+  .columns { padding-block: 8.5px; background: var(--bg) }
   .entry:hover { background: var(--raised) }
   footer { padding: 14px; text-align: center; border-top: 1px solid var(--line) }
   @media (max-width: 850px) {

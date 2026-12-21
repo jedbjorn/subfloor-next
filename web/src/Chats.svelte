@@ -285,7 +285,7 @@
     .item small { order: -1 }
   }
   @media (max-width: 600px) {
-    .assignment :global(.segments span), .feature small { display: none }
+    .chatbar :global(.segments span), .feature small { display: none }
     .assignment { flex-wrap: wrap; row-gap: 3px }
     .assignment .sep { display: none }
     .assignment :global(.segments) { margin-left: auto }

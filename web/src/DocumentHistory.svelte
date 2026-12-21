@@ -147,6 +147,7 @@
 
 <style>
   .fields, .metadata { overflow-wrap: anywhere }
+  .fields > :global(.segments button) { min-height: 0 }
   .current, .metadata, .grow { display: grid; gap: 3px }
   .current { margin-top: 8px }
   .entry { width: 100%; padding: 14px 8px; border-top: 1px solid var(--line); text-align: left; font-size: 13px }
@@ -156,6 +157,6 @@
   .preview { overflow: auto; flex: 1 }
   .metadata { padding: 14px var(--gutter); border-bottom: 1px solid var(--line) }
   @media (max-width: 380px) {
-    .pane-bar :global(.segments button), .pane-bar :global(.btn) { padding-inline: 8px }
+    .fields > :global(.segments button), .pane-bar :global(.segments button), .pane-bar :global(.btn) { padding-inline: 8px }
   }
 </style>
