@@ -73,7 +73,7 @@ def check():
     # The clean Arch VM: no PostgreSQL, no Rust, no display.
     expect(run("--dry-run", commands=vm), 0, [
         HEADLESS,
-        "Missing: PostgreSQL server tools, Rust 1.89+",
+        "Missing: PostgreSQL server tools, Rust 1.91+",
         "Will run: sudo pacman -S --needed --noconfirm postgresql rust",
         "Dry run: nothing changed.",
     ])
@@ -94,7 +94,7 @@ def check():
                    **{"apt-get": "exit 0", "apt-cache": "echo '  Candidate: 1.85.0+dfsg1-1'"})
     expect(run("--dry-run", os_release="ID=debian", commands=debian), 0, [
         HEADLESS,
-        "Missing: Git, PostgreSQL server tools, Node 22.13+ and npm, Rust 1.89+",
+        "Missing: Git, PostgreSQL server tools, Node 22.13+ and npm, Rust 1.91+",
         "Will run: sudo apt-get update && sudo apt-get install -y git postgresql nodejs npm",
         "Will install Rust for this checkout with rustup (no sudo).",
         "Dry run: nothing changed.",
@@ -104,12 +104,12 @@ def check():
     assert lines[2] == "Will run: sudo apt-get update && sudo apt-get install -y git postgresql nodejs npm rustc cargo", lines
     expect(run("--dry-run", commands=tools(rustc="echo 'rustc 1.80.0 (x)'", rustup="exit 0", **rust_pkg)), 0, [
         HEADLESS,
-        "Missing: Rust 1.89+",
+        "Missing: Rust 1.91+",
         "Will install Rust for this checkout with rustup (no sudo).",
         "Dry run: nothing changed.",
     ])
     expect(run("--dry-run", commands=tools(rustc=None, cargo=None, pacman="exit 1")), 0, [
-        HEADLESS, "Missing: Rust 1.89+", "Will install Rust for this checkout with rustup (no sudo).",
+        HEADLESS, "Missing: Rust 1.91+", "Will install Rust for this checkout with rustup (no sudo).",
         "Dry run: nothing changed.",
     ])
     # Versions below the minimum count as missing.

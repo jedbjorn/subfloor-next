@@ -3,7 +3,7 @@ name = "subfloord"
 version = "0.3.3"
 license = "Apache-2.0"
 repository = "https://github.com/jedbjorn/subfloor-next"
-rust-version = "1.89"
+rust-version = "1.91"
 edition = "2024"
 default-run = "subfloord"
 
