@@ -19,6 +19,7 @@ fn app() -> App {
         access: Arc::new(std::sync::RwLock::new(Access {
             owner: "local".into(),
             host: None,
+            port: None,
         })),
         harness: Arc::default(),
     }

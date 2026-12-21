@@ -238,6 +238,22 @@ boot() {
         trap failed_start EXIT
     elif curl -q --noproxy '*' -s --max-time 1 "http://127.0.0.1:$SF_PORT/api/status" >/dev/null; then
         refuse "Another server already uses port $SF_PORT. Check SF_STATE and SF_PORT."
+    elif [[ ${SF_PORT_DEFAULT:-} == 1 && ! -e $SF_STATE/port ]] && ! trial_port_free; then
+        # Another app holds the default port: take the next free one once and keep it.
+        SF_PORT=$(python3 -IS - "$SF_PORT" <<'PY'
+import socket, sys
+for port in range(int(sys.argv[1]) + 2, 65536):
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+        print(port)
+        break
+PY
+) && [[ -n $SF_PORT ]] || refuse "No free local port. Set SF_PORT to a free port."
+        echo "$SF_PORT" > "$SF_STATE/port"
     fi
     start_db
     nohup "$SF_HOST" 9<&- </dev/null >>"$SF_STATE/daemon.log" 2>&1 &

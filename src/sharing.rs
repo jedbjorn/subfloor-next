@@ -53,7 +53,9 @@ async fn roster(
     .bind(login)
     .fetch_all(&app.db)
     .await?;
-    Ok(Json(json!({"members":members,"host":app.access().host})))
+    Ok(Json(
+        json!({"members":members,"host":app.access().address()}),
+    ))
 }
 
 #[derive(Deserialize)]

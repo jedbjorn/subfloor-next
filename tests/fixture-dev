@@ -18,13 +18,34 @@ if args==["status","--json"]:
         "other":{"HostName":"other-private-device","Online":True},
         "off":{"HostName":"asleep","Online":False},
     }}))
-elif args==["serve","status","--json"]:
-    # A route exists once `serve --bg` has run. The tests name the file in FIXTURE_SERVE.
-    route=Path(os.environ.get("FIXTURE_SERVE","/nonexistent"))
-    print(json.dumps({"Web":{"subfloor.example.ts.net:443":{"Handlers":{"/":{"Proxy":route.read_text()}}}}}
-                     if route.exists() else {}))
-elif args[:2]==["serve","--bg"] and len(args)==3:
-    Path(os.environ["FIXTURE_SERVE"]).write_text(args[2])
+elif args[:1]==["serve"]:
+    # Tailscale Serve's own config, kept per port in the file FIXTURE_SERVE names.
+    # A later route on a port replaces the earlier one, as Serve does.
+    path=Path(os.environ.get("FIXTURE_SERVE","/nonexistent"))
+    config=json.loads(path.read_text()) if path.exists() else {}
+    if args[1:]==["status","--json"]:
+        print(json.dumps(config))
+        sys.exit()
+    flags=[a for a in args[1:] if a.startswith("--")]
+    rest=[a for a in args[1:] if not a.startswith("--")]
+    https=[f.removeprefix("--https=") for f in flags if f.startswith("--https=")]
+    port=https[0] if https else "443"
+    assert set(flags)<={"--bg",*(f"--https={p}" for p in https)} and len(https)<=1 and len(rest)==1,args
+    listener=f"subfloor.example.ts.net:{port}"
+    if rest==["off"]:
+        handlers=config.get("Web",{}).get(listener,{}).get("Handlers",{})
+        handlers.pop("/",None)
+        if not handlers:
+            config.get("Web",{}).pop(listener,None)
+            config.get("TCP",{}).pop(port,None)
+    else:
+        assert "--bg" in flags and 1<=int(port)<=65535,args
+        config.setdefault("TCP",{})[port]={"HTTPS":True}
+        config.setdefault("Web",{})[listener]={"Handlers":{"/":{"Proxy":rest[0]}}}
+    for key in ("TCP","Web"):
+        if key in config and not config[key]:
+            del config[key]
+    path.write_text(json.dumps(config,indent=2,sort_keys=True))
 elif args==["auth","status","--hostname","github.com"]:
     print("token: fake-private-value")
 elif args[:5]==["--readonly","--connect","qemu:///system","domstate","--domain"]:
