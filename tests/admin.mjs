@@ -58,7 +58,7 @@ export async function admin(page, shot) {
   await button('Add environment').click()
   await dialog.getByLabel('Connection',{exact:true}).selectOption('tailscale')
   await button('Find tagged devices').click()
-  const picker = dialog.getByLabel('Devices tagged sf-dev')
+  const picker = dialog.getByLabel('Tagged devices')
   await picker.selectOption('devbox.example.ts.net')
   assert.equal(await picker.locator('option').count(),2)
   await dialog.getByLabel('Machine name').fill('Browser dev')

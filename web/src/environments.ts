@@ -22,7 +22,46 @@ export type Snapshot = {
 }
 export type Machine = Snapshot & {
   id: string; name: string; kind: Kind; platform: Platform; address: string; revision: number
-  paused: boolean; pause_note: string
+  paused: boolean; pause_note: string; box?: TestBox
+}
+/** A machine agents install onto and test on. Holder detail follows the privacy rule. */
+export type TestBox = {
+  mode: 'rolling' | 'snapshots'
+  state: 'idle' | 'in_use' | 'needs_look' | 'paused'
+  holder: null | { other: true; minutes_left: number } |
+    { other?: undefined; role: string; title: string; why: string; minutes_left: number; project?: string; login?: string }
+  waiting: number
+  cleanup: { result: 'clean' | 'left' | 'credentials' | 'unreachable' | 'accepted'; at: number } | null
+  look: null | { reason: 'changes' | 'credentials' | 'unreachable'; residue?: string[]; more?: number
+    credentials?: string[]; note?: string | null; at?: number }
+  revision: number
+  account?: string
+}
+
+export const boxModes = { rolling: 'Rolling', snapshots: 'Snapshots' } as const
+
+/** The one state line on a test box card. */
+export function boxState(box: TestBox) {
+  const h = box.holder
+  if (box.state === 'in_use' && h) {
+    return h.other ? 'Another project · ' + h.minutes_left + ' min left'
+      : ['In use', h.role, h.title, h.minutes_left + ' min left'].filter(Boolean).join(' · ')
+  }
+  return { idle: 'Idle', needs_look: 'Needs a look', paused: 'Paused', in_use: 'In use' }[box.state]
+}
+
+const cleanupWords = { clean: 'Last cleanup passed', left: 'Last run left changes', credentials: 'Saved credentials found',
+  unreachable: 'Could not check after the last run', accepted: 'Accepted as normal' } as const
+export const lookWords = { changes: 'Box left changes after a run.', credentials: 'Box has saved credentials.',
+  unreachable: 'The host could not check the box after a run.' } as const
+
+export function ago(seconds: number, now: number) {
+  const minutes = Math.max(0, Math.round((now / 1000 - seconds) / 60))
+  return minutes < 60 ? minutes + ' min' : minutes < 2880 ? Math.round(minutes / 60) + ' h' : Math.round(minutes / 1440) + ' d'
+}
+
+export function boxCleanup(box: TestBox, now: number) {
+  return box.cleanup ? cleanupWords[box.cleanup.result] + ' · ' + ago(box.cleanup.at, now) : ''
 }
 type SetupTest = {
   status: 'passed' | 'failed' | 'unknown'; checked_at: string; machine_revision: number
