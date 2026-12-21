@@ -334,6 +334,8 @@ async fn snapshot(app: &App) -> Api {
         "problem": problem,
         "available": available,
         "note": available.is_some().then_some(AVAILABLE),
+        // The drawer's notice is up: viewing it here sends "seen".
+        "notice": available.is_some() && row.seen != row.available,
         "idle": idle(app).await?,
         "progress": progress,
         "outcome": outcome,
