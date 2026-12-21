@@ -2,16 +2,14 @@
 
 Tailscale is the access boundary: Subfloor is reached only over your tailnet, never through a tunnel. Device tags decide which machines are what.
 
-| Device | Tag or identity | What it does |
+| Tag | Role | What Subfloor does with it |
 | --- | --- | --- |
-| Your laptop or desktop | `tag:sf-operator` | A visit from it is the server owner |
-| A machine that hosts Subfloor | `tag:sf-server` | Runs the server; may give `tag:sf-operator` devices access |
-| Your phone or another untagged device | Your Tailscale login | Pair that login as owner, or invite it to projects |
-| Dev box or VM | `tag:sf-dev` | Admin finds it and pairs its dev runner |
-| Test box | `tag:sf-test` | Disposable box agents install onto and test on |
-| Production | Keep separate, including `tag:sf-prod` | Kept out of Subfloor dev environments |
+| `tag:sf-server` | Hosts the Subfloor server | Runs the server; may give `tag:sf-operator` devices access |
+| `tag:sf-operator` | Your own client devices | A visit from one is the server owner |
+| `tag:sf-test` | Any non-production machine the server works on | Offered as a dev machine and as a test box; you choose which in the app |
+| `tag:sf-prod` | Production | Listed as Production and never used for dev or tests |
 
-One machine may carry both `tag:sf-server` and `tag:sf-operator`. Collaborators sign in on untagged devices: a tag replaces a device's user identity, and Subfloor matches invitations by login. Every machine Subfloor links to is on your tailnet, local VMs included.
+One machine may carry both `tag:sf-server` and `tag:sf-operator`. Phones and collaborators' devices stay untagged: a tag replaces a device's user identity, and Subfloor matches owner pairing and invitations by login. Every machine Subfloor works on is a tailnet device reached by its tailnet name, local VMs included. Subfloor also refuses any device with another tag containing `prod`.
 
 ## 1. Set up access in Tailscale
 
@@ -24,31 +22,37 @@ Tagging changes access immediately. Review [device tags](https://tailscale.com/d
 ```json
 {
   "tagOwners": {
-    "tag:sf-operator": ["autogroup:admin"],
     "tag:sf-server": ["autogroup:admin"],
-    "tag:sf-dev": ["autogroup:admin"],
-    "tag:sf-test": ["autogroup:admin"]
+    "tag:sf-operator": ["autogroup:admin"],
+    "tag:sf-test": ["autogroup:admin"],
+    "tag:sf-prod": ["autogroup:admin"]
   },
   "grants": [
-    {"src": ["tag:sf-operator"], "dst": ["tag:sf-server"], "ip": ["tcp:443", "tcp:39443-39449"]},
-    {"src": ["tag:sf-server"], "dst": ["tag:sf-dev", "tag:sf-test"], "ip": ["tcp:22"]}
+    {"src": ["tag:sf-operator"], "dst": ["*"], "ip": ["*"]},
+    {"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
+    {"src": ["autogroup:member"], "dst": ["tag:sf-server"], "ip": ["tcp:443", "tcp:39443-39449"]},
+    {"src": ["tag:sf-server"], "dst": ["tag:sf-server"], "ip": ["*"]},
+    {"src": ["tag:sf-server"], "dst": ["tag:sf-test", "tag:sf-prod"], "ip": ["tcp:22"]}
   ],
   "ssh": [
+    {"action": "accept", "src": ["tag:sf-operator"], "dst": ["tag:sf-server", "tag:sf-test", "tag:sf-prod"], "users": ["autogroup:nonroot"]},
     {"action": "accept", "src": ["tag:sf-server"], "dst": ["tag:sf-test"], "users": ["sf-test"]}
+  ],
+  "tests": [
+    {"src": "tag:sf-test", "deny": ["tag:sf-server:443", "tag:sf-operator:22", "tag:sf-test:22", "tag:sf-prod:22"]},
+    {"src": "tag:sf-prod", "deny": ["tag:sf-server:443", "tag:sf-operator:22", "tag:sf-test:22", "tag:sf-prod:22"]},
+    {"src": "tag:sf-server", "accept": ["tag:sf-test:22"], "deny": ["tag:sf-operator:22"]}
   ]
 }
 ```
 
-- **Operators to servers.** Subfloor's Serve address uses HTTPS 443. When another app already holds 443, it takes the first free port from 39443 upward and prints it. `tcp:39443-39449` covers a server with a few other HTTPS apps; widen it if setup prints a higher port. To reach the server from your phone, add a grant with your login, such as `"src": ["you@example.com"]`, and pair that login too.
-- **Servers to dev and test boxes.** The dev runner uses OpenSSH on TCP 22. Test boxes use Tailscale SSH as the `sf-test` account, so the `ssh` rule names the server as its source.
-- Existing broad grants still apply. Keep production devices out of these rules.
+- **People to servers.** Subfloor's Serve address uses HTTPS 443. When another app already holds 443, it takes the first free port from 39443 upward and prints it. `tcp:39443-39449` covers a server with a few other HTTPS apps; widen it if setup prints a higher port.
+- **Servers to test and production.** SSH on TCP 22 only. Dev runners use OpenSSH; test boxes use Tailscale SSH as the box account `sf-test`. Subfloor never works on production.
+- Nothing has `tag:sf-test` or `tag:sf-prod` as a source, so those machines reach nothing.
 
 ### Test boxes
 
-A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. The policy above already holds its tag owner, its grant and its SSH rule, all with the server (`tag:sf-server`) as the source.
-
-- Add no grant with `tag:sf-test` as its source. A test box then reaches nothing on your tailnet.
-- Never give a test box a `prod` tag. Subfloor refuses any device with one.
+A test box is reached with Tailscale SSH as its box account, not with keys. On the box run `tailscale up --ssh --advertise-tags=tag:sf-test` and create `sf-test` with passwordless sudo and no password. The policy above already covers it.
 
 ## 2. Connect people to the server
 
@@ -113,7 +117,7 @@ Select the Subfloor logo and choose the current address under **Server**, or sel
 ## 3. Add a dev machine
 
 1. As server owner, open **Admin → Environments → Add environment**. Choose an existing machine or register a new **Tailscale device**.
-2. Select **Find tagged devices**. Choose a device to fill in its address and operating system. Confirm both. You can also enter a dedicated dev device's full name or Tailscale IP manually.
+2. Select **Find tagged devices**. Choose a `tag:sf-test` device to fill in its address and operating system. Confirm both. You can also enter its Tailscale name or tailnet IP. Production devices are listed but cannot be chosen.
 3. Save the environment. **Available** means the device is online. **Ready** also needs a paired runner, the required tools and a saved verification command. A run becomes **Verified** after the actual check passes on the unchanged candidate with matching dev settings.
 4. Reuse an existing connection for another project. Each project keeps its own commands and add-ons. See [Admin](admin.md#share-a-machine-across-projects).
 
@@ -123,23 +127,21 @@ Use this route once per dedicated machine if you want agents to handle setup. A 
 
 ### What a person does once
 
-1. Prepare and start an isolated dev VM or dev box. Give it a dedicated, unprivileged account, Git, an SSH service and the tools the project needs. For automatic Linux installation include `/usr/bin/python3`, `/bin/sh` and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.
-2. For Tailscale, choose a [dev tag and grant](https://tailscale.com/docs/features/tags). The server must see the exact peer online with `tag:sf-dev`, no production tag and the expected OS. For libvirt, verify that the running dev domain corresponds to the SSH endpoint you choose.
-3. Configure a dedicated SSH key and verify the host key independently through a trusted channel. Enroll that verified key in the server account’s [known hosts](https://man.openbsd.org/ssh#VERIFYING_HOST_KEYS). Confirm that this account can use the dedicated key without a password prompt. Subfloor uses [strict host key checking](https://man.openbsd.org/ssh_config#StrictHostKeyChecking) and disables forwarding. Keep keys, private addresses and SSH configuration out of chat.
+1. Prepare and start an isolated dev VM or dev box and join it to your tailnet. Give it a dedicated, unprivileged account, Git, an SSH service and the tools the project needs. For automatic Linux installation include `/usr/bin/python3`, `/bin/sh` and a private home for the account. Linux pack checks and Live drive also need Bubblewrap and working user namespaces. Keep production credentials and private files away from that account.
+2. Tag it `tag:sf-test` ([policy](#1-set-up-access-in-tailscale)). The server must see the exact peer online with `tag:sf-test`, no production tag and the expected OS.
+3. Configure a dedicated SSH key and verify the host key independently through a trusted channel. Enroll that verified key in the server account’s [known hosts](https://man.openbsd.org/ssh#VERIFYING_HOST_KEYS). Confirm that this account can use the dedicated key without a password prompt. Subfloor uses [strict host key checking](https://man.openbsd.org/ssh_config#StrictHostKeyChecking) and disables forwarding. Keep keys and SSH configuration out of chat.
 4. As the Subfloor server account, add a marked block to `$SF_STATE/dev_ssh_config`. The usual path is `~/.local/state/subfloor-next/dev_ssh_config`. Keep it outside all checkouts, as a regular file owned by the account with mode `0600` under the private `0700` state directory. Preserve any other entries.
 
-This example names a libvirt domain `builder-01` and gives the agent a short display name, **Builder**. Replace the domain, SSH endpoint, account and key path with your dedicated dev configuration.
+This example gives the agent a short display name, **Builder**. Replace the device name, account and key path with your dedicated dev configuration. The marker and `HostName` carry the same full tailnet name or tailnet IP.
 
 ```text
-# subfloor-dev dev-builder vm linux builder-01 install name=Builder
+# subfloor-dev dev-builder tailscale linux builder.example.ts.net install name=Builder
 Host dev-builder
-    HostName 192.168.122.44
+    HostName builder.example.ts.net
     User sfdev
     IdentityFile ~/.ssh/subfloor-dev
     IdentitiesOnly yes
 ```
-
-For Tailscale, use `tailscale` in place of `vm` and the same full device DNS name or tailnet IP in both the marker and `HostName`.
 
 - The line starting with `# subfloor-dev` grants the host permission to use this specific connection for agent-operated dev work. An ordinary SSH entry, a tag or an agent suggestion cannot grant that authority.
 - **install** allows the Linux host to place the bundled runner privately on a new Linux dev account and pair it on an authorized enrollment request. It will refuse a different pairing or an existing conflicting binary. Leave out **install** to use an existing manually installed runner on PATH. Windows and macOS use that manual route. The OS values are `linux`, `windows` and `macos`.
@@ -172,11 +174,11 @@ Host dev-builder
     IdentitiesOnly yes
 ```
 
-Enter `dev-builder` as the **Dev runner SSH alias** under **Admin → Server → Edit machine**. Return to **Environments**, select **Check**, configure the project's verification command, enable any required **Add-ons**, then choose **Use for dev**. A VM uses the same SSH contract with its appropriate host alias.
+Enter `dev-builder` as the **Dev runner SSH alias** under **Admin → Server → Edit machine**. Return to **Environments**, select **Check**, configure the project's verification command, enable any required **Add-ons**, then choose **Use for dev**. A VM is a tailnet device like any other: use its tailnet name as `HostName`.
 
 ## Troubleshooting
 
-- **No devices listed** — check `tailscale status` on the server. Confirm the peer has `tag:sf-dev`, is visible to the server, and has a supported OS. Discovery excludes production-tagged devices. Changes to tags may take a moment to appear.
+- **No devices listed** — check `tailscale status` on the server. Confirm the peer has `tag:sf-test`, is visible to the server, and has a supported OS. Changes to tags may take a moment to appear.
 - **Permission denied** — check the login, invitation and server address. A tagged device gets in only with `tag:sf-operator` on a server whose pairing has operator access. Other tagged devices carry no login. To return a personal device to a user identity, reauthenticate it as the intended person in Tailscale. Review the [Serve identity documentation](https://tailscale.com/docs/features/tailscale-serve).
 - **Available with incomplete setup** — verify the SSH alias and key, runner ID, non-interactive PATH, saved check and required tools. Refresh after changing a machine. The assigned remote runner must pass the saved check for a remote result to be verified.
 - **Remote access no longer needed** — run `./scripts/subfloor cli tailnet --off`, which also removes Subfloor's own Serve route. **Disable access** in local Connections keeps the route. If configured through environment variables, remove the host setting and restart when idle.
