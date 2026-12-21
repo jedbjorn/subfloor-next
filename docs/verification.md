@@ -581,6 +581,17 @@ For a previous build supporting both reviews and integrated verification, use `p
 
 For an earlier 0.3.0 trial with numbered feature launch, run `python3 -B tests/upgrade_trial.py PREVIOUS-TRIAL.tar.gz "$bundle"`. Use the original archive name and its adjacent checksum. This exercises the real launchers on an unused loopback port with fixture providers and a disposable home.
 
+### Live provider checks
+
+Two opt-in scripts drive a disposable trial server with the real installed CLIs. Everything else above uses scripted fixtures. Both stop and delete their trial on exit, never touch the ordinary server and accept `--root CHECKOUT`, `--strict`, `--keep` and `--port`.
+
+```sh
+python3 -B tests/live_claude.py                          # needs a signed-in Claude Code. About one cent of Haiku usage.
+SF_LIVE_OPENCODE_KEY="$KEY" python3 -B tests/live_opencode.py # provider, URL and model default to Ollama Cloud. A few small turns.
+```
+
+Without `SF_LIVE_OPENCODE_KEY` the OpenCode script prints SKIP and exits 0. The key is read from the environment only, written to the trial's private `account.json` and checked not to appear anywhere else. Add `--fake` to run its control flow against the fake ACP child with no provider.
+
 ## Operating boundaries
 
 The model decisions in automated tests are scripted. This tests the delivery logic and actual CLI behavior. A model's judgment on an unfamiliar real project still needs evaluation. This release assumes a trusted Linux runtime account and trusted collaborators. Ordinary editing sessions have different permissions from confined review sessions. Keep production credentials and access outside the runtime and dev guests.
