@@ -105,7 +105,7 @@
   .fields { overflow-wrap: anywhere; gap: 14px }
   /* Role codes are set in the mono face wherever they appear. */
   .fields :global(.roles button) { font-family: var(--mono) }
-  .fields :global(.check) { gap: 5px; font-size: 12px; min-height: 32px }
+  .fields :global(.checkbox) { gap: 5px; font-size: 12px; min-height: 32px }
   .context { font: 12px/1.5 var(--mono); height: min(27dvh, 250px); border-color: var(--line); color: var(--soft) }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   @media (max-width: 600px) {

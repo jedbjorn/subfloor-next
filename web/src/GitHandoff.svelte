@@ -79,7 +79,7 @@
     <section>
       <div class="row wrap">
         <h3 class="grow"><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
-        <Button variant="primary" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</Button>
+        <Button variant="primary" class="bundle" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</Button>
       </div>
       <p>Keep the bundle private. Import into a clone with the parent commit.</p>
       {#if run.worktree_may_be_newer}<p class="warn">This bundle excludes later worktree edits.</p>{/if}
@@ -119,10 +119,10 @@
   code { color: var(--ink); font-size: 12px; user-select: all }
   pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap }
   @media (max-width: 560px) {
-    .panel :global(.segments button) { padding-inline: 3px; min-height: 36px }
+    .panel > :global(.segments button) { padding-inline: 3px; min-height: 36px }
     dl { display: block }
     dd + dt { margin-top: 6px }
-    .panel :global(.btn) { flex: auto; height: 38px }
+    .panel :global(.btn.bundle) { flex: auto; height: 38px }
     .link { min-height: 32px }
   }
 </style>

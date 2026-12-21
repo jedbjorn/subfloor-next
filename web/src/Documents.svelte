@@ -218,6 +218,6 @@
     .tools :global(button[aria-label="Open in MD Converter"] span) { display: none }
   }
   @media (max-width: 354px) {
-    .tools :global(.btn svg) { display: none }
+    .tools :global(.btn:not(.open-converter) svg) { display: none }
   }
 </style>

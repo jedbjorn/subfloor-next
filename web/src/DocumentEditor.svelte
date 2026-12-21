@@ -151,7 +151,7 @@
   .preview, textarea { flex: 1; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: 10px }
   textarea { background: var(--panel); padding: 18px; font-size: 14px; line-height: 1.7; resize: none }
   footer span { overflow-wrap: anywhere }
-  footer :global(.check) { font-size: 12px; color: var(--soft); margin-right: 10px }
+  footer :global(.checkbox) { font-size: 12px; color: var(--soft); margin-right: 10px }
   @media (max-width: 600px) {
     .top .grow, footer .grow { flex-basis: 100% }
     footer { justify-content: flex-end }

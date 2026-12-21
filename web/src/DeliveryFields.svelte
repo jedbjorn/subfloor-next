@@ -155,7 +155,7 @@
   .flow { color: var(--accent) }
   code { display: block; font-size: 12px; color: var(--soft); white-space: pre-wrap; max-height: 9em; overflow-y: auto }
   summary { cursor: pointer; font-size: 12px; color: var(--accent) }
-  label, .options :global(.check) { min-height: 28px }
+  label, .options :global(.checkbox) { min-height: 28px }
   .allowance { flex-wrap: wrap; font-size: 12px; margin-block: 4px; justify-content: space-between }
   select { width: auto; font-size: 12px; padding: 5px }
   .limits { color: var(--dim); font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; gap: 5px 16px }
@@ -166,7 +166,7 @@
     .limits span:last-child { margin-left: auto }
   }
   @media (max-width: 600px) {
-    label, .options :global(.check) { min-height: 36px }
+    label, .options :global(.checkbox:not(.job-wake)) { min-height: 36px }
     .sprint .column + .column { border-top: 1px solid var(--line); padding-top: 12px }
   }
 </style>

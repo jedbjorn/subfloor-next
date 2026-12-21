@@ -135,5 +135,5 @@
   .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(158px,100%),1fr)); gap: 12px }
   fieldset { border: 0; padding: 0; margin: 0 }
   legend { padding: 0; font-size: 13px; font-weight: 500; margin-bottom: 5px }
-  fieldset :global(.check) { min-height: 34px }
+  fieldset :global(.checkbox) { min-height: 34px }
 </style>

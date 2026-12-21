@@ -164,7 +164,7 @@
     .transfer :global(.btn) { flex: 1 1 auto; padding-inline: 8px }
   }
   .review { flex: 1; overflow: auto; padding: 18px var(--gutter); font-size: 13px }
-  .review > * { margin-bottom: 14px }
+  .review > *, .review > :global(.surface.details), .review > :global(.surface.patch) { margin-bottom: 14px }
   :global(.surface.details) { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; padding: 16px; overflow-wrap: anywhere; color: var(--dim) }
   :global(.surface.details) h3, code { color: var(--ink) }
   summary { cursor: pointer; color: var(--soft); overflow-wrap: anywhere }

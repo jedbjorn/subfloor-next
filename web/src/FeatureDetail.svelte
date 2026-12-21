@@ -249,8 +249,8 @@
   .fields { overflow-wrap: anywhere }
   .alert { margin-bottom: 12px }
   .choices { max-height: 150px; overflow: auto; margin: 8px 0 }
-  .choices :global(.check small) { display: block; white-space: pre-wrap }
-  .choices :global(.check) { padding: 5px 0; font-weight: 400; color: var(--soft) }
+  .choices :global(.checkbox small) { display: block; white-space: pre-wrap }
+  .choices :global(.checkbox) { padding: 5px 0; font-weight: 400; color: var(--soft) }
   summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--soft) }
   h2 { margin: 9px 0; font-size: 20px }
   section { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px }

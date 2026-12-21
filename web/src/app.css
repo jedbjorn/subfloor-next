@@ -271,8 +271,8 @@ input[type=checkbox], input[type=radio] {
 input[type=checkbox]:disabled, input[type=radio]:disabled { cursor: default }
 input[type=checkbox]:focus, input[type=radio]:focus { box-shadow: none }
 input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px }
-.check { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer }
-.check:has(:disabled) { cursor: default }
+.checkbox { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer }
+.checkbox:has(:disabled) { cursor: default }
 .field { display: flex; flex-direction: column; gap: 7px }
 .field.dense { gap: 4px }
 .field small { color: var(--dim); font-weight: 420; line-height: 1.5 }

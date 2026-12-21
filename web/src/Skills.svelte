@@ -248,7 +248,7 @@
   .controls { gap: 4px; margin-top: 5px }
   .fields :global(.enabled) { margin: 26px 0 0 12px }
   .members { max-height: 150px; overflow: auto; padding: 6px 12px; background: var(--bg); border-radius: 7px }
-  .members :global(.check) { padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
+  .members :global(.checkbox) { padding: 5px 0; font-weight: 400; overflow-wrap: anywhere }
   @media (max-width: 650px) {
     article { flex-direction: column; gap: 3px }
     details { width: 100% }

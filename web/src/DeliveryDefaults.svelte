@@ -149,7 +149,7 @@
   section, summary { font-size: 12px }
   details p { margin: 6px 0 }
   summary { cursor: pointer; color: var(--accent) }
-  label, .fields :global(.check) { min-height: 30px }
+  label, .fields :global(.checkbox) { min-height: 30px }
   select { width: auto; margin-left: auto; font-size: 12px; padding: 5px }
   .actions { padding: 12px 18px; border-top: 1px solid var(--line) }
   .warn.small { padding: 6px 18px }

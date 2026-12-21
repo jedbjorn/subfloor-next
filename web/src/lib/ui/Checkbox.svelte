@@ -27,7 +27,7 @@
 </script>
 
 {#if children}
-  <label class={['check', klass]} {title}>
+  <label class={['checkbox', klass]} {title}>
     <input bind:this={element} type="checkbox" checked={on} onchange={change} {...rest}/>{@render children()}
   </label>
 {:else}
