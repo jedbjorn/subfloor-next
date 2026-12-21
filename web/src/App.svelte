@@ -165,7 +165,8 @@
         {#if compact.current}
           <div class="more" bind:this={moreMenu}>
             <button class={{ active: !primary.includes(ws.route.tab) }} aria-label="More pages" aria-expanded={more}
-              onclick={() => more = !more}><Ellipsis size={15}/>{primary.includes(ws.route.tab) ? 'More' : ws.route.tab}</button>
+              onclick={() => more = !more}><Ellipsis size={15}/>{primary.includes(ws.route.tab) ? 'More' : ws.route.tab}
+              {#if projectSettings !== 'none' && !primary.includes('Settings') && ws.route.tab !== 'Settings'}<Badge kind="settings" size="inline" level={projectSettings} decorative/>{/if}</button>
             {#if more}
               <div class="menu">
                 {#each visibleTabs.filter(t => !primary.includes(t)) as tab}

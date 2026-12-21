@@ -5,6 +5,7 @@
   import Dialog from './Dialog.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
+  import { attention } from './attention.svelte'
 
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
   type Entry = {
@@ -75,6 +76,7 @@
       await api('/vault/entries/' + entry.id + '/test', {})
       clock = Date.now()
       await load()
+      attention.refresh(true)
     } catch (e) { error = message(e) } finally { delete testing[entry.id] }
   }
   function label(kind: string) { return data?.kinds.find(k => k.kind === kind)?.label ?? kind }
@@ -96,6 +98,7 @@
       form.value = ''
       dialog = undefined
       await load()
+      attention.refresh(true)
     } catch (e) { formError = message(e) } finally { busy = false }
   }
   function submit(e: SubmitEvent) {
