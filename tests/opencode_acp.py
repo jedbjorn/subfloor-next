@@ -92,6 +92,50 @@ def questions(request):
         expect(rid, action="decline")
 
 
+def recorded(frame, request):
+    """OpenCode 2.6.3 frames as recorded from a real gpt-oss:20b question.
+
+    The model added `type` to the row and `value` to each option. OpenCode
+    accepted them. `_meta` stands in for future additive protocol keys."""
+    tool, meta = "call_wc9ktdhc", {"_meta": {"opencode/trace": "fixture"}}
+    row = {"header": "Color Preference", "question": "Which color do you prefer?",
+           "options": [{"label": c, "description": c, "value": c} for c in ("red", "blue")],
+           "type": "single_select"}
+    q0 = {"type": "string", "title": row["header"], "description": row["question"],
+          "oneOf": [{"const": c, "title": c, "description": c} for c in ("red", "blue")]}
+    if "unsupported" in request:
+        q0["format"] = "password"
+    schema = {"type": "object", "required": [], "properties": {"q0": q0, "q0_custom": {
+        "type": "string", "title": "Color Preference (other)", "description": "Type your own answer"}}}
+
+    def update(**event):
+        send(method="session/update", params={"sessionId": session, "update": {
+            "toolCallId": tool, "kind": "other", "title": "question", "locations": [], **meta, **event}})
+
+    update(sessionUpdate="tool_call", name="question", status="pending", rawInput={})
+    update(sessionUpdate="tool_call_update", status="in_progress", rawInput={"questions": [row]})
+    send(id=0, method="elicitation/create", params={"mode": "form", "sessionId": session, "toolCallId": tool,
+                                                    "message": "Questions", "requestedSchema": schema, **meta})
+    answer = json.loads(sys.stdin.readline())
+    assert answer["jsonrpc"] == "2.0" and answer["id"] == 0, answer
+    if "unsupported" in request:
+        # Decline ends the turn: failed call, usage, then a cancelled prompt.
+        assert answer["result"] == {"action": "decline"}, answer
+        dismissed = "The user dismissed this question"
+        update(sessionUpdate="tool_call_update", status="failed", rawInput={"questions": [row]},
+               content=[{"type": "content", "content": {"type": "text", "text": dismissed}}],
+               rawOutput={"metadata": {}, "error": dismissed})
+        send(method="session/update", params={"sessionId": session, "update": {
+            "sessionUpdate": "usage_update", "used": 3557, "size": 200000, "cost": {"amount": 0, "currency": "USD"}}})
+        reply(frame, stopReason="cancelled", _meta={}, usage={
+            "inputTokens": 3531, "outputTokens": 1076, "totalTokens": 15423, "cachedReadTokens": 10816})
+        return True
+    content = {"q0_custom": "teal"} if "typed" in request else {"q0": "blue"}
+    assert answer["result"] == {"action": "accept", "content": content}, answer
+    update(sessionUpdate="tool_call_update", status="completed", rawInput={"questions": [row]})
+    return False
+
+
 assert sys.argv[1:] == ["acp", "--log-level", "error"]
 assert Path.cwd() == Path("/workspace")
 assert Path(".test-repository").read_text() == "Subfloor integration test"
@@ -183,6 +227,8 @@ while True:
         time.sleep(3)
     if "Choose two chart series" in request:
         questions(request)
+    if "Choose a recorded color" in request and recorded(frame, request):
+        break
     if "test unsupported permission" in request:
         send(id=4, method="session/request_permission", params={"sessionId":session, "options":[]})
         assert not sys.stdin.readline()
