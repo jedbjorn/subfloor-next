@@ -62,6 +62,9 @@ pub struct Job {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub timeout: Duration,
+    /// Set exactly for `kind == "research"`: the web the research agent may
+    /// use and what the host observes it doing.
+    pub research: Option<std::sync::Arc<crate::research::child::Child>>,
 }
 
 impl Job {
@@ -72,7 +75,10 @@ impl Job {
     }
 
     fn snapshot(&self) -> bool {
-        matches!(self.kind.as_str(), "snapshot" | "consultation" | "ops")
+        matches!(
+            self.kind.as_str(),
+            "snapshot" | "consultation" | "ops" | "research"
+        )
     }
 
     // Isolated turns start without a native workspace. Only review gets
@@ -233,6 +239,15 @@ pub async fn run(
         matches!(job.provider.as_str(), "claude" | "codex" | "opencode"),
         "Unknown provider"
     );
+    ensure!(
+        (job.kind == "research") == job.research.is_some(),
+        "Invalid research permissions"
+    );
+    // Codex is the only harness with a research posture so far.
+    ensure!(
+        job.research.is_none() || job.provider == "codex",
+        "Research runs on Codex only in this version"
+    );
     if job.provider == "opencode" {
         ensure!(
             !job.isolated() && job.background.is_none() && job.effort.is_none(),
@@ -348,7 +363,11 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
                 && job.inbox.is_none(),
             "Invalid snapshot permissions"
         );
-        progress.stage("Reading the saved snapshot");
+        progress.stage(if job.research.is_some() {
+            "Starting research"
+        } else {
+            "Reading the saved snapshot"
+        });
         let empty = process::scratch()?;
         return invoke(job, empty.path(), progress).await;
     }

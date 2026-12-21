@@ -240,6 +240,12 @@ async fn stored(app: &App, login: &str, lead: &Lead) -> sqlx::Result<Capacity> {
     Ok(capacity(lead, &readings))
 }
 
+/// Whether a stored, current reading puts `lead` at 90% or more. Never
+/// probes: research reads only what earlier probes and turns recorded.
+pub(crate) async fn reserved(app: &App, login: &str, lead: &Lead) -> sqlx::Result<bool> {
+    Ok(stored(app, login, lead).await? == Capacity::Reserved)
+}
+
 // The standing maintenance lead does not authorize a substitution. Keep
 // the normal primary behavior for unknown usage, but honor the reserve for
 // each DEV launch, including a repair after new readings from review.

@@ -196,6 +196,15 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - A client can be picked once its key is stored. If the key is later deleted or rejected, the choice stays: research pauses, the section shows **Not ready** and **Research** gets an amber triangle. Add or rotate the key, or pick **Native**.
 - Only the server owner changes the setting, here or with `sf research web brave` (`sf research web` prints the current choice). Members see it read-only.
 
+### Research runs
+
+`sf research "What changed in the latest stable Rust release?" --wait` researches a question on the web and prints the report with its sources. Add `--project ID` to file it under a project, or `--follow N` to follow up on your research number N. `sf research list`, `sf research show N --wait`, `sf research cancel N` and `sf research delete N` manage your runs; only you see them.
+
+- The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. `sf research lead` shows which are available and why not; `sf research lead sol` picks yours, and `sf research lead auto` goes back to Automatic. A picked lead is never swapped for another. In this version, runs use Codex only.
+- The web comes from the [research web](#research-web) setting when the run starts. With a client, research uses only that client and stops with a fixed message if its key is not usable.
+- Each run gets 15 minutes, 20 searches and 40 page reads. Sources the harness did not actually see are marked "reported by the model". A server restart stops a run; start it again.
+- Members research with their own Codex while the web setting is **Native**.
+
 ## Appearance and motion
 
 For light mode, choose **Settings → General → Appearance → App theme → Light**, then **Save preferences**. Choose **Dark** or **System** the same way. The setting follows your account across projects on this server.

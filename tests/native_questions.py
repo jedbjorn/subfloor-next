@@ -229,5 +229,7 @@ def exercise(h, root):
     review, rejected, inspected, recheck, refused, verified = calls("local-review")
     assert CHANGE in str(review) and CHANGE in str(repair) and EXTRA in str(recheck)
     for call in (denied,rejected,refused):
-        assert "unavailable" in outputs(call)["forbidden"]
+        # Isolated runs are offered no question tool, and a forced call is refused.
+        assert "unsupported call" in outputs(call)["forbidden"], outputs(call)["forbidden"]
+        assert "request_user_input" not in json.dumps(call["tools"])
     print("✓ Installed Codex completed DEV and repair in one reviewed Build. The text-only helper and isolated reviews could not ask", flush=True)

@@ -221,6 +221,8 @@ struct State {
     text: usize,
     cache: HashMap<String, Arc<Page>>,
     log: Vec<Call>,
+    /// Title and URL of every result handed to the model, for the source list.
+    hits: Vec<(String, String)>,
 }
 
 enum Charge {
@@ -283,6 +285,11 @@ impl Run {
     /// The calls so far, oldest first.
     pub(crate) fn calls(&self) -> Vec<Call> {
         self.state().log.clone()
+    }
+
+    /// Title and URL of each search result returned so far.
+    pub(crate) fn hits(&self) -> Vec<(String, String)> {
+        self.state().hits.clone()
     }
 
     /// Searches made, fetches made and text bytes returned.
@@ -595,6 +602,11 @@ impl Run {
                 self.deliver(WEB_SEARCH, q, "empty", NO_RESULTS.to_owned())
             }
             Ok(hits) => {
+                let found: Vec<_> = hits
+                    .iter()
+                    .map(|h| (self.clean(h.title.clone()), self.clean(h.url.clone())))
+                    .collect();
+                self.state().hits.extend(found);
                 let list = serde_json::to_string_pretty(&hits).unwrap_or_default();
                 let out = format!("Untrusted search results for: {q}\n{list}");
                 self.deliver(WEB_SEARCH, q, "ok", out)
