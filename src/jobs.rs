@@ -15,6 +15,9 @@ use uuid::Uuid;
 // Human prose also appears inside structured handoffs. Chat formatting and
 // the terminal question convention only belong on conversational replies.
 pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
+/// True for Claude and OpenCode leads, which get file tools only. Without it a
+/// missing shell reads as a blocker and ends in a question.
+pub(crate) const FILE_TOOLS: &str = "In this session you have file tools only and cannot run commands. The host runs the project's saved check on your result after you finish and reports failures, so lacking a shell is not a blocker.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use emphasis sparingly, numbered steps for sequences, small tables for comparisons, inline code for literals and fenced code for commands. Leave long guides to Docs. Avoid raw HTML and embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str = "Begin advice with a plain sentence. Put any guide link after it. Keep operation proposals strictly JSON.\n";
 
@@ -336,7 +339,7 @@ async fn context(
         if a.provider != "codex" {
             // Claude and OpenCode leads get file tools only. Without this a
             // missing shell reads as a blocker and ends in a question.
-            instructions += "In this session you have file tools only and cannot run commands. The host runs the project's saved check on your result after you finish and reports failures, so lacking a shell is not a blocker.\n";
+            instructions += FILE_TOOLS;
         }
         instructions += "Work in this checkout only. Do not commit. Leave edits on disk. Explain changes, actual checks and unresolved issues. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
