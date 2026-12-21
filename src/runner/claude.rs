@@ -159,7 +159,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     })
 }
 
-pub(super) const SIGNED_OUT: &str = "Claude Code is not signed in for this account on the server. Run claude auth login on the server as the runtime account or member profile, then check Settings → Connections.";
+pub(super) const SIGNED_OUT: &str = "Claude Code is not signed in for this account on the server. Use Sign in under Settings → Connections on the server, or run claude auth login as the runtime account or member profile.";
 pub(super) const LIMITED: &str = "Claude Code reached a rate or usage limit for this account. Wait for the limit to reset, or choose another model or account.";
 pub(super) const BILLING: &str = "The Claude account has a billing problem or no remaining credits. Check its plan or credit balance, then retry.";
 pub(super) const OVERLOADED: &str = "Anthropic's API is overloaded. Retry in a few minutes.";
