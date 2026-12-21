@@ -324,7 +324,7 @@
     {#if notice}<p class="page-note good" role="status">{notice}</p>{/if}
     {#if owner && !comparison}<ServerUpdate/>{/if}
     {#if requests.length || comparison}
-      <section class="surface record requests" aria-label="Dev machine requests">
+      <Card as="section" pad class="requests" aria-label="Dev machine requests">
         <div class="row wrap">
           <h3 class="grow">{comparison ? 'Compare machines' : 'Dev machine requests · ' + requests.length}</h3>
           {#if comparison}
@@ -358,7 +358,7 @@
         {:else}
           <p class="dim">This request is no longer pending.</p>
         {/each}
-      </section>
+      </Card>
     {/if}
     <div class="page-note reading">
       <span role="status">Assignments as of <time datetime={asOf}>{new Date(asOf).toLocaleString()}</time></span>
@@ -507,7 +507,7 @@
   .chip { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 550; color: var(--accent); background: var(--selection) }
   .reading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
   .reading span[role=status] { flex-basis: 100% }
-  .requests { margin-bottom: var(--section-gap); padding-block: 14px; border-color: var(--blue-edge) }
+  :global(.record.requests) { margin-bottom: var(--section-gap); padding-block: 14px; border-color: var(--blue-edge) }
   .request { border-top: 1px solid var(--line); padding-top: 12px; font-size: 13px }
   .request p { margin-top: 4px }
   .request > .grow { flex-basis: 330px }
