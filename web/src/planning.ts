@@ -36,6 +36,8 @@ export interface PlanDoc extends Entry {
   feature_ref?: ItemRef | null
   retired: boolean
   frozen: boolean
+  /** A checklist the v1 import made from spec tasks. */
+  task_list?: boolean
 }
 export type SavedDoc = PlanDoc & { body: string }
 export interface SpecReview {

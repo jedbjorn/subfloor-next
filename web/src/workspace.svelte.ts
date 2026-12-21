@@ -31,6 +31,8 @@ type Location = {
   doc?: string
   outputs?: '1'
   decision?: string
+  /** Decisions view preset, from the import's finish screen. */
+  filter?: 'imported'
   flag?: string
   context?: string
   inbox?: '1'
@@ -102,6 +104,7 @@ function readLocation(): Location {
     doc: params.get('doc') || undefined,
     outputs: tab === 'Docs' && params.get('outputs') === '1' ? '1' : undefined,
     decision: params.get('decision') || undefined,
+    filter: tab === 'Decisions' && params.get('filter') === 'imported' ? 'imported' : undefined,
     flag: params.get('flag') || undefined,
     context: params.get('context') || undefined,
     project: params.get('project') || undefined,
@@ -337,7 +340,7 @@ class Workspace {
       ...(next.tab || next.ops ? { global: undefined } : {}),
       ...(next.tab || next.ops || next.global || next.conversation || next.draft ? { research: undefined, run: undefined } : {}),
       ...(next.research ? { global: undefined, ops: undefined } : {}),
-      ...(next.tab ? { ops: undefined, decision: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
+      ...(next.tab ? { ops: undefined, decision: undefined, filter: undefined, feature: undefined, flag: undefined, doc: undefined, inbox: undefined,
         settings: undefined, preset: undefined, admin: undefined, target: undefined, outputs: undefined } : {}), ...next }
     this.openLocation(route)
   }

@@ -221,6 +221,17 @@ changed=${changed:-false}
 if "$dry"; then exit 0; fi
 
 running() { scripts/subfloor status >/dev/null 2>&1; }
+# A daemon this checkout recorded, even one the status check refuses to answer for.
+service_up() {
+    running && return 0
+    [[ -s $SF_STATE/subfloord.pid ]] && kill -0 "$(<"$SF_STATE/subfloord.pid")" 2>/dev/null
+}
+was_running=false adopted=false
+# A failed build must not leave a service that was running stopped.
+build_failed() {
+    if "$was_running" && logged scripts/subfloor start; then say "Started the previous build again."; fi
+    fail "$@"
+}
 if "$source_tree"; then
     fingerprint=$( { git rev-parse HEAD && git status --porcelain && git diff HEAD; } 2>/dev/null | sha256sum | cut -d' ' -f1) ||
         fingerprint=
@@ -244,11 +255,26 @@ if "$source_tree"; then
         mkdir -p .local
         echo "$fingerprint $mode" > "$stamp"
         built=$(<"$stamp")
-        say "Using the existing build."
+        adopted=true
     fi
     if [[ -z ${fingerprint:-} || ! -x $SF_HOST || ! -s $SF_WEB/index.html || $built != "$fingerprint"* ]] ||
        { "$desktop" && [[ $built != *" desktop" || ! -x $SF_CLIENT ]]; }; then
-        running && fail "Subfloor is running an older build. Stop it when idle (./scripts/subfloor stop), then run setup again."
+        if service_up; then
+            # Only scripts/subfloor stop decides what is this checkout's own service.
+            if now=$(scripts/subfloor status 2>/dev/null); then say "$now"; fi
+            say "That is an older build. Replacing it interrupts running work."
+            if ! "$yes"; then
+                [[ -t 0 ]] || fail "No terminal to confirm. Run again with --yes, or stop it when idle (./scripts/subfloor stop)."
+                read -r -p "Stop it, rebuild and start it again? [y/N] " reply
+                [[ $reply == [yY]* ]] || fail "Left it running. Nothing changed."
+            fi
+            stopping=$(scripts/subfloor stop 2>&1) || fail "Not stopped, nothing touched: $stopping"
+            if service_up; then
+                fail "Something still answers on port $SF_PORT and is not this checkout's service. Setup did not touch it."
+            fi
+            was_running=true
+            say "Stopped it."
+        fi
         if [[ -z $user_jobs ]]; then
             # About 1 GiB per compile job keeps small machines out of swap.
             free_mib=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
@@ -273,10 +299,10 @@ if "$source_tree"; then
             if ! logged scripts/build "--only=$stage"; then
                 echo
                 if tail -n "+$from" "$log" | grep -q 'SIGKILL'; then
-                    fail "Build ran out of memory. Run again with CARGO_BUILD_JOBS=1 or add swap."
+                    build_failed "Build ran out of memory. Run again with CARGO_BUILD_JOBS=1 or add swap."
                 fi
                 reason=$(tail -n "+$from" "$log" | grep -m1 -E '^(error|npm (ERR!|error))' || true)
-                fail "Build failed${reason:+: $reason}. See .local/setup.log, fix it, then run setup again."
+                build_failed "Build failed${reason:+: $reason}. See .local/setup.log, fix it, then run setup again."
             fi
             say "$(elapsed "$began")"
         done
@@ -301,27 +327,56 @@ if ! running; then
     changed=true
 fi
 
-"$changed" || say "Already set up. Nothing changed."
-address="http://127.0.0.1:$SF_PORT"
-if ! "$display"; then
-    say "Subfloor is running at $address (from another computer: ssh -L $SF_PORT:127.0.0.1:$SF_PORT $(uname -n))"
-    # Tailnet access needs the owner to confirm a pairing in the app first.
-    if have tailscale && tailscale status --json 2>/dev/null | python3 -IS -c '
-import json, sys
-sys.exit(json.load(sys.stdin).get("BackendState") != "Running")' 2>/dev/null; then
-        paired=${SF_TAILNET_HOST:-}
-        if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
-            paired=$(python3 -IS -c 'import json, sys; print(json.load(open(sys.argv[1])).get("host") or "")' \
-                "$SF_STATE/serve.json" 2>/dev/null) || paired=
-        fi
-        if [[ -n $paired ]]; then
-            say "From your tailnet: https://$paired"
-        else
-            say "To open it from your tailnet, choose Pair Tailscale in Settings → Connections, or ask the DevOps chat."
-        fi
-    fi
+if "$changed"; then
+    if "$adopted"; then say "Using the existing build."; fi
 else
+    say "Already set up. Nothing changed."
+fi
+address="http://127.0.0.1:$SF_PORT"
+if "$display"; then
     say "Subfloor is running at $address"
+else
+    # Loopback only: on a headless box the first visit needs a route in.
+    tailnet=none
+    if have tailscale; then
+        tailnet=$(tailscale status --json 2>/dev/null | python3 -IS -c '
+import json, sys
+info = json.load(sys.stdin)
+me = info.get("Self") or {}
+host = (me.get("DNSName") or "").rstrip(".")
+if info.get("BackendState") != "Running" or not host:
+    print("off")
+else:
+    print(("tagged " if me.get("Tags") else "user ") + host)' 2>/dev/null) || tailnet=none
+    fi
+    paired=${SF_TAILNET_HOST:-}
+    if [[ -z $paired && -r $SF_STATE/serve.json ]]; then
+        paired=$(python3 -IS -c 'import json, sys; print(json.load(open(sys.argv[1])).get("host") or "")' \
+            "$SF_STATE/serve.json" 2>/dev/null) || paired=
+    fi
+    case $tailnet in
+        user\ *)
+            if [[ -n $paired ]]; then
+                say "Subfloor is running. From your tailnet: https://$paired"
+            else
+                say "Subfloor is running on this server only."
+                say "To open it from your tailnet, run:"
+                say "  ./scripts/subfloor cli tailnet"
+            fi ;;
+        tagged\ *)
+            say "Subfloor is running on this server only."
+            if [[ -n $paired ]]; then
+                say "From your tailnet: https://$paired"
+            else
+                say "This device is tagged, so the app can't pair it. Give your login and restart:"
+                say "  ./scripts/subfloor stop && SF_OWNER=YOUR_LOGIN SF_TAILNET_HOST=${tailnet#tagged } ./scripts/subfloor start"
+                say "  sudo tailscale serve --bg unix:$SF_STATE/serve.sock"
+            fi ;;
+        *)
+            say "Subfloor is running on this server only."
+            say "From your computer, run: ssh -L $SF_PORT:127.0.0.1:$SF_PORT $(id -un)@$(uname -n)"
+            say "Then open $address" ;;
+    esac
 fi
 cli() { local path=${2:-$1}; [[ $path == /* && -x $path ]] || have "$path"; }
 found=() absent=()
@@ -337,6 +392,8 @@ if (( ${#found[@]} )); then say "Provider CLIs found: $(list "${found[@]}")"; fi
 if (( ${#absent[@]} )); then say "Provider CLIs missing: $(list "${absent[@]}")"; fi
 if [[ " ${found[*]} " == *" Codex "* || " ${found[*]} " == *" Claude Code "* ]]; then
     say "Next: open the app and ask the DevOps or admin chat to walk you through setup."
+elif [[ " ${found[*]} " == *" OpenCode "* ]]; then
+    say "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."
 else
     say "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."
 fi

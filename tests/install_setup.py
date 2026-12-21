@@ -3,6 +3,7 @@
 Each case copies the setup script into a temporary tree and runs it with a
 PATH of stub commands and a fake os-release. No root, network or packages.
 """
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ["bash", "env", "sed", "awk", "sort", "head", "cut", "grep", "sha256sum", "cat",
-        "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat"]
+        "mkdir", "dirname", "nproc", "uname", "rm", "date", "wc", "tail", "xargs", "stat", "id", "touch", "sleep"]
 HEADLESS = "No display found: setting up the browser host only (--desktop to change)."
 ARCH_RUST = "Version         : 1:1.100.1-2"
 
@@ -33,7 +34,8 @@ def tools(**over):
     return {name: body for name, body in found.items() if body is not None}
 
 
-def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0", prepare=None):
+def run(*args, os_release="ID=arch", commands=None, display=False, release=False, bwrap="exit 0", prepare=None,
+        files=(), repeat=1):
     with tempfile.TemporaryDirectory(prefix="subfloor-setup-") as tmp:
         tmp = Path(tmp)
         tree, bin_dir, root, home = tmp / "tree", tmp / "bin", tmp / "root", tmp / "home"
@@ -59,25 +61,48 @@ def run(*args, os_release="ID=arch", commands=None, display=False, release=False
             env["WAYLAND_DISPLAY"] = "wayland-0"
         if prepare:
             prepare(tree, home)
-        result = subprocess.run(["bash", "scripts/setup", *args], cwd=tree, env=env, text=True,
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+        for _ in range(repeat):
+            result = subprocess.run(["bash", "scripts/setup", *args], cwd=tree, env=env, text=True,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
         sudo = (tmp / "sudo.log").read_text() if (tmp / "sudo.log").exists() else ""
-        return result.returncode, (result.stdout + result.stderr).splitlines(), sudo
+        seen = {name: (tree / name).read_text().splitlines() if (tree / name).exists() else [] for name in files}
+        return result.returncode, (result.stdout + result.stderr).splitlines(), sudo, seen
+
+
+# scripts/subfloor stand-in. State lives in .local: up (answers status), foreign (stop refuses),
+# hung (a recorded daemon that does not answer status). Every call is recorded.
+SERVICE = r'''d=$(dirname "$0")/..; mkdir -p "$d/.local"
+echo "$1" >> "$d/.local/calls"
+case $1 in
+  status) [[ -e $d/.local/up && ! -e $d/.local/hung ]] || exit 1
+          echo "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action." ;;
+  stop) if [[ -e $d/.local/foreign ]]; then echo "Daemon PID 1 does not match SF_STATE and SF_PORT." >&2; exit 1; fi
+        [[ -e $d/.local/stubborn ]] || rm -f "$d/.local/up" ;;
+  start) touch "$d/.local/up" ;;
+esac
+exit 0'''
+BUILD = r'''d=$(dirname "$0")/..
+echo "$*" >> "$d/built"
+if [[ -e $d/.local/failbuild ]]; then echo "error: boom"; exit 1; fi'''
 
 
 def builds(commands):
-    """Stage progress, adopting a hand-built checkout, and the tailnet hint."""
+    """Stage progress, adopting a hand-built checkout, replacing a running build and the first-access hint."""
     real = {"git": "exec /usr/bin/git \"$@\"", "python3": "exec /usr/bin/python3 \"$@\""}
     commands = {**commands, **real}
-    host = os.uname().nodename
-    address = f"Subfloor is running at http://127.0.0.1:39170 (from another computer: ssh -L 39170:127.0.0.1:39170 {host})"
+    host, user = os.uname().nodename, subprocess.check_output(["id", "-un"], text=True).strip()
+    tunnel = ["Subfloor is running on this server only.",
+              f"From your computer, run: ssh -L 39170:127.0.0.1:39170 {user}@{host}",
+              "Then open http://127.0.0.1:39170"]
     tail = ["Provider CLIs missing: Codex, Claude Code, OpenCode",
             "Next: install Codex or Claude Code, then ask the DevOps or admin chat in the app to walk you through setup."]
+    built = ["Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s", "Built in 0m 00s."]
+    calls = [".local/calls"]
 
-    def checkout(age, serve=None):
+    def checkout(age, serve=None, flags=(), pid=False):
         def prepare(tree, home):
-            stub(tree / "scripts/subfloor", '[[ $1 == start ]]')
-            stub(tree / "scripts/build", 'echo "$*" >> "$(dirname "$0")/../built"')
+            stub(tree / "scripts/subfloor", SERVICE)
+            stub(tree / "scripts/build", BUILD)
             git = ["git", "-C", str(tree), "-c", "user.name=T", "-c", "user.email=t@example.test"]
             subprocess.run([*git, "init", "-q"], check=True)
             (tree / ".gitignore").write_text(".local/\ntarget/\nweb/dist/\nbuilt\n")
@@ -89,24 +114,139 @@ def builds(commands):
                 stub(out, "exit 0")
                 stamp = out.stat().st_mtime + age
                 os.utime(out, (stamp, stamp))
+            (tree / ".local").mkdir(exist_ok=True)
+            for flag in flags:
+                (tree / ".local" / flag).touch()
+            state = home / ".local/state/subfloor-next"
+            state.mkdir(parents=True, mode=0o700)
             if serve:
-                state = home / ".local/state/subfloor-next"
-                state.mkdir(parents=True, mode=0o700)
                 (state / "serve.json").write_text(serve)
+            if pid:
+                (state / "subfloord.pid").write_text(f"{os.getpid()}\n")
         return prepare
 
-    expect(run("--yes", commands=commands, prepare=checkout(100)), 0,
-           [HEADLESS, "Using the existing build.", address, *tail])
-    expect(run("--yes", commands=commands, prepare=checkout(-100)), 0, [
-        HEADLESS, "Building (log: .local/setup.log)", "  Web app… 0m 00s", "  Host… 0m 00s",
-        "Built in 0m 00s.", address, *tail])
-    online = {**commands, "tailscale": "echo '{\"BackendState\": \"Running\"}'"}
-    expect(run("--yes", commands=online, prepare=checkout(100)), 0, [
-        HEADLESS, "Using the existing build.", address,
-        "To open it from your tailnet, choose Pair Tailscale in Settings → Connections, or ask the DevOps chat.", *tail])
-    paired = checkout(100, '{"owner": "owner@example.test", "host": "box.tail0000.ts.net"}')
-    expect(run("--yes", commands=online, prepare=paired), 0, [
-        HEADLESS, "Using the existing build.", address, "From your tailnet: https://box.tail0000.ts.net", *tail])
+    def seen(result):
+        """Everything but the status polls."""
+        return [c for c in result[3][".local/calls"] if c != "status"]
+
+    def go(*args, age=100, repeat=1, **options):
+        return run("--yes", *args, commands=commands, prepare=checkout(age, **options), files=calls, repeat=repeat)
+
+    # Item 5: a hand-built checkout is adopted and started; the line says so once.
+    expect(go(), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
+    # A second run changes nothing and says so once, with no build and no restart.
+    twice = go(age=-100, repeat=2)
+    expect(twice, 0, [HEADLESS, "Already set up. Nothing changed.", *tunnel, *tail])
+    assert seen(twice) == ["start"], twice
+    adopted = go(flags=("up",))
+    expect(adopted, 0, [HEADLESS, "Already set up. Nothing changed.", *tunnel, *tail])
+    assert seen(adopted) == [], adopted
+    expect(go(age=-100), 0, [HEADLESS, *built, *tunnel, *tail])
+
+    # Item 2: a running older build is stopped, rebuilt and started again after asking.
+    swap = go(age=-100, flags=("up",))
+    expect(swap, 0, [
+        HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
+        "That is an older build. Replacing it interrupts running work.", "Stopped it.", *built, *tunnel, *tail])
+    assert seen(swap) == ["stop", "start"], swap
+    # Without --yes and without a terminal it asks nothing, stops nothing and changes nothing.
+    ask = run(commands=commands, prepare=checkout(-100, flags=("up",)), files=calls)
+    expect(ask, 1, [HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
+                    "That is an older build. Replacing it interrupts running work.",
+                    "No terminal to confirm. Run again with --yes, or stop it when idle (./scripts/subfloor stop)."])
+    assert seen(ask) == [], ask
+    # A service that scripts/subfloor will not identify as this checkout's own is never touched,
+    # even one that is recorded but does not answer.
+    for flags, pid in ((("up", "foreign"), False), (("hung", "foreign"), True)):
+        other = go(age=-100, flags=flags, pid=pid)
+        assert other[0] == 1 and other[1][-1].startswith("Not stopped, nothing touched: Daemon PID 1 does not match"), other
+        assert seen(other) == ["stop"] and "Building (log: .local/setup.log)" not in other[1], other
+    # Something that keeps answering after stop is not ours either.
+    stuck = go(age=-100, flags=("up", "stubborn"))
+    assert stuck[0] == 1 and stuck[1][-1] == ("Something still answers on port 39170 and is not this "
+                                              "checkout's service. Setup did not touch it."), stuck
+    # A failed build brings the previous build back.
+    broken = go(age=-100, flags=("up", "failbuild"))
+    expect(broken, 1, [
+        HEADLESS, "Subfloor is running at http://127.0.0.1:39170: 1 running, 0 need action.",
+        "That is an older build. Replacing it interrupts running work.", "Stopped it.",
+        "Building (log: .local/setup.log)", "  Web app… ",
+        "Started the previous build again.",
+        "Build failed: error: boom. See .local/setup.log, fix it, then run setup again."])
+    assert seen(broken) == ["stop", "start"], broken
+    # Nothing was running: a failed build starts nothing.
+    idle = go(age=-100, flags=("failbuild",))
+    assert idle[0] == 1 and seen(idle) == [], idle
+
+    # Item 1: the first-access line follows what the box has.
+    def tailscale(**me):
+        info = {"BackendState": "Running", "Self": {"DNSName": "box.tail0000.ts.net.", "UserID": 1, **me}}
+        return {**commands, "tailscale": f"echo '{json.dumps(info)}'"}
+    user = tailscale()
+    pair = ["Subfloor is running on this server only.", "To open it from your tailnet, run:",
+            "  ./scripts/subfloor cli tailnet"]
+    expect(run("--yes", commands=user, prepare=checkout(100), files=calls), 0,
+           [HEADLESS, "Using the existing build.", *pair, *tail])
+    paired = '{"owner": "owner@example.test", "host": "box.tail0000.ts.net"}'
+    expect(run("--yes", commands=user, prepare=checkout(100, paired)), 0, [
+        HEADLESS, "Using the existing build.", "Subfloor is running. From your tailnet: https://box.tail0000.ts.net",
+        *tail])
+    tagged = tailscale(Tags=["tag:server"])
+    lines = run("--yes", commands=tagged, prepare=checkout(100))[1]
+    assert lines[2:5] == [
+        "Subfloor is running on this server only.",
+        "This device is tagged, so the app can't pair it. Give your login and restart:",
+        "  ./scripts/subfloor stop && SF_OWNER=YOUR_LOGIN SF_TAILNET_HOST=box.tail0000.ts.net ./scripts/subfloor start"], lines
+    assert lines[5].startswith("  sudo tailscale serve --bg unix:/") and lines[5].endswith("/serve.sock"), lines
+    # Tailscale that is installed but signed out is the same as none: the tunnel line.
+    out = {**commands, "tailscale": "echo '{\"BackendState\": \"NeedsLogin\"}'"}
+    expect(run("--yes", commands=out, prepare=checkout(100)), 0, [HEADLESS, "Using the existing build.", *tunnel, *tail])
+    # A desktop session just gets the local address.
+    expect(run("--yes", "--host-only", display=True, commands=user, prepare=checkout(100)), 0, [
+        "Using the existing build.", "Subfloor is running at http://127.0.0.1:39170", *tail])
+
+    # Item 3: only OpenCode installed points to the Vault, not to installing another CLI.
+    open_only = {**commands, "opencode": "exit 0"}
+    expect(run("--yes", commands=open_only, prepare=checkout(100)), 0, [
+        HEADLESS, "Using the existing build.", *tunnel, "Provider CLIs found: OpenCode",
+        "Provider CLIs missing: Codex, Claude Code",
+        "Next: open the app, add a provider key in Global settings → Vault, then ask the DevOps or admin chat to walk you through setup."])
+    codex = {**commands, "codex": "exit 0", "opencode": "exit 0"}
+    expect(run("--yes", commands=codex, prepare=checkout(100)), 0, [
+        HEADLESS, "Using the existing build.", *tunnel, "Provider CLIs found: Codex, OpenCode",
+        "Provider CLIs missing: Claude Code",
+        "Next: open the app and ask the DevOps or admin chat to walk you through setup."])
+
+
+def web_build():
+    """Item 4: scripts/build installs web packages only when package-lock.json changed."""
+    with tempfile.TemporaryDirectory(prefix="subfloor-build-") as tmp:
+        tmp = Path(tmp)
+        tree, bin_dir = tmp / "tree", tmp / "bin"
+        for path in (tree / "scripts", tree / "web", bin_dir):
+            path.mkdir(parents=True)
+        for name in ("scripts/build", "scripts/env"):
+            shutil.copy2(ROOT / name, tree / name)
+        (tree / "scripts/feature-guide.mjs").write_text("")
+        (tree / "web/package-lock.json").write_text("{}")
+        for name in BASE:
+            os.symlink(shutil.which(name), bin_dir / name)
+        stub(bin_dir / "node", f'echo "node $*" >> {tmp}/calls')
+        stub(bin_dir / "npm", f'echo "npm $*" >> {tmp}/calls\n[[ $3 != ci ]] || mkdir -p web/node_modules')
+        env = {"PATH": str(bin_dir), "HOME": str(tmp), "LC_ALL": "C", "SF_STATE": str(tmp / "state")}
+
+        def build():
+            subprocess.run(["bash", "scripts/build", "--only=web"], cwd=tree, env=env, check=True,
+                           stdout=subprocess.DEVNULL, timeout=20)
+            calls = (tmp / "calls").read_text().splitlines()
+            (tmp / "calls").unlink()
+            return [c for c in calls if " ci " in c]
+        assert build() == ["npm --prefix web ci --no-fund --no-audit"]
+        assert build() == []
+        (tree / "web/package-lock.json").write_text('{"changed":true}')
+        assert build() == ["npm --prefix web ci --no-fund --no-audit"]
+        shutil.rmtree(tree / "web/node_modules")
+        assert build() == ["npm --prefix web ci --no-fund --no-audit"]
 
 
 def expect(result, code, lines, sudo=""):
@@ -218,10 +358,15 @@ def check():
         "The package database is out of date: run a full system upgrade (sudo pacman -Syu), then run setup again.",
     ])
     builds(tools(**rust_pkg))
+    web_build()
     expect(run("--bogus"), 2, ["Usage: scripts/subfloor setup [--yes] [--host-only|--desktop] [--dry-run]"])
     print("✓ Setup finds missing tools, maps Arch, Debian and Fedora packages, confirms once and never hangs", flush=True)
     print("✓ Setup names a stale Arch package database, times each build stage, keeps a current hand build "
-          "and points a headless tailnet box to pairing", flush=True)
+          "and says so once", flush=True)
+    print("✓ Setup replaces a running older build after asking, never touches a service it cannot identify, "
+          "restores it after a failed build and skips npm ci while the lockfile is unchanged", flush=True)
+    print("✓ Setup prints the exact first-access step: local address, tailnet pairing, tagged device or ssh tunnel, "
+          "and a Vault step for OpenCode alone", flush=True)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import json
 import subprocess
 
+from legacy_bulk import DECISIONS, LISTS, scaled_knowledge
 from legacy_export import export_fixture
 
 
@@ -28,3 +29,7 @@ def check(ctx, project, fresh, root):
     assert [d["status"] for d in state["decisions"]] == ["proposed", "proposed"]
     assert next(p for p in state["projects"] if p["id"] == project["id"])["verify"] == ctx.CHECK
     print("✓ Unchanged backup, working edits, dev checks, second project and no agent activity", flush=True)
+    scaled = root.parent / "scaled"
+    scaled_knowledge(scaled)
+    subprocess.run(["node", "tests/legacy_bulk.mjs", str(ctx.port), json.dumps({
+        "project": fresh["id"], "source": str(scaled / "knowledge.json"), "decisions": DECISIONS, "lists": LISTS})], check=True)

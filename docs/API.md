@@ -284,6 +284,7 @@ A Team member can start a fresh read-only consultation with `POST /runs` under t
 | POST `/split` | Parent ID and children with name, purpose and feature ID array under `features`. Transaction moves every card once. |
 | GET `/stream-splits/{run_id}` | The requesting operator’s planning result with `stream_id,number,name,stale,children`. A null draft leaves the recommendation in chat. |
 | POST `/decisions` | `{body,supersedes?}`. Admin publishes, user proposes. `POST /api/decisions/{id}/accept {}` accepts a proposal as admin. |
+| POST `/decisions/accept` | `{ids}` accepts 1 to 500 proposals as admin, each by the single action's rules and in its own savepoint. Returns `{ok,accepted:[id],skipped:[{id,error}]}`. A proposal that is no longer pending or is not in this project is skipped, the rest land. Non-admins get 404. State decisions carry `imported` for v1 imports, and plan docs `task_list` for checklists made from v1 tasks. |
 | GET or POST `/skills` | Read catalog or save an admin-authored skill with trigger and audience. Built-ins are read-only. |
 | GET `/admin/overview` | Admin-only [local inventory](admin.md). |
 | GET `/environments` | Attached environments with revision, availability observation, verify, named_checks, live_drive, active, packs, pack_versions, revit_year, readiness, paused, pause_note and catalog. |

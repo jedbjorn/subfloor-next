@@ -2,24 +2,64 @@
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
+  import { untrack } from 'svelte'
+  import { SvelteSet } from 'svelte/reactivity'
   import { api, message, timestamp, type Decision } from './api'
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { matchesItem, reference } from './references'
+  import { clicked } from './selection'
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import Markdown from './Markdown.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
   let query = $state('')
-  let status = $state('')
+  let status = $state(untrack(() => ws.route.filter ?? ''))
+  let hasImported = $derived(ws.data!.decisions.some(d => d.imported))
   let items = $derived(ws.data!.decisions.filter(item =>
-    (!status || item.status === status) && matchesItem(query, item,
+    (!status || (status === 'imported' ? item.imported : item.status === status)) && matchesItem(query, item,
       reference(item, 'Decision'), item.body, item.author, item.status, item.previous?.title)))
   $effect(() => {
     const id = ws.route.decision
     if (id) document.getElementById('decision-' + id)?.scrollIntoView({ block: 'center' })
   })
+  // Only proposals can be accepted. Picks that a filter hides are never sent.
+  const picked = new SvelteSet<string>()
+  let pickable = $derived(admin ? items.filter(item => item.status === 'proposed') : [])
+  let chosen = $derived(pickable.filter(item => picked.has(item.id)))
+  let anchor: string | undefined
+  let confirming = $state(false)
+  let done = $state('')
+  let everything = $state<HTMLInputElement>()
+  $effect(() => { if (everything) everything.indeterminate = chosen.length > 0 && chosen.length < pickable.length })
+  function pickAll(on: boolean) {
+    for (const item of pickable) on ? picked.add(item.id) : picked.delete(item.id)
+    anchor = undefined
+  }
+  function pick(id: string, e: MouseEvent) {
+    const on = (e.currentTarget as HTMLInputElement).checked
+    for (const one of clicked(pickable.map(item => item.id), anchor, id, e.shiftKey)) on ? picked.add(one) : picked.delete(one)
+    anchor = id
+    done = ''
+  }
+  async function acceptChosen() {
+    if (busy || !chosen.length) return
+    busy = true
+    error = ''
+    try {
+      const result = await api<{ accepted: string[]; skipped: unknown[] }>(
+        '/projects/' + ws.project!.id + '/decisions/accept', { ids: chosen.map(item => item.id) })
+      const left = result.skipped.length
+      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' no longer pending.' : '')
+      picked.clear()
+      confirming = false
+      void ws.refresh()
+    } catch (e) {
+      error = message(e)
+      confirming = false
+    } finally { busy = false }
+  }
   let modal = $state(false)
   let prior = $state<Decision>()
   let accepting = $state<Decision>()
@@ -58,6 +98,7 @@
       <option value="">All decisions</option>
       <option value="active">Active</option>
       <option value="proposed">Proposed</option>
+      {#if hasImported || status === 'imported'}<option value="imported">Imported from v1</option>{/if}
     </select>
   {/snippet}
   {#snippet actions()}
@@ -66,9 +107,28 @@
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
   </p>
+  {#if error && !modal}<p class="alert" role="alert">{error}</p>{/if}
+  {#if done}<p class="good" role="status">{done}</p>{/if}
+  {#if pickable.length > 1}
+    <div class="bulk surface row wrap">
+      <label class="row">
+        <input type="checkbox" bind:this={everything} checked={chosen.length === pickable.length}
+          onchange={e => pickAll(e.currentTarget.checked)}/>
+        {chosen.length ? chosen.length + ' of ' + pickable.length + ' selected' : 'Select all ' + pickable.length + ' proposed'}
+      </label>
+      <span class="grow"></span>
+      {#if chosen.length}
+        <button class="link" onclick={() => pickAll(false)}>Clear</button>
+        <button class="btn primary compact" disabled={busy} onclick={() => confirming = true}><Check size={14}/> Accept {chosen.length}</button>
+      {/if}
+    </div>
+  {/if}
   {#each items as item (item.id)}
     <article class={['surface record',{ selected: item.id === ws.route.decision }]} id={'decision-' + item.id}>
       <div class="row wrap meta">
+        {#if admin && item.status === 'proposed' && pickable.length > 1}
+          <input type="checkbox" aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
+        {/if}
         <span class={item.status === 'active' ? 'good' : 'warn'}>{item.status === 'active' ? 'Active' : 'Proposed'}</span>
         <span class="truncate">{item.author}</span>
         <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
@@ -97,6 +157,19 @@
     {/if}
   {/each}
 </WorkspacePage>
+
+{#if confirming}
+  <Dialog title={'Accept ' + chosen.length + ' decisions?'} close={() => confirming = false}>
+    <div class="fields">
+      <p>Agents may receive these decisions.</p>
+      {#if chosen.some(item => item.imported)}<p class="dim">The v1 import can’t be undone afterward.</p>{/if}
+      <div class="actions">
+        <button class="btn" data-focus onclick={() => confirming = false}>Cancel</button>
+        <button class="btn primary" disabled={busy} onclick={acceptChosen}>Accept {chosen.length}</button>
+      </div>
+    </div>
+  </Dialog>
+{/if}
 
 {#if modal}
   <Dialog title={accepting ? 'Accept decision' : prior ? 'Replace decision' : admin ? 'New decision' : 'Propose decision'} close={() => modal = false}>
@@ -135,6 +208,9 @@
 <style>
   .fields { overflow-wrap: anywhere }
   .selected { border-color: var(--accent) }
+  .bulk { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }
+  .bulk label, .bulk input, .meta input { cursor: pointer }
+  input[type=checkbox] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); flex: none }
   .meta { color: var(--dim); font-size: 12px; gap: 12px }
   .original { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
 </style>
