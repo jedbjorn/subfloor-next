@@ -224,8 +224,8 @@ class Provider(BaseHTTPRequestHandler):
         assert data["model"] == "deepseek-flash" and data["stream"] is True
         called = [c for m in messages if m["role"] == "assistant" for c in m.get("tool_calls") or []]
         if "SLOW" in str(messages):
-            # Outlasts the lead's longest research_result wait.
-            time.sleep(250)
+            # Outlasts the lead's research start wait and longest result wait.
+            time.sleep(320)
             plan, answer = [], "The slow page is for testing."
         elif tools == ["webfetch", "websearch"]:
             plan = [("webfetch", {"url": f"http://127.0.0.1:{PORTS['daemon']}/api/state", "format": "markdown"}),
@@ -668,8 +668,9 @@ def lead_checks(h):
         took = time.monotonic() - begun
         results = [str(m["content"]) for m in CALLS[-1]["messages"] if m["role"] == "tool"]
         assert len(results) == 2 and json.loads(results[1].split("\n", 1)[0])["status"] == "running", results
-        assert took >= 240, took
-        print(f"✓ Installed OpenCode waited {took:.0f} s for one research_result call held 240 s")
+        assert took >= 290, took
+        print(f"✓ Installed OpenCode kept a research call open about 50 s and a research_result call 240 s; "
+              f"the turn took {took:.0f} s")
 
 
 def full(h, repo):
