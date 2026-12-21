@@ -16,14 +16,58 @@ import tempfile
 MAX_ID = (1 << 53) - 1  # lossless in the web client as well as Python/Rust
 MAX_ROWS = 10_000
 MAX_FILE = 16 * 1024 * 1024
-MAX_BODY = 1024 * 1024
-MAX_TEXT = 16 * 1024
 MAX_BACKUP = 8 * 1024 * 1024 * 1024
+# Next's own limits. v1 has none: its schema and API accept any text. A longer
+# title is shortened here with the full text kept at the top of the record's
+# text. Next's importer moves longer flags, summaries, purposes and decisions
+# to linked docs and splits longer Markdown; the summary predicts both.
+MAX_TITLE = 240
+MAX_NOTE = 16 * 1024
+MAX_DOC = 1024 * 1024
+MAX_DATE = 1024
 FORMAT = "subfloor-v1-knowledge"
+# Control characters and line separators cannot sit in a one-line title.
+BREAKS = re.compile(r"\s*[\x00-\x1f\x7f-\x9f\u2028\u2029]+\s*")
+CHANGES = {
+    "empty": "was empty, so a numbered placeholder is used",
+    "shortened": f"was over {MAX_TITLE} bytes, so it is shortened and the full text starts the record's text",
+    "spaces": "had line breaks or control characters, now spaces",
+    "renamed": "repeated another stream's name, so its v1 number is added",
+    "replaced": "had NUL or invalid UTF-8 bytes, now shown as \ufffd",
+    "as_text": "was stored as a number or binary value, now text",
+    "reset": "was not a whole number, so it is 0",
+    "relinked": "differs from its document's feature; a task's checklist follows the document, "
+                "a decision links to the feature it names",
+    "moved": "is over 16 KiB, so Next keeps the full text in a linked doc",
+    "split": "is over 1 MiB, so Next splits it across numbered docs",
+}
+
+
+# Export field names as an operator reads them.
+FIELDS = {
+    "feature_id": "feature", "document_id": "document", "stream_id": "stream", "parent_id": "parent flag",
+    "supersedes": "predecessor", "superseded_by": "successor", "seq": "sequence", "sort_order": "sort order",
+    "body": "text", "decision": "text", "resolution_notes": "resolution notes", "tasks": "task checklist",
+}
+
+
+def field_name(field):
+    return FIELDS.get(field, field.replace("_", " "))
 
 
 class ExportError(Exception):
     pass
+
+
+class Repaired(str):
+    """Text whose invalid UTF-8 bytes were replaced while reading."""
+
+
+def decode(data):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return Repaired(data.decode("utf-8", "replace"))
 
 
 def require(condition, message):
@@ -31,49 +75,24 @@ def require(condition, message):
         raise ExportError(message)
 
 
-def integer(value, label, low=1, high=MAX_ID):
-    require(type(value) is int and low <= value <= high, f"Invalid {label}.")
-    return value
+def size(count):
+    return f"{count / (1024 * 1024):.1f} MiB" if count >= 1024 * 1024 else f"{count / 1024:.1f} KiB"
 
 
-def reference(value, label):
-    return None if value is None else integer(value, label)
+def shorten(text, limit=MAX_TITLE):
+    """At most limit UTF-8 bytes, at a word boundary where one is near, with an ellipsis."""
+    cut = text.encode("utf-8")[:limit - 3].decode("utf-8", "ignore")
+    space = cut.rfind(" ")
+    if space >= len(cut) // 2:
+        cut = cut[:space]
+    return cut.rstrip() + "…"
 
 
-def boolean(value, label):
-    return bool(integer(value, label, 0, 1))
-
-
-def value_text(value, label, limit=MAX_TEXT, *, nullable=False):
-    if value is None and nullable:
-        return None
-    require(isinstance(value, str), f"Invalid {label}: expected text.")
-    require("\0" not in value and len(value.encode("utf-8")) <= limit,
-            f"Invalid or oversized {label}.")
-    return value
-
-
-def optional_text(value, label, limit=MAX_TEXT):
-    return value_text("" if value is None else value, label, limit)
-
-
-def title(value, label, fallback=None):
-    if value is None and fallback is not None:
-        return fallback
-    value = value_text(value, label, 240)
-    if not value.strip() and fallback is not None:
-        return fallback
-    require(value.strip(), f"Missing {label}.")
-    return value
-
-
-def choice(value, label, options):
-    require(isinstance(value, str) and value in options, f"Unknown {label}.")
-    return value
-
-
-def date(value, label, *, nullable=True):
-    return value_text(value, label, 128, nullable=nullable)
+def lead(full, text, label="title"):
+    """Keep a shortened title's full text at the top of the record's text."""
+    if not full:
+        return text
+    return f"Full v1 {label}: {full}" + (f"\n\n{text}" if text else "")
 
 
 def safe_path(raw, *, parent_only=False):
@@ -117,6 +136,89 @@ def fingerprint(file):
     return digest.hexdigest()
 
 
+LABELS = {
+    "projects": "stream", "roadmap": "feature", "documents": "document",
+    "shell_decisions": "decision", "flags": "flag", "spec_tasks": "task",
+    "feature_blockers": "feature blocker", "schema_migrations": "migration", "skills": "skill",
+}
+
+
+class Record:
+    """One v1 row: named in every error, and every change to it is recorded."""
+
+    def __init__(self, snapshot, kind, ident):
+        self.snapshot, self.kind, self.ident = snapshot, kind, ident
+
+    def fail(self, field, problem):
+        # Never quote the value: v1 text can be private.
+        raise ExportError(f"v1 {self.kind} #{self.ident}: {field_name(field)} {problem}.")
+
+    def require(self, condition, field, problem):
+        if not condition:
+            self.fail(field, problem)
+
+    def note(self, field, change):
+        self.snapshot.change(self.kind, self.ident, field, change, made=True)
+
+    def predict(self, field, change):
+        self.snapshot.change(self.kind, self.ident, field, change, made=False)
+
+    def integer(self, value, field, low=1, high=MAX_ID):
+        self.require(type(value) is int and low <= value <= high, field,
+                     f"must be a whole number from {low:,} to {high:,}")
+        return value
+
+    def reference(self, value, field):
+        return None if value is None else self.integer(value, field)
+
+    def boolean(self, value, field):
+        self.require(value in (0, 1) and type(value) is int, field, "must be 0 or 1")
+        return bool(value)
+
+    def choice(self, value, field, options):
+        self.require(isinstance(value, str) and value in options, field,
+                     f"is not one of {', '.join(options)}")
+        return value
+
+    def text(self, value, field, *, nullable=False, limit=MAX_FILE):
+        """Any value v1 could store, as faithful text. NULL is empty."""
+        if value is None:
+            return None if nullable else ""
+        if isinstance(value, bytes):
+            value = decode(value)
+            self.note(field, "as_text")
+        elif isinstance(value, (int, float)):
+            value = str(value)
+            self.note(field, "as_text")
+        if isinstance(value, Repaired) or "\0" in value:
+            value = str(value).replace("\0", "\ufffd")
+            self.note(field, "replaced")
+        length = len(value.encode("utf-8"))
+        self.require(length <= limit, field, f"is {size(length)}, over the {size(limit)} limit" +
+                     ("" if limit < MAX_FILE else " for the whole transfer"))
+        return value
+
+    def date(self, value, field, *, nullable=True):
+        value = self.text(value, field, nullable=True, limit=MAX_DATE)
+        return "" if value is None and not nullable else value
+
+    def title(self, value, field="title"):
+        """A one-line title within Next's limit, and the full text if it was shortened."""
+        raw = self.text(value, field)
+        name = raw
+        if BREAKS.search(name):
+            name = BREAKS.sub(" ", name).strip()
+            if name:
+                self.note(field, "spaces")
+        if not name.strip():
+            self.note(field, "empty")
+            return f"Legacy {self.kind} #{self.ident}", ""
+        if len(name.encode("utf-8")) <= MAX_TITLE:
+            return name, ""
+        self.note(field, "shortened")
+        return shorten(name), raw
+
+
 class Snapshot:
     def __init__(self, connection, source):
         self.db = connection
@@ -131,8 +233,14 @@ class Snapshot:
                 "system_flags": 0, "skills": 0, "links_to_deleted_streams": 0,
                 "links_to_deleted_decisions": 0, "links_to_excluded_flags": 0,
             },
+            # Changes made here. Older importers refuse the key, so it is
+            # only written when there is a change to report.
+            "conversions": [],
         }
+        # Changes Next's importer makes to fit its own limits, for the summary.
+        self.predicted = []
         self.bytes = len(encode(self.payload))
+        self.sizes = dict.fromkeys(self.payload, 0)
         self.columns = {}
         self.ledger = self.read_ledger()
         self.latest_migration = max(int(name[:4]) for name in self.ledger)
@@ -166,8 +274,8 @@ class Snapshot:
         self.table("schema_migrations", ("filename",), ("applied_at",))
         ledger = set()
         for row in self.rows("schema_migrations", "filename"):
-            name = value_text(row["filename"], "migration filename", 240)
-            require(re.fullmatch(r"[0-9]{4}_[A-Za-z0-9_]+\.sql", name),
+            name = row["filename"]
+            require(isinstance(name, str) and re.fullmatch(r"[0-9]{4}_[A-Za-z0-9_]+\.sql", name),
                     "Unrecognized v1 migration ledger.")
             ledger.add(name)
         # Both tables are part of the earliest compatible shape. An absent
@@ -187,15 +295,41 @@ class Snapshot:
         return [f"{default} AS {name}" for name, default in defaults.items()]
 
     def rows(self, table, projection, *, where="", order=""):
-        for idx, row in enumerate(self.db.execute(
-                f"SELECT {projection} FROM main.{table} {where} {order}")):
-            require(idx < MAX_ROWS, f"Too many {table} records (limit {MAX_ROWS}).")
-            yield row
+        label = LABELS[table]
+        try:
+            cursor = self.db.execute(f"SELECT {projection} FROM main.{table} {where} {order}")
+            for idx, row in enumerate(iter(cursor.fetchone, None)):
+                require(idx < MAX_ROWS, f"The backup has more than {MAX_ROWS:,} v1 {label} records. "
+                        f"The transfer takes at most {MAX_ROWS:,} of each type.")
+                yield row
+        except sqlite3.DataError:
+            # SQLite refuses a single value past its length limit before
+            # Python sees the row, so the record cannot be named here.
+            raise ExportError(f"A v1 {label} record holds one value over {size(MAX_FILE)}, "
+                              "more than the whole transfer allows.") from None
 
     def add(self, category, record):
-        self.bytes += len(encode(record)) + 1
-        require(self.bytes <= MAX_FILE, "Knowledge exceeds the 16 MiB transfer limit.")
+        count = len(encode(record)) + 1
+        self.bytes += count
+        self.sizes[category] += count
+        if self.bytes > MAX_FILE:
+            largest = max(self.sizes, key=self.sizes.get)
+            raise ExportError(f"The knowledge passes the {size(MAX_FILE)} transfer limit while reading v1 "
+                              f"{LABELS.get(category, category)} records. The largest part is {largest} "
+                              f"at {size(self.sizes[largest])}.")
         self.payload[category].append(record)
+
+    def change(self, kind, ident, field, change, *, made):
+        entry = {"kind": kind, "id": ident, "field": field, "change": change}
+        if made:
+            self.add("conversions", entry)
+        else:
+            self.predicted.append(entry)
+
+    def key(self, value, table):
+        require(type(value) is int and 1 <= value <= MAX_ID,
+                f"A v1 {LABELS[table]} has an invalid ID. IDs must be whole numbers from 1 to {MAX_ID:,}.")
+        return value
 
     def ids(self, category):
         return {row["id"] for row in self.payload[category]}
@@ -206,15 +340,16 @@ class Snapshot:
     def selected_ids(self, table, key, deleted):
         kept, skipped = set(), set()
         for row in self.rows(table, f"{key},{deleted} AS excluded"):
-            ident = integer(row[key], key)
-            target = skipped if boolean(row["excluded"], f"{table} deletion marker") else kept
-            target.add(ident)
+            ident = self.key(row[key], table)
+            excluded = Record(self, LABELS[table], ident).boolean(row["excluded"], "deletion marker")
+            (skipped if excluded else kept).add(ident)
         return kept, skipped
 
-    def link(self, value, label, allowed, excluded=None, count=None):
-        ident = reference(value, label)
+    def link(self, record, value, field, allowed, target, excluded=None, count=None):
+        ident = record.reference(value, field)
         if ident is not None and ident not in allowed:
-            require(excluded is not None and ident in excluded, f"Broken {label} reference.")
+            record.require(excluded is not None and ident in excluded, field,
+                           f"points to v1 {target} #{ident}, which is not in the backup")
             self.skip(count)
             return None
         return ident
@@ -232,11 +367,14 @@ class Snapshot:
         ))
         # The schema has no durable engine/local origin field. A count is all
         # we can safely infer without consulting instance files or runtime.
-        self.payload["skipped"]["skills"] = integer(
-            self.db.execute("SELECT COUNT(*) FROM main.skills").fetchone()[0], "skill count", 0)
+        count = self.db.execute("SELECT COUNT(*) FROM main.skills").fetchone()[0]
+        require(type(count) is int and count >= 0, "Unreadable v1 skill count.")
+        self.payload["skipped"]["skills"] = count
         categories = ("streams", "features", "documents", "decisions", "flags", "tasks")
         require(any(self.payload[key] for key in categories),
                 "No transferable project knowledge. Check the selected backup.")
+        if not self.payload["conversions"]:
+            del self.payload["conversions"]
         return self.payload
 
     def read_streams(self):
@@ -245,15 +383,32 @@ class Snapshot:
         ))
         _, self.deleted_streams = self.selected_ids("projects", "project_id", "is_deleted")
         self.payload["skipped"]["deleted_streams"] = len(self.deleted_streams)
+        seen = set()
         for row in self.rows("projects", "project_id,title,purpose,standing,status",
                              where="WHERE is_deleted=0", order="ORDER BY project_id"):
-            self.add("streams", {
-                "id": integer(row["project_id"], "project_id"),
-                "name": title(row["title"], "stream name"),
-                "purpose": optional_text(row["purpose"], "stream purpose"),
-                "standing": optional_text(row["standing"], "stream standing"),
-                "status": choice(row["status"], "stream status", ("active", "inactive", "paused")),
-            })
+            ident = self.key(row["project_id"], "projects")
+            record = Record(self, "stream", ident)
+            name, full = record.title(row["title"], "name")
+            # v1 titles need not be unique (only short names are). Next's are.
+            if name.strip().lower() in seen:
+                record.note("name", "renamed")
+                suffix, base = f" (v1 #{ident})", name
+                while name.strip().lower() in seen:
+                    if len((base + suffix).encode("utf-8")) > MAX_TITLE:
+                        base = shorten(base, MAX_TITLE - len(suffix.encode("utf-8")))
+                    name = base + suffix
+                    suffix = f" (v1 #{ident}, {len(seen)})"
+            seen.add(name.strip().lower())
+            purpose = lead(full, record.text(row["purpose"], "purpose"), "name")
+            standing = record.text(row["standing"], "standing")
+            status = record.choice(row["status"], "status", ("active", "inactive", "paused"))
+            # Next shows status and standing within the purpose.
+            combined = purpose + (f"\n\nV1 status: {status}" if status != "active" else "") + (
+                f"\n\nV1 standing (reference):\n{standing}" if standing else "")
+            if len(combined.encode("utf-8")) > MAX_NOTE:
+                record.predict("purpose", "moved")
+            self.add("streams", {"id": ident, "name": name, "purpose": purpose,
+                                 "standing": standing, "status": status})
 
     def read_features(self):
         self.table("roadmap", ("feature_id",), (
@@ -264,14 +419,24 @@ class Snapshot:
         projection = "feature_id,title,summary,roadmap_status,sort_order," + ",".join(additions)
         statuses = ("brainstorm", "in_progress", "next", "near_term", "long_term", "shipped", "retired")
         for row in self.rows("roadmap", projection, order="ORDER BY feature_id"):
+            ident = self.key(row["feature_id"], "roadmap")
+            record = Record(self, "feature", ident)
+            name, full = record.title(row["title"])
+            summary = lead(full, record.text(row["summary"], "summary"))
+            if len(summary.encode("utf-8")) > MAX_NOTE:
+                record.predict("summary", "moved")
+            # Ordering metadata only. v1's API stores whatever it is sent.
+            order = row["sort_order"]
+            if type(order) is not int or abs(order) > MAX_ID:
+                record.note("sort_order", "reset")
+                order = 0
             self.add("features", {
-                "id": integer(row["feature_id"], "feature_id"),
-                "stream_id": self.link(row["project_id"], "stream", stream_ids,
+                "id": ident,
+                "stream_id": self.link(record, row["project_id"], "stream_id", stream_ids, "stream",
                                        self.deleted_streams, "links_to_deleted_streams"),
-                "title": title(row["title"], "feature title"),
-                "summary": optional_text(row["summary"], "feature summary"),
-                "status": choice(row["roadmap_status"], "roadmap status", statuses),
-                "sort_order": integer(row["sort_order"], "feature sort order", -(1 << 31), (1 << 31) - 1),
+                "title": name, "summary": summary,
+                "status": record.choice(row["roadmap_status"], "status", statuses),
+                "sort_order": order,
             })
 
     def read_documents(self):
@@ -285,27 +450,32 @@ class Snapshot:
         seen_seq = set()
         projection = "document_id,feature_id,kind,seq,title,body,frozen,frozen_date," + ",".join(additions)
         for row in self.rows("documents", projection, order="ORDER BY document_id"):
-            ident = integer(row["document_id"], "document_id")
-            feature = self.link(row["feature_id"], "document feature", feature_ids)
-            kind = choice(row["kind"], "document kind", ("spec", "doc"))
-            seq = integer(row["seq"], "document sequence")
+            ident = self.key(row["document_id"], "documents")
+            record = Record(self, "document", ident)
+            feature = self.link(record, row["feature_id"], "feature_id", feature_ids, "feature")
+            kind = record.choice(row["kind"], "kind", ("spec", "doc"))
+            seq = record.integer(row["seq"], "seq", -MAX_ID)
             if feature is not None:
                 lineage = (feature, kind, seq)
-                require(lineage not in seen_seq, "Duplicate document sequence in a feature lineage.")
+                record.require(lineage not in seen_seq, "seq",
+                               f"repeats another {kind}'s sequence in v1 feature #{feature}")
                 seen_seq.add(lineage)
-            frozen = boolean(row["frozen"], "frozen document marker")
-            retired = boolean(row["retired"], "retired document marker")
-            successor = reference(row["superseded_by"], "document successor")
-            require(retired or successor is None, "Current document cannot have a successor.")
+            frozen = record.boolean(row["frozen"], "frozen")
+            retired = record.boolean(row["retired"], "retired")
+            successor = record.reference(row["superseded_by"], "superseded_by")
+            record.require(retired or successor is None, "superseded_by", "is set but the document is not retired")
+            name, full = record.title(row["title"])
+            body = lead(full, record.text(row["body"], "body"))
+            if len(body.encode("utf-8")) > MAX_DOC:
+                record.predict("body", "split")
             self.add("documents", {
                 "id": ident, "feature_id": feature, "kind": kind, "seq": seq,
-                "title": title(row["title"], "document title", f"Legacy document #{ident}"),
-                "body": optional_text(row["body"], "document body", MAX_BODY),
-                "frozen": frozen, "frozen_date": date(row["frozen_date"], "freeze date"),
-                "retired": retired, "retired_date": date(row["retired_date"], "retirement date"),
+                "title": name, "body": body,
+                "frozen": frozen, "frozen_date": record.date(row["frozen_date"], "frozen_date"),
+                "retired": retired, "retired_date": record.date(row["retired_date"], "retired_date"),
                 "superseded_by": successor,
             })
-        self.check_parents("documents", "superseded_by")
+        self.check_parents("documents", "superseded_by", "document")
 
     def read_decisions(self):
         self.table("shell_decisions", ("decision_id",), (
@@ -320,23 +490,30 @@ class Snapshot:
         docs = {row["id"]: row for row in self.payload["documents"]}
         projection = "decision_id,decision_date,priority,decision,rationale,parent_decision_id," + ",".join(additions)
         for row in self.rows("shell_decisions", projection, where="WHERE is_deleted=0", order="ORDER BY decision_id"):
-            feature = self.link(row["feature_id"], "decision feature", feature_ids)
-            document = self.link(row["document_id"], "decision document", docs)
-            if document is not None and feature is not None:
-                require(docs[document]["feature_id"] in (None, feature), "Decision feature and document disagree.")
-            decision = value_text(row["decision"], "decision")
-            require(decision.strip(), "Missing decision text.")
+            ident = self.key(row["decision_id"], "shell_decisions")
+            record = Record(self, "decision", ident)
+            feature = self.link(record, row["feature_id"], "feature_id", feature_ids, "feature")
+            document = self.link(record, row["document_id"], "document_id", docs, "document")
+            # v1 accepts both links without comparing them.
+            if document is not None and feature is not None and docs[document]["feature_id"] not in (None, feature):
+                record.predict("feature_id", "relinked")
+            decision = record.text(row["decision"], "decision")
+            if not decision.strip():
+                record.note("decision", "empty")
+                decision = f"Legacy decision #{ident} (no text in v1)"
+            rationale = record.text(row["rationale"], "rationale")
+            body = decision + (f"\n\nRationale: {rationale}" if rationale else "")
+            if len(body.encode("utf-8")) > MAX_NOTE:
+                record.predict("decision", "moved")
             self.add("decisions", {
-                "id": integer(row["decision_id"], "decision_id"),
-                "feature_id": feature, "document_id": document,
-                "decision": decision,
-                "rationale": optional_text(row["rationale"], "decision rationale"),
-                "priority": choice(row["priority"], "decision priority", ("M", "m")),
-                "decision_date": date(row["decision_date"], "decision date", nullable=False),
-                "supersedes": self.link(row["parent_decision_id"], "decision predecessor",
-                                        kept, deleted, "links_to_deleted_decisions"),
+                "id": ident, "feature_id": feature, "document_id": document,
+                "decision": decision, "rationale": rationale,
+                "priority": record.choice(row["priority"], "priority", ("M", "m")),
+                "decision_date": record.date(row["decision_date"], "decision_date", nullable=False),
+                "supersedes": self.link(record, row["parent_decision_id"], "supersedes", kept, "decision",
+                                        deleted, "links_to_deleted_decisions"),
             })
-        self.check_parents("decisions", "supersedes")
+        self.check_parents("decisions", "supersedes", "decision")
 
     def read_flags(self):
         self.table("flags", ("flag_id",), (
@@ -354,9 +531,10 @@ class Snapshot:
         managed = "management_state" if has_management else "'human' AS management_state"
         kept, excluded = set(), set()
         for row in self.rows("flags", "flag_id,is_deleted," + managed):
-            ident = integer(row["flag_id"], "flag_id")
-            state = choice(row["management_state"], "flag management state", ("human", "system"))
-            if boolean(row["is_deleted"], "flag deletion marker"):
+            ident = self.key(row["flag_id"], "flags")
+            record = Record(self, "flag", ident)
+            state = record.choice(row["management_state"], "management_state", ("human", "system"))
+            if record.boolean(row["is_deleted"], "deletion marker"):
                 self.skip("deleted_flags")
                 excluded.add(ident)
             elif state == "system":
@@ -371,22 +549,27 @@ class Snapshot:
         projection = ("flag_id,feature_id,display_name,description,priority,resolved,created_date,"
                       "resolved_date,resolution_notes,parent_flag_id")
         for row in self.rows("flags", projection, where=where, order="ORDER BY flag_id"):
-            ident = integer(row["flag_id"], "flag_id")
+            ident = self.key(row["flag_id"], "flags")
+            record = Record(self, "flag", ident)
+            name, full = record.title(row["display_name"])
+            body = lead(full, record.text(row["description"], "body"))
+            notes = record.text(row["resolution_notes"], "resolution_notes")
+            # Real flags carry pasted logs. Next keeps a flag within 16 KiB
+            # and moves the full text to a linked doc.
+            if len((body + (f"\n\nResolution: {notes}" if notes else "")).encode("utf-8")) > MAX_NOTE:
+                record.predict("body", "moved")
             self.add("flags", {
-                "id": ident, "feature_id": self.link(row["feature_id"], "flag feature", feature_ids),
-                "title": title(row["display_name"], "flag title", f"Legacy flag #{ident}"),
-                # Real flags carry pasted logs past 16 KiB. Next keeps the
-                # full text in a linked document when it exceeds a flag's limit.
-                "body": optional_text(row["description"], "flag description", MAX_BODY),
-                "priority": choice(row["priority"], "flag priority", ("High", "Medium", "Low")),
-                "resolved": boolean(row["resolved"], "resolved flag marker"),
-                "created_date": date(row["created_date"], "flag creation date", nullable=False),
-                "resolved_date": date(row["resolved_date"], "flag resolution date"),
-                "resolution_notes": optional_text(row["resolution_notes"], "flag resolution notes", MAX_BODY),
-                "parent_id": self.link(row["parent_flag_id"], "flag parent",
-                                       kept, excluded, "links_to_excluded_flags"),
+                "id": ident, "feature_id": self.link(record, row["feature_id"], "feature_id", feature_ids, "feature"),
+                "title": name, "body": body,
+                "priority": record.choice(row["priority"], "priority", ("High", "Medium", "Low")),
+                "resolved": record.boolean(row["resolved"], "resolved"),
+                "created_date": record.date(row["created_date"], "created_date", nullable=False),
+                "resolved_date": record.date(row["resolved_date"], "resolved_date"),
+                "resolution_notes": notes,
+                "parent_id": self.link(record, row["parent_flag_id"], "parent_id", kept, "flag",
+                                       excluded, "links_to_excluded_flags"),
             })
-        self.check_parents("flags", "parent_id")
+        self.check_parents("flags", "parent_id", "flag")
 
     def read_tasks(self):
         self.table("spec_tasks", ("task_id",), (
@@ -396,23 +579,42 @@ class Snapshot:
         features = self.ids("features")
         docs = {row["id"]: row for row in self.payload["documents"]}
         seen_seq = set()
+        lists = {}
         projection = "task_id,feature_id,document_id,seq,title,description,status,completed_date," + ",".join(additions)
         for row in self.rows("spec_tasks", projection, order="ORDER BY task_id"):
-            feature = integer(row["feature_id"], "task feature")
-            document = integer(row["document_id"], "task document")
-            require(feature in features and document in docs and docs[document]["feature_id"] == feature,
-                    "Task feature and document disagree or are missing.")
-            seq = integer(row["seq"], "task sequence", 0)
-            require((document, seq) not in seen_seq, "Duplicate task sequence in a document.")
+            ident = self.key(row["task_id"], "spec_tasks")
+            record = Record(self, "task", ident)
+            feature = record.integer(row["feature_id"], "feature_id")
+            record.require(feature in features, "feature_id", f"points to v1 feature #{feature}, which is not in the backup")
+            document = record.integer(row["document_id"], "document_id")
+            record.require(document in docs, "document_id", f"points to v1 document #{document}, which is not in the backup")
+            # v1 stores both links without comparing them. The checklist
+            # follows the document; the task's own feature stays in the receipt.
+            if docs[document]["feature_id"] != feature:
+                record.predict("feature_id", "relinked")
+            seq = record.integer(row["seq"], "seq", -MAX_ID)
+            record.require((document, seq) not in seen_seq, "seq",
+                           f"repeats another task's sequence in v1 document #{document}")
             seen_seq.add((document, seq))
+            name, full = record.title(row["title"])
+            description = lead(full, record.text(row["description"], "description"))
+            status = record.choice(row["status"], "status", ("pending", "in_progress", "done", "cancelled"))
+            notes = record.text(row["resolution_notes"], "resolution_notes")
+            # The same lines Next writes in the document's checklist.
+            check = {"done": "[x] ", "cancelled": ""}.get(status, "[ ] ")
+            entry = (f"\n- {check}{name} · {status} (v1 task #{ident}, sequence {seq})\n" +
+                     (f"\n{description}\n" if description else "") + (f"\nResolution: {notes}\n" if notes else ""))
+            lists[document] = lists.get(document, 0) + len(entry.encode("utf-8"))
             self.add("tasks", {
-                "id": integer(row["task_id"], "task_id"), "feature_id": feature,
-                "document_id": document, "seq": seq, "title": title(row["title"], "task title"),
-                "description": optional_text(row["description"], "task description"),
-                "status": choice(row["status"], "task status", ("pending", "in_progress", "done", "cancelled")),
-                "completed_date": date(row["completed_date"], "task completion date"),
-                "resolution_notes": optional_text(row["resolution_notes"], "task resolution notes"),
+                "id": ident, "feature_id": feature, "document_id": document, "seq": seq,
+                "title": name, "description": description, "status": status,
+                "completed_date": record.date(row["completed_date"], "completed_date"),
+                "resolution_notes": notes,
             })
+        for document, length in lists.items():
+            header = f"# Tasks from v1 document #{document} · {docs[document]['title']}\n"
+            if len(header.encode("utf-8")) + length > MAX_DOC:
+                Record(self, "document", document).predict("tasks", "split")
 
     def read_blockers(self):
         self.table("feature_blockers", ("feature_id", "blocked_by"), ("created_at",))
@@ -420,26 +622,29 @@ class Snapshot:
         edges = {ident: [] for ident in features}
         seen = set()
         for row in self.rows("feature_blockers", "feature_id,blocked_by", order="ORDER BY feature_id,blocked_by"):
-            feature = integer(row["feature_id"], "blocked feature")
-            blocker = integer(row["blocked_by"], "blocking feature")
-            require(feature in features and blocker in features, "Broken feature blocker reference.")
-            require((feature, blocker) not in seen, "Duplicate feature blocker link.")
+            feature = self.key(row["feature_id"], "feature_blockers")
+            record = Record(self, "feature", feature)
+            blocker = record.integer(row["blocked_by"], "blocker")
+            record.require(feature in features, "blocker", "link names a feature that is not in the backup")
+            record.require(blocker in features, "blocker", f"v1 feature #{blocker} is not in the backup")
+            record.require((feature, blocker) not in seen, "blocker", f"link to v1 feature #{blocker} is repeated")
             seen.add((feature, blocker))
             edges[feature].append(blocker)
             self.add("blockers", {"feature_id": feature, "blocker_id": blocker})
-        check_acyclic(edges, "feature blocker")
+        check_acyclic(edges, "Feature blocker links", "feature")
 
-    def check_parents(self, category, field):
+    def check_parents(self, category, field, kind):
         edges = {}
         ids = self.ids(category)
         for row in self.payload[category]:
             linked = row[field]
-            require(linked is None or linked in ids, f"Broken {category} {field} reference.")
+            Record(self, kind, row["id"]).require(linked is None or linked in ids, field,
+                                                  f"points to v1 {kind} #{linked}, which is not in the backup")
             edges[row["id"]] = [] if linked is None else [linked]
-        check_acyclic(edges, category)
+        check_acyclic(edges, f"{kind.capitalize()} {field_name(field)} links", kind)
 
 
-def check_acyclic(edges, label):
+def check_acyclic(edges, label, kind):
     # Kahn's algorithm avoids recursion depth limits for long histories.
     incoming = dict.fromkeys(edges, 0)
     for children in edges.values():
@@ -454,7 +659,9 @@ def check_acyclic(edges, label):
             incoming[child] -= 1
             if not incoming[child]:
                 pending.append(child)
-    require(visited == len(edges), f"Cycle in {label} links.")
+    if visited != len(edges):
+        loop = sorted(node for node, count in incoming.items() if count)[:3]
+        raise ExportError(f"{label} form a cycle through " + ", ".join(f"v1 {kind} #{n}" for n in loop) + ".")
 
 
 def encode(payload):
@@ -476,19 +683,25 @@ def read_backup(raw_path, source_name):
         require(file.read(16) == b"SQLite format 3\x00", "File is not a SQLite backup.")
         file.seek(0)
         digest = fingerprint(file)
-        name = title(source_name if source_name is not None else path.name, "source name")
-        require("/" not in name and "\\" not in name, "Use a plain source name without path separators.")
+        name = source_name if source_name is not None else path.name
+        require(name.strip() and len(name.encode("utf-8", "replace")) <= MAX_TITLE and name.isprintable()
+                and "/" not in name and "\\" not in name,
+                f"The source name must be 1 to {MAX_TITLE} bytes on one line, without / or \\. Pass --source-name.")
         connection = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA trusted_schema=OFF")
             connection.execute("PRAGMA query_only=ON")
+            # v1 text is any bytes SQLite holds. Read invalid UTF-8 with
+            # replacement characters, and record the change, rather than stop.
+            connection.text_factory = decode
             # Bound a single SQLite cell/row before it reaches Python. Older
             # Python releases do not expose sqlite3_limit; field and aggregate
             # validation still apply after fetching a row.
             if hasattr(connection, "setlimit"):
-                connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 2 * MAX_BODY)
-            result = Snapshot(connection, {"name": name, "sha256": digest}).read()
+                connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_FILE)
+            snapshot = Snapshot(connection, {"name": name, "sha256": digest})
+            result = snapshot.read(), snapshot.predicted
         finally:
             connection.close()
         check_sidecars(path)
@@ -536,7 +749,8 @@ def live_database(raw_repo):
 def online_backup(source, raw_destination):
     """Copy a live v1 database with SQLite's backup API, as v1's db_backup does."""
     destination = safe_path(raw_destination, parent_only=True)
-    require(not os.path.lexists(destination), "Backup file already exists. Choose a new filename.")
+    require(not os.path.lexists(destination),
+            "Backup file already exists. Choose a new filename, or export that backup by passing it without --from.")
     # A writer keeps a -wal open. Without one, nothing is attached, and an
     # immutable read creates no files beside the v1 database.
     live = os.path.lexists(str(source) + "-wal")
@@ -581,7 +795,11 @@ def write_private(raw_path, data):
             temporary.unlink(missing_ok=True)
 
 
-def summarize(payload, written, backup=None):
+def describe(entry):
+    return f"v1 {entry['kind']} #{entry['id']} {field_name(entry['field'])} {CHANGES[entry['change']]}"
+
+
+def summarize(payload, predicted, written, backup=None):
     if backup is not None:
         print("v1 backup written with private permissions. Keep it for recovery.")
     print("Knowledge file written with private permissions." if written else "Backup validated. No output file was requested.")
@@ -590,9 +808,14 @@ def summarize(payload, written, backup=None):
     print("Skipped knowledge records and links:")
     for name, count in payload["skipped"].items():
         print(f"  {name.replace('_', ' ')}: {count}")
-    names = [row["name"].strip().lower() for row in payload["streams"]]
-    if len(set(names)) != len(names):
-        print("Review warning: stream titles must be unique in Next. Rename conflicting titles in the exported copy.")
+    # Every change is listed by record and field, never by content.
+    changes = sorted(payload.get("conversions", []) + predicted, key=lambda c: (c["kind"], c["id"], c["field"]))
+    if changes:
+        records = len({(c["kind"], c["id"]) for c in changes})
+        print(f"Changed to fit Next: {len(changes)} {'change' if len(changes) == 1 else 'changes'} "
+              f"in {records} {'record' if records == 1 else 'records'}. Content is kept; the import preview lists them too.")
+        for entry in changes:
+            print("  " + describe(entry))
     superseded = {row["supersedes"] for row in payload["decisions"] if row["supersedes"] is not None}
     if len(payload["decisions"]) - len(superseded) > 500:
         print("Review warning: this export has more than 500 current decisions. Next's preview requires a smaller reviewed list.")
@@ -616,26 +839,38 @@ def main():
     parser.add_argument("--source-name", metavar="NAME",
                         help="label for the source project (default: the v1 folder or backup filename)")
     args = parser.parse_args()
+    created = None
     try:
         backup, name = args.backup, args.source_name
         if args.repo is not None:
             repo, database = live_database(args.repo)
-            backup = online_backup(database, args.backup)
+            backup = created = online_backup(database, args.backup)
             name = repo.name if name is None else name
-        payload = read_backup(backup, name)
+        payload, predicted = read_backup(backup, name)
         data = encode(payload) + b"\n"
-        require(len(data) <= MAX_FILE, "Knowledge exceeds the 16 MiB transfer limit.")
+        require(len(data) <= MAX_FILE, f"The knowledge is {size(len(data))}, over the {size(MAX_FILE)} transfer limit.")
         if args.output is not None:
             write_private(args.output, data)
-        summarize(payload, args.output is not None, args.repo and backup)
+        created = None
+        summarize(payload, predicted, args.output is not None, args.repo and backup)
     except ExportError as exc:
         print(f"Export failed: {exc}", file=sys.stderr)
-        return 1
+        return failed(created, args.output)
     except (OSError, sqlite3.Error, UnicodeError):
         # SQLite and OS exceptions can contain private text or absolute paths.
         print("Export failed: cannot read the complete v1 backup or create the requested private file.", file=sys.stderr)
-        return 1
+        return failed(created, args.output)
     return 0
+
+
+def failed(created, output):
+    # Leave nothing from this run behind, so the same command can run again.
+    if created is not None:
+        created.unlink(missing_ok=True)
+    if output is not None:
+        print("No knowledge file was written." + (" The new v1 backup copy was removed." if created else ""),
+              file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":
