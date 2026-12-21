@@ -3,7 +3,7 @@
   import { api, ApiError, message, timestamp } from './api'
   import { attention } from './attention.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { Button, Card, SectionLabel, Working } from './lib/ui'
+  import { Button, Card, SectionLabel, Status, type StatusState } from './lib/ui'
 
   // Admin → Server: the running version, the last check and, when a newer
   // version exists, Update or Update when idle. The update restarts the server;
@@ -103,9 +103,9 @@
     : data?.available ? data.available.commits + ' new commits (' + data.available.revision + ') are available.' : '')
 </script>
 
-<!-- The one place this card shows a status line. Switch these to lib/ui/status (Status) when it lands. -->
-{#snippet status(text: string, tone: 'good' | 'warn' | 'alert')}
-  <p class={tone} role={tone === 'alert' ? 'alert' : 'status'}>{text}</p>
+<!-- The one place this card shows a status line: the state and its words. -->
+{#snippet status(text: string, state: StatusState, alert = false)}
+  <p class="line" role={alert ? 'alert' : 'status'}><Status {state} label={text} written/></p>
 {/snippet}
 
 <Card as="section" pad aria-label="Server version" class="server-update">
@@ -130,8 +130,8 @@
   </div>
   {#if updating}
     <div class="row progress" role="status" aria-live="polite">
-      <Working/>
-      <span class="grow">{steps[lost ? 'restarting' : data?.progress ?? 'preparing']}</span>
+      <span class="grow"><Status state={data?.progress === 'waiting' && !lost ? 'waiting' : 'working'}
+        label={steps[lost ? 'restarting' : data?.progress ?? 'preparing']} written/></span>
       {#if data?.progress === 'waiting' && !lost}
         <Button disabled={!!posting} onclick={() => act('cancel')}>Cancel waiting</Button>
       {/if}
@@ -148,9 +148,9 @@
       </div>
     </div>
   {/if}
-  {#if outcome && !updating}{@render status(outcome.message, outcome.ok ? 'good' : 'warn')}{/if}
-  {#if data?.problem && !updating}{@render status(data.problem, 'warn')}{/if}
-  {#if error}{@render status(error, 'alert')}{/if}
+  {#if outcome && !updating}{@render status(outcome.message, outcome.ok ? 'done' : 'failed')}{/if}
+  {#if data?.problem && !updating}{@render status(data.problem, 'warning')}{/if}
+  {#if error}{@render status(error, 'failed', true)}{/if}
 </Card>
 
 <style>
@@ -158,4 +158,5 @@
   .progress, .available { border-top: 1px solid var(--line); padding-top: 12px }
   .available > .grow { flex-basis: 290px }
   .available p { margin-top: 4px }
+  .line { margin-top: 12px }
 </style>
