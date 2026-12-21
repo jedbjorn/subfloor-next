@@ -252,14 +252,22 @@ pub async fn put(target: &Target, worktree: &Path, project: uuid::Uuid) -> Resul
     let tree = super::job_tree(worktree, true).await?;
     let mut cmd = super::git::git(worktree);
     cmd.args(["archive", "--format=tar", &tree]);
-    let (status, tar, _) = process::execute(&mut cmd, &[], |p| {
-        process::capture(p, 256 * 1024 * 1024)
-    })
-    .await?;
-    ensure!(status.success() && !tar.truncated, "Cannot archive the worktree");
+    let (status, tar, _) =
+        process::execute(&mut cmd, &[], |p| process::capture(p, 256 * 1024 * 1024)).await?;
+    ensure!(
+        status.success() && !tar.truncated,
+        "Cannot archive the worktree"
+    );
     let dir = work_dir(project);
     let remote = format!("rm -rf -- {dir} && mkdir -p -- {dir} && tar -xf - -C {dir}");
-    let ran = exec(target, &remote, tar.bytes, 16 * 1024, Duration::from_secs(600)).await?;
+    let ran = exec(
+        target,
+        &remote,
+        tar.bytes,
+        16 * 1024,
+        Duration::from_secs(600),
+    )
+    .await?;
     Ok(ran.outcome)
 }
 
@@ -267,9 +275,11 @@ pub async fn put(target: &Target, worktree: &Path, project: uuid::Uuid) -> Resul
 pub async fn tidy(target: &Target, project: uuid::Uuid) -> Result<Outcome> {
     let dir = work_dir(project);
     let remote = format!("rm -rf -- {dir}; rmdir -- \"$HOME/work\" 2>/dev/null; true");
-    Ok(exec(target, &remote, vec![], 4096, Duration::from_secs(120))
-        .await?
-        .outcome)
+    Ok(
+        exec(target, &remote, vec![], 4096, Duration::from_secs(120))
+            .await?
+            .outcome,
+    )
 }
 
 /// What the host can see of a box: category → observations.
@@ -504,7 +514,10 @@ mod tests {
             "path\t/home/sf-test/.lesshst 1 9 9",
             "path\t/home/sf-test/project 1 9 9",
         ]);
-        assert_eq!(diff(&before, &after), vec!["path added: /home/sf-test/project"]);
+        assert_eq!(
+            diff(&before, &after),
+            vec!["path added: /home/sf-test/project"]
+        );
     }
 
     #[test]
@@ -513,9 +526,15 @@ mod tests {
             json!({"BackendState":"Running","Peer":{"k":{"DNSName":"box.example.ts.net.",
                 "HostName":"box","Tags":tags,"Online":online}}})
         };
-        assert_eq!(device(&status(json!(["tag:sf-test"]), true), "box.example.ts.net"), Ok(()));
         assert_eq!(
-            device(&status(json!(["tag:sf-test", "tag:prod-db"]), true), "box.example.ts.net"),
+            device(&status(json!(["tag:sf-test"]), true), "box.example.ts.net"),
+            Ok(())
+        );
+        assert_eq!(
+            device(
+                &status(json!(["tag:sf-test", "tag:prod-db"]), true),
+                "box.example.ts.net"
+            ),
             Err("Production devices cannot be test boxes.")
         );
         assert_eq!(

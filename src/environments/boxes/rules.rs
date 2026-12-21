@@ -232,10 +232,7 @@ mod tests {
         };
         assert_eq!(verdict(&alive(Phase::Held), 50.0), None);
         assert_eq!(verdict(&alive(Phase::Cleanup), 50.0), None);
-        assert_eq!(
-            verdict(&alive(Phase::Held), 150.0),
-            Some(Ending::Heartbeat)
-        );
+        assert_eq!(verdict(&alive(Phase::Held), 150.0), Some(Ending::Heartbeat));
         let fresh = Facts {
             heartbeat_until: 1000.0,
             ..alive(Phase::Held)

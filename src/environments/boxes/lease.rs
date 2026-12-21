@@ -281,7 +281,19 @@ async fn work(app: &App, machine: Uuid, phase: &str) -> sqlx::Result<Option<Work
     .fetch_optional(&app.db)
     .await?;
     Ok(row.map(
-        |(lease, run, project, run_alive, account, address, before, round_done, note, ending, uncertain)| Work {
+        |(
+            lease,
+            run,
+            project,
+            run_alive,
+            account,
+            address,
+            before,
+            round_done,
+            note,
+            ending,
+            uncertain,
+        )| Work {
             lease,
             run,
             project,
@@ -414,11 +426,23 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
     }
     let ending = w.ending.as_deref();
     let Ok(after) = transport::fingerprint(&w.target).await else {
-        look(app, machine, "unreachable", &[], &[], w.note.as_deref(), ending).await?;
+        look(
+            app,
+            machine,
+            "unreachable",
+            &[],
+            &[],
+            w.note.as_deref(),
+            ending,
+        )
+        .await?;
         finish(app, machine, &w, "needs_look").await?;
         return Ok(Released::NeedsLook);
     };
-    let before: Option<Fingerprint> = w.before.clone().and_then(|b| serde_json::from_value(b).ok());
+    let before: Option<Fingerprint> = w
+        .before
+        .clone()
+        .and_then(|b| serde_json::from_value(b).ok());
     let residue = before
         .as_ref()
         .map(|b| transport::diff(b, &after))
@@ -457,7 +481,15 @@ pub async fn release(app: &App, claim: &Claim, voluntary: bool) -> anyhow::Resul
             .bind(rules::CLEANUP_MINUTES as i32)
             .execute(&app.db)
             .await?;
-            event(app, machine, "returned", Some(w.lease), w.run, json!({"items":lines.len()})).await;
+            event(
+                app,
+                machine,
+                "returned",
+                Some(w.lease),
+                w.run,
+                json!({"items":lines.len()}),
+            )
+            .await;
             app.changed();
             Ok(Released::Returned(lines))
         }

@@ -27,7 +27,10 @@ use uuid::Uuid;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/machines/{machine}/test-box", post(register))
-        .route("/api/machines/{machine}/test-box/release", post(force_release))
+        .route(
+            "/api/machines/{machine}/test-box/release",
+            post(force_release),
+        )
         .route("/api/machines/{machine}/test-box/accept", post(accept))
 }
 
@@ -240,9 +243,9 @@ async fn register(
         address,
         account: reg.account.clone(),
     };
-    let fingerprint = transport::fingerprint(&target)
-        .await
-        .map_err(|_| bad("The test box did not answer. Check its Tailscale SSH rule and account."))?;
+    let fingerprint = transport::fingerprint(&target).await.map_err(|_| {
+        bad("The test box did not answer. Check its Tailscale SSH rule and account.")
+    })?;
     if !transport::credentials(&fingerprint).is_empty() {
         return Err(conflict("Remove the saved credentials first."));
     }
@@ -342,28 +345,29 @@ async fn accept(
 // ---------- The agent's `sc box` requests ----------
 
 #[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "action", deny_unknown_fields)]
 pub enum Request {
-    BoxList,
-    BoxTake {
+    #[serde(rename = "box_list")]
+    List,
+    #[serde(rename = "box_take")]
+    Take {
         #[serde(default)]
         name: Option<String>,
         minutes: i64,
         why: String,
         request_key: Uuid,
     },
-    BoxRun {
-        argv: Vec<String>,
-        timeout: i64,
-    },
-    BoxPut,
-    BoxRelease {
+    #[serde(rename = "box_run")]
+    Run { argv: Vec<String>, timeout: i64 },
+    #[serde(rename = "box_put")]
+    Put,
+    #[serde(rename = "box_release")]
+    Release {
         #[serde(default)]
         note: Option<String>,
     },
-    BoxExtend {
-        minutes: i64,
-    },
+    #[serde(rename = "box_extend")]
+    Extend { minutes: i64 },
 }
 
 /// The run behind one mailbox. Resolved by the host, never sent by the agent.
@@ -408,21 +412,21 @@ impl Caller {
 
     pub async fn handle(&self, request: Request) -> Api<Value> {
         let (role, kind, worktree) = self.facts().await?;
-        if !matches!(request, Request::BoxList) && !may_take(&role, &kind) {
+        if !matches!(request, Request::List) && !may_take(&role, &kind) {
             return Err(denied_box());
         }
         match request {
-            Request::BoxList => self.list().await,
-            Request::BoxTake {
+            Request::List => self.list().await,
+            Request::Take {
                 name,
                 minutes,
                 why,
                 request_key,
             } => self.take(name, minutes, why, request_key).await,
-            Request::BoxRun { argv, timeout } => self.run(argv, timeout).await,
-            Request::BoxPut => self.put(&worktree).await,
-            Request::BoxRelease { note } => self.release(note).await,
-            Request::BoxExtend { minutes } => self.extend(minutes).await,
+            Request::Run { argv, timeout } => self.run(argv, timeout).await,
+            Request::Put => self.put(&worktree).await,
+            Request::Release { note } => self.release(note).await,
+            Request::Extend { minutes } => self.extend(minutes).await,
         }
     }
 
@@ -441,13 +445,7 @@ impl Caller {
         Ok(json!({"boxes":boxes}))
     }
 
-    async fn take(
-        &self,
-        name: Option<String>,
-        minutes: i64,
-        why: String,
-        key: Uuid,
-    ) -> Api<Value> {
+    async fn take(&self, name: Option<String>, minutes: i64, why: String, key: Uuid) -> Api<Value> {
         let why = line(&why, 80, "Use a single-line reason of up to 80 characters.")?;
         if !(5..=rules::MAX_MINUTES).contains(&minutes) {
             return Err(bad("Lease length must be 5–240 minutes."));
@@ -506,7 +504,7 @@ impl Caller {
                 app.changed();
                 return Err(conflict(lease::NEEDS_LOOK));
             }
-            return Ok(self.waiting(machine, &box_name).await?);
+            return self.waiting(machine, &box_name).await;
         }
         let machine = self.choose(name.as_deref()).await?;
         sqlx::query(
@@ -688,7 +686,8 @@ impl Caller {
             }
             stderr.truncate(at);
         }
-        let output = json!({"stdout":scrub(ran.stdout),"stderr":scrub(stderr),"truncated":ran.truncated});
+        let output =
+            json!({"stdout":scrub(ran.stdout),"stderr":scrub(stderr),"truncated":ran.truncated});
         let mut reply = match ran.outcome {
             Outcome::Exited(code) => json!({"state":"exited","exit_code":code}),
             Outcome::Uncertain => {
