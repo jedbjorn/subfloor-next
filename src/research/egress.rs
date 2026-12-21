@@ -703,5 +703,41 @@ where
     }
 }
 
+// ---- process-wide instance ----
+
+static EGRESS: std::sync::OnceLock<(Arc<Egress>, PathBuf)> = std::sync::OnceLock::new();
+
+/// Bind `$SF_STATE/research-egress.sock` (0600) and serve the production
+/// proxy for the daemon's lifetime. Call once, after the vault proxy has
+/// recorded the daemon's port.
+pub(crate) async fn start(state: &Path) -> anyhow::Result<()> {
+    let path = socket_path(state);
+    let listener = bind(&path)?;
+    let egress = Arc::new(Egress::production());
+    EGRESS
+        .set((egress.clone(), path))
+        .map_err(|_| anyhow::anyhow!("research egress already started"))?;
+    tokio::spawn(egress.serve(listener));
+    Ok(())
+}
+
+/// The proxy's unix socket, for binding into a research sandbox.
+pub(crate) fn socket() -> Option<&'static Path> {
+    EGRESS.get().map(|(_, path)| path.as_path())
+}
+
+/// Mint an egress lease for a research run of `login` (owner only). Keep
+/// it for the run; dropping it revokes the token and closes its tunnels.
+pub(crate) fn lease(login: &str, ttl: Duration) -> Option<Lease> {
+    EGRESS.get()?.0.lease(login, ttl)
+}
+
+/// Remove the socket file at shutdown.
+pub(crate) fn shutdown() {
+    if let Some((_, path)) = EGRESS.get() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[cfg(test)]
 mod tests;
