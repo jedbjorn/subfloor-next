@@ -144,6 +144,7 @@ pub(super) fn readiness(target: &Value, machine: &Value, inventory: &Value) -> V
             || test["version"] != pack.version
             || test["machine_revision"] != machine["revision"]
             || test["runner_version"] != probe["runner_version"]
+            || browsers_moved(pack, test, probe)
         {
             (
                 "stale",
@@ -158,6 +159,18 @@ pub(super) fn readiness(target: &Value, machine: &Value, inventory: &Value) -> V
         result[pack.id] = json!({"state":state,"detail":detail,"test":test});
     }
     result
+}
+
+// A browser test proves the version it read; newly prepared browsers need their own.
+fn browsers_moved(pack: &Pack, test: &Value, probe: &Value) -> bool {
+    let prepared = probe["components"]["playwright-browsers"]["version"].as_str();
+    pack.id == "browser"
+        && test["status"] == "passed"
+        && test["observed"]
+            .as_str()
+            .and_then(|o| o.strip_prefix("Playwright "))
+            .and_then(|o| o.split(' ').next())
+            != prepared
 }
 
 // Filter the shared inventory to only the variants enabled on each target.
@@ -192,7 +205,8 @@ fn signature(p: &Pack, v: &Value) -> Value {
             .map(|dep| (contains(&v["tools"], dep), &v["pack_versions"][dep])),
         contains(&v["test_packs"], p.id),
         v["setup_test"],
-        (p.id == "revit").then_some(&v["revit_years"])
+        (p.id == "revit").then_some(&v["revit_years"]),
+        (p.id == "browser").then_some(&v["components"]["playwright-browsers"]["version"])
     ])
 }
 

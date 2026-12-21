@@ -423,6 +423,10 @@ def exercise(h, project, fresh):
     call("components/playwright-browsers/adopt", {"version": "1.61.0", "revision": line()["revision"]})
     check()
     assert line()["installed"] == "1.61.0" and sorted(p.name for p in local_root.iterdir()) == ["1.61.0"]
+    assert target(local)["readiness"]["browser"]["state"] == "stale", "the receipt proved 1.58.0"
+    receipt = test(local)
+    assert receipt["observed"] == "Playwright 1.61.0 / Chrome 142.0.7444.2", receipt
+    assert target(local)["readiness"]["browser"]["state"] == "passed"
     upstream.publish("1.62.0", "1210", "143.0.7499.4")
     relist()
     check()
