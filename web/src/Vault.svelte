@@ -5,6 +5,7 @@
   import Dialog from './Dialog.svelte'
   import { api, message } from './api'
   import { attention } from './attention.svelte'
+  import { Button } from './lib/ui'
 
   type Kind = { kind: string; label: string; scope: 'global' | 'project' | 'both'; integrated: boolean; revealable: boolean; ai: boolean }
   type Entry = {
@@ -173,7 +174,7 @@
 <div class="row wrap heading">
   <h2 class="row grow"><KeyRound size={18} class="accent"/> {project ? 'Project tokens' : 'Token vault'}</h2>
   {#if data && data.state !== 'locked'}
-    <button class="btn" onclick={() => open({ mode: 'add' })} disabled={busy}><Plus size={14}/>Add token</button>
+    <Button onclick={() => open({ mode: 'add' })} disabled={busy}><Plus size={14}/>Add token</Button>
   {/if}
 </div>
 {#if error}<p role="alert" class="alert">{error}</p>{/if}
@@ -185,7 +186,7 @@
     <section class="surface record" aria-label="Vault locked">
       <p class="warn">{data.message}</p>
       {#if data.local && !project && data.lock !== 'not_private'}
-        <div class="actions"><button class="btn danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</button></div>
+        <div class="actions"><Button variant="danger" onclick={() => open({ mode: 'reset' })}>Reset vault key</Button></div>
       {/if}
     </section>
   {/if}
@@ -194,7 +195,7 @@
       <div class="row wrap">
         <p class="warn grow">Plaintext OpenCode key found. Import it into the vault; the file is deleted afterwards.</p>
         {#if data.local}
-          <button class="btn primary" onclick={importKey} disabled={busy}>Import</button>
+          <Button variant="primary" onclick={importKey} disabled={busy}>Import</Button>
         {:else}
           <small>Import it on the server.</small>
         {/if}
@@ -220,17 +221,17 @@
             {#if left !== null && left <= 0}<strong class="warn">Expired</strong>
             {:else if left !== null && left < 14}<strong class="warn">Expires in {left} {left === 1 ? 'day' : 'days'}</strong>{/if}
             {#if entry.kind !== 'custom' && !entry.locked && data.state === 'ready'}
-              <button class="btn compact" aria-label={'Test ' + entry.name} onclick={() => test(entry)} disabled={busy || testing[entry.id]}>{testing[entry.id] ? 'Testing…' : 'Test'}</button>
+              <Button size="sm" aria-label={'Test ' + entry.name} onclick={() => test(entry)} disabled={busy || testing[entry.id]}>{testing[entry.id] ? 'Testing…' : 'Test'}</Button>
             {/if}
             {#if data.state !== 'locked'}
-              <button class="btn compact" aria-label={'Rotate ' + entry.name} onclick={() => open({ mode: 'rotate', entry })} disabled={busy}>Rotate</button>
+              <Button size="sm" aria-label={'Rotate ' + entry.name} onclick={() => open({ mode: 'rotate', entry })} disabled={busy}>Rotate</Button>
             {/if}
             {#if entry.revealable && data.local && !entry.locked}
-              <button class="btn compact" aria-label={(revealed[entry.id] !== undefined ? 'Hide ' : 'Reveal ') + entry.name} onclick={() => reveal(entry)}>{revealed[entry.id] !== undefined ? 'Hide' : 'Reveal'}</button>
-              <button class="btn compact" aria-label={'Copy ' + entry.name} onclick={() => copy(entry)}>Copy</button>
+              <Button size="sm" aria-label={(revealed[entry.id] !== undefined ? 'Hide ' : 'Reveal ') + entry.name} onclick={() => reveal(entry)}>{revealed[entry.id] !== undefined ? 'Hide' : 'Reveal'}</Button>
+              <Button size="sm" aria-label={'Copy ' + entry.name} onclick={() => copy(entry)}>Copy</Button>
             {/if}
             {#if data.local}
-              <button class="btn compact danger" aria-label={'Delete ' + entry.name} onclick={() => open({ mode: 'delete', entry })} disabled={busy}>Delete</button>
+              <Button variant="danger" size="sm" aria-label={'Delete ' + entry.name} onclick={() => open({ mode: 'delete', entry })} disabled={busy}>Delete</Button>
             {/if}
           </div>
         </article>
@@ -280,7 +281,7 @@
       {/if}
       {#if formError}<p role="alert" class="alert">{formError}</p>{/if}
       <div class="actions">
-        <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>
+        <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
         <button type="submit" class={['btn', dialog.mode === 'delete' || dialog.mode === 'reset' ? 'danger' : 'primary']}
           disabled={busy || (dialog.mode === 'reset' && form.confirm !== 'reset')}>
           {dialog.mode === 'add' ? 'Save token' : dialog.mode === 'rotate' ? 'Rotate' : dialog.mode === 'delete' ? 'Delete' : 'Reset key'}

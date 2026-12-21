@@ -19,6 +19,7 @@
   import Badge from './Badge.svelte'
   import { levelLabels, type Level } from './attention'
   import { attention } from './attention.svelte'
+  import { Button, NavItem, Tabs } from './lib/ui'
 
   let { global = false }: { global?: boolean } = $props()
   let globalSection = $state<'general' | 'connections' | 'vault' | 'research'>('general')
@@ -64,21 +65,21 @@
 {/snippet}
 {#snippet sections()}
   <div class="page-tools">
-    <div class="segments" role="group" aria-label="Settings sections">
-      <button aria-pressed={!ws.route.settings} onclick={() => ws.navigate({ settings: undefined, preset: undefined })}>General</button>
-      <button aria-pressed={ws.route.settings === 'presets'} onclick={() => ws.navigate({ settings: 'presets' })}>Model presets</button>
-      <button aria-pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</button>
+    <Tabs label="Settings sections">
+      <NavItem pressed={!ws.route.settings} onclick={() => ws.navigate({ settings: undefined, preset: undefined })}>General</NavItem>
+      <NavItem pressed={ws.route.settings === 'presets'} onclick={() => ws.navigate({ settings: 'presets' })}>Model presets</NavItem>
+      <NavItem pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</NavItem>
       {#if ws.project!.role === 'admin'}
-        <button aria-pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</button>
-        <button aria-pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</button>
+        <NavItem pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</NavItem>
+        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</NavItem>
       {/if}
-      <button aria-pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
-        aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</button>
+      <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
+        aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
       {#if ws.data!.is_owner}
-        <button aria-pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
-          aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</button>
+        <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
+          aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
       {/if}
-    </div>
+    </Tabs>
   </div>
 {/snippet}
 
@@ -91,26 +92,26 @@
     {#snippet info()}Signed in as {ws.data!.user} · {global ? location.host : 'Project ' + ws.project!.role}{/snippet}
     {#snippet actions()}
       {#if global}
-        <button class="btn" onclick={() => ws.navigate({ global: undefined })}>
+        <Button onclick={() => ws.navigate({ global: undefined })}>
           <ArrowLeft size={14}/>{ws.project ? 'Back to project' : 'Back'}
-        </button>
+        </Button>
       {:else}
         <HelpLink page="workspace" label="Subfloor help"/>
       {/if}
     {/snippet}
     {#if global}
       <div class="page-tools">
-        <div class="segments" role="group" aria-label="Global settings sections">
-          <button aria-pressed={globalSection === 'general'} onclick={() => globalSection = 'general'}>General</button>
-          <button aria-pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}
-            aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</button>
+        <Tabs label="Global settings sections">
+          <NavItem pressed={globalSection === 'general'} onclick={() => globalSection = 'general'}>General</NavItem>
+          <NavItem pressed={globalSection === 'connections'} onclick={() => globalSection = 'connections'}
+            aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
           {#if ws.data!.is_owner}
-            <button aria-pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; globalSection = 'vault' }}
-              aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</button>
+            <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; globalSection = 'vault' }}
+              aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
           {/if}
-          <button aria-pressed={globalSection === 'research'} onclick={() => globalSection = 'research'}
-            aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</button>
-        </div>
+          <NavItem pressed={globalSection === 'research'} onclick={() => globalSection = 'research'}
+            aria-describedby={areas.research === 'none' ? undefined : 'settings-research-status'}>Research{@render flag('research')}</NavItem>
+        </Tabs>
       </div>
     {:else}
       {@render sections()}
@@ -213,9 +214,5 @@
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
   .direct { line-height: 1.4; font-weight: 400; cursor: pointer }
   .direct input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; margin: 0 }
-  @media (max-width: 600px) {
-    .segments { width: 100%; flex-wrap: wrap }
-    .segments button { padding: 7px 5px; font-size: 11.5px; flex: 1 1 30% }
-  }
   @media (max-width: 750px) { .panels { grid-template-columns: minmax(0,1fr) } }
 </style>

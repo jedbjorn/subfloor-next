@@ -11,6 +11,7 @@
   import MachineFields from './MachineFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { registration, kinds, platforms, type Fleet, type ServerMachine } from './environments'
+  import { Button, Segmented } from './lib/ui'
 
   let { project, cancel }: { project?: Project; cancel?: () => void } = $props()
   const pathId = $props.id()
@@ -110,14 +111,14 @@
   <div class="field">
     <div class="row wrap">
       <span class="grow mode">Project mode</span>
-      <div class="segments" role="group" aria-label="Project mode">
+      <Segmented label="Project mode">
         <button type="button" disabled={readonly} aria-pressed={mode === 'solo'} onclick={() => mode = 'solo'}>
           <UserRound size={14}/> Solo
         </button>
         <button type="button" disabled={readonly} aria-pressed={mode === 'team'} onclick={() => mode = 'team'}>
           <Users size={15}/> Team
         </button>
-      </div>
+      </Segmented>
     </div>
     <small>{mode === 'solo' ? 'Chat with DEV and ADM.' : 'Adds PLN, REV and sprints.'}</small>
   </div>
@@ -163,11 +164,11 @@
   {:else}
     <div class="actions">
       {#if saved && !changed}<span class="good small row" role="status"><Check size={15}/> Saved</span>{/if}
-      {#if cancel}<button class="btn large" type="button" onclick={cancel} disabled={busy}>Cancel</button>{/if}
-      <button class="btn large primary" type="submit" disabled={busy || !changed || !path.trim() || needsCommand}>
+      {#if cancel}<Button size="lg" type="button" onclick={cancel} disabled={busy}>Cancel</Button>{/if}
+      <Button variant="primary" size="lg" type="submit" disabled={busy || !changed || !path.trim() || needsCommand}>
         {busy ? 'Saving…' : project ? 'Save changes' : create ? 'Create project' : 'Add project'}
         {#if !project}<ArrowRight size={16}/>{/if}
-      </button>
+      </Button>
     </div>
   {/if}
 </form>

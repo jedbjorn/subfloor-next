@@ -12,6 +12,7 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
   import Status from './Status.svelte'
+  import { Button } from './lib/ui'
 
   /** `id` is a run's UUID or number. */
   let { id, close, removed }: { id: string; close: () => void; removed?: () => void } = $props()
@@ -87,13 +88,13 @@
             <SaveToDocs title={researchTitle(run)} text={run.report} label={'Research #' + run.number}/>
           {/if}
           {#if open}
-            <button class="btn danger compact" disabled={busy} onclick={cancel}><Square size={11} fill="currentColor"/> Cancel</button>
+            <Button variant="danger" size="sm" disabled={busy} onclick={cancel}><Square size={11} fill="currentColor"/> Cancel</Button>
           {:else if confirming}
             <span class="small">Delete this research?</span>
-            <button class="btn danger compact" disabled={busy} onclick={remove}>Delete</button>
-            <button class="btn compact" onclick={() => confirming = false}>Keep</button>
+            <Button variant="danger" size="sm" disabled={busy} onclick={remove}>Delete</Button>
+            <Button size="sm" onclick={() => confirming = false}>Keep</Button>
           {:else}
-            <button class="btn compact" aria-label="Delete research" onclick={() => confirming = true}><Trash2 size={14}/> Delete</button>
+            <Button size="sm" aria-label="Delete research" onclick={() => confirming = true}><Trash2 size={14}/> Delete</Button>
           {/if}
         </div>
         {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
@@ -136,7 +137,7 @@
   <form class="row follow" onsubmit={follow}>
     <input class="control grow" aria-label="Follow-up question" placeholder="Ask a follow-up…" maxlength="1024"
       bind:value={question} disabled={busy}/>
-    <button type="submit" class="btn primary compact" disabled={busy || !question.trim()}>Follow up <ArrowRight size={14}/></button>
+    <Button type="submit" variant="primary" size="sm" disabled={busy || !question.trim()}>Follow up <ArrowRight size={14}/></Button>
   </form>
 {/snippet}
 

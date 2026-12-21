@@ -7,6 +7,7 @@
   import { streamLabel } from './references'
   import type { SplitProposal, Stream } from './planning'
   import StreamEditor from './StreamEditor.svelte'
+  import { Button } from './lib/ui'
 
   type Preview = { stream_id: string; number: number | null; stale: boolean; children: SplitProposal['children'] | null }
   let { run, source }: { run: Run; source: NonNullable<Run['stream_split']> } = $props()
@@ -38,9 +39,9 @@
   {#if childStreams(stream.id).length}
     <span class="small dim">Already split</span>
   {:else}
-    <button class="btn compact" disabled={busy || ws.stale} onclick={preview}>
+    <Button size="sm" disabled={busy || ws.stale} onclick={preview}>
       <Split size={14}/>{busy ? 'Opening…' : 'Preview split'}
-    </button>
+    </Button>
   {/if}
 {:else if run.status === 'complete'}
   <span class="small dim">No split draft</span>

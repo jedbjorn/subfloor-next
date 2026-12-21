@@ -13,6 +13,7 @@
   import { featureFor, openFeature, statuses, stages } from './planView'
   import { featureLabel, reference, streamLabel } from './references'
   import FeatureDetail from './FeatureDetail.svelte'
+  import { Segmented } from './lib/ui'
 
   let { features }: { features: Feature[] } = $props()
   let retired = $state(false)
@@ -48,10 +49,10 @@
 </script>
 
 <div class="sub page-tools">
-  <div class="segments" role="group" aria-label="Roadmap view">
+  <Segmented label="Roadmap view">
     <button aria-pressed={!retired} onclick={() => retired = false}><Columns3 size={14}/> Kanban · {active}</button>
     <button aria-pressed={retired} onclick={() => retired = true}><Archive size={14}/> Retired · {archived.length}</button>
-  </div>
+  </Segmented>
   <span class="dim small">{#if retired}Open a feature to restore it.{:else}Drag or open a card to change its status.{/if}</span>
 </div>
 {#if error}<p class="alert" role="alert">{error}</p>{/if}

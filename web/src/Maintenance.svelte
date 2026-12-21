@@ -11,6 +11,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
   import { active, complete, integrationReady, revisions, type Action, type AlertSetting, type Dashboard, type Edit, type EventSetting, type Project } from './maintenance'
+  import { Button } from './lib/ui'
 
   let data = $state.raw<Dashboard>()
   let edit = $state.raw<{ dashboard: Dashboard; choice: Edit }>()
@@ -131,10 +132,10 @@
     </select>
   {/snippet}
   {#snippet actions()}
-    <button class="btn" title="Reload local records" disabled={reading || !!posting}
+    <Button title="Reload local records" disabled={reading || !!posting}
       onclick={() => { error = ''; reload++ }}>
       <RefreshCw size={15} class={reading ? 'spin' : ''}/> Reload
-    </button>
+    </Button>
   {/snippet}
   <AdminNav/>
   {#if error}
@@ -152,9 +153,9 @@
           <h3>Shared DEV lead</h3>
           <p>{data.lead ? describeLead(data.lead) : 'No model selected'}</p>
         </div>
-        <button class="btn" disabled={disabled} onclick={() => show({ kind: 'lead' })}>
+        <Button disabled={disabled} onclick={() => show({ kind: 'lead' })}>
           <Settings2 size={15}/> {data.lead ? 'Change lead' : 'Set lead'}
-        </button>
+        </Button>
       </div>
     </div>
     {#if enabled.length}

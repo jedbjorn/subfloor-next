@@ -4,6 +4,7 @@
   import { timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { ready, requirements, type Environment, type Inventory, type RequestChange } from './environments'
+  import { Button } from './lib/ui'
 
   let { inventory, busy, now, change, reload, configure }: {
     inventory: Inventory; busy: boolean; now: number
@@ -59,13 +60,13 @@
       {#if pending}
         <button class="link dim" disabled={busy} onclick={() => change({ action: 'cancel', inventory })}>Cancel request</button>
       {/if}
-      <button class="btn" disabled={busy} onclick={() => change({ action: 'request', inventory })}>
+      <Button disabled={busy} onclick={() => change({ action: 'request', inventory })}>
         {pending ? 'Change request' : 'Ask again'}
-      </button>
+      </Button>
       {#if offered && !offered.verify}
-        <button class="btn primary" disabled={busy} onclick={() => configure(offered!)}>Set up check</button>
+        <Button variant="primary" disabled={busy} onclick={() => configure(offered!)}>Set up check</Button>
       {:else if pending && ws.data!.is_owner}
-        <button class="btn" onclick={() => ws.navigate({ admin: 'Server', target: request.project_id })}>Review on Server</button>
+        <Button onclick={() => ws.navigate({ admin: 'Server', target: request.project_id })}>Review on Server</Button>
       {/if}
     </div>
   </div>

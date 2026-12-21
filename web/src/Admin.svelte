@@ -10,6 +10,7 @@
   import { api, message, timestamp, type Status as RunStatus } from './api'
   import { workspace as ws } from './workspace.svelte'
   import Status from './Status.svelte'
+  import { Button } from './lib/ui'
 
   type Revision = { branch: string | null; head: string | null; locked: boolean; prunable: boolean }
   type Worktree = {
@@ -102,11 +103,11 @@
   {/snippet}
   {#snippet actions()}
     {#if project.role === 'admin'}
-      <button class="btn secondary-icon" aria-label="Project settings" title="Project settings"
+      <Button class="secondary-icon" aria-label="Project settings" title="Project settings"
         onclick={() => ws.navigate({ tab: 'Settings' })}>
         <Settings2 size={15}/><span class="secondary-label">Project settings</span>
-      </button>
-      <button class="btn" disabled={busy} onclick={refresh}><RefreshCw size={14} class={busy ? 'spin' : ''}/> Refresh</button>
+      </Button>
+      <Button disabled={busy} onclick={refresh}><RefreshCw size={14} class={busy ? 'spin' : ''}/> Refresh</Button>
     {/if}
   {/snippet}
   <AdminNav/>
@@ -170,7 +171,7 @@
         <div class="empty">
           {#if term || selected}
             <p>No matching {view.toLowerCase()}.</p>
-            <button class="btn" onclick={clear}>Clear filters</button>
+            <Button onclick={clear}>Clear filters</Button>
           {:else if view === 'Worktrees'}
             <h3>No conversation worktrees yet</h3>
             <p>Start a build in Chats to work in a separate checkout.</p>
@@ -212,7 +213,7 @@
         {/each}
       {/if}
       {#if results > limit}
-        <footer><button class="btn" onclick={() => limit += batch}>Show more ({results - limit} remaining)</button></footer>
+        <footer><Button onclick={() => limit += batch}>Show more ({results - limit} remaining)</Button></footer>
       {/if}
     </section>
   {/if}

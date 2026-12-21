@@ -9,6 +9,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { api, message, type Project } from './api'
   import { matches } from './search'
+  import { Button, Card } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   type Person = { login: string; role: Project['role']; owner: boolean; self: boolean; pending: boolean }
@@ -71,14 +72,14 @@
     <button class="icon" aria-label="Refresh members" title="Refresh members" disabled={busy} onclick={refresh}>
       <RefreshCw size={15} class={busy ? 'spin' : ''}/>
     </button>
-    <button class="btn primary" onclick={() => open()} disabled={busy}><UserPlus size={15}/> Invite member</button>
+    <Button variant="primary" onclick={() => open()} disabled={busy}><UserPlus size={15}/> Invite member</Button>
   {/snippet}
   {@render sections()}
   <h2 class="row"><Users size={18} class="accent"/>{ws.project!.name}</h2>
   <p class="page-note">{ws.project!.shared ? 'Shared project' : 'Personal project'} · Chats and model presets stay private.</p>
   {#if error && !mode}<p class="alert" role="alert">{error}</p>{/if}
   {#if roster}
-    <div class="surface">
+    <Card>
       {#each members as person (person.login)}
         <div class="person row">
           <div class="grow">
@@ -87,13 +88,13 @@
           </div>
           <small class={person.pending ? 'warn' : 'good'}>{person.pending ? 'Invited' : 'Joined'}</small>
           {#if !person.owner && !person.self}
-            <button class="btn" aria-label={'Manage ' + person.login} onclick={() => open(person)}>Manage</button>
+            <Button aria-label={'Manage ' + person.login} onclick={() => open(person)}>Manage</Button>
           {/if}
         </div>
       {:else}
         <p class="empty">No matching members.</p>
       {/each}
-    </div>
+    </Card>
     <p class="dim small help">
       {#if roster.host}
         Invitees join at <strong>https://{roster.host}/</strong> via Tailscale.
@@ -133,7 +134,7 @@
         {#if editing && mode !== 'remove'}
           <button type="button" class="link bad" disabled={busy} onclick={() => mode = 'remove'}>{remove}</button>
         {/if}
-        <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>
+        <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
         <button type="submit" class={['btn', mode === 'remove' ? 'danger' : 'primary']}
           disabled={busy || !login.trim() || (mode === 'edit' && role === editing?.role)}>
           {mode === 'remove' ? remove : editing ? 'Save role' : 'Create invitation'}

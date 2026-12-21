@@ -3,6 +3,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
   import { timeLimit } from './delivery'
+  import { ProgressLine } from './lib/ui'
   import { beyondLimit, duration, exceeded, finishWindow, interval, liveWait, modelHistory, phase, remaining, type RunLimit, type Timing } from './timing'
 
   let { timing, status, limit, units, followup = false, stopping = false, waiting = false }: {
@@ -48,13 +49,9 @@
       <span>Time unavailable</span>
     {/if}
   </div>
-  <div class={['bar', { paused: ws.stale || stopping || waiting || wait.paused }]} role="progressbar"
-    aria-label="Delivery steps" aria-valuenow={done} aria-valuemax={steps.length}
-    aria-valuetext={done + ' of ' + steps.length + ' steps complete. ' + description}>
-    {#each steps as step}
-      <span class={step.state} title={phase(step, units) + ' · ' + step.state}></span>
-    {/each}
-  </div>
+  <ProgressLine label="Delivery steps" paused={ws.stale || stopping || waiting || wait.paused}
+    steps={steps.map(step => ({ state: step.state, title: phase(step, units) + ' · ' + step.state }))}
+    text={done + ' of ' + steps.length + ' steps complete. ' + description}/>
   {#if stopped}
     <span class="warn">Stopped at {phase(stopped, units)}</span>
   {/if}
@@ -92,18 +89,4 @@
 <style>
   .progress { display: grid; gap: 6px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums }
   .labels { justify-content: space-between; gap: 2px 6px; color: var(--soft) }
-  .bar { display: flex; gap: 3px }
-  .bar span { flex: 1; height: 7px; border-radius: 2px; background: var(--edge) }
-  .bar .done { background: var(--accent) }
-  .bar .stopped { background: var(--amber) }
-  .bar .skipped { background: transparent; border: 1px dashed var(--edge) }
-  .bar .active {
-    background: repeating-linear-gradient(115deg, var(--accent) 0 4px, transparent 4px 8px) var(--selection);
-    background-size: 17.65px 100%;
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .bar:not(.paused) .active { animation: working 1.6s linear infinite }
-  }
-  @keyframes working { to { background-position: 17.65px 0 } }
 </style>

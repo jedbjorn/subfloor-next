@@ -20,6 +20,7 @@
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
+  import { Button } from './lib/ui'
 
   let connections = $state(false)
   let picker = $state(false)
@@ -119,7 +120,7 @@
             <option value={chat.id}>{chat.title} · {timestamp(chat.updated_at)}</option>
           {/each}
         </select>
-        <button class="btn" disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</button>
+        <Button disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</Button>
       </div>
     {/if}
     <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
@@ -127,7 +128,7 @@
       {#if ops.turns.length}
         <div class="inner">
           {#if ops.turns.length >= 50 && !exhausted}
-            <button class="btn" disabled={paging} onclick={older}>Load older turns</button>
+            <Button disabled={paging} onclick={older}>Load older turns</Button>
           {/if}
           {#each ops.turns as turn (turn.id)}
             <article>
@@ -160,12 +161,12 @@
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
           <div class="row wrap examples">
-            <button class="btn primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
+            <Button variant="primary" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(walkthrough); input?.focus() }}>
               <MessagesSquare size={15}/> Walk me through setup
-            </button>
-            <button class="btn" disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
+            </Button>
+            <Button disabled={ops.busy || !!ops.draft.prompt.trim()} onclick={() => { ops.edit(example); input?.focus() }}>
               <Server class="accent" size={15}/> Check available machines
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -189,7 +190,7 @@
             : status === 'unavailable' ? 'Couldn’t confirm the ' + providers[provider] + ' connection.'
             : accounts?.local && provider === 'codex' ? 'Sign in to Codex through Connections.'
             : 'Sign in to ' + providers[provider] + ' on the server.'} Keep credentials out of chat.</span>
-          <button class="btn" onclick={() => connections = true}>Check connections</button>
+          <Button onclick={() => connections = true}>Check connections</Button>
         </div>
       {:else if ops.last?.question}
         <div class="note">Sending starts a new paid DevOps turn.</div>

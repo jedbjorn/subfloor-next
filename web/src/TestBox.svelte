@@ -2,6 +2,7 @@
   import { api, message } from './api'
   import { ops } from './ops.svelte'
   import { boxModes, boxState, boxCleanup, boxImages, lookWords, powerWords, resetReasons, type Machine } from './environments'
+  import { Button } from './lib/ui'
 
   // The one test box block on a machine card. The Server card is the owner's
   // and offers the owner's choices; the Environments card is read-only.
@@ -94,17 +95,17 @@
     {#if owner}
       <div class="row wrap actions">
         {#if box.state === 'needs_look' && resettable}
-          <button class="btn" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</button>
-          <button class="btn primary" disabled={busy || working} onclick={() => act('/reset', { revision: box.revision })}>
+          <Button disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>
+          <Button variant="primary" disabled={busy || working} onclick={() => act('/reset', { revision: box.revision })}>
             {working ? 'Resetting…' : 'Reset now'}
-          </button>
+          </Button>
         {:else if box.state === 'needs_look'}
-          <button class="btn" disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
+          <Button disabled={busy || working} onclick={() => act('/accept', { revision: box.revision })}>
             {working ? 'Checking…' : 'Accept as normal'}
-          </button>
-          <button class="btn primary" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</button>
+          </Button>
+          <Button variant="primary" disabled={busy || working} onclick={cleanUp}>Clean up with DevOps</Button>
         {:else if box.state === 'in_use'}
-          <button class="btn" disabled={busy || working} onclick={() => act('/release')}>Release</button>
+          <Button disabled={busy || working} onclick={() => act('/release')}>Release</Button>
         {:else}
           <button class="link dim" disabled={busy || working} onclick={() => act('', { revision: machine.revision, remove: true })}>Stop using as test box</button>
         {/if}
@@ -144,10 +145,10 @@
         <p class="small dim">The VM is reset to this snapshot after every run. The snapshot itself is never changed.</p>
       {/if}
       <div class="row wrap actions">
-        <button class="btn" disabled={working} onclick={() => joining = false}>Cancel</button>
-        <button class="btn primary" disabled={busy || working || !account.trim() || (reset === 'snapshots' && !snapshot)} onclick={save}>
+        <Button disabled={working} onclick={() => joining = false}>Cancel</Button>
+        <Button variant="primary" disabled={busy || working || !account.trim() || (reset === 'snapshots' && !snapshot)} onclick={save}>
           {working ? 'Checking…' : 'Save'}
-        </button>
+        </Button>
       </div>
       {#if error}<small role="alert" class="bad">{error}</small>{/if}
     </section>

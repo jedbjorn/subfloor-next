@@ -10,6 +10,7 @@
   import { workspace as ws } from './workspace.svelte'
   import Markdown from './Markdown.svelte'
   import Dialog from './Dialog.svelte'
+  import { Button, Segmented } from './lib/ui'
 
   let { sections }: { sections: Snippet } = $props()
   const triggers = {
@@ -124,7 +125,7 @@
       <RefreshCw class={loading ? 'spin' : ''} size={15}/>
     </button>
     {#if admin}
-      <button class="btn primary" disabled={busy || !data} onclick={() => edit()}><Plus size={16}/> New skill</button>
+      <Button variant="primary" disabled={busy || !data} onclick={() => edit()}><Plus size={16}/> New skill</Button>
     {/if}
   {/snippet}
   {@render sections()}
@@ -164,8 +165,8 @@
               <button class="icon" disabled={busy || loading} aria-label={'Edit ' + skill.name} title="Edit skill" onclick={() => edit(skill)}>
                 <Pencil size={14}/>
               </button>
-              <button class="btn compact" disabled={busy || loading} aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name}
-                onclick={() => toggle(skill)}>{skill.enabled ? 'Disable' : 'Enable'}</button>
+              <Button size="sm" disabled={busy || loading} aria-label={(skill.enabled ? 'Disable ' : 'Enable ') + skill.name}
+                onclick={() => toggle(skill)}>{skill.enabled ? 'Disable' : 'Enable'}</Button>
             </div>
           {/if}
         </article>
@@ -208,10 +209,10 @@
       <div class="field">
         <div class="row wrap">
           <h3 class="grow">Available to</h3>
-          <div class="segments" role="group" aria-label="Available to">
+          <Segmented label="Available to">
             <button type="button" aria-pressed={!selected} onclick={() => selected = false}>Everyone</button>
             <button type="button" aria-pressed={selected} onclick={() => selected = true}>Selected members</button>
-          </div>
+          </Segmented>
         </div>
         {#if selected}
           <div class="members">
@@ -224,8 +225,8 @@
       </div>
       {#if editError}<p class="alert" role="alert">{editError}</p>{/if}
       <div class="actions">
-        <button type="button" class="btn" onclick={() => draft = undefined}>Cancel</button>
-        <button type="submit" class="btn primary" disabled={busy || invalid}>{draft.id ? 'Save changes' : 'Create skill'}</button>
+        <Button type="button" onclick={() => draft = undefined}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={busy || invalid}>{draft.id ? 'Save changes' : 'Create skill'}</Button>
       </div>
     </form>
   </Dialog>

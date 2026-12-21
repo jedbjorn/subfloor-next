@@ -16,6 +16,7 @@
   import { matches } from './search'
   import { workspace as ws } from './workspace.svelte'
   import Dialog from './Dialog.svelte'
+  import { SectionLabel } from './lib/ui'
 
   let { close, add, invite }: {
     close: () => void
@@ -77,7 +78,7 @@
     </button>
     <section>
       <div class="row heading">
-        <h3 class="eyebrow grow">Projects</h3>
+        <SectionLabel as="h3" class="grow">Projects</SectionLabel>
         {#if ws.data?.is_owner}
           <button class="link add" onclick={add}><Plus size={16}/> Add project</button>
         {/if}

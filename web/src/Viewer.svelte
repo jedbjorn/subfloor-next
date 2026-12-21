@@ -15,6 +15,7 @@
   import { unavailable } from './output'
   import OutputRetention from './OutputRetention.svelte'
   import { workspace as ws } from './workspace.svelte'
+  import { Button } from './lib/ui'
 
   let { output }: { output?: Output } = $props()
   let error = $state('')
@@ -83,7 +84,7 @@
         <FileWarning size={30}/>
         <h2>{expired ? 'This output has expired.' : ready ? 'Preview unavailable' : error || 'This output is unavailable.'}</h2>
         {#if ready && !expired}<p class="dim">Use Download above to save the file.</p>{/if}
-        <button class="btn" onclick={close}>{ws.route.outputs ? 'Back to outputs' : 'Back to chat'}</button>
+        <Button onclick={close}>{ws.route.outputs ? 'Back to outputs' : 'Back to chat'}</Button>
       </div>
     {:else if !ready}
       <div class="empty">Loading {output.name}…</div>

@@ -12,6 +12,7 @@
   import LeadFields from './LeadFields.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import Dialog from './Dialog.svelte'
+  import { Button } from './lib/ui'
 
   const names = { DEV: 'Development', PLN: 'Planning', REV: 'Review', ADM: 'Project admin' }
   let workload = $derived(ws.route.preset && Object.hasOwn(workloads, ws.route.preset)
@@ -107,16 +108,16 @@
       <suggested.default {snapshot} close={(summary = '') => { suggesting = false; result = summary }}/>
     {:catch}
       <p class="alert" role="alert">Couldn’t load suggestions. Reopen Model presets to retry.</p>
-      <button class="btn" onclick={() => suggesting = false}>Back</button>
+      <Button onclick={() => suggesting = false}>Back</Button>
     {/await}
   {:else}
     <div class="row heading wrap">
       <h2 class="grow">Model presets</h2>
-      <button class="btn" onclick={() => delivery = true}>Delivery defaults</button>
+      <Button onclick={() => delivery = true}>Delivery defaults</Button>
       {#if ws.data!.presets.length < 16}
-        <button class="btn" onclick={() => { saved = undefined; suggesting = true }}>
+        <Button onclick={() => { saved = undefined; suggesting = true }}>
           <ListChecks size={15}/> Suggested presets
-        </button>
+        </Button>
       {/if}
     </div>
     {#if result}<p class="good small row" role="status"><Check size={15}/>{result}</p>{/if}
@@ -148,7 +149,7 @@
             {:else if !preset}
               <small class="dim source">Host defaults</small>
             {/if}
-            <button class="btn" aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</button>
+            <Button aria-label={'Edit ' + role + ' preset'} onclick={() => edit(role)}><Pencil size={14}/> Edit</Button>
           </div>
         </div>
       {/each}
@@ -195,8 +196,8 @@
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         <button type="button" class="link reset" disabled={busy} onclick={() => save(true)}>Use host defaults</button>
-        <button type="button" class="btn" disabled={busy} onclick={() => editing = undefined}>Cancel</button>
-        <button type="submit" class="btn primary" disabled={busy || !!issue}>Save preset</button>
+        <Button type="button" disabled={busy} onclick={() => editing = undefined}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={busy || !!issue}>Save preset</Button>
       </div>
     </form>
   </Dialog>

@@ -28,7 +28,7 @@
 
 <style>
   .tabs {
-    display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 26px; min-width: 0; min-height: 38px;
+    display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: stretch; gap: 0 26px; min-width: 0; min-height: 38px;
     border-bottom: 1px solid var(--line);
   }
   .tabs :global(.nav-item) { min-height: 38px }

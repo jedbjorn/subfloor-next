@@ -12,6 +12,7 @@
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import Markdown from './Markdown.svelte'
+  import { Button } from './lib/ui'
 
   let admin = $derived(ws.project!.role === 'admin')
   let query = $state('')
@@ -102,7 +103,7 @@
     </select>
   {/snippet}
   {#snippet actions()}
-    <button class="btn primary" onclick={() => edit()}><Plus size={16}/> {admin ? 'New decision' : 'Propose decision'}</button>
+    <Button variant="primary" onclick={() => edit()}><Plus size={16}/> {admin ? 'New decision' : 'Propose decision'}</Button>
   {/snippet}
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
@@ -119,7 +120,7 @@
       <span class="grow"></span>
       {#if chosen.length}
         <button class="link" onclick={() => pickAll(false)}>Clear</button>
-        <button class="btn primary compact" disabled={busy} onclick={() => confirming = true}><Check size={14}/> Accept {chosen.length}</button>
+        <Button variant="primary" size="sm" disabled={busy} onclick={() => confirming = true}><Check size={14}/> Accept {chosen.length}</Button>
       {/if}
     </div>
   {/if}
@@ -136,7 +137,7 @@
         {#if item.status === 'active'}
           <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
         {:else if admin}
-          <button class="btn compact" onclick={() => edit(ws.data!.decisions.find(d => d.id === item.supersedes), item)}><Check size={14}/> Accept</button>
+          <Button size="sm" onclick={() => edit(ws.data!.decisions.find(d => d.id === item.supersedes), item)}><Check size={14}/> Accept</Button>
         {/if}
       </div>
       <h3>{reference(item, 'Decision')}</h3>
@@ -164,8 +165,8 @@
       <p>Agents may receive these decisions.</p>
       {#if chosen.some(item => item.imported)}<p class="dim">The v1 import can’t be undone afterward.</p>{/if}
       <div class="actions">
-        <button class="btn" data-focus onclick={() => confirming = false}>Cancel</button>
-        <button class="btn primary" disabled={busy} onclick={acceptChosen}>Accept {chosen.length}</button>
+        <Button data-focus onclick={() => confirming = false}>Cancel</Button>
+        <Button variant="primary" disabled={busy} onclick={acceptChosen}>Accept {chosen.length}</Button>
       </div>
     </div>
   </Dialog>
@@ -196,10 +197,10 @@
       {#if outdated}<p class="alert" role="alert">This proposal is no longer pending.</p>
       {:else if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
-        <button class="btn" type="button" onclick={() => modal = false}>Cancel</button>
-        <button class="btn primary" type="submit" disabled={busy || !!outdated || !body.trim()}>
+        <Button type="button" onclick={() => modal = false}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={busy || !!outdated || !body.trim()}>
           {accepting ? 'Accept decision' : admin ? 'Publish decision' : 'Submit proposal'}
-        </button>
+        </Button>
       </div>
     </form>
   </Dialog>

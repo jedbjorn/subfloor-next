@@ -5,6 +5,7 @@
   import { github, preparing, sourceLabel, type EventSetting, type GitHubEvents, type Lead, type Project } from './maintenance'
   import { workLabel } from './delivery'
   import { modes as ciModes } from './github'
+  import { Button } from './lib/ui'
 
   let { project, events, lead, disabled, configure }: {
     project: Project; events: GitHubEvents; lead: Lead | null; disabled: boolean; configure: (setting: EventSetting) => void
@@ -99,12 +100,12 @@
     {/if}
     {#if enabled}
       <div class="row wrap">
-        <button class="btn" {disabled} onclick={() => configure({ revision: events.revision, action: 'off' })}>Turn off events</button>
+        <Button {disabled} onclick={() => configure({ revision: events.revision, action: 'off' })}>Turn off events</Button>
         <span class="dim small">Turn off to change the action.</span>
       </div>
     {:else if ready}
       <div class="row wrap">
-        <button class="btn primary" disabled={disabled || !valid || !allowed} onclick={enable}>Turn on events</button>
+        <Button variant="primary" disabled={disabled || !valid || !allowed} onclick={enable}>Turn on events</Button>
       </div>
     {/if}
   </div>
