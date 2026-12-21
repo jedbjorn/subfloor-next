@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { collaborator } from './sharing.mjs'
-import { openHelp } from './help.mjs'
+import { helpUrl, openHelp } from './help.mjs'
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
 const { project, repo, owner, build, direct, run, tree, base, head, scenario } = JSON.parse(payload)
@@ -237,7 +237,9 @@ async function revoke() {
     // The local work title mentions "calculator" even without a repository.
     assert(!(await dialog.innerText()).includes(repository))
     assert.doesNotMatch(await dialog.innerText(), /PR #\d+|Previous PR/)
-    assert.equal(await dialog.locator('a[href^="https://github.com/"]').count(), 0)
+    // Disconnect must clear all project and PR links. The manual stays available.
+    const external = await dialog.locator('a[href^="https://"]').evaluateAll(links => links.map(link => link.href))
+    assert.deepEqual(external, [helpUrl('delivery.html#check-a-github-pull-request')])
   } finally { await admin.close() }
   console.log('✓ Disconnect in another tab invalidates the displayed result without a page reload')
 }
