@@ -1,14 +1,17 @@
 <script lang="ts">
   import { workspace as ws } from './workspace.svelte'
   import type { Output } from './api'
+  import type { Snippet } from 'svelte'
   import Markdown from './Markdown.svelte'
 
-  let { text, outputs }: { text: string; outputs?: Output[] } = $props()
+  /** `children` follows the text in the same reading style. */
+  let { text, outputs, children }: { text: string; outputs?: Output[]; children?: Snippet } = $props()
   let prefs = $derived(ws.data!.preferences)
 </script>
 
 <div class="reader" data-style={prefs.style} data-profile={prefs.profile}>
   <article><Markdown {text} {outputs}/></article>
+  {@render children?.()}
 </div>
 
 <style>

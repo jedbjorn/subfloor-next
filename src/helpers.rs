@@ -436,6 +436,7 @@ impl Grant {
             remote: None,
             packs: Vec::new(),
             research: None,
+            lead_research: None,
             timeout: Duration::from_secs(45),
         };
         let (progress, _) = mpsc::channel(1);

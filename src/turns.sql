@@ -85,6 +85,14 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  FROM stream_splits WHERE $4 IS NULL AND page.kind='ask' AND run_id=page.id
 ),'question',(
  SELECT question FROM check_in WHERE id=page.id AND owner_login=$3 AND question IS NOT NULL
+),'research',(
+ -- Receipts for research this turn started through the lead tool.
+ SELECT jsonb_agg(jsonb_build_object('id',x.id,'number',x.seq,'title',
+          CASE WHEN char_length(x.line)<=80 THEN x.line ELSE rtrim(left(x.line,79))||'…' END,
+          'status',x.status,'failure',x.failure,'searches',x.searches,'fetches',x.fetches,
+          'lead',x.lead,'mode',x.mode) ORDER BY x.seq)
+ FROM (SELECT *,btrim(split_part(question,E'\n',1),E' \t\r') AS line FROM research_runs
+       WHERE $4 IS NULL AND parent_run_id=page.id AND login=$3) x
 )))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
  'delivery_documents',(
     SELECT jsonb_build_object(

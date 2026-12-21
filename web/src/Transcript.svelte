@@ -27,6 +27,7 @@
   import SplitReply from './SplitReply.svelte'
   import TurnContext from './TurnContext.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
+  import ResearchReceipt from './ResearchReceipt.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
   import LiveQuestion from './LiveQuestion.svelte'
@@ -287,6 +288,11 @@
             <TurnContext {run}/>
           {/if}
           {#if run.mixed_helpers}<HelperReceipt receipt={run.mixed_helpers}/>{/if}
+          {#if run.research?.length}
+            <div class="research">
+              {#each run.research as receipt (receipt.id)}<ResearchReceipt {receipt}/>{/each}
+            </div>
+          {/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}
@@ -378,6 +384,7 @@
   .current :global(.bad) { flex-basis: 100% }
   .progress { white-space: pre-wrap; font-size: 13px }
   .unit { border-left: 2px solid var(--accent); padding-left: 9px }
+  .research { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px }
   .summary { border-top: 1px solid var(--line); padding-top: 10px; gap: 12px }
   .latest { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--edge); box-shadow: var(--shadow); border-radius: 50% }
   @media (max-width: 600px) {

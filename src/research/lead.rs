@@ -525,12 +525,56 @@ pub(crate) async fn current(
         None => Pick::ORDER.to_vec(),
     };
     let facts = facts(app, login, &picks).await?;
-    let mut statuses = statuses(&facts, choice, &[]);
+    known(app, login, choice, &facts).await
+}
+
+/// The statuses from facts already gathered, usage applied.
+async fn known(
+    app: &App,
+    login: &str,
+    choice: Option<&Choice>,
+    facts: &Facts,
+) -> sqlx::Result<Vec<Status>> {
+    let mut statuses = statuses(facts, choice, &[]);
     let reserved = reserved(app, login, &statuses).await?;
     if !reserved.is_empty() {
-        statuses = self::statuses(&facts, choice, &reserved);
+        statuses = self::statuses(facts, choice, &reserved);
     }
     Ok(statuses)
+}
+
+/// The models a login may pin for `pick`, each with its effort levels, from
+/// the lists the harnesses report. Empty when the lead cannot run for them.
+pub(crate) fn models(facts: &Facts, pick: Pick) -> Vec<Value> {
+    let row = |r: &Row| json!({"id": r.id, "efforts": r.efforts});
+    match pick {
+        Pick::Flash => match &facts.flash {
+            FlashKey::Present(ids) if facts.owner && facts.opencode => ids
+                .iter()
+                .filter(|id| {
+                    id.split_once('/')
+                        .is_some_and(|(_, m)| flash_rank(m).is_some())
+                })
+                .map(|id| json!({"id": id, "efforts": []}))
+                .collect(),
+            _ => Vec::new(),
+        },
+        Pick::Sol if facts.codex.connected => facts
+            .codex
+            .models
+            .iter()
+            .filter(|r| models::release_family(&r.id) == Some("sol"))
+            .map(row)
+            .collect(),
+        Pick::Sonnet if facts.owner && facts.claude.connected => facts
+            .claude
+            .models
+            .iter()
+            .filter(|r| r.id.contains("sonnet"))
+            .map(row)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The lead a research run for `login` uses now.
@@ -572,10 +616,11 @@ pub(crate) async fn read(
 ) -> Api {
     let choice = choice(&app, &login).await?;
     // Show every default even with a pick, so the picker can list them.
-    let mut statuses = current(&app, &login, None).await?;
+    let facts = facts(&app, &login, &Pick::ORDER).await?;
+    let mut statuses = known(&app, &login, None, &facts).await?;
     let automatic = statuses.iter().find(|s| s.reason.is_none()).map(|s| s.pick);
     if let Some(c) = &choice {
-        let mine = current(&app, &login, Some(c)).await?;
+        let mine = known(&app, &login, Some(c), &facts).await?;
         for s in statuses.iter_mut().filter(|s| s.pick == c.lead) {
             if let Some(m) = mine.iter().find(|m| m.pick == c.lead) {
                 *s = m.clone();
@@ -585,6 +630,12 @@ pub(crate) async fn read(
     let mut out = view(&statuses, choice.as_ref());
     // Automatic is what the defaults alone would pick.
     out["automatic"] = json!(automatic);
+    // What the picker offers for each default, from the live lists.
+    for lead in out["leads"].as_array_mut().into_iter().flatten() {
+        if let Some(pick) = Pick::ORDER.into_iter().find(|p| lead["id"] == json!(p)) {
+            lead["models"] = json!(models(&facts, pick));
+        }
+    }
     Ok(Json(out))
 }
 

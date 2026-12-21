@@ -983,18 +983,22 @@ pub async fn cancel(
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
 ) -> Api {
-    let changed=sqlx::query("UPDATE runs SET cancel_requested=true,
+    let changed: Option<Uuid> = sqlx::query_scalar("UPDATE runs SET cancel_requested=true,
         progress=CASE status WHEN 'queued' THEN 'Cancelled' ELSE 'Stopping…' END,
         finished_at=CASE status WHEN 'queued' THEN now() END,
         status=CASE status WHEN 'queued' THEN 'cancelled' ELSE 'running' END
         FROM conversations c
         WHERE c.id=runs.conversation_id AND c.owner_login=$1 AND runs.id=$2 AND status IN ('queued','running')
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
-               OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))")
-        .bind(login).bind(id).bind(LOCAL).execute(&app.db).await?;
-    if changed.rows_affected() == 0 {
+               OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
+        RETURNING runs.conversation_id")
+        .bind(&login).bind(id).bind(LOCAL).fetch_optional(&app.db).await?;
+    let Some(conversation) = changed else {
         return Err(conflict("No active run to cancel."));
-    }
+    };
+    // Research the conversation started keeps running after a turn ends,
+    // but not after the operator cancels it.
+    crate::research::stop_conversation(&app, &login, conversation).await?;
     app.changed();
     ok()
 }

@@ -5,7 +5,7 @@ use crate::{
     auth::{LOCAL, Operator},
     bad, checkin, conflict, connections, denied,
     environments::operations,
-    history, jobs, missing, models,
+    history, jobs, missing, models, research,
     runner::Job,
 };
 use anyhow::Result;
@@ -298,10 +298,11 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         guide.record(&mut stats, &mut skills);
     }
     let prompt = format!(
-        "Subfloor. Role OPS. You are the server owner's DevOps agent. Only the host acts on your final proposal.\n{fleet}\n{guide}{advice}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\nCurrent operator request:\n{request}",
+        "Subfloor. Role OPS. You are the server owner's DevOps agent. Only the host acts on your final proposal.\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\nCurrent operator request:\n{request}",
         fleet = include_str!("../skills/manage-fleet/SKILL.md"),
         guide = jobs::communication(),
         advice = jobs::SETUP_ADVICE,
+        research = research::tool::guidance("OPS", "ops", &a.lead.provider),
         question = checkin::GUIDANCE,
         docs = docs.map(|guide| guide.text).unwrap_or_default(),
         inventory = context.prompt(),
@@ -318,7 +319,10 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .await?;
     app.private_changed(LOCAL);
     // Keep DevOps isolated from projects, native sessions, delegation and
-    // steering. Only Codex can request a public guide from the host.
+    // steering. Only Codex can request a public guide or research from the host.
+    let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
+        research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
+    });
     let job = Job {
         bot_pr: false,
         kind: "ops".into(),
@@ -342,6 +346,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         named_checks: None,
         packs: Vec::new(),
         research: None,
+        lead_research,
     };
     let result = jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await?;
     if let Err(e) = models::record(app, id, &result.telemetry, "lead", None).await {
