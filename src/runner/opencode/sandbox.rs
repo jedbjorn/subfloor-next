@@ -88,6 +88,42 @@ fn inspect(root: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// The no-network base every harness sandbox starts from (OpenCode, and the
+/// research sandbox). No network namespace is shared: bwrap gives the
+/// sandbox its own network with only `lo`, so the harness cannot reach the
+/// host's loopback (and this daemon's API), the LAN or the internet. Its own
+/// user, PID and IPC namespaces, no further user namespaces, no capabilities,
+/// the system's read-only program directories and fresh /proc, /dev, /tmp
+/// and /run. Callers add their binds, then `--` and the entrypoint.
+pub(crate) fn offline() -> Command {
+    let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
+    cmd.args([
+        "--unshare-all",
+        "--unshare-user",
+        "--disable-userns",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+    ]);
+    for path in [
+        "/usr/bin",
+        "/usr/lib",
+        "/usr/lib64",
+        "/usr/share",
+        "/bin",
+        "/lib",
+        "/lib64",
+        "/etc/ld.so.cache",
+    ] {
+        cmd.args(["--ro-bind-try", path, path]);
+    }
+    cmd.args([
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+    ]);
+    cmd
+}
+
 impl Launch {
     pub(crate) async fn preflight(&self, model: Option<&str>, cwd: &Path) -> Result<()> {
         self.checked(model, cwd).await?;
@@ -125,61 +161,25 @@ impl Launch {
             &config,
             serde_json::to_vec(&settings(account, model, ask, questions::enabled(job))?)?,
         )?;
-        let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
-        // No network namespace is shared: bwrap gives the sandbox its own
-        // network with only `lo`, so OpenCode cannot reach the host's
-        // loopback (and this daemon's API), the LAN or the internet.
-        cmd.args([
-            "--unshare-all",
-            "--unshare-user",
-            "--disable-userns",
-            "--die-with-parent",
-            "--new-session",
-            "--cap-drop",
-            "ALL",
-        ]);
-        for path in [
-            "/usr/bin",
-            "/usr/lib",
-            "/usr/lib64",
-            "/usr/share",
-            "/bin",
-            "/lib",
-            "/lib64",
-            "/etc/ld.so.cache",
-        ] {
-            cmd.args(["--ro-bind-try", path, path]);
-        }
-        cmd.args([
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-            "--tmpfs",
-            "/run",
-            "--tmpfs",
-            "/home/agent",
-            "--ro-bind",
-        ])
-        .arg(&self.binary)
-        .arg("/h/opencode")
-        .arg("--ro-bind")
-        .arg(&self.forwarder)
-        .arg("/h/forward")
-        .arg("--bind")
-        .arg(&self.socket)
-        .arg(forward::SOCKET)
-        .arg("--ro-bind")
-        .arg(&config)
-        .arg("/home/agent/.config/opencode/opencode.json")
-        .arg("--bind")
-        .arg(data)
-        .arg("/data")
-        .arg(if ask { "--ro-bind" } else { "--bind" })
-        .arg(cwd)
-        .arg("/workspace");
+        let mut cmd = offline();
+        cmd.args(["--tmpfs", "/home/agent", "--ro-bind"])
+            .arg(&self.binary)
+            .arg("/h/opencode")
+            .arg("--ro-bind")
+            .arg(&self.forwarder)
+            .arg("/h/forward")
+            .arg("--bind")
+            .arg(&self.socket)
+            .arg(forward::SOCKET)
+            .arg("--ro-bind")
+            .arg(&config)
+            .arg("/home/agent/.config/opencode/opencode.json")
+            .arg("--bind")
+            .arg(data)
+            .arg("/data")
+            .arg(if ask { "--ro-bind" } else { "--bind" })
+            .arg(cwd)
+            .arg("/workspace");
         // Hide both the repository administration tree and the linked
         // worktree's pointer file. No Git operations are delegated to ACP.
         if cwd.join(".git").is_dir() {

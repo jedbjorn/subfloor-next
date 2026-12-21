@@ -372,6 +372,8 @@ async fn daemon() -> Result<()> {
     vault::scrub::install(&vault).await;
     // Key proxy for OpenCode runs: a 0600 unix socket, no host TCP port.
     vault::proxy::start(&cfg.state, cfg.port).await?;
+    // Research egress for sandboxed native web tools: also a 0600 socket.
+    research::egress::start(&cfg.state).await?;
     sqlx::query("INSERT INTO operators(login) VALUES ($1) ON CONFLICT DO NOTHING")
         .bind(auth::LOCAL)
         .execute(&db)
@@ -441,6 +443,7 @@ async fn daemon() -> Result<()> {
         Err(error)=maintenance=>eprintln!("Lost database connection: {error}"),
     }
     let _ = shutdown.send(true);
+    research::egress::shutdown();
     app.markdown.clear();
     let _ = tokio::time::timeout(Duration::from_secs(15), async {
         tokio::join!(worker, checks)

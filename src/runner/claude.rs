@@ -25,7 +25,12 @@ pub(crate) const REQUIRED: &[&str] = &[
     "--settings",
 ];
 
+mod research;
+
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    if let Some(child) = &job.research {
+        return research::invoke(job, child, cwd, progress).await;
+    }
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
     let cli = || {
