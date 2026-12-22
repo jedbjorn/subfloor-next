@@ -32,6 +32,7 @@ mod planner_records;
 mod planning;
 mod progress;
 mod questions;
+mod records;
 mod report;
 mod research;
 mod runner;
@@ -41,6 +42,8 @@ mod sharing;
 mod skills;
 mod steering;
 mod team;
+#[cfg(test)]
+mod test_db;
 mod vault;
 
 use anyhow::{Context, Result, ensure};

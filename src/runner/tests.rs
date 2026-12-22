@@ -72,6 +72,7 @@ impl Fixture {
             packs: vec![],
             research: None,
             lead_research: None,
+            records: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Duration::from_secs(10),

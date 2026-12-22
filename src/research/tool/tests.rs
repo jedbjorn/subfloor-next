@@ -62,6 +62,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         timeout: Duration::from_secs(1),
         research: None,
         lead_research: grant,
+        records: None,
     }
 }
 

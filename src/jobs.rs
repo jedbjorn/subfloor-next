@@ -458,6 +458,21 @@ async fn context(
         // Offered with the tools only, so the session fingerprint changes
         // with them and an older native session hands off once.
         instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
+        // The records tools and the skills an agent may load come together.
+        // A delivery's DEV turns only read, as `execute` grants.
+        let records = if plan.is_some() {
+            crate::records::reading(&a.provider)
+        } else {
+            crate::records::guidance(&a.kind, &a.provider)
+        };
+        if !records.is_empty() {
+            instructions += &records;
+            let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
+            if !list.is_empty() {
+                instructions += "Skills you can load with project_records (kind skill, name) when the task calls for one:\n";
+                instructions += &crate::skills::catalogue(&list, 3072);
+            }
+        }
     }
     instructions += crate::checkin::GUIDANCE;
     // Role messages stay out of the session fingerprint, so a chat keeps
@@ -764,6 +779,7 @@ async fn execute(
         packs: a.packs.clone(),
         research: None,
         lead_research: None,
+        records: None,
         timeout: Duration::from_secs(app.cfg.timeout),
     };
     let cancelled = sqlx::query_scalar::<_, bool>(
@@ -789,6 +805,24 @@ async fn execute(
     } else {
         crate::doc_context::prepare(app, id, &a.role, &a.prompt).await?
     };
+    // Matches the records guidance context() and a delivery's prompts add:
+    // every project turn but setup, a stream split and a bot PR check. A
+    // delivery's turns only read. Set before its planning runs.
+    job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
+        let grant = crate::records::Grant::new(
+            app,
+            &a.owner_login,
+            a.project_id,
+            id,
+            &a.role,
+            a.feature_id,
+        );
+        if a.delivery.is_some() {
+            grant.reading()
+        } else {
+            grant
+        }
+    });
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,
@@ -802,6 +836,7 @@ async fn execute(
         readings_saved: true,
         plan: plan.0,
         sessions: Vec::new(),
+        records: job.records.is_some(),
         at: None,
         carry: None,
         step: None,

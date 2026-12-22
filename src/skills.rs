@@ -262,3 +262,82 @@ pub async fn context(
     .await?;
     Ok((selected, body, grants))
 }
+
+/// Built-ins an agent can load itself: not the always-present guides, and
+/// not the Manage-only setup procedure.
+fn loadable(name: &str) -> bool {
+    !matches!(name, "subfloor-docs" | "configure-dev")
+}
+
+/// The skills a chat of `login` may load, built-in first: name, one line.
+pub(crate) async fn available(
+    app: &App,
+    pid: Uuid,
+    login: &str,
+) -> anyhow::Result<Vec<(String, String)>> {
+    let mut list: Vec<(String, String)> = BUILTINS
+        .iter()
+        .map(|src| builtin(src))
+        .filter(|(name, ..)| loadable(name))
+        .map(|(name, description, _)| (name.to_owned(), description.to_owned()))
+        .collect();
+    list.extend(
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT name,description FROM project_skills s WHERE project_id=$1 AND enabled AND name<>'subfloor-docs'
+             AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2)) ORDER BY name",
+        )
+        .bind(pid)
+        .bind(login)
+        .fetch_all(&app.db)
+        .await?,
+    );
+    Ok(list)
+}
+
+/// One line per skill in at most `limit` bytes; the rest are counted.
+pub(crate) fn catalogue(list: &[(String, String)], limit: usize) -> String {
+    let mut out = String::new();
+    for (shown, (name, description)) in list.iter().enumerate() {
+        let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = if line.len() > 160 {
+            format!("{}…", &line[..line.floor_char_boundary(159)])
+        } else {
+            line
+        };
+        let entry = format!("- {name}: {line}\n");
+        if out.len() + entry.len() > limit {
+            out.push_str(&format!(
+                "- and {} more: list them with project_records kind skill.\n",
+                list.len() - shown
+            ));
+            break;
+        }
+        out.push_str(&entry);
+    }
+    out
+}
+
+/// The procedure of skill `name` if this chat may load it.
+pub(crate) async fn load(
+    app: &App,
+    pid: Uuid,
+    login: &str,
+    name: &str,
+) -> anyhow::Result<Option<String>> {
+    if let Some((_, _, body)) = BUILTINS
+        .iter()
+        .map(|src| builtin(src))
+        .find(|(n, ..)| *n == name && loadable(n))
+    {
+        return Ok(Some(body.to_owned()));
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT body FROM project_skills s WHERE project_id=$1 AND enabled AND name=$3 AND name<>'subfloor-docs'
+         AND (everyone OR EXISTS(SELECT FROM skill_assignments WHERE skill_id=s.id AND login=$2))",
+    )
+    .bind(pid)
+    .bind(login)
+    .bind(name)
+    .fetch_optional(&app.db)
+    .await?)
+}

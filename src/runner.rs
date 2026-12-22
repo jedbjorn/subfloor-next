@@ -74,6 +74,9 @@ pub struct Job {
     /// The research tools for an eligible lead; `research::tool::offered`
     /// decides per turn.
     pub lead_research: Option<crate::research::tool::Grant>,
+    /// The project records tools for a project turn; `records::offered`
+    /// decides per turn.
+    pub records: Option<crate::records::Grant>,
 }
 
 impl Job {

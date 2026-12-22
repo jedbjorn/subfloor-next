@@ -30,6 +30,7 @@
   import TurnContext from './TurnContext.svelte'
   import HelperReceipt from './HelperReceipt.svelte'
   import ResearchReceipt from './ResearchReceipt.svelte'
+  import RecordReceipts from './RecordReceipts.svelte'
   import JobPanel from './JobPanel.svelte'
   import { jobLabel, wakeLabel } from './jobs'
   import LiveQuestion from './LiveQuestion.svelte'
@@ -308,6 +309,7 @@
               {#each run.research as receipt (receipt.id)}<ResearchReceipt {receipt}/>{/each}
             </div>
           {/if}
+          {#if run.records?.length}<RecordReceipts writes={run.records}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}

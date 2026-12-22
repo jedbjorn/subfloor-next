@@ -1099,8 +1099,8 @@ pub async fn patch(
 
 #[derive(Deserialize)]
 pub struct Decision {
-    body: String,
-    supersedes: Option<Uuid>,
+    pub(crate) body: String,
+    pub(crate) supersedes: Option<Uuid>,
 }
 
 // The caller holds the same project lock as feature editors. Publish first
@@ -1167,13 +1167,26 @@ pub async fn decide(
     Json(d): Json<Decision>,
 ) -> Api {
     let mut tx = app.db.begin().await?;
+    let (id, _) = decide_in(&mut tx, pid, &login, d).await?;
+    decision_receipt(&app, tx, id).await
+}
+
+/// Record a decision for `login`: an admin publishes it, a member proposes
+/// it. Locks the project like feature editors. Returns the decision and
+/// whether it was published. Agents (`records`) record through here too.
+pub(crate) async fn decide_in(
+    tx: &mut Transaction<'_, Postgres>,
+    pid: Uuid,
+    login: &str,
+    d: Decision,
+) -> Api<(Uuid, bool)> {
     let admin = sqlx::query_scalar::<_, bool>(
         "SELECT m.role='admin' FROM projects p JOIN members m ON m.project_id=p.id
          WHERE p.id=$1 AND m.login=$2 FOR UPDATE OF p FOR SHARE OF m",
     )
     .bind(pid)
-    .bind(&login)
-    .fetch_one(&mut *tx)
+    .bind(login)
+    .fetch_one(&mut **tx)
     .await?;
     let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO decisions(project_id,author,body,status,supersedes)
@@ -1182,19 +1195,23 @@ pub async fn decide(
          RETURNING id",
     )
     .bind(pid)
-    .bind(&login)
+    .bind(login)
     .bind(text(&d.body, 4096)?)
     .bind(d.supersedes)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| conflict("The original decision is no longer active."))?;
     if admin {
-        publish(&mut tx, pid, id, &login).await?;
+        publish(tx, pid, id, login).await?;
     }
-    decision_receipt(&app, tx, id).await
+    Ok((id, admin))
 }
 
-async fn decision_receipt(app: &App, mut tx: Transaction<'_, Postgres>, id: Uuid) -> Api {
+pub(crate) async fn decision_receipt(
+    app: &App,
+    mut tx: Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Api {
     let receipt = sqlx::query_scalar(
         "SELECT jsonb_build_object('ok',true,'id',d.id,'number',n.number,'title',decision_title(d.body))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id WHERE d.id=$1",

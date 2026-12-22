@@ -298,6 +298,8 @@ pub(crate) struct Sprint<'a> {
     pub plan: Plan,
     pub readings_saved: bool,
     pub sessions: Vec<Uuid>,
+    /// The independent roles can look up project records (`records`).
+    pub records: bool,
     /// The model step running now, for a limit or a switch to resume.
     pub at: Option<limits::Step>,
     /// The step this run resumes after a limit or a switch.
@@ -610,6 +612,9 @@ impl Sprint<'_> {
         guidance += &jobs::work_reference(self.work_label);
         if let Some(docs) = self.docs {
             guidance.push_str(docs);
+        }
+        if self.records {
+            guidance.push_str(crate::records::READ_GUIDANCE);
         }
         guidance
     }

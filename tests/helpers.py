@@ -43,8 +43,12 @@ def lead(params, session, turn, prompt, request, mixed):
         assert "consult_helper" in prompt and "Delegate to up to five native helpers" not in prompt
     else:
         workloads = ["quick"]
-        assert [t["name"] for t in params.get("dynamicTools", [])] in (
-            [], ["subfloor_docs"], ["subfloor_docs", "research", "research_result"])
+        names = [t["name"] for t in params.get("dynamicTools", [])]
+        for offered in (["project_records", "update_project_record"], ["project_records"]):
+            if names[-len(offered):] == offered:
+                names = names[:-len(offered)]
+                break
+        assert names in ([], ["subfloor_docs"], ["subfloor_docs", "research", "research_result"])
     body = {"workload": workloads[0], "brief": "private-brief", "snippet": "private-snippet a - b"}
 
     def send(i, data=body, **fields):
