@@ -336,6 +336,14 @@ def exercise(h, project, fresh, root):
     api("runs/" + active["id"] + "/steer", h.update("Only advise."))
     corrected = wait(active, "complete")
     assert corrected["answer"].endswith("Understood.") and corrected["inputs"][0]["status"] == "accepted"
+    # A flag raised during the turn, as ADM is told to, does not stop its setup.
+    active = api(runs, submit(reply("Steer setup", {"action":"check", "target":"local"})))
+    h.await_input(active)
+    api(url + "/flags", {"title":"Seen during setup", "body":"", "feature_id":None, "resolved":False})
+    api("runs/" + active["id"] + "/steer", h.update("Go on."))
+    checked = wait(active, "complete")
+    assert "settings changed" not in checked["answer"], checked["answer"]
+    assert sql(f"SELECT setup_taken FROM runs WHERE id='{active['id']}'") == "t"
     assert sql("SELECT count(*) FROM machine_requests") == "0"
     assert not environment(local)["paused"]
     print("✓ Model continuity, private receipt, fresh handles, inert streams and malformed answers", flush=True)

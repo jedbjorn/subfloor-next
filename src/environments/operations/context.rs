@@ -120,7 +120,6 @@ pub(super) struct Project {
     pub grant: Uuid,
     pub path: String,
     pub active: Uuid,
-    pub plan_revision: i64,
     pub environment_revision: i64,
     pub request_revision: i64,
     pub head: Option<baseline::Head>,
@@ -183,8 +182,8 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut project = None;
     let mut request = requests::Summary::default();
     if let (Some(id), Some(grant)) = (pid, grant) {
-        let (path,active,plan_revision,environment_revision)=sqlx::query_as::<_,(String,Uuid,i64,i64)>(
-            "SELECT p.path,p.machine_id,p.plan_revision,p.environment_revision
+        let (path,active,environment_revision)=sqlx::query_as::<_,(String,Uuid,i64)>(
+            "SELECT p.path,p.machine_id,p.environment_revision
              FROM projects p JOIN members m ON m.project_id=p.id
              JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision
              WHERE p.id=$1 AND m.login=$2 AND m.grant_id=$3 AND m.role='admin'"
@@ -195,7 +194,6 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             grant,
             path,
             active,
-            plan_revision,
             environment_revision,
             request_revision: request.revision,
             head: None,
