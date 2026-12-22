@@ -223,6 +223,8 @@ The thinking animation follows the active role. The label tells you whether work
 
 Choose **Settings → General → Appearance → MD Converter**. Use **Document** for reading and **Deck** for slides. Choose a style and select **Save preferences**. The same account uses these choices across projects on this server.
 
-Enable **Open Markdown files from chat directly in MD Converter** if you usually want that view. Otherwise you can open a file normally and choose the converter when you need it. **Quick preview** has separate reading preferences. Opening or styling a Markdown file leaves the original content intact.
+Markdown files from chat and **My outputs**, and documents and specs selected in **Docs**, always open in MD Converter. **Quick preview** shows the plain view, with its own reading preferences. Opening or styling a Markdown file leaves the original content intact.
+
+Agents are told to write Markdown that MD Converter reads: UTF-8 up to 1 MiB, valid front matter, closed code fences, stats blocks with cards and no raw HTML. A document an agent saves through its records tool is refused, with the reason, when MD Converter can't open it, so the agent fixes it in the same turn. An output MD Converter can't open still publishes, with a one-line **Output warning** on the turn. Where a file converts differently from how it was written, such as an unclosed code fence, the converter shows one line saying so. Boot documents and skills (`AGENTS.md`, `CLAUDE.md`, `SKILL.md` and the instructions under **Settings → Skills**) are instructions an agent reads from disk, so the app shows them as plain text instead.
 
 Project documents remain in **Docs**. Run attachments have their own [retention rules](delivery.md#keep-a-finished-output).

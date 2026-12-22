@@ -29,6 +29,9 @@ pub(crate) struct Escalation {
     /// go, stop or rewrite, once the operator answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) choice: Option<String>,
+    /// YOLO said go for the person, who was not asked (`yolo`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto: bool,
 }
 
 /// The Check in question. It changes with how far the work has gone.
@@ -136,12 +139,33 @@ impl Sprint<'_> {
             .bind(self.id)
             .fetch_one(&self.app.db)
             .await?;
+        // YOLO is the person's go given in advance, up to the point where
+        // the spec is the likely problem: cancelling and rewriting it is
+        // theirs to decide, so from there the work still stops and asks.
+        if self.plan.yolo && round < SPEC_ROUNDS {
+            self.plan.escalations.push(Escalation {
+                round,
+                objections,
+                rewrite: false,
+                choice: Some("go".into()),
+                auto: true,
+            });
+            self.plan.continued_after = round;
+            return self
+                .save(
+                    "resuming",
+                    &format!("YOLO · Kept going after round {round} of review"),
+                    None,
+                )
+                .await;
+        }
         let text = question(round, &objections, rewrite);
         self.plan.escalations.push(Escalation {
             round,
             objections,
             rewrite,
             choice: None,
+            auto: false,
         });
         self.plan.stage = "escalated".into();
         let mut tx = self.app.db.begin().await?;
@@ -242,6 +266,17 @@ pub(crate) async fn answer(
         "stop" => {
             open.choice = Some("stop".into());
             plan.stage = "changes_requested".into();
+            if plan.yolo && plan.liberties.is_none() {
+                plan.liberties = Some(
+                    super::yolo::unchecked(
+                        &mut *tx,
+                        id,
+                        &plan,
+                        "The work ended before the check could run.",
+                    )
+                    .await?,
+                );
+            }
             sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
                 .bind(id)
                 .bind(Json(&plan))

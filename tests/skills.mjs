@@ -21,7 +21,8 @@ export async function skills(page, shot) {
   await field('Search skills').fill('check-addition')
   await page.getByText('$check-addition', { exact: true }).click()
   const item = page.locator('article').filter({ hasText: '$check-addition' })
-  await item.getByText('2 + 3 = 5', { exact: true }).waitFor()
+  // A skill reads as its agent reads it: plain text, never rendered Markdown.
+  await item.locator('pre.instruction-text').getByText('Verify **2 + 3 = 5** using the unit tests.', { exact: true }).waitFor()
   await item.getByText(login, { exact: true }).waitFor()
   await item.scrollIntoViewIfNeeded()
   await shot('skills')

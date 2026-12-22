@@ -120,6 +120,9 @@ def bot_pr(prompt, tree):
 
 def review(prompt):
     assert "Only if you need an operator decision to proceed" not in prompt
+    if prompt.startswith("Subfloor. Role REV. Liberty check."):
+        import fixture_yolo
+        return fixture_yolo.check(prompt)
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     schema = json.loads(prompt.splitlines()[-1])
     tree = schema["tree"]
@@ -132,7 +135,8 @@ def review(prompt):
         import analytics_case
         return analytics_case.review(prompt, scope, tree)
     if prompt.startswith("Subfloor. Role PLN."):
-        return planner(prompt,tree,scope)
+        import fixture_yolo
+        return fixture_yolo.planner(prompt, scope["assignment"], planner(prompt,tree,scope))
     assert "\nAfter planning: " not in prompt
     assert prompt.startswith("Subfloor. Role REV.")
     if "REV_SERVICE" in scope["assignment"]:
@@ -276,7 +280,7 @@ def review(prompt):
 
 def repair(prompt):
     assert prompt.startswith("Subfloor. Role DEV. One authorized repair.")
-    assert "Only if you need an operator decision to proceed" in prompt
+    assert ("Only if you need an operator decision to proceed" in prompt) != ("YOLO is on for this work" in prompt)
     if "Dependabot PR #" in prompt:
         assert "Restore addition" in prompt and "private candidate" in prompt
         assert not any(name.startswith("SF_JOB") for name in os.environ)

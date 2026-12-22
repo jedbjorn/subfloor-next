@@ -454,6 +454,9 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             reply(msg,turnId=turn)
             if "finish now" in msg["params"]["input"][0]["text"]:
                 break
+    if reviewing and prompt.startswith("Subfloor. Role REV. Liberty check.") and "YOLO_CHECK_FAIL" in prompt:
+        emit("turn/completed",turn={"id":turn,"status":"failed","error":{"message":"The fixture check failed."}})
+        sys.exit(1)
     if reviewing and "LIMIT_REV_CODEX_MID" in prompt:
         emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
         usage_limit()
@@ -595,6 +598,11 @@ else:
                     "-c:v","libvpx","-threads","1",str(dest/"clip.webm")],check=True)
     if "forbidden link" in request:
         (dest / "invalid.md").symlink_to("/etc/hosts")
+    if "BROKEN_MARKDOWN" in request:
+        # Refused by MD Converter, converted differently, and a boot document.
+        (dest / "broken.md").write_bytes(b"# Broken\n\n\xff\n")
+        (dest / "fence.md").write_text("# Fence\n\n```js\nlet total = 5\n\n## After\n\nStill code.\n")
+        (dest / "AGENTS.md").write_text("# Agent rules\n\n- Run `make test` before you finish.\n")
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
 answer += lead_research
@@ -618,6 +626,9 @@ if "LAUNCH_FORM" in request and readonly:
     sys.dont_write_bytecode = True
     import fixture_launch
     answer = fixture_launch.final(prompt, request, Path(os.environ["CODEX_HOME"]), resumed)
+if "YOLO_" in request and not readonly:
+    import fixture_yolo
+    answer = fixture_yolo.dev(prompt, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages

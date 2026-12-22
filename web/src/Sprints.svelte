@@ -135,8 +135,9 @@
                   <ArrowUpRight size={15} class="dim"/>
                 </div>
                 {#if item.feature_ref || item.feature_id}<span class="scope">{featureLabel(item.feature_ref)}</span>{/if}
-                {#if item.workload || delivery?.units?.length || item.job_followup}
+                {#if item.workload || delivery?.units?.length || item.job_followup || delivery?.yolo}
                   <div class="row wrap">
+                    {#if delivery?.yolo}<small class="yolo mono" title="Delivers without stopping to ask">YOLO</small>{/if}
                     {#if item.workload}<small class="workload">{item.workload}</small>{/if}
                     {#if delivery?.units?.length}<small>{item.workload ? '· ' : ''}{delivery.units.length} units</small>{/if}
                     {#if item.job_followup}<small>Job follow-up</small>{/if}
@@ -255,6 +256,7 @@
   .card { padding: 14px; text-align: left; width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; overflow-wrap: anywhere }
   .scope { font-size: 12.5px; color: var(--soft) }
   .workload { text-transform: capitalize }
+  small.yolo { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; letter-spacing: .06em; color: var(--accent) }
   .summary { display: -webkit-box; line-clamp: 3; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
   .card strong { font-size: 14px; line-height: 1.4 }
   .card p, small { color: var(--dim); font-size: 12px }

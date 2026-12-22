@@ -238,6 +238,10 @@ pub(crate) async fn execute_step(
     step: &crate::conductor::Step,
     stop: watch::Receiver<bool>,
 ) -> Result<()> {
+    // JOIN (harness command access): a conducted step launches its harness
+    // from here. YOLO work runs every step with full command access whatever
+    // the project's setting: `delivery::yolo::active(&app.db, step.id)` is the
+    // resolver's `force_full`.
     started(app, step.id, Some(step), stop).await
 }
 
@@ -425,6 +429,7 @@ async fn context(
         }
         if let Some(plan) = plan {
             dynamic += &plan.developer_guidance(&a.verify);
+            instructions += plan.yolo_guidance();
         }
         if let Some(extra) = a.named_checks.as_array().filter(|v| !v.is_empty()) {
             let labels: Vec<_> = extra.iter().map(|step| &step["label"]).collect();
@@ -449,7 +454,8 @@ async fn context(
     instructions += if setup.is_some() { SETUP_ADVICE } else { CHAT };
     // A job wake can resume the same native thread. Keep its boot prefix
     // stable, but open the question tool only on an interactive assignment.
-    if a.interactive() || a.job_parent.is_some() || a.woken {
+    let yolo = plan.is_some_and(|p| p.yolo);
+    if (a.interactive() || a.job_parent.is_some() || a.woken) && !yolo {
         instructions += crate::questions::GUIDANCE;
     }
     if a.job_parent.is_some() {
@@ -460,32 +466,35 @@ async fn context(
             );
         }
     }
+    let mut skill_list = String::new();
     if setup.is_none() {
         // Offered with the tools only, so the session fingerprint changes
         // with them and an older native session hands off once.
         instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
-        // The records tools and the skills an agent may load come together.
-        // A delivery's DEV turns only read, as `execute` grants.
-        let records = if plan.is_some() {
-            crate::records::reading(&a.provider)
-        } else {
-            crate::records::guidance(&a.kind, &a.provider)
-        };
+        // The records tools come with one text for every kind of turn, so
+        // it sits in the fingerprint and a chat keeps its session across
+        // Ask, Build, sprint and reviewed work.
+        let records = crate::records::guidance(&a.kind, &a.provider);
         if !records.is_empty() {
-            instructions += &records;
+            instructions += records;
             let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
             if !list.is_empty() {
-                instructions += "Skills you can load with project_records (kind skill, name) when the task calls for one:\n";
-                instructions += &crate::skills::catalogue(&list, 3072);
+                skill_list = format!(
+                    "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
+                    crate::skills::catalogue(&list, 3072)
+                );
             }
         }
     }
-    instructions += crate::checkin::GUIDANCE;
+    instructions += plan.map_or(crate::checkin::GUIDANCE, |p| p.question());
     // Role messages stay out of the session fingerprint, so a chat keeps
     // its native session across Ask, Build, sprint and follow-up turns: a
     // new session reads how to send in its prefix, a resumed one keeps what
     // it started with and receives only its inbox.
     let mut fingerprint = instructions.clone();
+    // The skills an agent may load change when a project skill does. A new
+    // session reads the list; a resumed one lists them with project_records.
+    instructions += &skill_list;
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;

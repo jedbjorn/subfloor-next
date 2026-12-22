@@ -133,6 +133,13 @@ const SWITCHES: &[Switch] = &[
         kinds: &[Kind::Sprint],
         grant: true,
     },
+    // Deliver without stopping to ask, with Full access: the person's call.
+    Switch {
+        key: "yolo",
+        field: "yolo",
+        kinds: &[Kind::Mini, Kind::Sprint],
+        grant: true,
+    },
 ];
 
 fn switch(key: &str) -> Option<&'static Switch> {

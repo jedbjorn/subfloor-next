@@ -13,10 +13,12 @@
     planner: Selection
     editingRev: boolean
     editingPln: boolean
+    /** YOLO: deliver without stopping to ask. */
+    yolo: boolean
   }
   export function initialReview(full: boolean): ReviewChoice {
     return {
-      review: full, plan: full, drive: false, repairs: 1, maxUnits: 1, editingRev: false, editingPln: false,
+      review: full, plan: full, drive: false, repairs: 1, maxUnits: 1, editingRev: false, editingPln: false, yolo: false,
       planner: { workload: 'big' }, reviewer: { workload: 'big' },
     }
   }
@@ -46,7 +48,7 @@
   function review(enabled: boolean) {
     choice.review = enabled
     if (!enabled) {
-      choice.plan = choice.drive = false
+      choice.plan = choice.drive = choice.yolo = false
       choice.maxUnits = 1
       choice.editingRev = choice.editingPln = false
     }
@@ -86,6 +88,10 @@
         <Checkbox checked={!!repairs} disabled={choice.drive}
           onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
         <span class="dim small">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}{choice.drive ? ' Live drive always repairs.' : ''}</span>
+        <Checkbox bind:checked={choice.yolo}>YOLO</Checkbox>
+        <span class="dim small">{choice.yolo
+          ? 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.'
+          : 'Deliver without stopping to ask. Runs with Full access.'}</span>
       {:else}
         <p class="dim small">Live drive includes review.</p>
       {/if}

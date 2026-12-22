@@ -22,13 +22,17 @@
   import Dialog from './Dialog.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
+  import InstructionText from './InstructionText.svelte'
+  import { instructionFile } from './instructions'
+  import Eye from '@lucide/svelte/icons/eye'
   import { Button, GroupLabel } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
   let kind = $state('all')
   let edit = $state.raw<{ doc: SavedDoc; restore?: SavedDoc }>()
   let panel = $state.raw<{ doc: SavedDoc; launch: boolean }>()
-  let converter = $state(false)
+  // A document reads in MD Converter. Quick preview is the secondary view.
+  let preview = $state(false)
   let tasks = $state(false)
   let matching = $derived(docs.filter(d => {
     if (kind === 'retired') return d.retired
@@ -66,7 +70,7 @@
   // Project refreshes are frequent. Only re-fetch when selection or revision changes.
   $effect(() => {
     const id = key?.split(':')[0]
-    converter = false
+    preview = false
     let current = true
     error = ''
     full = undefined
@@ -140,7 +144,13 @@
               <Button onclick={() => panel = {doc: full!, launch: true}}>Review spec</Button>
             {/if}
           {/if}
-          <OpenConverter onclick={() => converter = true}/>
+          {#if instructionFile(full.title)}
+            <!-- A boot document or skill reads as plain text. -->
+          {:else if preview}
+            <OpenConverter onclick={() => preview = false}/>
+          {:else}
+            <button class="icon" title="Quick preview" aria-label="Quick preview" onclick={() => preview = true}><Eye size={16}/></button>
+          {/if}
           <button class="icon" data-blob-download="md" title="Download Markdown" aria-label="Download Markdown" onclick={() => full && download(full)}><Download size={16}/></button>
           {#if !full.frozen}
             <Button onclick={() => edit = {doc: full!}}><Pencil size={14}/> Edit</Button>
@@ -158,14 +168,15 @@
         </div>
       {/if}
       {#key key}
-        <div class="read"><MarkdownReader text={full.body}/></div>
-        {#if converter}
-          <Converter title={full.title} source={{ document_id: full.id, revision: full.revision }} close={() => converter = false}
-            record={documentLabel(full) + (full.feature_id ? ' · ' + featureLabel(feature) : '')}>
-            {#snippet tools()}
-              <button class="icon" data-blob-download="md" title="Download Markdown" aria-label="Download Markdown" onclick={() => full && download(full)}><Download size={16}/></button>
-            {/snippet}
-          </Converter>
+        {#if instructionFile(full.title)}
+          <div class="read plain"><InstructionText text={full.body}/></div>
+        {:else if preview}
+          <div class="read"><MarkdownReader text={full.body}/></div>
+        {:else}
+          <div class="read converted">
+            <Converter inline title={full.title} source={{ document_id: full.id, revision: full.revision }}
+              close={() => {}} preview={() => preview = true}/>
+          </div>
         {/if}
       {/key}
     {:else if ws.route.doc && !chosen || error}
@@ -207,6 +218,8 @@
   .filter { padding-inline: 14px }
   .lists { padding: 8px 14px; border-bottom: 1px solid var(--line) }
   .list, .read { overflow: auto; flex: 1 }
+  .converted { display: flex; flex-direction: column; overflow: hidden; min-height: 0 }
+  .plain { padding: var(--gutter) }
   .list { padding: 8px; overflow-wrap: anywhere }
   .list p { margin: 15px 8px }
   .group + .group { margin-top: 10px }

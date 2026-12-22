@@ -94,7 +94,7 @@
   let sprint = $derived(v.kind === 'sprint')
   let review = $derived(v.kind === 'mini-sprint' || (sprint && v.review))
   let planning = $derived(sprint && v.review && v.plan)
-  let others = $derived(otherSwitches(v.kind, offer))
+  let others = $derived(otherSwitches(v.kind, offer, review))
   let lead = $derived(models.resolve('DEV', v.selection))
   let canWake = $derived(v.kind !== 'mini-sprint' && lead.provider === 'codex')
   let wake = $derived(!review && canWake && v.wake)
@@ -176,7 +176,7 @@
   })
   let disabled = $derived(!v.scope.trim() || (sprint && !v.criteria.trim()) || busy || !!issue)
   let line = $derived(summary({ kind: v.kind, review, plan: planning, units, drive: review && v.drive, here: !!target.conversation }))
-  let granted = $derived(carried(offer, { ...v.more, merge }))
+  let granted = $derived(carried(offer, { ...Object.fromEntries(others.map(s => [s.key, !!v.more[s.key]])), merge }))
   let turns = $derived(review ? turnText(repairs, planning, units) : wake ? 'Up to 2 model turns' : '1 model turn')
   let limit = $derived(review ? stepLimit(ws.data!.timeout_seconds) : timeLimit(ws.data!.timeout_seconds) + ' limit' + (wake ? ' per run' : ''))
   // Focus goes to Start when a role filled the form in and nothing is missing: read, glance, Enter.
@@ -216,7 +216,7 @@
       expected_environment_revision: project.environment_revision,
       expected_plan_revision: linked ? project.plan_revision : undefined,
       proposal: from?.run,
-      ...switchFields(v.kind, v.more, offer),
+      ...switchFields(v.kind, v.more, offer, review),
     }
   }
   async function submit() {
@@ -238,6 +238,7 @@
   <Checkbox checked={!!v.more[option.key]} onchange={e => v.more[option.key] = e.currentTarget.checked}>
     {option.label}{#if option.hint} <span class="dim">· {option.hint}</span>{/if}
   </Checkbox>
+  {#if option.detail}<span class="dim small hint">{v.more[option.key] ? option.detail.on : option.detail.off}</span>{/if}
 {/snippet}
 
 {#snippet seat(name: 'DEV' | 'REV' | 'PLN', selection: Selection)}
@@ -333,8 +334,8 @@
         {/if}
         {#if review}
           <Checkbox checked={!!repairs} disabled={v.drive} onchange={e => v.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
-          <p class="dim small hint">{!repairs ? 'Stops at the first request for changes.'
-            : `${v.drive ? 'Live drive always repairs.' : 'Repairs until REV approves.'} Asks you after ${rounds} rounds, then every 3.`}</p>
+          <span class="dim small hint">{!repairs ? 'Stops at the first request for changes.'
+            : `${v.drive ? 'Live drive always repairs.' : 'Repairs until REV approves.'} Asks you after ${rounds} rounds, then every 3.`}</span>
         {/if}
         {#if canWake}
           <JobWake bind:checked={v.wake} disabled={review}/>
@@ -400,7 +401,7 @@
   summary { cursor: pointer; color: var(--blue-text); font-size: 12.5px; font-weight: 500 }
   .more[open] > summary { margin-bottom: 8px }
   .linked p { margin-top: 6px; white-space: pre-wrap }
-  .hint { margin: -4px 0 2px 24px }
+  .hint { display: block; margin: -4px 0 2px 24px }
   .check { display: grid; grid-template-columns: minmax(0,1fr); gap: 5px; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px }
   h3 { font-size: 13px }
   code { display: block; font-size: 12px; color: var(--soft); white-space: pre-wrap; max-height: 9em; overflow-y: auto }

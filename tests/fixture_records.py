@@ -74,6 +74,10 @@ def lead(session, turn, request, prompt):
     assert text.startswith(f"Resolved Flag #{flag.group(1)} · Records flag"), text
     text = change(action="move_feature", status="in_progress")
     assert "(from next to in_progress)" in text, text
+    # Markdown that MD Converter refuses is refused with a reason the lead can act on.
+    assert "must open in MD Converter" in prompt, "Markdown guidance missing"
+    text = change(False, action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY\u0000 second")
+    assert text == "MD Converter needs UTF-8 text without NUL bytes.", text
     text = change(action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY second")
     assert text.startswith(f"Revised Doc #{doc} · Runbook"), text
     first = change(action="record_decision", body="Admin records rule\n\nBecause it is safer.", call_id="once")

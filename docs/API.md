@@ -51,7 +51,7 @@ type State = {
 }
 type Preferences = {
   profile:string, style:string, theme:'Light'|'Dark'|'System', history_kib:64|128|256|512,
-  converter_profile:'doc'|'deck', converter_style:string, converter_direct:boolean
+  converter_profile:'doc'|'deck', converter_style:string
 }
 type Run = {
   id:string, request_id:string|null, conversation_id:string, kind:Kind, feature_id:string|null,
@@ -124,14 +124,14 @@ type RunRequest = {
   sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
              {number:number, use_current:true},
   mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
-  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean,
+  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean, yolo?:boolean,
   expected_environment_revision?:number, expected_plan_revision?:number
 }
 ```
 
 An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
 
-A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
 `max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
@@ -241,8 +241,11 @@ type WorkUnit = {
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
         'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
-        'limited'|'continuing',
+        'limited'|'continuing'|'liberties',
   paused?:LimitPause|null,
+  yolo?:boolean, liberties?:{checked:boolean, skipped?:string, checker?:Lead,
+    items:{what:string, where?:string, why?:string, by:string, note?:string,
+           mark:'confirmed'|'not_found'|'undeclared'|'unchecked'|'host'}[]}|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
@@ -437,7 +440,7 @@ The local owner's project entry in `GET /maintenance` includes `notify:{revision
 
 Use `POST /outputs/{id}/keep` with `{"keep":true}` for a live, finished, non-drive output. To release it, set `keep` to false and supply the exact saved `kept_at`. Beyond the original deadline, first confirm with the operator that release immediately removes the file. Only then include `confirm_expired:true`. A deadline crossed in transit returns 409 and keeps the file. Success returns updated output metadata. Missing or inaccessible files return 404, expired files cannot be recovered (410) and conflicting state or quota returns 409.
 
-`POST /markdown/views` accepts exactly `{document_id,revision}` for a shared document or `{output_id}` for a private Markdown output. Returns `{id,text}` from a private temporary `.md` handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. `POST /markdown/views/{id}/close {}` releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user `converter_profile`, `converter_style` and `converter_direct`. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are `editorial`, `bauhaus`, `terminal`, `atelier`, `dossier`, `risograph`, `almanac`, `neongrid`, `manuscript`, `expose`, `drafting`, `canopy`, `sorbet`, `riviera`.
+`POST /markdown/views` accepts exactly `{document_id,revision}` for a shared document or `{output_id}` for a private Markdown output. Returns `{id,text}` from a private temporary `.md` handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. `POST /markdown/views/{id}/close {}` releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user `converter_profile` and `converter_style`. `POST /preferences` ignores the retired `converter_direct` field: Markdown always opens in the converter. The handoff refuses empty, non-UTF-8 or NUL-containing Markdown, and saving a document refuses the same with the reason. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are `editorial`, `bauhaus`, `terminal`, `atelier`, `dossier`, `risograph`, `almanac`, `neongrid`, `manuscript`, `expose`, `drafting`, `canopy`, `sorbet`, `riviera`.
 
 ## Background jobs
 

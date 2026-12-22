@@ -6,9 +6,10 @@ import type { Output } from '../api'
 
 export function show(doc: Document, options: Options, source: string, title: string,
   outputs: Output[], close: () => void, openOutput: (id: string) => void) {
+  const converted = convert(source, title, outputs)
   const page = mount(Page, {
     target: doc.body,
-    props: { doc, options, ...convert(source, title, outputs), close, openOutput },
+    props: { doc, options, ...converted, close, openOutput },
   })
-  return () => { void unmount(page) }
+  return { problems: converted.ir.problems, unmount: () => { void unmount(page) } }
 }

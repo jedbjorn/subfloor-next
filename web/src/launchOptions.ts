@@ -51,6 +51,10 @@ export interface LaunchSwitch {
   grant?: boolean
   /** Folded under More options. */
   more?: boolean
+  /** Only with independent review. */
+  review?: boolean
+  /** A line under the switch, by its state. */
+  detail?: { off: string; on: string }
 }
 
 export const launchSwitches: LaunchSwitch[] = [
@@ -59,6 +63,11 @@ export const launchSwitches: LaunchSwitch[] = [
     hint: 'each approved PR merges when its checks pass', kinds: ['sprint'], grant: true },
   { key: 'repair', field: 'repairs', label: 'Automatic repair', kinds: ['mini-sprint', 'sprint'], more: true },
   { key: 'wake', field: 'wake_on_jobs', label: 'Wake DEV when jobs finish', kinds: ['quick-fix', 'sprint'], more: true },
+  { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,
+    detail: {
+      off: 'Deliver without stopping to ask. Runs with Full access.',
+      on: 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.',
+    } },
 ]
 
 /** The switches the form draws with their own rules. */
@@ -74,11 +83,16 @@ export function switchFor(key: string): LaunchSwitch {
     { key, field: key, label: words(key), kinds: ['quick-fix', 'mini-sprint', 'sprint'], grant: true }
 }
 
-/** The switches drawn as plain checkboxes for this kind: listed ones and those a proposal carries. */
-export function otherSwitches(kind: LaunchKind, proposal?: LaunchProposal): LaunchSwitch[] {
+/**
+ * The switches drawn as plain checkboxes for this kind: listed ones and those
+ * a proposal carries. Pass `review` to leave out what needs a review this
+ * launch does not have.
+ */
+export function otherSwitches(kind: LaunchKind, proposal?: LaunchProposal, review = true): LaunchSwitch[] {
   const carried = [...Object.keys(proposal?.options ?? {}), ...Object.keys(proposal?.grants ?? {}), ...(proposal?.suggested ?? [])]
   const keys = new Set([...launchSwitches.map(s => s.key), ...carried])
-  return [...keys].filter(key => !drawn.has(key)).map(switchFor).filter(s => s.kinds.includes(kind))
+  return [...keys].filter(key => !drawn.has(key)).map(switchFor)
+    .filter(s => s.kinds.includes(kind) && (review || !s.review))
 }
 
 /** How a proposal sets a switch: on with the person's words, on or off by the role, or untouched. */
@@ -91,8 +105,8 @@ export function proposed(proposal: LaunchProposal | undefined, key: string): boo
 }
 
 /** The request fields for the other switches that are on. */
-export function switchFields(kind: LaunchKind, values: Record<string, boolean>, proposal?: LaunchProposal) {
-  return Object.fromEntries(otherSwitches(kind, proposal).filter(s => values[s.key]).map(s => [s.field, true]))
+export function switchFields(kind: LaunchKind, values: Record<string, boolean>, proposal?: LaunchProposal, review = true) {
+  return Object.fromEntries(otherSwitches(kind, proposal, review).filter(s => values[s.key]).map(s => [s.field, true]))
 }
 
 export interface Summary {

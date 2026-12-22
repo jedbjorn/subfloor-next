@@ -174,6 +174,7 @@ export async function launchForm(page, url, data, shot) {
   await sprint.waitFor()
   const merge = sprint.getByRole('checkbox', { name: /Merge approved units/ })
   assert(!await merge.isChecked())
+  assert(!await sprint.getByRole('checkbox', { name: 'YOLO' }).isChecked())
   assert.equal(await sprint.locator('.granted').count(), 0)
   assert.equal(await sprint.locator('.summary').innerText(),
     'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in this chat.')

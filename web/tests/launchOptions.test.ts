@@ -30,10 +30,17 @@ test('a grant is on only with the person\'s words', () => {
 })
 
 test('a switch this build does not know is a plain checkbox, off until the person turns it on', () => {
-  assert.deepEqual(otherSwitches('sprint'), [])
+  // YOLO is a row of the list: drawn for reviewed work only, never on by a role's word.
+  assert.deepEqual(otherSwitches('sprint').map(row => row.key), ['yolo'])
+  assert.deepEqual(otherSwitches('sprint', undefined, false), [])
+  assert.deepEqual(otherSwitches('quick-fix'), [])
+  assert.equal(proposed({ ...fix, kind: 'sprint', options: { yolo: true } }, 'yolo'), undefined)
+  assert.deepEqual(switchFields('mini-sprint', { yolo: true }), { yolo: true })
+  assert.deepEqual(switchFields('mini-sprint', { yolo: true }, undefined, false), {})
   const carriedOver: LaunchProposal = { ...fix, kind: 'sprint', suggested: ['no_stops'], grants: { deep_check: 'check it deeply' } }
   const rows = otherSwitches('sprint', carriedOver)
-  assert.deepEqual(rows.map(row => [row.key, row.label, row.grant]), [['deep_check', 'Deep check', true], ['no_stops', 'No stops', true]])
+  assert.deepEqual(rows.map(row => [row.key, row.label, row.grant]),
+    [['yolo', 'YOLO', true], ['deep_check', 'Deep check', true], ['no_stops', 'No stops', true]])
   assert.equal(proposed(carriedOver, 'no_stops'), false)
   assert.equal(proposed(carriedOver, 'deep_check'), true)
   assert.deepEqual(switchFields('sprint', { no_stops: false, deep_check: true }, carriedOver), { deep_check: true })
