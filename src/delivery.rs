@@ -294,8 +294,13 @@ pub(crate) struct Sprint<'a> {
 // Lock the relevant grants and target through final publication. On polling,
 // these read locks last only for this statement. Remote assignment edits bump
 // the project revision even when the visible machine name is unchanged.
-const CURRENT: &str = "
-    SELECT a.event_pin FROM runs r JOIN conversations c ON r.conversation_id=c.id
+// Several turns of one project poll at once: a poll shares the project row,
+// and only a publication (which can bump the plan revision) takes it alone,
+// briefly, with its Git confirmation done before its transaction begins.
+macro_rules! current_query {
+    ($project:literal) => {
+        concat!(
+            "SELECT a.event_pin FROM runs r JOIN conversations c ON r.conversation_id=c.id
     JOIN projects p ON p.id=c.project_id
     JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
     JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
@@ -308,19 +313,37 @@ const CURRENT: &str = "
       AND e.named_checks=r.named_checks AND (r.named_checks='[]' OR
           (e.verify,e.packs,e.pack_versions,e.revit_year)=(r.verify,r.packs,r.pack_versions,r.revit_year))
       AND (r.delivery->>'live_drive' IS NULL OR r.delivery->>'live_drive'=p.live_drive)
-    FOR UPDATE OF p,r FOR SHARE OF m";
+    FOR NO KEY UPDATE OF r ",
+            $project,
+            " OF p FOR SHARE OF m"
+        )
+    };
+}
+const CURRENT: &str = current_query!("FOR SHARE");
+const PUBLISH: &str = current_query!("FOR NO KEY UPDATE");
 const STALE: &str = "Project access, decisions or dev settings changed. Inspect the worktree and run a fresh check.";
 
 pub(crate) async fn current(app: &App, id: Uuid) -> Result<()> {
-    lock_current(app, &app.db, id).await
+    check_current(app, &app.db, id, CURRENT).await
 }
 
+/// In a publication's transaction: hold the run, its grants and the target
+/// until commit. Publications of one project take turns.
 pub(crate) async fn lock_current<'e>(
     app: &App,
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
 ) -> Result<()> {
-    let pin = sqlx::query_scalar::<_, Option<Vec<u8>>>(CURRENT)
+    check_current(app, db, id, PUBLISH).await
+}
+
+async fn check_current<'e>(
+    app: &App,
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    query: &'static str,
+) -> Result<()> {
+    let pin = sqlx::query_scalar::<_, Option<Vec<u8>>>(query)
         .bind(id)
         .fetch_optional(db)
         .await?
@@ -421,6 +444,11 @@ impl Sprint<'_> {
             }
         }
         self.plan.stage = stage.into();
+        // Confirm the approved tree before the transaction: the project row
+        // is not held across this Git work. Only this run writes its worktree.
+        if status == "verified" {
+            runner::confirm_delivery(job, candidate).await?;
+        }
         let mut tx = self.app.db.begin().await?;
         lock_current(self.app, &mut *tx, self.id).await?;
         if status == "verified" {
@@ -433,7 +461,6 @@ impl Sprint<'_> {
                 self.plan.planner.is_none() || self.plan.conclusion.is_some(),
                 "The planner conclusion is missing."
             );
-            runner::confirm_delivery(job, candidate).await?;
         }
         // Preserve the DEV session only when it represents the complete
         // approved conversation. A fresh repair sees a bounded assignment, so

@@ -132,9 +132,11 @@ try {
   const second = await api(teammate, base + '/runs', {kind:'build',prompt:'Long running teammate task'})
   await shared.getByRole('button',{name:'Sprints',exact:true}).click()
   const card = shared.locator('.board article').filter({hasText:'Long running teammate task'})
-  await card.getByText(/2 ahead/).waitFor()
-  await api(local, 'runs/' + first.id + '/cancel', {})
+  // Solo: both wait for the running Ask. Ahead counts the earlier waiting Build only.
   await card.getByText(/1 ahead/).waitFor()
+  await card.getByText("Waiting for the project's current turn").waitFor()
+  await api(local, 'runs/' + first.id + '/cancel', {})
+  await card.getByText(/^Queued · /).waitFor()
   await steer('finish now')
   await phone.getByRole('button',{name:'Use as next message'}).waitFor()
   await releaseActivity()

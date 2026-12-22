@@ -304,8 +304,9 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         let (boxes, revisions) = super::server::boxes(&mut tx, &machines, &projects).await?;
         picture = list;
         picture["work"] = work;
-        picture["queue"] =
-            json!("One turn runs at a time, oldest first. This DevOps request is running now.");
+        picture["queue"] = json!(
+            "Several turns run at once, within the server's caps and each project's seats; a queued turn's reason says what it waits for. This DevOps request is running now."
+        );
         picture["test_boxes"] = boxes;
         handles.projects = projects;
         handles.work = work_handles;

@@ -4,7 +4,6 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import socket
 import subprocess
 import time
 import uuid
@@ -232,14 +231,14 @@ def check_queue(h, project, run):
     ask(url + "/decision", decision(original, "none"), status=409)
 
     hold()
+    # Checks run beside turns (src/scheduler.rs): a Build starts while one runs.
     build = ask(f"projects/{project['id']}/runs", {"kind": "build", "prompt": "Long running"})
-    assert h.wait_for(build, "queued")["timing"]["ahead"] == 1
-    h.stop()
-    h.launch()
-    wait(h, run, "blocked")
     assert h.wait_for(build, "running")["timing"]["ahead"] is None
     ask(f"runs/{build['id']}/cancel", {})
     h.wait_for(build, "cancelled")
+    h.stop()
+    h.launch()
+    wait(h, run, "blocked")
     hold()
     h.daemon.kill()
     h.daemon.wait(timeout=10)
@@ -411,39 +410,25 @@ def check_drive(h, project, run):
 
 
 def check_pending_position(h, url, sprint, queued):
-    # An Ask holds the worker, then a private check, then another user's Build.
-    build = h.request(url + "/runs", {"kind": "build", "prompt": "Behind the check"}, remote=h.USER)
+    # Another user's turn runs beside the owner's queued private check and never sees it.
+    build = h.request(url + "/runs", {"kind": "ask", "prompt": "Beside the check"}, remote=h.USER)
 
-    def ahead():
-        state = h.request("state?review=" + build["id"], remote=h.USER)
+    def row():
+        state = h.request("state?conversation=" + build["conversation_id"], remote=h.USER)
         wire = json.dumps(state)
         assert queued["id"] not in wire and sprint["id"] not in wire
-        return next(r for r in state["runs"] if r["id"] == build["id"])["timing"]["ahead"]
+        return next(r for r in state["runs"] if r["id"] == build["id"])
 
-    assert ahead() == 2
-    for offset, expected in ((-1, 1), (0, 1 + (queued["id"] <= build["id"])), (1, 2)):
-        h.sql(f"""UPDATE runs r SET created_at=a.created_at + interval '{offset} microsecond'
-                  FROM acceptance_checks a WHERE a.id='{queued["id"]}' AND r.id='{build["id"]}'""")
-        assert ahead() == expected
+    for _ in range(100):
+        if row()["status"] not in ("queued", "running"):
+            break
+        time.sleep(.1)
+    assert row()["status"] == "complete"
 
-    # Cancellation must refresh the waiting operator while the Ask still runs.
-    with socket.create_connection(("127.0.0.1", h.proxy_port()), timeout=4) as ws:
-        ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {h.HOST}\r\nOrigin: https://{h.HOST}\r\n"
-                    f"Tailscale-User-Login: {h.USER}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                    "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
-        with ws.makefile("rb") as feed:
-            assert b"101 Switching" in feed.readline()
-            while (line := feed.readline()) != b"\r\n":
-                assert line
-            h.request(endpoint(sprint) + "/cancel", {"id": queued["id"]})
-            header = feed.read(2)
-            if header == b"\x89\x00":  # Initial empty ping
-                header = feed.read(2)
-            assert header == b"\x81\x07" and feed.read(7) == b"refresh"
-    assert ahead() == 1
-    h.request(f"runs/{build['id']}/cancel", {}, remote=h.USER)
-    assert ahead() is None
-    print("✓ Private queue position includes integrated checks and refreshes on another operator's cancellation", flush=True)
+    # It counts in nobody's queue position, so cancelling it concerns only its owner.
+    h.request(endpoint(sprint) + "/cancel", {"id": queued["id"]})
+    row()
+    print("✓ A private check runs beside another operator's turn and never appears in their state", flush=True)
 
 
 def check_sprint_and_member(h, project, run):
@@ -483,18 +468,16 @@ def check_sprint_and_member(h, project, run):
     assert ask(f"runs/{sprint['id']}/bundle", raw=True)[1].startswith(b"# v2 git bundle")
     print("✓ Concluded Team sprint preserves the signed-off report, ordinary sprints stay separate", flush=True)
 
-    # A queued check is observable and cancellable while an Ask owns the
-    # worker. Changing the checkout before dispatch prevents execution.
+    # A check no longer waits behind turns: it starts at once beside them, can
+    # be cancelled, and a checkout that moves while it runs blocks it.
     settings(h, project, "sleep 15", named=[])
-    hold = ask(url + "/runs", {"kind": "ask", "prompt": "Long running"})
-    h.await_input(hold)
     queued = start(h, sprint)
-    assert queued["status"] == "queued"
+    assert queued["status"] in ("queued", "running")
     check_pending_position(h, url, sprint, queued)
     wait(h, sprint, "cancelled")
-    assert start(h, sprint)["status"] == "queued"
-    git(h.repo, "commit", "--allow-empty", "-qm", "Concurrent integration before dispatch")
-    ask("runs/" + hold["id"] + "/cancel", {})
+    assert start(h, sprint)["status"] in ("queued", "running")
+    command(h, sprint)
+    git(h.repo, "commit", "--allow-empty", "-qm", "Concurrent integration during the check")
     assert wait(h, sprint, "blocked")["passed"] is None
 
     guest_url = endpoint(guest)
@@ -514,7 +497,7 @@ def check_sprint_and_member(h, project, run):
     h.sql(f"UPDATE runs SET diff=diff||'drift' WHERE id='{sprint['id']}'")
     ask(endpoint(sprint), status=404)
     ask(endpoint(sprint), packet(preview), status=404)
-    print("✓ Queued cancellation, stale dispatch, revocation and immediate reinvite, invalidated approval", flush=True)
+    print("✓ Cancellation, a checkout moved during the check, revocation and immediate reinvite, invalidated approval", flush=True)
 
 
 def exercise(h, project, other):

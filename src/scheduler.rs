@@ -1,0 +1,859 @@
+//! Several model turns at once. The scheduler admits a queued run when every
+//! limit below allows it and otherwise leaves it queued with a reason a
+//! person can read:
+//! - turns at once on the server: the owner's choice, else
+//!   (total memory − 8 GiB) / 2 GiB rounded, between 1 and 8 (4 on 16 GB);
+//! - memory: nothing new while less than 2 GiB is available or the host
+//!   reports memory pressure; a person's own turn may start down to 1 GiB;
+//! - seats: a free open seat of the run's role in its project, preferring
+//!   the chat's previous seat (Solo: one turn in the project at a time);
+//! - per CLI: at most 2 turns of one provider, so one signed-in account is
+//!   not drained by several turns at once;
+//! - one turn per chat, as the `one_active_turn` index already holds;
+//! - none of a CLI's turns while that CLI is being updated.
+//!
+//! A person's turn (Ask, a chat Build, ADM, DevOps) goes first, then sprint
+//! and reviewed Build steps, then maintenance and job follow-ups. Background
+//! work fills at most cap − 1 slots, so a question never waits behind a
+//! sprint. Within a level the project with the fewest running turns goes
+//! first, then the oldest run. A run takes its seat at admission and gives it
+//! back when it ends (migration 0067); a draining seat takes nothing new.
+//!
+//! Host checks and Live drives have their own cap and run one at a time per
+//! dev machine (`runner::dev::lease`). Integration checks and CLI updates
+//! have their own loops here. A CLI update still waits until no turn of that
+//! CLI is queued or running: every model call holds [`cli`] for reading.
+//! Only a scratch server takes the test overrides `SF_MAX_TURNS`,
+//! `SF_MAX_CHECKS`, `SF_MAX_PER_PROVIDER` and those in [`memory`].
+pub(crate) mod memory;
+
+use crate::{
+    Api, App, Change,
+    auth::{LOCAL, Operator},
+    bad, denied,
+};
+use axum::{
+    Json, Router,
+    extract::{Extension, State},
+    routing::get,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{LazyLock, Mutex, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, RwLock, broadcast::error::RecvError, watch},
+    task::JoinSet,
+};
+use uuid::Uuid;
+
+/// The turn caps the owner can pick. Empty means sized from memory.
+pub(crate) const CHOICES: [usize; 6] = [1, 2, 3, 4, 6, 8];
+const FLOOR_MB: u64 = 2048;
+const INTERACTIVE_FLOOR_MB: u64 = 1024;
+const PRESSURE: f64 = 10.0;
+/// Memory set aside in one pass for each turn it admits, before the host
+/// can show the new process.
+const RESERVE_MB: u64 = 512;
+
+// ---------- Settings ----------
+
+pub(crate) struct Settings {
+    pub total_mb: Option<u64>,
+    test_turns: Option<usize>,
+    pub checks: usize,
+    pub per_provider: usize,
+}
+
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
+
+fn cap(name: &str) -> Option<usize> {
+    memory::test_override(name)?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|n| (1..=16).contains(n))
+}
+
+pub(crate) fn auto_turns(total_mb: Option<u64>) -> usize {
+    total_mb.map_or(2, |mb| {
+        ((mb as f64 - 8192.0) / 2048.0).round().clamp(1.0, 8.0) as usize
+    })
+}
+
+fn auto_checks(total_mb: Option<u64>) -> usize {
+    if total_mb.is_some_and(|mb| mb >= 22 * 1024) {
+        2
+    } else {
+        1
+    }
+}
+
+pub(crate) fn settings() -> &'static Settings {
+    SETTINGS.get_or_init(|| {
+        let total_mb = memory::total_mb();
+        Settings {
+            total_mb,
+            test_turns: cap("SF_MAX_TURNS"),
+            checks: cap("SF_MAX_CHECKS").unwrap_or_else(|| auto_checks(total_mb)),
+            per_provider: cap("SF_MAX_PER_PROVIDER").unwrap_or(2),
+        }
+    })
+}
+
+impl Settings {
+    /// The cap in effect and where it comes from.
+    fn turns(&self, owner: Option<i32>) -> (usize, &'static str) {
+        if let Some(n) = owner.filter(|n| *n >= 1) {
+            (n as usize, "owner")
+        } else if let Some(n) = self.test_turns {
+            (n, "test")
+        } else {
+            (auto_turns(self.total_mb), "memory")
+        }
+    }
+}
+
+// ---------- Admission (pure) ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Class {
+    /// A person's own turn: Ask, a chat Build, ADM, DevOps.
+    Interactive = 0,
+    /// A sprint or a reviewed Build.
+    Steps = 1,
+    /// Maintenance and job follow-ups.
+    Upkeep = 2,
+}
+
+impl Class {
+    fn from(n: i32) -> Self {
+        match n {
+            0 => Self::Interactive,
+            1 => Self::Steps,
+            _ => Self::Upkeep,
+        }
+    }
+}
+
+/// A queued run as admission sees it.
+#[derive(Clone, Debug)]
+pub(crate) struct Queued {
+    pub id: Uuid,
+    pub created: i64,
+    pub project: Option<Uuid>,
+    pub solo: bool,
+    pub conversation: Uuid,
+    pub role: String,
+    /// The open lanes of the role in the project; None when the role takes
+    /// no seat (ADM, DevOps).
+    pub seats: Option<Vec<i32>>,
+    /// The seat the chat had last.
+    pub previous: Option<i32>,
+    pub provider: String,
+    pub class: Class,
+}
+
+/// A running run as admission sees it.
+#[derive(Clone, Debug)]
+pub(crate) struct Running {
+    pub project: Option<Uuid>,
+    pub conversation: Uuid,
+    pub role: String,
+    pub lane: Option<i32>,
+    pub provider: String,
+    pub class: Class,
+}
+
+pub(crate) struct Limits {
+    pub turns: usize,
+    pub per_provider: usize,
+    pub available_mb: Option<u64>,
+    pub pressure: Option<f64>,
+    /// CLIs being updated now.
+    pub updating: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Wait {
+    Chat,
+    Update(String),
+    Project,
+    Seat(String),
+    Memory,
+    Turn,
+    Provider(String),
+}
+
+fn cli_name(provider: &str) -> &str {
+    match provider {
+        "codex" => "Codex",
+        "claude" => "Claude",
+        "opencode" => "OpenCode",
+        other => other,
+    }
+}
+
+impl Wait {
+    /// A few words for the person waiting.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Self::Chat => "Waiting for this chat's turn".into(),
+            Self::Update(cli) => format!("Waiting for the {} update", cli_name(cli)),
+            Self::Project => "Waiting for the project's current turn".into(),
+            Self::Seat(role) => format!("Waiting for a {role} seat"),
+            Self::Memory => "Waiting for memory".into(),
+            Self::Turn => "Waiting for a free turn".into(),
+            Self::Provider(cli) => format!("Waiting for a free {} turn", cli_name(cli)),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Admission {
+    /// Runs to start now, in order, with the seat each takes.
+    pub admit: Vec<(Uuid, Option<i32>)>,
+    pub held: Vec<(Uuid, Wait)>,
+}
+
+/// Whether `q` may start next to `active`, and on which seat.
+fn check(
+    limits: &Limits,
+    active: &[Running],
+    available: Option<u64>,
+    q: &Queued,
+) -> Result<Option<i32>, Wait> {
+    if active.iter().any(|r| r.conversation == q.conversation) {
+        return Err(Wait::Chat);
+    }
+    if limits.updating.contains(&q.provider) {
+        return Err(Wait::Update(q.provider.clone()));
+    }
+    let mut lane = None;
+    if q.project.is_some() {
+        let mine = || active.iter().filter(|r| r.project == q.project);
+        if q.solo && mine().next().is_some() {
+            return Err(Wait::Project);
+        }
+        if let Some(open) = &q.seats {
+            let busy: HashSet<i32> = mine()
+                .filter(|r| r.role == q.role)
+                .filter_map(|r| r.lane)
+                .collect();
+            let free: Vec<i32> = open.iter().copied().filter(|l| !busy.contains(l)).collect();
+            lane = q
+                .previous
+                .filter(|l| free.contains(l))
+                .or_else(|| free.iter().min().copied());
+            if lane.is_none() {
+                return Err(Wait::Seat(q.role.clone()));
+            }
+        }
+    }
+    let interactive = q.class == Class::Interactive;
+    if let Some(mb) = available {
+        let floor = if interactive {
+            INTERACTIVE_FLOOR_MB
+        } else {
+            FLOOR_MB
+        };
+        if mb < floor {
+            return Err(Wait::Memory);
+        }
+    }
+    if !interactive && limits.pressure.is_some_and(|p| p > PRESSURE) {
+        return Err(Wait::Memory);
+    }
+    if active.len() >= limits.turns {
+        return Err(Wait::Turn);
+    }
+    // One slot stays free for a person's turn whenever there are two.
+    let background = if limits.turns >= 2 {
+        limits.turns - 1
+    } else {
+        1
+    };
+    if !interactive
+        && active
+            .iter()
+            .filter(|r| r.class != Class::Interactive)
+            .count()
+            >= background
+    {
+        return Err(Wait::Turn);
+    }
+    if active.iter().filter(|r| r.provider == q.provider).count() >= limits.per_provider {
+        return Err(Wait::Provider(q.provider.clone()));
+    }
+    Ok(lane)
+}
+
+/// Which queued runs start now and why the others wait.
+pub(crate) fn admit(limits: &Limits, running: &[Running], queued: &[Queued]) -> Admission {
+    let mut active = running.to_vec();
+    let mut available = limits.available_mb;
+    let mut waiting: Vec<&Queued> = queued.iter().collect();
+    let mut out = Admission::default();
+    loop {
+        let best = waiting
+            .iter()
+            .enumerate()
+            .filter_map(|(i, q)| {
+                check(limits, &active, available, q)
+                    .ok()
+                    .map(|lane| (i, lane))
+            })
+            .min_by_key(|(i, _)| {
+                let q = waiting[*i];
+                let load = active.iter().filter(|r| r.project == q.project).count();
+                (q.class, load, q.created, q.id)
+            });
+        let Some((i, lane)) = best else { break };
+        let q = waiting.remove(i);
+        active.push(Running {
+            project: q.project,
+            conversation: q.conversation,
+            role: q.role.clone(),
+            lane,
+            provider: q.provider.clone(),
+            class: q.class,
+        });
+        available = available.map(|mb| mb.saturating_sub(RESERVE_MB));
+        out.admit.push((q.id, lane));
+    }
+    for q in waiting {
+        if let Err(wait) = check(limits, &active, available, q) {
+            out.held.push((q.id, wait));
+        }
+    }
+    out
+}
+
+// ---------- Running turns ----------
+
+static RUNNING: LazyLock<Mutex<HashMap<Uuid, watch::Sender<bool>>>> = LazyLock::new(Mutex::default);
+static WAKE: Notify = Notify::const_new();
+
+/// Look at the queue again soon.
+pub(crate) fn wake() {
+    WAKE.notify_one();
+}
+
+/// Stop a running turn now rather than at its next check of the row: a
+/// cancel, or a step stopped to continue on another model. The row says which.
+pub(crate) fn interrupt(run: Uuid) {
+    if let Some(sender) = RUNNING.lock().expect("running turns").get(&run) {
+        sender.send_replace(true);
+    }
+}
+
+/// The cancel signal of a running turn.
+pub(crate) fn cancelled(run: Uuid) -> Option<watch::Receiver<bool>> {
+    RUNNING
+        .lock()
+        .expect("running turns")
+        .get(&run)
+        .map(watch::Sender::subscribe)
+}
+
+/// Held for reading by every model call of a CLI and for writing by that
+/// CLI's update, so an update never runs under a turn of the same CLI.
+pub(crate) fn cli(provider: &str) -> &'static RwLock<()> {
+    static CODEX: RwLock<()> = RwLock::const_new(());
+    static CLAUDE: RwLock<()> = RwLock::const_new(());
+    static OTHER: RwLock<()> = RwLock::const_new(());
+    match provider {
+        "codex" => &CODEX,
+        "claude" => &CLAUDE,
+        _ => &OTHER,
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    status: String,
+    created: i64,
+    project_id: Option<Uuid>,
+    mode: String,
+    conversation_id: Uuid,
+    role: String,
+    previous: Option<i32>,
+    lane: Option<i32>,
+    provider: String,
+    class: i32,
+    seated: bool,
+}
+
+const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(r.created_at) AS created,c.project_id,
+        coalesce(p.mode,'') AS mode,r.conversation_id,c.role,c.lane AS previous,r.lane,r.provider,
+        CASE WHEN r.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=r.id) THEN 2
+             WHEN r.delivery IS NOT NULL OR r.kind='sprint' THEN 1 ELSE 0 END AS class,
+        coalesce(team_size(p.mode,c.role)>0,false) AS seated
+    FROM runs r JOIN conversations c ON c.id=r.conversation_id LEFT JOIN projects p ON p.id=c.project_id
+    WHERE r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)
+    ORDER BY r.created_at,r.id";
+
+async fn owner_turns(app: &App) -> sqlx::Result<Option<i32>> {
+    sqlx::query_scalar("SELECT max_turns FROM scheduler_settings")
+        .fetch_one(&app.db)
+        .await
+}
+
+/// Admit what may start, start it, and record why the rest waits.
+async fn pass(
+    app: &App,
+    tasks: &mut JoinSet<()>,
+    shutdown: &watch::Receiver<bool>,
+) -> sqlx::Result<()> {
+    let rows = sqlx::query_as::<_, Row>(SNAPSHOT)
+        .fetch_all(&app.db)
+        .await?;
+    if !rows.iter().any(|r| r.status == "queued") {
+        return Ok(());
+    }
+    let projects: Vec<Uuid> = rows.iter().filter_map(|r| r.project_id).collect();
+    let mut open: HashMap<(Uuid, String), Vec<i32>> = HashMap::new();
+    for (project, role, lane) in sqlx::query_as::<_, (Uuid, String, i32)>(
+        "SELECT project_id,role,lane FROM project_seats WHERE state='open' AND project_id=ANY($1)",
+    )
+    .bind(&projects)
+    .fetch_all(&app.db)
+    .await?
+    {
+        open.entry((project, role)).or_default().push(lane);
+    }
+    let updating: Vec<String> =
+        sqlx::query_scalar("SELECT provider FROM harness_updates WHERE state='running'")
+            .fetch_all(&app.db)
+            .await?;
+    let settings = settings();
+    let limits = Limits {
+        turns: settings.turns(owner_turns(app).await?).0,
+        per_provider: settings.per_provider,
+        available_mb: memory::available_mb(),
+        pressure: memory::pressure(),
+        updating,
+    };
+    // A step requeued from inside its own turn (a usage limit with a
+    // fallback, a model switch) waits until that turn has wound down, and
+    // keeps its seat meanwhile.
+    let winding: HashSet<Uuid> = RUNNING
+        .lock()
+        .expect("running turns")
+        .keys()
+        .copied()
+        .collect();
+    let (mut running, mut queued) = (Vec::new(), Vec::new());
+    for row in rows {
+        let class = Class::from(row.class);
+        if row.status == "running" || winding.contains(&row.id) {
+            running.push(Running {
+                project: row.project_id,
+                conversation: row.conversation_id,
+                role: row.role,
+                lane: row.lane,
+                provider: row.provider,
+                class,
+            });
+        } else {
+            let seats = row.project_id.filter(|_| row.seated).map(|project| {
+                open.get(&(project, row.role.clone()))
+                    .cloned()
+                    .unwrap_or_default()
+            });
+            queued.push(Queued {
+                id: row.id,
+                created: row.created,
+                project: row.project_id,
+                solo: row.mode == "solo",
+                conversation: row.conversation_id,
+                role: row.role,
+                seats,
+                previous: row.previous,
+                provider: row.provider,
+                class,
+            });
+        }
+    }
+    let decision = admit(&limits, &running, &queued);
+    let mut changed = false;
+    for (id, lane) in decision.admit {
+        if *shutdown.borrow() {
+            break;
+        }
+        let Some((id, reviewed, notify)) = crate::progress::claim(app, id, lane).await? else {
+            continue;
+        };
+        changed = true;
+        let (cancel, _) = watch::channel(false);
+        RUNNING.lock().expect("running turns").insert(id, cancel);
+        let app = app.clone();
+        let stop = shutdown.clone();
+        tasks.spawn(async move {
+            crate::jobs::turn(&app, id, reviewed, notify, stop).await;
+            RUNNING.lock().expect("running turns").remove(&id);
+            app.changed();
+            wake();
+        });
+    }
+    let (ids, reasons): (Vec<Uuid>, Vec<String>) = decision
+        .held
+        .iter()
+        .map(|(id, wait)| (*id, wait.text()))
+        .unzip();
+    let held = sqlx::query(
+        "UPDATE runs r SET held=h.reason,
+            progress=CASE WHEN r.progress='Queued' OR r.held IS NOT NULL THEN h.reason ELSE r.progress END
+         FROM unnest($1::uuid[],$2::text[]) h(id,reason)
+         WHERE r.id=h.id AND r.status='queued' AND r.held IS DISTINCT FROM h.reason",
+    )
+    .bind(&ids)
+    .bind(&reasons)
+    .execute(&app.db)
+    .await?;
+    if changed || held.rows_affected() > 0 {
+        app.changed();
+    }
+    Ok(())
+}
+
+/// Wait for a change worth another look: a shared or private change, a
+/// finished turn, or five seconds (memory moves on its own).
+async fn settle(
+    events: &mut tokio::sync::broadcast::Receiver<Change>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> bool {
+    let changed = async {
+        loop {
+            match events.recv().await {
+                Ok(Change::Activity(_)) => continue,
+                Err(RecvError::Closed) => std::future::pending::<()>().await,
+                _ => break,
+            }
+        }
+    };
+    tokio::select! {
+        _ = shutdown.changed() => false,
+        _ = changed => true,
+        _ = WAKE.notified() => true,
+        _ = tokio::time::sleep(Duration::from_secs(5)) => true,
+    }
+}
+
+/// Admit queued turns until shutdown, then wait for the running ones to
+/// record how they ended.
+pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
+    let checks = tokio::spawn(checks(app.clone(), shutdown.clone()));
+    let updates = tokio::spawn(updates(app.clone(), shutdown.clone()));
+    let mut events = app.events.subscribe();
+    let mut stop = shutdown.clone();
+    let mut tasks = JoinSet::new();
+    while !*stop.borrow() {
+        // Paused steps whose usage limit has reset go back in the queue. This
+        // runs at least every 5 seconds, queue or not.
+        match crate::delivery::limits::wake(&app).await {
+            Ok(true) => app.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Could not resume work after a usage limit reset: {error}"),
+        }
+        loop {
+            match crate::background::continue_chat(&app).await {
+                Ok(true) => app.changed(),
+                Ok(false) => break,
+                Err(error) => {
+                    eprintln!("Could not check pending job follow-ups: {error}");
+                    break;
+                }
+            }
+        }
+        if let Err(e) = pass(&app, &mut tasks, &shutdown).await {
+            eprintln!("Queue unavailable: {e}");
+        }
+        while tasks.try_join_next().is_some() {}
+        if !settle(&mut events, &mut stop).await {
+            break;
+        }
+    }
+    while tasks.join_next().await.is_some() {}
+    let _ = tokio::join!(checks, updates);
+}
+
+/// Integration checks, one at a time, beside the turns.
+async fn checks(app: App, shutdown: watch::Receiver<bool>) {
+    let mut events = app.events.subscribe();
+    let mut stop = shutdown.clone();
+    while !*stop.borrow() {
+        match crate::acceptance::next(&app, shutdown.clone()).await {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => eprintln!("Could not process the integration queue: {e}"),
+        }
+        if !settle(&mut events, &mut stop).await {
+            break;
+        }
+    }
+}
+
+/// CLI updates, each when no turn of that CLI is queued or running.
+async fn updates(app: App, shutdown: watch::Receiver<bool>) {
+    let mut events = app.events.subscribe();
+    let mut stop = shutdown.clone();
+    while !*stop.borrow() {
+        match crate::harness_updates::idle(&app, &mut stop).await {
+            Ok(true) => {
+                wake();
+                continue;
+            }
+            Ok(false) => {}
+            Err(_) => eprintln!("Harness update queue unavailable"),
+        }
+        if !settle(&mut events, &mut stop).await {
+            break;
+        }
+    }
+}
+
+// ---------- What the owner sees ----------
+
+pub fn routes() -> Router<App> {
+    Router::new().route("/api/server/turns", get(show).post(set))
+}
+
+async fn snapshot(app: &App) -> Api {
+    let settings = settings();
+    let owner = owner_turns(app).await?;
+    let (turns, source) = settings.turns(owner);
+    let (running, queued, held): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE status='running'),count(*) FILTER (WHERE status='queued'),
+            count(*) FILTER (WHERE status='queued' AND held IS NOT NULL)
+         FROM runs WHERE status IN ('queued','running')",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    let available = memory::available_mb();
+    Ok(Json(json!({
+        "turns": turns,
+        "source": source,
+        "auto": auto_turns(settings.total_mb),
+        "choice": owner,
+        "choices": CHOICES,
+        "checks": settings.checks,
+        "per_provider": settings.per_provider,
+        "memory": {
+            "total_mb": settings.total_mb,
+            "available_mb": available,
+            "floor_mb": FLOOR_MB,
+            "low": available.is_some_and(|mb| mb < FLOOR_MB),
+        },
+        "running": running,
+        "queued": queued,
+        "held": held,
+    })))
+}
+
+async fn show(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    snapshot(&app).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    turns: Option<usize>,
+}
+
+async fn set(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Json(choice): Json<Choice>,
+) -> Api {
+    if login != LOCAL {
+        return Err(denied());
+    }
+    if choice.turns.is_some_and(|n| !CHOICES.contains(&n)) {
+        return Err(bad("Choose Auto or one of the listed caps."));
+    }
+    sqlx::query("UPDATE scheduler_settings SET max_turns=$1")
+        .bind(choice.turns.map(|n| n as i32))
+        .execute(&app.db)
+        .await?;
+    wake();
+    app.private_changed(LOCAL);
+    snapshot(&app).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits(turns: usize) -> Limits {
+        Limits {
+            turns,
+            per_provider: 8,
+            available_mb: Some(8192),
+            pressure: None,
+            updating: Vec::new(),
+        }
+    }
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    fn queued(n: u128, project: u128, role: &str, class: Class) -> Queued {
+        Queued {
+            id: id(n),
+            created: n as i64,
+            project: Some(id(1000 + project)),
+            solo: false,
+            conversation: id(2000 + n),
+            role: role.into(),
+            seats: (role != "ADM").then(|| vec![1, 2]),
+            previous: None,
+            provider: if n.is_multiple_of(2) {
+                "codex"
+            } else {
+                "claude"
+            }
+            .into(),
+            class,
+        }
+    }
+
+    fn running(q: &Queued, lane: Option<i32>) -> Running {
+        Running {
+            project: q.project,
+            conversation: q.conversation,
+            role: q.role.clone(),
+            lane,
+            provider: q.provider.clone(),
+            class: q.class,
+        }
+    }
+
+    #[test]
+    fn caps_from_memory() {
+        assert_eq!(auto_turns(Some(16 * 1024)), 4);
+        // A 16 GB machine reports a little less.
+        assert_eq!(auto_turns(Some(15388)), 4);
+        assert_eq!(auto_turns(Some(8 * 1024)), 1);
+        assert_eq!(auto_turns(Some(64 * 1024)), 8);
+        assert_eq!(auto_turns(None), 2);
+        assert_eq!(auto_checks(Some(15388)), 1);
+        assert_eq!(auto_checks(Some(32 * 1024)), 2);
+    }
+
+    #[test]
+    fn people_first_then_the_quieter_project_then_the_oldest() {
+        let a = queued(1, 1, "DEV", Class::Steps);
+        let b = queued(2, 1, "DEV", Class::Steps);
+        let c = queued(3, 2, "DEV", Class::Steps);
+        let ask = queued(9, 3, "ADM", Class::Interactive);
+        let out = admit(
+            &limits(4),
+            &[],
+            &[a.clone(), b.clone(), c.clone(), ask.clone()],
+        );
+        // The Ask goes first, then a, then project 2 (no turns yet) before project 1's second.
+        assert_eq!(
+            out.admit.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            vec![ask.id, a.id, c.id, b.id]
+        );
+        assert_eq!(out.admit[0].1, None);
+        assert_eq!((out.admit[1].1, out.admit[3].1), (Some(1), Some(2)));
+        assert_eq!(out.held, Vec::new());
+    }
+
+    #[test]
+    fn one_slot_stays_free_for_a_person() {
+        let steps: Vec<_> = (1..=4).map(|n| queued(n, n, "DEV", Class::Steps)).collect();
+        let out = admit(&limits(4), &[], &steps);
+        assert_eq!(out.admit.len(), 3);
+        assert_eq!(out.held, vec![(steps[3].id, Wait::Turn)]);
+        let busy: Vec<_> = steps[..3].iter().map(|q| running(q, Some(1))).collect();
+        let ask = queued(10, 9, "DEV", Class::Interactive);
+        let out = admit(&limits(4), &busy, &[steps[3].clone(), ask.clone()]);
+        assert_eq!(out.admit, vec![(ask.id, Some(1))]);
+        assert_eq!(out.held, vec![(steps[3].id, Wait::Turn)]);
+        // With a cap of one, background work still runs.
+        assert_eq!(admit(&limits(1), &[], &steps[..1]).admit.len(), 1);
+    }
+
+    #[test]
+    fn seats_prefer_the_previous_one_and_skip_draining_ones() {
+        let mut first = queued(1, 1, "DEV", Class::Interactive);
+        first.previous = Some(2);
+        let out = admit(&limits(4), &[], &[first.clone()]);
+        assert_eq!(out.admit, vec![(first.id, Some(2))]);
+        // DEV 2 is draining: only DEV 1 is open, and it is busy.
+        let mut second = queued(2, 1, "DEV", Class::Interactive);
+        second.seats = Some(vec![1]);
+        let out = admit(&limits(4), &[running(&first, Some(1))], &[second.clone()]);
+        assert_eq!(out.held, vec![(second.id, Wait::Seat("DEV".into()))]);
+        assert_eq!(Wait::Seat("DEV".into()).text(), "Waiting for a DEV seat");
+        // No open seat at all.
+        second.seats = Some(Vec::new());
+        assert_eq!(admit(&limits(4), &[], &[second.clone()]).held.len(), 1);
+    }
+
+    #[test]
+    fn solo_runs_one_turn_per_project() {
+        let mut a = queued(1, 1, "DEV", Class::Interactive);
+        let mut b = queued(3, 1, "ADM", Class::Interactive);
+        a.solo = true;
+        b.solo = true;
+        let out = admit(&limits(4), &[], &[a.clone(), b.clone()]);
+        assert_eq!(out.admit.len(), 1);
+        assert_eq!(out.held, vec![(b.id, Wait::Project)]);
+    }
+
+    #[test]
+    fn per_provider_memory_and_updates() {
+        let a = queued(2, 1, "DEV", Class::Interactive);
+        let b = queued(4, 2, "DEV", Class::Interactive);
+        let c = queued(6, 3, "DEV", Class::Interactive);
+        let d = queued(7, 4, "DEV", Class::Interactive);
+        let mut two = limits(8);
+        two.per_provider = 2;
+        let out = admit(&two, &[], &[a.clone(), b.clone(), c.clone(), d.clone()]);
+        assert_eq!(out.admit.len(), 3);
+        assert_eq!(out.held, vec![(c.id, Wait::Provider("codex".into()))]);
+        let mut low = limits(8);
+        low.available_mb = Some(1500);
+        let steps = queued(8, 5, "DEV", Class::Steps);
+        let out = admit(&low, &[], &[steps.clone(), a.clone()]);
+        assert_eq!(out.admit, vec![(a.id, Some(1))]);
+        assert_eq!(out.held, vec![(steps.id, Wait::Memory)]);
+        low.available_mb = Some(900);
+        assert_eq!(
+            admit(&low, &[], std::slice::from_ref(&a)).held,
+            vec![(a.id, Wait::Memory)]
+        );
+        let mut pressed = limits(8);
+        pressed.pressure = Some(40.0);
+        let out = admit(&pressed, &[], &[steps.clone(), a.clone()]);
+        assert_eq!(out.admit.len(), 1);
+        let mut updating = limits(8);
+        updating.updating = vec!["codex".into()];
+        let out = admit(&updating, &[], &[a.clone(), d.clone()]);
+        assert_eq!(out.admit, vec![(d.id, Some(1))]);
+        assert_eq!(out.held, vec![(a.id, Wait::Update("codex".into()))]);
+    }
+
+    #[test]
+    fn one_turn_per_chat() {
+        let a = queued(1, 1, "DEV", Class::Interactive);
+        let out = admit(
+            &limits(4),
+            &[running(&a, Some(1))],
+            std::slice::from_ref(&a),
+        );
+        assert_eq!(out.held, vec![(a.id, Wait::Chat)]);
+    }
+}

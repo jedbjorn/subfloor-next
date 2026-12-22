@@ -42,7 +42,7 @@ The drawer summarizes your work on this server. When several things are happenin
 | Indicator | What it means |
 | --- | --- |
 | Amber exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
-| Blue activity | Work is running or queued. You can switch projects and let it continue. |
+| Blue activity | Work is running or queued. You can switch projects and let it continue. A queued turn says what it waits for: a seat, memory or a free turn. |
 | Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
 | No badge | No current work or recent result to show. |
 | Amber or red triangle | A project token expires soon or has a problem. Open the project's **Settings → Tokens**. |

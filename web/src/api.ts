@@ -66,6 +66,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   progress: string
   cancel_requested: boolean
   escalation?: Escalation
+  /** The seat a running turn holds, such as 2 for DEV 2. */
+  lane?: number
   limit?: LimitPause
 }
 

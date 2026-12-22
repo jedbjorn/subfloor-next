@@ -576,6 +576,9 @@ pub(crate) async fn set_route(
             .await?;
     }
     tx.commit().await?;
+    if stopping {
+        crate::scheduler::interrupt(id);
+    }
     app.changed();
     Ok(axum::Json(json!({"ok":true,"stopping":stopping})))
 }

@@ -51,7 +51,7 @@ Each step it sees the server as you do in the app: projects with their folder, m
 
 One request runs up to 40 operations. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
 
-OPS uses the same server queue as project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
+OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 
@@ -83,6 +83,8 @@ A partial reading covers only the work the server could finish within the scan l
 ## Update this server
 
 **Global settings → Server** shows the running version and when it last checked for a newer one. It needs no project, so a fresh install can update too. The server checks once a day; choose **Check now** to ask again. When a newer version exists, Global settings is marked and its Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
+
+**Turns at once** on the same tab shows how much work runs together: the turn cap, checks and turns per CLI. The cap starts from memory, 4 on a 16 GB machine. The owner can pick 1 to 8 from **Turn cap**. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
 
 ## Choose a dev environment
 
@@ -121,7 +123,7 @@ The server owner can open **Admin → Server** from any project. Check the obser
 | --- | --- |
 | Selected for dev | A project's current target. The machine can be idle. |
 | In flight | An accepted Build or sprint is running. It could still be planning, implementing, checking or reviewing. |
-| Queued | Accepted work is waiting for its turn on the host. |
+| Queued | Accepted work is waiting for a free turn, a seat or memory on the host. |
 | Follow-ups | An earlier run can still use this machine for a requested continuation after background jobs finish. When the continuation enters the queue, it counts as queued. |
 
 Assignments keep their original target. A project can remain in this view after a target switch or detachment until its outstanding work finishes. The inventory counts work across operators. It leaves out chat titles, prompts and account details. Project admins see their own environment and any maintenance note.

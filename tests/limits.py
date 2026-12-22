@@ -189,8 +189,8 @@ def exercise(h, project):
           "OpenCode included", flush=True)
 
     # 6. PLN sets a seat on the operator's word, from the live list, while a
-    # sprint waits (one worker runs one turn at a time). The operator's own
-    # pick still comes first, then PLN's, then the preset.
+    # sprint waits or runs. The operator's own pick still comes first, then
+    # PLN's, then the preset.
     def plan(text):
         return wait(request(runs, {"kind": "ask", "role": "PLN", "prompt": text, "selection": claude}),
                     "complete", timeout=60)
@@ -248,6 +248,20 @@ def exercise(h, project):
     reset_windows()
     print("✓ PLN sets a seat only from the live list for an active sprint of this project in the operator's turn; "
           "operator over planner over preset", flush=True)
+
+    # PLN's chat turn runs beside a running sprint step (src/scheduler.rs) and
+    # sets REV for that sprint's next step.
+    busy = launch("Fix addition. SWITCH_HOLD")
+    h.await_input(busy, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
+    k = number(busy)
+    said = plan(f"ROUTE_DIRECTIVE sprint={k} role=REV provider=claude model=sonnet effort=medium")
+    assert said["answer"].startswith(f"REV of Sprint #{k} runs on Claude Code · sonnet · medium"), said["answer"]
+    row = current(busy)
+    assert row["status"] == "running" and row["delivery"]["stage"] == "development", row["delivery"]["stage"]
+    beside = wait(busy, "verified", timeout=120)["delivery"]["rounds"][0]
+    assert beside["reviewer"]["provider"] == "claude" and beside["route_reason"] == "switched by planner", beside
+    reset_windows()
+    print("✓ PLN's turn ran while the sprint's DEV step ran and set its REV from the next step", flush=True)
 
     # 7. An Ask or unreviewed Build says so in one line and keeps its work.
     for kind in ("ask", "build"):

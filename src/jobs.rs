@@ -1,5 +1,6 @@
-//! One active harness on the host. Queue and cancellation state survive dropped
-//! clients. Never replay a possibly non-idempotent interrupted turn on restart.
+//! One turn of a run, from admission (src/scheduler.rs) to its recorded end.
+//! Several run at once. Queue and cancellation state survive dropped clients.
+//! Never replay a possibly non-idempotent interrupted turn on restart.
 use crate::{
     App,
     environments::{advice, operations},
@@ -126,100 +127,74 @@ async fn limited(app: &App, id: Uuid, error: anyhow::Error) -> Result<Option<any
     Ok((done.rows_affected() == 0).then_some(error))
 }
 
-pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
-    let mut updates = app.events.subscribe();
-    while !*shutdown.borrow() {
-        match crate::delivery::limits::wake(&app).await {
-            Ok(true) => app.changed(),
-            Ok(false) => {}
-            Err(error) => eprintln!("Could not resume work after a usage limit reset: {error}"),
-        }
-        match crate::background::continue_chat(&app).await {
-            Ok(true) => app.changed(),
-            Ok(false) => {}
-            Err(error) => eprintln!("Could not check pending job follow-ups: {error}"),
-        }
-        match crate::acceptance::next(&app, shutdown.clone()).await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(e) => eprintln!("Could not process the integration queue: {e}"),
-        }
-        match crate::progress::claim(&app).await {
-            Ok(Some((id, reviewed, notify))) => {
-                app.changed();
-                let task = execute(&app, id, shutdown.clone());
-                // No clock bounds reviewed work as a whole. Each step has its
-                // own guard; repair, review, budget and cancellation end it.
-                let outcome = if reviewed {
-                    tokio::select! {
-                        biased;
-                        _ = shutdown.changed() => Err(anyhow::anyhow!("Host stopped during delivery. Inspect the worktree before retrying.")),
-                        result = task => result,
-                    }
-                } else {
-                    task.await
-                };
-                // A single turn that met a usage limit says so in one line
-                // with the reset. It does not resume; the work stays put.
-                let outcome = match outcome {
-                    Err(e) if e.downcast_ref::<runner::limits::Limited>().is_some() => {
-                        match limited(&app, id, e).await {
-                            Ok(None) => Ok(()),
-                            Ok(Some(e)) | Err(e) => Err(e),
-                        }
-                    }
-                    other => other,
-                };
-                let msg = match outcome {
-                    Ok(()) => None,
-                    Err(e) => Some(
-                        crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
-                            .chars()
-                            .take(2048)
-                            .collect::<String>(),
-                    ),
-                };
-                if let Some(msg) = msg {
-                    let stopping = *shutdown.borrow();
-                    // Even if the provider fails to conclude after a live
-                    // timeout, the decision remains findable in Check in.
-                    let result=sqlx::query("WITH expired AS (
-                        SELECT left(q.fields#>>'{0,question}',360) AS prompt FROM run_questions q
-                        JOIN runs r ON r.id=q.run_id AND r.input_invocation=q.invocation
-                        JOIN conversations c ON c.id=r.conversation_id AND c.role=q.role
-                        JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=q.grant_id
-                        WHERE q.run_id=$1 AND q.status='expired' LIMIT 1
-                    )
-                    UPDATE runs SET finished_at=now(),
-                        question=CASE WHEN NOT cancel_requested THEN (SELECT prompt FROM expired) END,
-                        interrupted=interrupted OR ($3 AND delivery->>'maintenance_base' IS NOT NULL),
-                        progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
-                        status=CASE WHEN cancel_requested THEN 'cancelled' WHEN $3 OR delivery IS NOT NULL OR EXISTS(SELECT FROM expired) THEN 'blocked' ELSE 'failed' END
-                        WHERE id=$1 AND status='running'")
-                        .bind(id).bind(msg).bind(stopping).execute(&app.db).await;
-                    if let Err(e) = result {
-                        eprintln!("Could not finish turn {id}: {e}")
-                    }
-                }
-                if notify && !*shutdown.borrow() {
-                    crate::maintenance::notify::finished(&app, id, None);
-                }
-                app.changed();
-                continue;
-            }
-            Err(e) => eprintln!("Queue unavailable: {e}"),
-            Ok(None) => match crate::harness_updates::idle(&app, &mut shutdown).await {
-                Ok(true) => continue,
-                Ok(false) => {}
-                Err(_) => eprintln!("Harness update queue unavailable"),
-            },
-        }
+/// Execute one admitted run and record how it ended. The scheduler spawns
+/// one of these per running turn.
+pub(crate) async fn turn(
+    app: &App,
+    id: Uuid,
+    reviewed: bool,
+    notify: bool,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    app.changed();
+    let task = execute(app, id, shutdown.clone());
+    // No clock bounds reviewed work as a whole. Each step has its
+    // own guard; repair, review, budget and cancellation end it.
+    let outcome = if reviewed {
         tokio::select! {
-            _=shutdown.changed()=>break,
-            _=updates.recv()=>{},
-            _=tokio::time::sleep(Duration::from_secs(5))=>{},
+            biased;
+            _ = shutdown.changed() => Err(anyhow::anyhow!("Host stopped during delivery. Inspect the worktree before retrying.")),
+            result = task => result,
+        }
+    } else {
+        task.await
+    };
+    // A single turn that met a usage limit says so in one line with the
+    // reset. It does not resume; the work stays put.
+    let outcome = match outcome {
+        Err(e) if e.downcast_ref::<runner::limits::Limited>().is_some() => {
+            match limited(app, id, e).await {
+                Ok(None) => Ok(()),
+                Ok(Some(e)) | Err(e) => Err(e),
+            }
+        }
+        other => other,
+    };
+    let msg = match outcome {
+        Ok(()) => None,
+        Err(e) => Some(
+            crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
+                .chars()
+                .take(2048)
+                .collect::<String>(),
+        ),
+    };
+    if let Some(msg) = msg {
+        let stopping = *shutdown.borrow();
+        // Even if the provider fails to conclude after a live
+        // timeout, the decision remains findable in Check in.
+        let result=sqlx::query("WITH expired AS (
+            SELECT left(q.fields#>>'{0,question}',360) AS prompt FROM run_questions q
+            JOIN runs r ON r.id=q.run_id AND r.input_invocation=q.invocation
+            JOIN conversations c ON c.id=r.conversation_id AND c.role=q.role
+            JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=q.grant_id
+            WHERE q.run_id=$1 AND q.status='expired' LIMIT 1
+        )
+        UPDATE runs SET finished_at=now(),
+            question=CASE WHEN NOT cancel_requested THEN (SELECT prompt FROM expired) END,
+            interrupted=interrupted OR ($3 AND delivery->>'maintenance_base' IS NOT NULL),
+            progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
+            status=CASE WHEN cancel_requested THEN 'cancelled' WHEN $3 OR delivery IS NOT NULL OR EXISTS(SELECT FROM expired) THEN 'blocked' ELSE 'failed' END
+            WHERE id=$1 AND status='running'")
+            .bind(id).bind(msg).bind(stopping).execute(&app.db).await;
+        if let Err(e) = result {
+            eprintln!("Could not finish turn {id}: {e}")
         }
     }
+    if notify && !*shutdown.borrow() {
+        crate::maintenance::notify::finished(app, id, None);
+    }
+    app.changed();
 }
 
 // Reviewed work binds the same bounded context at submission. Ordinary
@@ -1006,14 +981,17 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     }
     // Keep access and the target stable through publication of direct
     // named results, including the final freshness check on the worktree.
+    // The Git confirmation (up to 30 s) comes before the transaction, so
+    // the project row is never locked across it. Only this run's own turn
+    // writes its worktree, and that turn has ended.
     let publication = if result.checks.is_empty() {
         None
     } else {
-        let mut tx = app.db.begin().await?;
-        crate::delivery::lock_current(app, &mut *tx, id).await?;
         if status == "verified" {
             runner::confirm_delivery(&job, &result).await?;
         }
+        let mut tx = app.db.begin().await?;
+        crate::delivery::lock_current(app, &mut *tx, id).await?;
         Some(tx)
     };
     let (answer, draft) = match &split {
@@ -1119,6 +1097,9 @@ async fn dispatch_inner(
     stop: &mut watch::Receiver<bool>,
     mode: Dispatch,
 ) -> Result<runner::Outcome> {
+    // A CLI update of this provider waits for the call to end, and the call
+    // for a running update; the check below then sees its outcome.
+    let _cli = crate::scheduler::cli(&job.provider).read().await;
     ensure!(
         crate::harness_updates::ready(app, &job.provider).await,
         "The {} installation changed or needs a version check. Choose Check version under Connections → CLI updates, then retry. Claude Code is re-checked automatically when idle.",
@@ -1151,12 +1132,29 @@ async fn dispatch_inner(
     };
     // The runner can hold the run row while the monitor waits to update it.
     // Keep polling both futures, including during SQL and usage writes.
+    // Cancel reaches a running turn at once through the scheduler, and at
+    // the next poll of its row otherwise.
+    let cancelled = crate::scheduler::cancelled(id);
+    let interrupted = std::sync::atomic::AtomicBool::new(false);
     let execute = async {
         let execution = runner::run(job, phase, progress, readings.clone(), rx);
         tokio::pin!(execution);
+        let requested = async {
+            if let Some(mut signal) = cancelled
+                && signal.wait_for(|c| *c).await.is_ok()
+            {
+                return;
+            }
+            std::future::pending().await
+        };
         let outcome = tokio::select! {
             biased;
             _ = stop.changed() => {
+                let _ = cancel.send(true);
+                execution.await
+            }
+            _ = requested => {
+                interrupted.store(true, std::sync::atomic::Ordering::Relaxed);
                 let _ = cancel.send(true);
                 execution.await
             }
@@ -1233,6 +1231,15 @@ async fn dispatch_inner(
     };
     let result = tokio::try_join!(execute, monitor);
     saved &= flush().await;
+    // Stopped through the scheduler: a model switch unless it was a cancel.
+    if !switching && model_step && interrupted.load(std::sync::atomic::Ordering::Relaxed) {
+        switching = sqlx::query_scalar::<_, bool>(
+            "SELECT switch_requested IS NOT NULL AND NOT cancel_requested FROM runs WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await?;
+    }
     if switching {
         return Err(runner::limits::Switched.into());
     }

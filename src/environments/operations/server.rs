@@ -158,7 +158,7 @@ struct WorkRow {
     title: String,
     question: Option<String>,
     minutes: i64,
-    position: Option<i64>,
+    held: Option<String>,
 }
 
 /// The latest turn of each project conversation that is queued, running,
@@ -178,22 +178,20 @@ pub(super) async fn work(
             JOIN members me ON me.project_id=c.project_id AND me.login=$1
             WHERE c.project_id IS NOT NULL
             ORDER BY r.conversation_id,r.created_at DESC,r.id DESC
-         ), queue AS (
-            SELECT id,row_number() OVER (ORDER BY created_at,id) AS position FROM runs WHERE status='queued'
          )
          SELECT l.id,l.project,left(p.name,64) AS project_name,l.owner,l.role,l.kind,l.status,
             left(coalesce(l.progress,''),200) AS progress,
             CASE WHEN l.owner=$1 THEN left(l.title,80) ELSE '' END AS title,
             CASE WHEN l.owner=$1 THEN left(l.question,300) END AS question,
             (extract(epoch FROM now()-coalesce(l.finished_at,l.started_at,l.created_at))/60)::bigint AS minutes,
-            q.position
-         FROM latest l JOIN projects p ON p.id=l.project LEFT JOIN queue q ON q.id=l.id
+            CASE WHEN l.status='queued' THEN l.held END AS held
+         FROM latest l JOIN projects p ON p.id=l.project
          WHERE l.id<>$2 AND (l.status IN ('queued','running')
             OR (l.question IS NOT NULL AND NOT l.question_set_aside)
             OR (l.status IN ('blocked','failed') AND NOT l.cancel_requested
                 AND l.finished_at>now()-interval '7 days'))
          ORDER BY (l.question IS NOT NULL AND NOT l.question_set_aside) DESC,
-            l.status IN ('blocked','failed') DESC,l.status='running' DESC,q.position NULLS LAST,l.id
+            l.status IN ('blocked','failed') DESC,l.status='running' DESC,l.created_at,l.id
          LIMIT 40",
     )
     .bind(LOCAL)
@@ -224,8 +222,9 @@ pub(super) async fn work(
         } else if stopped {
             data["waiting_on"] = json!(if own { "you" } else { "its member" });
         }
-        if let Some(position) = row.position {
-            data["queue_position"] = json!(position);
+        // Several turns run at once: a queued turn says what it waits for.
+        if let Some(held) = row.held {
+            data["waiting_for"] = json!(held);
         }
         list.push(data);
         handles.push((

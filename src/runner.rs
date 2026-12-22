@@ -390,12 +390,15 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if job.session.is_some() {
         progress.stage("Resuming the saved provider session");
     }
-    let reply = match job.provider.as_str() {
+    // The peak resident memory of this turn's processes tunes the scheduler.
+    let peak = crate::scheduler::memory::Peak::watch(cwd);
+    let mut reply = match job.provider.as_str() {
         "claude" => claude::invoke(job, cwd, progress).await?,
         "opencode" => opencode::invoke(job, cwd, progress).await?,
         "codex" => codex::invoke(job, cwd, progress).await?,
         _ => bail!("Unknown provider"),
     };
+    reply.telemetry.peak_rss(peak.kb());
     Ok(Outcome {
         review_read: reply.review_read,
         readings_saved: true,
@@ -864,6 +867,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     packs: &[String],
     authorized: impl FnOnce() -> F,
 ) -> Result<checks::Execution> {
+    let _lease = dev::lease(crate::environments::HERE).await;
     let scratch = process::scratch()?;
     let dir = scratch.path().join("checkout");
     tokio::fs::create_dir(&dir).await?;

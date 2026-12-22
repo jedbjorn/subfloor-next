@@ -14,6 +14,12 @@ LARGE = [("PLN", 1, "open"), ("PLN", 2, "open")] + [("DEV", n, "open") for n in 
     [("REV", n, "open") for n in range(1, 4)]
 
 
+def seat_work(migrations):
+    """The later seat_work view (0067: only running turns hold a seat), replayed after 0065."""
+    text = (migrations / "0067_scheduler.sql").read_text()
+    return text[text.index("-- seat_work begin"):text.index("-- seat_work end")]
+
+
 def exercise(h, project):
     request, wait, sql = h.request, h.wait_for, h.sql
     pid = project["id"]
@@ -67,7 +73,7 @@ def exercise(h, project):
                f"WHERE project_id='{pid}' AND state='closed'") == "DEV3,DEV4,PLN2,REV2,REV3"
     print("✓ Solo, Small team and Large team fill their seats; Solo still refuses sprints", flush=True)
 
-    # Two DEV chats at once take DEV 1 and DEV 2. One turn runs at a time, so the second queues.
+    # Two DEV chats at once take DEV 1 and DEV 2 and run side by side (src/scheduler.rs).
     first = request(runs, {"kind": "ask", "prompt": "Long running first look", "selection": codex})
     running(first)
     second = request(runs, {"kind": "ask", "prompt": "Long running second look", "selection": codex})
@@ -91,15 +97,16 @@ def exercise(h, project):
     assert threads[second["conversation_id"]]["lane"] == 2 and threads[first["conversation_id"]]["lane"] == 1
     print("✓ Solo drained DEV 2: its queued turn ran and finished, then the seat closed; chats kept", flush=True)
 
-    # Sprints run in Small and Large. A switch to Solo mid-sprint drains PLN 1 and the sprint concludes.
+    # Sprints run in Small and Large. A switch to Solo mid-sprint closes the idle PLN 1 and the sprint concludes.
     request(team, {"mode": "small"})
     sprint = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts\nREV_HOLD_DEV",
                             "selection": codex, "planner": claude, "reviewer": claude})
     h.await_input(sprint, lambda row: row["input_open"] and row["delivery"].get("stage") == "development",
                   timeout=30)
-    assert {("PLN", 1), ("REV", 1)} <= set(busy()) and lane(sprint) == "1"
+    # A run holds its chat's seat (DEV 1); the PLN and REV stages inside it hold none.
+    assert busy() == [("DEV", 1)] and lane(sprint) == "1", (busy(), lane(sprint))
     request(team, {"mode": "solo"})
-    assert roster("solo") == [("PLN", 1, "draining")] + SOLO
+    assert roster("solo") == SOLO
     finish(sprint, stage="development")
     done = wait(sprint, "verified", timeout=60)
     assert done["delivery"]["stage"] == "concluded" and done["delivery"]["rounds"][-1]["verdict"] == "approved"
@@ -107,7 +114,7 @@ def exercise(h, project):
     request(team, {"mode": "large"})
     big = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts", "selection": codex})
     assert wait(big, "verified", timeout=60)["kind"] == "sprint"
-    print("✓ Sprints run in Small and Large; Solo mid-sprint drained PLN 1 and the sprint concluded", flush=True)
+    print("✓ Sprints run in Small and Large; Solo mid-sprint closed the idle PLN 1 and the sprint concluded", flush=True)
 
     # The browser: the three choices with their counts, a switch down with work running,
     # the roster with a draining seat and chats labelled DEV 1 and DEV 2.
@@ -151,7 +158,7 @@ def exercise(h, project):
         ALTER TABLE projects DROP CONSTRAINT projects_mode_check;
         UPDATE projects SET mode=CASE WHEN mode='solo' THEN 'solo' ELSE 'team' END;
         ALTER TABLE projects ADD CONSTRAINT projects_mode_check CHECK (mode IN ('solo','team'));
-    """ + (migrations / "0065_team.sql").read_text() + "COMMIT;")
+    """ + (migrations / "0065_team.sql").read_text() + seat_work(migrations) + "COMMIT;")
     h.launch()
     assert roster("small") == SMALL
     assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats

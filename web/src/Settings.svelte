@@ -12,6 +12,7 @@
   import Research from './Research.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ServerUpdate from './ServerUpdate.svelte'
+  import ServerTurns from './ServerTurns.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
@@ -146,6 +147,7 @@
       <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
+      <ServerTurns/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
     {:else}

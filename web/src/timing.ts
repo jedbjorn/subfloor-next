@@ -38,6 +38,8 @@ export interface Timing {
   waiting_until_ms?: number
   interrupted: boolean
   ahead: number | null
+  /** Why a queued run waits, in a few words, when the scheduler holds it. */
+  held?: string | null
   steps: Step[]
   samples: number
   mixed_routes: boolean

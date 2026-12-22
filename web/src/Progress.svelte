@@ -28,7 +28,8 @@
   <div class="row wrap labels">
     <span>{done} of {steps.length} steps</span>
     {#if status === 'queued'}
-      <span>{timing.ahead ?? '—'} ahead{#if current} · {interval(timing.queued_ms, current)} waiting{/if}</span>
+      <!-- A held card's status line already says why it waits. -->
+      <span>{timing.held && !timing.ahead ? 'Queued' : (timing.ahead ?? '—') + ' ahead'}{current ? ' · ' + interval(timing.queued_ms, current) + ' waiting' : ''}</span>
     {:else if timing.interrupted}
       <span>Timing interrupted</span>
     {:else if timing.started_ms !== null && (timing.ended_ms !== null || current !== null)}

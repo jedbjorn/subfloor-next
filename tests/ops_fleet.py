@@ -254,9 +254,16 @@ def exercise(h, root):
                if t["id"] == run["id"]):
             break
         time.sleep(.04)
+    # Several turns run at once: a cap of one keeps beta's turn queued behind DevOps.
+    api("server/turns", {"turns": 1})
     queued = api(f"projects/{beta}/runs", {"kind": "ask", "prompt": "Queued behind DevOps"})
+    for _ in range(100):
+        if sql(f"SELECT held FROM runs WHERE id='{queued['id']}'") == "Waiting for a free turn":
+            break
+        time.sleep(.05)
     (h.fixture_home / "fleet-release").touch()
     done = wait(run, "complete")
+    api("server/turns", {"turns": None})
     assert "Work that is stuck or waiting on a person" in done["answer"]
     assert 'Cancelled w' in done["answer"] and 'in "beta". Running work stops at its next safe point.' in done["answer"]
     assert sql(f"SELECT status FROM runs WHERE id='{queued['id']}'") == "cancelled"

@@ -493,6 +493,29 @@ def emit(kind, **kwargs):
     print(json.dumps({"type":kind, "session_id":session, **kwargs}),flush=True)
 
 
+def hold_turn(prompt, home):
+    """HOLD:name keeps the turn running, with 48 MiB resident, until the test
+    creates holds/name under the fixture home. Each start is logged in
+    holds/name.started, so a test knows exactly which turns overlap."""
+    import re
+    names = re.findall(r"HOLD:([A-Za-z0-9_-]+)", prompt)
+    if not names:
+        return
+    holds = home / "holds"
+    holds.mkdir(exist_ok=True)
+    ballast = b"\x01" * (48 << 20)
+    for name in names:
+        with open(holds / (name + ".started"), "a") as log:
+            log.write(f"{os.getpid()}\n")
+        # Held open while waiting, so a test sees from the host, by this
+        # path in /proc/*/fd, whether the turn's process still exists.
+        alive = open(holds / (name + ".alive"), "a")
+        while not (holds / name).exists():
+            time.sleep(.1)
+        alive.close()
+    del ballast
+
+
 def route_directive(prompt, request):
     """PLN sets a sprint seat's model on the operator's word, as the host asked."""
     marker = "reply with exactly this one JSON object and nothing else:\n"
@@ -558,6 +581,8 @@ permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--too
                    permissionMode="default" if mode == "manual" else mode, mcp_servers=lead_listed,
                    additional_directories=[])
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if "HOLD:" in prompt:
+    hold_turn(prompt, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude"))
 # Usage limits, as Claude Code 2.1.353 ends a limited turn: a rejected
 # rate_limit_event, a synthetic error frame and a 429 result. A step the
 # host continued after a limit says so in its prompt.

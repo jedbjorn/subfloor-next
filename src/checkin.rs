@@ -66,6 +66,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'conversation_id',r.conversation_id,'title',left(r.title,640),'role',r.role,
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
             'kind',r.kind,'status',r.status,'progress',left(r.progress,240),
+            'lane',CASE WHEN r.status='running' AND team_size(p.mode,r.role)>1 THEN t.lane END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t
                 WHERE t.id=r.id AND t.setup_grant IS NOT NULL) END,
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
