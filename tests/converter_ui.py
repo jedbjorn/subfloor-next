@@ -75,7 +75,7 @@ https://telemetry.invalid/draft.mp4
 def check(request, sql, wait, project, port, root):
     directory = root.parent / "state" / "markdown-views"
     if "--converter-desktop" in sys.argv:
-        check_desktop(request, port, directory)
+        check_desktop(request, sql, wait, project, port, directory)
         return
     pid = project["id"]
     path = f"projects/{pid}"
@@ -113,7 +113,7 @@ def check(request, sql, wait, project, port, root):
     assert request(f"{path}/docs/{spec}")["frozen"]
 
 
-def check_desktop(request, port, directory):
+def check_desktop(request, sql, wait, project, port, directory):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import threading
     import desktop
@@ -135,6 +135,10 @@ def check_desktop(request, port, directory):
             body = NOTES + UNTRUSTED.replace("https://telemetry.invalid", target)
             for item in request("state")["projects"]:
                 request(f"projects/{item['id']}/docs", {"kind": "doc", "title": "Checkout study", "body": body})
+            job = wait(request(f"projects/{project['id']}/runs",
+                               {"kind": "build", "prompt": "Check the calculator totals."}), "verified")
+            output = next(o["id"] for o in job["outputs"] if o["kind"] == "markdown")
+            sql(f"UPDATE outputs SET bytes=convert_to($notes${body}$notes$,'UTF8') WHERE id='{output}'")
             desktop.display(port, "--converter", str(directory))
         finally:
             server.shutdown()
@@ -143,36 +147,54 @@ def check_desktop(request, port, directory):
     print("✓ WebKit MD Converter document, deck, mouse, keyboard, offline media and file cleanup", flush=True)
 
 
-def interact(workspace, click, shot, wait_until, x11, directory):
+def interact(workspace, reader, press, shot, wait_until, x11, directory):
     # Called only by desktop.py under its isolated X server and session bus.
     def files():
         return list(directory.glob("view-*.md"))
 
-    def heading():
-        # Compare just the slide title, away from hover and focus effects.
-        return subprocess.check_output(["import", "-window", workspace, "-crop", "680x100+300+210",
+    def pixels(box):
+        x, y, width, height = box
+        return subprocess.check_output(["import", "-window", workspace, "-crop", f"{width}x{height}+{x}+{y}",
                                         "-depth", "8", "rgb:-"], timeout=4)
 
-    click(workspace, 606, 26)  # Docs at the 1280 px desktop width
-    time.sleep(.5)
-    click(workspace, 1025, 145)
-    x11("mousemove", 10, 10)
+    # A chat's Markdown opens in the MD Converter dialog. The slides follow the
+    # keyboard at once, and Escape closes the dialog and removes its file.
+    press("notes.md", "link")
     wait_until(lambda: len(files()) == 1)
     assert "# Checkout study" in files()[0].read_text()
+    press("Deck")
+    reader.find("Field notes", "heading")
+    x11("key", "Right")
+    reader.find("Next steps", "heading")
+    shot("converter-output", workspace)
+    x11("key", "Escape")
+    wait_until(lambda: not files())
+    # In Docs the open document reads in MD Converter beside the list.
+    press("Docs", "button")
+    wait_until(lambda: len(files()) == 1)
+    assert "# Checkout study" in files()[0].read_text()
+    reader.find("01 Field notes", "heading")
+    x11("mousemove", 10, 10)
     time.sleep(.75)
     shot("converter-doc", workspace)
-    # The numbered document has a separate label above the profile controls.
-    click(workspace, 157, 143)  # Deck
+    press("Deck")
+    # Compare just the slide title, away from hover and focus effects.
+    title = reader.box("Field notes", "heading")
     time.sleep(.65)
-    first = heading()
+    first = pixels(title)
     shot("converter-deck", workspace)
-    click(workspace, 1218, 477)
+    press("Next slide")
     time.sleep(.65)
-    assert heading() != first
+    assert pixels(title) != first
     shot("converter-next", workspace)
     x11("key", "Left")
     time.sleep(.7)
-    assert heading() == first
+    assert pixels(title) == first
     assert len(files()) == 1
-    x11("key", "Escape")
+    # The quick preview gives the file back, and so does leaving the page.
+    press("Quick preview")
+    wait_until(lambda: not files())
+    press("Open in MD Converter")
+    wait_until(lambda: len(files()) == 1)
+    press("Chats", "button")
     wait_until(lambda: not files())

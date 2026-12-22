@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -41,48 +42,51 @@ INVALID = [
 ]
 
 
-def workspace(target, click, shot, wait_until, x11, run, files):
+def workspace(target, reader, press, shot, wait_until, x11, run, files):
     """Exercise the real app and the fixture provider's outputs via integration.py --desktop."""
     home = Path(os.environ["HOME"])
     folder = home / "Downloads" / "Subfloor"
     assert Path.cwd().parent == home
 
-    def pixels(crop):
-        return subprocess.check_output(["import", "-window", target, "-crop", crop,
+    def pixels(box):
+        x, y, width, height = box
+        return subprocess.check_output(["import", "-window", target, "-crop", f"{width}x{height}+{x}+{y}",
                                         "-depth", "8", "rgb:-"], timeout=4)
 
     shot("outputs", target)
-    for name, x in [("slides.html", 766), ("proof.png", 651), ("clip.webm", 435), ("notes.md", 556)]:
-        click(target, x, 406)
-        time.sleep(.65)
+    for name in ("slides.html", "proof.png", "clip.webm", "notes.md"):
+        press(re.escape(name), "link")
+        reader.find("Download output", "link")
         if name == "slides.html":
-            title = pixels("230x62+30+105")
-            click(target, 57, 189)
-            assert pixels("230x62+30+105") != title, "Next did not advance the sandboxed deck"
+            title = reader.box("Slide one", "heading")
+            first = pixels(title)
+            press("Next", "button")
+            reader.find("Slide two", "heading")
+            assert pixels(title) != first, "Next did not advance the sandboxed deck"
         elif name == "clip.webm":
-            # ffmpeg testsrc2 renders a changing timecode here. Exclude the
-            # central play button, pointer and built-in progress controls.
-            click(target, 640, 420)
+            # ffmpeg testsrc2 renders a changing timecode in the top left. Exclude
+            # the central play button, pointer and built-in progress controls.
+            x, y, width, height = reader.box("", "video")
+            timecode = x + width // 10, y + height // 20, width * 2 // 5, height // 4
+            press("Play", "button")
             frames = set()
             for _ in range(3):
                 time.sleep(.25)
-                frames.add(pixels("350x120+235+130"))
+                frames.add(pixels(timecode))
             assert len(frames) == 3, "WebM playback did not advance"
-        click(target, 1184, 64)
+        press("Download output", "link")
         wait_until((folder / name).is_file)
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == files[name]
         shot("save-" + name.split(".")[0], target)
         x11("key", "Escape")
         time.sleep(.4)
-    click(target, 606, 26)  # Docs
-    time.sleep(.5)
-    click(target, 1164, 144)
+    press("Docs", "button")
+    press("Download Markdown", "button")
     wait_until((folder / "Field notes.md").is_file)
     assert (folder / "Field notes.md").read_text() == "# Field notes"
-    click(target, 443, 26)  # Sprints
-    click(target, 140, 85)  # Timing
-    time.sleep(.65)
-    click(target, 1168, 130)
+    press("Sprints", "button")
+    press("Timing", "button")
+    press("Download CSV", "button")
     csv = folder / "subfloor-timing.csv"
     wait_until(csv.is_file)
     header, row, end = csv.read_bytes().split(b"\r\n")

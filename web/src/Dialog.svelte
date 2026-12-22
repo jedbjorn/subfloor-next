@@ -6,6 +6,13 @@
     title: string; close: () => void; children: Snippet; large?: boolean; drawer?: boolean | 'left'; actions?: Snippet; footer?: Snippet
   } = $props()
   let dialog: HTMLDialogElement
+  // WebKit's search box keeps Escape to clear itself, even with nothing to clear.
+  function escape(event: KeyboardEvent) {
+    const box = event.target as HTMLInputElement
+    if (event.key !== 'Escape' || event.isComposing || box.type !== 'search' || box.value || box.closest('dialog') !== dialog) return
+    event.preventDefault()
+    close()
+  }
   onMount(() => {
     const previous = document.activeElement
     dialog.showModal()
@@ -19,6 +26,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-label={title} class={{large, drawer: !!drawer, left: drawer === 'left'}}
+  onkeydown={escape}
   oncancel={(event) => { event.preventDefault(); close() }}
   onpointerdown={(event) => {
     if (event.target === dialog) {
