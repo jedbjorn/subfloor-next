@@ -219,8 +219,8 @@ pub(crate) async fn turn(
     app.changed();
 }
 
-/// End a run with an error. Even if the provider fails to conclude after a
-/// live timeout, the decision remains findable in Check in.
+/// End a run with an error. Even if the provider fails after a command waited
+/// for the person in vain, that command remains findable in Check in.
 pub(crate) async fn fail<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -232,7 +232,7 @@ pub(crate) async fn fail<'e>(
             JOIN runs r ON r.id=q.run_id AND r.input_invocation=q.invocation
             JOIN conversations c ON c.id=r.conversation_id AND c.role=q.role
             JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login AND m.grant_id=q.grant_id
-            WHERE q.run_id=$1 AND q.status='expired' LIMIT 1
+            WHERE q.run_id=$1 AND q.status='expired' AND q.fields#>>'{0,header}'='Command' LIMIT 1
         )
         UPDATE runs SET finished_at=now(),
             question=CASE WHEN NOT cancel_requested THEN (SELECT prompt FROM expired) END,
@@ -824,6 +824,7 @@ async fn execute(
         lead_research: None,
         records: None,
         commands: Default::default(),
+        scope: Vec::new(),
         timeout: Duration::from_secs(app.cfg.timeout),
     };
     // The one place a turn or a conducted step gets its command access.
@@ -875,6 +876,9 @@ async fn execute(
             grant
         }
     });
+    if a.delivery.is_some() {
+        job.scope = crate::planning::scope::files(&app.db, id).await?;
+    }
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,

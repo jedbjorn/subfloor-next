@@ -33,17 +33,17 @@ export async function scheduler(page, url, { project, held }) {
     // Settings → Server: the caps in effect and the owner's turn cap.
     await page.goto(url + '/?global=server')
     const card = page.getByRole('region', { name: 'Turns at once' })
-    await card.getByText('Up to 4 turns at once · 1 check · 2 per CLI').waitFor()
+    await card.getByText('Up to 4 turns at once · 1 check · 1 background job').waitFor()
     await card.getByText('2 running · 1 waiting').waitFor()
     await capture(card, 'caps-' + suffix)
   }
   const card = page.getByRole('region', { name: 'Turns at once' })
   const cap = card.getByLabel('Turn cap')
   assert.deepEqual(await cap.locator('option').allTextContents(),
-    ['Auto (4, from memory)', '1', '2', '3', '4', '6', '8'])
+    ['Auto (4 on this computer)', '1', '2', '3', '4', '6', '8', '12', '16', '24', '32'])
   await cap.selectOption('6')
-  await card.getByText('Up to 6 turns at once · 1 check · 2 per CLI').waitFor()
+  await card.getByText('Up to 6 turns at once · 1 check · 1 background job').waitFor()
   await cap.selectOption('auto')
-  await card.getByText('Up to 4 turns at once · 1 check · 2 per CLI').waitFor()
+  await card.getByText('Up to 4 turns at once · 1 check · 1 background job').waitFor()
   console.log('✓ A held chat says it waits for a DEV seat; Check in shows DEV 1 and DEV 2; the owner sets the turn cap')
 }

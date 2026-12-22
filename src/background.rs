@@ -1,5 +1,5 @@
-//! Detached check commands. One worker for the whole host, independent of the
-//! agent turn. Every lookup is scoped to an accepted member and, for an agent,
+//! Detached check commands, several at once as the host has room, independent
+//! of the agent turn. Every lookup is scoped to an accepted member and, for an agent,
 //! its exact chat. A project admin has no extra access to another person's log.
 mod agent;
 mod worker;
@@ -28,6 +28,9 @@ pub fn routes() -> Router<App> {
         .route("/api/jobs/{job}", get(read))
         .route("/api/jobs/{job}/kill", post(kill))
 }
+
+/// Jobs running or waiting on the whole server.
+const ACTIVE: i64 = 50;
 
 #[derive(Deserialize)]
 struct Start {
@@ -141,13 +144,14 @@ impl<'a> Scope<'a> {
             return self.get(id, false).await;
         }
         if sqlx::query_scalar::<_, bool>(
-            "SELECT count(*)>=8 FROM background_jobs WHERE state IN ('queued','running')",
+            "SELECT count(*)>=$1 FROM background_jobs WHERE state IN ('queued','running')",
         )
+        .bind(ACTIVE)
         .fetch_one(&mut *tx)
         .await?
         {
             return Err(conflict(
-                "Eight jobs are already active. Wait for one to finish.",
+                "50 jobs are already running or waiting. Wait for one to finish.",
             ));
         }
         if let Some(parent) = source {

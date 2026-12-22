@@ -2,13 +2,14 @@
 //! limit below allows it and otherwise leaves it queued with a reason a
 //! person can read:
 //! - turns at once on the server: the owner's choice, else
-//!   (total memory − 8 GiB) / 2 GiB rounded, between 1 and 8 (4 on 16 GB);
+//!   (total memory − 8 GiB) / 2 GiB rounded, at most two per processor,
+//!   between 1 and 32 (4 on 16 GB);
 //! - memory: nothing new while less than 2 GiB is available or the host
 //!   reports memory pressure; a person's own turn may start down to 1 GiB;
+//! - processors: background work waits while they are overloaded and
+//!   something is already running;
 //! - seats: a free open seat of the run's role in its project, preferring
 //!   the chat's previous seat (Solo: one turn in the project at a time);
-//! - per CLI: at most 2 turns of one provider, so one signed-in account is
-//!   not drained by several turns at once;
 //! - one turn per chat, as the `one_active_turn` index already holds; a
 //!   chat's compaction counts as its turn (`crate::compaction`);
 //! - none of a CLI's turns while that CLI is being updated.
@@ -21,12 +22,15 @@
 //! first, then the oldest run. A run takes its seat at admission and gives it
 //! back when it ends (migration 0067); a draining seat takes nothing new.
 //!
+//! Background jobs and helpers start by the same live readings ([`room`]).
+//! Jobs have their own number at once, sized from the host too.
+//!
 //! Host checks and Live drives have their own cap and run one at a time per
 //! dev machine (`runner::dev::lease`). Integration checks and CLI updates
 //! have their own loops here. A CLI update still waits until no turn of that
 //! CLI is queued or running: every model call holds [`cli`] for reading.
 //! Only a scratch server takes the test overrides `SF_MAX_TURNS`,
-//! `SF_MAX_CHECKS`, `SF_MAX_PER_PROVIDER` and those in [`memory`].
+//! `SF_MAX_CHECKS`, `SF_MAX_JOBS` and those in [`memory`].
 pub(crate) mod memory;
 
 use crate::{
@@ -44,7 +48,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     sync::{LazyLock, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{Notify, RwLock, broadcast::error::RecvError, watch},
@@ -52,14 +56,21 @@ use tokio::{
 };
 use uuid::Uuid;
 
-/// The turn caps the owner can pick. Empty means sized from memory.
-pub(crate) const CHOICES: [usize; 6] = [1, 2, 3, 4, 6, 8];
+/// The turn caps the owner can pick. Empty means sized from the host.
+pub(crate) const CHOICES: [usize; 10] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+const MOST: usize = 32;
 const FLOOR_MB: u64 = 2048;
 const INTERACTIVE_FLOOR_MB: u64 = 1024;
 const PRESSURE: f64 = 10.0;
-/// Memory set aside in one pass for each turn it admits, before the host
-/// can show the new process.
+/// Runnable tasks per processor above which background work waits.
+const LOAD: f64 = 1.5;
+/// Memory set aside for each turn just admitted, before the host can show
+/// the new process.
 const RESERVE_MB: u64 = 512;
+/// The same for a background job, which may be a build.
+const JOB_RESERVE_MB: u64 = 2048;
+/// How long a new process takes to show in the readings.
+const SETTLING: Duration = Duration::from_secs(15);
 
 // ---------- Settings ----------
 
@@ -67,7 +78,7 @@ pub(crate) struct Settings {
     pub total_mb: Option<u64>,
     test_turns: Option<usize>,
     pub checks: usize,
-    pub per_provider: usize,
+    pub jobs: usize,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -77,21 +88,31 @@ fn cap(name: &str) -> Option<usize> {
         .trim()
         .parse()
         .ok()
-        .filter(|n| (1..=16).contains(n))
+        .filter(|n| (1..=MOST).contains(n))
 }
 
-pub(crate) fn auto_turns(total_mb: Option<u64>) -> usize {
-    total_mb.map_or(2, |mb| {
-        ((mb as f64 - 8192.0) / 2048.0).round().clamp(1.0, 8.0) as usize
+/// How many of something needing `each` MiB fit beside the 8 GiB kept for
+/// everything else.
+fn fit(mb: u64, each: f64) -> usize {
+    ((mb as f64 - 8192.0) / each).round().max(1.0) as usize
+}
+
+pub(crate) fn auto_turns(total_mb: Option<u64>, cores: usize) -> usize {
+    total_mb.map_or(2, |mb| fit(mb, 2048.0).min(cores * 2).clamp(1, MOST))
+}
+
+/// Checks at once: 1 on 16 GB, 2 on 32 GB, more with memory and processors.
+fn auto_checks(total_mb: Option<u64>, cores: usize) -> usize {
+    total_mb.map_or(1, |mb| {
+        (((mb + 10 * 1024) / (16 * 1024)) as usize)
+            .min(cores / 2)
+            .clamp(1, MOST)
     })
 }
 
-fn auto_checks(total_mb: Option<u64>) -> usize {
-    if total_mb.is_some_and(|mb| mb >= 22 * 1024) {
-        2
-    } else {
-        1
-    }
+/// Background jobs at once: 1 on a 16 GB machine with four processors.
+fn auto_jobs(total_mb: Option<u64>, cores: usize) -> usize {
+    total_mb.map_or(1, |mb| fit(mb, 8192.0).min(cores / 4).clamp(1, MOST))
 }
 
 pub(crate) fn settings() -> &'static Settings {
@@ -100,8 +121,8 @@ pub(crate) fn settings() -> &'static Settings {
         Settings {
             total_mb,
             test_turns: cap("SF_MAX_TURNS"),
-            checks: cap("SF_MAX_CHECKS").unwrap_or_else(|| auto_checks(total_mb)),
-            per_provider: cap("SF_MAX_PER_PROVIDER").unwrap_or(2),
+            checks: cap("SF_MAX_CHECKS").unwrap_or_else(|| auto_checks(total_mb, memory::cores())),
+            jobs: cap("SF_MAX_JOBS").unwrap_or_else(|| auto_jobs(total_mb, memory::cores())),
         }
     })
 }
@@ -114,9 +135,75 @@ impl Settings {
         } else if let Some(n) = self.test_turns {
             (n, "test")
         } else {
-            (auto_turns(self.total_mb), "memory")
+            (auto_turns(self.total_mb, memory::cores()), "host")
         }
     }
+}
+
+// ---------- Live readings ----------
+
+/// What was admitted in the last moments, and the memory set aside for it.
+static RECENT: Mutex<Vec<(Instant, u64)>> = Mutex::new(Vec::new());
+
+fn starting(mb: u64) {
+    // A test that fixes the readings has nothing to wait for.
+    if memory::test_override("SF_MEMORY_AVAILABLE").is_none() {
+        let mut recent = RECENT.lock().expect("recent starts");
+        recent.push((Instant::now(), mb));
+    }
+}
+
+fn settling(recent: &mut Vec<(Instant, u64)>, now: Instant) -> u64 {
+    recent.retain(|(at, _)| now.duration_since(*at) < SETTLING);
+    recent.iter().map(|(_, mb)| mb).sum()
+}
+
+/// Memory available now, less what just started and does not show yet.
+fn available() -> Option<u64> {
+    let held = settling(&mut RECENT.lock().expect("recent starts"), Instant::now());
+    memory::available_mb().map(|mb| mb.saturating_sub(held))
+}
+
+/// Whether background work may start by the live readings alone. The
+/// processors only hold it while something of ours is `busy`, so a host kept
+/// busy by others still gets its work done, one at a time.
+fn ready(
+    available: Option<u64>,
+    pressure: Option<f64>,
+    load: Option<f64>,
+    busy: bool,
+) -> Result<(), Wait> {
+    if available.is_some_and(|mb| mb < FLOOR_MB) || pressure.is_some_and(|p| p > PRESSURE) {
+        return Err(Wait::Memory);
+    }
+    if busy && load.is_some_and(|l| l > LOAD) {
+        return Err(Wait::Processor);
+    }
+    Ok(())
+}
+
+/// Whether this host has room for a helper or a job now.
+fn room(busy: bool) -> bool {
+    ready(available(), memory::pressure(), memory::load(), busy).is_ok()
+}
+
+/// Whether one more background job may start beside `running` others.
+pub(crate) fn job_room(running: usize) -> bool {
+    let busy = running > 0 || !RUNNING.lock().expect("running turns").is_empty();
+    running < settings().jobs && room(busy)
+}
+
+/// A background job starts now: set its memory aside until it shows.
+pub(crate) fn job_starting() {
+    starting(JOB_RESERVE_MB);
+}
+
+/// Wait until this host has room for one more helper beside its lead's turn.
+pub(crate) async fn helper_room() {
+    while !room(true) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    starting(RESERVE_MB);
 }
 
 // ---------- Admission (pure) ----------
@@ -166,15 +253,14 @@ pub(crate) struct Running {
     pub conversation: Uuid,
     pub role: String,
     pub lane: Option<i32>,
-    pub provider: String,
     pub class: Class,
 }
 
 pub(crate) struct Limits {
     pub turns: usize,
-    pub per_provider: usize,
     pub available_mb: Option<u64>,
     pub pressure: Option<f64>,
+    pub load: Option<f64>,
     /// CLIs being updated now.
     pub updating: Vec<String>,
 }
@@ -186,8 +272,8 @@ pub(crate) enum Wait {
     Project,
     Seat(String),
     Memory,
+    Processor,
     Turn,
-    Provider(String),
     /// A server update waiting for idle goes before the next step.
     Server,
 }
@@ -210,8 +296,8 @@ impl Wait {
             Self::Project => "Waiting for the project's current turn".into(),
             Self::Seat(role) => format!("Waiting for a {role} seat"),
             Self::Memory => "Waiting for memory".into(),
+            Self::Processor => "Waiting for the processor".into(),
             Self::Turn => "Waiting for a free turn".into(),
-            Self::Provider(cli) => format!("Waiting for a free {} turn", cli_name(cli)),
             Self::Server => "Waiting for the server update".into(),
         }
     }
@@ -259,17 +345,9 @@ fn check(
         }
     }
     let interactive = q.class == Class::Interactive;
-    if let Some(mb) = available {
-        let floor = if interactive {
-            INTERACTIVE_FLOOR_MB
-        } else {
-            FLOOR_MB
-        };
-        if mb < floor {
-            return Err(Wait::Memory);
-        }
-    }
-    if !interactive && limits.pressure.is_some_and(|p| p > PRESSURE) {
+    if !interactive {
+        ready(available, limits.pressure, limits.load, !active.is_empty())?;
+    } else if available.is_some_and(|mb| mb < INTERACTIVE_FLOOR_MB) {
         return Err(Wait::Memory);
     }
     if active.len() >= limits.turns {
@@ -289,9 +367,6 @@ fn check(
             >= background
     {
         return Err(Wait::Turn);
-    }
-    if active.iter().filter(|r| r.provider == q.provider).count() >= limits.per_provider {
-        return Err(Wait::Provider(q.provider.clone()));
     }
     Ok(lane)
 }
@@ -323,7 +398,6 @@ pub(crate) fn admit(limits: &Limits, running: &[Running], queued: &[Queued]) -> 
             conversation: q.conversation,
             role: q.role.clone(),
             lane,
-            provider: q.provider.clone(),
             class: q.class,
         });
         available = available.map(|mb| mb.saturating_sub(RESERVE_MB));
@@ -468,9 +542,9 @@ async fn pass(
     let settings = settings();
     let limits = Limits {
         turns: settings.turns(owner_turns(app).await?).0,
-        per_provider: settings.per_provider,
-        available_mb: memory::available_mb(),
+        available_mb: available(),
         pressure: memory::pressure(),
+        load: memory::load(),
         updating,
     };
     // A step requeued from inside its own turn (a usage limit with a
@@ -505,7 +579,6 @@ async fn pass(
                 conversation: row.conversation_id,
                 role: row.role,
                 lane: row.lane,
-                provider: row.provider,
                 class,
             });
         } else {
@@ -543,7 +616,6 @@ async fn pass(
                 conversation: c.conversation_id,
                 role: c.role,
                 lane: None,
-                provider: c.provider,
                 class,
             });
         } else {
@@ -572,6 +644,7 @@ async fn pass(
         if compacting.contains(&id) {
             if crate::compaction::claim(app, id).await? {
                 changed = true;
+                starting(RESERVE_MB);
                 let app = app.clone();
                 let stop = shutdown.clone();
                 tasks.spawn(async move {
@@ -586,6 +659,7 @@ async fn pass(
             continue;
         };
         changed = true;
+        starting(RESERVE_MB);
         let (cancel, _) = watch::channel(false);
         {
             let mut running = RUNNING.lock().expect("running turns");
@@ -773,11 +847,11 @@ async fn snapshot(app: &App) -> Api {
     Ok(Json(json!({
         "turns": turns,
         "source": source,
-        "auto": auto_turns(settings.total_mb),
+        "auto": auto_turns(settings.total_mb, memory::cores()),
         "choice": owner,
         "choices": CHOICES,
         "checks": settings.checks,
-        "per_provider": settings.per_provider,
+        "jobs": settings.jobs,
         "memory": {
             "total_mb": settings.total_mb,
             "available_mb": available,
@@ -830,9 +904,9 @@ mod tests {
     fn limits(turns: usize) -> Limits {
         Limits {
             turns,
-            per_provider: 8,
             available_mb: Some(8192),
             pressure: None,
+            load: None,
             updating: Vec::new(),
         }
     }
@@ -867,21 +941,59 @@ mod tests {
             conversation: q.conversation,
             role: q.role.clone(),
             lane,
-            provider: q.provider.clone(),
             class: q.class,
         }
     }
 
     #[test]
-    fn caps_from_memory() {
-        assert_eq!(auto_turns(Some(16 * 1024)), 4);
-        // A 16 GB machine reports a little less.
-        assert_eq!(auto_turns(Some(15388)), 4);
-        assert_eq!(auto_turns(Some(8 * 1024)), 1);
-        assert_eq!(auto_turns(Some(64 * 1024)), 8);
-        assert_eq!(auto_turns(None), 2);
-        assert_eq!(auto_checks(Some(15388)), 1);
-        assert_eq!(auto_checks(Some(32 * 1024)), 2);
+    fn caps_from_the_host() {
+        // A 16 GB machine, which reports a little less, with four processors.
+        for mb in [16 * 1024, 15388] {
+            assert_eq!(auto_turns(Some(mb), 4), 4);
+            assert_eq!((auto_checks(Some(mb), 4), auto_jobs(Some(mb), 4)), (1, 1));
+        }
+        assert_eq!(auto_turns(Some(8 * 1024), 4), 1);
+        assert_eq!(auto_turns(None, 4), 2);
+        // Many small processors do not raise a small machine; few hold a big one.
+        assert_eq!(auto_turns(Some(16 * 1024), 64), 4);
+        assert_eq!(auto_turns(Some(128 * 1024), 4), 8);
+        assert_eq!(auto_turns(Some(64 * 1024), 16), 28);
+        assert_eq!(auto_turns(Some(256 * 1024), 64), 32);
+        assert_eq!(
+            (
+                auto_checks(Some(32 * 1024), 8),
+                auto_jobs(Some(32 * 1024), 8)
+            ),
+            (2, 2)
+        );
+        assert_eq!(
+            (
+                auto_checks(Some(128 * 1024), 32),
+                auto_jobs(Some(128 * 1024), 32)
+            ),
+            (8, 8)
+        );
+    }
+
+    #[test]
+    fn live_readings_hold_background_work() {
+        assert_eq!(ready(Some(8192), None, None, true), Ok(()));
+        assert_eq!(ready(Some(1500), None, None, false), Err(Wait::Memory));
+        assert_eq!(
+            ready(Some(8192), Some(40.0), None, false),
+            Err(Wait::Memory)
+        );
+        assert_eq!(
+            ready(Some(8192), None, Some(2.0), true),
+            Err(Wait::Processor)
+        );
+        // A host others keep busy still runs one.
+        assert_eq!(ready(Some(8192), None, Some(2.0), false), Ok(()));
+        // What just started counts until it shows in the readings.
+        let now = Instant::now();
+        let mut recent = vec![(now - SETTLING, 512), (now, 512), (now, 2048)];
+        assert_eq!(settling(&mut recent, now), 2560);
+        assert_eq!(recent.len(), 2);
     }
 
     #[test]
@@ -949,16 +1061,14 @@ mod tests {
     }
 
     #[test]
-    fn per_provider_memory_and_updates() {
+    fn one_cli_memory_processors_and_updates() {
         let a = queued(2, 1, "DEV", Class::Interactive);
         let b = queued(4, 2, "DEV", Class::Interactive);
         let c = queued(6, 3, "DEV", Class::Interactive);
         let d = queued(7, 4, "DEV", Class::Interactive);
-        let mut two = limits(8);
-        two.per_provider = 2;
-        let out = admit(&two, &[], &[a.clone(), b.clone(), c.clone(), d.clone()]);
-        assert_eq!(out.admit.len(), 3);
-        assert_eq!(out.held, vec![(c.id, Wait::Provider("codex".into()))]);
+        // One CLI may take every turn: the usage reserve protects its account.
+        let out = admit(&limits(8), &[], &[a.clone(), b, c, d.clone()]);
+        assert_eq!((out.admit.len(), out.held.len()), (4, 0));
         let mut low = limits(8);
         low.available_mb = Some(1500);
         let steps = queued(8, 5, "DEV", Class::Steps);
@@ -974,6 +1084,11 @@ mod tests {
         pressed.pressure = Some(40.0);
         let out = admit(&pressed, &[], &[steps.clone(), a.clone()]);
         assert_eq!(out.admit.len(), 1);
+        let mut loaded = limits(8);
+        loaded.load = Some(3.0);
+        let out = admit(&loaded, &[], &[steps.clone(), a.clone()]);
+        assert_eq!(out.admit, vec![(a.id, Some(1))]);
+        assert_eq!(out.held, vec![(steps.id, Wait::Processor)]);
         let mut updating = limits(8);
         updating.updating = vec!["codex".into()];
         let out = admit(&updating, &[], &[a.clone(), d.clone()]);
