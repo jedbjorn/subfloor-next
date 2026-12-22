@@ -167,7 +167,7 @@ def check(previous, candidate, base):
                 assert call("models")["cache"]["data"]["windows"][0]["used"]==51
             else:
                 assert not other["presets"] and not snapshot["presets"]
-            appearance={"profile":"Compact","style":"Sepia","theme":"Dark","history_kib":256}
+            appearance={"profile":"Compact","style":"Sepia","theme":"Dark"}
             # The retired converter_direct is still sent by older clients and ignored.
             converter={"converter_profile":"deck","converter_style":"canopy"}
             defaults={"converter_profile":"doc","converter_style":"dossier"}

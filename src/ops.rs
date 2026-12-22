@@ -356,14 +356,18 @@ const MAX_STEPS: usize = 40;
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,o.history_kib*1024 AS budget,
+        "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
             r.role_message IS NOT NULL AS woken
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN ops_requests q ON q.run_id=r.id JOIN operators o ON o.login=c.owner_login
          WHERE r.id=$1 AND c.role='OPS' AND c.project_id IS NULL AND c.owner_login=$2
            AND r.kind='ask' AND r.provider IN ('codex','claude') AND r.setup_grant IS NULL",
     )
-    .bind(id).bind(LOCAL).fetch_one(&app.db).await?;
+    .bind(id)
+    .bind(LOCAL)
+    .bind(crate::compaction::HISTORY_BYTES)
+    .fetch_one(&app.db)
+    .await?;
     let profile = connections::profile(app, LOCAL).await?;
     if connections::provider_status(app, &a.lead.provider, profile.as_deref()).await != "connected"
     {

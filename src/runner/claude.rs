@@ -29,9 +29,11 @@ pub(crate) const REQUIRED: &[&str] = &[
     "--settings",
 ];
 
+mod compact;
 mod lead;
 mod research;
 mod sdk;
+pub(super) use compact::compact;
 
 /// `init` did not show the requested posture, or a tool ran before it.
 pub(super) const POSTURE: &str =
@@ -166,6 +168,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if let Some(effort) = &job.effort {
         cmd.arg(format!("--effort={effort}"));
     }
+    cmd.args(super::context::claude_args(job, &help));
     if let Some(id) = job.session {
         cmd.arg("--resume").arg(id.to_string());
     }
@@ -467,6 +470,7 @@ async fn stream(
             progress.note("Claude accepted your update");
             awaiting = None;
         }
+        progress.claude_context(&event);
         match event["type"].as_str() {
             Some("rate_limit_event") => progress.limits(crate::models::reserve::claude(&event)),
             Some("system") if event["subtype"] == "init" => {

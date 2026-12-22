@@ -22,9 +22,11 @@ use std::{
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
+mod compact;
 mod input;
 mod inspection;
 mod research;
+pub(super) use compact::compact;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
     process::harness(
@@ -405,6 +407,7 @@ async fn run(
     if let Some(effort) = &job.effort {
         params["config"]["model_reasoning_effort"] = json!(effort);
     }
+    super::context::codex_config(&mut params);
     let method = if let Some(id) = job.session {
         // Codex persists the tool definitions with the native thread.
         // thread/resume accepts no dynamicTools override.
@@ -742,6 +745,7 @@ async fn listen(
         {
             continue;
         }
+        progress.codex_context(&frame);
         let item = &params["item"];
         match frame["method"].as_str().unwrap_or_default() {
             "serverRequest/resolved"

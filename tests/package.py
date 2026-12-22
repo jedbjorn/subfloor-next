@@ -219,7 +219,7 @@ def verify(archive, args):
                            ["--planner-records", "--planner-browser"], ["--report", "--report-ui"],
                            ["--retries", "--browser"], ["--thinking"], ["--converter"], ["--converter-ui"],
                            ["--legacy"], ["--legacy-ui"], ["--starters"], ["--families"], ["--families-ui"],
-                           ["--check-in"], ["--check-in-ui"], ["--vault"], ["--vault-ui"], ["--research-ui"], ["--research-views"],
+                           ["--check-in"], ["--check-in-ui"], ["--compaction"], ["--compaction-ui"], ["--vault"], ["--vault-ui"], ["--research-ui"], ["--research-views"],
                            ["--role-handoff-ui"],
                            ["--units"], ["--units-ui"], ["--git-handoff"], ["--git-handoff-ui"],
                            ["--fleet"], ["--fleet-ui"], ["--media"], ["--outputs"], ["--outputs-ui"],

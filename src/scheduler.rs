@@ -9,7 +9,8 @@
 //!   the chat's previous seat (Solo: one turn in the project at a time);
 //! - per CLI: at most 2 turns of one provider, so one signed-in account is
 //!   not drained by several turns at once;
-//! - one turn per chat, as the `one_active_turn` index already holds;
+//! - one turn per chat, as the `one_active_turn` index already holds; a
+//!   chat's compaction counts as its turn (`crate::compaction`);
 //! - none of a CLI's turns while that CLI is being updated.
 //!
 //! A person's turn (Ask, a chat Build, ADM, DevOps) goes first, then sprint
@@ -436,7 +437,11 @@ async fn pass(
     let rows = sqlx::query_as::<_, Row>(SNAPSHOT)
         .fetch_all(&app.db)
         .await?;
-    if !rows.iter().any(|r| r.status == "queued") {
+    // A compaction runs on its chat's session like a turn (`crate::compaction`).
+    let compactions = crate::compaction::admissions(app).await?;
+    if !rows.iter().any(|r| r.status == "queued")
+        && !compactions.iter().any(|c| c.status == "queued")
+    {
         return Ok(());
     }
     let projects: Vec<Uuid> = rows.iter().filter_map(|r| r.project_id).collect();
@@ -523,12 +528,59 @@ async fn pass(
             });
         }
     }
+    let mut compacting = HashSet::new();
+    for c in compactions {
+        // The operator's own Compact and the between-turn backstop go with a
+        // person's turns; an idle compaction is background work.
+        let class = if c.cause == "idle" {
+            Class::Upkeep
+        } else {
+            Class::Interactive
+        };
+        if c.status == "running" {
+            running.push(Running {
+                project: c.project_id,
+                conversation: c.conversation_id,
+                role: c.role,
+                lane: None,
+                provider: c.provider,
+                class,
+            });
+        } else {
+            compacting.insert(c.id);
+            queued.push(Queued {
+                id: c.id,
+                created: c.created,
+                project: c.project_id,
+                solo: c.mode == "solo",
+                conversation: c.conversation_id,
+                role: c.role,
+                seats: None,
+                previous: None,
+                provider: c.provider,
+                class,
+            });
+        }
+    }
     let mut decision = admit(&limits, &running, &queued);
     decision.held.extend(paused);
     let mut changed = false;
     for (id, lane) in decision.admit {
         if *shutdown.borrow() {
             break;
+        }
+        if compacting.contains(&id) {
+            if crate::compaction::claim(app, id).await? {
+                changed = true;
+                let app = app.clone();
+                let stop = shutdown.clone();
+                tasks.spawn(async move {
+                    crate::compaction::execute(&app, id, stop).await;
+                    app.changed();
+                    wake();
+                });
+            }
+            continue;
         }
         let Some(claimed) = crate::progress::claim(app, id, lane).await? else {
             continue;
@@ -646,6 +698,12 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
                     break;
                 }
             }
+        }
+        // Compactions the host makes on its own: the backstop and idle chats.
+        match crate::compaction::sweep(&app).await {
+            Ok(true) => app.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Could not check chats for compaction: {error}"),
         }
         if let Err(e) = pass(&app, &mut tasks, &shutdown).await {
             eprintln!("Queue unavailable: {e}");

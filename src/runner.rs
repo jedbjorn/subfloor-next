@@ -18,6 +18,7 @@ mod claude;
 pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
 mod codex;
 pub(crate) mod confine;
+pub(crate) mod context;
 pub(crate) mod dev;
 mod documentation;
 pub(crate) mod drive;
@@ -197,6 +198,8 @@ struct Progress {
     seen: AtomicU64,
     /// The latest reset of a window this turn reported as fully used.
     reset: std::sync::atomic::AtomicI64,
+    /// The turn's context readings (`context`).
+    context: std::sync::Mutex<crate::compaction::Reading>,
     /// The run this step belongs to, for exposure findings from any task.
     scope: detect::Scope,
 }
@@ -210,6 +213,7 @@ impl Progress {
             started: tokio::time::Instant::now(),
             seen: AtomicU64::new(0),
             reset: std::sync::atomic::AtomicI64::new(0),
+            context: Default::default(),
             scope: detect::current(),
         }
     }
@@ -446,6 +450,10 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         _ => bail!("Unknown provider"),
     };
     reply.telemetry.peak_rss(peak.kb());
+    reply.telemetry.context = progress.take_context();
+    if let Some(window) = reply.telemetry.context.window {
+        crate::compaction::learn(&job.provider, job.model.as_deref(), window);
+    }
     progress.exposure("answer", Direction::Model, "", &reply.answer);
     Ok(Outcome {
         review_read: reply.review_read,

@@ -83,6 +83,8 @@ pub struct Handoff {
     pub skills_loaded: bool,
     pub stats: Value,
     pub budget: i32,
+    /// The resumed session was compacted since its last reply.
+    pub compacted: bool,
 }
 
 pub(crate) async fn replay(
@@ -139,8 +141,8 @@ pub async fn prepare(
         .as_ref()
         .filter(|p| !switched && p.scope_matches && p.answered)
         .and_then(|p| p.session_id);
-    let budget=sqlx::query_scalar::<_,i32>("SELECT history_kib*1024 FROM operators o JOIN conversations c ON c.owner_login=o.login WHERE c.id=$1")
-        .bind(conversation).fetch_one(&app.db).await?;
+    // One fixed budget: a stored per-operator choice is no longer read.
+    let budget = crate::compaction::HISTORY_BYTES;
     let (mut text, mut stats) = if session.is_some() {
         // The native session remembers its proposal. The host committed
         // the actual outcome after the provider finished.
@@ -176,6 +178,7 @@ pub async fn prepare(
         && previous
             .as_ref()
             .is_some_and(|p| p.skills == skills && !p.native_compacted);
+    let compacted = session.is_some() && previous.as_ref().is_some_and(|p| p.native_compacted);
     if let Some(prior) = previous.filter(|_| switched) {
         text.push_str(&format!("Model switch from {} ({}) to {} ({}). Continue the same conversation. Only operator messages and final answers carry over from the chat.\n",
             prior.provider,prior.model.as_deref().unwrap_or("default"),provider,model.unwrap_or("default")));
@@ -183,9 +186,11 @@ pub async fn prepare(
     stats["resumed"] = json!(session.is_some());
     stats["switched"] = json!(switched);
     stats["native_compacted"] = json!(false);
+    stats["regrounded"] = json!(compacted);
     Ok(Handoff {
         stats,
         budget,
+        compacted,
         skills_loaded,
         session,
         text,

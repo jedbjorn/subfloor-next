@@ -30,6 +30,7 @@
   import { compact, fitChat } from './viewport.svelte'
   import { initialSelection, models, providers, type Selection, type Workload } from './models.svelte'
   import JobWake from './JobWake.svelte'
+  import ChatStatus from './ChatStatus.svelte'
   import { Button, Segmented } from './lib/ui'
 
   let sprint = $state<{ feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
@@ -387,6 +388,7 @@
 
 <div class="composer" hidden={!!ws.question}>
   <div class="inner">
+    {#if ws.thread}<ChatStatus cid={ws.thread.id} version={ws.data} newChat={() => ws.newChat(ws.role)}/>{/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>

@@ -436,6 +436,9 @@ pub struct Telemetry {
     reasoning: Option<i64>,
     last_total: Option<i64>,
     peak_rss_kb: Option<i64>,
+    cache_write: Option<i64>,
+    /// The turn's context readings, kept for the chat (`crate::compaction`).
+    pub(crate) context: crate::compaction::Reading,
 }
 
 impl Telemetry {
@@ -495,6 +498,7 @@ impl Telemetry {
         add(&mut self.cached, "cachedInputTokens");
         add(&mut self.output, "outputTokens");
         add(&mut self.reasoning, "reasoningOutputTokens");
+        add(&mut self.cache_write, "cacheWriteInputTokens");
     }
     pub fn observe_claude(&mut self, event: &Value) {
         if event["type"] != "result" {
@@ -517,8 +521,79 @@ impl Telemetry {
         let count = |key: &str| event["usage"][key].as_i64().filter(|n| *n >= 0);
         self.input = count("input_tokens");
         self.cached = count("cache_read_input_tokens");
+        self.cache_write = count("cache_creation_input_tokens");
         self.output = count("output_tokens");
     }
+
+    /// What a host-issued compaction spent, in this table's terms.
+    pub(crate) fn compaction(usage: &Value) -> Self {
+        let count = |key: &str| usage[key].as_i64().filter(|n| *n >= 0);
+        Self {
+            input: count("input"),
+            cached: count("cached"),
+            cache_write: count("cache_write"),
+            output: count("output"),
+            ..Self::default()
+        }
+    }
+
+    /// Input, cache reads, cache writes and output, for the compaction record.
+    pub(crate) fn spent(&self) -> [Option<i64>; 4] {
+        [self.input, self.cached, self.cache_write, self.output]
+    }
+}
+
+// After a turn's usage row: the chat's context reading, the model's window,
+// the reply's size label and any compaction the harness made by itself. Only
+// for a chat's own turn: the `lead` step with no route of its own.
+macro_rules! context_sql {
+    () => {
+        "turn AS (
+    SELECT r.id,r.conversation_id,r.provider,coalesce(r.model,'') AS model FROM runs r
+    WHERE r.id=$1 AND $8::text='lead' AND $9::jsonb IS NULL AND EXISTS(SELECT FROM usage)
+), context AS (
+    INSERT INTO chat_context(conversation_id,provider,model,context_tokens,cached_tokens,cache_write_tokens,
+        context_window,measured_at,model_activity_at)
+    SELECT conversation_id,provider,model,$12::bigint,$13::bigint,$14::bigint,$15::bigint,
+        CASE WHEN $12::bigint IS NOT NULL THEN now() END,now() FROM turn
+    ON CONFLICT (conversation_id) DO UPDATE SET provider=EXCLUDED.provider,model=EXCLUDED.model,
+        context_tokens=EXCLUDED.context_tokens,cached_tokens=EXCLUDED.cached_tokens,
+        cache_write_tokens=EXCLUDED.cache_write_tokens,measured_at=EXCLUDED.measured_at,
+        model_activity_at=EXCLUDED.model_activity_at,
+        context_window=coalesce(EXCLUDED.context_window,CASE WHEN chat_context.provider=EXCLUDED.provider
+            AND chat_context.model=EXCLUDED.model THEN chat_context.context_window END)
+    RETURNING 1
+), windows AS (
+    INSERT INTO context_windows(provider,model,context_window)
+    SELECT provider,model,$15::bigint FROM turn WHERE $15::bigint IS NOT NULL
+    ON CONFLICT (provider,model) DO UPDATE SET context_window=EXCLUDED.context_window,seen_at=now()
+    RETURNING 1
+), label AS (
+    UPDATE runs SET context_stats=coalesce(context_stats,'{}'::jsonb)
+        || jsonb_strip_nulls(jsonb_build_object('context_tokens',$12::bigint,'context_window',$15::bigint))
+    WHERE id IN (SELECT id FROM turn) AND $12::bigint IS NOT NULL RETURNING 1
+), harness AS (
+    INSERT INTO chat_compactions(conversation_id,cause,status,provider,model,run_id,tokens_before,tokens_after,
+        started_at,finished_at)
+    SELECT t.conversation_id,'automatic','done',t.provider,t.model,t.id,c.before,c.after,now(),now()
+    FROM turn t,jsonb_to_recordset($16::jsonb) AS c(before bigint,after bigint)
+    RETURNING 1
+) SELECT 1"
+    };
+}
+
+fn context_binds<'q>(
+    query: sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments>,
+    data: &'q Telemetry,
+) -> sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments> {
+    let c = &data.context;
+    query
+        .bind(data.cache_write)
+        .bind(c.context)
+        .bind(c.cached)
+        .bind(c.cache_write)
+        .bind(c.window)
+        .bind(sqlx::types::Json(&c.compactions))
 }
 
 pub async fn record(
@@ -534,8 +609,8 @@ pub async fn record(
 /// Server DevOps calls its lead once per step of a request: one usage row
 /// for the turn, adding each step's tokens.
 pub(crate) async fn record_more(app: &App, id: Uuid, data: &Telemetry) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,peak_rss_kb)
-        VALUES($1,$2,$3,$4,$5,$6,$7,'lead',$8) ON CONFLICT (run_id,step) DO UPDATE SET
+    let query = sqlx::query(concat!("WITH usage AS (INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,peak_rss_kb,cache_write_input_tokens)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'lead',$10,$11) ON CONFLICT (run_id,step) DO UPDATE SET
         input_tokens=CASE WHEN model_usage.input_tokens IS NULL AND EXCLUDED.input_tokens IS NULL THEN NULL
             ELSE coalesce(model_usage.input_tokens,0)+coalesce(EXCLUDED.input_tokens,0) END,
         cached_input_tokens=CASE WHEN model_usage.cached_input_tokens IS NULL AND EXCLUDED.cached_input_tokens IS NULL THEN NULL
@@ -544,10 +619,13 @@ pub(crate) async fn record_more(app: &App, id: Uuid, data: &Telemetry) -> sqlx::
             ELSE coalesce(model_usage.output_tokens,0)+coalesce(EXCLUDED.output_tokens,0) END,
         reasoning_output_tokens=CASE WHEN model_usage.reasoning_output_tokens IS NULL AND EXCLUDED.reasoning_output_tokens IS NULL THEN NULL
             ELSE coalesce(model_usage.reasoning_output_tokens,0)+coalesce(EXCLUDED.reasoning_output_tokens,0) END,
-        peak_rss_kb=greatest(model_usage.peak_rss_kb,EXCLUDED.peak_rss_kb)")
+        cache_write_input_tokens=CASE WHEN model_usage.cache_write_input_tokens IS NULL AND EXCLUDED.cache_write_input_tokens IS NULL THEN NULL
+            ELSE coalesce(model_usage.cache_write_input_tokens,0)+coalesce(EXCLUDED.cache_write_input_tokens,0) END,
+        peak_rss_kb=greatest(model_usage.peak_rss_kb,EXCLUDED.peak_rss_kb) RETURNING 1), ", context_sql!()))
         .bind(id).bind(&data.model).bind(&data.effort)
-        .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(data.peak_rss_kb)
-        .execute(&app.db).await?;
+        .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning)
+        .bind("lead").bind(None::<Value>).bind(data.peak_rss_kb);
+    context_binds(query, data).execute(&app.db).await?;
     Ok(())
 }
 
@@ -558,12 +636,12 @@ pub(crate) async fn record_in<'e>(
     step: &str,
     route: Option<Value>,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route,peak_rss_kb)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (run_id,step) DO NOTHING")
+    let query = sqlx::query(concat!("WITH usage AS (INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route,peak_rss_kb,cache_write_input_tokens)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (run_id,step) DO NOTHING RETURNING 1), ", context_sql!()))
         .bind(id).bind(&data.model).bind(&data.effort)
         .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(step).bind(route)
-        .bind(data.peak_rss_kb)
-        .execute(db).await?;
+        .bind(data.peak_rss_kb);
+    context_binds(query, data).execute(db).await?;
     Ok(())
 }
 

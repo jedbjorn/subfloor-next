@@ -38,7 +38,7 @@ export async function contextIntegrity(browser, page, url, fixture) {
   await page.getByRole('alert').filter({ hasText: 'unavailable' }).waitFor()
   await page.locator('#workspace-home').click()
   await button('Global settings').click()
-  await page.getByLabel('History budget', { exact: true }).waitFor()
+  await page.locator('.history-settings').getByText(/up to 256 KB/).waitFor()
   assert(!page.url().includes(wrong) && !page.url().includes(outputs.image))
   await button('Back to project').click()
   await page.getByLabel('Filter by role').waitFor()

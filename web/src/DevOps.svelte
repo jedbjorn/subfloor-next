@@ -22,6 +22,7 @@
   import Cancel from './Cancel.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
+  import ChatStatus from './ChatStatus.svelte'
   import Stack from './Stack.svelte'
   import Thinking from './Thinking.svelte'
   import RoleMessage from './RoleMessage.svelte'
@@ -200,6 +201,7 @@
     </div>
 
     <div class="composer inner">
+      {#if current}<ChatStatus cid={current} version={ops.page}/>{/if}
       {#if retry}
         <div class="note warn row wrap" role="alert">
           Delivery unconfirmed. Discarding won’t cancel queued work.

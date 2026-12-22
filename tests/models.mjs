@@ -68,27 +68,15 @@ export async function models(page, shot) {
     await navigation.getByRole('button', { name: 'Global settings', exact: true }).click()
     await navigation.waitFor({ state: 'hidden' })
     assert.equal(await page.getByRole('navigation', { name: 'Workspace' }).count(), 0)
-    const budget = page.getByRole('combobox', { name: 'History budget', exact: true })
-    await budget.waitFor()
-    const original = await budget.inputValue()
-    assert.equal(original, '256')
-    async function setBudget(value) {
-      const update = page.waitForResponse(r => r.url().endsWith('/api/preferences') && r.request().method() === 'POST')
-      await budget.selectOption(value)
-      const response = await update
-      assert(response.ok())
-      assert.deepEqual(response.request().postDataJSON(), { history_kib: Number(value) })
-      await page.waitForFunction(() => !document.querySelector('[aria-label="History budget"]').disabled)
-      assert.equal(await budget.inputValue(), value)
-    }
-    await setBudget('128')
+    // The history budget is fixed: Settings states it, with nothing to choose.
+    const history = page.locator('.history-settings')
+    await history.getByText(/up to 256 KB/).waitFor()
+    assert.equal(await page.getByLabel('History budget', { exact: true }).count(), 0)
     await button('Back to project').click()
     await message.waitFor()
     assert.equal(await message.inputValue(), draft)
     await button('Settings').click()
-    await budget.waitFor()
-    assert.equal(await budget.inputValue(), '128')
-    await setBudget(original)
+    await history.waitFor()
     await button('Chats').click()
     assert.equal(await message.inputValue(), draft)
     await button('Edit presets').click()
@@ -136,7 +124,7 @@ export async function models(page, shot) {
     assert.equal(await message.inputValue(), draft)
     await message.fill('')
     assert.deepEqual(forbidden, [])
-    console.log('✓ Usage, history budget, project presets at launch, lead override, draft and chat permissions')
+    console.log('✓ Usage, fixed history budget, project presets at launch, lead override, draft and chat permissions')
   } finally {
     page.off('request', monitor)
   }
