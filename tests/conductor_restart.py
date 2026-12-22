@@ -146,6 +146,9 @@ def exercise(h, project):
     row = current(reviewed)
     assert row["status"] == "running" and len(row["delivery"]["rounds"]) == 1, row["delivery"]
     assert steps(reviewed) == "develop:complete:0,check:complete:0,review:running:1", steps(reviewed)
+    # Check in lists the work once, with the seat of the step it runs.
+    listed = [i for i in request("check-in")["active"] if i["conversation_id"] == reviewed["conversation_id"]]
+    assert [(i["id"], i["role"]) for i in listed] == [(reviewed["id"], "REV")], listed
     release("rv", claude_holds)
     done = wait(reviewed, "verified", timeout=90)
     assert len(done["delivery"]["rounds"]) == 1 and usage(done) == "lead,review", usage(done)
