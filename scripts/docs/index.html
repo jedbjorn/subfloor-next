@@ -109,6 +109,7 @@
               <div class="round" id="run-r1">
                 <div class="rh"><b>Round 1 · Original</b><span class="fact" id="run-c1">{{st:check}}Check passed</span><span class="tree">4be19a02</span></div>
                 <code class="sh">$ python3 -m pytest -q</code>
+                <p class="who"><span><span class="code">DEV</span> Codex · gpt-5.4</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
                 <div class="verdict" id="run-v1">
                   <p class="vh">{{st:return:info}}<b>REV evidence · Changes requested</b></p>
                   <p><b>Medium</b> · A refund larger than the invoice takes the total below zero. Add the case to <code>test_totals.py</code>.</p>
@@ -116,10 +117,15 @@
               </div>
               <div class="round" id="run-r2">
                 <div class="rh"><b>Round 2 · Repair 1</b><span class="fact" id="run-c2">{{st:check}}Check passed</span><span class="tree">9f3c07d1</span></div>
+                <p class="who"><span><span class="code">DEV</span> Codex · gpt-5.4</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
                 <div class="verdict" id="run-v2">
                   <p class="vh">{{st:check}}<b>REV evidence · Approved</b></p>
                   <p>Totals stop at zero and the new case is covered. The saved dev check passed for this tree.</p>
                 </div>
+              </div>
+              <div class="round" id="run-end">
+                <div class="rh"><b>PLN conclusion</b><span class="fact">{{st:check}}Docs written, spec frozen</span></div>
+                <p class="links"><span class="lnk">Open report</span><span class="lnk">Project docs</span><span class="lnk">Frozen spec</span></p>
               </div>
             </div>
           </div>
@@ -139,10 +145,10 @@
         <p class="label">The floor <span>what you see</span></p>
         <h3>The project is the memory.</h3>
         <p>Roadmap, specs, decisions and flags live in the project, and every role reads and updates them. Decide something in chat: one tap files it. An optional model learns when to stop asking, with Undo.</p>
-        <div class="piece receipt" role="img" aria-label="Under a reply: Records changed. Noted Decision 9, Totals never go below zero, with Undo. Opened Flag 3.">
+        <div class="piece receipt" role="img" aria-label="Under a reply: Records changed. Noted Decision 9, Totals stop at zero, with Undo. Opened Flag 3.">
           <p class="ph">{{st:records:info}}<b>Records changed</b></p>
-          <p><span class="v">Noted</span> <span class="lnk">Decision #9 · Totals never go below zero</span> <span class="lnk undo">Undo</span></p>
-          <p><span class="v">Opened</span> <span class="lnk">Flag #3 · Rounding differs on imported invoices</span></p>
+          <p><span class="v">Noted</span> <span class="lnk">Decision #9 · Totals stop at zero</span> <span class="lnk undo">Undo</span></p>
+          <p><span class="v">Opened</span> <span class="lnk">Flag #3 · Rounding on imported invoices</span></p>
         </div>
       </article>
       <article class="layer">
@@ -163,9 +169,8 @@
         <h3>Agents never hold your keys.</h3>
         <p>Keys sit in a sealed vault; OpenCode gets a one-run stand-in. Agents have no SSH: they name a machine and a command, and the server runs it. Sign-ins stay yours to type.</p>
         <div class="piece vault" role="img" aria-label="A vault entry: Anthropic, integrated, shown only by its last four characters. Key works.">
-          <div><b>Anthropic</b><p>Anthropic · Integrated · ••7c1e</p></div>
-          <span class="fact">{{st:check}}Key works</span>
-          <span class="pill pill--sm">Rotate</span>
+          <b>Anthropic</b><span class="pill pill--sm">Rotate</span>
+          <span>Anthropic · Integrated · ••7c1e</span><span class="fact">{{st:check}}Key works</span>
         </div>
       </article>
     </div>

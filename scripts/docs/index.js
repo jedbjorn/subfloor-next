@@ -64,7 +64,7 @@
   var rows = [].slice.call(id('run-steps').children)
   var bars = [].slice.call(id('run-bar').children)
   var beats = [].slice.call(document.querySelectorAll('.beat'))
-  var parts = { r1: id('run-r1'), c1: id('run-c1'), v1: id('run-v1'), r2: id('run-r2'), c2: id('run-c2'), v2: id('run-v2') }
+  var parts = { r1: id('run-r1'), c1: id('run-c1'), v1: id('run-v1'), r2: id('run-r2'), c2: id('run-c2'), v2: id('run-v2'), end: id('run-end') }
   var took = rows.map(function (row) { return row.lastElementChild.textContent })
   var nowLine = id('run-now'), play = id('play')
   var check = 'The server is running your check'
@@ -77,7 +77,7 @@
     { who: '', say: check, on: 'r1 c1 v1 r2', beat: 3, time: '5m 07s elapsed', hold: 1500 },
     { who: 'REV', say: 'is reading the repair', on: 'r1 c1 v1 r2 c2', beat: 3, time: '5m 26s elapsed', hold: 2000 },
     { who: 'PLN', say: 'is writing it up', on: 'r1 c1 v1 r2 c2 v2', beat: -1, time: '6m 13s elapsed', hold: 1700 },
-    { who: '', say: 'Sprint concluded', on: 'r1 c1 v1 r2 c2 v2', beat: -1, time: id('run-time').textContent },
+    { who: '', say: 'Sprint concluded', on: 'r1 c1 v1 r2 c2 v2 end', beat: -1, time: id('run-time').textContent },
   ]
   var last = states.length - 1
   var at = last, timer = 0, playing = false
@@ -143,8 +143,9 @@
       if (!entries[entries.length - 1].isIntersecting) return
       seenRun.disconnect()
       if (!touched) start(0)
-    }, { threshold: 0.6 })
-    seenRun.observe(id('win'))
+    }, { threshold: 1, rootMargin: '0px 0px -35% 0px' })
+    // The progress line, a third of the way up the screen: the sprint is then in view on any size.
+    seenRun.observe(id('run-bar'))
     document.addEventListener('visibilitychange', function () { if (document.hidden && playing) stop() })
 
     // The three layers arrive as the mark does: two settle, the lit one lands a little off and squares up.
