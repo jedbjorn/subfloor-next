@@ -4,6 +4,8 @@ import type { Frontmatter } from './types';
 export interface FrontmatterResult {
 	frontmatter: Frontmatter;
 	body: string;
+	/** A front matter block was there but is not a YAML mapping, so it stays in the body. */
+	malformed?: boolean;
 }
 
 const FM_RE = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
@@ -17,9 +19,9 @@ export function extractFrontmatter(source: string): FrontmatterResult {
 	try {
 		data = yaml.load(match[1]) as Record<string, unknown>;
 	} catch {
-		return plain;
+		return { ...plain, malformed: true };
 	}
-	if (!data || typeof data !== 'object' || Array.isArray(data)) return plain;
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return { ...plain, malformed: true };
 	const body = source.slice(match[0].length);
 	const frontmatter: Frontmatter = {
 		title: typeof data.title === 'string' ? data.title : '',

@@ -439,9 +439,12 @@ pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) ->
     if !matches!(d.kind.as_str(), "spec" | "doc") {
         return Err(bad("Unknown document type."));
     }
-    validate(&d.body, 1024 * 1024)?;
     if d.body.trim().is_empty() {
         return Err(bad("Enter some Markdown."));
+    }
+    // Every saved document opens in MD Converter.
+    if let Some(reason) = crate::markdown::unreadable(d.body.as_bytes()) {
+        return Err(bad(reason));
     }
     let title = text(&d.title, 240)?;
     let id = if let Some(id) = d.id {
