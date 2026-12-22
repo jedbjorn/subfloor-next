@@ -38,11 +38,10 @@ pub fn installing(machine: Uuid) -> bool {
 struct Running(Uuid);
 impl Running {
     fn start(machine: Uuid) -> Option<Self> {
-        INSTALLING
-            .lock()
-            .expect("install registry")
-            .insert(machine)
-            .then_some(Self(machine))
+        let fresh = INSTALLING.lock().expect("install registry").insert(machine);
+        // Built only when it is ours: dropping one locks INSTALLING and ends
+        // the install.
+        fresh.then(|| Self(machine))
     }
 }
 impl Drop for Running {
@@ -669,5 +668,24 @@ pub async fn browsers_for_box(app: &App) -> Option<(browser::Prepared, PathBuf, 
             eprintln!("Component {} for a test box: {e:#}", c.id);
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a thread of its own: the fault this guards against hangs.
+    #[test]
+    fn a_second_install_is_refused_and_leaves_the_first_in_place() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let machine = Uuid::from_u128(0x5f);
+            let first = Running::start(machine);
+            let refused = Running::start(machine).is_none() && installing(machine);
+            drop(first);
+            let _ = done.send(refused && !installing(machine) && Running::start(machine).is_some());
+        });
+        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
 }

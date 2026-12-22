@@ -34,10 +34,10 @@ pub fn poke() {
 pub struct Claim(Uuid);
 impl Claim {
     pub fn take(machine: Uuid) -> Option<Self> {
-        BUSY.lock()
-            .expect("box claims")
-            .insert(machine)
-            .then_some(Self(machine))
+        let fresh = BUSY.lock().expect("box claims").insert(machine);
+        // Built only when it is ours: dropping a claim locks BUSY and frees
+        // the box.
+        fresh.then(|| Self(machine))
     }
 }
 impl Drop for Claim {
@@ -825,5 +825,24 @@ pub async fn heartbeat(app: &App, run: Uuid) {
     .await;
     if let Err(e) = result {
         eprintln!("Could not renew a test box lease: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a thread of its own: the fault this guards against hangs.
+    #[test]
+    fn a_second_claim_is_refused_and_leaves_the_first_in_place() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let machine = Uuid::from_u128(0x5f);
+            let first = Claim::take(machine);
+            let refused = Claim::take(machine).is_none() && busy(machine);
+            drop(first);
+            let _ = done.send(refused && !busy(machine) && Claim::take(machine).is_some());
+        });
+        assert_eq!(wait.recv_timeout(Duration::from_secs(5)), Ok(true));
     }
 }
