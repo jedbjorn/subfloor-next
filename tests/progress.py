@@ -182,12 +182,12 @@ def check(request, sql, wait, during, root, user, cli):
     assert not stopped["initial"]["actual_seconds"]
     assert held["id"] not in json.dumps(report())
 
-    follow = launch("queue background two commands", wake_on_jobs=True)
+    follow = launch("queue background two commands slowly", wake_on_jobs=True)
     parent = wait(follow, "verified")
     assert phases(parent)[-2:] == ["jobs", "followup"]
     assert parent["timing"]["steps"][-2]["state"] == "active"
     assert parent["timing"]["steps"][-1]["state"] == "pending"
-    for _ in range(120):
+    for _ in range(300):
         parent = detail(follow)
         if parent["job_followup"] and parent["job_followup"]["status"] == "verified":
             break

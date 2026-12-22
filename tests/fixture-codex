@@ -696,7 +696,7 @@ else:
         return json.loads(subprocess.check_output(["sc","job",args[0],"--json",*args[1:]],text=True))
     if "queue background" in request:
         assert not job("list")["jobs"]
-        duration="30" if "long command" in request else "2"
+        duration="30" if "long command" in request else "10" if "slowly" in request else "2"
         script="grep 'a + b' calculator.py && echo 'calculation started' && echo 'changed by job' >calculator.py && sleep "+duration+" && echo 'calculation finished'"
         first=job("start","--label","Calculation test","--","sh","-ec",script)
         assert job("status",str(first["id"]))["id"]==first["id"]

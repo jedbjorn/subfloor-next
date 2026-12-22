@@ -334,7 +334,7 @@ fn request(m: &Material) -> Value {
             "instructions": "In `chat`, did the person put off what `submission.decision` rules, or intend it for a later version?",
             "criteria": {
                 "true": "They put it off, or speak of what they intend for a later version, phase or time that has not come. It should be known, and not built yet.",
-                "false": "It is settled now: it already holds, or it is to be built as part of the present work or plan. Doing one piece of work after another is an order of work, not putting it off."}},
+                "false": "It is settled now: it already holds, or it is to be built as part of the present work or plan. Doing it next, or in a follow-up sprint or pull request, is an order of work, not putting it off. Or only part of what it rules is put off."}},
         "stream": {"type": "choice",
             "instructions": "Which stream of the project's work does `submission.decision` belong to?",
             "criteria": stream},
