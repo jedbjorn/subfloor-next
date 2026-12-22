@@ -33,7 +33,7 @@ type Tx<'a> = Transaction<'a, Postgres>;
 /// What a shell reads about decisions, beside the other records.
 macro_rules! decision_guidance {
     () => {
-        "When the person settles something lasting, a direction, scope, date, commitment or standing preference, submit it with their words (record_decision). Not a corrected fact, a one-off or your own choice."
+        "When the person settles how the app or the team will work, what it can do, how its users are expected to behave, or a standing rule, scope or date, submit it with their words (record_decision): one decision in one clear sentence, then the reason. What they put off counts too: say it is for later and what they intend. If they end on a question it is still open; submit it once they settle it. Not orders for this chat, a corrected fact or your own choice."
     };
 }
 pub(crate) use decision_guidance;
