@@ -51,7 +51,7 @@ type State = {
 }
 type Preferences = {
   profile:string, style:string, theme:'Light'|'Dark'|'System', history_kib:64|128|256|512,
-  converter_profile:'doc'|'deck', converter_style:string, converter_direct:boolean
+  converter_profile:'doc'|'deck', converter_style:string
 }
 type Run = {
   id:string, request_id:string|null, conversation_id:string, kind:Kind, feature_id:string|null,
@@ -437,7 +437,7 @@ The local owner's project entry in `GET /maintenance` includes `notify:{revision
 
 Use `POST /outputs/{id}/keep` with `{"keep":true}` for a live, finished, non-drive output. To release it, set `keep` to false and supply the exact saved `kept_at`. Beyond the original deadline, first confirm with the operator that release immediately removes the file. Only then include `confirm_expired:true`. A deadline crossed in transit returns 409 and keeps the file. Success returns updated output metadata. Missing or inaccessible files return 404, expired files cannot be recovered (410) and conflicting state or quota returns 409.
 
-`POST /markdown/views` accepts exactly `{document_id,revision}` for a shared document or `{output_id}` for a private Markdown output. Returns `{id,text}` from a private temporary `.md` handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. `POST /markdown/views/{id}/close {}` releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user `converter_profile`, `converter_style` and `converter_direct`. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are `editorial`, `bauhaus`, `terminal`, `atelier`, `dossier`, `risograph`, `almanac`, `neongrid`, `manuscript`, `expose`, `drafting`, `canopy`, `sorbet`, `riviera`.
+`POST /markdown/views` accepts exactly `{document_id,revision}` for a shared document or `{output_id}` for a private Markdown output. Returns `{id,text}` from a private temporary `.md` handoff. Maximum 1 MiB, eight opens per member and 32 across the server. Uses usual 400/404/409/410/413/429 errors for invalid, unavailable, stale, expired, large or too many views. `POST /markdown/views/{id}/close {}` releases a view. Reclaim abandoned files after up to ten minutes plus maintenance cadence, also on restart, lost access or underlying source expiry. The local converter uses per-user `converter_profile` and `converter_style`. `POST /preferences` ignores the retired `converter_direct` field: Markdown always opens in the converter. The handoff refuses empty, non-UTF-8 or NUL-containing Markdown, and saving a document refuses the same with the reason. Its Document and Deck options read the original Markdown as locally bundled sanitized fragments without external content fetches. Fourteen style IDs are `editorial`, `bauhaus`, `terminal`, `atelier`, `dossier`, `risograph`, `almanac`, `neongrid`, `manuscript`, `expose`, `drafting`, `canopy`, `sorbet`, `riviera`.
 
 ## Background jobs
 

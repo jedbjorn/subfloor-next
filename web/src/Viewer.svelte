@@ -8,11 +8,13 @@
   import FileWarning from '@lucide/svelte/icons/file-warning'
   import Dialog from './Dialog.svelte'
   import MarkdownReader from './MarkdownReader.svelte'
+  import InstructionText from './InstructionText.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
   import type { Output } from './api'
   import { unavailable } from './output'
+  import { instructionFile } from './instructions'
   import OutputRetention from './OutputRetention.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { Button } from './lib/ui'
@@ -22,7 +24,9 @@
   let ready = $state(false)
   let text = $state('')
   let zoom = $state(1)
-  let converter = $state(untrack(() => output?.kind === 'markdown' && ws.data!.preferences.converter_direct))
+  // Markdown always opens in MD Converter, except instructions an agent reads from disk.
+  let instructions = $derived(output?.kind === 'markdown' && instructionFile(output.name))
+  let converter = $state(untrack(() => output?.kind === 'markdown' && !instructions))
   let expired = $derived(output && unavailable(output))
   function close() { ws.closeOutput() }
   function failed() { error = 'This output is unavailable or cannot be displayed.' }
@@ -72,7 +76,7 @@
           <button class="icon" title="Fit image" aria-label="Fit image" onclick={() => zoom = 1}><Maximize size={16}/></button>
           <button class="icon" title="Zoom in" aria-label="Zoom in" disabled={zoom >= 5} onclick={() => zoom += .25}><ZoomIn size={17}/></button>
         {/if}
-        {#if output.kind === 'markdown'}
+        {#if output.kind === 'markdown' && !instructions}
           <OpenConverter onclick={() => converter = true}/>
           <SaveToDocs {text} title={output.name.replace(/\.(md|markdown)$/i, '')}/>
         {/if}
@@ -97,6 +101,8 @@
       <video src={output.url} preload="metadata" controls playsinline onerror={failed}></video>
     {:else if output.kind === 'deck'}
       <iframe src={output.url} title={output.name} sandbox="allow-scripts" allowfullscreen></iframe>
+    {:else if instructions}
+      <div class="instructions"><InstructionText {text}/></div>
     {:else}
       <MarkdownReader {text} outputs={ws.outputGroup}/>
     {/if}
@@ -107,4 +113,5 @@
   video, iframe, .image { display: block; width: 100%; height: 100%; border: 0 }
   .image { overflow: auto; display: flex }
   img { object-fit: contain; margin: auto; flex: none }
+  .instructions { padding: var(--gutter) }
 </style>

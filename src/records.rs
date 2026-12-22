@@ -118,8 +118,8 @@ pub(crate) fn guidance(kind: &str, provider: &str) -> String {
         return String::new();
     }
     match kind {
-        "ask" => format!("{GUIDANCE}{ASK}"),
-        "build" | "sprint" => GUIDANCE.to_owned(),
+        "ask" => format!("{GUIDANCE}{}{ASK}", crate::markdown::GUIDANCE),
+        "build" | "sprint" => format!("{GUIDANCE}{}", crate::markdown::GUIDANCE),
         _ => String::new(),
     }
 }
@@ -127,7 +127,7 @@ pub(crate) fn guidance(kind: &str, provider: &str) -> String {
 /// The guidance for a delivery's DEV turns, which get the reading tool only.
 pub(crate) fn reading(provider: &str) -> String {
     if transport(provider) {
-        READ_GUIDANCE.to_owned()
+        format!("{READ_GUIDANCE}{}", crate::markdown::GUIDANCE)
     } else {
         String::new()
     }

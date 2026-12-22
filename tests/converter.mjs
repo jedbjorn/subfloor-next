@@ -83,11 +83,11 @@ export async function converter(page, url, data, shot) {
 
   const chat = url + '/?tab=chats&project=' + data.project + '&conversation=' + data.chat
   const notes = page.getByRole('link', {name: 'Read the notes', exact: true})
+  // Chat Markdown opens straight in MD Converter: no choice stored, the old one stored as off.
   await page.goto(chat)
   await notes.click()
-  await page.getByRole('dialog').locator('.reader').waitFor()
-  await open()
   await frame.locator('.tab-panel.active .stats').waitFor()
+  assert.equal(await page.getByRole('dialog').locator('.reader').count(), 0)
   await expectFiles(1)
   await inside('Attachments').click()
   await frame.getByText('Pixel', {exact:false}).first().waitFor()
@@ -98,12 +98,14 @@ export async function converter(page, url, data, shot) {
   await expectFiles(0)
 
   await page.goto(url + '/?tab=settings&project=' + data.project)
+  await select('Converter style').waitFor()
+  assert.equal(await page.getByRole('checkbox', {name:/Open Markdown files/}).count(), 0)
+  await capture('settings-dark')
   await select('App theme').selectOption('Light')
   await select('Preset profile').selectOption('deck')
   await select('Converter style').selectOption('riviera')
   await select('Profile').selectOption('Reading')
   await select('Style').selectOption('Sepia')
-  await page.getByRole('checkbox', {name:/Open Markdown files/}).check()
   await button('Save preferences').click()
   await page.getByText('Saved', {exact:true}).waitFor()
   await page.reload()
@@ -193,4 +195,42 @@ export async function converter(page, url, data, shot) {
   await expectFiles(0)
   assert.deepEqual(unexpected, [])
   console.log('✓ MD Converter, navigation, source isolation, files and preferences')
+  await marked(page, url, data, capture, frame, button)
+}
+
+// Markdown MD Converter refuses or converts differently is marked with one line and
+// still opens. Boot documents and skills read as plain text, never in the converter.
+async function marked(page, url, data, capture, frame, button) {
+  const chat = url + '/?tab=chats&project=' + data.project + '&conversation=' + data.marked + '&output='
+  const dialog = page.getByRole('dialog')
+  await page.setViewportSize({ width:1280, height:800 })
+  for (const theme of ['Light', 'Dark']) {
+    assert((await page.request.post(url + '/api/preferences', { data: { theme } })).ok())
+    const suffix = '-' + theme.toLowerCase()
+    await page.goto(chat + data.broken)
+    await dialog.getByRole('alert').getByText('MD Converter needs UTF-8 text without NUL bytes.').waitFor()
+    await capture('refused' + suffix)
+    await button('Back to preview').click()
+    await dialog.locator('.reader').waitFor()
+    await button('Close').click()
+
+    await page.goto(chat + data.fence)
+    await dialog.getByRole('note').getByText('A code fence never closes, so everything after it shows as code.').waitFor()
+    await frame.locator('.tab-panel.active code.language-js').waitFor()
+    await capture('marked' + suffix)
+    await button('Close').click()
+
+    await page.goto(chat + data.agents)
+    await dialog.locator('pre.instruction-text').getByText('# Agent rules', { exact: false }).waitFor()
+    assert.equal(await dialog.locator('iframe').count(), 0)
+    assert.equal(await button('Open in MD Converter').count(), 0)
+    await capture('instructions' + suffix)
+    await button('Close').click()
+
+    await page.goto(url + '/?tab=settings&settings=skills&project=' + data.project)
+    await page.getByText('$review-change', { exact: true }).click()
+    await page.locator('article').filter({ hasText: '$review-change' }).locator('pre.instruction-text').waitFor()
+    await capture('skill' + suffix)
+  }
+  console.log('✓ Refused and differently converted Markdown is marked and still opens; boot documents and skills read plain')
 }

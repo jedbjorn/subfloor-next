@@ -429,7 +429,7 @@ export interface State {
   effort: string
   preferences: {
     profile: string; style: string; theme: string; history_kib: number
-    converter_profile: Options['profile']; converter_style: Options['style']; converter_direct: boolean
+    converter_profile: Options['profile']; converter_style: Options['style']
   }
 }
 

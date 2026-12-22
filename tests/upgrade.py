@@ -168,8 +168,9 @@ def check(previous, candidate, base):
             else:
                 assert not other["presets"] and not snapshot["presets"]
             appearance={"profile":"Compact","style":"Sepia","theme":"Dark","history_kib":256}
-            converter={"converter_profile":"deck","converter_style":"canopy","converter_direct":True}
-            defaults={"converter_profile":"doc","converter_style":"dossier","converter_direct":False}
+            # The retired converter_direct is still sent by older clients and ignored.
+            converter={"converter_profile":"deck","converter_style":"canopy"}
+            defaults={"converter_profile":"doc","converter_style":"dossier"}
             assert snapshot["preferences"]==other["preferences"]=={**appearance,**(converter if i else defaults)}
             with opener.open(addr,timeout=10) as page:
                 html=page.read().decode()
@@ -177,7 +178,7 @@ def check(previous, candidate, base):
                 asset=re.search('src="(/assets/[^"]+\\.js)"',html)[1]
                 assert b"Roadmap" in opener.open(addr+asset.lstrip("/"),timeout=10).read()
             if i==0:
-                call("preferences",converter)
+                call("preferences",{**converter,"converter_direct":True})
                 call("preferences",{"profile":"Compact","style":"Sepia"})
                 call(f"projects/{p}/features",{"title":"New feature","status":"next"})
                 fresh=call("projects",{"path":str(base/"fresh"),"create":True})["id"]

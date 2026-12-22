@@ -6,7 +6,7 @@
   import { api, ApiError, type Output } from '../api'
   import { workspace as ws } from '../workspace.svelte'
   import { profiles, styles, type Options, type Source } from './options'
-  import { Button, Segmented } from '../lib/ui'
+  import { Button, Segmented, Status } from '../lib/ui'
 
   let { title, source, record, outputs = [], close, tools, preview, footer }: {
     title: string; source: Source; record?: string; outputs?: Output[]
@@ -21,6 +21,8 @@
   })
   let text = $state<string>()
   let error = $state('')
+  /** The first place this Markdown converts differently from how it was written. */
+  let problem = $state('')
   let lease: string | undefined
   let unmount: (() => void) | undefined
   let closed = false
@@ -81,7 +83,9 @@
       if (departed) release()
       const { show } = await import('./mount')
       if (closed) return
-      unmount = show(doc, options, view.text, title, outputs, close, id => ws.navigate({ output: id }))
+      const shown = show(doc, options, view.text, title, outputs, close, id => ws.navigate({ output: id }))
+      unmount = shown.unmount
+      problem = shown.problems[0] ?? ''
       text = view.text
     } catch (e) {
       release()
@@ -116,6 +120,7 @@
       </div>
     {:else}
       {#if text === undefined}<div class="empty" role="status">Opening in MD Converter…</div>{/if}
+      {#if problem}<p class="problem small" role="note"><Status state="warning" label={problem} size="dense" written/></p>{/if}
       {#key sandbox}
         <iframe title="MD Converter" sandbox={sandbox ? 'allow-same-origin' : undefined} bind:this={frame}
           class={{loading: text === undefined}}></iframe>
@@ -130,6 +135,7 @@
   .tools { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg) }
   h3 { margin-right: auto; font-size: 13px; font-weight: 500; color: var(--soft) }
   select { width: auto; min-width: 130px }
+  .problem { flex: none; padding: 7px 18px; border-bottom: 1px solid var(--line); background: var(--amber-wash) }
   iframe { flex: 1; min-height: 0; width: 100%; border: 0 }
   iframe.loading { visibility: hidden; flex: 0 }
   @media (max-width: 540px) {

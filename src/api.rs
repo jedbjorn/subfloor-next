@@ -205,8 +205,8 @@ pub async fn state(
     };
     let prefs = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,'history_kib',history_kib,
-           'converter_profile',converter_profile,'converter_style',converter_style,
-           'converter_direct',converter_direct) FROM operators WHERE login=$1",
+           'converter_profile',converter_profile,'converter_style',converter_style)
+         FROM operators WHERE login=$1",
     )
     .bind(&login)
     .fetch_one(db)
@@ -1310,7 +1310,9 @@ pub struct Prefs {
     history_kib: Option<i32>,
     converter_profile: Option<String>,
     converter_style: Option<String>,
-    converter_direct: Option<bool>,
+    // `converter_direct` is gone: Markdown always opens in MD Converter. An
+    // older client still sends it; serde ignores it with any unknown field,
+    // and the stored column is no longer read.
 }
 pub async fn preferences(
     State(app): State<App>,
@@ -1359,8 +1361,8 @@ pub async fn preferences(
     }
     sqlx::query("UPDATE operators SET profile=coalesce($2,profile),style=coalesce($3,style),
         theme=coalesce($4,theme),history_kib=coalesce($5,history_kib),
-        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style),
-        converter_direct=coalesce($8,converter_direct) WHERE login=$1")
+        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style)
+        WHERE login=$1")
         .bind(&login)
         .bind(p.profile)
         .bind(p.style)
@@ -1368,7 +1370,6 @@ pub async fn preferences(
         .bind(p.history_kib)
         .bind(p.converter_profile)
         .bind(p.converter_style)
-        .bind(p.converter_direct)
         .execute(&app.db)
         .await?;
     app.private_changed(&login);
