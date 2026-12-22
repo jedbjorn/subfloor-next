@@ -5,6 +5,8 @@
 //! answer never saw it. That input stays open while the command runs: when the
 //! host lets go of the connection, the script that started the command ends it
 //! and everything it started (`remote/run.sh`, `remote/run.ps1`).
+//! On Windows closed input never shows, so there the script watches the SSH
+//! session's own process instead.
 //!
 //! Output goes to an unlinked file, so a long build costs no memory and
 //! nothing on disk can be read around the scrubber.
