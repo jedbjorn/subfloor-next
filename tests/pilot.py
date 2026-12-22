@@ -4,13 +4,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import tempfile
 import uuid
 
 import defaults
 import integration as host
 import launcher
 import legacy_export
+import scratch
 
 
 def repository(path):
@@ -140,5 +140,5 @@ def pilot(home):
 if __name__ == "__main__":
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
         raise SystemExit("Cannot reap detached trial processes.")
-    with tempfile.TemporaryDirectory(prefix="sf-pilot-") as directory:
+    with scratch.folder("sf-pilot-") as directory:
         pilot(Path(directory))

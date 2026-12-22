@@ -9,10 +9,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import urllib.request
 
 import launcher
+import scratch
 
 
 def check(previous, candidate, base):
@@ -235,7 +235,7 @@ def check(previous, candidate, base):
 if __name__=="__main__":
     if not __debug__ or ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
         sys.exit("Run with assertions and Linux child process reaping available.")
-    with tempfile.TemporaryDirectory(prefix="sf-upgrade-") as tmp:
+    with scratch.folder("sf-upgrade-") as tmp:
         base=Path(tmp)
         previous=launcher.unpack(sys.argv[1],base/"previous")
         candidate=launcher.unpack(sys.argv[2],base/"candidate") if len(sys.argv)>2 else launcher.ROOT
