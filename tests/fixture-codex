@@ -443,6 +443,10 @@ if "RECORDS_" in request:
     sys.dont_write_bytecode = True
     import fixture_records
     lead_research += fixture_records.lead(session, turn, request, prompt)
+if "TEAM_TOOLS" in request:
+    sys.dont_write_bytecode = True
+    import fixture_teammates
+    lead_research += fixture_teammates.lead(session, turn, prompt)
 if "DECIDE_SUBMIT" in request:
     sys.dont_write_bytecode = True
     import fixture_decisions

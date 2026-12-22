@@ -1,6 +1,7 @@
 import type { ItemRef } from './references'
 import type { BotSource, Receipt } from './github'
 import type { Preset, Fallback, Lead } from './models.svelte'
+import type { TeamWork } from './teammates'
 import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
@@ -464,7 +465,10 @@ export interface Decision extends ItemRef, DecisionFiling {
   later: boolean
   body: string
   created_at: string
-  author: string
+  /** Who decided. Null for a project's sole member. */
+  author: string | null
+  /** The admin who accepted it, when that is someone else. */
+  accepted_by: string | null
   supersedes: string | null
   status: 'active' | 'proposed'
   /** From a v1 import that has not been undone. */
@@ -509,6 +513,8 @@ export interface State {
   linked_run: Run | null
   sprints: Run[]
   decisions: Decision[]
+  /** Teammates' open Builds and Sprints. */
+  team_work: TeamWork[]
   user: string
   is_owner: boolean
   /** Percent of a plan's usage that holds new work. */

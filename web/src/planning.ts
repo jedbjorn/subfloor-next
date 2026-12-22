@@ -8,8 +8,11 @@ export interface Stream {
   name: string
   purpose: string
   parent_id: string | null
+  changed_by?: string | null
 }
 interface Entry extends ItemRef {
+  /** Who changed it last, as shown. Null for a sole member and for older records. */
+  changed_by?: string | null
   updated_at: string
   revision: number
 }
@@ -18,6 +21,7 @@ export interface Feature extends Entry {
   criteria: string
   status: FeatureStatus
   stream_id: string | null
+  changed_at: string | null
   blockers: string[]
   decisions: string[]
   decision_refs: (ItemRef & { later?: true })[]

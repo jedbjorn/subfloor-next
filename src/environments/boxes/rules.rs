@@ -178,7 +178,8 @@ pub fn holder(viewer: Viewer, h: &Holder) -> Value {
     match viewer {
         Viewer::Owner => json!({"project":h.project_name,"role":h.role,"title":h.title,
             "login":h.login,"why":h.why,"minutes_left":h.minutes_left}),
-        Viewer::Project(p) if h.project == Some(p) => json!({"role":h.role,"title":h.title,
+        // A chat's title comes from its first prompt, which stays with its owner.
+        Viewer::Project(p) if h.project == Some(p) => json!({"role":h.role,
             "why":h.why,"minutes_left":h.minutes_left}),
         Viewer::Project(_) => json!({"other":true,"minutes_left":h.minutes_left}),
     }
@@ -304,7 +305,8 @@ mod tests {
         assert_eq!(owner["login"], "member@example.test");
         assert_eq!(owner["project"], "Calculator");
         let same = holder(Viewer::Project(mine), &h);
-        assert_eq!(same["title"], "Installer test");
+        assert_eq!(same["why"], "install on a clean box");
+        assert!(same.get("title").is_none());
         assert!(same.get("login").is_none() && same.get("project").is_none());
         let other = holder(Viewer::Project(Uuid::from_u128(2)), &h);
         assert_eq!(other, json!({"other":true,"minutes_left":12}));

@@ -219,7 +219,7 @@ def exercise(h, project, fresh):
     mine = box.owner()["box"]
     assert mine["state"] == "in_use" and mine["holder"]["role"] == "DEV" and mine["holder"]["login"] == "local"
     assert mine["holder"]["why"] == "install test on a clean box" and 25 <= mine["holder"]["minutes_left"] <= 30
-    assert box.view()["holder"]["title"] and "login" not in box.view()["holder"]
+    assert not {"title", "login"} & set(box.view()["holder"])
     waiter = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
                        VALUES ('{other}','local','Installer check','DEV') RETURNING id)
                      INSERT INTO runs(conversation_id,kind,prompt,status,started_at,dev,verify)

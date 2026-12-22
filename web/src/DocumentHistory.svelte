@@ -37,6 +37,7 @@
   <span class="row wrap small">
     <strong class="accent">v{item.revision}</strong>
     <time class="dim" datetime={item.updated_at}>{timestamp(item.updated_at, true)}</time>
+    {#if item.changed_by}<span class="dim">{item.changed_by}</span>{/if}
   </span>
   <strong>{reference(item, item.kind === 'spec' ? 'Spec' : 'Doc')}{item.retired ? ' · Retired' : ''}</strong>
   {#if item.feature_id || item.feature_ref}

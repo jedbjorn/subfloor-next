@@ -27,6 +27,7 @@ git_push_test = False
 boundary_test = False
 pr_watch_test = False
 merge_test = False
+teammates_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
@@ -1554,6 +1555,10 @@ def exercise(root):
         return request(url+"/runs",{"kind":kind,"prompt":prompt,**args})
     request(url,{**project,"mode":"solo"})
     request(url+"/runs",{"kind":"sprint","prompt":"should fail"},status=400)
+    if teammates_test:
+        import teammates
+        teammates.exercise(sys.modules[__name__], project, fresh)
+        return
     membership(url,pid)
     if "--project-metadata" in sys.argv:
         import project_metadata
@@ -2199,6 +2204,9 @@ if __name__=="__main__":
     vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views", "--exposure", "--decision-learning"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
+    teammates_test = "--teammates" in sys.argv or "--teammates-ui" in sys.argv
+    if teammates_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable teammates fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv
     event_test = "--event-intake" in sys.argv or "--event-intake-ui" in sys.argv
     maintenance_pr_test = "--maintenance-pr" in sys.argv or "--maintenance-pr-ui" in sys.argv
@@ -2257,7 +2265,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
+        isolated = setup_test or teammates_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")

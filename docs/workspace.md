@@ -94,6 +94,16 @@ A project is personal until you add another member. A project admin can invite a
 
 Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.
 
+### What teammates see
+
+- **Who decided.** Each decision names the person and the date, and the admin who accepted it when that was someone else. Decisions from a v1 import say **From v1**.
+- **Who changed a record last.** Features, specs, docs and flags show the person and the time, streams who added them, and a document's **History** names each revision. A change an agent made in someone's chat is theirs, such as **ana@example.com via PLN**. Records last changed before this was kept name nobody.
+- **What is in progress.** **Roadmap** lists teammates' open Builds, mini-sprints and sprints: the person, the linked feature, the stage and when it started. The feature shows them too. Work without a feature says only its kind.
+
+Agents read the same: who decided and when on every turn, who changed a record when they look it up, and teammates' open work when PLN or ADM starts to plan.
+
+Nobody sees a teammate's prompts, answers, chat titles or progress messages, and neither do their agents. A project with one member shows no names. Someone removed from the project sees none of this any more, and what they recorded keeps their name.
+
 ## Decisions and documents
 
 Use **Decisions** for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under **Roadmap → Edit feature**. A preference for one chat can stay in your request.
@@ -110,7 +120,7 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 ## What agents read and change
 
-Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. Other projects and other members' chats stay out of reach.
+Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. They read who decided or changed a record, and never another member's chat. Other projects stay out of reach.
 
 In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and submits the [decisions](#decisions-and-documents) you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.
 

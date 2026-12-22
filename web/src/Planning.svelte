@@ -81,6 +81,7 @@
             <button class="link" title="Open on Roadmap" onclick={() => ws.navigate({ tab: 'Roadmap' })}>{count}</button>
           {:else}{count}{/if}</span></h3>
         {#if stream.purpose}<p class="small dim">{stream.purpose}</p>{/if}
+        {#if stream.changed_by}<p class="small dim">Added by {stream.changed_by}</p>{/if}
         {#if children.length}
           <div class="row wrap descendants">
             <small class="dim">Summary</small>
