@@ -1,18 +1,20 @@
 <script lang="ts">
   import Markdown from './Markdown.svelte'
 
-  let { text }: { text: string } = $props()
-  const advice = 'Advice only · no operations ran\n\n'
+  // `receipt`: how much of the text the host wrote (UTF-16 units). The rest is the agent's answer.
+  let { text, receipt }: { text: string; receipt?: number } = $props()
+  // Answers saved before 0.4 began with this stamp and had no receipt length.
+  const stamp = 'Advice only · no operations ran\n\n'
+  let parts = $derived(typeof receipt === 'number'
+    ? { host: text.slice(0, receipt).trim(), answer: text.slice(receipt).trim() }
+    : text.startsWith(stamp) ? { host: '', answer: text.slice(stamp.length) } : { host: text, answer: '' })
 </script>
 
-{#if text.startsWith(advice)}
-  <strong class="small dim">Advice only · no operations ran</strong>
-  <Markdown text={text.slice(advice.length)}/>
-{:else}
-  <!-- Host receipts can contain operator-defined display names and check labels. -->
-  <div class="receipt">{text}</div>
-{/if}
+<!-- Host receipts can contain operator-defined display names and check labels. -->
+{#if parts.host}<div class="receipt">{parts.host}</div>{/if}
+{#if parts.answer}<Markdown text={parts.answer}/>{/if}
 
 <style>
   .receipt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65 }
+  .receipt + :global(*) { margin-top: .75rem }
 </style>

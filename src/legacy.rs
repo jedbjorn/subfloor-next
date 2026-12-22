@@ -27,7 +27,7 @@ use sqlx::{Postgres, Transaction};
 use std::sync::LazyLock;
 use uuid::Uuid;
 
-type Tx<'a> = Transaction<'a, Postgres>;
+pub(crate) type Tx<'a> = Transaction<'a, Postgres>;
 type Upload = Result<Bytes, BytesRejection>;
 const MAX_FILE: usize = 16 * 1024 * 1024;
 
@@ -126,10 +126,33 @@ async fn transfer(
             bad("Could not read the v1 knowledge file.")
         }
     })?;
-    let file = format!("{:x}", Sha256::digest(&bytes));
     let mut tx = app.db.begin().await?;
-    let target = storage::target(&mut tx, pid).await?;
-    if let Some(saved) = storage::latest(&mut tx, pid).await?.filter(|r| !r.undone) {
+    let (result, imported) = exchange(&mut tx, pid, bytes.to_vec(), activate, confirmed).await?;
+    tx.commit().await?;
+    if imported {
+        app.changed();
+    }
+    Ok(Json(result))
+}
+
+/// Preview (no token) or import (the preview's token) inside the caller's
+/// transaction. Reports whether this call saved a new import.
+pub(crate) async fn exchange(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    bytes: Vec<u8>,
+    activate: bool,
+    confirmed: Option<&str>,
+) -> Api<(Value, bool)> {
+    if bytes.len() > MAX_FILE {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The v1 knowledge file exceeds 16 MiB.".into(),
+        ));
+    }
+    let file = format!("{:x}", Sha256::digest(&bytes));
+    let target = storage::target(tx, pid).await?;
+    if let Some(saved) = storage::latest(tx, pid).await?.filter(|r| !r.undone) {
         if saved.rows.summary["file_sha256"] != file
             || saved.rows.summary["activate"] != activate
             || confirmed.is_some_and(|t| t != saved.token)
@@ -138,10 +161,9 @@ async fn transfer(
                 "An import already exists. Review its receipt. No records were replaced.",
             ));
         }
-        tx.commit().await?;
-        return Ok(Json(saved.report()));
+        return Ok((saved.report(), false));
     }
-    storage::clean(&mut tx, pid).await?;
+    storage::clean(tx, pid).await?;
     let token = confirmation(&target.stamp, &file, activate);
     if confirmed.is_some_and(|t| t != token) {
         return Err(conflict(
@@ -163,7 +185,7 @@ async fn transfer(
             "SELECT decision_title(body) FROM unnest($1::text[]) WITH ORDINALITY AS d(body,pos) ORDER BY pos",
         )
         .bind(rows.items.iter().filter_map(|row| row["text"].as_str()).collect::<Vec<_>>())
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
         for (row, name) in rows
             .items
@@ -173,7 +195,6 @@ async fn transfer(
         {
             row["title"] = Value::String(name);
         }
-        tx.commit().await?;
         let mut result = rows.summary;
         result["state"] = json!("preview");
         result["token"] = Value::from(token);
@@ -182,12 +203,22 @@ async fn transfer(
         result["undone_at"] = Value::Null;
         result["can_undo"] = Value::Bool(false);
         result["items"] = Value::Array(rows.items);
-        return Ok(Json(result));
+        return Ok((result, false));
     }
-    let receipt = storage::save(&mut tx, pid, &rows, &token).await?;
-    tx.commit().await?;
-    app.changed();
-    Ok(Json(receipt))
+    let receipt = storage::save(tx, pid, &rows, &token).await?;
+    Ok((receipt, true))
+}
+
+/// The project's current import receipt, if any.
+pub(crate) async fn latest(tx: &mut Tx<'_>, pid: Uuid) -> Api<Option<Value>> {
+    storage::target(tx, pid).await?;
+    Ok(storage::latest(tx, pid).await?.map(|saved| saved.report()))
+}
+
+/// Undo the given import. Reports whether anything changed.
+pub(crate) async fn undo_import(tx: &mut Tx<'_>, pid: Uuid, id: Uuid) -> Api<(Value, bool)> {
+    storage::target(tx, pid).await?;
+    storage::undo(tx, pid, id).await
 }
 
 async fn report(State(app): State<App>, Path(pid): Path<Uuid>, RawQuery(query): RawQuery) -> Api {
@@ -221,8 +252,7 @@ async fn undo(
     }
     let Undo { id } = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let mut tx = app.db.begin().await?;
-    storage::target(&mut tx, pid).await?;
-    let (receipt, changed) = storage::undo(&mut tx, pid, id).await?;
+    let (receipt, changed) = undo_import(&mut tx, pid, id).await?;
     tx.commit().await?;
     if changed {
         app.markdown.revoke(pid, LOCAL);

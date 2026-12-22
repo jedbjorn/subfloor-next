@@ -21,6 +21,9 @@ if prompt.startswith("Subfloor. Role OPS."):
          permissionMode="dontAsk", additional_directories=[],
          mcp_servers=[{"name": LEAD, "status": "connected", "source": "sdk"}])
     answer = json.dumps(dict(version=1, turn=handle, operation={"action":"check","target":"local"}))
+    # After the host's receipt for this request, report instead of acting again.
+    if "Done so far for this request (host receipts" in prompt:
+        answer = "Checked Local."
     if "$subfloor-docs first run" in prompt.split("Current operator request:\n")[-1]:
         ok, text = lead_call("subfloor_docs", {"query": "first run"})
         assert ok, text
@@ -76,8 +79,8 @@ def exercise(h, root):
     def logged():
         return [json.loads(s) for s in (home / "ops-inputs.jsonl").read_text().splitlines()]
 
-    def inventory():
-        return json.loads(logged()[-1]["prompt"].rsplit("Current inventory\n", 1)[1].splitlines()[0])
+    def inventory(at=-1):
+        return json.loads(logged()[at]["prompt"].rsplit("Current inventory\n", 1)[1].splitlines()[0])
 
     def wait(result, expected="complete"):
         for _ in range(250):
@@ -131,7 +134,8 @@ def exercise(h, root):
     assert a == b
     cid = a["conversation_id"]
     advice = wait(a)
-    assert advice["answer"].startswith("Advice only") and advice["model"] == host["model"]
+    assert advice["answer"] == replies["How do I onboard Builder?"] and advice["model"] == host["model"]
+    assert advice["context_stats"]["receipt"] == 0
     assert len(logged()) == 1 and not logged()[0]["resumed"]
     assert inventory()["role"] == "OPS" and inventory()["server_owner"]
     assert "manage-fleet" in logged()[0]["prompt"] and not inventory()["pending"]
@@ -223,7 +227,8 @@ def exercise(h, root):
         assert not is_paused()
     assert "Paused new work" in wait(cli("ops", "Pause Builder"))["answer"] and is_paused()
     assert "Resumed new work" in wait(cli("ops", "Resume Builder"))["answer"] and not is_paused()
-    assert inventory()["targets"][-1]["paused"]
+    # Resume saw the paused machine; the step after its receipt sees it running.
+    assert inventory(-2)["targets"][-1]["paused"] and not inventory()["targets"][-1]["paused"]
     print("✓ Invalid envelopes, project actions and failed leads produced no effects. Pause and resume changed the actual machine", flush=True)
 
     project = api("projects", {"name": "Calculator", "path": str(root), "verify": h.CHECK})

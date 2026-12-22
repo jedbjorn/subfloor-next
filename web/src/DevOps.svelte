@@ -140,7 +140,7 @@
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>
               <div class="reply">
-                {#if turn.answer}<OperationAnswer text={turn.answer}/>{/if}
+                {#if turn.answer}<OperationAnswer text={turn.answer} receipt={turn.context_stats?.receipt}/>{/if}
                 {#if active(turn.status)}
                   <div class="row wrap">
                     <span class="dim grow">{turn.progress || 'Waiting for an agent'}</span><Cancel run={turn}/>
@@ -156,7 +156,7 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>What does this server need?</h2>
-          <p>Ask how to set up this server, connect devices or add dev machines.</p>
+          <p>Ask DevOps to set up this server, bring in v1 projects or add dev machines.</p>
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}

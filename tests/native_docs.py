@@ -154,7 +154,7 @@ def exercise(h, root):
         if row["status"] not in ("queued", "running"):
             break
         time.sleep(.05)
-    assert row["status"] == "complete" and row["answer"].startswith("Advice only"), row
+    assert row["status"] == "complete" and row["answer"] and row["context_stats"]["receipt"] == 0, row
     assert not h.request("state")["projects"] and not list((h.state / "worktrees").iterdir())
     first, after = calls("local-ops")
     assert tools(first) == tools(after) and TOOL in tools(first)
