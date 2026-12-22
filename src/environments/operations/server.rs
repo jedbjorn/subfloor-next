@@ -352,6 +352,35 @@ pub(super) async fn outside(
         attention.push(value);
     }
     picture["attention"] = json!(attention);
+    // Open escalations and requests project admins sent DevOps, by project
+    // handle: DevOps answers on the thread, or bridges two projects.
+    let open = sqlx::query_as::<_, (Uuid, Uuid, String, String, i32, i64)>(
+        "SELECT m.thread_id,m.from_project,m.kind,m.body,m.hops,
+                extract(epoch FROM now()-m.created_at)::bigint
+         FROM role_messages m
+         WHERE m.to_role='OPS' AND m.wake AND m.created_at>now()-interval '7 days'
+           AND NOT EXISTS (SELECT 1 FROM role_messages r
+                           WHERE r.thread_id=m.thread_id AND r.from_role='OPS' AND r.created_at>m.created_at)
+         ORDER BY m.created_at DESC LIMIT 12",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap_or_default();
+    let open: Vec<Value> = open
+        .into_iter()
+        .map(|(thread, project, kind, body, hops, age)| {
+            let handle = handles
+                .projects
+                .iter()
+                .find(|(_, p)| p.id == project)
+                .map(|(handle, _)| handle.as_str());
+            json!({"thread":thread,"from":"ADM","project":handle,"kind":kind,"hops":hops,
+                "minutes_ago":age / 60,"body":crate::vault::scrub::scrub_owned(body)})
+        })
+        .collect();
+    if !open.is_empty() {
+        picture["open_messages"] = json!(open);
+    }
     picture["devices"] = match crate::runner::boxes::status().await {
         Ok(status) if status["BackendState"] == "Running" => {
             let mut list = Vec::new();

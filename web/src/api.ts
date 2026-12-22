@@ -69,6 +69,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   /** The seat a running turn holds, such as 2 for DEV 2. */
   lane?: number
   limit?: LimitPause
+  /** The role message that woke this turn, when it now needs the person. */
+  role_message?: { from_role: string; kind: MessageKind; subject: string }
 }
 
 /** A step paused at a provider's usage limit. Nothing failed. */
@@ -96,7 +98,25 @@ export type CheckItem = CheckTurn & (
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'
-export type CheckIn = Record<CheckGroup, CheckItem[]> & { totals: Record<CheckGroup, number>; merges?: MergeWait[] }
+export type CheckIn = Record<CheckGroup, CheckItem[]> & {
+  totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
+}
+/** A thread where two roles went back and forth until waking stopped. */
+export type MessageWait = {
+  thread_id: string; subject: string; hops: number; roles: [string, string]
+  project_id?: string; project_name?: string; conversation_id?: string; from_conversation?: string
+  created_at: string
+}
+export type MessageKind = 'request' | 'escalation' | 'info' | 'done'
+/** A role's message on a turn: the one that woke it, ones it read, ones it sent. */
+export interface RoleMessage {
+  id: string; thread_id: string; place: 'woke' | 'sent' | 'read'
+  kind: MessageKind; body: string; created_at: string
+  from_role: string; from_seat?: number; to_role: string; to_seat?: number
+  from_project?: string; to_project?: string
+  held?: 'hops' | 'hourly' | 'gone'; woke?: boolean; pending?: boolean
+  reply?: { kind: MessageKind; body: string; created_at: string; from_role: string }
+}
 /** A pull request whose merge waits on the person's approval on GitHub. */
 export type MergeWait = {
   run_id: string; project_id: string; project_name: string; number: number; repository: string
@@ -306,6 +326,7 @@ export interface Run extends WorkRefs {
   setup?: boolean
   mixed_helpers?: HelperReceipt | null
   research?: ResearchReceipt[]
+  role_messages?: RoleMessage[]
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef

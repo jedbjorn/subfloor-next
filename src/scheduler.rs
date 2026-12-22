@@ -13,7 +13,8 @@
 //! - none of a CLI's turns while that CLI is being updated.
 //!
 //! A person's turn (Ask, a chat Build, ADM, DevOps) goes first, then sprint
-//! and reviewed Build steps, then maintenance and job follow-ups. Background
+//! and reviewed Build steps and turns a role's message woke, then
+//! maintenance and job follow-ups. Background
 //! work fills at most cap − 1 slots, so a question never waits behind a
 //! sprint. Within a level the project with the fewest running turns goes
 //! first, then the oldest run. A run takes its seat at admission and gives it
@@ -123,7 +124,7 @@ impl Settings {
 pub(crate) enum Class {
     /// A person's own turn: Ask, a chat Build, ADM, DevOps.
     Interactive = 0,
-    /// A sprint or a reviewed Build.
+    /// A sprint or a reviewed Build, or a turn a role's message woke.
     Steps = 1,
     /// Maintenance and job follow-ups.
     Upkeep = 2,
@@ -391,7 +392,7 @@ struct Row {
 const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(r.created_at) AS created,c.project_id,
         coalesce(p.mode,'') AS mode,r.conversation_id,c.role,c.lane AS previous,r.lane,r.provider,
         CASE WHEN r.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=r.id) THEN 2
-             WHEN r.delivery IS NOT NULL OR r.kind='sprint' THEN 1 ELSE 0 END AS class,
+             WHEN r.delivery IS NOT NULL OR r.kind='sprint' OR r.role_message IS NOT NULL THEN 1 ELSE 0 END AS class,
         coalesce(team_size(p.mode,c.role)>0,false) AS seated
     FROM runs r JOIN conversations c ON c.id=r.conversation_id LEFT JOIN projects p ON p.id=c.project_id
     WHERE r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)

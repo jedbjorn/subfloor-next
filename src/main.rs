@@ -23,6 +23,7 @@ mod legacy;
 mod login;
 mod maintenance;
 mod markdown;
+mod messages;
 mod models;
 mod ops;
 mod outputs;
@@ -282,6 +283,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(legacy::routes())
         .merge(maintenance::routes())
         .merge(markdown::routes())
+        .merge(messages::routes())
         .merge(models::routes())
         .merge(ops::routes())
         .merge(outputs::routes())
@@ -522,6 +524,7 @@ async fn daemon() -> Result<()> {
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
     tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
+    tokio::spawn(messages::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));
