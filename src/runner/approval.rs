@@ -2,7 +2,7 @@
 //! sandbox or a permission rule), the host puts it to the person as a
 //! question on the run in Check in: what wants to run, Allow or Deny. The
 //! harness decides what is risky; this host never classifies commands.
-//! The question shares the run's question channel and its wait budget. An
+//! The question uses the run's question channel. An
 //! unanswered one denies: the agent finishes what it can without the
 //! command, the turn ends blocked with the question in Check in (no
 //! expiry, work kept in the checkout), and Allow there starts a follow-up in
@@ -42,7 +42,7 @@ pub(super) fn fields(harness: &str, what: &str, why: Option<&str>) -> Vec<questi
         question += &format!(" ({why})");
     }
     vec![questions::Field {
-        header: "Command".into(),
+        header: questions::COMMAND.into(),
         question,
         options: vec![
             questions::Choice {

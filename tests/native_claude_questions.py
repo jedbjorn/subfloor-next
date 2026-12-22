@@ -1,5 +1,6 @@
 """Installed Claude Code questions with the native steering harness's private Messages endpoint."""
 import json
+import os
 from pathlib import Path
 import time
 import uuid
@@ -19,14 +20,15 @@ BEFORE = "Use provisional figures."
 AFTER = "Keep the original units."
 FOLLOW = "Remind me of my selections."
 CANCEL = "Prepare a quarterly report."
+MISSED = "Prepare a monthly report."
 BLOCK = "Check file visibility."
 OUTSIDE = "Check the workspace boundary."
 BUILD = "Fix calculator totals."
 CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
-# The daemon's own tools: the manual for every lead and REV, research for PLN/DEV/ADM leads only.
+# The daemon's own tools: the manual for every lead and REV; research and the project's records for leads.
 DOCS = {"mcp__subfloor__subfloor_docs"}
-LEAD = DOCS | {"mcp__subfloor__research", "mcp__subfloor__research_result"}
+LEAD = DOCS | {"mcp__subfloor__" + t for t in ("research", "research_result", "project_records", "update_project_record")}
 
 
 def outputs(body):
@@ -79,6 +81,8 @@ def respond(handler, body, home, api):
         if AFTER not in inputs:
             return hold("after")
         return finish("The units are unchanged.")
+    if MISSED in inputs:
+        return finish("Chose the overview myself.") if results else tool(TOOL, "missed", questions=[SECTIONS])
     if CANCEL in inputs:
         if not results:
             return tool(TOOL, "cancel", questions=[SECTIONS])
@@ -223,13 +227,23 @@ def exercise(h, root):
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
     build, picked, read, edited, review, denied, inspected, repair, picked_again, tested, recheck, refused, verified = calls(BUILD)
     for call in (build, repair):
-        assert tools(call) == READ | LEAD | {TOOL,"Edit","Write"}, tools(call)
+        assert tools(call) == READ | LEAD | {TOOL,"Edit","Write","Bash"}, tools(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
         assert value in outputs(call)["toolu_scope"]["content"]
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == READ | DOCS, tools(call)
+        assert tools(call) == READ | DOCS | {"mcp__subfloor__project_records"}, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
     assert "Include fees" in str(review) and "Include fees" in str(repair) and "Refunds" in str(recheck)
     print("✓ Claude DEV and repair kept their original tools and check. Both isolated REV sessions refused the question and inspected the patch",flush=True)
+
+    h.stop()
+    long = "SF_TEST_LONG_CALL" in os.environ
+    h.env["SF_TIMEOUT"] = "7200" if long else "6"
+    h.launch()
+    done = h.wait_for(ask(MISSED), "complete", timeout=700 if long else 30)
+    assert [q["status"] for q in done["questions"]] == ["expired"] and "question" not in done
+    refused = outputs(calls(MISSED)[-1])["toolu_missed"]
+    assert refused["is_error"] and "active decisions" in str(refused) and done["answer"] == "Chose the overview myself."
+    print("✓ A missed question returned the host's receipt to the same session, which decided and finished",flush=True)

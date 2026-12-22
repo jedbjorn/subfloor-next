@@ -10,11 +10,26 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, pin::Pin, sync::Mutex, time::Duration};
+use std::{
+    collections::HashSet,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "When a consequential choice remains after checking the project, use your native question tool if available. Ask briefly, describe meaningful alternatives and allow a custom answer where possible. Skip routine decisions. Never request credentials, trust, permissions or approval. Answers clarify only the authorized task. If live input is unavailable or skipped and the decision still blocks work, use the final question convention.\n";
+pub const GUIDANCE: &str = "When a consequential choice remains after checking the project, use your native question tool if available. Ask briefly, describe meaningful alternatives and allow a custom answer where possible. Skip routine decisions. Never request credentials, trust, permissions or approval. Answers clarify only the authorized task. If no answer comes in time, decide from the person's past decisions in the project records, active ones first, then superseded and obsolete ones, and report the choice. If live input is unavailable or skipped and the decision still blocks work, use the final question convention.\n";
+
+/// How long one question waits for the person. Every question gets its own.
+const WAIT: Duration = Duration::from_secs(600);
+
+/// The header of a stopped command (`runner::approval`). Only the person can
+/// allow one, so it waits in Check in after its time runs out.
+pub const COMMAND: &str = "Command";
 
 pub struct Grant {
     id: Uuid,
@@ -23,6 +38,9 @@ pub struct Grant {
     // Empty for the common path. Only an invocation that actually asked a
     // question needs to finalize anything before returning its result.
     invocation: Mutex<Option<Uuid>>,
+    /// Milliseconds this turn spent waiting for the person. They do not
+    /// count toward the turn's own time limit.
+    waited: Arc<AtomicU64>,
 }
 
 impl Grant {
@@ -32,7 +50,12 @@ impl Grant {
             conversation,
             role,
             invocation: Mutex::default(),
+            waited: Arc::default(),
         }
+    }
+
+    pub fn waited(&self) -> Duration {
+        Duration::from_millis(self.waited.load(Ordering::Relaxed))
     }
 }
 
@@ -308,6 +331,31 @@ fn redact(mut fields: Vec<Field>) -> Vec<Field> {
     fields
 }
 
+/// Gives a waiting question's time back to the turn: all of it at once, so
+/// the limit cannot pass while the person is asked, less what was not used.
+struct Waited {
+    total: Arc<AtomicU64>,
+    until: Instant,
+}
+
+impl Waited {
+    fn start(total: &Arc<AtomicU64>, wait: Duration) -> Self {
+        total.fetch_add(wait.as_millis() as u64, Ordering::Relaxed);
+        Self {
+            total: total.clone(),
+            until: Instant::now() + wait,
+        }
+    }
+}
+
+impl Drop for Waited {
+    fn drop(&mut self) {
+        let unused = self.until.saturating_duration_since(Instant::now());
+        self.total
+            .fetch_sub(unused.as_millis() as u64, Ordering::Relaxed);
+    }
+}
+
 pub type Pending<'a> = Pin<Box<dyn Future<Output = Result<Reply>> + Send + 'a>>;
 
 pub async fn open<'a>(
@@ -345,58 +393,69 @@ pub async fn open<'a>(
     .fetch_one(&mut *tx)
     .await?;
     let ttl = ttl
-        .map_or(Duration::from_secs(300), |d| {
-            d.saturating_sub(Duration::from_millis(150))
-        })
-        .min(Duration::from_secs(300))
+        .map_or(WAIT, |d| d.saturating_sub(Duration::from_millis(150)))
+        .min(WAIT)
         .saturating_sub(now.elapsed());
-    // Share a five-minute human wait budget across the assignment. Leave
-    // time for the provider's final reply within the limit: the whole turn's
-    // for an Ask or unreviewed Build, the quiet step limit for a reviewed step.
-    let opened = sqlx::query_as::<_, (Uuid, i64)>(
-        "WITH budget AS (
-            SELECT least($4 * interval '1 millisecond',
-                interval '5 minutes'-coalesce(sum(least(submitted_at,closed_at,expires_at)-created_at),interval '0')) AS room
-            FROM run_questions WHERE run_id=$1
-            HAVING count(*)<16 AND coalesce(sum(octet_length(fields::text)),0)+octet_length($8::jsonb::text)<=65536
-                AND coalesce(sum(octet_length(exchange)),0)<=49152
-                AND count(*) FILTER(WHERE closed_at IS NULL OR status='expired'
-                    OR (invocation=$2 AND session_key<>$3))=0
-        ), slot AS (
-            SELECT t.*,least(room,CASE WHEN timeout_seconds IS NULL THEN started_at-statement_timestamp() ELSE interval '0' END
-                + $5*interval '1 second' - $6*interval '1 second') AS allowance
-            FROM question_turns t,budget WHERE run_id=$1 AND invocation=$2
+    // Each question waits its own ten minutes, however many came before. The
+    // wait does not count toward the turn's limit (`Grant::waited`), but it
+    // stays inside one quiet limit, less a margin for the provider's reply.
+    let opened = sqlx::query_as::<_, (Uuid, i64, bool)>(
+        "WITH slot AS (
+            SELECT t.*,least($4*interval '1 millisecond',$5*interval '1 second'-$6*interval '1 second') AS allowance
+            FROM question_turns t WHERE run_id=$1 AND invocation=$2
+              AND NOT EXISTS(SELECT FROM run_questions WHERE run_id=$1
+                  AND (closed_at IS NULL OR (invocation=$2 AND session_key<>$3)))
               AND NOT EXISTS(SELECT FROM run_inputs WHERE run_id=$1 AND status IN ('pending','sending'))
         )
         INSERT INTO run_questions(run_id,invocation,session_key,request_key,conversation_id,
             grant_id,role,provider,stage,round,unit,fields,expires_at)
         SELECT run_id,invocation,$3,$7,conversation_id,grant_id,role,provider,stage,round,unit,$8,
             statement_timestamp()+allowance FROM slot WHERE allowance>=interval '250 milliseconds'
-        ON CONFLICT DO NOTHING RETURNING id,run_ms(expires_at)-run_ms(clock_timestamp())")
+        ON CONFLICT DO NOTHING RETURNING id,run_ms(expires_at)-run_ms(clock_timestamp()),stage IS NOT NULL")
         .bind(inbox.run).bind(invocation).bind(Sha256::digest(session).to_vec())
         .bind(ttl.as_millis() as f64).bind(job.timeout.as_secs() as i64)
         .bind((job.timeout.as_secs_f64()/4.0).clamp(2.0,15.0))
         .bind(Sha256::digest(request).to_vec()).bind(sqlx::types::Json(fields))
         .fetch_optional(&mut *tx).await?;
-    let Some((id, ms)) = opened else {
+    let Some((id, ms, reviewed)) = opened else {
         return Ok(None);
     };
-    let deadline = Instant::now() + Duration::from_millis(ms.max(0) as u64);
+    let wait_for = Duration::from_millis(ms.max(0) as u64);
+    let deadline = Instant::now() + wait_for;
+    let waited = Waited::start(&grant.waited, wait_for);
     let events = inbox.app.events.subscribe();
     tx.commit().await?;
     *grant.invocation.lock().unwrap() = Some(invocation);
     inbox.app.private_changed(&inbox.login);
-    Ok(Some(Box::pin(wait(inbox, id, deadline, events))))
+    Ok(Some(Box::pin(async move {
+        let _waited = waited;
+        wait(inbox, id, reviewed, deadline, events).await
+    })))
 }
 
 pub struct Reply {
     id: Uuid,
     pub answers: Option<Vec<Answer>>,
+    expired: bool,
+    reviewed: bool,
+}
+
+/// What a missed question tells the agent.
+fn receipt(reviewed: bool) -> String {
+    let report = if reviewed {
+        "End your final reply with a fenced block tagged liberties holding a JSON array of these choices, for example [{\"what\":\"Rounded totals to cents\",\"why\":\"No answer came\",\"decision\":\"Decision #4\",\"variance\":\"small: the spec leaves rounding open\"}]. variance says how far it moves from the spec: none, small or large, and how."
+    } else {
+        "In your final answer, say what you chose, why, which decision you leaned on and how far it varies from the spec."
+    };
+    format!(
+        "Host receipt, not the person's words: no answer came in time. Decide this yourself the way the person usually decides: read their active decisions with project_records first, then the superseded and obsolete ones. {report} You can still ask other questions."
+    )
 }
 
 async fn wait(
     inbox: &Inbox,
     id: Uuid,
+    reviewed: bool,
     deadline: Instant,
     mut events: tokio::sync::broadcast::Receiver<Change>,
 ) -> Result<Reply> {
@@ -419,6 +478,8 @@ async fn wait(
             return Ok(Reply {
                 id,
                 answers: answers.map(|a| a.0),
+                expired: false,
+                reviewed,
             });
         }
         if Instant::now() >= deadline {
@@ -430,12 +491,23 @@ async fn wait(
             .await?;
             tx.commit().await?;
             inbox.app.private_changed(&inbox.login);
-            return Ok(Reply { id, answers: None });
+            return Ok(Reply {
+                id,
+                answers: None,
+                expired: true,
+                reviewed,
+            });
         }
     }
 }
 
 impl Reply {
+    /// The receipt for a question the person did not get to. None when they
+    /// answered or skipped it.
+    pub fn missed(&self) -> Option<String> {
+        self.expired.then(|| receipt(self.reviewed))
+    }
+
     // Successful pipe writes are visible as sent, never as provider approval.
     pub async fn sent(self, job: &Job) -> Result<()> {
         let inbox = job.inbox.as_ref().context("Question input closed.")?;
@@ -458,8 +530,9 @@ pub async fn withdraw(job: &Job) -> Result<()> {
     Ok(())
 }
 
-// Keep the provider's final text intact. A still-unanswered timeout is a
-// host checkpoint, even if the final answer ends inside a Markdown fence.
+// Keep the provider's final text intact. A missed question was the agent's to
+// decide. A command nobody allowed stays a host checkpoint in Check in, even
+// if the final answer ends inside a Markdown fence.
 pub async fn finish(job: &Job) -> Result<Option<String>> {
     let Some(grant) = job.inbox.as_ref().and_then(|i| i.questions.as_ref()) else {
         return Ok(None);
@@ -468,12 +541,12 @@ pub async fn finish(job: &Job) -> Result<Option<String>> {
         return Ok(None);
     };
     let inbox = job.inbox.as_ref().unwrap();
-    let records = sqlx::query_as::<_, (String, String)>(
+    let records = sqlx::query_as::<_, (String, String, Option<String>)>(
         "UPDATE run_questions q SET completed=true FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN members m ON m.project_id=c.project_id AND c.owner_login=m.login
          WHERE q.run_id=$1 AND r.id=$1 AND q.invocation=$2 AND r.input_invocation=$2
            AND r.status='running' AND NOT r.cancel_requested AND c.role=q.role AND m.grant_id=q.grant_id
-         RETURNING q.status,q.fields#>>'{0,question}'")
+         RETURNING q.status,q.fields#>>'{0,question}',q.fields#>>'{0,header}'")
         .bind(inbox.run).bind(invocation).fetch_all(&inbox.app.db).await?;
     ensure!(
         !records.is_empty(),
@@ -481,8 +554,10 @@ pub async fn finish(job: &Job) -> Result<Option<String>> {
     );
     Ok(records
         .into_iter()
-        .find(|(state, _)| state == "expired")
-        .and_then(|(_, prompt)| crate::checkin::question(&format!("Question for you: {prompt}"))))
+        .find(|(state, _, header)| state == "expired" && header.as_deref() == Some(COMMAND))
+        .and_then(|(_, prompt, _)| {
+            crate::checkin::question(&format!("Question for you: {prompt}"))
+        }))
 }
 
 #[cfg(test)]

@@ -399,7 +399,7 @@ async fn stream(
                 held = Some(waiting);
             } else {
                 let response = if event["request"]["subtype"] == "can_use_tool" {
-                    deny(id)
+                    deny(id, REFUSED)
                 } else {
                     json!({"type":"control_response","response":{"request_id":id,
                         "subtype":"error","error":"Unsupported control request."}})
@@ -650,7 +650,10 @@ impl Requests {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             && self.tools.insert(id.to_owned())
         {
-            ensure!(self.tools.len() <= 32, "Too many Claude question requests");
+            ensure!(
+                self.tools.len() <= 1000,
+                "Too many Claude question requests"
+            );
             self.offer = Some(part.clone());
         }
         Ok(())
@@ -722,10 +725,12 @@ fn fields(input: &Value) -> Option<Vec<questions::Field>> {
     Some(fields)
 }
 
-fn deny(id: &Value) -> Value {
+fn deny(id: &Value, message: &str) -> Value {
     json!({"type":"control_response","response":{"request_id":id,"subtype":"success",
-        "response":{"behavior":"deny","message":"No answer or permission was provided."}}})
+        "response":{"behavior":"deny","message":message}}})
 }
+
+const REFUSED: &str = "No answer or permission was provided.";
 
 struct Waiting<'a> {
     id: Value,
@@ -792,7 +797,7 @@ impl<'a> Waiting<'a> {
             json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
                   "response":{"behavior":"allow","updatedInput":self.input}}})
         } else {
-            deny(&self.id)
+            deny(&self.id, reply.missed().as_deref().unwrap_or(REFUSED))
         };
         server.send(&response).await?;
         reply.sent(job).await
@@ -938,7 +943,7 @@ impl<'a> Held<'a> {
             json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
                 "response":{"behavior":"allow","updatedInput":self.input}}})
         } else {
-            deny(&self.id)
+            deny(&self.id, REFUSED)
         };
         server.send(&response).await?;
         reply.sent(job).await

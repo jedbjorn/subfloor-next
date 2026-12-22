@@ -107,7 +107,7 @@
       <p class="small dim">No automatic retry. Check the evidence before continuing.</p>
     {/if}
   {/if}
-  {#if delivery.yolo && delivery.liberties}<Liberties report={delivery.liberties}/>{/if}
+  {#if delivery.liberties}<Liberties report={delivery.liberties}/>{/if}
   {#if flags.size}
     <div class="row wrap">
       <b>Project flags</b>

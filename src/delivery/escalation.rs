@@ -276,6 +276,8 @@ pub(crate) async fn answer(
                     )
                     .await?,
                 );
+            } else if !plan.yolo {
+                plan.liberties = super::yolo::decided(&mut *tx, id).await?;
             }
             sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
                 .bind(id)

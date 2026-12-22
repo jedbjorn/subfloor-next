@@ -5,6 +5,10 @@
 //! fix REV preset checks the declared liberties against the final diff, and
 //! the person sees one "Liberties taken" section.
 //!
+//! Reviewed work without YOLO uses the same block for the choices a step made
+//! after the person missed its question (`questions::receipt`). No check runs
+//! for those: the section says so.
+//!
 //! What does not move: credentials (a needed sign-in or key still goes to
 //! Check in), merge approval, frozen specs and published decisions, and REV's
 //! independent bar. Harness command access does move: a YOLO step runs with
@@ -17,7 +21,7 @@
 use super::*;
 
 /// Every model step of YOLO work starts with this.
-pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Deliver the goal. Commands are not held for approval. When something is unclear, blocked or missing, choose the most reasonable option within the project's rules and decisions and continue instead of asking. Note each such choice as a liberty: what you assumed or changed beyond the request, where, and why. These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are. End your reply with a fenced block tagged liberties holding a JSON array, before any question line, for example:\n```liberties\n[{\"what\":\"Rounded totals to cents\",\"where\":\"calculator.py\",\"why\":\"The request did not say\"}]\n```\nUse [] when you took none.\n";
+pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Deliver the goal. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before (their active decisions first, then superseded and obsolete ones) and continue instead of asking. Note each such choice as a liberty: what you assumed or changed beyond the request, where, why, the decision you leaned on if any, and how far it varies from the spec (none, small or large, and how). These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are. End your reply with a fenced block tagged liberties holding a JSON array, before any question line, for example:\n```liberties\n[{\"what\":\"Rounded totals to cents\",\"where\":\"calculator.py\",\"why\":\"The request did not say\",\"decision\":\"\",\"variance\":\"small: rounding is open in the spec\"}]\n```\nUse [] when you took none.\n";
 
 /// The question convention of YOLO work: only a credential the person must
 /// enter stops it.
@@ -66,6 +70,12 @@ pub(crate) struct Liberty {
     pub(crate) place: String,
     #[serde(default)]
     pub(crate) why: String,
+    /// The person's past decision it leaned on.
+    #[serde(default)]
+    pub(crate) decision: String,
+    /// How far it varies from the spec, in the agent's words.
+    #[serde(default)]
+    pub(crate) variance: String,
 }
 
 fn clip(text: &str) -> String {
@@ -100,6 +110,8 @@ pub(crate) fn take(answer: &mut String) -> Option<Vec<Liberty>> {
                             what: clip(&l.what),
                             place: clip(&l.place),
                             why: clip(&l.why),
+                            decision: clip(&l.decision),
+                            variance: clip(&l.variance),
                         });
                     }
                 }
@@ -134,6 +146,10 @@ pub(crate) struct Item {
     pub(crate) place: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) why: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) decision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) variance: String,
     /// The step that declared it: "PLN planning", "DEV unit 2"… or "Host".
     pub(crate) by: String,
     /// confirmed, not_found, undeclared, unchecked or host
@@ -209,6 +225,8 @@ impl Plan {
                 } else {
                     clip(&format!("REV still objected: {}", e.objections))
                 },
+                decision: String::new(),
+                variance: String::new(),
                 by: "Host".into(),
                 mark: "host".into(),
                 note: String::new(),
@@ -235,6 +253,8 @@ async fn declared<'e>(db: impl sqlx::PgExecutor<'e>, run: Uuid) -> sqlx::Result<
                 what: l.what,
                 place: l.place,
                 why: l.why,
+                decision: l.decision,
+                variance: l.variance,
                 by: by.clone(),
                 mark: "unchecked".into(),
                 note: String::new(),
@@ -261,6 +281,21 @@ pub(super) async fn unchecked<'e>(
     })
 }
 
+/// What reviewed work without YOLO decided after the person missed a
+/// question. None when it decided nothing alone.
+pub(super) async fn decided<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    run: Uuid,
+) -> sqlx::Result<Option<Report>> {
+    let items = declared(db, run).await?;
+    Ok((!items.is_empty()).then(|| Report {
+        checked: false,
+        skipped: Some("Decided without your answer. Not checked against the code.".into()),
+        checker: None,
+        items,
+    }))
+}
+
 /// Labels a step row for the report.
 fn step_label(step: &str, round: Option<i32>, unit: Option<i32>) -> String {
     Next::from_row(step, round, unit).map_or_else(|| step.to_owned(), |n| n.label())
@@ -269,9 +304,6 @@ fn step_label(step: &str, round: Option<i32>, unit: Option<i32>) -> String {
 impl Sprint<'_> {
     /// Keep the liberties a step's final reply declared, on its own row.
     pub(super) async fn keep_liberties(&self, answer: &mut String) -> Result<()> {
-        if !self.plan.yolo {
-            return Ok(());
-        }
         let Some(list) = take(answer) else {
             return Ok(());
         };
@@ -457,6 +489,8 @@ Return one JSON object within 8 KiB:
                     what: clip(&l.what),
                     place: clip(&l.place),
                     why: clip(&l.why),
+                    decision: String::new(),
+                    variance: String::new(),
                     by: "Found in the code".into(),
                     mark: "undeclared".into(),
                     note: String::new(),
