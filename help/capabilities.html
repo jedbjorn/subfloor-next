@@ -98,6 +98,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
 <a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
@@ -227,7 +228,7 @@
 <a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
 <a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
 <a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
-<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repair">Delivery defaults and automatic repair</a>
 <a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
 <a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
 <a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
@@ -263,7 +264,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha2-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.2 MVP capability map</a>
+<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -278,7 +279,7 @@
         <p hidden role="status">No matching sections</p>
       </nav>
     </details>
-    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha2-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.2 MVP capability map</h1>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha3-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.3 MVP capability map</h1>
 <p>The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.</p>
 <div class="table"><table>
 <thead>
@@ -355,6 +356,11 @@
 <td>One durable lead queue, direct Builds, optional reviewed Builds, bounded REV-directed repairs, full Team sprint with PLN feasibility, dependent report and build units and closeout, cancellation and authorization checks, live steering scoped to the current assignment</td>
 </tr>
 <tr>
+<td>Team</td>
+<td><code>src/team.rs</code>, <code>migrations/0065_team.sql</code></td>
+<td>Solo, Small team and Large team; a roster of numbered PLN, DEV and REV seats; a smaller team drains seats and lets their work finish</td>
+</tr>
+<tr>
 <td>Native execution</td>
 <td><code>src/runner.rs</code>, <code>src/runner/codex.rs</code>, <code>src/runner/claude.rs</code>, <code>src/runner/opencode.rs</code></td>
 <td>Isolated local editing worktree, compatible native sessions, five concurrent native Codex helpers, restricted Claude and manual OpenCode file tools (no network, vault keys through the key proxy), fresh read-only independent inspection</td>
@@ -371,8 +377,8 @@
 </tr>
 <tr>
 <td>GitHub handoff</td>
-<td><code>src/github.rs</code>, <code>src/github/</code>, <code>src/runner/bundle.rs</code></td>
-<td>Read-only PR head and approved tree comparison with optional advisory or selected required CI results</td>
+<td><code>src/github.rs</code>, <code>src/github/</code>, <code>src/runner/bundle.rs</code>, <code>src/runner/push.sh</code></td>
+<td>Opens a draft PR for an approved result from a sandboxed host push to an <code>sf/</code> branch; compares PR heads with the approved tree, with optional advisory or selected required CI results</td>
 </tr>
 <tr>
 <td>Integrated dev verification</td>
@@ -411,8 +417,8 @@
 </tr>
 <tr>
 <td>v1 transfer</td>
-<td><code>scripts/subfloor-v1-export</code>, <code>src/legacy.rs</code>, <code>web/src/LegacyImport.svelte</code></td>
-<td>Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine</td>
+<td><code>scripts/subfloor-v1-export</code>, <code>src/legacy.rs</code>, <code>web/src/LegacyImport.svelte</code>, <code>src/environments/operations/v1.rs</code></td>
+<td>Explicit completed backup export, bounded preview, knowledge import with IDs and relationships, current-decision activation opt-in, receipt/retry/undo while pristine. DevOps finds, adds, exports, secret-checks and imports v1 projects on the server through host operations</td>
 </tr>
 <tr>
 <td>Desktop and web UI</td>
@@ -427,12 +433,12 @@
 </tbody>
 </table></div>
 <h2 id="can-next-replace-v1-for-a-project" tabindex="-1">Can Next replace v1 for a project?</h2>
-<p>Use Next 0.4.0-alpha.2 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
+<p>Use Next 0.4.0-alpha.3 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
 <th>Workflow</th>
-<th>Available in 0.4.0-alpha.2</th>
+<th>Available in 0.4.0-alpha.3</th>
 <th>Longer-term capability</th>
 </tr>
 </thead>

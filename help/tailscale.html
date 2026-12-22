@@ -98,6 +98,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
 <a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
@@ -227,7 +228,7 @@
 <a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
 <a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
 <a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
-<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repair">Delivery defaults and automatic repair</a>
 <a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
 <a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
 <a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
@@ -263,7 +264,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha2-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.2 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -436,10 +437,10 @@ Host dev-builder
 <li>Use one literal SSH alias immediately after each marker. The block accepts <code>HostName</code>, <code>User</code>, <code>IdentityFile</code>, optional <code>Port</code> and optional <code>IdentitiesOnly yes</code>. The identity path starts with <code>/</code> or <code>~/</code> and contains no spaces or variables. Use a short unique display name distinct from the host, address and alias. The file supports up to 64 marked entries and 64 KiB.</li>
 </ul>
 <h3 id="what-the-agents-can-take-over" tabindex="-1">What the agents can take over</h3>
-<p>Tell DevOps “Enroll Builder and check it.” For a manually installed runner, use the machine ID it returns to pair the account once. After a missing prerequisite is in place, continue in the same chat. For an owner working inside a project, ADM can handle enrollment as part of the project setup goal.</p>
+<p>Tell DevOps “Enroll Builder and check it.” It registers, pairs and checks the machine itself. A manually installed runner on Windows or macOS needs one person step: pair the account with the command in the receipt. Then tell DevOps you're ready and it picks up the goal. For an owner working inside a project, ADM can handle enrollment as part of the project setup goal.</p>
 <p>Tell ADM “Use Builder for this project, enable PostgreSQL and prove the test suite.” Check the receipt for the machine, commit, completed checks and active target. A failed baseline leaves the previous active dev settings in place. Use the same display name for another project with its own checks and add-ons.</p>
 <h3 id="upgrading-an-installed-runner" tabindex="-1">Upgrading an installed runner</h3>
-<p>Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at <code>~/.config/subfloor-next/bin/subfloor-dev-runner</code> on the dev account with the new trusted file, mode <code>0700</code>. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable.</p>
+<p>Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at <code>~/.config/subfloor-next/bin/subfloor-dev-runner</code> on the dev account with the new trusted file, mode <code>0700</code>. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable. Until then, checks on that machine say the runner differs from this server's. A runner you put on PATH yourself is never replaced either: an old one keeps its own 15-minute limit per check, and the machine card says so. Replace it the same way.</p>
 <h2 id="4-pair-the-dev-runner" tabindex="-1">4. Pair the dev runner</h2>
 <p>Use an isolated, non-administrator account on a dev-only machine with Python 3, Git, an SSH server and a suitable shell. The machine joins your tailnet tagged <code>tag:sf-test</code>; Subfloor refuses untagged and production devices. Project code runs under this account. Keep production credentials and private files off it.</p>
 <ul>

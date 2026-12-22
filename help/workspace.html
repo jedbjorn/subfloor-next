@@ -98,6 +98,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
 <a class="h2" href="delivery.html#check-in-across-projects">Check in across projects</a>
@@ -227,7 +228,7 @@
 <a class="h2" href="verification.html#what-happened-in-the-delivery-tests">What happened in the delivery tests</a>
 <a class="h3" href="verification.html#check-results-by-name">Check results by name</a>
 <a class="h3" href="verification.html#chat-and-terminal-launch">Chat and terminal launch</a>
-<a class="h3" href="verification.html#delivery-defaults-and-automatic-repairs">Delivery defaults and automatic repairs</a>
+<a class="h3" href="verification.html#delivery-defaults-and-automatic-repair">Delivery defaults and automatic repair</a>
 <a class="h3" href="verification.html#dependent-work-in-a-full-sprint">Dependent work in a full sprint</a>
 <a class="h3" href="verification.html#exporting-the-approved-tree">Exporting the approved tree</a>
 <a class="h3" href="verification.html#checking-a-pull-request-and-optional-ci">Checking a pull request and optional CI</a>
@@ -263,7 +264,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha2-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.2 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -294,7 +295,7 @@
 <li>For the first project, start on Local and ask <a href="admin.html#give-adm-a-setup-goal">ADM</a> to find and prove a check on the current commit. Set <a href="delivery.html#delivery-defaults">Quality</a> for quick and medium work. Ask DEV for a small fix. Check the actual result, open the proof and send a follow-up.</li>
 <li>On the other project, choose the actual dev environment. If it needs a machine, start with <a href="admin.html#give-devops-a-server-goal">DevOps</a>. Ask ADM to verify the target and required <a href="admin.html#test-a-shared-setup">add-ons</a>. Confirm a passing project check before relying on the machine.</li>
 <li>Switch projects while DEV works. Check that project decisions, target and presets stay with their project. On a server you’ve already connected to your phone, open <strong>Check in</strong> there. On a server reachable only on this machine, use another browser tab. Try steering a running assignment or answering a question. Your MD Converter style should follow you.</li>
-<li>For a larger test, use Team and <a href="delivery.html#start-a-sprint-from-chat">launch one ready feature from chat</a>. Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.</li>
+<li>For a larger test, use a Small team and <a href="delivery.html#start-a-sprint-from-chat">launch one ready feature from chat</a>. Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.</li>
 </ol>
 <p>If a task feels harder than it did before, keep the prompt, the result you expected and the actual receipt. A screenshot or a short example helps. Keep credentials and raw logs private.</p>
 <h2 id="switch-an-existing-project" tabindex="-1">Switch an existing project</h2>
@@ -357,11 +358,11 @@
 </tr>
 <tr>
 <td>A planned feature</td>
-<td>Discuss it with PLN in Team, then <a href="delivery.html#start-a-sprint-from-chat">launch the sprint</a></td>
+<td>Discuss it with PLN in a team, then <a href="delivery.html#start-a-sprint-from-chat">launch the sprint</a></td>
 </tr>
 <tr>
 <td>A second opinion</td>
-<td>REV in Team, or <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a></td>
+<td>REV in a team, or <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a></td>
 </tr>
 <tr>
 <td>A working dev target</td>
@@ -382,7 +383,7 @@
 <h2 id="add-a-project" tabindex="-1">Add a project</h2>
 <p>The server owner can add a project. Choose <strong>Existing repo</strong> and enter its path on the server. For <strong>New project</strong>, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.</p>
 <p>Coming from original Subfloor? <a href="admin.html#transfer-v1-project-knowledge">Transfer your selected project knowledge</a> before starting a conversation.</p>
-<p><strong>Solo</strong> includes DEV, ADM, direct work and independent Build review. <strong>Team</strong> adds PLN and REV chats and full sprints, even for one person. As a project admin, choose <strong>Settings → General → Project mode → Team → Save changes</strong>. On desktop, select <strong>Solo</strong> at the bottom of the role list to open project settings.</p>
+<p><strong>Solo</strong> includes DEV, ADM, direct work and independent Build review. A team adds PLN and REV chats and full sprints, even for one person: <strong>Small team</strong> has 1 PLN, 2 DEV and 1 REV, <strong>Large team</strong> 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose <strong>Settings → General → Project mode</strong>, then <strong>Save changes</strong>. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.</p>
 <p>Choose <strong>Local</strong> to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask <a href="admin.html#give-adm-a-setup-goal">ADM to find and test it</a> after adding the project.</p>
 <h2 id="share-a-project" tabindex="-1">Share a project</h2>
 <p>A project is personal until you add another member. A project admin can invite a specific account in <strong>Settings → Members</strong>. The invited person joins through <strong>Project invitations</strong>. Follow the <a href="tailscale.html#2-connect-people-to-the-server">connection steps</a> if they cannot reach the server.</p>
