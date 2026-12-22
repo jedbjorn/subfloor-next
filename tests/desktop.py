@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 
+from screen_reader import ScreenReader
+
 
 def exercise(port, project, request, wait_for, await_input):
     request("projects", {"name": "Inventory", "path": str(Path(project["path"]).parent / "inventory"), "create": True})
@@ -22,7 +24,7 @@ def exercise(port, project, request, wait_for, await_input):
     assert [(i["status"], i["body"]) for i in row["inputs"]] == [("accepted", CORRECTION)], row
     history = request("state?conversation="+turn["conversation_id"])["runs"]
     assert len(history) == 1
-    print("✓ Desktop WebKit sent steering, switched projects, opened Status and the feature guide and Help, and handled denied access and a native server switcher", flush=True)
+    print("✓ Desktop WebKit sent steering, closed the navigation with Escape, switched projects, opened Status and Help, and handled denied access and a native server switcher", flush=True)
     path = f"projects/{project['id']}"
     request(path + "/docs", {"kind": "doc", "title": "Field notes", "body": "# Field notes"})
     job = wait_for(request(path + "/runs", {"kind": "build", "prompt": "Calculate totals."}), "verified")
@@ -31,7 +33,7 @@ def exercise(port, project, request, wait_for, await_input):
     display(port, "--workspace-downloads", job["id"], json.dumps(files))
     print("✓ Desktop deck navigation, video playback, exact output bytes, document and private timing CSV downloads", flush=True)
     display(port, "--tray")
-    print("✓ Linux regular and trial trays on one bus, counts, hide, restore, second launch, reload, server picker, quit and reinstall", flush=True)
+    print("✓ Linux regular and trial trays on one bus, counts, hide, restore, second launch, reload, server picker, quit and install again", flush=True)
 
 
 def display(port, *args):
@@ -71,7 +73,7 @@ def display(port, *args):
         subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1366x850x24 -extension GLX",
                         "dbus-run-session", "--config-file="+str(bus), "--", sys.executable,
                         str(Path(__file__).absolute()), str(desktop), *args], check=True, env=env,
-                       cwd=launch, timeout=150 if "--tray" in args else 55)
+                       cwd=launch, timeout=150 if "--tray" in args else 90)
 
 
 CORRECTION = "Confirm the total in euros and finish now"
@@ -102,6 +104,9 @@ def interact(executable):
     def click(target, x, y):
         x11("windowfocus", "--sync", target, "mousemove", "--window", target, x, y, "click", "1")
         time.sleep(.25)
+
+    def press(name, role=""):
+        click(workspace, *reader.find(name, role))
 
     def shot(name, target):
         if folder := os.environ.get("SF_SCREENSHOTS"):
@@ -145,56 +150,68 @@ def interact(executable):
         downloads.interact(executable, window, click, shot, wait_until)
         return
 
+    reader = ScreenReader()
     client = subprocess.Popen([executable])
     try:
         workspace = window("^Subfloor$")
-        time.sleep(1.5)
+        # The opening animation covers a new window until any key or click.
+        reader.find("Switch project, .*")
+        x11("windowfocus", "--sync", workspace, "key", "shift")
+        time.sleep(.5)
         if "--workspace-downloads" in sys.argv:
             import downloads
-            downloads.workspace(workspace, click, shot, wait_until, x11, sys.argv[-2], json.loads(sys.argv[-1]))
+            downloads.workspace(workspace, reader, press, shot, wait_until, x11, sys.argv[-2], json.loads(sys.argv[-1]))
             return
         if "--converter" in sys.argv:
             import converter_ui
-            converter_ui.interact(workspace, click, shot, wait_until, x11, Path(sys.argv[-1]))
+            converter_ui.interact(workspace, reader, press, shot, wait_until, x11, Path(sys.argv[-1]))
             return
-        click(workspace, 650, 678)
+        press("Message", "entry")
         x11("type", "--delay", "5", CORRECTION)
         shot("steer", workspace)
         x11("key", "Return")
         time.sleep(.85)
         shot("accepted", workspace)
-        # The fixed Linux client opens at 1280 px on this test screen.
-        # Project navigation opens from the brand; Check in and Status stay right.
-        click(workspace, 85, 29)
+        # Escape clears the navigation's search box, then closes the drawer from the empty one.
+        press("Switch project, current project Calculator")
+        x11("type", "Inv")
+        reader.find("Clear search")
+        x11("key", "Escape")
+        reader.find("Calculator Personal .*")
+        x11("key", "Escape")
+        press("Switch project, current project Calculator")
         x11("type", "Inventory")
+        time.sleep(.3)
         shot("project-search", workspace)
-        click(workspace, 174, 250)
-        time.sleep(.5)
-        click(workspace, 35, 85)
+        reader.find("Inventory Personal .*")
+        assert not [name for _, name in reader.look()[0] if name.startswith("Calculator Personal")]
+        press("Inventory Personal .*")
+        press("What are we working on.", "heading")
         switched = selected_text(workspace)
         assert "Inventory" in switched and "What are we working on?" in switched, switched
-        click(workspace, 85, 29)
+        press("Switch project, current project Inventory")
         x11("type", "Calculator")
-        click(workspace, 174, 250)
-        time.sleep(.5)
-        click(workspace, 1242, 29)
+        press("Calculator Personal .*")
+        reader.find("Switch project, current project Calculator")
+        press("Status")
         x11("mousemove", "--window", workspace, 820, 420)
         shot("status", workspace)
-        click(workspace, 932, 90)
+        press("Status", "heading")
         status = selected_text(workspace)
         assert "Connected" in status and "Your usage limits" in status, status
         x11("key", "Escape")
-        click(workspace, 895, 29)
+        press("Settings", "button")
+        reader.find("Project mode")
         shot("settings", workspace)
         # The circled i beside the Settings title opens the manual.
-        click(workspace, 118, 87)
+        press("Subfloor help", "link")
         opened = Path(os.environ["HOME"]) / "opened-urls"
         wait_until(lambda: opened.exists() and opened.read_text().strip())
         assert opened.read_text().splitlines() == [docs_url("help/workspace.html")]
-        click(workspace, 85, 29)
+        press("Switch project, .*")
         x11("mousemove", "--window", workspace, 820, 420)
         shot("menu", workspace)
-        click(workspace, 175, 424)
+        press("Switch server", "link")
         picker = window("Servers")
         time.sleep(.4)
         shot("picker", picker)
@@ -236,10 +253,10 @@ def interact(executable):
             assert requests == ["/api/status", "/api/status"], requests
             # Retry and Switch are on the trusted access page. A root request
             # with a 403 would instead show arbitrary server content.
-            click(workspace, 571, 518)
+            press("Retry now", "link")
             wait_until(lambda: len(requests) >= 3, timeout=2)
             assert set(requests) == {"/api/status"}, requests
-            click(workspace, 695, 518)
+            press("Switch server", "link")
             picker = window("Servers")
             shot("access-picker", picker)
             status_code = 200
@@ -253,8 +270,9 @@ def interact(executable):
             # Same-tab document destinations (including former bookmarks)
             # must open in the external browser and keep the workspace draft.
             x11("key", "Tab", "Tab", "Return")
-            wait_until(lambda: len(opened.read_text().splitlines()) >= 3)
-            assert opened.read_text().splitlines()[-1] == docs_url("help/tailscale.html#1-set-up-access-in-tailscale")
+            wait_until(lambda: len(opened.read_text().splitlines()) >= 2)
+            assert opened.read_text().splitlines() == [
+                docs_url("help/workspace.html"), docs_url("help/tailscale.html#1-set-up-access-in-tailscale")]
             before = requests.count("/api/status")
             status_code = 503
             wait_until(lambda: requests.count("/api/status") > before, timeout=17)

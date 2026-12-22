@@ -155,13 +155,14 @@ def capture_in_reader(bus_name, path, count, filename):
     native.destroy()
 
 
-def launch_entry(env, suffix):
+def launch_entry(env):
     # Exercise the installed Applications entry, with a different working
     # directory and no access to the installer's shell variables.
     apps = Path(env["XDG_DATA_HOME"]) / "applications"
     assert apps.is_relative_to(Path(env["SF_TEST_DISPLAY"]))
-    entry = apps / f"dev.subfloor.next.{suffix}.desktop"
-    assert entry.is_file()
+    entry = apps / "dev.subfloor.next.local.desktop"
+    # One install has one entry. The trial is a developer's scratch server.
+    assert list(apps.glob("*.desktop")) == [entry]
     result = subprocess.run(["gtk-launch", entry.name], check=True, env=env, timeout=7,
                             stderr=subprocess.PIPE, text=True)
     assert not result.stderr, result.stderr
@@ -207,13 +208,14 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         import pilot
         import questions
     pilot.host.port = int(port)
+    # The trial's own token: any other local request is refused.
+    pilot.host.state = state / "subfloor-next-trial"
     home = Path(env["HOME"]) / "fixture-codex-home"
     home.mkdir(mode=0o700)
     trial_env = dict(env, SF_TRIAL_PORT=port, XDG_STATE_HOME=str(state),
                      SF_CODEX=str(Path(__file__).with_name("fixture-codex").resolve()),
                      CODEX_HOME=str(home), SF_TIMEOUT="90", SF_CLAUDE="/bin/false")
     command = [script, "trial"]
-    subprocess.run([*command, "install"], env=trial_env, timeout=8, check=True)
     trial = subprocess.Popen([*command, "desktop"], env=trial_env)
     title = "^Subfloor Next Trial$"
     try:
@@ -224,6 +226,9 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         assert int(first) != main.id
         capture(items, "Show Subfloor Next Trial", "desktop-trial-tray")
         if folder := os.environ.get("SF_SCREENSHOTS"):
+            time.sleep(.75)
+            # Any key ends the opening animation.
+            subprocess.run(["xdotool", "windowfocus", "--sync", first, "key", "shift"], check=True, timeout=3)
             time.sleep(.75)
             subprocess.run(["import", "-window", first, str(Path(folder) / "desktop-trial-welcome.png")],
                            check=True, timeout=4)
@@ -285,7 +290,8 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
         assert icon_file(bus, items).read_bytes() == idle
         assert target.get_attributes().map_state == X.IsUnmapped
         print("✓ Hidden trial tray opened the live question in Check in, then cleared on another client's answer", flush=True)
-        launch_entry(env, "trial")
+        # A second launch hands over to the running client and leaves.
+        subprocess.run([*command, "desktop"], env=trial_env, timeout=24, check=True)
         assert window(title) == first
         assert main.get_attributes().map_state == X.IsUnmapped
         click(items, "Quit Subfloor Next Trial")
@@ -303,8 +309,9 @@ def launch_trial(env, script, bus, daemon, screen, window, wait_until, hide, mai
 
 def check_install_stops(env, trial_env, script, bus, daemon, screen, window, wait_until):
     # Two real hosts and hidden tray processes, with the same executable and
-    # session bus. Reinstall each profile and verify the other remains live.
-    local_env = dict(env, SF_CODEX="/bin/false", SF_CLAUDE="/bin/false",
+    # session bus. Install again and stop the trial: the other remains live.
+    # This server claims its own state, never the computer.
+    local_env = dict(env, SF_CODEX="/bin/false", SF_CLAUDE="/bin/false", SF_SCRATCH_SERVER="1",
                      SUBFLOOR_URL=f"http://127.0.0.1:{env['SF_PORT']}/")
     state = Path(local_env["HOME"]) / ".local/state/subfloor-next"
     trial_state = Path(trial_env["XDG_STATE_HOME"]) / "subfloor-next-trial"
@@ -323,13 +330,18 @@ def check_install_stops(env, trial_env, script, bus, daemon, screen, window, wai
         assert all(Path(f"/proc/{pid}/exe").exists() for pid in pids)
         return client, target, pidfiles, pids
 
+    def tray_menu(client):
+        items = {}
+        assert tray_items(bus, daemon, client, items, idle)
+        return items
+
     def assert_running(profile, port):
         client, target, pidfiles, pids = profile
         assert client.poll() is None
         assert target.get_attributes().map_state == X.IsUnmapped
         assert [path.read_text().splitlines()[0] for path in pidfiles] == pids
         assert all(Path(f"/proc/{pid}/exe").exists() for pid in pids)
-        assert tray_items(bus, daemon, client, {}, idle)
+        tray_menu(client)
         with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/api/status", timeout=3) as reply:
             assert reply.status == 200
 
@@ -359,10 +371,16 @@ def check_install_stops(env, trial_env, script, bus, daemon, screen, window, wai
         assert_running(pilot, trial_env["SF_TRIAL_PORT"])
 
         regular = start([*local, "desktop"], local_env, "Subfloor", state)
-        subprocess.run([*trial, "install"], env=trial_env, timeout=45, check=True)
+        subprocess.run([*local, "install"], env=local_env, timeout=45, check=True)
+        assert_stopped(regular)
+        assert_running(pilot, trial_env["SF_TRIAL_PORT"])
+
+        regular = start([*local, "desktop"], local_env, "Subfloor", state)
+        click(tray_menu(pilot[0]), "Quit Subfloor Next Trial")
+        subprocess.run([*trial, "stop"], env=trial_env, timeout=45, check=True)
         assert_stopped(pilot)
         assert_running(regular, local_env["SF_PORT"])
-        print("✓ Installing each profile stopped its hidden tray (including a deleted checkout executable), host and PostgreSQL while the other stayed running",
+        print("✓ Each install stopped the regular hidden tray (including a deleted checkout executable), host and PostgreSQL while the trial stayed running, and stopping the trial left the regular one running",
               flush=True)
     finally:
         for client in clients:
@@ -408,6 +426,9 @@ def exercise(executable, window, wait_until):
         worker.start()
         env = {**os.environ, "SUBFLOOR_URL": f"http://127.0.0.1:{server.server_port}",
                "SF_PORT": launcher.port(str(server.server_port))}
+        # The profiles installed here keep their state in this disposable home,
+        # never beside the suite's own running server.
+        env.pop("SF_STATE", None)
         script = install_tree(env, executable)
         subprocess.run([script, "install"], env=env, timeout=8, check=True)
         client = subprocess.Popen([executable], env=env)
@@ -438,9 +459,9 @@ def exercise(executable, window, wait_until):
             wait_until(lambda: "/opened" in requests)
             assert requests.count("/") == 1
             hide()
-            launch_entry(env, "local")
+            launch_entry(env)
             assert window("^Subfloor$") == workspace
-            print("✓ GTK opened the trial and regular Applications entries in their original windows", flush=True)
+            print("✓ GTK opened the Applications entry in its original window", flush=True)
             available = False
             click(items, "Reload Subfloor")
             wait_until(lambda: tray_items(bus, daemon, client, items, "Daemon unavailable"))

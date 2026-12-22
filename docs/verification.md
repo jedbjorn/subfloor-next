@@ -536,7 +536,7 @@ The 0.3.1 Linux host process used 15.0 MiB of resident memory before the read te
 
 ## Reproduce the 0.3.3 checks
 
-Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the [build prerequisites](start.md#run-the-app), browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, `gtk-launch`, a session D-Bus and the Python dbus and Xlib modules. Capturing the tray menus additionally requires PyGObject, GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.
+Use a source checkout and the trusted local build from that checkout. The packaged app works without the test tools. The full Linux check uses the [build prerequisites](start.md#run-the-app), browser and native media tools including Chromium, Firefox, FFmpeg, Xvfb, xdotool, `gtk-launch`, a session D-Bus and the Python dbus and Xlib modules. The desktop checks find controls by their accessible names, which needs PyGObject and AT-SPI. Capturing the tray menus additionally requires GTK 3 and DbusmenuGtk3. The native harness checks also need the installed Codex, Claude Code and OpenCode CLIs. Those tests use isolated temporary profiles and loopback fixtures.
 
 Run the builds in sequence. The following assumes the pinned npm dependencies and Cargo crates are already available locally. Run `npm --prefix web ci` if you need to prepare the web dependencies. These commands exercise a disposable local environment and generate a local documentation reference site for verification.
 
