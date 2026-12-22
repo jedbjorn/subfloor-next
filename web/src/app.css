@@ -319,6 +319,10 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 .field { display: flex; flex-direction: column; gap: 7px }
 .field.dense { gap: 4px }
 .field small { color: var(--dim); font-weight: 420; line-height: 1.5 }
+/* A list of checkboxes inside a form, such as the features a decision governs. */
+.choices { max-height: 150px; overflow: auto; margin: 8px 0 }
+.choices .checkbox { padding: 5px 0; font-weight: 400; color: var(--soft) }
+.choices .checkbox small { display: block; white-space: pre-wrap }
 .fields { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px }
 .alert {

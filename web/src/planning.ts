@@ -20,7 +20,7 @@ export interface Feature extends Entry {
   stream_id: string | null
   blockers: string[]
   decisions: string[]
-  decision_refs: ItemRef[]
+  decision_refs: (ItemRef & { later?: true })[]
 }
 export function featureScope(feature: Feature) {
   return [feature.title, feature.summary].filter(Boolean).join('\n')

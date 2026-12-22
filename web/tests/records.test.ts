@@ -25,6 +25,8 @@ test('a submitted decision reads as it stands now', () => {
   assert.equal(says(at('asked', { ended: 'accepted' })), 'Accepted')
   assert.equal(says(at('asked', { ended: 'refused' })), 'Dismissed')
   assert.equal(says(at('noted', { ended: 'noted', can_undo: true })), 'Noted · replaces #4')
+  // While it can be undone, the filing under it names what it replaced.
+  assert.equal(says(at('noted', { ended: 'noted', can_undo: true, replaces: [{ id: 'd', number: 4, title: 'Old' }] })), 'Noted')
   assert.equal(says(at('noted', { ended: 'undone' })), 'Undone')
   assert.equal(says(at('proposed', {})), 'Proposed · awaits an admin')
   assert.equal(says(at('proposed', { ended: 'accepted' })), 'Accepted')

@@ -26,7 +26,7 @@ pub(crate) async fn save(
             FROM documents d JOIN document_numbers n ON n.document_id=d.id
             WHERE d.project_id=$1 AND d.feature_id=$2 AND d.kind='spec' AND NOT d.retired AND NOT d.frozen
             UNION ALL
-            SELECT 'decision-'||n.number||'.md',d.body
+            SELECT 'decision-'||n.number||'.md',CASE WHEN d.later THEN $5||E'\\n\\n' ELSE '' END||d.body
             FROM feature_decisions f JOIN decisions d ON d.id=f.decision_id
             JOIN decision_numbers n ON n.decision_id=d.id
             WHERE d.project_id=$1 AND f.feature_id=$2 AND d.status='active'
@@ -36,6 +36,7 @@ pub(crate) async fn save(
     .bind(feature)
     .bind(run)
     .bind(shown)
+    .bind(crate::jobs::LATER)
     .execute(&mut **tx)
     .await?;
     Ok(())

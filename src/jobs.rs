@@ -285,9 +285,11 @@ fn started<'a>(
 
 // Reviewed work binds the same bounded context at submission. Ordinary
 // conversations keep resolving the latest active rules when dispatched.
-pub(crate) type Decision = (Uuid, i32, String, String);
+pub(crate) type Decision = (Uuid, i32, String, String, bool);
+/// Beside a decision a person put off or intends for a later version.
+pub(crate) const LATER: &str = "Later: plan for it, do not build it now";
 pub(crate) const DECISIONS: &str =
-    "SELECT d.id,n.number,decision_title(d.body),d.body FROM decisions d
+    "SELECT d.id,n.number,decision_title(d.body),d.body,d.later FROM decisions d
         JOIN decision_numbers n ON n.decision_id=d.id
         WHERE d.project_id=$1 AND d.status='active'
         ORDER BY EXISTS(SELECT FROM feature_decisions WHERE feature_id=$3 AND decision_id=d.id) DESC,
@@ -300,12 +302,16 @@ pub(crate) fn add_decisions(rows: Vec<Decision>, seen: &mut Vec<Uuid>) -> String
     // 96-character name, accompany them. Don't repeat a short ruling.
     let mut remaining = 16384;
     let mut additional = String::new();
-    for (id, number, title, body) in rows {
+    for (id, number, title, body, later) in rows {
         if seen.contains(&id) || body.len() > remaining {
             continue;
         }
         remaining -= body.len();
-        additional.push_str(&format!("- Decision #{number} · {title}\n"));
+        additional.push_str(&format!("- Decision #{number} · {title}"));
+        if later {
+            additional.push_str(&format!(" · {LATER}"));
+        }
+        additional.push('\n');
         if title != body {
             additional.push_str(&body);
             additional.push('\n');
@@ -343,7 +349,7 @@ async fn context(
             "This queued assignment has no saved decisions. Check the current plan and launch again."
         ))?;
         let rows = sqlx::query_as::<_, Decision>(
-            "SELECT d.id,n.number,decision_title(d.body),d.body FROM decisions d
+            "SELECT d.id,n.number,decision_title(d.body),d.body,d.later FROM decisions d
              JOIN decision_numbers n ON n.decision_id=d.id
              WHERE d.project_id=$1 AND d.id=ANY($2) AND status='active'
              ORDER BY array_position($2,id)",

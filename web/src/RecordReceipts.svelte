@@ -6,6 +6,7 @@
 
   import { reference } from './references'
   import DecisionActions from './DecisionActions.svelte'
+  import DecisionFiling from './DecisionFiling.svelte'
   import DecisionText from './DecisionText.svelte'
   import { Status } from './lib/ui'
 
@@ -47,6 +48,7 @@
         {#if decision?.waiting}<DecisionText title={write.title} {decision}/>{/if}
         {#if decision}<DecisionActions id={write.id} name={'Decision #' + write.number} {decision}
           revise={revise && (() => revise(reference(write, 'Decision') + ': '))}/>{/if}
+        {#if write.decision?.can_undo}<DecisionFiling filing={write.decision}/>{/if}
       </li>
     {/each}
   </ul>

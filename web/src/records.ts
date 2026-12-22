@@ -6,8 +6,17 @@ export type RecordKind = 'flag' | 'feature' | 'document' | 'decision'
 export type RecordAction = 'opened' | 'added' | 'resolved' | 'moved' | 'created' | 'saved' | 'revised' |
   'published' | 'proposed' | 'noted' | 'asked' | 'same'
 
+/** Where a decision goes, or would go once it is accepted. */
+export interface DecisionFiling {
+  /** Every decision it replaces. */
+  replaces?: ItemRef[]
+  features?: ItemRef[]
+  /** Put off, or intended for a later version. */
+  later?: boolean
+}
+
 /** A decision a shell submitted, as it stands now. */
-export interface DecisionSubmission {
+export interface DecisionSubmission extends DecisionFiling {
   status: 'active' | 'proposed' | 'superseded' | 'obsolete'
   outcome: 'noted' | 'asked'
   ended?: 'accepted' | 'reworded' | 'moved' | 'refused' | 'noted' | 'undone' | 'overtaken'
@@ -18,7 +27,6 @@ export interface DecisionSubmission {
   can_undo?: true
   body?: string
   stream?: string
-  replaces?: ItemRef
   /** Percentages, for the details only: a lasting decision, and all of it right. */
   lasting?: number
   score?: number
@@ -67,7 +75,8 @@ export function recordLabel(write: Pick<RecordWrite, 'kind' | 'number' | 'title'
 // Moves say where from; a proposal says it is not yet a rule.
 export function recordNote(write: Pick<RecordWrite, 'action' | 'detail' | 'decision'>) {
   if (write.action === 'moved' && write.detail) return write.detail.replaceAll('_', ' ')
-  if (write.action === 'noted' && !decisionEnd(write.decision)) return write.detail
+  // The filing under it names what it replaced.
+  if (write.action === 'noted' && !decisionEnd(write.decision)) return write.decision?.can_undo && write.decision.replaces ? '' : write.detail
   if (write.action === 'proposed' && !decisionEnd(write.decision)) return 'awaits an admin'
   return ''
 }
