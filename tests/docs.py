@@ -104,11 +104,13 @@ def before_project(h):
     goal = "Help me connect my first Linux dev VM."
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({goal: "Prepare a dedicated dev account."}))
     first = ops(goal)
-    assert first["answer"].startswith("Advice only")
+    assert first["answer"] == "Prepare a dedicated dev account." and first["context_stats"]["receipt"] == 0
     second = ops("Continue", conversation_id=first["conversation_id"],
                  choice={"provider": "claude", "model": "sonnet", "effort": "high"})
     assert second["provider"] == "claude"
-    initial, follow = prompts(h)
+    # The Claude fixture checks Local, so that request takes a second step.
+    initial, follow, after = prompts(h)
+    assert "Done so far for this request" in after and second["answer"].startswith("Local · ")
     for text in (initial, follow):
         assert text.startswith("Subfloor. Role OPS.") and text.count(MARKER) == 1
         assert VM in text and "verify the host key independently" in text
@@ -219,7 +221,7 @@ def exercise(h, project, fresh):
     check(result, "admin#give-adm-a-setup-goal")
     text = prompts(h)[-1]
     assert "Current inventory" in text and "one whole JSON object" in text
-    assert result["answer"].startswith("Advice only")
+    assert result["answer"] == "Check the test dependencies." and result["context_stats"]["receipt"] == 0
     spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
                                 "body": "Help me enable mixed helpers in Subfloor."})["id"]
     review = turn("", role="REV", request_id=str(uuid.uuid4()), spec_review={"document_id": spec, "revision": 1})

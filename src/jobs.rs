@@ -740,7 +740,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     }
     // Take the authorized inventory after model routing and login checks.
     let setup = if a.setup {
-        Some(operations::snapshot(app, id).await?)
+        Some(operations::snapshot(app, id, false).await?)
     } else {
         None
     };
@@ -857,10 +857,12 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
     }
+    let mut receipts = None;
     if let Some(snapshot) = setup {
         // Only a completed lead reply reaches the parser. It validates
         // advice too, so malformed envelopes never become chat text.
         let receipt = operations::apply(app, snapshot, &result.answer, stop.clone()).await?;
+        receipts = Some(receipt.receipts as i32);
         result.answer = receipt.answer;
         result.blocked = receipt.blocked;
         result.question = crate::checkin::question(&result.answer);
@@ -936,12 +938,14 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         progress=CASE WHEN cancel_requested THEN 'Cancelled' WHEN $2='verified' AND (p.dev<>runs.dev OR p.verify<>runs.verify OR p.environment_revision<>runs.environment_revision OR p.machine_id IS DISTINCT FROM runs.machine_id)
         THEN 'Dev settings changed. Verify again.' ELSE $3 END,answer=$4,diff=$5,verification=$6,checks=$11
         ,session_id=CASE WHEN cancel_requested THEN NULL ELSE $7 END,native_compacted=$8,
-        context_stats=context_stats || jsonb_build_object('native_compacted',$8::boolean),
+        context_stats=context_stats || jsonb_build_object('native_compacted',$8::boolean)
+            || CASE WHEN $12::int IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('receipt',$12::int) END,
         question=CASE WHEN NOT cancel_requested THEN $9 END,
         job_wake=CASE WHEN $9::text IS NOT NULL AND job_wake='pending' THEN 'skipped' ELSE job_wake END
         FROM conversations c JOIN projects p ON p.id=c.project_id WHERE runs.id=$1 AND c.id=runs.conversation_id")
         .bind(id).bind(status).bind(progress).bind(answer.replace('\0',"")).bind(result.diff).bind(result.verification.replace('\0',""))
-        .bind(result.session).bind(result.compacted).bind(result.question).bind(draft).bind(sqlx::types::Json(result.checks));
+        .bind(result.session).bind(result.compacted).bind(result.question).bind(draft).bind(sqlx::types::Json(result.checks))
+        .bind(receipts);
     if let Some(mut tx) = publication {
         save.execute(&mut *tx).await?;
         tx.commit().await?;

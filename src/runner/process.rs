@@ -181,7 +181,7 @@ impl Capture {
 }
 
 // Continue draining after the cap. A full pipe must never stall the child.
-pub(super) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Capture> {
+pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Capture> {
     let mut bytes = Vec::new();
     let mut buf = vec![0; 8192];
     let mut truncated = false;
@@ -197,7 +197,7 @@ pub(super) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) ->
     Ok(Capture { bytes, truncated })
 }
 
-pub(super) async fn execute<T, F: Future<Output = Result<T>>>(
+pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
     cmd: &mut Command,
     input: &[u8],
     read: impl FnOnce(ChildStdout) -> F,

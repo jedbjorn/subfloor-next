@@ -23,7 +23,7 @@ Try one of these goals in **Manage**.
 
 ### How to read the result
 
-In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. **Advice only** means the model answered without running an operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
+In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
 
 For **setup**, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.
 
@@ -33,20 +33,25 @@ Omitted settings are retained. The agent can add packs and merge named checks by
 
 ## Give DevOps a server goal
 
-The server owner can use **DevOps** on the welcome screen before adding the first project. After that, use **Chats → OPS**, the project drawer under the Subfloor logo or **Admin → Server → DevOps**. OPS sees shared machine capacity, project assignments and pending resource requests. Its server conversation is private. It receives a scoped inventory and has no project working directory. To configure one project's tests, use that project's ADM conversation.
+The server owner can use **DevOps** on the welcome screen before adding the first project. After that, use **Chats → OPS**, the project drawer under the Subfloor logo or **Admin → Server → DevOps**. DevOps operates the server for you: it carries a goal through every step its operations cover and checks each result. It hands you a step only when it needs a person, such as a sign-in, a password or a host key check.
 
-| What the owner asks | What the host can do |
+Each step it sees the server as you do in the app: projects with their folder, mode, dev machine, queued, running and stopped work, open flags, waiting questions and imports; sign-ins, remote access, this server's version and update; and what needs attention. It never sees other people's chats, secret values or connection details. Its conversation is private and it has no project working directory. To configure one project's tests, use that project's ADM conversation.
+
+| What the owner asks | What DevOps does |
 | --- | --- |
-| “Help me connect my first Linux dev VM.” | Explain the [one-time steps](tailscale.md#let-devops-enroll-a-trusted-dev-machine) for a dedicated account, known host and trusted entry. |
+| “Onboard my v1 projects in ~/Repos.” | Lists the Git folders and v1 data there, then for each v1 folder in turn adds the project, exports its v1 knowledge, checks the export for secrets and imports it. It stops at the first failure and says what failed. |
+| “Help me connect my first Linux dev VM.” | Walks you through the [one-time steps](tailscale.md#let-devops-enroll-a-trusted-dev-machine) only a person can do, then enrolls and checks the machine. |
 | “Enroll Builder and check it.” | Use the approved entry, register the machine once, install and pair the Linux runner when authorized, then inspect the result. |
 | “Offer Builder to the project asking for a Linux VM.” | Match a pending request, check the selected machine and offer the assignment. The project keeps its current active target until ADM proves the new one. |
 | “Pause Builder for maintenance.” | Pause new assignments and report existing work. Accepted work can finish. Ask again to resume. |
 
+One request runs up to 40 operations. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
+
 OPS uses the same server queue as project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
-Read the receipt before continuing. A missing device, application login, required package or unverified host key can require a person. VM creation, VM power controls, system package installation and production operations stay outside agent authority.
+A missing device, application login, required package or unverified host key needs a person. VM creation, VM power controls, system package installation, billing and production operations stay outside agent authority.
 
-The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code. The server supplies a limited machine inventory and recent conversation text. Codex can look up the product guides. Neither model can open project files or run commands in DevOps. The server checks its proposed action against current authority. Read the receipt or cancel active work in DevOps. Send a correction as a follow-up after the current turn.
+The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.
 
 The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.
 
@@ -354,7 +359,9 @@ Summaries expire 24 hours after observation. To discard both earlier, choose **C
 
 See [switch an existing project](workspace.md#switch-an-existing-project) for the order of work and how to return to the original runtime.
 
-The server owner can transfer reviewed knowledge from a v1 project into a fresh personal Next project. Pause the v1 project's work. On the machine that runs v1, run the exporter from the Next folder, naming the v1 project folder (the one with `.super-coder`):
+When v1 runs on this server, ask DevOps: “Onboard my v1 projects in ~/Repos.” It runs the bundled exporter into Subfloor's private state, checks the export for likely secrets, and imports it with decisions as proposals. Accepting them stays with you, and so does anything the secret check flags: DevOps shows where and what kind, never the value. Undo works as below.
+
+From another machine, transfer it yourself. The server owner can transfer reviewed knowledge from a v1 project into a fresh personal Next project. Pause the v1 project's work. On the machine that runs v1, run the exporter from the Next folder, naming the v1 project folder (the one with `.super-coder`):
 
 ```sh
 ./scripts/subfloor-v1-export --from ~/Repos/my-project v1-backup.db --output knowledge.json

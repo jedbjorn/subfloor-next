@@ -145,7 +145,7 @@
               </div>
               <!-- A turn at work is the thinking line: the mark, what it is doing, the stop. No card until there is an answer. -->
               <div class={['reply', { working: active(turn.status) && !turn.answer }]}>
-                {#if turn.answer}<OperationAnswer text={turn.answer}/>{/if}
+                {#if turn.answer}<OperationAnswer text={turn.answer} receipt={turn.context_stats?.receipt}/>{/if}
                 {#if active(turn.status)}
                   {const stopping = $derived(turn.cancel_requested || turn.progress === 'Stopping…')}
                   <div class="row current">
@@ -167,7 +167,7 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>What does this server need?</h2>
-          <p>Ask how to set up this server, connect devices or add dev machines.</p>
+          <p>Ask DevOps to set up this server, bring in v1 projects or add dev machines.</p>
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}

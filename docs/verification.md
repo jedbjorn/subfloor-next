@@ -479,6 +479,8 @@ ADM Ask received an updated read-only summary on each turn. The test checked mem
 
 The `--ops-server` test started DevOps with no projects, enrolled a Linux dev machine using a simulated connection and the packaged runner, then offered the machine to a project after its admin requested one. It verified that an owner could continue the same conversation across providers and that an ordinary project admin had no access to the private server conversation. Missing or changed machine trust and stale requests stopped dispatch. A guest did not gain a fleet view through the project request.
 
+The `--ops-onboard` test asked DevOps once to onboard synthetic v1 projects in a folder. One request found five folders, told a repository from a worktree and counted uncommitted changes, then added, exported, checked and imported the first v1 project and stopped at the second with the exporter's own error. No step handed the owner a command. The host refused the state folder, provider homes, hidden and credential folders, paths outside the home and a symbolic link out. A flagged export was imported only on a later owner request. One request stopped at the 40-step ceiling, and a cancel mid-goal kept the first receipt and ran nothing further.
+
 In Chromium, `--ops-ui` exercised sign-in guidance, a setup question, enrollment, the owner's model choice, a project-admin goal and reopening the recorded result on a phone. DevOps has separate server conversations, uses a scoped inventory and has no provider tools. A project ADM conversation supports steering during provider work. Server DevOps accepts cancellation and follow-up messages after each turn.
 
 ### Versioned add-ons

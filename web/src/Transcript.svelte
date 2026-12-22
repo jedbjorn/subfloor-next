@@ -241,7 +241,7 @@
             <p class="small dim">{run.route_reason}</p>
           {/if}
           {#if run.setup && run.answer}
-            <OperationAnswer text={run.answer}/>
+            <OperationAnswer text={run.answer} receipt={run.context_stats?.receipt}/>
             {#if ws.data!.is_owner && run.status === 'blocked'}
               <div><MachineSetup/></div>
             {/if}

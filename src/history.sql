@@ -1,5 +1,6 @@
 WITH conversation AS (
-    SELECT id,created_at,answer,prompt||coalesce((
+    -- Answers saved before 0.4 began with a host stamp. Replay only the answer.
+    SELECT id,created_at,regexp_replace(answer,'^Advice only · no operations ran\n\n','') AS answer,prompt||coalesce((
         SELECT string_agg((CASE WHEN i.decision THEN E'\n' ELSE E'\nOperator update: ' END)||i.body,'' ORDER BY i.created_at,i.position)
         FROM operator_updates i WHERE i.run_id=runs.id),'') AS prompt
     FROM runs WHERE conversation_id=$1 AND id<>$2 AND answer<>''

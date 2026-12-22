@@ -1489,7 +1489,7 @@ def exercise(root):
         ctx = sys.modules[__name__]
         fixture.exercise(ctx, *disk.projects(ctx, root))
         return
-    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv:
+    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv:
         ops_fixture.exercise(sys.modules[__name__], root)
         return
     if "--docs" in sys.argv:
@@ -2029,7 +2029,7 @@ if __name__=="__main__":
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
-    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui"}
+    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard"}
     if ops_test and len(sys.argv) != 2:
         sys.exit("Run each disposable operations fixture separately.")
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
@@ -2220,6 +2220,8 @@ if __name__=="__main__":
                 import ops_admin as ops_fixture
             elif "--ops-server" in ops_test:
                 import ops_server as ops_fixture
+            elif "--ops-onboard" in ops_test:
+                import ops_onboard as ops_fixture
             else:
                 import ops_ui as ops_fixture
             if hasattr(ops_fixture, "install"):

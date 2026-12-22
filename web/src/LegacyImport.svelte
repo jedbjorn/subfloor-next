@@ -147,7 +147,7 @@
         {#if occupied}
           <p class="warn">Choose an empty personal project before inviting anyone or starting work.</p>
         {:else}
-          <p>Pause v1, then make the JSON in the Next folder on v1's machine. ADM can walk you through it.</p>
+          <p>v1 on this server? Ask DevOps to onboard it: it exports, checks and imports for you. From another machine, pause v1 and make the JSON there.</p>
           <code class="command">./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json</code>
           <div class="row wrap">
             <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}

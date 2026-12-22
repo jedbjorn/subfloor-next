@@ -77,7 +77,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await welcome.locator('.intro .btn.primary').click()
   await page.getByRole('main', { name: 'DevOps' }).waitFor()
   await ops.waitFor()
-  await page.getByText('Ask how to set up this server, connect devices or add dev machines.', { exact: true }).waitFor()
+  await page.getByText('Ask DevOps to set up this server, bring in v1 projects or add dev machines.', { exact: true }).waitFor()
   await click('Walk me through setup')
   assert.equal(await ops.inputValue(), 'Walk me through setup. $subfloor-docs first run')
   await page.getByText(/Sign in to Codex through Connections/).waitFor()
@@ -104,8 +104,9 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   await size(1366)
   await selectModel('gpt-5.4', true)
   await send()
-  await received(/Advice only/)
   await received(/Verify its SSH host key/)
+  // A plain answer is just an answer: no stamp, rendered as Markdown.
+  assert(!/Advice only|no operations ran/.test(await log.innerText()))
   assert.equal(await log.getByRole('link', { name: /Prepare the Linux VM/ }).getAttribute('href'),
     helpUrl('tailscale.html#let-devops-enroll-a-trusted-dev-machine'))
   await size(1366, 'ops-docs')
