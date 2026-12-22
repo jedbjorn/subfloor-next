@@ -90,6 +90,7 @@ export async function reference(page, url, { project, other }, shot) {
   assert.equal(await status(escalated), 'you')
   const waitingOps = panel.getByRole('region', { name: 'Waiting on DevOps' })
   const request = waitingOps.locator('.list-row').filter({ hasText: other.name + ' asks for a machine' })
+  await request.waitFor()
   assert.match(await request.innerText(), /Windows VM/)
   assert.equal(await status(request), 'waiting')
   // The machines, each with what it is for, what runs there and one status.
@@ -118,9 +119,11 @@ export async function reference(page, url, { project, other }, shot) {
   for (const p of [project, other]) {
     const line = projects.locator('[data-project="' + p.name + '"]')
     assert.match(await line.innerText(), new RegExp(p.name + '\\s*' + p.dev + '\\s*…/' + p.path.split('/').slice(-2).join('/'), 'i'))
-    assert.equal(await line.getByRole('button').getAttribute('title'), p.path + ' · Put its name in your message')
+    assert.equal(await line.getByRole('button').getAttribute('title'), p.path + ' · On ' + p.dev + ' · Put its name in your message')
   }
   assert.equal(await panel.locator('a').count(), 0)
+  await button('Show fewer', machines).click()
+  await page.mouse.move(700, 500)
   await size(1440, 'devops-several-dark')
   console.log('✓ The reference shows what waits, eight machines in their states and both projects')
 

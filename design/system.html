@@ -169,6 +169,10 @@
     <div class="ex" style="align-items:flex-start;gap:24px"><span style="display:flex;gap:8px;width:400px"><span class="picker" style="flex:1"><select aria-label="Conversations"><option>My dev machine keeps dropping off the tailnet after a reboot · 10:38</option><option>Which dev machines are available? · Dec 20</option></select><span class="face" aria-hidden="true"><span class="t">My dev machine keeps dropping off the tailnet after a reboot</span><span class="m">10:38</span><i data-ic="chevron-down"></i></span></span><button class="pill pill--field">+ New chat</button></span><span class="picker picker--wrap" style="width:190px"><select aria-label="Linked feature"><option>F12 · Scientific keys and keyboard input</option><option>Project-wide</option></select><span class="face" aria-hidden="true"><span class="t">F12 · Scientific keys and keyboard input</span><i data-ic="chevron-down"></i></span></span></div>
     <div class="spec"><b>.picker</b> one record from a list<br>the browser's select does the choosing<br>the closed state is drawn: the title in ink,<br>cut with an ellipsis, one meta in --faint<br>as tall as an input · <b>--wrap</b> in a form</div></div>
 
+  <div class="comp"><span class="label">Picker button</span>
+    <div class="ex"><span style="display:flex;width:330px"><button class="picker--button"><span class="t">My dev machine keeps dropping off the tailnet after a reboot</span><span class="m">10:38</span><i data-ic="chevron-down"></i></button></span></div>
+    <div class="spec"><b>.picker--button</b> the picker's face as a button<br>for a list of whole rows a select<br>would flatten: on a phone it opens<br>the conversations in a drawer</div></div>
+
   <div class="comp"><span class="label">Checkbox</span>
     <div class="ex" style="gap:22px"><label class="check"><input type="checkbox" checked>Independent review</label><label class="check"><input type="checkbox">Live drive</label><label class="check"><input type="checkbox" disabled>Plan and conclude</label></div>
     <div class="spec"><b>.check</b> a choice in a form, a pick from a list<br>the browser's box, 16 px, in --blue<br>its words are its label</div></div>
@@ -205,6 +209,19 @@
       <ul class="roles" data-panel><li><span class="code">PLN1</span><span class="bar"></span>Planner</li><li class="on live"><span class="code">DEV1</span><span class="bar"></span>Developer<i data-st="working"></i></li><li><span class="code">DEV2</span><span class="bar"></span>Developer<i data-st="you" data-label="DEV2 asks about U4"></i></li></ul>
     </div>
     <div class="spec"><b>.roles li</b> 38 high · code in mono<br><b>.on</b> raised · <b>.live</b> sunset edge, 3 px<br>status at the right end</div></div>
+
+  <div class="comp"><span class="label">Conversation row</span>
+    <div class="ex" data-panel style="align-items:flex-start">
+      <div style="width:264px;display:grid;gap:6px"><div class="conv on"><span class="t">Prepare a spare VM</span><i data-st="you" data-label="Question for you"></i><span class="m">10:42</span></div><div class="conv"><span class="t">My dev machine keeps dropping off the tailnet after a reboot</span><i data-st="working"></i><span class="m">09:58</span></div><div class="conv"><span class="t">Which dev machines are available?</span><i data-st="done"></i><span class="m">Dec 20</span></div></div>
+    </div>
+    <div class="spec"><b>.conv</b> one chat in a history list<br>the title, cut after two lines<br>one status in the column down the right<br>a meta line: when, a role code<br><b>.on</b> the one in view, raised</div></div>
+
+  <div class="comp"><span class="label">List row</span>
+    <div class="ex" data-panel style="align-items:flex-start;gap:24px">
+      <div class="card" style="width:300px"><ul class="rows"><li><span class="x"><span class="t">Local<span class="code">Server</span></span><span class="d">This server · calculator</span></span></li><li class="tap"><span class="x"><span class="t">Builder<span class="code">Dev</span></span><span class="d">Linux · calculator, site</span></span><i data-st="connected" data-label="Reachable"></i></li><li class="tap"><span class="x"><span class="t">Box One<span class="code">Test box</span></span><span class="d">Linux</span></span><i data-st="you" data-label="Box needs a look"></i></li><li class="tap quiet"><span class="x"><span class="t">spare<span class="code">Tagged</span></span><span class="d">Linux · Not added</span></span><i data-st="connected" data-label="Online"></i></li></ul></div>
+      <div class="card" style="width:260px"><ul class="rows"><li class="tap"><span class="x"><span class="t">calculator<span class="n">Builder</span></span><span class="d mono">…/repos/calculator</span></span><i data-st="working"></i></li><li class="tap"><span class="x"><span class="t">site<span class="n">Local</span></span><span class="d mono">…/repos/site</span></span></li></ul></div>
+    </div>
+    <div class="spec"><b>.rows li</b> in a card · 42 high or two lines<br>the name, its codes in mono<br>one line of detail, mono for a path<br><b>.n</b> a second name, in its own case<br>one status at the right end<br><b>.quiet</b> listed, not in use</div></div>
 
   <div class="comp"><span class="label">Card, progress line</span>
     <div class="ex" style="align-items:flex-start">

@@ -88,7 +88,7 @@ export function questionLabel(thread: { question?: string | null; live_question_
 export function chatState(chat: { status?: RunStatus | null; question?: boolean }, stale = false):
   { state: StatusState; label: string } | undefined {
   if (!chat.status) return undefined
-  if (chat.question && !stale) return { state: 'you', label: 'Question for you' }
+  if (chat.question) return { state: 'you', label: 'Question for you' }
   const state = runState(chat.status, { stale, past: true })
   const words = { queued: 'Queued', running: 'Working', complete: 'Done', verified: 'Done', cancelled: 'Cancelled',
     failed: 'Failed', blocked: 'Stopped' }[chat.status]

@@ -24,7 +24,9 @@
   const MACHINES = 6
   let allMachines = $state(false)
   let waits = $derived(reference.waits)
-  let machines = $derived(allMachines ? reference.machines : reference.machines.slice(0, MACHINES))
+  // A list folds only when that hides at least two rows.
+  let folds = $derived(reference.machines.length > MACHINES + 1)
+  let machines = $derived(allMachines || !folds ? reference.machines : reference.machines.slice(0, MACHINES))
   let added = $derived(reference.machines.filter(m => m.added).length)
   let hidden = $derived(waits.total - Math.min(waits.you.length, WAITS))
 
@@ -100,7 +102,7 @@
             {#snippet status()}{#if m.status}<Status state={m.status.state} label={m.status.label} name={m.status.name} embedded live={false}/>{/if}{/snippet}
           </ListRow>
         {/each}
-        {#if reference.machines.length > MACHINES}
+        {#if folds}
           <ListRow title={allMachines ? 'Show fewer' : reference.machines.length - MACHINES + ' more'} quiet
             onclick={() => allMachines = !allMachines}/>
         {/if}
@@ -120,8 +122,8 @@
     <Card>
       <ul class="list-rows">
         {#each reference.projects as p (p.key)}
-          <ListRow title={p.name} codes={[p.machine]} detail={p.where} mono data-project={p.name}
-            hint={p.path + ' · Put its name in your message'} onclick={() => put(p.name, true)}>
+          <ListRow title={p.name} note={p.machine} detail={p.where} mono data-project={p.name}
+            hint={p.path + ' · On ' + p.machine + ' · Put its name in your message'} onclick={() => put(p.name, true)}>
             {#snippet status()}{#if p.status}<Status state={p.status.state} label={p.status.label} embedded live={false}/>{/if}{/snippet}
           </ListRow>
         {/each}

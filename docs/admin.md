@@ -49,6 +49,22 @@ Each step it sees the server as you do in the app: projects with their folder, m
 | “What is blocked, and what is waiting on me?” | Answers across projects from the host's own reasons, questions and flags. It can cancel your own queued or running work and set a machine request aside. |
 | “Update the server when it's idle.” | Checks for an update and schedules it. CLI updates work only when you ask from Subfloor on the server itself. |
 
+### The DevOps screen
+
+Your DevOps chats are listed down the left, newest first. Each shows its title, when it was last active and where it stands: working, a question for you, done or stopped. **New chat** starts another. On a phone, the control above the chat opens the list.
+
+**Reference** on the right shows what DevOps works with, read live:
+
+| Section | What it shows |
+| --- | --- |
+| Waiting on you | Questions, pull requests that need you and message threads that stopped. Press one to open it. |
+| Waiting on DevOps | What a project admin sent DevOps and machine requests with no offer yet. |
+| Machines | This server, each dev machine and test box, and tagged tailnet devices not yet added. Each has its role, system, projects and one status. Production devices are listed as off limits. |
+| Projects | Each project, the machine it runs on and its folder. |
+| Ask DevOps | Short examples that fit what the panel shows. |
+
+Pressing an example, a machine or a project puts words in your message. Nothing is sent until you send it. On a narrower window, **Reference** in the bar opens the panel.
+
 One request runs up to 40 operations. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
 
 OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
