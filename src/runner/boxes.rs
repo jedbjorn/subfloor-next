@@ -204,6 +204,18 @@ enum Input {
     File(tokio::fs::File, u64),
 }
 
+/// The Tailscale SSH client for one box, still without a remote command.
+pub fn connect(target: &Target) -> Result<tokio::process::Command> {
+    ensure!(
+        valid_account(&target.account) && valid_address(&target.address),
+        "invalid test box target"
+    );
+    let mut cmd = process::command(&tailscale(), Path::new("/"));
+    cmd.arg("ssh")
+        .arg(format!("{}@{}", target.account, target.address));
+    Ok(cmd)
+}
+
 async fn run_on(
     target: &Target,
     remote: &str,
@@ -211,16 +223,10 @@ async fn run_on(
     limit: usize,
     wait: Duration,
 ) -> Result<Ran> {
-    ensure!(
-        valid_account(&target.account) && valid_address(&target.address),
-        "invalid test box target"
-    );
     let mark = marker();
     let line = format!("{remote}; printf '\\n%s %s\\n' {mark} \"$?\" >&2");
-    let mut cmd = process::command(&tailscale(), Path::new("/"));
-    cmd.arg("ssh")
-        .arg(format!("{}@{}", target.account, target.address))
-        .arg(line)
+    let mut cmd = connect(target)?;
+    cmd.arg(line)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

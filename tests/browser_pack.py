@@ -29,7 +29,7 @@ MISMATCH = "The project's Playwright version has no prepared browsers."
 FIRST_USE = "Hashed on its first download: Playwright publishes no checksums for its browsers."
 CHECKSUM = "The download did not match its checksum. Nothing was installed."
 UNREACHABLE = "Add-on downloads could not be reached. The installed version keeps working."
-BOX_READY = ("Playwright's browsers are in /opt/subfloor/browser; every sc box run gets "
+BOX_READY = ("Playwright's browsers are in /opt/subfloor/browser; every command there gets "
              "PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 TRUE = Path("/usr/bin/true").read_bytes()

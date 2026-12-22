@@ -39,7 +39,7 @@ pub const MISMATCH: &str = "The project's Playwright version has no prepared bro
 pub const NOT_PREPARED: &str =
     "The browsers on this machine are still being prepared. Try again in a few minutes.";
 pub const PREPARING: &str = "The browsers are being prepared. Check again in a few minutes.";
-pub const BOX_READY: &str = "Playwright's browsers are in /opt/subfloor/browser; every sc box run gets PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.";
+pub const BOX_READY: &str = "Playwright's browsers are in /opt/subfloor/browser; every command there gets PLAYWRIGHT_BROWSERS_PATH and SF_CHROME.";
 pub const BOX_FAILED: &str =
     "The browsers could not be prepared on this box. Commands here run without them.";
 pub const FIRST_USE: &str =

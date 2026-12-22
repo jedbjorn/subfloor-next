@@ -142,6 +142,22 @@ impl Target {
             self.matches(machine) && (action == "run" || self.install),
             MISMATCH
         );
+        let mut cmd = self.connect(state, machine)?;
+        if self.install {
+            let digest = digest();
+            cmd.arg(match pins {
+                Some(pins) => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest} {pins}"),
+                None => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest}"),
+            });
+        } else {
+            cmd.arg("subfloor-dev-runner");
+        }
+        Ok(cmd)
+    }
+
+    /// The SSH client for this connection, still without a remote command.
+    pub(super) fn connect(&self, state: &Path, machine: &Machine) -> Result<Command> {
+        ensure!(self.matches(machine), MISMATCH);
         self.current(state)?;
         let mut cmd = process::command(&program("SF_DEV_SSH", "/usr/bin/ssh"), Path::new("/"));
         cmd.args([
@@ -162,15 +178,6 @@ impl Target {
         .arg(format!("-oPort={}", self.port))
         .arg(format!("-oIdentityFile={}", self.identity))
         .args(["--", &self.runner]);
-        if self.install {
-            let digest = digest();
-            cmd.arg(match pins {
-                Some(pins) => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest} {pins}"),
-                None => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest}"),
-            });
-        } else {
-            cmd.arg("subfloor-dev-runner");
-        }
         Ok(cmd)
     }
 

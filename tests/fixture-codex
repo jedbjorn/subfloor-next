@@ -191,16 +191,22 @@ if isolated:
         "shell_tool", "unified_exec", "view_image", "browser_use", "computer_use", "code_mode"))
 assert not set(os.environ).intersection({
     "DATABASE_URL", "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY","OPENAI_API_KEY"})
-# Only an editing turn of the owner gets the SSH agent's socket, never a key.
-if "SSH_AUTH_SOCK" in os.environ:
-    import stat
-    assert stat.S_ISSOCK(os.stat(os.environ["SSH_AUTH_SOCK"]).st_mode)
+# No turn gets an SSH agent: the host's broker reaches other machines.
+assert "SSH_AUTH_SOCK" not in os.environ
 for var in ("XDG_RUNTIME_DIR", "TMPDIR"):
     assert Path(os.environ[var]).stat().st_mode & 0o777 == 0o700
 assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox"})
 
 RECORDS_WRITE = "Keep the project's records current with update_project_record"
 RECORDS_READ = "with project_records instead of guessing"
+MACHINES = ["run_on_machine", "machine_output", "test_box"]
+def without_machines(names):
+    """The offered tools before the machine tools. Those come last and explain
+    themselves, so nothing in the prompt says that they do."""
+    for offered in (MACHINES, MACHINES[:2]):
+        if names[-len(offered):] == offered:
+            return names[:-len(offered)]
+    return names
 
 initial = receive("initialize")
 if isolated or not previous:
@@ -314,6 +320,10 @@ if not resumed:
     # Build and Sprint work, reading only for the independent delivery roles.
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
+    machines = tools[len(without_machines([t["name"] for t in tools])):]
+    assert not machines or not readonly
+    assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
+    tools = tools[:len(tools) - len(machines)]
     assert [t["name"] for t in tools] == expected + (["subfloor_docs"] if guides else []) + research + records, \
         ([t["name"] for t in tools], prompt[:120])
     if records:
@@ -437,6 +447,22 @@ if "DECIDE_SUBMIT" in request:
     sys.dont_write_bytecode = True
     import fixture_decisions
     lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
+if "MACHINES {" in request:
+    sys.dont_write_bytecode = True
+    import fixture_machines
+    machine_calls = iter(range(200, 1000))
+    def machine_call(tool, args, call_id=None, turn_id=None):
+        n = next(machine_calls)
+        print(json.dumps({"id": n, "method": "item/tool/call", "params": {
+            "threadId": session, "turnId": turn_id or turn, "callId": call_id or f"machines-{n}",
+            "namespace": None, "tool": tool, "arguments": args}}), flush=True)
+        frame = json.loads(sys.stdin.readline())
+        assert frame["id"] == n, frame
+        if "error" in frame:
+            return frame["error"]
+        return frame["result"]["success"], frame["result"]["contentItems"][0]["text"]
+    lead_research += fixture_machines.lead(request, machine_call,
+        lambda tool, args: machine_call(tool, args, turn_id=str(uuid.uuid4())))
 if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import helpers

@@ -31,14 +31,7 @@ mod research;
 pub(super) use compact::compact;
 
 fn cli(job: &Job, cwd: &Path, view: Option<&super::confine::ReadOnly>) -> Result<Command> {
-    process::harness(
-        &job.codex,
-        cwd,
-        "CODEX_HOME",
-        job.profile.as_deref(),
-        job.shell(),
-        view,
-    )
+    process::harness(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref(), view)
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {

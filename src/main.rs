@@ -538,6 +538,7 @@ async fn daemon() -> Result<()> {
     vault::detect::start(app.clone());
     jobs::recover(&app).await?;
     research::recover(&app).await?;
+    environments::broker::recover(&app).await?;
     diagnostics::expire(&app).await?;
     background::recover(&app).await?;
     harness_updates::recover(&app).await?;

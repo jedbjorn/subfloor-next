@@ -2,8 +2,8 @@
 launches with its settings, a stopped command becomes a Check in question
 whose Allow and Deny do the right thing, a command stopped while the person
 is away waits in Check in and Allow there finishes the work in the same
-session, Ask runs commands without writing the checkout, review stays read-only, the mask holds in Full access while
-SSH stays usable through the agent, a project follows or overrides the
+session, Ask runs commands without writing the checkout, review stays read-only, the mask holds in Full access (--ssh-broker
+proves the SSH part), a project follows or overrides the
 server default, a YOLO mini-sprint runs its DEV step with Full access, a
 chat keeps its native session across Ask and Build, and OpenCode in Full
 access reaches the web only through the egress proxy."""
@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import tempfile
 import time
@@ -24,8 +23,7 @@ OPENCODE = {"provider": "opencode", "workload": "quick", "model": "demo/office-8
 
 def ssh_setup(env, home):
     """A throwaway key, SSH config and agent in the disposable test home,
-    with the agent socket in a runtime folder the mask hides (so the run
-    sees it only because the mask binds that one socket back)."""
+    with the agent socket in the runtime folder: a signed-in owner."""
     assert home.parent == Path(tempfile.gettempdir()) and home.name.startswith("subfloor-"), home
     ssh = home / ".ssh"
     ssh.mkdir(mode=0o700)
@@ -80,13 +78,6 @@ def check(h, project, fresh):
     def lines(log):
         return len(log.read_text().splitlines()) if log.exists() else 0
 
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed = probe.getsockname()[1]
-    ssh_marker = f"PERM_SSH {home} {closed} {int(os.path.isdir('/var/run/tailscale'))}"
-    ssh_expected = (" SSH agent lists the key, key hidden, public key read, config read, known_hosts read, "
-                    "ssh reached loopback, tailscale folder as on the host.")
-
     def question(turn, text):
         until = time.monotonic() + 20
         while time.monotonic() < until:
@@ -136,10 +127,7 @@ def check(h, project, fresh):
         answer(turn, batch, allow)
         row = wait(turn, "verified", timeout=60)
         assert row["answer"].endswith(" Edited after approval." if allow else " Edit refused."), row["answer"]
-    row = wait(launch("Correct addition " + ssh_marker, CLAUDE), "verified", timeout=60)
-    assert row["answer"].endswith(ssh_expected), row["answer"]
-    print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in, "
-          "SSH signs through the agent while the key file reads as empty", flush=True)
+    print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in", flush=True)
 
     # ---- The person is away: the question expires, the agent finishes what
     # it can without the command, and the turn waits in Check in naming it
@@ -206,10 +194,9 @@ def check(h, project, fresh):
         path.write_text(text)
     key = next(Path(h.state).rglob("vault.key"))
     masked = [ssh / "id_fixture", ssh / "id_ed25519", gh / "hosts.yml", home / ".netrc", home / ".pypirc",
-              home / ".aws" / "credentials", home / "runtime" / "other", key]
+              home / ".aws" / "credentials", home / "runtime" / "other", key, ssh / "config", ssh / "known_hosts"]
     # Deliberately visible: builds need them (a read-only registry token at most).
-    shown = {home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain",
-             ssh / "config": "Host fixture\n  HostName 127.0.0.1"}
+    shown = {home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain"}
     marker = "PERM_MASK " + " ".join(map(str, masked + list(shown))) + " PERM_END"
     expected = " Mask " + " ".join([f"{p}=hidden" for p in masked] + [f"{p}=SEEN:{t}" for p, t in shown.items()]) + "."
 
@@ -222,8 +209,6 @@ def check(h, project, fresh):
     logged = last(claude_log)
     assert logged["mode"] == "dontAsk" and logged["allow"] == ["Bash", "Edit", "Write"], logged
     assert "Bash" in logged["tools"].split(","), logged
-    row = wait(launch("Correct addition " + ssh_marker, CLAUDE), "verified", timeout=60)
-    assert row["answer"].endswith(ssh_expected), row["answer"]
     row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
     assert row["answer"].endswith(expected), row["answer"]
     assert last(codex_log) == {"harness": "codex", "approval": "never", "sandbox": "danger-full-access",
@@ -231,7 +216,7 @@ def check(h, project, fresh):
     row = wait(launch(f"Correct addition PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE), "verified", timeout=60)
     assert " Posture full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
     print("✓ Full access on all three harnesses: no approvals or harness sandbox, credential mask holds, "
-          "SSH through the agent, OpenCode on the web through the egress proxy only", flush=True)
+          "OpenCode on the web through the egress proxy only", flush=True)
 
     # ---- Ask has the shell and no edits, on every harness (--posture proves
     # that the checkout stays unwritable in both modes).
