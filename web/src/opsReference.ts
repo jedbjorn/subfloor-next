@@ -5,6 +5,7 @@ import type { CheckIn, CheckItem, MessageWait, Project, ProjectBadge } from './a
 import type { Pack, PendingRequest, Platform, ServerMachine } from './environments.ts'
 import { expired, forDev, platforms, requirements } from './environments.ts'
 import type { StatusState } from './lib/ui/status/states.ts'
+import { refusalLine } from './refusal.ts'
 import { roleName, stalledLine } from './roleMessages.ts'
 import { boxStates, combine, projectStates, runState } from './statusMap.ts'
 
@@ -127,7 +128,7 @@ function thread(wait: MessageWait): WaitAction | undefined {
 
 /**
  * What waits on the owner and what waits on DevOps. On the owner: approvals
- * on GitHub, threads that stopped waking, then every question in Check in
+ * on GitHub, work kept from GitHub, threads that stopped waking, then every question in Check in
  * order. On DevOps: a turn a project admin's message woke, and machine
  * requests with no offer yet.
  */
@@ -138,6 +139,11 @@ export function waiting(checkin: CheckIn | undefined, requests: PendingRequest[]
     you.push({ key: 'pr:' + pr.run_id, title: pr.project_name + ' · PR #' + pr.number,
       detail: pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub',
       state: 'you', label: pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval', action: { url: pr.url } })
+  }
+  for (const refusal of checkin?.refusals ?? []) {
+    you.push({ key: 'refusal:' + refusal.run_id, title: refusal.project_name + ' · Pull request',
+      detail: refusalLine(refusal), state: 'you', label: 'Needs you',
+      action: { chat: refusal.conversation_id, project: refusal.project_id } })
   }
   for (const wait of checkin?.messages ?? []) {
     you.push({ key: 'thread:' + wait.thread_id, title: wait.roles.map(roleName).join(' ↔ ') + (wait.project_name ? ' · ' + wait.project_name : ''),

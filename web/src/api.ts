@@ -112,7 +112,7 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
-  exposures?: Exposure[]
+  exposures?: Exposure[]; refusals?: Refusal[]
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
@@ -129,6 +129,19 @@ export type Exposure = {
   count: number; first_seen: string; last_seen: string
   status: 'open' | 'handled'; handled_by?: string; handled_at?: string
   places: ExposurePlace[]
+}
+/** One value the secret check found in what would go to GitHub. Never the value. */
+export type RefusalFinding = {
+  place: string; line?: number | null; commit?: string | null
+  /** What an unknown key looks like. A vault value has none, and no Allow. */
+  kind?: string | null; key?: string | null
+  /** The vault entry, for the server owner. */
+  name?: string | null
+}
+/** Approved work the secret check kept from GitHub. */
+export type Refusal = {
+  id: string; run_id: string; project_id: string; project_name: string; conversation_id: string
+  repository: string; since: number; findings: RefusalFinding[]; can_allow: boolean; can_repair: boolean
 }
 /** A thread where two roles went back and forth until waking stopped. */
 export type MessageWait = {

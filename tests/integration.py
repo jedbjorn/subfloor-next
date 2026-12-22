@@ -24,6 +24,7 @@ HOST = "subfloor.example.ts.net"
 diagnostics_test = False
 vault_test = False
 git_push_test = False
+boundary_test = False
 pr_watch_test = False
 merge_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
@@ -191,7 +192,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or pr_watch_test or merge_test:
+    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test:
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
@@ -1754,6 +1755,10 @@ def exercise(root):
         import git_push
         git_push.exercise(sys.modules[__name__], project, fresh)
         return
+    if boundary_test:
+        import github_boundary
+        github_boundary.exercise(sys.modules[__name__], project, fresh)
+        return
     if pr_watch_test:
         import pr_watch
         pr_watch.exercise(sys.modules[__name__], project, fresh)
@@ -2197,6 +2202,9 @@ if __name__=="__main__":
     git_push_test = "--git-push" in sys.argv
     if git_push_test and len(sys.argv) != 2:
         sys.exit("Run the disposable Git push fixture separately.")
+    boundary_test = "--github-boundary" in sys.argv
+    if boundary_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable GitHub boundary fixture separately.")
     pr_watch_test = "--pr-watch" in sys.argv
     if pr_watch_test and len(sys.argv) != 2:
         sys.exit("Run the disposable PR watcher fixture separately.")
@@ -2229,7 +2237,7 @@ if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
         fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
         isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
         if isolated:
@@ -2328,7 +2336,7 @@ if __name__=="__main__":
             import github_pr
             env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             github_pr.install(sys.modules[__name__])
-            if git_push_test or pr_watch_test or merge_test:
+            if git_push_test or boundary_test or pr_watch_test or merge_test:
                 import git_push
                 git_push.install(sys.modules[__name__])
             if pr_watch_test:

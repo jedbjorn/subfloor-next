@@ -1,6 +1,7 @@
 //! Project opt-in and private, on-demand snapshots of an approved Git handoff.
 pub(crate) mod acceptance;
 pub(crate) mod bot_pr;
+pub(crate) mod boundary;
 pub(crate) mod broker;
 mod checks;
 mod compare;
@@ -42,6 +43,9 @@ pub fn routes() -> Router<App> {
             "/api/runs/{id}/github/open",
             get(open::show).post(open::open),
         )
+        .route("/api/runs/{id}/github/allow", post(boundary::allow))
+        .route("/api/runs/{id}/github/repair", post(boundary::repair))
+        .route("/api/runs/{id}/github/set-aside", post(boundary::set_aside))
         .route(
             "/api/runs/{id}/github/watch",
             get(watch::show).post(watch::check),

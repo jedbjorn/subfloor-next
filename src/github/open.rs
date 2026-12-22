@@ -3,10 +3,11 @@
 //! wrote the change never sees a credential, and nothing here can reach the
 //! default branch. Calling it again returns the stored PR without a call.
 use super::{
+    boundary::{self, Checker},
     broker::{Read, Repository, Write},
     credential, push,
 };
-use crate::{Api, App, auth::Operator, conflict, missing, vault::scrub};
+use crate::{Api, App, auth::Operator, conflict, missing};
 use axum::{
     Json,
     extract::{Extension, Path, State},
@@ -55,16 +56,23 @@ async fn approved(app: &App, login: &str, run: Uuid) -> Api<Approved> {
                 floor(extract(epoch FROM r.finished_at))::bigint AS completed,
                 r.review_fingerprint AS fingerprint,g.revision,g.repository,
                 (SELECT w.work_ref->>'title' FROM work_references w
-                  WHERE w.run_id=r.id AND w.conversation_id=c.id LIMIT 1) AS title,
-                r.prompt,r.answer
+                  WHERE w.run_id=o.id AND w.conversation_id=c.id LIMIT 1) AS title,
+                o.prompt,CASE WHEN o.id=r.id THEN r.answer
+                  ELSE concat_ws(E'\\n\\n',o.answer,r.answer) END AS answer
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN projects p ON p.id=c.project_id
          JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
          LEFT JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
+         -- What the work was: a secret repair speaks for what it repairs.
+         JOIN LATERAL (SELECT x.id,x.prompt,x.answer FROM runs x
+             WHERE x.conversation_id=c.id AND (x.id=r.id OR (starts_with(r.prompt,$3)
+                 AND x.kind=r.kind AND x.created_at<r.created_at AND NOT starts_with(x.prompt,$3)))
+             ORDER BY starts_with(x.prompt,$3),x.created_at DESC LIMIT 1) o ON true
          WHERE r.id=$1 AND c.owner_login=$2 AND git_handoff(r,p.id,true)",
     )
     .bind(run)
     .bind(login)
+    .bind(boundary::RECEIPT)
     .fetch_one(&app.db)
     .await?)
 }
@@ -75,6 +83,7 @@ async fn stored(app: &App, run: Uuid) -> Api<Option<Value>> {
                 'url','https://github.com/'||repository||'/pull/'||number,
                 'head',head_sha,'base',base_sha,'tree',pushed_tree,'draft',draft,'state',state,
                 'opened_at',created_at)
+                ||CASE WHEN squashed THEN '{\"squashed\":true}'::jsonb ELSE '{}'::jsonb END
          FROM pull_requests WHERE run_id=$1",
     )
     .bind(run)
@@ -107,12 +116,19 @@ pub(crate) async fn show(
     } else {
         blocked(&approved).await
     };
-    Ok(Json(json!({
+    let mut view = json!({
         "pull_request": pull,
         "repository": approved.repository,
         "blocked": blocked,
         "watch": super::watch::view(&app.db, run).await?,
-    })))
+    });
+    // Named only when the secret check refused, so the usual answer keeps
+    // its shape.
+    let refused = boundary::view(&app.db, &login, run).await?;
+    if view["pull_request"].is_null() && !refused.is_null() {
+        view["refused"] = refused;
+    }
+    Ok(Json(view))
 }
 
 struct Claim(Uuid);
@@ -163,12 +179,15 @@ pub(crate) async fn open(
         .unwrap_or_default()
         .to_owned();
 
-    let title = title(&start);
-    let summary = summary(&start.answer);
+    let checker = Checker::load(&app.db, repository)
+        .await
+        .map_err(|reason| conflict(&reason))?;
+    let title = title(&start, &checker);
+    let summary = summary(&start.answer, &checker);
     let branch = push::branch(&start.kind, run, &title);
     let message = format!("{title}\n\n{summary}");
-    let pushed = push::push(
-        &push::Approved {
+    let mut send = push::Send {
+        approved: push::Approved {
             path: FsPath::new(&start.path),
             base: &start.base,
             tree: &start.tree,
@@ -176,13 +195,38 @@ pub(crate) async fn open(
             when: start.completed,
         },
         repository,
-        &branch,
-        &message,
-        &token.value,
-    )
-    .await;
+        branch: &branch,
+        message: &message,
+        parent: &start.base,
+    };
+    let failed = |failure: push::Failure| conflict(&failure.message(&branch));
+    let mut checked = send.check(&token.value, &checker).await.map_err(failed)?;
+    // A value in an earlier unsent commit: leave those commits out and send
+    // the approved tree as one commit on what GitHub has. The pull request
+    // merges as one commit anyway, and the person's own branch stays as it is.
+    let known = checked.known.take();
+    let earlier = checked.findings.iter().any(|f| f.commit.is_some());
+    if let Some(known) = known.as_deref().filter(|id| earlier && *id != start.base) {
+        send.parent = known;
+        checked = send.check(&token.value, &checker).await.map_err(failed)?;
+    }
+    if !checked.findings.is_empty() {
+        token.used().await;
+        boundary::name(&app.db, &mut checked.findings).await?;
+        boundary::store(&app.db, run, start.project, repository, &checked.findings).await?;
+        app.changed();
+        app.private_changed(&login);
+        return Ok(Json(json!({
+            "pull_request": null, "repository": repository, "blocked": null, "watch": null,
+            "refused": boundary::view(&app.db, &login, run).await?,
+        })));
+    }
+    let pushed = send.push(&checked.commit, &token.value).await;
     token.used().await;
-    let head = pushed.map_err(|failure| conflict(&failure.message(&branch)))?;
+    pushed.map_err(failed)?;
+    boundary::clear(&app.db, run).await?;
+    let squashed = send.parent != start.base;
+    let head = checked.commit;
 
     // A retry or restart finds the PR GitHub already has for this head.
     let found = repo
@@ -230,8 +274,8 @@ pub(crate) async fn open(
     {
         sqlx::query(
             "INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,
-                pushed_tree,approved_tree,draft,opened_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10) ON CONFLICT (run_id) DO NOTHING",
+                pushed_tree,approved_tree,draft,opened_by,squashed)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11) ON CONFLICT (run_id) DO NOTHING",
         )
         .bind(start.project)
         .bind(run)
@@ -243,6 +287,7 @@ pub(crate) async fn open(
         .bind(&start.tree)
         .bind(pull["draft"].as_bool().unwrap_or(true))
         .bind(&login)
+        .bind(squashed)
         .execute(&app.db)
         .await?;
         app.private_changed(&login);
@@ -273,7 +318,7 @@ fn own_pull(pr: &Value, repository: &str, branch: &str, head: &str) -> bool {
 }
 
 /// The work's title, else the first line of the request. Scrubbed, one line.
-fn title(approved: &Approved) -> String {
+fn title(approved: &Approved, checker: &Checker) -> String {
     let source = approved
         .title
         .as_deref()
@@ -289,7 +334,8 @@ fn title(approved: &Approved) -> String {
         crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
         source,
     );
-    let line: String = scrub::scrub(source)
+    let line: String = checker
+        .redact(source)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
@@ -306,12 +352,12 @@ fn title(approved: &Approved) -> String {
 }
 
 /// The developer's summary, scrubbed and bounded for a commit and a PR body.
-fn summary(answer: &str) -> String {
+fn summary(answer: &str, checker: &Checker) -> String {
     crate::vault::detect::seen(
         crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
         answer,
     );
-    let text = scrub::scrub(answer.trim()).replace('\0', "");
+    let text = checker.redact(answer.trim()).replace('\0', "");
     let mut out = text[..text.floor_char_boundary(16 * 1024)].to_owned();
     if text.len() > out.len() {
         out.push_str("\n\n[Summary shortened]");
@@ -347,6 +393,8 @@ mod tests {
 
     #[test]
     fn titles_are_one_bounded_line() {
+        let checker = Checker::sample(&[]);
+        let title = |a: &Approved| title(a, &checker);
         assert_eq!(title(&approved(Some("Fix\tadd\n"), "x")), "Fix add");
         assert_eq!(
             title(&approved(None, "\n  Correct addition\nmore")),
