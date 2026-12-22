@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -431,7 +441,7 @@
 <p>The installed Codex 0.178.0 app-server and Claude Code 2.1.353 received simulated model responses over isolated loopback. Each CLI issued its native question, took the returned values, resumed a session and used its actual tools. Both completed a reviewed edit and repair. Independent REV requests and unrelated permission prompts received no operator answer. Claude Ask could read a project file. It could not write files, execute Bash or read a sibling directory. The Codex test included a simultaneous helper request and a native docs lookup. These checks cover protocol behavior and isolation. Model judgment, billing, provider caching and a physical phone remain field checks.</p>
 <p>OpenCode 2.6.3 used its ACP form protocol in a separate loopback test. It sent a single choice, multiple selections with a typed addition and a typed-only answer inside the original session. A DEV repair received its own answer and both configured checks passed. A different Build stopped after Skip. Its patch survived, with the check blocked and no review. Expiry produced a stopped question and rejected a late reply. A user cancellation stayed cancelled. Permission and credential requests did not open a question and stopped with a note to follow up. A question shaped like a recorded real model call, with extra <code>type</code> and <code>value</code> keys, reached the operator and returned the chosen value. Separately, <code>--opencode-ui</code> used a scripted ACP client to ask <a href="../guide/preview/opencode-question.png">for exactly two series</a>. Choosing one or three kept Answer disabled. The two selected values returned in the order chosen.</p>
 <p>The local terminal handles both ordinary and trial commands. The trial launcher refused a stale build and a mismatched process, marker or port. In a separate exercise the trial stopped while the CLI was waiting for typed input. A replacement listener on that port received zero requests.</p>
-<p>Reproduce with <code>python3 -B tests/integration.py</code> and one flag per run. Use <code>--questions</code>, <code>--questions-cli</code> and <code>--questions-ui</code> for the shared service and web client. Use <code>--native-questions</code>, <code>--native-claude-questions</code> and <code>--native-oc-questions</code> for the installed CLIs. See the <a href="delivery.html#answer-a-live-question">operator steps</a>.</p>
+<p>Reproduce with <code>python3 -B tests/integration.py</code> and one flag per run. The suites run in a private network where the host allows it, so several can run at once. Set <code>SF_TEST_NET=host</code> to use the ordinary network. Use <code>--questions</code>, <code>--questions-cli</code> and <code>--questions-ui</code> for the shared service and web client. Use <code>--native-questions</code>, <code>--native-claude-questions</code> and <code>--native-oc-questions</code> for the installed CLIs. See the <a href="delivery.html#answer-a-live-question">operator steps</a>.</p>
 <h3 id="one-set-of-docs-for-people-and-agents" tabindex="-1">One set of docs for people and agents</h3>
 <p>The <a href="workspace.html#start-the-server-and-connect-an-account">first-run guide</a> is available before a provider is signed in. Release 0.3.3 opens the six product manuals on the public documentation site from both local and shared servers. Agents and the CLI continue to read the manual sources embedded in the installed server binary without network access. The docs checks compare the published pages and section destinations to <code>sf docs --list</code>, retrieve each section through the offline CLI, and check its first link, other help links and 4 KiB limit. They exercise links from a shared-server origin using disposable fixtures and without contacting the public site.</p>
 <p>In a disposable server, an operator asked DevOps for help before adding a project. A Claude continuation used the same guide as the first Codex turn. DEV, PLN, REV and ADM each retrieved a specific section and changed topics on a resumed turn. A sprint carried the relevant excerpt through separate role handoffs. Other tests included manual OpenCode on its supported roles, an invalid file path, an unrelated application login task, a quoted request and a name collision with a project procedure. The fixtures inspect actual provider inputs. Reviewing user-facing advice still needs a person.</p>
@@ -888,7 +898,7 @@
 <p>The <code>--ops-server</code> test started DevOps with no projects, enrolled a Linux dev machine using a simulated connection and the packaged runner, then offered the machine to a project after its admin requested one. It verified that an owner could continue the same conversation across providers and that an ordinary project admin had no access to the private server conversation. Missing or changed machine trust and stale requests stopped dispatch. A guest did not gain a fleet view through the project request.</p>
 <p>The <code>--ops-onboard</code> test asked DevOps once to onboard synthetic v1 projects in a folder. One request found five folders, told a repository from a worktree and counted uncommitted changes, then added, exported, checked and imported the first v1 project and stopped at the second with the exporter's own error. No step handed the owner a command. The host refused the state folder, provider homes, hidden and credential folders, paths outside the home and a symbolic link out. A flagged export was imported only on a later owner request. One request stopped at the 40-step ceiling, and a cancel mid-goal kept the first receipt and ran nothing further.</p>
 <p>The <code>--ops-fleet</code> test asked DevOps once to make a tailnet device a snapshot test box. It added the device, listed the fake hypervisor's VMs, adopted the clean snapshot, then started, checked and reset the box. It refused a production device, a production-tagged machine, names not in the host's lists and a reset of a machine that isn't a test box. One answer covered blocked work and a waiting question in two projects, with flags. DevOps cancelled the owner's queued work in another project. The audit listed a vault key by name and age, and its planted value appeared in no prompt, receipt or state file. A repository read gave branch, change counts and recent subjects, and refused a link out of the home and the state folder. Over the tailnet, a CLI update was refused with the reason.</p>
-<p>In Chromium, <code>--ops-ui</code> exercised sign-in guidance, a setup question, enrollment, the owner's model choice, a project-admin goal and reopening the recorded result on a phone. DevOps has separate server conversations, uses a scoped inventory and has no provider tools. A project ADM conversation supports steering during provider work. Server DevOps accepts cancellation and follow-up messages after each turn.</p>
+<p>In Chromium, <code>--ops-ui</code> exercised sign-in guidance, a setup question, enrollment, the owner's model choice, a project-admin goal and reopening the recorded result on a phone. DevOps has separate server conversations, uses a scoped inventory and has no provider tools. A project ADM conversation supports steering during provider work. Server DevOps accepts cancellation and follow-up messages after each turn. The same run checked the <a href="../guide/preview/devops-screen.png">DevOps screen</a> on <a href="../guide/preview/ops-sign-in.png">an empty server</a>, with one machine and with eight: the chat list newest first with each chat's state, switching with separate drafts, New chat, the reference's waiting items, machines and projects from seeded data, examples and names that fill the message without sending, and <a href="../guide/preview/devops-chats-phone.png">the list</a> and reference as drawers on a phone. A member was refused the machine and device lists.</p>
 <h3 id="versioned-add-ons" tabindex="-1">Versioned add-ons</h3>
 <p>The runner and host exercised the Linux packs with Git 2.56.1, PostgreSQL 18.7 and PM2 7.0.1 on Node 24.22.3. Each exercise ran in private scratch space. The PostgreSQL test wrote and read a value. The PM2 test ran a short process with a private home. A separate failure case interrupted cleanup inside an isolated Linux process namespace and checked that the namespace exited. The tests did not use an existing database or process manager.</p>
 <p>Two projects used the same paired runner. The browser test changed a shared prerequisite and checked the effect on both projects. One repair and retest cleared the fault. The project-specific verification commands survived. A legacy runner showed limited evidence. An upgrade required an explicit project change.</p>
@@ -1204,6 +1214,7 @@ python3 tests/upgrade.py dist/subfloor-next-0.1.0-linux-x86_64.tar.gz dist/subfl
 </tbody>
 </table></div>
 <h2 id="repeat-the-critical-path" tabindex="-1">Repeat the critical path</h2>
+<p><code>python3 tests/integration.py --local-access</code> makes a scripted turn, inside the real harness mask, try the loopback port, the Serve proxy port with forged headers, the owner token and the browser profiles, then checks the link, the cookie and a restart in Chromium.</p>
 <p>After building from source, run <code>python3 tests/integration.py --browser</code>. This uses a deterministic CLI fixture and exercises the whole host. The fixture never contacts a model.</p>
 <p>For a real provider check, run <code>python3 tests/integration.py --live</code> from a normal Linux terminal with a signed-in Codex CLI. This explicitly makes a model call using a disposable arithmetic project. It checks the resulting patch and verification status before stopping its own temporary database and removing the fixture. The command honors <code>SF_CODEX</code>, <code>SF_MODEL</code> and <code>SF_EFFORT</code>. Leave <code>SF_CODEX</code> unset for the installed Codex CLI.</p>
 <p>The automated tests make no production calls. A live Tailscale deployment, real shared VM execution, Windows and macOS packaging, and signed updates have not been tested.</p>

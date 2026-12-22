@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -281,7 +291,7 @@
     </details>
     <main id="main" tabindex="-1"><h1 id="models-conversation-history-and-usage" tabindex="-1">Models, conversation history and usage</h1>
 <h2 id="choose-a-lead" tabindex="-1">Choose a lead</h2>
-<p>From an empty DEV chat, pick <strong>Quick fix</strong>, <strong>Medium feature</strong> or <strong>Something big</strong> on a card marked <strong>Build</strong> to prepare an implementation. The card shows the <a href="delivery.html#delivery-defaults">delivery default</a> for that workload. <strong>Ask a question</strong> stays read-only. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.</p>
+<p>From an empty DEV chat, pick <strong>Quick fix</strong>, <strong>Medium feature</strong> or <strong>Something big</strong> on a card marked <strong>Build</strong> to prepare an implementation. The card shows the <a href="delivery.html#delivery-defaults">delivery default</a> for that workload. <strong>Ask a question</strong> never edits files. Inside an advisory draft or conversation, changing the workload or lead by itself keeps the action you already selected.</p>
 <p>Select the model beside the composer. <strong>Search models</strong> can find a provider, model ID, model name, role, workload or source. It includes saved primary and fallback choices across this project, earlier leads from this chat, the models Codex and Claude Code <a href="#where-model-lists-come-from">list for your account</a> and compatible <a href="#configure-opencode">OpenCode choices</a>. Below the search, <strong>Model</strong> offers the same harness models by name, with the ID each one saves. <strong>Other…</strong> accepts any ID the installed CLI takes, such as a model released after the list was read. Your installed harness and account determine which choices work.</p>
 <p>Select the effort where supported. <strong>Apply to chat</strong> pins the explicit model for subsequent sends and disables automatic fallback for this choice. <strong>Follow preset</strong> restores the latest saved route. <strong>Apply to sprint</strong> changes that assignment. Choosing another model leaves saved defaults intact. A model change while an agent is working takes effect on a future turn.</p>
 <p>Open <strong>Settings → Model presets</strong>, pick a workload, then choose <strong>Edit</strong> beside DEV, ADM, REV or PLN. Select the lead and effort, and <strong>Save preset</strong>. Presets belong to your login on the selected project. Existing chats keep their lead and routing policy until you choose a new workload or follow the updated preset. In reviewed builds and sprints, DEV, REV and PLN each resolve their own role selection. The launch captures these selections and their authorized reserve policies. Every controlled model dispatch respects the recorded choice, including repairs and conclusion. A live update stays with the current DEV recipient. <strong>Use host defaults</strong> resets the selected role and workload to Codex host settings.</p>
@@ -334,11 +344,7 @@
 <tbody>
 <tr>
 <td>Ask</td>
-<td>Read-only DEV and ADM. Native session continuation, steering and <a href="delivery.html#answer-a-live-question">live questions</a> are supported.</td>
-</tr>
-<tr>
-<td>ADM Manage</td>
-<td>The same read-only repository tools. On an explicit admin goal the host can execute a scoped <a href="admin.html#give-adm-a-setup-goal">dev setup operation</a>.</td>
+<td>DEV and ADM, with a shell and no file edits. Project admins can have ADM run a <a href="admin.html#give-adm-a-setup-goal">dev setup operation</a>. Native session continuation, steering and <a href="delivery.html#answer-a-live-question">live questions</a> are supported.</td>
 </tr>
 <tr>
 <td>Build and single-unit Team sprint</td>
@@ -355,11 +361,11 @@
 </tbody>
 </table></div>
 <p>OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in <strong>Check in</strong>. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.</p>
-<p>The server uses a dedicated OpenCode session profile and <a href="https://opencode.ai/docs/permissions/" target="_blank" rel="noopener noreferrer">restricted file tools</a>. OpenCode runs in a sandbox with no network of its own: it can reach only the key proxy, not the server's other ports, your network or the internet, and its settings name only the chosen provider. A <a href="workspace.html#research-runs">research run</a> on OpenCode with the web setting <strong>Native</strong> can also reach public websites through the server's egress proxy, with only its page and search tools. Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Standard project plugins, ordinary workstation CLI state, shell commands and automatic updates are excluded from this route. For a provider or model change, follow the <a href="#history-and-provider-changes">handoff rules</a>.</p>
+<p>The server uses a dedicated OpenCode session profile and <a href="https://opencode.ai/docs/permissions/" target="_blank" rel="noopener noreferrer">restricted file tools</a>. OpenCode runs in a sandbox with no network of its own: it can reach only the key proxy, not the server's other ports, your network or the internet, and its settings name only the chosen provider. A <a href="workspace.html#research-runs">research run</a> on OpenCode with the web setting <strong>Native</strong> can also reach public websites through the server's egress proxy, with only its page and search tools. Repository OpenCode configuration, nested Git repositories, unsupported file links and special files can prevent a launch. Standard project plugins, ordinary workstation CLI state and automatic updates are excluded from this route. Build adds the shell under the project's <a href="#command-access">command access</a>; Ask has none. For a provider or model change, follow the <a href="#history-and-provider-changes">handoff rules</a>.</p>
 <h2 id="set-up-the-four-workloads" tabindex="-1">Set up the four workloads</h2>
 <ol>
 <li>If you use Codex, check that your Codex list is current: choose <strong>Refresh</strong> under a Codex model field or <strong>Status → Refresh Codex</strong>. The suggestions use the saved list.</li>
-<li>Open <strong>Settings → Model presets → Suggested presets</strong> in the project. The action appears while any choices are missing. Choose <strong>Codex</strong>, <strong>Claude Code</strong> or <strong>Both · 90% reserve</strong>. Check your login and the project name. <a href="../guide/preview/suggested-presets.png">See the preview</a>.</li>
+<li>Open <strong>Settings → Model presets → Suggested presets</strong> in the project. The action appears while any choices are missing. Choose <strong>Codex</strong>, <strong>Claude Code</strong> or <strong>Both · usage reserve</strong>. Check your login and the project name. <a href="../guide/preview/suggested-presets.png">See the preview</a>.</li>
 <li>Check each model ID. Suggestions use the newest numbered Astra, Sol and Luna entries they recognize in your Codex list. You can enter different IDs. Each field suggests the IDs your harness lists. With Claude Code, the Opus, Sonnet and Fable aliases are filled in for you. Check that your account lists them or supply an exact ID. A blank field inherits that provider’s default. The installed harness checks support at launch.</li>
 <li>Review the primary, effort and optional alternate in each cell. For <strong>Something big</strong> with both providers, PLN starts with the Claude planning choice at high effort and has Astra high as the alternate. DEV starts with Astra high, with Opus high as the alternate. REV starts with Opus high and can use Astra medium. Codex effort can change to match reported support. Check the preview before saving.</li>
 <li>Choose <strong>Fill missing presets</strong>. The update fills missing choices across all 16 combinations in one transaction. Existing choices marked <strong>Kept</strong> stay intact. If another tab changed a choice, review the updated preview first.</li>
@@ -370,8 +376,8 @@
 <p>Choose <strong>Refresh Codex</strong> in <strong>Status</strong> or in an empty model catalog. From the server CLI, <code>./scripts/subfloor cli usage --refresh</code> does the same. Refresh checks your enrolled presets across projects on this server. Reading the list for a model field updates the saved list but never moves a preset. Read the result for each upgrade, including its project, role, workload, previous ID and new ID. Another user's presets stay separate.</p>
 <p>Only a newer numbered Astra, Sol or Luna in the same family qualifies. The account's returned model list must include your chosen effort. If the CLI returns only quota windows, the last model list keeps its original timestamp. Missing lists, older versions, unrelated models and releases with a different supported effort leave the choice in place. If an upgrade would interrupt automatic maintenance, the preset stays put. Check <strong>Admin → Maintenance</strong> before changing the reviewer.</p>
 <p>New work can use the refreshed choice. Queued work, active assignments, saved retries and an existing chat's lead keep their original selections. A usage check at dispatch cannot promote a model. To keep the current ID, turn off following and save the preset. To use a different model for this chat, <a href="#choose-a-lead">choose a lead</a>.</p>
-<h2 id="optional-90-reserve" tabindex="-1">Optional 90% reserve</h2>
-<p>When editing a preset, enable <strong>Switch to [alternate provider] at 90% usage</strong> and choose its model and effort. Enable <strong>Allow fallback with unknown usage</strong> only if you want to proceed even when the alternate allowance is unavailable. The permission applies to new turns and authorizes sharing the chat's bounded history and project context with the alternate provider. Each provider needs a connected account under your login on this server.</p>
+<h2 id="usage-reserve" tabindex="-1">Usage reserve</h2>
+<p>When editing a preset, enable <strong>Switch to [alternate provider] at 90% usage</strong> (the server owner moves that percentage in steps of 5 in <strong>Global settings → Server</strong>) and choose its model and effort. Enable <strong>Allow fallback with unknown usage</strong> only if you want to proceed even when the alternate allowance is unavailable. The permission applies to new turns and authorizes sharing the chat's bounded history and project context with the alternate provider. Each provider needs a connected account under your login on this server.</p>
 <p>The host checks applicable reported quota windows at dispatch, including common provider windows and model-specific windows. It attempts a fresh Codex probe for presets using reserve routing. Readings less than five minutes old can establish available capacity. A window already at or above 90% is reserved until its reported reset, or for five minutes if it has no reset timestamp. Expired windows require fresh observations.</p>
 <p>On each review round, the server rechecks the operator's account and captured reserve policy after the dev check and optional Live drive. If neither provider is eligible, the patch and available proof remain accessible and no review verdict is recorded for that round. A later change in usage cannot recall a turn already sent to a provider.</p>
 <div class="table"><table>
@@ -396,37 +402,92 @@
 </tr>
 <tr>
 <td>Both at or above 90%, or primary reserved and alternate usage unknown with the option disabled</td>
-<td>Block with a reason visible in chat and recent usage.</td>
+<td>Stop and offer <strong>Go over 90%</strong>, with a reason visible in chat and recent usage.</td>
 </tr>
 </tbody>
 </table></div>
-<p>Job-enabled turns and automatic job follow-ups require Codex. If their Codex primary reaches the reserve, the host blocks the turn so you can inspect usage and continue manually. An explicit chat override bypasses reserve routing for that selection. A blocked request offers <strong>Use as draft</strong> in chat to recover the text when available. Choose a lead manually or wait for a reset, refresh usage and send again. Quota readings are advisory snapshots and the provider still enforces its actual allowance. Provider failures or quota errors during an active turn require inspecting that turn and deciding how to continue.</p>
+<p>Job-enabled turns and automatic job follow-ups require Codex. If their Codex primary reaches the reserve, the host stops the turn. An explicit chat override bypasses reserve routing for that selection. A blocked request offers <strong>Use as draft</strong> in chat to recover the text when available. <strong>Go over</strong> continues that turn or launch on its first choice; only you can choose it, never an agent. You can also choose another lead or wait for a reset. Quota readings are advisory snapshots and the provider still enforces its actual allowance. Provider failures or quota errors during an active turn require inspecting that turn and deciding how to continue.</p>
 <h2 id="history-and-provider-changes" tabindex="-1">History and provider changes</h2>
 <p>For a cross-provider switch, open <a href="#choose-a-lead">Choose a lead</a>, pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use <a href="#consult-other-models-during-a-build">Mixed helpers</a>.</p>
 <p><a href="admin.html#give-devops-a-server-goal">DevOps</a> is a separate server conversation. Choose Codex or Claude Code for the chat. The optional <strong>Also use for new DevOps chats</strong> setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.</p>
-<p>Open <strong>Settings → General → Chat history</strong> from the selected chat to inspect its last dispatch. The same panel is in <strong>Global settings</strong> under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. A cache hit depends on the provider.</p>
+<p>Open <strong>Settings → General → Chat history</strong> from the selected chat to inspect its last dispatch. The same panel is in <strong>Global settings</strong> under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. See <a href="#compact-a-long-chat">Compact a long chat</a>. A cache hit depends on the provider.</p>
 <p>Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.</p>
 <p>Changing provider or model starts a fresh session. Scope changes such as switching from Ask to Build can also require a fresh session. The handoff includes saved operator prompts, accepted live updates, <a href="delivery.html#answer-a-live-question">live questions</a> with replies sent to the agent and final answers from answered turns in the chat. The native session files and their tool traces stay in the provider profile on the server. An interrupted or unsuccessful native dispatch may require starting fresh with saved text.</p>
 <p>In a <a href="delivery.html#split-a-larger-build-into-work-units">planned sprint with several DEV units</a>, compatible editing assignments can reuse the same native session. A read-only investigation has its own inspection session. If the primary reaches the reserve during the sprint, a permitted fallback receives a clean handoff, the current spec and the completed units’ findings. Use each unit’s detail to check the actual lead and any accepted correction.</p>
-<p>Set <strong>History budget</strong> to 64, 128, 256 or 512 KB (1,024 bytes per KB). The default is 256 KB. This applies to your future handoffs across projects on this server. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.</p>
+<p>A new session or model receives up to 256 KB of the chat (1,024 bytes per KB). There is no setting. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.</p>
+<h2 id="compact-a-long-chat" tabindex="-1">Compact a long chat</h2>
+<p>The line above the composer shows when the chat last spoke (hover for the exact time), its size against its compaction limit, such as <strong>184k of 500k</strong>, and the tokens the chat has used, cached reads included. Each reply's details show the size of its last request. DevOps chats show the same line without <strong>Compact</strong>, because every DevOps step starts a fresh session.</p>
+<p>Compaction replaces the session's earlier turns with a summary, so later turns read less. The limits are fixed:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th></th>
+<th>Claude Code</th>
+<th>Codex</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Compacts at</td>
+<td>500k tokens on a model with a 1M window. On a smaller window Claude Code compacts by itself near the window's end.</td>
+<td>250k tokens</td>
+</tr>
+<tr>
+<td>Cache life</td>
+<td>60 minutes</td>
+<td>45 minutes</td>
+</tr>
+<tr>
+<td>Idle compaction</td>
+<td>after 50 quiet minutes</td>
+<td>after 25 quiet minutes</td>
+</tr>
+</tbody>
+</table></div>
+<p>The harness compacts during a turn when the chat reaches its limit. If a turn ends above the limit, Subfloor compacts before the next turn. A chat of 150k tokens or more that sits idle is compacted before its cache expires, so your next message reads a short summary instead of the whole chat uncached. An expired cache is never compacted on its own: that would read the whole chat uncached anyway. Under 100k tokens nothing is compacted or suggested, because an agent usually reads back most of what it lost.</p>
+<p>Near or after the cache's end, a large chat shows how much your next message would read uncached, with three choices: <strong>Compact now</strong>, <strong>Continue here</strong> or <strong>New chat</strong>. Choose <strong>Compact</strong> at any time on a chat over 100k. It waits for the current turn to finish and runs like a turn of the chat. The transcript marks each compaction with its sizes and cause (<strong>Auto</strong>, <strong>Idle</strong> or <strong>Manual</strong>). After a compaction the agent's next turn is told to re-read the project records and the checkout before answering. OpenCode compacts by itself and has no <strong>Compact</strong> button.</p>
 <h2 id="read-usage" tabindex="-1">Read usage</h2>
-<p>Choose the <strong>Status</strong> gauge beside <strong>Check in</strong> to see your server connection and account usage. <strong>Refresh Codex</strong> checks the CLI for your account on this server using the documented <a href="https://learn.chatgpt.com/docs/app-server" target="_blank" rel="noopener noreferrer">app-server model and rate-limit methods</a>. It runs a bounded status probe (ten-second timeout) without initiating a generation. One refresh can run at a time on the host. A failed refresh retains earlier readings. <strong>Your usage limits</strong> shows Codex five-hour and weekly windows, additional reported windows and any Claude Code limit observations from session events. The age beneath each value comes from the server clock. Usage turns amber at 75% and red at 90%. Missing, stale or elapsed readings show <strong>Unknown</strong>. When the drawer shows <strong>Last</strong>, that percentage is historical. Check <a href="#optional-90-reserve">the reserve rules</a> for the five-minute window and known reset times.</p>
+<p>Choose the <strong>Status</strong> gauge beside <strong>Check in</strong> to see your server connection and account usage. <strong>Refresh Codex</strong> checks the CLI for your account on this server using the documented <a href="https://learn.chatgpt.com/docs/app-server" target="_blank" rel="noopener noreferrer">app-server model and rate-limit methods</a>. It runs a bounded status probe (ten-second timeout) without initiating a generation. One refresh can run at a time on the host. A failed refresh retains earlier readings. <strong>Your usage limits</strong> shows Codex five-hour and weekly windows, additional reported windows and any Claude Code limit observations from session events. The age beneath each value comes from the server clock. Usage turns amber at 75% and red at the reserve. Missing, stale or elapsed readings show <strong>Unknown</strong>. When the drawer shows <strong>Last</strong>, that percentage is historical. Check <a href="#usage-reserve">the reserve rules</a> for the five-minute window and known reset times.</p>
 <p><strong>Your recent usage</strong> shows up to ten usage entries from finished assignments in your own chats in projects you can access. Reviewed assignments can contribute separate DEV, REV and PLN entries. Each displays the requested lead, any routing decision, reported model and effort, and provider token counts. A reported zero remains zero. Missing counts show <strong>Unknown</strong>. Cached reads have provider-specific semantics.</p>
 <p>The ledger stores selected structured telemetry and limit fields. It is separate from billing information, credentials and native CLI transcripts. Member profiles have separate usage records. The same account configured in two profiles can still share a provider allowance, so use separate authorized accounts when configuring a reserve.</p>
 <h2 id="consult-other-models-during-a-build" tabindex="-1">Consult other models during a Build</h2>
 <p>For cross-provider help during a Build, allow a pinned Codex lead to consult models from your project's DEV presets. In the composer open <strong>Mixed helpers</strong>. Select one or more of <strong>Quick fix</strong>, <strong>Medium feature</strong> and <strong>Something big</strong>. Each slot fixes a model, effort and any configured fallback for the assignment. Review those choices and select <strong>Allow for this Build</strong>. To undo the choice before sending, reopen <strong>Mixed helpers → Turn off</strong>. Each consultation can spend usage on a connected account.</p>
 <p>To use the same helper workloads on future changes, set them once under <a href="delivery.html#delivery-defaults">Delivery defaults</a>. At launch the server checks the current lead, selected presets and fallback settings. A launch authorizes helper requests for that assignment only.</p>
-<p>The lead chooses among authorized slots. Each helper receives a focused brief and optional text excerpt supplied by DEV, in a fresh session with no file or tool access. It returns advice to the lead. DEV owns the edits and the normal verification steps still apply. The limit is five requests total across the original work and any repairs. Only one consultation runs at a time. Held and failed requests count too. The host never automatically retries them. At 90% reported usage it checks your <a href="#optional-90-reserve">reserve policy</a>.</p>
-<p>A consultation allows 2 KiB for the question, 8 KiB for an excerpt, 8 KiB for the answer and 60 seconds including connection checks. The provider has up to 45 seconds within that limit. Once completed consultations report 64,000 input and output tokens in total, the host holds further requests for this Build. Token counts can arrive late or be missing. One call can take the reported total above the threshold. This guard cannot guarantee a quota or a bill. The usual model reserve applies at dispatch. Open <strong>Mixed helpers</strong> in Chat, Review or <strong>Status</strong> for the <a href="../guide/preview/helpers-phone-receipt.png">private receipt</a>.</p>
+<p>The lead chooses among authorized slots. Each helper receives a focused brief and optional text excerpt supplied by DEV, in a fresh session with no file or tool access. It returns advice to the lead. DEV owns the edits and the normal verification steps still apply. Only one consultation runs at a time, with no limit on how many. A request waits while the computer is short of memory or busy. The host never automatically retries them. At the usage reserve it checks your <a href="#usage-reserve">reserve policy</a>.</p>
+<p>A consultation allows 2 KiB for the question, 8 KiB for an excerpt, 8 KiB for the answer and 60 seconds including connection checks. The provider has up to 45 seconds within that limit. Once completed consultations report 500,000 input and output tokens in total, the host holds further requests for this Build. Token counts can arrive late or be missing. One call can take the reported total above the threshold. This guard cannot guarantee a quota or a bill. The usual model reserve applies at dispatch. Open <strong>Mixed helpers</strong> in Chat, Review or <strong>Status</strong> for the <a href="../guide/preview/helpers-phone-receipt.png">private receipt</a>.</p>
 <p>This option replaces native delegation for that Build. It preserves live steering and starts a fresh lead session with clean handoff history. An ordinary Codex Build keeps the usual native helpers. The two paths have different cache and usage costs. If the lead has an automatic fallback, explicitly choose Codex for this assignment first. Leave automatic job continuation off.</p>
 <p>On an interactive terminal, choose an explicit Codex model and effort. The CLI previews the saved helper choices and asks you to type <code>yes</code> before submission. Replace the sample project and model IDs.</p>
 <pre><code class="language-sh">./scripts/subfloor cli run PROJECT_ID build 'Check the date parser with a second model and fix it.' \
   --provider codex --model MODEL_ID --effort medium --consult quick,medium
 </code></pre>
+<h2 id="command-access" tabindex="-1">Command access</h2>
+<p><strong>Settings → General → Commands</strong> sets how freely coding agents run commands in a project. A project admin picks one, or keeps <strong>Use the server default</strong>. The server owner sets that default under <strong>Global settings → General → Commands</strong>. Existing projects start on <strong>Approve for me</strong>.</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>What agents do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Approve for me</td>
+<td>Run the commands the work needs. The harness's own reviewer stops risky ones and the host asks you in <strong>Check in</strong>: <strong>Allow</strong> or <strong>Deny</strong>. If you are away, the agent finishes what it can without the command after ten minutes, keeps the work in the chat's checkout and waits in <strong>Check in</strong> naming the command, with no expiry. <strong>Allow</strong> there continues the same chat to run it and finish; <strong>Deny</strong> closes it.</td>
+</tr>
+<tr>
+<td>Full access</td>
+<td>Run any command with no approvals and no harness sandbox.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Per harness: Claude Code uses <code>auto</code> mode in Approve for me and <code>dontAsk</code> with Bash, Edit and Write allowed in Full access. Codex uses <code>workspace-write</code> with approvals on request through its <code>auto_review</code> reviewer, or <code>danger-full-access</code> with no approvals. OpenCode keeps its own asks, or allows everything. It has no network of its own; in an Ask and in Full access its shell reaches public websites over HTTPS through the server's egress proxy, which refuses this server's own ports and private or tailnet addresses, and provider calls still go only through the key proxy.</p>
+<p>Both modes apply to Ask, Build, sprint DEV units and repairs. In an Ask the agent runs the commands that find the answer, such as Git history, tests, tool versions and web requests, and the operating system keeps every project file read-only in both modes: only temporary folders and the agent CLI's own data can be written, and container sockets are out of reach. In a sprint, REV and PLN inspect a read-only copy without a shell of their own on this server. A sprint started with YOLO runs every step with Full access whatever the project says, and the run detail shows <strong>Full access · YOLO sprint</strong>. In every mode the credential mask stays. It hides what would be a real exposure: SSH keys and agents, GPG keys, the password store, cloud CLI sign-ins (AWS, Azure, gcloud, Kubernetes), the GitHub CLI login, files holding passwords or publish rights (<code>.netrc</code>, <code>.git-credentials</code>, <code>.pypirc</code>, <code>.pgpass</code>), Git's saved and cached passwords, OpenCode's keys, the vault key, the owner token, browser profiles, Tailscale's control socket and other members' profiles. A run can start a browser of its own, with an empty profile. <code>~/.npmrc</code> and Docker's config stay readable because builds need them; a registry token in them can be read by the agent. Agents have no SSH of their own, yours included: <code>~/.ssh</code> is hidden and connections to port 22 are refused (Linux 6.7 or later). Builds and sprints reach the project's other machines <a href="admin.html#let-agents-run-commands-on-a-machine">through the host</a> instead. A build that fetches a private Git dependency over SSH fails; fetch it yourself first, or run that step in your own terminal. OpenCode only sees run tokens. Agents walk you through sign-ins and never handle credentials. The run detail shows the mode next to the model. A mode change starts a new native session once.</p>
+<h2 id="project-instruction-files" tabindex="-1">Project instruction files</h2>
+<p>Every shell gets the repository's own <code>AGENTS.md</code> and <code>CLAUDE.md</code> from the project root as working guidance, whichever model it runs on. A <code>CLAUDE.md</code> that only imports or links <code>AGENTS.md</code> isn't repeated. An Ask reads them from the checkout it looks at. Builds, sprints and independent review read them from the base revision, so a change can't write its own reviewer's instructions. On the server owner's own turns, files in parent folders below the home folder count too, as in Claude Code; collaborators never get those. The files guide the work and never grant access. Files that Subfloor v1 generated are skipped. Codex loads at most 32 KiB of project instructions, so for Codex a longer file is cut there and the agent is told to read the rest.</p>
 <h2 id="native-helpers-and-independent-review" tabindex="-1">Native helpers and independent review</h2>
 <p>For standard Codex work, Subfloor enables native delegation if the installed CLI reports support and limits it to five concurrent helpers, one level deep. The installed-CLI loopback test exercised five concurrent helpers editing and checking a shared candidate, a refused sixth request and child-level delegation disabled. Completed helpers free slots. Model choice and integration within native delegation belong to the lead and CLI. Each independent REV/PLN handoff is a separate host-controlled turn with its own configured provider. Cross-provider native helper routing and quota control inside provider sessions remain longer-term capabilities.</p>
 <p>Independent REV and PLN use fresh inspection sessions with read-only candidate access, the agreed scope and evidence. This route disables native helpers, project/account skills in the Codex inspection session and wide tool access. Codex requires an inspection-compatible global profile. A global <code>AGENTS.md</code> can still be loaded by the native CLI. If Codex reports account instructions at inspection startup, the host withholds the prompt and blocks that step. Use a dedicated Codex profile without global <code>AGENTS.md</code> or explicitly select Claude Code for that inspection role. Connect the dedicated profile on the server through the official authentication flow described in <a href="tailscale.html#connect-a-members-provider-account">Tailscale</a>. Use the built-in role settings and project skills for ordinary chat. See <a href="role-posture.html">the calibrated role guidance</a>.</p>
-<p>Claude Code uses restricted file tools in Ask, and adds file edits in Build. It has no shell or native delegation in this integration. The host runs its verification and any authorized Live drive using the configured target independently. Read-only inspection supports the available specialized tools on each provider. Both require compatible installed CLI versions. Claude Code sign-ins expire. Settings → Connections warns seven days ahead and offers <strong>Sign in</strong> on the host. If a role is blocked by its profile, quota or a missing provider, review the saved evidence, refresh account status or choose a compatible lead and explicitly launch the next assignment. See <a href="delivery.html">delivery</a> and <a href="verification.html">verification</a> for the exercised boundaries.</p>
+<p>Claude Code has file reading and the shell in Ask; Build adds file edits. Both follow the project's <a href="#command-access">command access</a>. It has no native delegation in this integration. The host runs its verification and any authorized Live drive using the configured target independently. Read-only inspection supports the available specialized tools on each provider. Both require compatible installed CLI versions. Claude Code sign-ins expire. Settings → Connections warns seven days ahead and offers <strong>Sign in</strong> on the host. If a role is blocked by its profile, quota or a missing provider, review the saved evidence, refresh account status or choose a compatible lead and explicitly launch the next assignment. See <a href="delivery.html">delivery</a> and <a href="verification.html">verification</a> for the exercised boundaries.</p>
 </main>
   </div>
 </body>

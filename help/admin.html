@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -283,9 +293,9 @@
 <p>Open <strong>Admin</strong> as a project admin. It starts at <strong>Environments</strong>. A server owner can also open <strong>Server machines</strong> from the project drawer under the Subfloor logo. These sections configure dev verification and inspect project state.</p>
 <h2 id="give-adm-a-setup-goal" tabindex="-1">Give ADM a setup goal</h2>
 <p>Under <strong>Chats → ADM</strong> select <strong>Set up dev</strong> to start with a draft. You can also use <strong>Admin → Environments → Manage with ADM</strong>. Edit the goal and send when ready. An existing ADM draft stays intact.</p>
-<p>Open an <strong>ADM</strong> chat in Solo or Team. Choose <strong>Manage</strong> as a project admin to act on this project's dev setup. <strong>Ask</strong> is for advice. Both can read the repository with the selected model. A normal project member can use Ask. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.</p>
-<p>Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. To refresh the observation or run a check, use <strong>Manage</strong>.</p>
-<p>Try one of these goals in <strong>Manage</strong>.</p>
+<p>Open an <strong>ADM</strong> chat in Solo or Team and say what you want. ADM looks into it first: it reads the repository, runs commands and checks the saved status. When a project admin asks for a change to this project's dev setup, the host runs it from the same chat, with nothing to switch on. A question gets an answer and changes nothing. A project member's ADM investigates and says that a project admin can act. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.</p>
+<p>Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. A project admin can ask ADM to refresh the observation or run a check.</p>
+<p>Try one of these goals.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -321,7 +331,7 @@
 </tbody>
 </table></div>
 <h3 id="how-to-read-the-result" tabindex="-1">How to read the result</h3>
-<p>In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.</p>
+<p>ADM chooses an operation from an inventory scoped to your account, one per message you send. The host checks authority, runs the operation and records what happened. A turn that another role's message woke can't change setup. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.</p>
 <p>For <strong>setup</strong>, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.</p>
 <p>If setup stops, check which step ran, which steps were skipped and the target and revision shown. A blocked runner, a missing command, a nonzero test result and a missing drive proof call for different fixes. ADM can help with setup. For an application defect, ask DEV to fix it, integrate the change, then tell ADM to continue. A failed baseline leaves the previous settings in place.</p>
 <p>Omitted settings are retained. The agent can add packs and merge named checks by label. Use the environment editor to remove an existing check, make a manual exception or configure a machine before the repo has a meaningful test. A newly enrolled or attached machine can remain available and inactive after a failing test. For a real setup blocker, complete the one-time step outside chat and ask ADM to continue. Keep keys, tokens and raw production data out of prompts and test commands.</p>
@@ -374,8 +384,45 @@
 </tr>
 </tbody>
 </table></div>
-<p>One request runs up to 40 operations. Each receipt appears in the chat as it happens, and <strong>Cancel</strong> stops the request between or during steps. A stopped service never replays an interrupted change.</p>
-<p>OPS uses the same server queue as project work. Close the client if needed. The owner can open <a href="delivery.html#check-in-across-projects">Check in</a> on Welcome, from DevOps or in the Linux tray. Choose <strong>Reply in chat</strong> to open that specific conversation. Sending starts a new DevOps turn. <strong>Set aside</strong> clears a stopped question and preserves its history.</p>
+<h3 id="the-devops-screen" tabindex="-1">The DevOps screen</h3>
+<p>Your DevOps chats are listed down the left, newest first. Each shows its title, when it was last active and where it stands: working, a question for you, done or stopped. <strong>New chat</strong> starts another. On a phone, the control above the chat opens the list.</p>
+<p><strong>Reference</strong> on the right shows what DevOps works with, read live:</p>
+<div class="table"><table>
+<thead>
+<tr>
+<th>Section</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Waiting on you</td>
+<td>Questions, pull requests that need you and message threads that stopped. Press one to open it.</td>
+</tr>
+<tr>
+<td>Waiting on DevOps</td>
+<td>What a project admin sent DevOps and machine requests with no offer yet.</td>
+</tr>
+<tr>
+<td>Machines</td>
+<td>This server, each dev machine and test box, and tagged tailnet devices not yet added. Each has its role, system, projects and one status. Production devices are listed as off limits.</td>
+</tr>
+<tr>
+<td>Projects</td>
+<td>Each project, the machine it runs on and its folder.</td>
+</tr>
+<tr>
+<td>Ask DevOps</td>
+<td>Short examples that fit what the panel shows.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Pressing an example, a machine or a project puts words in your message. Nothing is sent until you send it. On a narrower window, <strong>Reference</strong> in the bar opens the panel.</p>
+<p>One request runs up to 200 operations, each within <code>SF_TIMEOUT</code> and all within four times that. Each receipt appears in the chat as it happens, and <strong>Cancel</strong> stops the request between or during steps. A stopped service never replays an interrupted change.</p>
+<p>OPS shares the server's turns with project work. Close the client if needed. The owner can open <a href="delivery.html#check-in-across-projects">Check in</a> on Welcome, from DevOps or in the Linux tray. Choose <strong>Reply in chat</strong> to open that specific conversation. Sending starts a new DevOps turn. <strong>Set aside</strong> clears a stopped question and preserves its history.</p>
+<h3 id="roles-write-to-each-other" tabindex="-1">Roles write to each other</h3>
+<p>PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose <strong>Let ADM tell DEV</strong> in the ADM chat or type <code>allow adm dev</code> there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.</p>
+<p>An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn edits no files, changes no setup and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. Roles write only when the work needs it: they look up the current state in the project's records instead of asking, and say done only to someone waiting to start. A role can wake others 50 times an hour. Past that its message waits for the receiver's next turn and shows in Check in until then.</p>
 <p>A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.</p>
 <p>The DevOps model button changes the current conversation. Choose <strong>Also use for new DevOps chats</strong> to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. A repository read is a fixed Git query for branch, change counts and recent commit subjects. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.</p>
 <p>The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.</p>
@@ -396,6 +443,7 @@
 <p>A partial reading covers only the work the server could finish within the scan limits. Concurrent writes can also change the totals. Check again when work is idle if a reading looks incomplete. The scan leaves every file and worktree in place.</p>
 <h2 id="update-this-server" tabindex="-1">Update this server</h2>
 <p><strong>Global settings → Server</strong> shows the running version and when it last checked for a newer one. It needs no project, so a fresh install can update too. The server checks once a day; choose <strong>Check now</strong> to ask again. When a newer version exists, Global settings is marked and its Server tab shows <strong>Update available</strong> once. Choose <strong>Update</strong>, or <strong>Update when idle</strong> to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, <code>./scripts/subfloor update</code> does the same.</p>
+<p><strong>Turns at once</strong> on the same tab shows how much work runs together: the turn cap, checks and background jobs. They are sized from memory and processors: 4 turns, 1 check and 1 job on a 16 GB machine with 4 processors. The owner can pick 1 to 32 turns from <strong>Turn cap</strong>. Work beside your own turns also waits while memory or the processor is short. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.</p>
 <h2 id="choose-a-dev-environment" tabindex="-1">Choose a dev environment</h2>
 <p>The agent works on a local conversation worktree. The active dev target determines where the host runs the saved verification command on the candidate. A project can attach several environments and keep a different verification command, Live drive scenario and add-ons for each.</p>
 <ol>
@@ -407,6 +455,16 @@
 </ol>
 <p>Remote checks receive the exact candidate tree in a temporary Git checkout under the dedicated dev account and return bounded verification results. Configure dependencies and scripts for that machine. Remote verification requires the paired runner on the assigned machine. A missing runner blocks verification. The local host still owns the worktree and patch. <strong>Review changes</strong> links to the run and its original settings. A green check reflects that candidate and command at the time of verification.</p>
 <p>Verification, Live drive and review use temporary copies. Even the single command on a Direct Build starts from the candidate tree. If your check needs a build artifact, create it inside the check and keep generated files in ignored paths. If the server stops unexpectedly, the next start recovers abandoned copies under its storage lock. A paired runner uses the dev account’s private <code>~/.config/subfloor-next/drive-workspaces</code> directory for both kinds of check. After a hard stop, choose <strong>Check</strong> on the environment. The next valid request that acquires the runner lock removes abandoned checkouts before it measures free space. A busy runner or a request for the wrong machine leaves that directory alone. Check the guest for surviving add-on processes if the interruption killed the runner. Cleanup keeps conversation worktrees and the saved review records.</p>
+<h3 id="let-agents-run-commands-on-a-machine" tabindex="-1">Let agents run commands on a machine</h3>
+<p>DEV Builds and sprints can run commands on the project's other machines. The agent names a machine and a command; the host checks access, connects and returns the output and exit code. The agent never gets a key, an address or a connection. Attaching the machine and pairing its runner is all the setup it needs.</p>
+<ul>
+<li>A member's work reaches the project's active machine and its test boxes. An admin's reaches every attached machine. A test box must be taken first.</li>
+<li>This server, production devices and other projects' machines are always refused. So are a paused machine and one that is being set up.</li>
+<li>Ask, review and planning turns have no such tool.</li>
+<li>A command ends with its turn. <strong>Stop</strong>, detaching the machine or removing the person's access ends it too, as far as the connection reaches. If the connection drops, the result is reported as unknown and nothing is repeated.</li>
+<li>Commands run as the dev account, so they can change anything that account can. Give each machine a dedicated account.</li>
+</ul>
+<p>Every command is kept with who ran it, the project, the machine and the exit code; its output is not. Ask DevOps for an audit of machines to see the latest.</p>
 <h3 id="share-a-machine-across-projects" tabindex="-1">Share a machine across projects</h3>
 <p>A server-wide machine represents one connection and runner identity. <strong>Edit machine</strong> updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can <strong>Detach</strong> an inactive remote environment from the project. Local stays attached. The owner can <strong>Forget machine</strong> after its last project is detached and work has finished.</p>
 <p>Configure legacy remote labels retained after an upgrade in <strong>Server → Edit machine</strong>, including the operating system, address and runner alias. Check and activate the intended target afterward.</p>
@@ -438,7 +496,7 @@
 </tr>
 <tr>
 <td>Queued</td>
-<td>Accepted work is waiting for its turn on the host.</td>
+<td>Accepted work is waiting for a free turn, a seat or memory on the host.</td>
 </tr>
 <tr>
 <td>Follow-ups</td>
@@ -460,18 +518,18 @@
 <li>Register it as a Tailscale machine, then choose <strong>Use as test box</strong> on its <strong>Server</strong> card. Choose <strong>Rolling — no snapshots, checked cleanup</strong> for a box that is never reset, or <strong>Snapshots — reset after every run</strong> for a VM on this server. Saving checks the SSH rule, the account and that no credentials are stored.</li>
 <li>Attach it to each project that may use it. DEV and ADM Builds and sprints of an attached project can take it. Review, planning, Ask and research cannot.</li>
 </ol>
-<p>A run asks with <code>sc box take</code>. Runs wait in one queue per box: first come, first served, with the owner's own runs first. The lease ends when the run releases it, when the run ends, fails or is cancelled, when its time runs out, or when the host stops hearing from it. A server restart releases boxes held by interrupted runs. Nothing an agent holds can lock a box. Pause stops new takes like it stops new Builds. The card shows the holder, time left and how many runs wait. Other projects see only <strong>Another project</strong> and the time left.</p>
-<p><code>sc box put</code> sends the run's checkout as a Git bundle: the commit under test with its history, plus one commit for uncommitted changes. The box needs <code>git</code> and gets no repository credentials.</p>
+<p>A Codex Build asks with <code>sc box take</code>, other Builds with their <code>test_box</code> tool. Runs wait in one queue per box: first come, first served, with the owner's own runs first. The lease ends when the run releases it, when the run ends, fails or is cancelled, when its time runs out, or when the host stops hearing from it. A server restart releases boxes held by interrupted runs. Nothing an agent holds can lock a box. Pause stops new takes like it stops new Builds. The card shows the holder, time left and how many runs wait. Other projects see only <strong>Another project</strong> and the time left.</p>
+<p><code>sc box put</code>, or <strong>send</strong> in the tool, sends the run's checkout as a Git bundle: the commit under test with its history, plus one commit for uncommitted changes. The box needs <code>git</code> and gets no repository credentials.</p>
 <p>On a rolling box, at release the host removes what it copied to the box and compares the box with how the run found it: packages, enabled and running services, users and groups, listening TCP ports, <code>tailscale serve</code> routes, cron entries, containers, and file changes under <code>/etc</code>, <code>/opt</code>, <code>/usr/local</code>, <code>/srv</code> and the box account's home. Logs, caches, <code>/tmp</code> and shell history are ignored. It also looks for saved credentials by location only and never reads them. A run that is still active gets its leftovers back once to clean up. If anything remains, or the run ended without cleaning up, the box shows <strong>Needs a look</strong> and leaves the queue. Open <strong>Review</strong> to see what changed and the agent's note. Choose <strong>Clean up with DevOps</strong> to work through it, or <strong>Accept as normal</strong> to keep the box as it is now. Saved credentials must be removed before Accept succeeds. A command whose connection dropped mid-run is reported to the agent as uncertain and is never repeated.</p>
 <p>A snapshot box is a libvirt VM on this server, reached as its tagged Tailscale device. Shut the VM down, then pick it and a snapshot taken with the VM off from the lists. The host boots that snapshot, checks the account, passwordless sudo, free space and saved credentials, then saves its own copy as the <strong>Fresh</strong> image. The snapshot you picked is kept for recovery and is never changed or deleted. Every take starts from Fresh. Every release reverts the VM and leaves it off. If a reset is refused or its outcome is unknown, the box shows <strong>Needs a look</strong> and the host does not try again. Check the VM, then choose <strong>Reset now</strong>. <strong>Stop using as test box</strong> removes only Subfloor's records; the VM keeps its snapshots. DevOps can do all of this for you, including power and reset, except on production devices.</p>
 <h3 id="use-admin-from-the-server-terminal" tabindex="-1">Use Admin from the server terminal</h3>
-<p>Run these commands from the installation directory on the server. They use the loopback owner connection. <code>cli admin</code> asks the project's ADM a question. Add <code>--manage</code> for setup work. Both can spend a model turn. Continue an existing ADM chat with <code>--conversation CONVERSATION_ID</code>. If a response was lost, repeat the same command with the original <code>--request-id</code>. The <code>cli machine</code> and <code>cli env</code> controls work directly with the same records as the browser.</p>
+<p>Run these commands from the installation directory on the server. They use the loopback owner connection. <code>cli admin</code> sends the project's ADM a question or a setup goal and spends a model turn. <code>--manage</code> is still accepted: it only refuses the request early when you aren't a project admin. Continue an existing ADM chat with <code>--conversation CONVERSATION_ID</code>. If a response was lost, repeat the same command with the original <code>--request-id</code>. The <code>cli machine</code> and <code>cli env</code> controls work directly with the same records as the browser.</p>
 <pre><code class="language-sh">./scripts/subfloor cli projects
 ./scripts/subfloor cli machine list
 ./scripts/subfloor cli machine devices
 ./scripts/subfloor cli env list PROJECT_ID
 ./scripts/subfloor cli admin PROJECT_ID 'What does the current dev environment need?'
-./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.' --manage
+./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.'
 </code></pre>
 <p>Replace <code>PROJECT_ID</code> and <code>MACHINE_ID</code> with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale edits. A connection has <code>revision</code>, a maintenance pause has <code>pause_revision</code> and a project's settings on a particular machine have <code>settings_revision</code>.</p>
 <div class="table"><table>
@@ -567,7 +625,7 @@
 <p>Omitted configuration options preserve the saved values. Specifying one or more <code>--pack</code> options replaces the list. Use <code>--clear-packs</code> to remove every requirement, <code>--live-drive &quot;&quot;</code> to clear the scenario or <code>--verify &quot;&quot;</code> to clear the check. Use <code>--revit-year &quot;&quot;</code> to clear the year. <code>env configure --activate</code> applies the change and selects that environment for dev.</p>
 <h2 id="run-several-checks-on-one-candidate" tabindex="-1">Run several checks on one candidate</h2>
 <p><a href="../guide/preview/checks-configure-phone.png">Configure on a phone</a> · <a href="../guide/preview/checks-build.png">Compare both rounds</a></p>
-<p>A single verification command is enough for most projects. To give lint, type checking or a build its own result, open <strong>Admin → Environments → Configure → Additional checks · Advanced</strong>. Choose <strong>Add check</strong>, enter a short name and a script, and choose <strong>Save changes</strong>. The first command is always <strong>Verification</strong>. Use <strong>Move up</strong> and <strong>Move down</strong> to arrange up to four additional checks. <strong>Remove</strong> takes one out of the list.</p>
+<p>A single verification command is enough for most projects. To give lint, type checking or a build its own result, open <strong>Admin → Environments → Configure → Additional checks · Advanced</strong>. Choose <strong>Add check</strong>, enter a short name and a script, and choose <strong>Save changes</strong>. The first command is always <strong>Verification</strong>. Use <strong>Move up</strong> and <strong>Move down</strong> to arrange up to 12 additional checks. <strong>Remove</strong> takes one out of the list.</p>
 <p>For a project with an existing Makefile, the order might look like this.</p>
 <div class="table"><table>
 <thead>
@@ -599,7 +657,7 @@
 <p>Use plain names such as <strong>Lint</strong> or <strong>Build</strong>. Project members can see them. Keep credentials out of names, commands and output. For a paired target, update <a href="tailscale.html#4-pair-the-dev-runner">the runner</a> before adding checks. Older runners support their existing single check. To remove the main verification command, clear the additional checks too.</p>
 <p>In <strong>Review</strong>, read <strong>Verification results</strong> on the relevant round. Open <strong>Verification log</strong> for the combined output. On a repaired candidate, compare the new results with the earlier round. After a merge, <strong>Git handoff → Integration</strong> runs the selected dev checks again on the integrated revision and keeps separate results.</p>
 <h2 id="live-drive" tabindex="-1">Live drive</h2>
-<p>A project admin can ask <a href="#give-adm-a-setup-goal">ADM in Manage</a>, “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.</p>
+<p>A project admin can ask <a href="#give-adm-a-setup-goal">ADM</a>, “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.</p>
 <p>In <strong>Admin → Environments → Configure</strong>, save the <strong>Verification command</strong> and the optional <strong>Live drive script</strong> for the selected dev environment (up to 8,192 UTF-8 bytes each). A verification command can run the appropriate unit and integration tests. A Live drive scenario starts the real candidate, exercises a behavior, logs the observed result and exits nonzero when an assertion fails. Enable <strong>Live drive</strong> when launching a reviewed Build or full Sprint. See <a href="delivery.html#live-drive-on-dev">delivery</a>.</p>
 <p>The local Linux runner uses <code>/bin/sh -e</code> with the candidate copied into <code>/workspace</code>, local loopback networking, private scratch and selected add-ons. The remote runner uses a fresh checkout on the exact paired dev machine. Use the corresponding shell and installed tools, including PowerShell on Windows. The updated runner must advertise Live drive capability. Refresh/check the target after updating it. Live drive is optional for general readiness. Configure its script under project admin authority and keep production, private files and credentials outside the dev account.</p>
 <p>The following example is adapted from the disposable calculator exercised by the Live drive tests. For that fixture <code>calculator.py</code> supplies <code>add</code>. The scenario starts a real HTTP server calling the candidate code, asks it to add 2 and 3, records the observed response and checks the expected result. Adjust the launch command and assertions for your own app. It requires Python 3 and curl.</p>
@@ -638,7 +696,7 @@ const { chromium } = require('playwright')
 SHOT
 </code></pre>
 <p>For a video, pass <code>recordVideo: { dir: process.env.SF_PROOF_DIR }</code> to <code>newPage</code> and close the page before the browser. Traces stay out of proof.</p>
-<p><code>SF_PROOF_DIR</code> (<code>$env:SF_PROOF_DIR</code> from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire exactly 24 hours after capture. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the <a href="verification.html">verification record</a> for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.</p>
+<p><code>SF_PROOF_DIR</code> (<code>$env:SF_PROOF_DIR</code> from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the <a href="verification.html">verification record</a> for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.</p>
 <h2 id="add-ons" tabindex="-1">Add-ons</h2>
 <p>Ask ADM to add the tool to the project's assigned dev environment and prove the checks. For example, “Enable PostgreSQL for this project and run the integration tests.” A missing binary or license may need a person on the machine. Give the agent the machine's name after installing it so it can check again.</p>
 <p>Open <strong>Admin → Add-ons</strong>, choose an attached environment and select <strong>Add</strong> on the required pack. Compatibility is determined by the machine OS. Adding a pack saves the tool requirements for this project and prepares the environment during verification. The operator installs the actual system tools on the target using their normal package and deployment procedures.</p>
@@ -757,7 +815,7 @@ SHOT
 <li>Open the desired Git repository in a clean Next project before work chats, jobs, invitations, sharing, skills or planning records exist. Its <strong>ADM</strong> chat can walk you through the transfer without blocking it. Keep v1's runtime paused for the project during transfer.</li>
 <li>Open <strong>Admin → Import from v1 → Choose JSON</strong>. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.</li>
 <li>Current legacy decisions import as proposals by default. To enable them immediately, explicitly select <strong>Activate all current decisions</strong> after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. One run takes at most 20 of a feature's active decisions within 16 KiB, and the preview counts features that have more; retire or unlink some before working on those. Choose <strong>Import records</strong> and confirm the preview. The import is atomic and saves a receipt. If a response is lost, <strong>Refresh</strong> the receipt before attempting a new import. Exact retries are deduplicated.</li>
-<li>On the finish screen, <strong>Review decisions</strong> opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so <strong>Undo import</strong> is gone afterward. <strong>Docs</strong> hides the checklists made from v1 tasks behind a count and a <strong>Show</strong> switch. Flags keep the v1 open or resolved state, so nothing needs sorting there. Check <strong>Roadmap</strong>, <strong>Docs</strong>, <strong>Decisions</strong> and <strong>Flags</strong>. Open an imported spec with <strong>Open in MD Converter</strong>. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag priority and parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use <strong>Environments</strong> to check your separately selected dev setup.</li>
+<li>On the finish screen, <strong>Review decisions</strong> opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so <strong>Undo import</strong> is gone afterward. <strong>Docs</strong> hides the checklists made from v1 tasks behind a count and a <strong>Show</strong> switch. Flags keep the v1 open or resolved state, so nothing needs sorting there. Check <strong>Roadmap</strong>, <strong>Docs</strong>, <strong>Decisions</strong> and <strong>Flags</strong>. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag priority and parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use <strong>Environments</strong> to check your separately selected dev setup.</li>
 <li>The receipt offers <strong>Undo import</strong> only before later activity, sharing or changes. Confirm to remove the imported records while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.</li>
 </ol>
 <p>Conversations, sessions, old shell identities, jobs, wakes, skills, operational settings, logins and credentials stay in the legacy archive. Review custom skills manually before adding them to Next. No legacy work is launched by the import. The <a href="v1-transfer.html">v1 transfer notes</a> describe field mapping, supported backup shapes, validation limits and test evidence.</p>

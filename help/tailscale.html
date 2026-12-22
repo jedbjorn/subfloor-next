@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -384,7 +394,7 @@
 <p>Connections reads status from the official tools. Keep authorization codes and credentials inside those tools. GitHub sign-in checks the operator's GitHub CLI access. For project membership use the separate Subfloor invitation flow.</p>
 <p><code>./scripts/subfloor setup</code> ends by pairing the server; <code>./scripts/subfloor cli tailnet</code> asks the same questions on its own. On a server tagged <code>tag:sf-server</code> it asks <code>Give devices tagged tag:sf-operator full owner access through ADDRESS? [y/N]</code>, stores the answer, routes Serve and prints the address to open. A visit from a device tagged <code>tag:sf-operator</code> in your tailnet is then the server owner. Subfloor asks Tailscale for the visiting device's tags on each visit and reuses the answer for at most 20 seconds, so removing the tag locks the device out quickly. Without a terminal give the answer as <code>--operators</code> or <code>--no-operators</code>: <code>--yes</code> never answers it. <strong>Settings → Connections</strong> shows whether operator access is on and lists the <code>tag:sf-operator</code> devices Tailscale reports, with their online state.</p>
 <p>A server can also give one Tailscale login owner access, for a phone or another untagged device. After the operator question, <code>cli tailnet</code> asks whether to add one and lists the logins on your tailnet to pick from; a tagged server without <code>tag:sf-server</code> goes straight to the list. <code>--owner you@example.com</code> names one yourself: use the exact login that device shows in Tailscale. On a workstation signed in to Tailscale as yourself, that login is offered, and <code>--yes</code> confirms it. A server can have operator access, an owner login, or both. On a paired server the same flags change who has access in place, with the address, port and Serve route untouched: <code>--operators</code> adds operator access, <code>--no-operators</code> removes it, <code>--owner LOGIN</code> sets or replaces the owner login and <code>--no-owner</code> removes it. Each change asks once (or needs <code>--yes</code> without a terminal), a change that would leave no access is refused (use <code>--off</code>), and anyone whose access was just removed is disconnected at once. Visits from tagged devices without <code>tag:sf-operator</code> carry no login and get no access.</p>
-<p>Serve routes HTTPS to a second loopback port the server opens for it, the proxy port (<code>$SF_STATE/proxy-port</code>); nothing reaching that port is the local owner. Any local process can connect to a loopback port and write Serve's headers itself, so the proxy port grants nothing beyond what the main loopback port already does. Changing Serve needs root unless this account is Tailscale's operator: setup offers <code>sudo tailscale set --operator=$USER</code> in its one sudo step (<code>--no-tailscale-operator</code> skips it), and otherwise <code>cli tailnet</code> says what it runs with sudo. The first visit can take a minute while Tailscale gets a certificate. Keep Funnel disabled.</p>
+<p>Serve routes HTTPS to a second loopback port the server opens for it, the proxy port (<code>$SF_STATE/proxy-port</code>); nothing reaching that port is the local owner. The server checks which account each connection to it comes from and accepts only <code>tailscaled</code>'s, so a local process that writes Serve's headers itself is refused. The server's own visits to its tailnet address are refused too: on the server, use the link from <code>./scripts/subfloor link</code>. Agent turns cannot reach <code>tailscaled</code>, so the <code>tailscale</code> command does not work inside them, and neither does <code>ssh</code>: the host runs their commands on a project’s machines for them. Tailscale's userspace networking mode is not supported here, because it connects for every tailnet device from the same account. Changing Serve needs root unless this account is Tailscale's operator: setup offers <code>sudo tailscale set --operator=$USER</code> in its one sudo step (<code>--no-tailscale-operator</code> skips it), and otherwise <code>cli tailnet</code> says what it runs with sudo. The first visit can take a minute while Tailscale gets a certificate. Keep Funnel disabled.</p>
 <p>If 443 is in use, Subfloor takes the first free port from 39443, prints it and keeps it. To move it later, run <code>./scripts/subfloor cli tailnet --port N</code>: only Subfloor's own route moves and the pairing stays. The local port moves with <code>./scripts/subfloor port N</code>. <code>--off</code> removes the pairing and Subfloor's own Serve routes and leaves other routes alone.</p>
 <p>You can still manage a server's pairing from the host instead: set <code>SF_TAILNET_HOST</code> to its full DNS name without a scheme, port or trailing dot, and set <code>SF_OWNER</code> to the human owner's login before starting the host. These settings override a stored pairing while they are set. Refresh Connections locally until it confirms the route. A conflicting or public route requires repair in Tailscale before continuing.</p>
 <h3 id="invite-collaborators" tabindex="-1">Invite collaborators</h3>

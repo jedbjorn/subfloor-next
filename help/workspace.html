@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -320,7 +330,7 @@
 </tr>
 <tr>
 <td>Blue activity</td>
-<td>Work is running or queued. You can switch projects and let it continue.</td>
+<td>Work is running or queued. You can switch projects and let it continue. A queued turn says what it waits for: a seat, memory or a free turn.</td>
 </tr>
 <tr>
 <td>Green check</td>
@@ -337,7 +347,7 @@
 </tbody>
 </table></div>
 <p>Open the <strong>Status</strong> gauge for the current project's repository. <strong>Repository</strong> opens the linked remote. For a local checkout without a supported web address, choose <strong>Copy path</strong> to copy its path on the server.</p>
-<p>Choose <strong>Global settings</strong> in the drawer to change your theme, Markdown defaults, <a href="models.html#history-and-provider-changes">chat history budget</a> or connections across projects on this server. Use the project's <strong>Settings</strong> tab for model presets, members and skills.</p>
+<p>Choose <strong>Global settings</strong> in the drawer to change your theme, Markdown defaults or connections across projects on this server. It also shows <a href="models.html#history-and-provider-changes">chat history</a> for the selected chat. Use the project's <strong>Settings</strong> tab for model presets, members and skills.</p>
 <h2 id="find-the-right-conversation" tabindex="-1">Find the right conversation</h2>
 <p>In <strong>Chats</strong>, choose a role and select <strong>New chat</strong>. Each chat keeps its own history. Use <strong>Jobs</strong> beside the title for background work. Open the <strong>Status</strong> gauge for your connection and model usage. The server keeps working if you close the app. <strong>Check in</strong> shows active work and questions across your projects. Choose <a href="delivery.html#answer-a-live-question">Answer in chat</a> for a waiting lead or <strong>Reply in chat</strong> if it already stopped.</p>
 <div class="table"><table>
@@ -366,7 +376,7 @@
 </tr>
 <tr>
 <td>A working dev target</td>
-<td><a href="admin.html#give-adm-a-setup-goal">ADM → Manage</a> as a project admin</td>
+<td><a href="admin.html#give-adm-a-setup-goal">ADM</a> as a project admin</td>
 </tr>
 <tr>
 <td>A shared machine</td>
@@ -384,15 +394,23 @@
 <p>The server owner can add a project. Choose <strong>Existing repo</strong> and enter its path on the server. For <strong>New project</strong>, give an unused absolute path under an existing folder on the server. Subfloor creates the folder and initializes Git with an empty commit. Each new working conversation starts from committed code. Commit any local edits you want DEV to see.</p>
 <p>Coming from original Subfloor? <a href="admin.html#transfer-v1-project-knowledge">Transfer your selected project knowledge</a> before starting a conversation.</p>
 <p><strong>Solo</strong> includes DEV, ADM, direct work and independent Build review. A team adds PLN and REV chats and full sprints, even for one person: <strong>Small team</strong> has 1 PLN, 2 DEV and 1 REV, <strong>Large team</strong> 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose <strong>Settings → General → Project mode</strong>, then <strong>Save changes</strong>. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.</p>
+<p><strong>Settings → General → Commands</strong> chooses <strong>Approve for me</strong> or <strong>Full access</strong> for the project, or follows the server default. See <a href="models.html#command-access">command access</a>.</p>
 <p>Choose <strong>Local</strong> to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask <a href="admin.html#give-adm-a-setup-goal">ADM to find and test it</a> after adding the project.</p>
 <h2 id="share-a-project" tabindex="-1">Share a project</h2>
 <p>A project is personal until you add another member. A project admin can invite a specific account in <strong>Settings → Members</strong>. The invited person joins through <strong>Project invitations</strong>. Follow the <a href="tailscale.html#2-connect-people-to-the-server">connection steps</a> if they cannot reach the server.</p>
 <p>Members share project knowledge and can run work with their own account. Chat history, model choices and personal output links stay private. A project admin manages membership, decisions, skills and assigned dev targets. The server owner manages the machines used across projects. Repository permissions still determine who can merge releases.</p>
 <h2 id="decisions-and-documents" tabindex="-1">Decisions and documents</h2>
 <p>Use <strong>Decisions</strong> for a rule the project should follow. Members can propose one and an admin can publish it for the project. Describe the decision in one clear statement. Link it to the relevant feature under <strong>Roadmap → Edit feature</strong>. A preference for one chat can stay in your request.</p>
+<p>Agents submit the decisions you make in chat, with the words you used. Words you did not write in that chat are refused. A submission waits for one tap from you, under the turn and in <strong>Check in</strong>: <strong>Accept</strong>, <strong>Dismiss</strong>, or <strong>Revise</strong> to ask for other words. A member's submission waits for an admin.</p>
+<p>You can let Jev, a small decision model from TypeSafe, learn when to ask. The server owner turns it on in <strong>Global settings → Server → Decisions</strong> and adds a TypeSafe key in the Vault. For each submission, the chat around it goes to TypeSafe, with the project’s decisions and earlier submissions and the names and short summaries of its features and streams; a text that holds a key or a vault value is never sent. At first it still asks every time. After you accept eight in a row that it was about as sure of, or less, the next one is noted at once, with <strong>Undo</strong> under the turn and on <strong>Decisions</strong>. Replacing a decision takes twelve accepted replacements. One you dismiss, undo or reword, that it was as sure of, starts the count again. What it finds unlikely to be a decision also asks, until you turn down five of those in a row; after that they are only kept, and count if you say them again. Without a key, or when Jev is slow, the submission waits for your tap.</p>
+<p>Jev also files each one. It picks the stream and the features the decision governs, finds every older decision it replaces, and marks what you put off or intend for a later version as <strong>Later</strong>. The card shows all of this before you accept, and <strong>Undo</strong> puts every replaced decision and link back. Agents see a Later decision when they plan its feature or stream, and do not build it yet. Change any of it with <strong>Filing</strong> on <strong>Decisions</strong>. That corrects the filing and does not count against the decision.</p>
+<p><strong>Decisions</strong> shows how many were noted without asking and how many of those you undid. An undone decision stays under the <strong>Undone</strong> filter and no agent follows it. <strong>Details</strong> on a decision has your words and Jev's numbers.</p>
 <p>Use <strong>Save to Docs</strong> to share a selected answer or Markdown output. Read the text first. The resulting document is visible to the project. Keep credentials and personal information out of project knowledge. Attach a spec to a roadmap feature when it should govern delivery. You can <a href="delivery.html#review-a-spec-or-recover-an-edit">review a spec</a> before committing to the work.</p>
+<h2 id="what-agents-read-and-change" tabindex="-1">What agents read and change</h2>
+<p>Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. Other projects and other members' chats stay out of reach.</p>
+<p>In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and submits the <a href="#decisions-and-documents">decisions</a> you make. No agent can accept one. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags and decisions. A reviewed Build or Team sprint only reads: the host records its findings.</p>
 <h2 id="ask-an-agent-to-use-the-docs" tabindex="-1">Ask an agent to use the docs</h2>
-<p>Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” For a supported setup action, use <strong>Manage</strong> and say what to configure. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.</p>
+<p>Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” As a project admin, tell ADM what to configure and it does it. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.</p>
 <p>For a specific lookup, put <code>$subfloor-docs</code> and a topic or section on a line of their own. You can add the goal on the next line.</p>
 <pre><code class="language-text">$subfloor-docs admin#live-drive
 Check what this project still needs before I can drive the checkout flow.
@@ -406,7 +424,7 @@ Check what this project still needs before I can drive the checkout flow.
 ./scripts/subfloor cli docs --list
 </code></pre>
 <h2 id="skills" tabindex="-1">Skills</h2>
-<p>Type <code>$skill-name</code> in a request to apply an available procedure. For example, include <code>$make-presentation</code> in a Build and describe the audience and result. Open <strong>Settings → Skills</strong> to read the instructions. The completed turn lists which skills were included.</p>
+<p>Agents see which skills are available to them and load one when the task calls for it. Type <code>$skill-name</code> in a request to apply an available procedure yourself. For example, include <code>$make-presentation</code> in a Build and describe the audience and result. Open <strong>Settings → Skills</strong> to read the instructions. The completed turn lists which skills were included.</p>
 <p>Project admins can create a skill for everyone or selected members. Choose <strong>Manual</strong> to invoke it by name, or choose <strong>Ask</strong>, <strong>Build</strong>, <strong>Sprint</strong> or <strong>Every prompt</strong> for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.</p>
 <p>Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.</p>
 <h2 id="notifications" tabindex="-1">Notifications</h2>
@@ -418,14 +436,15 @@ Check what this project still needs before I can drive the checkout flow.
 <li><strong>GitHub signed out</strong>: red for the server owner. A CLI that is not installed is not a notification.</li>
 <li><strong>Vault tokens</strong>: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its <strong>Settings → Tokens</strong> section.</li>
 <li><strong>Research</strong>: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.</li>
+<li><strong>Exposed secrets</strong>: red for each secret seen in an agent's context until it is handled; the count in the header opens <strong>Check in</strong>. See <a href="#token-vault">Exposure notices</a>.</li>
 </ul>
 <p>Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open <strong>Connections</strong>.</p>
 <h2 id="token-vault" tabindex="-1">Token vault</h2>
 <p>The server owner keeps provider keys and other secrets in one place: <strong>Global settings → Vault</strong> for keys every project shares, and <strong>Settings → Tokens</strong> in a project for that project only. A project entry replaces the global entry of the same kind. Members never see either section.</p>
 <ul>
-<li><strong>Add token</strong> stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible), <a href="#research-web">research</a> search keys (Brave Search, Tavily; global only) and a project's GitHub token are <em>integrated</em>: write-only, shown only by their last four characters. Cloudflare and <strong>Other</strong> values are <em>stash</em>: you can <strong>Reveal</strong> or <strong>Copy</strong> them on the server itself. A revealed value hides again after 30 seconds.</li>
+<li><strong>Add token</strong> stores a value. AI provider keys (OpenAI, Anthropic, DeepSeek, Ollama Cloud, OpenAI-compatible), <a href="#research-web">research</a> search keys (Brave Search, Tavily; global only), the TypeSafe key for <a href="#decisions-and-documents">decisions</a> (global only) and a project's GitHub token are <em>integrated</em>: write-only, shown only by their last four characters. Cloudflare and <strong>Other</strong> values are <em>stash</em>: you can <strong>Reveal</strong> or <strong>Copy</strong> them on the server itself. A revealed value hides again after 30 seconds.</li>
 <li><strong>Rotate</strong> is the one place to change a value. Paste the new one; for an integrated key the app reminds you to delete the old key at the provider. An expiry date shows a warning in the last 14 days.</li>
-<li><strong>Test</strong> asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers, your user for GitHub, token verification for Cloudflare, account usage for Tavily, and one single-result search for Brave (Brave counts it). The row then shows <strong>Key works</strong>, <strong>Rejected by provider</strong> or <strong>Could not reach provider</strong> with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. <strong>Other</strong> values have no test.</li>
+<li><strong>Test</strong> asks the provider whether a stored key still works, with one small read-only request from the server: the model list for AI providers and TypeSafe, your user for GitHub, token verification for Cloudflare, account usage for Tavily, and one single-result search for Brave (Brave counts it). The row then shows <strong>Key works</strong>, <strong>Rejected by provider</strong> or <strong>Could not reach provider</strong> with the time of the check. Only that outcome is kept; nothing the provider says is shown or stored. Rotating a key clears the result. <strong>Other</strong> values have no test.</li>
 <li>From a terminal: <code>./scripts/subfloor cli vault add &quot;Deploy token&quot; --kind custom</code> asks for the value with typing hidden, or reads it from a pipe such as <code>pass show deploy-token | ./scripts/subfloor cli vault add &quot;Deploy token&quot; --kind custom</code>. Then use <code>sf vault list</code>, <code>sf vault rotate NAME</code>, <code>sf vault test NAME</code>, <code>sf vault reveal NAME</code> and <code>sf vault rm NAME</code>. Values are read from standard input only, never from arguments, so they stay out of your shell history.</li>
 <li>Over Tailscale the owner can add, rotate, test and edit tokens. Reveal, delete, base URL changes and key reset work only on the server's own loopback address.</li>
 </ul>
@@ -438,7 +457,13 @@ Check what this project still needs before I can drive the checkout flow.
 <p>A reset never deletes the old key file: it is kept beside the new one as <code>vault.key.&lt;time&gt;.old</code>, so you can still restore it. Names and notes survive a reset.</p>
 <p>The vault protects values in database dumps and keeps them out of the API, logs and the CLI except when revealed. It does not protect against another program running as the same user on the server, which can read the key file. Copy on a stash value clears the clipboard after 30 seconds if it still holds that value, where the browser allows it.</p>
 <p>A project's <strong>GitHub</strong> token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as <code>GH_TOKEN</code> for the one short <code>gh</code> command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's <code>gh</code> login as before. The AI provider keys serve <a href="models.html#configure-opencode">OpenCode</a> through the key proxy below, for the server owner's runs only.</p>
-<p><strong>Redaction.</strong> Every current vault value, and a rotated value for seven days after its replacement, is replaced with <code>[redacted secret]</code> wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with &quot;A vault value appears in the candidate. Rotate it.&quot;, because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records an agent writes through <code>sf</code>. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.</p>
+<p><strong>Redaction.</strong> Every current vault value, and a rotated value for seven days after its replacement, is replaced with <code>[redacted secret]</code> wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with &quot;A vault value appears in the candidate. Rotate it.&quot;, because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through <code>sf</code>. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.</p>
+<p><strong>Exposure notices.</strong> When a secret reaches an agent, the app tells you so you can rotate it; you do not depend on the agent mentioning it. Nothing is stopped, paused or changed: the turn finishes exactly as it would have, and redaction removes what it always removed. Two kinds of notice appear in <strong>Check in</strong> under <strong>Exposed secrets</strong>, on the red count in the header and as a small mark on the turn where it happened:</p>
+<ul>
+<li><strong>Key exposed to an agent. Rotate NAME.</strong> A vault value appeared in a place redaction covers, or in a message you sent. <strong>Rotate</strong> opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with <strong>Mark handled</strong>. Only the server owner sees these, since only the owner can rotate.</li>
+<li><strong>Possible GitHub token seen in chat X (command output, …).</strong> Text shaped like a known token (AWS, GitHub, <code>sk-</code> keys, Slack, Google, JSON web tokens, private keys, <code>password=</code> values) that is not in the vault. Information only: <strong>Mark handled</strong> closes it. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.</li>
+</ul>
+<p>The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after <strong>Mark handled</strong>, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in <code>exposure.salt</code> in the state directory, the kind or vault entry, and where it appeared (a path or the first words of a command, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked <strong>Partly unscanned</strong>.</p>
 <h3 id="key-proxy" tabindex="-1">Key proxy</h3>
 <p>OpenCode never holds a real AI provider key. Each run gets a throwaway run token instead, and a key proxy inside Subfloor swaps it for the current vault key on the way to the provider.</p>
 <ul>
@@ -464,7 +489,7 @@ Check what this project still needs before I can drive the checkout flow.
 <ul>
 <li>The research lead is picked in this order: DeepSeek Flash (OpenCode), Sol (Codex), Sonnet (Claude Code). Each follows the latest listed model. <code>sf research lead</code> shows which are available and why not; <code>sf research lead sol</code> picks yours, and <code>sf research lead auto</code> goes back to Automatic. A picked lead is never swapped for another. DeepSeek Flash needs OpenCode on the server and a DeepSeek or Ollama Cloud key in the vault.</li>
 <li>The web comes from the <a href="#research-web">research web</a> setting when the run starts. With a client, research uses only that client and stops with a fixed message if its key is not usable.</li>
-<li>Each run gets 15 minutes, 20 searches and 40 page reads. Sources the harness did not actually see are marked &quot;reported by the model&quot;. A server restart stops a run; start it again.</li>
+<li>Each run gets 60 searches, 120 page reads and 45 minutes unless you change them in the form. Sources the harness did not actually see are marked &quot;reported by the model&quot;. A server restart stops a run; start it again.</li>
 <li>With <strong>Native</strong>, a Claude Code run gets only its web search and page tools, in a sandbox with no checkout and no files. It reaches the internet only through the server's egress proxy, which refuses this machine, its local network and the tailnet; the run lists each host it reached. If the server cannot build that sandbox, Sonnet is shown as unavailable.</li>
 <li>With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.</li>
 <li>With <strong>Native</strong>, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.</li>
@@ -472,13 +497,14 @@ Check what this project still needs before I can drive the checkout flow.
 <li>Members research with their own Codex while the web setting is <strong>Native</strong>.</li>
 </ul>
 <p>Choose <strong>Research</strong> in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in <strong>Global settings → Research</strong>: <strong>Automatic</strong>, or one default with its model and effort.</p>
-<p>PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 3 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in <strong>Check in</strong> while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, <strong>Save to Docs</strong> or <strong>Follow up</strong>. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.</p>
+<p>PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in <strong>Check in</strong> while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, <strong>Save to Docs</strong> or <strong>Follow up</strong>. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.</p>
 <h2 id="appearance-and-motion" tabindex="-1">Appearance and motion</h2>
 <p>For light mode, choose <strong>Settings → General → Appearance → App theme → Light</strong>, then <strong>Save preferences</strong>. Choose <strong>Dark</strong> or <strong>System</strong> the same way. The setting follows your account across projects on this server.</p>
 <p>The thinking animation follows the active role. The label tells you whether work is running, waiting or finished. Turn on reduced motion in the operating system to keep the indicator still. Use the sprint board for measured progress and timing.</p>
 <h2 id="md-converter" tabindex="-1">MD Converter</h2>
 <p>Choose <strong>Settings → General → Appearance → MD Converter</strong>. Use <strong>Document</strong> for reading and <strong>Deck</strong> for slides. Choose a style and select <strong>Save preferences</strong>. The same account uses these choices across projects on this server.</p>
-<p>Enable <strong>Open Markdown files from chat directly in MD Converter</strong> if you usually want that view. Otherwise you can open a file normally and choose the converter when you need it. <strong>Quick preview</strong> has separate reading preferences. Opening or styling a Markdown file leaves the original content intact.</p>
+<p>Markdown files from chat and <strong>My outputs</strong>, and documents and specs selected in <strong>Docs</strong>, always open in MD Converter. <strong>Quick preview</strong> shows the plain view, with its own reading preferences. Opening or styling a Markdown file leaves the original content intact.</p>
+<p>Agents are told to write Markdown that MD Converter reads: UTF-8 up to 1 MiB, valid front matter, closed code fences, stats blocks with cards and no raw HTML. A document an agent saves through its records tool is refused, with the reason, when MD Converter can't open it, so the agent fixes it in the same turn. An output MD Converter can't open still publishes, with a one-line <strong>Output warning</strong> on the turn. Where a file converts differently from how it was written, such as an unclosed code fence, the converter shows one line saying so. Boot documents and skills (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>SKILL.md</code> and the instructions under <strong>Settings → Skills</strong>) are instructions an agent reads from disk, so the app shows them as plain text instead.</p>
 <p>Project documents remain in <strong>Docs</strong>. Run attachments have their own <a href="delivery.html#keep-a-finished-output">retention rules</a>.</p>
 </main>
   </div>

@@ -67,6 +67,7 @@
 <a class="h2" href="workspace.html#add-a-project">Add a project</a>
 <a class="h2" href="workspace.html#share-a-project">Share a project</a>
 <a class="h2" href="workspace.html#decisions-and-documents">Decisions and documents</a>
+<a class="h2" href="workspace.html#what-agents-read-and-change">What agents read and change</a>
 <a class="h2" href="workspace.html#ask-an-agent-to-use-the-docs">Ask an agent to use the docs</a>
 <a class="h2" href="workspace.html#skills">Skills</a>
 <a class="h2" href="workspace.html#notifications">Notifications</a>
@@ -83,14 +84,18 @@
 <a class="h2" href="models.html#configure-opencode">Configure OpenCode</a>
 <a class="h2" href="models.html#set-up-the-four-workloads">Set up the four workloads</a>
 <a class="h2" href="models.html#follow-the-latest-compatible-model">Follow the latest compatible model</a>
-<a class="h2" href="models.html#optional-90-reserve">Optional 90% reserve</a>
+<a class="h2" href="models.html#usage-reserve">Usage reserve</a>
 <a class="h2" href="models.html#history-and-provider-changes">History and provider changes</a>
+<a class="h2" href="models.html#compact-a-long-chat">Compact a long chat</a>
 <a class="h2" href="models.html#read-usage">Read usage</a>
 <a class="h2" href="models.html#consult-other-models-during-a-build">Consult other models during a Build</a>
+<a class="h2" href="models.html#command-access">Command access</a>
+<a class="h2" href="models.html#project-instruction-files">Project instruction files</a>
 <a class="h2" href="models.html#native-helpers-and-independent-review">Native helpers and independent review</a></section>
 <section hidden><h2>Delivery</h2><a class="h1" href="delivery.html#deliver-and-review-work" hidden>Deliver and review work</a>
 <a class="h2" href="delivery.html#delivery-defaults">Delivery defaults</a>
 <a class="h2" href="delivery.html#choose-the-workflow">Choose the workflow</a>
+<a class="h2" href="delivery.html#let-a-role-open-the-launch-form">Let a role open the launch form</a>
 <a class="h2" href="delivery.html#start-a-sprint-from-chat">Start a sprint from chat</a>
 <a class="h2" href="delivery.html#ask-another-role-about-a-result">Ask another role about a result</a>
 <a class="h2" href="delivery.html#review-a-spec-or-recover-an-edit">Review a spec or recover an edit</a>
@@ -98,6 +103,7 @@
 <a class="h2" href="delivery.html#how-each-role-works">How each role works</a>
 <a class="h3" href="delivery.html#split-a-larger-build-into-work-units">Split a larger build into work units</a>
 <a class="h3" href="delivery.html#repair-stall-and-failure">Repair, stall and failure</a>
+<a class="h3" href="delivery.html#yolo-deliver-without-stopping-to-ask">YOLO: deliver without stopping to ask</a>
 <a class="h3" href="delivery.html#usage-limits-and-switching-models">Usage limits and switching models</a>
 <a class="h2" href="delivery.html#read-the-result-of-each-dev-check">Read the result of each dev check</a>
 <a class="h2" href="delivery.html#live-drive-on-dev">Live drive on dev</a>
@@ -106,6 +112,7 @@
 <a class="h2" href="delivery.html#progress-and-private-timing">Progress and private timing</a>
 <a class="h2" href="delivery.html#inspect-and-close">Inspect and close</a>
 <a class="h3" href="delivery.html#take-an-approved-result-into-git">Take an approved result into Git</a>
+<a class="h3" href="delivery.html#merge-a-pull-request-subfloor-opened">Merge a pull request Subfloor opened</a>
 <a class="h2" href="delivery.html#check-a-github-pull-request">Check a GitHub pull request</a>
 <a class="h2" href="delivery.html#verify-the-integrated-commit-on-dev">Verify the integrated commit on dev</a>
 <a class="h2" href="delivery.html#maintain-dependencies-across-projects">Maintain dependencies across projects</a>
@@ -127,9 +134,12 @@
 <a class="h2" href="admin.html#give-adm-a-setup-goal">Give ADM a setup goal</a>
 <a class="h3" href="admin.html#how-to-read-the-result">How to read the result</a>
 <a class="h2" href="admin.html#give-devops-a-server-goal">Give DevOps a server goal</a>
+<a class="h3" href="admin.html#the-devops-screen">The DevOps screen</a>
+<a class="h3" href="admin.html#roles-write-to-each-other">Roles write to each other</a>
 <a class="h2" href="admin.html#check-disk-usage">Check disk usage</a>
 <a class="h2" href="admin.html#update-this-server">Update this server</a>
 <a class="h2" href="admin.html#choose-a-dev-environment">Choose a dev environment</a>
+<a class="h3" href="admin.html#let-agents-run-commands-on-a-machine">Let agents run commands on a machine</a>
 <a class="h3" href="admin.html#share-a-machine-across-projects">Share a machine across projects</a>
 <a class="h3" href="admin.html#request-a-dev-machine">Request a dev machine</a>
 <a class="h3" href="admin.html#prepare-a-machine-for-maintenance">Prepare a machine for maintenance</a>
@@ -264,7 +274,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha3-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.3 MVP capability map</a>
+<section data-current><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha4-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.4 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -279,7 +289,7 @@
         <p hidden role="status">No matching sections</p>
       </nav>
     </details>
-    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha3-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.3 MVP capability map</h1>
+    <main id="main" tabindex="-1"><h1 id="subfloor-next-040-alpha4-mvp-capability-map" tabindex="-1">Subfloor Next 0.4.0-alpha.4 MVP capability map</h1>
 <p>The Linux host builds as one Rust package with two binaries. The Tauri client has its own Cargo workspace. Each server owns its state, projects and execution. This map identifies the implementation to extend.</p>
 <div class="table"><table>
 <thead>
@@ -292,8 +302,8 @@
 <tbody>
 <tr>
 <td>Host lifecycle and identity</td>
-<td><code>scripts/subfloor</code>, <code>src/main.rs</code>, <code>src/auth.rs</code>, <code>src/connections.rs</code>, <code>src/sharing.rs</code></td>
-<td>Private PostgreSQL cluster or explicit local DB, one daemon per DB, private Serve identity, invites, separate model profiles and official login flow</td>
+<td><code>scripts/subfloor</code>, <code>src/main.rs</code>, <code>src/auth.rs</code>, <code>src/auth/</code>, <code>src/connections.rs</code>, <code>src/sharing.rs</code></td>
+<td>Private PostgreSQL cluster or explicit local DB, one daemon per DB, local owner token and browser link, private Serve identity, invites, separate model profiles and official login flow</td>
 </tr>
 <tr>
 <td>Project state</td>
@@ -313,7 +323,12 @@
 <tr>
 <td>Status and preferences</td>
 <td><code>web/src/Usage.svelte</code>, <code>web/src/RepoLink.svelte</code>, <code>src/api/repository.rs</code>, <code>web/src/Settings.svelte</code>, <code>web/src/ChatHistorySettings.svelte</code></td>
-<td>Connection, usage and current repository in Status. Personal history budget in Settings. Global settings also exposes appearance and connections</td>
+<td>Connection, usage and current repository in Status. Last dispatch in Settings. Global settings also exposes appearance and connections</td>
+</tr>
+<tr>
+<td><a href="models.html#compact-a-long-chat">Chat compaction</a></td>
+<td><code>src/compaction.rs</code>, <code>src/compaction/</code>, <code>src/runner/context.rs</code>, <code>web/src/ChatStatus.svelte</code></td>
+<td>Fixed limits per harness, between-turn backstop, idle compaction inside the cache life, manual Compact, status line and transcript markers</td>
 </tr>
 <tr>
 <td>Check in</td>
@@ -327,8 +342,8 @@
 </tr>
 <tr>
 <td>Shared project planning</td>
-<td><code>src/planning.rs</code>, <code>src/planning/specs.rs</code>, <code>src/planning/splits.rs</code>, <code>src/planner_records.rs</code></td>
-<td>Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint</td>
+<td><code>src/planning.rs</code>, <code>src/planning/specs.rs</code>, <code>src/planning/splits.rs</code>, <code>src/planner_records.rs</code>, <code>src/records.rs</code>, <code>src/decisions.rs</code></td>
+<td>Roadmap, streams, linked decisions, document history, private spec review, flags, frozen governing spec and documentation on concluded full sprint, agent lookup and updates of the project's records with receipts on the turn, submitted decisions that learn when to ask</td>
 </tr>
 <tr>
 <td>Context</td>
@@ -338,7 +353,7 @@
 <tr>
 <td>Models</td>
 <td><code>src/models.rs</code>, <code>src/models/presets.rs</code>, <code>src/models/reserve.rs</code></td>
-<td>Personal role and workload choices per project, suggested presets, overrides, optional 90% reserve, per-model-turn lead and usage records</td>
+<td>Personal role and workload choices per project, suggested presets, overrides, usage reserve, per-model-turn lead and usage records</td>
 </tr>
 <tr>
 <td>Shared CLI updates</td>
@@ -363,7 +378,7 @@
 <tr>
 <td>Native execution</td>
 <td><code>src/runner.rs</code>, <code>src/runner/codex.rs</code>, <code>src/runner/claude.rs</code>, <code>src/runner/opencode.rs</code></td>
-<td>Isolated local editing worktree, compatible native sessions, five concurrent native Codex helpers, restricted Claude and manual OpenCode file tools (no network, vault keys through the key proxy), fresh read-only independent inspection</td>
+<td>Isolated local editing worktree, compatible native sessions, five concurrent native Codex helpers, restricted Claude and manual OpenCode tools (vault keys through the key proxy), an Ask with a shell on a read-only view of the host (<code>src/runner/confine.rs</code>), the repository's instruction files for every harness (<code>src/project_guidance.rs</code>), command access per project (<code>src/commands.rs</code>: Approve for me asks in Check in, Full access has no approvals, credential mask in both), fresh read-only independent inspection</td>
 </tr>
 <tr>
 <td>Behavioral verification</td>
@@ -377,8 +392,8 @@
 </tr>
 <tr>
 <td>GitHub handoff</td>
-<td><code>src/github.rs</code>, <code>src/github/</code>, <code>src/runner/bundle.rs</code>, <code>src/runner/push.sh</code></td>
-<td>Opens a draft PR for an approved result from a sandboxed host push to an <code>sf/</code> branch; compares PR heads with the approved tree, with optional advisory or selected required CI results</td>
+<td><code>src/github.rs</code>, <code>src/github/</code>, <code>src/runner/bundle.rs</code>, <code>src/runner/push.sh</code>, <code>src/runner/fetch.sh</code>, <code>src/runner/follow.rs</code></td>
+<td>Opens a draft PR for an approved result from a sandboxed host push to an <code>sf/</code> branch; compares PR heads with the approved tree, with optional advisory or selected required CI results; merges its own PR on the operator's word when the approved tree is the head, then fetches the default branch and moves a clean checkout forward</td>
 </tr>
 <tr>
 <td>Integrated dev verification</td>
@@ -433,12 +448,12 @@
 </tbody>
 </table></div>
 <h2 id="can-next-replace-v1-for-a-project" tabindex="-1">Can Next replace v1 for a project?</h2>
-<p>Use Next 0.4.0-alpha.3 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
+<p>Use Next 0.4.0-alpha.4 for a Linux dev pilot. Open the repository in a clean Next project and import a reviewed copy of completed v1 backup knowledge. Keep the original archive. Next starts fresh runtime sessions and work assignments. Explicitly pause old project services before giving Next operational ownership. See <a href="admin.html#transfer-v1-project-knowledge">transfer procedure</a>, <a href="v1-transfer.html">v1 transfer mapping</a> and <a href="../guide/index.html#v1">original Subfloor parity inventory</a>.</p>
 <div class="table"><table>
 <thead>
 <tr>
 <th>Workflow</th>
-<th>Available in 0.4.0-alpha.3</th>
+<th>Available in 0.4.0-alpha.4</th>
 <th>Longer-term capability</th>
 </tr>
 </thead>
