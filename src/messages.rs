@@ -54,6 +54,9 @@ const GRANT_MINUTES: i32 = 30;
 /// Message blocks one turn may send.
 const PER_TURN: usize = 3;
 const FENCE: &str = "subfloor-message";
+/// The body the guidance shows as its example. A reply that only repeats the
+/// instructions must not send it.
+const EXAMPLE: &str = "What you need and why, with item numbers.";
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -201,7 +204,7 @@ pub(crate) fn guidance(role: &str) -> String {
         ("ADM in this project", "ADM")
     };
     format!(
-        "Role messages. You can write to {to}. To send one, add this block to your final reply:\n```{FENCE}\n{{\"to\":\"{example}\",\"kind\":\"escalation\",\"body\":\"What you need and why, with item numbers.\"}}\n```\nKinds: escalation or request wakes the receiver now; info waits for its next turn; done closes a task you were sent. To answer an open thread, put \"thread\":\"<id>\" in place of \"to\". The host checks who may receive it.\n"
+        "Role messages. You can write to {to}. To send one, add this block to your final reply:\n```{FENCE}\n{{\"to\":\"{example}\",\"kind\":\"escalation\",\"body\":\"{EXAMPLE}\"}}\n```\nKinds: escalation or request wakes the receiver now; info waits for its next turn; done closes a task you were sent. To answer an open thread, put \"thread\":\"<id>\" in place of \"to\". The host checks who may receive it.\n"
     )
 }
 
@@ -314,6 +317,9 @@ pub(crate) async fn send(
     let body = m.body.trim();
     if body.is_empty() || body.len() > BODY || body.contains('\0') {
         return Err("Not sent: write a body of at most 4 KiB.".into());
+    }
+    if body == EXAMPLE {
+        return Err("Not sent: that is the example text. Write what you need.".into());
     }
     let body = crate::vault::scrub::scrub_owned(body.to_owned());
     let wake = waking(&m.kind);
