@@ -81,7 +81,7 @@
 <Card as="section" pad class="cli-updates" aria-label="CLI updates">
   <div class="row wrap">
     <h2 class="grow row"><Terminal size={18} class="accent"/> CLI updates</h2>
-    <Button disabled={posting || reading} onclick={() => { error = ''; reload++ }}>
+    <Button disabled={posting} onclick={() => { error = ''; reload++ }}>
       <RefreshCw size={14} class={reading ? 'spin' : ''}/> Reload status
     </Button>
   </div>
