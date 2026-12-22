@@ -182,10 +182,18 @@ pub(crate) async fn turn(
     let msg = match outcome {
         Ok(()) => None,
         Err(e) => Some(
-            crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
-                .chars()
-                .take(2048)
-                .collect::<String>(),
+            crate::vault::scrub::scrub_owned({
+                let text = format!("{e:#}").replace('\0', "");
+                crate::vault::detect::seen(
+                    crate::vault::detect::At::new("error", crate::vault::detect::Direction::Host)
+                        .scope(crate::vault::detect::Scope::run(id)),
+                    &text,
+                );
+                text
+            })
+            .chars()
+            .take(2048)
+            .collect::<String>(),
         ),
     };
     if let Some(msg) = msg {
@@ -1297,7 +1305,11 @@ async fn dispatch_inner(
     let cancelled = crate::scheduler::cancelled(id);
     let interrupted = std::sync::atomic::AtomicBool::new(false);
     let execute = async {
-        let execution = runner::run(job, phase, progress, readings.clone(), rx);
+        // Every scan point inside the turn knows its run.
+        let execution = crate::vault::detect::within(
+            crate::vault::detect::Scope::run(id),
+            runner::run(job, phase, progress, readings.clone(), rx),
+        );
         tokio::pin!(execution);
         let requested = async {
             if let Some(mut signal) = cancelled

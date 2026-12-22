@@ -22,8 +22,10 @@ type Location = {
   integration?: '1'
   output?: string
   ops?: '1'
-  /** Global settings; 'server' opens its Server section (kept across the reload after an update). */
-  global?: '1' | 'server'
+  /** Global settings; 'server' opens its Server section (kept across the reload after an update), 'vault' the vault. */
+  global?: '1' | 'server' | 'vault'
+  /** A vault entry whose Rotate opens (from an exposure finding). */
+  rotate?: string
   research?: '1'
   /** A research run to open on the Research page, by number or id. */
   run?: string
@@ -118,7 +120,9 @@ function readLocation(): Location {
       && params.get('integration') === '1' ? '1' : undefined,
     output: params.get('output') || undefined,
     ops: params.get('ops') === '1' ? '1' : undefined,
-    global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server' : undefined,
+    global: params.get('ops') === '1' ? undefined : params.get('global') === '1' ? '1' : params.get('global') === 'server' ? 'server'
+      : params.get('global') === 'vault' ? 'vault' : undefined,
+    rotate: params.get('rotate') || undefined,
     research: params.get('research') === '1' && params.get('ops') !== '1' && !params.get('global') ? '1' : undefined,
     run: params.get('research') === '1' ? params.get('run') || undefined : undefined,
   }
@@ -337,7 +341,7 @@ class Workspace {
       this.openLocation({ tab: 'Chats', global: '1', inbox: compact.current ? '1' : undefined })
       return
     }
-    const route = { ...this.route, integration: undefined, output: undefined,
+    const route = { ...this.route, integration: undefined, output: undefined, rotate: undefined,
       ...('global' in next ? {} : { turn: undefined, review: undefined }),
       ...(next.global ? { ops: undefined } : {}),
       ...(next.tab || next.ops ? { global: undefined } : {}),

@@ -661,6 +661,7 @@ pub async fn submit(
         return Err(denied());
     }
     let mut tx = app.db.begin().await?;
+    let sent = t.prompt.clone();
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
     // Keep the original two-field receipt by default. A caller can request
     // the same private labels on the first submit and any exact retry.
@@ -679,6 +680,17 @@ pub async fn submit(
         .await?;
     }
     tx.commit().await?;
+    // A key pasted into a chat is an exposure too. The message is unchanged.
+    let uuid = |key: &str| receipt.0[key].as_str().and_then(|s| s.parse().ok());
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("chat message", crate::vault::detect::Direction::Person)
+            .scope(crate::vault::detect::Scope {
+                project: Some(id),
+                chat: uuid("conversation_id"),
+                run: uuid("id"),
+            }),
+        &sent,
+    );
     // Queue membership affects the visible position of other operators' turns.
     app.changed();
     Ok(receipt)

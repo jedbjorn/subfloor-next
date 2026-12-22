@@ -214,12 +214,20 @@ pub(super) async fn work(
         let mut data = json!({"work":handle,"project":project,"role":row.role,"kind":row.kind,
             "status":row.status,"by":if own {"you"} else {"a member"},"minutes":row.minutes});
         if !row.progress.is_empty() {
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new("devops", crate::vault::detect::Direction::Host),
+                &row.progress,
+            );
             data["reason"] = json!(crate::vault::scrub::scrub_owned(row.progress));
         }
         if own && !row.title.is_empty() {
             data["title"] = json!(row.title);
         }
         if let Some(question) = row.question {
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new("devops", crate::vault::detect::Direction::Host),
+                &question,
+            );
             data["question"] = json!(crate::vault::scrub::scrub_owned(question));
             data["waiting_on"] = json!("you");
         } else if stopped {
@@ -378,7 +386,10 @@ pub(super) async fn outside(
                 .find(|(_, p)| p.id == project)
                 .map(|(handle, _)| handle.as_str());
             json!({"thread":thread,"from":"ADM","project":handle,"kind":kind,"hops":hops,
-                "minutes_ago":age / 60,"body":crate::vault::scrub::scrub_owned(body)})
+            "minutes_ago":age / 60,"body":crate::vault::detect::scrub_owned(
+                crate::vault::detect::At::new("devops", crate::vault::detect::Direction::Host),
+                body
+            )})
         })
         .collect();
     if !open.is_empty() {

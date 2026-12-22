@@ -185,7 +185,7 @@
       {#if canCheck}
         <HeaderCount blocked={stopped} you={questions} blockedLabel={stopped + (stopped === 1 ? ' needs attention now' : ' need attention now')}
           youLabel={questions + (questions === 1 ? ' question for you' : ' questions for you')}
-          onselect={kind => { if (kind === 'you') checking = true; else navigation = true }}/>
+          onselect={kind => { if (kind === 'you' || attention.levels.exposure !== 'none') checking = true; else navigation = true }}/>
         <Button size="sm" class={['check-in', {waiting: questions > 0}]} aria-label="Check in" aria-haspopup="dialog"
           aria-expanded={checking} aria-describedby={questions ? 'question-count' : undefined}
           title="Check in on this server" onclick={() => checking = true}>
@@ -332,7 +332,7 @@
       </button>
     {/snippet}
     <Deferred label="check-in" inline load={() => import('./CheckIn.svelte')}>
-      {#snippet children(CheckIn)}<CheckIn {visit} research={n => { checking = false; ws.navigate({ research: '1', run: String(n) }) }}/>{/snippet}
+      {#snippet children(CheckIn)}<CheckIn {visit} leave={() => checking = false} research={n => { checking = false; ws.navigate({ research: '1', run: String(n) }) }}/>{/snippet}
     </Deferred>
   </Dialog>
 {/if}

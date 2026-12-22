@@ -127,6 +127,15 @@ impl LeadTools {
             if result.is_ok() {
                 progress.note("Reading the Subfloor guides");
             }
+            if let Ok(text) = &result {
+                // A server-written reply enters the agent's context too.
+                progress.exposure(
+                    documentation::NAME,
+                    crate::vault::detect::Direction::Host,
+                    "",
+                    text,
+                );
+            }
             return Ok(Answer::Ready(match result {
                 Ok(text) => Reply { ok: true, text },
                 Err(text) => Reply {

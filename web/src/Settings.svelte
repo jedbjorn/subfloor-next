@@ -24,7 +24,9 @@
 
   let { global = false }: { global?: boolean } = $props()
   type GlobalSection = 'general' | 'connections' | 'vault' | 'research' | 'server'
-  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : 'general')
+  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : ws.route.global === 'vault' ? 'vault' : 'general')
+  // An exposure finding's Rotate lands here while Global settings is open.
+  $effect(() => { if (global && ws.route.global === 'vault') globalSection = 'vault' })
   /** Server is in the address too: an update reloads the page and lands there again. */
   function show(next: GlobalSection) {
     globalSection = next
@@ -142,14 +144,14 @@
     {:else if section === 'connections'}
       <Connections openVault={global && ws.data?.is_owner ? () => globalSection = 'vault' : undefined}/>
     {:else if section === 'vault' && ws.data?.is_owner}
-      <Vault add={vaultAdd}/>
+      <Vault add={vaultAdd} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
       <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
       <ServerTurns/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
-      {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
+      {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}
       <div class={['panels', { personal: global }]}>
         {#if !global}

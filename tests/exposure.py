@@ -1,0 +1,196 @@
+"""Exposure notices on the disposable vault fixture: integration.py --exposure.
+
+A secret that reaches an agent becomes a finding for the operator. Nothing is
+blocked or changed, and no value is ever stored, logged or sent back. Every
+secret-shaped sample is assembled at run time from pieces."""
+import json
+import os
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+FIXED = "[redacted secret]"
+MEMBER = "member@example.test"
+
+
+def made(tag):
+    # An `sk-` key shape too: the vault match must win over the shape.
+    return "sk" + "-" + "exp" + tag + secrets.token_hex(10)
+
+
+def check(h, project, fresh):
+    api, sql = h.request, h.sql
+    pid = project["id"]
+    url = f"projects/{pid}"
+    echo = Path(h.env["CODEX_HOME"]) / "vault-echo"
+    answer_key, role_key, check_key, chat_key = (made(t) for t in ("ans", "role", "chk", "chat"))
+    rotated = made("new")
+    shape = "ghp" + "_" + secrets.token_hex(18)
+    member_shape = "ghp" + "_" + secrets.token_hex(18)
+    vault_values = [answer_key, role_key, check_key, rotated]
+    every = vault_values + [chat_key, shape, member_shape]
+
+    def say(*values):
+        echo.write_text("\n".join(values) + "\n")
+
+    def absent(text, values, where):
+        found = [v for v in values if v in text]
+        assert not found, (where, len(found))
+
+    def findings(**kw):
+        data = api("exposure", **kw)
+        absent(json.dumps(data), every, "exposure API")
+        return data["findings"]
+
+    def finding(test, count=None, timeout=15):
+        """The scanner works beside the turn; wait for it to record."""
+        until = time.monotonic() + timeout
+        while time.monotonic() < until:
+            for f in findings():
+                if test(f) and (count is None or f["count"] == count):
+                    return f
+            time.sleep(.1)
+        raise AssertionError(("finding not recorded", findings()))
+
+    def entry(name):
+        return lambda f: f.get("entry_name") == name
+
+    def rows(run):
+        return sql(f"SELECT row_to_json(r)::text FROM runs r WHERE id='{run['id']}'")
+
+    entries = {name: api("vault/entries", {"name": name, "kind": "custom", "value": value})
+               for name, value in (("Answer key", answer_key), ("Role key", role_key),
+                                   ("Check key", check_key), ("Chat key", chat_key))}
+
+    # A vault value in an answer: removed as before, and one finding.
+    say(answer_key)
+    first = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "VAULT_ECHO"}), "complete")
+    assert first["answer"].endswith(f"Key {FIXED}"), first["answer"]
+    absent(rows(first), vault_values, "answer row")
+    f = finding(entry("Answer key"), 1)
+    assert f["kind"] == "vault" and f["status"] == "open" and f["entry_exists"]
+    place = f["places"][0]
+    assert (place["direction"], place["surface"], place["run"]) == ("model", "answer", first["id"]), place
+    # The same value again: one finding, seen twice. The turn is unchanged.
+    again = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "VAULT_ECHO",
+                                           "conversation_id": first["conversation_id"]}), "complete")
+    assert again["answer"] == first["answer"]
+    f = finding(entry("Answer key"), 2)
+    assert len([x for x in findings() if x.get("entry_name") == "Answer key"]) == 1
+    assert [p["run"] for p in f["places"]] == [again["id"], first["id"]]
+    print("✓ A vault value in an answer is removed as before and is one finding, seen twice", flush=True)
+
+    # The operator's own message: a finding sent by the person. The message is unchanged.
+    sent = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "Use this key: " + chat_key}), "complete")
+    assert sent["prompt"].endswith(chat_key)
+    f = finding(entry("Chat key"))
+    assert (f["places"][0]["direction"], f["places"][0]["surface"]) == ("person", "chat message")
+    print("✓ A key pasted into a chat is a finding sent by the person", flush=True)
+
+    # A check log: removed as before, a finding from command output.
+    repo = Path(project["path"])
+    (repo / "secret.txt").write_text(check_key + "\n")
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run(git + ["add", "secret.txt"], cwd=repo, check=True)
+    subprocess.run(git + ["commit", "-qm", "fixture secret"], cwd=repo, check=True)
+    state = api("state?project=" + pid)
+    current = next(p for p in state["projects"] if p["id"] == pid)
+    api(url, {**current, "verify": "cat secret.txt && " + h.CHECK})
+    say(answer_key)
+    built = h.wait_for(api(url + "/runs", {"kind": "build", "prompt": "Fix arithmetic"}), "verified", timeout=60)
+    assert FIXED in built["verification"], built["verification"][-300:]
+    absent(rows(built), vault_values, "check row")
+    f = finding(entry("Check key"))
+    assert any(p["direction"] == "command" and p["surface"] == "check" for p in f["places"]), f["places"]
+    current = next(p for p in api("state?project=" + pid)["projects"] if p["id"] == pid)
+    api(url, {**current, "verify": h.CHECK})
+    print("✓ A vault value in a check log is removed as before and is a command output finding", flush=True)
+
+    # A role message: removed from the recorded body as before, a finding.
+    current = next(p for p in api("state?project=" + pid)["projects"] if p["id"] == pid)
+    api(url, {**current, "mode": "small"})
+    say(role_key)
+    block = json.dumps({"to": "ADM", "kind": "info", "body": "Use key @VAULT_ECHO@"})
+    role = h.wait_for(api(url + "/runs", {"kind": "ask", "role": "DEV", "prompt": "ROLE_MSG send " + block}),
+                      "complete")
+    body = sql(f"SELECT body FROM role_messages WHERE from_run='{role['id']}'")
+    assert FIXED in body and role_key not in body, body
+    # The message block arrives in the agent's reply, so that is where it is seen
+    # (a message sent through a tool is seen as "role message").
+    f = finding(entry("Role key"))
+    assert f["count"] == 1 and f["places"][0]["run"] == role["id"], f
+    assert all(p["direction"] == "model" for p in f["places"])
+    print("✓ A vault value in a role message is removed as before and is a finding", flush=True)
+
+    # A token shape that is not in the vault: information only, nothing removed.
+    say(shape)
+    info = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "VAULT_ECHO"}), "complete")
+    assert info["answer"].endswith("Key " + shape)
+    f = finding(lambda x: x["kind"] == "shape" and x["places"][0]["run"] == info["id"])
+    assert f["rule"] == "GitHub token" and "entry_id" not in f
+    print("✓ A token-shaped value outside the vault is an information finding and is not removed", flush=True)
+
+    # The badge and Check in carry every open finding.
+    open_ids = {x["id"] for x in findings() if x["status"] == "open"}
+    items = [i for i in api("attention")["items"] if i["area"] == "exposure"]
+    assert len(items) == len(open_ids) >= 5 and all(i["level"] == "red" for i in items), items
+    checkin = api("check-in")
+    absent(json.dumps(checkin), every, "check-in")
+    assert {x["id"] for x in checkin["exposures"]} >= open_ids
+
+    # The browser: badge, both kinds in Check in, Rotate to the entry, handled state.
+    shots = os.environ.get("SF_SCREENSHOTS")
+    if shots:
+        subprocess.run(["node", "tests/exposure.mjs", str(h.port), "open",
+                        json.dumps({"project": pid, "entry": "Answer key"})], check=True, timeout=180)
+
+    # Rotating the entry closes its finding.
+    answer = finding(entry("Answer key"))
+    api(f"vault/entries/{entries['Answer key']['id']}/rotate", {"value": rotated, "version": 1})
+    closed = next(x for x in findings() if x["id"] == answer["id"])
+    assert (closed["status"], closed["handled_by"]) == ("handled", "rotation"), closed
+    print("✓ Rotate goes to the entry and rotating it closes the finding", flush=True)
+
+    # Mark handled closes a finding and records who.
+    check_finding = finding(entry("Check key"))
+    done = api(f"exposure/{check_finding['id']}/handle", {})["finding"]
+    assert (done["status"], done["handled_by"]) == ("handled", "local"), done
+    info_finding = finding(lambda x: x["kind"] == "shape" and x["status"] == "open")
+    assert api(f"exposure/{info_finding['id']}/handle", {})["finding"]["handled_by"] == "local"
+    print("✓ Mark handled closes a finding and records who", flush=True)
+
+    # Members: a member sees findings from their own chats only; never a vault key.
+    sql(f"""INSERT INTO operators(login) VALUES ('{h.USER}'),('{MEMBER}') ON CONFLICT DO NOTHING;
+            INSERT INTO members(project_id,login,role) VALUES ('{pid}','{h.USER}','user'),('{pid}','{MEMBER}','user')
+            ON CONFLICT DO NOTHING""")
+    status = api(url + "/runs", {"kind": "ask", "prompt": "Deploy with " + member_shape}, remote=h.USER, raw=True)
+    mine = finding(lambda x: x["kind"] == "shape" and x["status"] == "open"
+                   and x["places"][0]["direction"] == "person")
+    del status
+    theirs = findings(remote=h.USER)
+    assert [x["id"] for x in theirs] == [mine["id"]], theirs
+    assert findings(remote=MEMBER) == []
+    api(f"exposure/{mine['id']}/handle", {}, remote=MEMBER, status=404)
+    api(f"exposure/{answer['id']}/handle", {}, remote=h.USER, status=404)
+    print("✓ A member sees only findings from their own chats and cannot handle another's", flush=True)
+
+    if shots:
+        subprocess.run(["node", "tests/exposure.mjs", str(h.port), "handled",
+                        json.dumps({"project": pid})], check=True, timeout=180)
+
+    # No stored row, log line or response carries a value. The person's own
+    # message is kept as sent (as before), so it and the shapes the agent wrote
+    # are checked in the findings tables, the log and the API only.
+    pg = {**h.env, "PGHOST": str(h.state / "pg"), "PGDATABASE": "postgres"}
+    dump = subprocess.check_output(["pg_dump"], env=pg, text=True)
+    absent(dump, vault_values, "database dump")
+    tables = subprocess.check_output(["pg_dump", "-t", "exposure_findings", "-t", "exposure_gaps"],
+                                     env=pg, text=True)
+    absent(tables, every, "findings tables")
+    assert tables.count("\n") > 5
+    log = (h.state.parent / "daemon.log").read_text(errors="replace")
+    absent(log, every, "server log")
+    salt = h.state / "exposure.salt"
+    assert salt.stat().st_mode & 0o777 == 0o600 and salt.stat().st_size == 32
+    print("✓ No stored row, log line or API response holds a value; the salt is private", flush=True)

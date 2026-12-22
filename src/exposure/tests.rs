@@ -1,0 +1,391 @@
+//! The findings store against a real database: collapse, the last ten
+//! places, auto-close on rotation, reopening, and who may see and handle.
+use super::*;
+use crate::{Config, connections::Access, test_db::Cluster, vault::detect::Direction};
+use clap::Parser;
+use std::sync::Arc;
+use tokio::sync::{broadcast, watch};
+
+const ADMIN: &str = "admin@example.test";
+const ALICE: &str = "alice@example.test";
+const BOB: &str = "bob@example.test";
+const OUTSIDER: &str = "outsider@example.test";
+
+fn app(db: PgPool) -> App {
+    App {
+        cfg: Arc::new(Config::parse_from(["subfloord", "--state", "/nonexistent"])),
+        db,
+        events: broadcast::channel(64).0,
+        input: Arc::default(),
+        permissions: watch::channel(()).0,
+        markdown: Arc::default(),
+        access: Arc::new(std::sync::RwLock::new(Access {
+            owner: "local".into(),
+            host: None,
+            port: None,
+            operators: false,
+        })),
+        harness: Arc::default(),
+    }
+}
+
+struct Case {
+    app: App,
+    project: Uuid,
+    other: Uuid,
+}
+
+impl Case {
+    async fn exec(&self, sql: &str) {
+        sqlx::raw_sql(sql).execute(&self.app.db).await.unwrap();
+    }
+
+    /// A chat of `login` in `project` (None: a DevOps chat) and one run.
+    async fn run(&self, login: &str, project: Option<Uuid>, title: &str) -> Uuid {
+        sqlx::query_scalar(
+            "WITH c AS (INSERT INTO conversations(project_id,owner_login,role,title)
+                VALUES($1,$2,CASE WHEN $1::uuid IS NULL THEN 'OPS' ELSE 'DEV' END,$3) RETURNING id)
+             INSERT INTO runs(conversation_id,kind,prompt,dev,verify)
+             SELECT id,'ask','request','true','true' FROM c RETURNING id",
+        )
+        .bind(project)
+        .bind(login)
+        .bind(title)
+        .fetch_one(&self.app.db)
+        .await
+        .unwrap()
+    }
+
+    async fn see(&self, run: Uuid, kind: Kind, fingerprint: &str, surface: &'static str) {
+        let sighting = Sighting {
+            surface,
+            detail: format!("{surface} detail"),
+            direction: Direction::Command,
+        };
+        record(&self.app, Scope::run(run), kind, fingerprint, &sighting)
+            .await
+            .unwrap();
+    }
+
+    async fn list(&self, login: &str) -> Vec<Value> {
+        visible(&self.app.db, login, None).await.unwrap()
+    }
+
+    async fn handle(&self, login: &str, id: &str) -> Result<Value, StatusCodeOnly> {
+        handle(
+            State(self.app.clone()),
+            Extension(Operator(login.into())),
+            Path(id.parse().unwrap()),
+        )
+        .await
+        .map(|Json(v)| v)
+        .map_err(|e| StatusCodeOnly(e.0.as_u16()))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct StatusCodeOnly(u16);
+
+const GITHUB: Kind = Kind::Shape("GitHub token");
+
+#[test]
+fn findings_store() {
+    let Some(cluster) = Cluster::start() else {
+        eprintln!("exposure database tests skipped: PostgreSQL server tools are not installed");
+        return;
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let admin = cluster.pool("postgres").await;
+        sqlx::query("CREATE DATABASE template_exposure")
+            .execute(&admin)
+            .await
+            .unwrap();
+        let template = cluster.pool("template_exposure").await;
+        sqlx::migrate!().run(&template).await.unwrap();
+        sqlx::query("ALTER TABLE projects DROP CONSTRAINT active_assignment")
+            .execute(&template)
+            .await
+            .unwrap();
+        template.close().await;
+        let mut n = 0;
+        let mut case = async || {
+            n += 1;
+            let name = format!("exposure{n}");
+            sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template_exposure"))
+                .execute(&admin)
+                .await
+                .unwrap();
+            let db = cluster.pool(&name).await;
+            let mut ids = vec![];
+            for i in 0..2 {
+                ids.push(
+                    sqlx::query_scalar::<_, Uuid>(
+                        "INSERT INTO projects(path,name,mode,dev,verify)
+                         VALUES ($1,$2,'small','true','true') RETURNING id",
+                    )
+                    .bind(format!("/nowhere/{name}/{i}"))
+                    .bind(format!("p{i}"))
+                    .fetch_one(&db)
+                    .await
+                    .unwrap(),
+                );
+            }
+            let case = Case {
+                app: app(db),
+                project: ids[0],
+                other: ids[1],
+            };
+            case.exec(&format!(
+                "INSERT INTO operators(login) VALUES('local'),('{ADMIN}'),('{ALICE}'),('{BOB}'),('{OUTSIDER}');
+                 INSERT INTO members(project_id,login,role) VALUES
+                    ('{p}','local','admin'),('{p}','{ADMIN}','admin'),
+                    ('{p}','{ALICE}','user'),('{p}','{BOB}','user'),('{o}','{OUTSIDER}','admin')",
+                p = case.project,
+                o = case.other
+            ))
+            .await;
+            case
+        };
+        repeats_collapse_with_the_last_ten_places(case().await).await;
+        rotation_closes_and_handled_reopens(case().await).await;
+        who_sees_and_handles(case().await).await;
+        steps_mark_their_envelope_and_titles_are_cleaned(case().await).await;
+    });
+}
+
+async fn repeats_collapse_with_the_last_ten_places(c: Case) {
+    let first = c.run(ALICE, Some(c.project), "first").await;
+    let second = c.run(ALICE, Some(c.project), "second").await;
+    c.see(first, GITHUB, "aaaaaaaaaaaa", "answer").await;
+    c.see(second, GITHUB, "aaaaaaaaaaaa", "check").await;
+    let list = c.list(ADMIN).await;
+    assert_eq!(list.len(), 1);
+    let f = &list[0];
+    assert_eq!(
+        (f["count"].as_i64(), f["kind"].as_str()),
+        (Some(2), Some("shape"))
+    );
+    assert_eq!(f["rule"], "GitHub token");
+    // Newest first, with where and how.
+    assert_eq!(f["places"][0]["surface"], "check");
+    assert_eq!(f["places"][0]["run"], json!(second));
+    assert_eq!(f["places"][1]["chat_title"], "first");
+    assert_eq!(f["places"][1]["direction"], "command");
+    assert!(f["first_seen"].as_str() <= f["last_seen"].as_str());
+    for _ in 0..12 {
+        c.see(first, GITHUB, "aaaaaaaaaaaa", "answer").await;
+    }
+    let f = &c.list(ADMIN).await[0];
+    assert_eq!(f["count"], 14);
+    assert_eq!(f["places"].as_array().unwrap().len(), 10);
+    // Another secret, and the same secret in another project, are separate.
+    c.see(first, GITHUB, "bbbbbbbbbbbb", "answer").await;
+    let elsewhere = c.run(OUTSIDER, Some(c.other), "theirs").await;
+    c.see(elsewhere, GITHUB, "aaaaaaaaaaaa", "answer").await;
+    assert_eq!(c.list(ADMIN).await.len(), 2);
+    assert_eq!(c.list(OUTSIDER).await.len(), 1);
+}
+
+async fn rotation_closes_and_handled_reopens(c: Case) {
+    let entry = Uuid::new_v4();
+    let vault = Kind::Vault {
+        entry,
+        previous: false,
+    };
+    let run = c.run("local", Some(c.project), "chat").await;
+    // A rotation before the finding was seen does not close it.
+    c.exec(&format!(
+        "INSERT INTO vault_events(entry_id,action,remote,at) VALUES('{entry}','rotate',false,now()-interval '1 hour')"
+    ))
+    .await;
+    c.see(run, vault, "cccccccccccc", "answer").await;
+    let f = &c.list("local").await[0];
+    assert_eq!(
+        (f["status"].as_str(), f["kind"].as_str()),
+        (Some("open"), Some("vault"))
+    );
+    assert_eq!(f["entry_exists"], false);
+    c.exec(&format!(
+        "UPDATE exposure_findings SET first_seen=now()-interval '1 minute';
+         INSERT INTO vault_events(entry_id,action,remote) VALUES('{entry}','rotate',false)"
+    ))
+    .await;
+    let f = &c.list("local").await[0];
+    assert_eq!(
+        (f["status"].as_str(), f["handled_by"].as_str()),
+        (Some("handled"), Some("rotation"))
+    );
+    assert!(attention(&c.app.db, "local").await.unwrap().is_empty());
+    // The old value seen again stays closed.
+    c.see(run, vault, "cccccccccccc", "check").await;
+    let f = &c.list("local").await[0];
+    assert_eq!(
+        (f["status"].as_str(), f["count"].as_i64()),
+        (Some("handled"), Some(2))
+    );
+    // A value already rotated out (grace window) needs no rotation.
+    let old = Kind::Vault {
+        entry,
+        previous: true,
+    };
+    c.see(run, old, "dddddddddddd", "answer").await;
+    let list = c.list("local").await;
+    let f = list
+        .iter()
+        .find(|f| f["places"][0]["surface"] == "answer" && f["count"] == 1)
+        .unwrap();
+    assert_eq!(f["handled_by"], "rotation");
+    // Marked handled by hand, then seen again: open again.
+    c.see(run, GITHUB, "eeeeeeeeeeee", "answer").await;
+    let id = c
+        .list("local")
+        .await
+        .into_iter()
+        .find(|f| f["kind"] == "shape")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let handled = c.handle("local", &id).await.unwrap();
+    assert_eq!(handled["finding"]["handled_by"], "local");
+    c.see(run, GITHUB, "eeeeeeeeeeee", "check").await;
+    let f = c
+        .list("local")
+        .await
+        .into_iter()
+        .find(|f| f["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(f["status"], "open");
+    assert!(f.get("handled_by").is_none());
+}
+
+async fn who_sees_and_handles(c: Case) {
+    let alice = c.run(ALICE, Some(c.project), "alice chat").await;
+    let bob = c.run(BOB, Some(c.project), "bob chat").await;
+    let ops = c.run("local", None, "devops").await;
+    c.see(alice, GITHUB, "111111111111", "answer").await;
+    c.see(bob, GITHUB, "111111111111", "answer").await;
+    c.see(bob, GITHUB, "222222222222", "answer").await;
+    let entry = Uuid::new_v4();
+    c.see(
+        alice,
+        Kind::Vault {
+            entry,
+            previous: false,
+        },
+        "333333333333",
+        "answer",
+    )
+    .await;
+    c.see(ops, GITHUB, "444444444444", "chat message").await;
+    // Alice: the shared finding only, and only her own place in it.
+    let mine = c.list(ALICE).await;
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0]["count"], 2);
+    assert_eq!(mine[0]["places"].as_array().unwrap().len(), 1);
+    assert_eq!(mine[0]["places"][0]["run"], json!(alice));
+    // Bob: both of his. The admin: both project shapes, never a vault or server one.
+    assert_eq!(c.list(BOB).await.len(), 2);
+    let admin = c.list(ADMIN).await;
+    assert_eq!(admin.len(), 2);
+    assert!(
+        admin
+            .iter()
+            .all(|f| f["kind"] == "shape" && f["project_id"] == json!(c.project))
+    );
+    assert_eq!(
+        admin.iter().find(|f| f["count"] == 2).unwrap()["places"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // The owner: everything, the DevOps one with no project.
+    let owner = c.list("local").await;
+    assert_eq!(owner.len(), 4);
+    assert!(owner.iter().any(|f| f["project_id"].is_null()));
+    assert_eq!(attention(&c.app.db, "local").await.unwrap().len(), 4);
+    assert_eq!(attention(&c.app.db, ALICE).await.unwrap().len(), 1);
+    assert!(c.list(OUTSIDER).await.is_empty());
+    assert!(attention(&c.app.db, OUTSIDER).await.unwrap().is_empty());
+    // Bob cannot handle what he cannot see; Alice can handle hers.
+    let vault_id = owner.iter().find(|f| f["kind"] == "vault").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(c.handle(ALICE, &vault_id).await, Err(StatusCodeOnly(404)));
+    let bobs = c
+        .list(BOB)
+        .await
+        .into_iter()
+        .find(|f| f["count"] == 1)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(c.handle(ALICE, &bobs).await, Err(StatusCodeOnly(404)));
+    assert_eq!(c.handle(OUTSIDER, &bobs).await, Err(StatusCodeOnly(404)));
+    let shared = mine[0]["id"].as_str().unwrap();
+    let done = c.handle(ALICE, shared).await.unwrap();
+    assert_eq!(done["finding"]["status"], "handled");
+    assert_eq!(done["finding"]["handled_by"], ALICE);
+    // Handling twice is harmless and keeps the first handler.
+    let again = c.handle(ADMIN, shared).await.unwrap();
+    assert_eq!(again["finding"]["handled_by"], ALICE);
+    assert_eq!(attention(&c.app.db, ALICE).await.unwrap().len(), 0);
+}
+
+async fn steps_mark_their_envelope_and_titles_are_cleaned(c: Case) {
+    let token = format!("{}_{}", "ghp", "Zx9".repeat(12));
+    let envelope = c
+        .run(ALICE, Some(c.project), &format!("use {token} please"))
+        .await;
+    let step: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(kind,prompt,dev,verify,parent_run,step) VALUES('step','s','true','true',$1,'develop') RETURNING id",
+    )
+    .bind(envelope)
+    .fetch_one(&c.app.db)
+    .await
+    .unwrap();
+    c.see(step, GITHUB, "555555555555", "answer").await;
+    let f = &c.list(ALICE).await[0];
+    assert_eq!(f["places"][0]["run"], json!(envelope));
+    let title = f["places"][0]["chat_title"].as_str().unwrap();
+    assert!(
+        !title.contains(&token) && title.starts_with("use …"),
+        "{title}"
+    );
+    // Nothing known at all: a server-wide finding for the owner.
+    record(
+        &c.app,
+        Scope::default(),
+        GITHUB,
+        "666666666666",
+        &Sighting {
+            surface: "error",
+            detail: String::new(),
+            direction: Direction::Host,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        c.list("local")
+            .await
+            .iter()
+            .any(|f| f["project_id"].is_null())
+    );
+    assert_eq!(c.list(ALICE).await.len(), 1);
+    // A busy scanner's skipped text is noted against its turn.
+    unscanned(&c.app, Scope::run(envelope), 3).await.unwrap();
+    let skipped: i32 = sqlx::query_scalar("SELECT skipped FROM exposure_gaps WHERE run_id=$1")
+        .bind(envelope)
+        .fetch_one(&c.app.db)
+        .await
+        .unwrap();
+    assert_eq!(skipped, 3);
+}

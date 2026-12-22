@@ -78,6 +78,17 @@ fn short(text: &str) -> String {
 pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
     let args: Args = serde_json::from_value(args).map_err(|_| FIELDS.to_owned())?;
     if args.texts().any(scrub::contains_secret) {
+        // Noted as a finding too; the refusal is unchanged.
+        for text in args.texts() {
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new(
+                    "project records",
+                    crate::vault::detect::Direction::Model,
+                )
+                .scope(g.scope()),
+                text,
+            );
+        }
         return Err(SECRET.to_owned());
     }
     member(g).await?;

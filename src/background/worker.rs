@@ -20,6 +20,8 @@ struct Task {
     repo: String,
     argv: Vec<String>,
     timeout_seconds: i32,
+    project_id: Uuid,
+    source_run: Option<Uuid>,
 }
 
 pub async fn recover(app: &App) -> Result<()> {
@@ -84,7 +86,7 @@ async fn next(app: &App, stop: watch::Receiver<bool>) -> Result<bool> {
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
          UPDATE background_jobs j SET state='running',started_at=now(),argv=NULL
          FROM claimed c,projects p WHERE j.id=c.id AND p.id=j.project_id AND j.state='queued'
-         RETURNING j.id,j.owner_login,j.tree,p.path AS repo,j.timeout_seconds,c.argv",
+         RETURNING j.id,j.owner_login,j.tree,p.path AS repo,j.timeout_seconds,c.argv,j.project_id,j.source_run",
     )
     .fetch_optional(&app.db)
     .await?;
@@ -105,6 +107,17 @@ async fn next(app: &App, stop: watch::Receiver<bool>) -> Result<bool> {
         }
         Err(_) => ("timed_out", None),
     };
+    // The whole output, once, as it reaches whoever reads the job.
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("job", crate::vault::detect::Direction::Command)
+            .scope(crate::vault::detect::Scope {
+                project: Some(task.project_id),
+                chat: None,
+                run: task.source_run,
+            })
+            .detail(task.argv.join(" ")),
+        &String::from_utf8_lossy(&log.bytes),
+    );
     sqlx::query(
         "UPDATE background_jobs SET finished_at=now(),
         state=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,exit_code=$3,log=$4

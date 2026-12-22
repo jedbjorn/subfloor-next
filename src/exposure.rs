@@ -1,0 +1,336 @@
+//! Exposure findings: a secret reached an agent's context. Information for
+//! the operator, never a gate: nothing here blocks, pauses or changes a turn.
+//!
+//! Detection lives in `vault::detect`; this is the store, its access rules
+//! and the routes. A finding is one secret per project (server-wide findings
+//! have no project): count, first and last seen, the last ten places, and
+//! open or handled. A vault value's finding closes by itself once that entry
+//! is rotated after the finding was first seen.
+//!
+//! Who sees what: a vault value's finding and every server-wide finding go
+//! to the owner only (the vault is theirs alone and only they can rotate).
+//! A token-shape finding in a project goes to that project's admins, and to
+//! a member when it was seen in one of their own chats (they see only those
+//! places).
+use crate::{
+    Api, App,
+    auth::{LOCAL, Operator},
+    missing,
+    vault::detect::{self, Kind, Scope, Sighting},
+};
+use axum::{
+    Json, Router,
+    extract::{Extension, Path, State},
+    routing::{get, post},
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/exposure", get(list))
+        .route("/api/exposure/{id}/handle", post(handle))
+}
+
+/// A database error for the server log. Values are never bound to a query,
+/// so no error can carry one.
+pub(crate) fn short(e: &sqlx::Error) -> String {
+    e.to_string().chars().take(200).collect()
+}
+
+/// The chat, envelope run, project and chat owner a scope belongs to.
+#[derive(Debug, Default, PartialEq)]
+struct Place {
+    project: Option<Uuid>,
+    chat: Option<Uuid>,
+    run: Option<Uuid>,
+    owner: Option<String>,
+}
+
+async fn resolve(db: &PgPool, scope: Scope) -> sqlx::Result<Place> {
+    let found = if let Some(run) = scope.run {
+        // A reviewed step belongs to its envelope's chat; the mark goes there.
+        sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>, Option<String>, Uuid)>(
+            "SELECT c.id,c.project_id,c.owner_login,coalesce(r.parent_run,r.id)
+             FROM runs r LEFT JOIN runs e ON e.id=r.parent_run
+             LEFT JOIN conversations c ON c.id=coalesce(r.conversation_id,e.conversation_id)
+             WHERE r.id=$1",
+        )
+        .bind(run)
+        .fetch_optional(db)
+        .await?
+        .map(|(chat, project, owner, run)| Place {
+            project,
+            chat,
+            run: Some(run),
+            owner,
+        })
+    } else if let Some(chat) = scope.chat {
+        sqlx::query_as::<_, (Option<Uuid>, String)>(
+            "SELECT project_id,owner_login FROM conversations WHERE id=$1",
+        )
+        .bind(chat)
+        .fetch_optional(db)
+        .await?
+        .map(|(project, owner)| Place {
+            project,
+            chat: Some(chat),
+            run: None,
+            owner: Some(owner),
+        })
+    } else {
+        None
+    };
+    Ok(found.unwrap_or(Place {
+        project: scope.project,
+        chat: scope.chat,
+        run: scope.run,
+        owner: None,
+    }))
+}
+
+const NIL: &str = "'00000000-0000-0000-0000-000000000000'::uuid";
+
+/// Record one sighting.
+async fn store(
+    db: &PgPool,
+    place: &Place,
+    kind: Kind,
+    fingerprint: &str,
+    sighting: &Sighting,
+) -> sqlx::Result<()> {
+    let (rule, entry, previous) = match kind {
+        Kind::Shape(rule) => (Some(rule), None, false),
+        Kind::Vault { entry, previous } => (None, Some(entry), previous),
+    };
+    let at = json!({
+        "at": crate::attention::now(),
+        "surface": sighting.surface,
+        "detail": sighting.detail,
+        "direction": sighting.direction,
+        "chat": place.chat,
+        "run": place.run,
+        "owner": place.owner,
+    });
+    let reopen = "f.status='handled' AND f.handled_by<>'rotation'";
+    let sql = format!(
+        "INSERT INTO exposure_findings AS f
+            (project_id,fingerprint,rule,entry_id,entry_name,sightings,seen_by,status,handled_by,handled_at)
+         VALUES ($1,$2,$3,$4,(SELECT name FROM vault_entries WHERE id=$4),jsonb_build_array($5::jsonb),
+            CASE WHEN $6::text IS NULL THEN '{{}}'::text[] ELSE ARRAY[$6::text] END,
+            -- A value already rotated out (its grace window) needs no rotation.
+            CASE WHEN $7 THEN 'handled' ELSE 'open' END,
+            CASE WHEN $7 THEN 'rotation' END, CASE WHEN $7 THEN now() END)
+         ON CONFLICT ((coalesce(project_id,{NIL})),fingerprint) DO UPDATE SET
+            count=f.count+1, last_seen=now(),
+            -- Once the value is in the vault, the finding points at its entry.
+            entry_id=coalesce(f.entry_id,EXCLUDED.entry_id),
+            rule=CASE WHEN f.entry_id IS NULL AND EXCLUDED.entry_id IS NOT NULL THEN NULL ELSE f.rule END,
+            entry_name=coalesce(EXCLUDED.entry_name,f.entry_name),
+            sightings=(SELECT coalesce(jsonb_agg(e ORDER BY i),'[]') FROM
+                jsonb_array_elements(EXCLUDED.sightings||f.sightings) WITH ORDINALITY t(e,i) WHERE i<=10),
+            seen_by=CASE WHEN EXCLUDED.seen_by<@f.seen_by THEN f.seen_by ELSE f.seen_by||EXCLUDED.seen_by END,
+            -- Seen again after someone marked it handled: it needs a look again.
+            status=CASE WHEN {reopen} THEN 'open' ELSE f.status END,
+            handled_by=CASE WHEN {reopen} THEN NULL ELSE f.handled_by END,
+            handled_at=CASE WHEN {reopen} THEN NULL ELSE f.handled_at END"
+    );
+    sqlx::query(&sql)
+        .bind(place.project)
+        .bind(fingerprint)
+        .bind(rule)
+        .bind(entry)
+        .bind(at)
+        .bind(&place.owner)
+        .bind(previous)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Record one sighting and tell whoever may see it. Called by the scanner
+/// task only (`vault::detect::start`).
+pub(crate) async fn record(
+    app: &App,
+    scope: Scope,
+    kind: Kind,
+    fingerprint: &str,
+    sighting: &Sighting,
+) -> sqlx::Result<()> {
+    let place = resolve(&app.db, scope).await?;
+    store(&app.db, &place, kind, fingerprint, sighting).await?;
+    // Badges and Check in read on the next workspace update.
+    match (&place.owner, place.project) {
+        (Some(owner), Some(_)) => {
+            app.private_changed(owner);
+            app.private_changed(LOCAL);
+            // Project admins see token shapes in every chat.
+            app.changed();
+        }
+        _ => app.private_changed(LOCAL),
+    }
+    Ok(())
+}
+
+/// Note texts the scanner skipped because it was busy.
+pub(crate) async fn unscanned(app: &App, scope: Scope, skipped: u32) -> sqlx::Result<()> {
+    let place = resolve(&app.db, scope).await?;
+    sqlx::query(
+        "INSERT INTO exposure_gaps(run_id,conversation_id,project_id,skipped)
+         SELECT $1,$2,p.id,$4 FROM (SELECT $3::uuid) x LEFT JOIN projects p ON p.id=$3",
+    )
+    .bind(place.run)
+    .bind(place.chat)
+    .bind(place.project)
+    .bind(skipped.min(i32::MAX as u32) as i32)
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+/// Close vault findings whose entry was rotated after they were first seen.
+async fn close_rotated(db: &PgPool) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE exposure_findings f SET status='handled',handled_by='rotation',handled_at=r.at
+         FROM (SELECT f2.id,min(e.at) AS at FROM exposure_findings f2
+               JOIN vault_events e ON e.entry_id=f2.entry_id AND e.action='rotate' AND e.at>f2.first_seen
+               WHERE f2.status='open' AND f2.entry_id IS NOT NULL GROUP BY f2.id) r
+         WHERE f.id=r.id AND f.status='open'",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The visibility rule over finding alias `f` and `m`, the caller's
+/// membership of the finding's project. `$1` is the login, `$2` owner.
+fn may_see(f: &str) -> String {
+    format!(
+        "CASE WHEN {f}.entry_id IS NOT NULL OR {f}.project_id IS NULL THEN $2
+         ELSE coalesce(m.role='admin',false) OR (m.login IS NOT NULL AND $1=ANY({f}.seen_by)) END"
+    )
+}
+
+/// Findings this caller may see: every open one, and those handled in the
+/// last day. `only` narrows to one finding.
+async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<Vec<Value>> {
+    close_rotated(db).await?;
+    let sql = format!(
+        "SELECT jsonb_strip_nulls(jsonb_build_object(
+            'id',f.id,'project_id',f.project_id,'project_name',p.name,
+            'kind',CASE WHEN f.entry_id IS NULL THEN 'shape' ELSE 'vault' END,
+            'rule',f.rule,'entry_id',f.entry_id,'entry_name',coalesce(v.name,f.entry_name),
+            'entry_exists',CASE WHEN f.entry_id IS NOT NULL THEN v.id IS NOT NULL END,
+            'entry_project',v.project_id,
+            'count',f.count,'first_seen',f.first_seen,'last_seen',f.last_seen,
+            'status',f.status,'handled_by',f.handled_by,'handled_at',f.handled_at,
+            'places',(SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                'at',s->'at','surface',s->'surface','detail',s->'detail','direction',s->'direction',
+                'chat',s->'chat','run',s->'run','role',c.role,'chat_title',left(c.title,200)))
+                ORDER BY i),'[]')
+              FROM jsonb_array_elements(f.sightings) WITH ORDINALITY t(s,i)
+              LEFT JOIN conversations c ON c.id=(s->>'chat')::uuid
+              WHERE $2 OR coalesce(m.role='admin',false) OR s->>'owner'=$1)))
+         FROM exposure_findings f LEFT JOIN projects p ON p.id=f.project_id
+         LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
+         LEFT JOIN vault_entries v ON v.id=f.entry_id
+         WHERE ({}) AND (f.status='open' OR f.handled_at>now()-interval '1 day')
+           AND ($3::uuid IS NULL OR f.id=$3)
+         ORDER BY f.status='open' DESC,f.last_seen DESC,f.id LIMIT 200",
+        may_see("f")
+    );
+    let mut rows: Vec<Value> = sqlx::query_scalar(&sql)
+        .bind(login)
+        .bind(login == LOCAL)
+        .bind(only)
+        .fetch_all(db)
+        .await?;
+    // A chat title may quote what was pasted first: never send a value back.
+    for row in &mut rows {
+        if let Some(places) = row["places"].as_array_mut() {
+            for place in places {
+                if let Some(title) = place["chat_title"].as_str() {
+                    place["chat_title"] = json!(detect::clean(title, 60));
+                }
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// Findings for Check in: open ones and those handled in the last day.
+pub(crate) async fn recent(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>> {
+    visible(db, login, None).await
+}
+
+/// Open findings as (project, first seen) for the attention badge.
+pub(crate) async fn attention(db: &PgPool, login: &str) -> sqlx::Result<Vec<(Option<Uuid>, i64)>> {
+    close_rotated(db).await?;
+    let sql = format!(
+        "SELECT f.project_id,floor(extract(epoch FROM f.first_seen))::bigint
+         FROM exposure_findings f LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
+         WHERE f.status='open' AND ({}) ORDER BY f.first_seen LIMIT 200",
+        may_see("f")
+    );
+    sqlx::query_as(&sql)
+        .bind(login)
+        .bind(login == LOCAL)
+        .fetch_all(db)
+        .await
+}
+
+async fn list(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
+    let findings = visible(&app.db, &login, None).await?;
+    let gaps: i64 = {
+        let sql = "SELECT count(*) FROM exposure_gaps g LEFT JOIN conversations c ON c.id=g.conversation_id
+             LEFT JOIN members m ON m.project_id=g.project_id AND m.login=$1
+             WHERE g.at>now()-interval '1 day' AND (CASE WHEN g.project_id IS NULL THEN $2
+                ELSE coalesce(m.role='admin',false) OR c.owner_login=$1 END)";
+        sqlx::query_scalar(sql)
+            .bind(&login)
+            .bind(login == LOCAL)
+            .fetch_one(&app.db)
+            .await?
+    };
+    let unscanned: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT g.run_id FROM exposure_gaps g JOIN conversations c ON c.id=g.conversation_id
+         WHERE g.run_id IS NOT NULL AND c.owner_login=$1 AND g.at>now()-interval '1 day' LIMIT 100",
+    )
+    .bind(&login)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(
+        json!({"findings": findings, "unscanned": gaps, "unscanned_runs": unscanned}),
+    ))
+}
+
+async fn handle(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+) -> Api {
+    let sql = format!(
+        "UPDATE exposure_findings f SET status='handled',handled_by=$1,handled_at=now()
+         FROM exposure_findings x LEFT JOIN members m ON m.project_id=x.project_id AND m.login=$1
+         WHERE f.id=$3 AND x.id=f.id AND ({}) AND f.status='open' RETURNING f.id",
+        may_see("x")
+    );
+    let changed = sqlx::query_scalar::<_, Uuid>(&sql)
+        .bind(&login)
+        .bind(login == LOCAL)
+        .bind(id)
+        .fetch_optional(&app.db)
+        .await?;
+    let found = visible(&app.db, &login, Some(id)).await?;
+    let Some(finding) = found.into_iter().next() else {
+        return Err(missing());
+    };
+    if changed.is_some() {
+        app.changed();
+    }
+    Ok(Json(json!({"finding": finding})))
+}
+
+#[cfg(test)]
+mod tests;
