@@ -228,7 +228,7 @@ def exercise(h, project, fresh):
     asked = request("check-in")["merges"]
     assert [(m["number"], m["wait"], m["url"]) for m in asked] == [
         (number, "blocked", f"https://github.com/{REPO}/pull/{number}")], asked
-    assert request("check-in", remote=h.USER)["merges"] == []
+    assert request("check-in", remote=h.USER).get("merges", []) == []
     # GitHub says clean but refuses for a missing review: the merge waits on you.
     config.write_text(json.dumps({"refuse": "review"}))
     script(number, [green()])
@@ -237,7 +237,7 @@ def exercise(h, project, fresh):
     config.write_text(json.dumps({"refuse": "rule"}))
     script(number, [green(mergeable="unstable")])
     waits(first, "rule", "Commits must have verified signatures.")
-    assert request("check-in")["merges"] == []
+    assert request("check-in").get("merges", []) == []
     config.unlink()
     moved = "d" * 40
     script(number, [green(head=moved)])

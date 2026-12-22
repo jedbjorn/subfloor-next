@@ -1884,6 +1884,8 @@ def exercise(root):
         request(url + "/environments", {"action": "configure", "id": target["id"],
                 "revision": target["settings_revision"], "activate": True, "packs": [],
                 "verify": "sleep 1.5\n" + CHECK, "live_drive": "sleep 1\n" + drive.HTTP})
+        # The page shows a build queued behind one running turn.
+        request("server/turns", {"turns": 1})
         subprocess.run(["node", "tests/thinking.mjs", str(port), pid], check=True)
         return
     if '--handoff' in sys.argv:

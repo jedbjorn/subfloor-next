@@ -39,6 +39,8 @@ def exercise(h, project, fresh):
     # never be treated as an identifier, a DOM element or a link.
     name = 'Q4 "tax" / 水 · ' + 'x' * 57 + ' <img src="/trap">'
     feature = api(path + "/features", {"title": "Reçus " + "y" * 130 + "\u202e[EU]", "status": "next"})
+    # The other member's build stays queued behind this one while the page is checked.
+    api("server/turns", {"turns": 1})
     active = start("build", name + "\nREV_HOLD_DEV", feature_id=feature["id"])
     h.await_input(active)
     guest = api(path + "/runs", {"kind": "build", "prompt": "Other member's private build"}, remote=h.USER)
@@ -49,3 +51,4 @@ def exercise(h, project, fresh):
     finally:
         api("runs/" + guest["id"] + "/cancel", {}, remote=h.USER)
         api("runs/" + active["id"] + "/cancel", {})
+        api("server/turns", {"turns": None})
