@@ -2127,7 +2127,7 @@ if __name__=="__main__":
         native_opencode.check()
         sys.exit(0)
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv

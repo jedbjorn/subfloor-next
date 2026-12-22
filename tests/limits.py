@@ -171,8 +171,22 @@ def exercise(h, project):
     r = done["delivery"]["rounds"][0]
     assert r["developer"]["provider"] == "codex" and r["dev_route_reason"] == "switched by you", r
     assert "partial.txt" in done["diff"] and not done["delivery"].get("paused")
-    print("✓ The operator's pick applies from the seat's next step, or stops the running one to continue on it",
-          flush=True)
+    # OpenCode, from the vault's list, takes over a running Claude Code step.
+    row = launch("Fix addition. SWITCH_HOLD")
+    h.await_input(row, lambda item: item["status"] == "running" and item["delivery"]["stage"] == "development")
+    time.sleep(1)
+    opencode_model = request("models/available")["opencode"]["models"][0]
+    error = route(row, {"role": "REV", "provider": "opencode", "model": opencode_model}, status=400)["error"]
+    assert error.startswith("OpenCode can take DEV steps only"), error
+    route(row, {"role": "DEV", "provider": "opencode", "model": "demo/unlisted", "now": True}, status=400)
+    assert h.cli("route", row["id"], "--role", "DEV", "--provider", "opencode", "--model", opencode_model,
+                 "--now") == {"ok": True, "stopping": True}
+    done = wait(row, "verified", timeout=120)
+    r = done["delivery"]["rounds"][0]
+    assert (r["developer"]["provider"], r["developer"]["model"]) == ("opencode", opencode_model), r
+    assert r["dev_route_reason"] == "switched by you" and "partial.txt" in done["diff"], r
+    print("✓ The operator's pick applies from the seat's next step, or stops the running one to continue on it, "
+          "OpenCode included", flush=True)
 
     # 6. PLN sets a seat on the operator's word, from the live list, while a
     # sprint waits (one worker runs one turn at a time). The operator's own
@@ -209,6 +223,9 @@ def exercise(h, project):
             "No model changed. Sprint #999 is not an active sprint of yours in this project.",
         f"ROUTE_DIRECTIVE sprint={m} role=OPS provider=claude model=sonnet":
             "No model changed. Pick PLN, DEV or REV, and a unit only for DEV.",
+        f"ROUTE_DIRECTIVE sprint={m} role=REV provider=opencode model=demo/office-8107":
+            "No model changed. OpenCode can take DEV steps only: planning, review and read-only reports need "
+            "inspection tools only Claude Code and Codex have.",
     }
     for text, expected in refused.items():
         assert plan(text)["answer"] == expected, text

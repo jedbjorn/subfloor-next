@@ -223,7 +223,8 @@ enum Action {
         /// One DEV work unit only
         #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
         unit: Option<u8>,
-        #[arg(long, value_parser=["claude","codex"])]
+        /// OpenCode takes DEV only, without an effort
+        #[arg(long, value_parser=["claude","codex","opencode"])]
         provider: String,
         /// A model ID that `sf models` lists for this provider
         #[arg(long)]
@@ -239,7 +240,7 @@ enum Action {
         run: Uuid,
         #[arg(value_parser=["continue","wait"])]
         choice: String,
-        #[arg(long, value_parser=["claude","codex"], required_if_eq("choice","continue"))]
+        #[arg(long, value_parser=["claude","codex","opencode"], required_if_eq("choice","continue"))]
         provider: Option<String>,
         #[arg(long, required_if_eq("choice", "continue"))]
         model: Option<String>,

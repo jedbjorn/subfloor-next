@@ -184,7 +184,7 @@
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
-                  <RouteSwitch run={item.id} {delivery} compact/>
+                  <RouteSwitch run={item.id} {delivery}/>
                 {/if}
                 {#if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>

@@ -576,7 +576,7 @@ Checks M12 M13 R06
 1. The Linux operator installs the standalone OpenCode executable on the server, where the host finds it like Codex and Claude Code, then adds an AI provider key with its model IDs in **Global settings → Vault**. Use the instructions in the release’s `docs/models.md`. The key stays in the vault; OpenCode gets only a run token.
 2. Open **Settings → Connections → Refresh**. When OpenCode shows **Configured**, the server can read your settings. This step sends no model request.
 3. In **Settings → Model presets**, edit **DEV** or **ADM** for the selected project and workload. Choose **OpenCode**, one of your models and **Save preset**. You can also switch the lead from a chat.
-4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. For a Team sprint, choose **Single unit** and select Codex or Claude Code for PLN and REV. OpenCode has no quota reading, automatic fallback, effort control or background job wake.
+4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. For a Team sprint, choose **Single unit** and select Codex or Claude Code for PLN and REV. OpenCode has no quota reading, automatic fallback, effort control or background job wake. A running or paused sprint can also move its DEV seat to OpenCode with **Switch model** or **Continue…**.
 
 Checks M02 M06 M07 M14 W07
 

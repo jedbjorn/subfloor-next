@@ -11,6 +11,10 @@ use axum::extract::{Extension, Path, State};
 pub(crate) const BY_YOU: &str = "switched by you";
 pub(crate) const BY_PLANNER: &str = "switched by planner";
 pub(crate) const AFTER_LIMIT: &str = "fallback after limit";
+/// Why OpenCode takes only editing DEV steps. Its read-only mode serves Ask;
+/// planning, review and a read-only report unit inspect a candidate copy
+/// with tools only Claude Code and Codex have.
+pub(crate) const OPENCODE_READ_ONLY: &str = "OpenCode can take DEV steps only: planning, review and read-only reports need inspection tools only Claude Code and Codex have.";
 
 /// One model step of reviewed work: who runs it and where it resumes.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -403,12 +407,19 @@ impl Pick {
     }
 }
 
-/// Only a model from the list the harness reports for this login.
-pub(crate) async fn listed(app: &App, login: &str, lead: &Lead) -> Api<()> {
+/// Only a model from the list the harness reports for this login. OpenCode
+/// models come from the vault accounts of the run's project, the list the
+/// preset editor shows.
+pub(crate) async fn listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &Lead) -> Api<()> {
     let provider: &'static str = match lead.provider.as_str() {
         "claude" => "claude",
         "codex" => "codex",
-        _ => return Err(bad("Pick Claude Code or Codex for a sprint seat.")),
+        "opencode" => return opencode_listed(app, login, run, seat, lead).await,
+        _ => {
+            return Err(bad(
+                "Pick Claude Code, Codex or OpenCode for a sprint seat.",
+            ));
+        }
     };
     let listing = models::available(app, login, provider).await;
     if !listing.usable() {
@@ -438,6 +449,42 @@ pub(crate) async fn listed(app: &App, login: &str, lead: &Lead) -> Api<()> {
         if !ok {
             return Err(bad("Pick an effort level this model lists."));
         }
+    }
+    Ok(())
+}
+
+async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &Lead) -> Api<()> {
+    if seat != "DEV" {
+        return Err(bad(OPENCODE_READ_ONLY));
+    }
+    if login != crate::auth::LOCAL {
+        return Err(bad(crate::runner::opencode::MEMBER));
+    }
+    if lead.effort.is_some() {
+        return Err(bad("OpenCode has no effort setting. Pick it without one."));
+    }
+    let Some(model) = lead.model.as_deref() else {
+        return Err(bad("Pick a model from the list."));
+    };
+    let project = sqlx::query_scalar::<_, Uuid>(
+        "SELECT c.project_id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE r.id=$1 AND c.owner_login=$2",
+    )
+    .bind(run)
+    .bind(login)
+    .fetch_optional(&app.db)
+    .await?
+    .ok_or_else(|| crate::conflict("This work is no longer running."))?;
+    let Ok((_, models)) = crate::runner::opencode::models(&app.cfg, login, Some(project)).await
+    else {
+        return Err(bad(
+            "The OpenCode model list is unavailable. Check Settings → Connections, then pick again.",
+        ));
+    };
+    if !models.iter().any(|m| m == model) {
+        return Err(bad(
+            "That model is not in the current list. Refresh the list and pick again.",
+        ));
     }
     Ok(())
 }
@@ -481,7 +528,7 @@ pub(crate) async fn set_route(
         return Err(bad("Pick PLN, DEV or REV, and a unit only for DEV."));
     }
     let lead = request.pick.lead();
-    listed(&app, &login, &lead).await?;
+    listed(&app, &login, id, &request.role, &lead).await?;
     let mut tx = app.db.begin().await?;
     let row = sqlx::query_as::<_, (Json<Plan>, String, Option<String>)>(
         "SELECT r.delivery,r.status,r.switch_requested FROM runs r
@@ -553,7 +600,18 @@ pub(crate) async fn answer(
     let lead = match (answer.choice.as_str(), answer.pick) {
         ("continue", Some(pick)) => {
             let lead = pick.lead();
-            listed(&app, &login, &lead).await?;
+            let seat = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT r.delivery->'paused'->>'seat' FROM runs r
+                 JOIN conversations c ON c.id=r.conversation_id
+                 WHERE r.id=$1 AND c.owner_login=$2",
+            )
+            .bind(id)
+            .bind(&login)
+            .fetch_optional(&app.db)
+            .await?
+            .flatten()
+            .ok_or_else(|| crate::conflict("This step is no longer paused."))?;
+            listed(&app, &login, id, &seat, &lead).await?;
             Some(lead)
         }
         ("wait", None) => None,
@@ -583,6 +641,14 @@ pub(crate) async fn answer(
             "This step is no longer paused. Check the latest turn.",
         ));
     };
+    let report = plan
+        .paused
+        .as_ref()
+        .and_then(|p| p.at.unit)
+        .is_some_and(|u| plan.report_unit(u));
+    if report && lead.as_ref().is_some_and(|l| l.provider == "opencode") {
+        return Err(bad(OPENCODE_READ_ONLY));
+    }
     let Some(pause) = plan.paused.as_mut() else {
         return Err(crate::conflict("This step is no longer paused."));
     };

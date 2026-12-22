@@ -159,6 +159,15 @@ Use distinct outcomes and titles. Title limit 240 bytes, task limit 4096 bytes. 
     }
 }
 
+impl Plan {
+    /// Whether unit `id` is a read-only report, which OpenCode cannot write.
+    pub(super) fn report_unit(&self, id: usize) -> bool {
+        self.units
+            .iter()
+            .any(|u| u.id == id && u.task.kind == Kind::Report)
+    }
+}
+
 impl Unit {
     fn assignment(&self, units: &[Unit]) -> Value {
         // A resumed editor may have no prior-results block. Use the original
@@ -429,6 +438,13 @@ impl Sprint<'_> {
             let (lead, reason) = self
                 .route(job, "DEV", Some(unit.id), &preset, self.dev_policy.clone())
                 .await?;
+            // A read-only report needs inspection tools OpenCode lacks: an
+            // OpenCode pick for this seat builds, and the preset reports.
+            let (lead, reason) = if report && lead.provider == "opencode" {
+                self.choose(job, &preset, self.dev_policy.clone()).await?
+            } else {
+                (lead, reason)
+            };
             // Initial DEV routing, including the latest PLN meter, was
             // applied to the run before preparing its conversation.
             let reason = if order == 1 && lead == primary && self.carry.is_none() {
@@ -438,7 +454,7 @@ impl Sprint<'_> {
             };
             let unit = &self.plan.units[idx];
             select(
-                self.app,
+                self,
                 job,
                 if report { "review" } else { "sprint" },
                 lead.clone(),

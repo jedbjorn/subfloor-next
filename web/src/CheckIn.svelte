@@ -112,7 +112,7 @@
           {#if item.question}
             <p>{item.question}</p>
             {#if item.escalation}<Escalation run={item.id} escalation={item.escalation}/>{/if}
-            {#if item.limit}<LimitPause run={item.id} pause={item.limit}/>{/if}
+            {#if item.limit}<LimitPause run={item.id} pause={item.limit} compact/>{/if}
           {:else if item.progress && item.progress.toLowerCase() !== item.status}
             <p class="small dim">{item.progress}</p>
           {/if}
