@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue } from './model_field.mjs'
+import { moreOptions } from './launch_options.mjs'
 
 // Runs after the linked calculator spec and the Small team project have been set up.
 // All model activity here is handled by fixture-codex and fixture-claude.
@@ -53,6 +54,7 @@ export async function delivery(page, browser, shot) {
     assert.equal(runs.length, 1)
 
     await handoff.click()
+    await moreOptions(dialog)
     assert(await dialog.getByRole('checkbox', { name: /Independent review/ }).isChecked())
     assert(await dialog.getByRole('checkbox', { name: /Plan and conclude/ }).isChecked())
     assert(await dialog.getByRole('checkbox', { name: 'Automatic repair' }).isChecked())
@@ -216,6 +218,7 @@ export async function delivery(page, browser, shot) {
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
       await card.getByLabel(/Past result/).waitFor()
       await button('Start sprint').click()
+      await moreOptions(dialog)
       const option = dialog.getByRole('checkbox', { name: /Independent review/ })
       assert(await option.isDisabled())
       assert(!await option.isChecked())

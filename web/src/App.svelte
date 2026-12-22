@@ -20,7 +20,7 @@
   import Stack from './Stack.svelte'
   import { Button, Card, HeaderCount, Lockup, NavItem, Working } from './lib/ui'
   import Chats from './Chats.svelte'
-  import StartSprint from './StartSprint.svelte'
+  import LaunchForm from './LaunchForm.svelte'
   import { devSetup } from './devSetup.svelte'
   import Decisions from './Decisions.svelte'
   import NavigationDrawer from './NavigationDrawer.svelte'
@@ -253,9 +253,9 @@
     </main>
   {:else if !devOps}
     {#key ws.data.delivery_defaults?.grant ?? ws.project.id}
-      {#if devSetup.paused?.sprint}
-        {const paused = $derived(devSetup.paused.sprint)}
-        <StartSprint resume={paused} conversation={paused.conversation} featureId={paused.featureId}
+      {#if devSetup.paused?.launch}
+        {const paused = $derived(devSetup.paused.launch)}
+        <LaunchForm resume={paused} conversation={paused.conversation} featureId={paused.featureId}
           submitted={paused.submitted} fromPlan={paused.fromPlan} close={() => devSetup.origin = undefined}/>
       {/if}
       {#if ws.route.tab === 'Chats'}

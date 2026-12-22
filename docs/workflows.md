@@ -254,6 +254,21 @@ Checks V11 V23 P09 P10
 ![Earlier version](preview/phone-review-source.png)
 ![Restore draft](preview/phone-restore-preview.png)
 
+## Let a role open the launch form
+
+1. In a chat, say what you want done. For example, tell DEV **the invoice total comes out one short, fix it**. Settle the details in a message or two.
+2. The role's reply opens the launch form over the chat, filled in: **Quick fix**, **Mini-sprint** or **Sprint**, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
+3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **Merge approved units** and **YOLO** are on only if you asked for them in your own message; the form quotes your words.
+4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
+
+DEV opens any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV and ADM open a sprint for a Roadmap feature.
+
+Checks W24 W05 W17 Q05
+
+![Filled in by DEV](preview/launch-form.png)
+![On a phone](preview/launch-form-phone.png)
+![Left on the reply](preview/launch-form-card.png)
+
 ## Start a sprint from chat
 
 1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
@@ -271,8 +286,8 @@ Checks W21 W22 W06 W07 Q05
 
 1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
-3. You can also use **Sprints → Start sprint**. Confirm scope, acceptance criteria, **Linked scope** when present, dev target and role models. Review accepts up to eight linked active specs totaling 32 KiB.
-4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check automatic repair and the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
+3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Review accepts up to eight linked active specs totaling 32 KiB.
+4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
 
 Checks W04 W05 V01 V02 V12 V13

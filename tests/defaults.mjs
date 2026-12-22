@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { collaborator } from './sharing.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
+import { moreOptions } from './launch_options.mjs'
 
 export async function defaults(page, browser, url, { project, other, drive, repo, guest }, shot) {
   const button = (name, root = page) => root.getByRole('button', { name, exact: true })
@@ -230,8 +231,9 @@ export async function defaults(page, browser, url, { project, other, drive, repo
   await button('Cancel', dialog).click()
   await size(1366, 850)
   await button('Start sprint').click()
+  await moreOptions(dialog)
   await size(320, 568)
-  await brief('COPY-06', dialog.locator('.options section > p:visible'))
+  await brief('COPY-06', dialog.locator('.options p:visible'))
   assert(await dialog.getByRole('checkbox', { name: 'Automatic repair' }).isDisabled())
   await button('Cancel', dialog).click()
   await size(1366, 850)

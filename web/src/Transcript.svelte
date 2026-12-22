@@ -25,7 +25,9 @@
   import SaveToDocs from './SaveToDocs.svelte'
   import RoleHandoff from './RoleHandoff.svelte'
   import { sourceReference, turnId } from './roleHandoff'
-  import StartSprint from './StartSprint.svelte'
+  import LaunchForm from './LaunchForm.svelte'
+  import LaunchCard from './LaunchCard.svelte'
+  import { openProposal } from './launchOptions'
   import SpecReport from './SpecReport.svelte'
   import SplitReply from './SplitReply.svelte'
   import TurnContext from './TurnContext.svelte'
@@ -44,6 +46,23 @@
   let plan = $state.raw<Run>()
   let review = $state.raw<Run>()
   let handoff = $state.raw<Run>()
+  let launching = $state.raw<Run>()
+  let arrived = $state(false)
+  // Turns seen at work in this view. When such a turn's reply lands with a
+  // proposal, the launch form opens by itself, unless the person is in the
+  // middle of typing or another dialog is up: then the card on the reply waits.
+  const watched = new Set<string>()
+  $effect(() => {
+    for (const run of ws.runs) if (active(run.status)) watched.add(run.id)
+    const last = ws.runs.at(-1)
+    if (!last?.launch || active(last.status) || !watched.delete(last.id)) return
+    const field = document.activeElement
+    const typing = (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && !!field.value.trim()
+    if (openProposal(ws.runs) === last && !typing && !document.querySelector('dialog[open]')) {
+      arrived = true
+      launching = last
+    }
+  })
   let scroll: HTMLDivElement
   let height = $state(0)
   let nearEnd = $state(true)
@@ -312,6 +331,7 @@
             </div>
           {/if}
           {#if run.records?.length}<RecordReceipts writes={run.records}/>{/if}
+          {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}
@@ -359,7 +379,12 @@
 {#if handoff}<RoleHandoff run={handoff} close={() => handoff = undefined}/>{/if}
 {#if review}<SpecReport {review} fromChat close={() => review = undefined}/>{/if}
 {#if plan}
-  <StartSprint fromPlan initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
+  <LaunchForm fromPlan initialScope={plan.answer} featureId={plan.feature_id} close={() => plan = undefined}/>
+{/if}
+{#if launching?.launch}
+  {#key launching.id}
+    <LaunchForm {arrived} proposal={{ run: launching.id, value: launching.launch }} close={() => launching = undefined}/>
+  {/key}
 {/if}
 
 <style>

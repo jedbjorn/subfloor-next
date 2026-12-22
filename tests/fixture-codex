@@ -622,6 +622,10 @@ if "VAULT_ECHO" in request:
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
+if "LAUNCH_FORM" in request and readonly:
+    sys.dont_write_bytecode = True
+    import fixture_launch
+    answer = fixture_launch.final(prompt, request, Path(os.environ["CODEX_HOME"]), resumed)
 if "YOLO_" in request and not readonly:
     import fixture_yolo
     answer = fixture_yolo.dev(prompt, answer)

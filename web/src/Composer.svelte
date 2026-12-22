@@ -17,7 +17,7 @@
   import { chatAssignment } from './chatAssignment'
   import Stack from './Stack.svelte'
   import Transcript from './Transcript.svelte'
-  import StartSprint from './StartSprint.svelte'
+  import LaunchForm from './LaunchForm.svelte'
   import SprintPreview from './SprintPreview.svelte'
   import { sprintCommand } from './sprintGo'
   import { mergeCommand } from './merge'
@@ -572,7 +572,7 @@
 {/if}
 
 {#if sprint}
-  <StartSprint conversation={sprint.feature ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
+  <LaunchForm conversation={sprint.feature ? undefined : ws.thread?.id} featureId={sprint.feature?.id ?? (ws.thread ? latest?.feature_id : ws.route.context)}
     initialScope={sprint.feature ? featureScope(sprint.feature) : draft.prompt} initialLead={sprint.feature ? sprint.pin?.DEV
       : ws.thread || draft.choseLead || !ws.data!.delivery_defaults?.sprint ? draft.selection : undefined}
     initialReviewer={sprint.pin?.REV} initialPlanner={sprint.pin?.PLN}
