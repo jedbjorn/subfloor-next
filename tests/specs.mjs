@@ -128,7 +128,7 @@ try {
   await editor.getByText('Restoring v1 over v3').waitFor()
   assert.equal(await field(phone, 'Linked feature').inputValue(), '')
   assert(await editor.getByRole('checkbox', {name:'Retired'}).isChecked())
-  assert.equal(await button(phone, 'Document').getAttribute('aria-pressed'), 'true')
+  assert.equal(await editor.getByRole('button', { name: 'Document', exact: true }).getAttribute('aria-pressed'), 'true')
   await shot(phone, 'phone-restore')
   await click(phone, 'Preview')
   await editor.getByRole('heading', { name:'Receipts' }).waitFor()

@@ -240,6 +240,18 @@ async function marked(page, url, data, capture, frame, button) {
     await page.getByText('$review-change', { exact: true }).click()
     await page.locator('article').filter({ hasText: '$review-change' }).locator('pre.instruction-text').waitFor()
     await capture('skill' + suffix)
+
+    // A long spec with front matter reads in MD Converter in the Docs pane.
+    await page.goto(url + '/?tab=docs&project=' + data.project + '&doc=' + data.long_spec)
+    const pane = page.frameLocator('.read iframe[title="MD Converter"]')
+    await pane.locator('.tab-panel.active .stats, .slide.active .stats').first().waitFor()
+    await capture('docs-spec' + suffix)
+    if (theme === 'Dark') {
+      await page.setViewportSize({ width:390, height:844 })
+      await pane.locator('.tab-panel.active .stats, .slide.active .stats').first().waitFor()
+      await capture('docs-spec-phone')
+      await page.setViewportSize({ width:1280, height:800 })
+    }
   }
   console.log('✓ Refused and differently converted Markdown is marked and still opens; boot documents and skills read plain')
 }

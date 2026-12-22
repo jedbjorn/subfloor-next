@@ -104,6 +104,9 @@ def check(request, sql, wait, project, port, root):
                "chat": job["conversation_id"], "output": output,
                "marked": marked["conversation_id"], "broken": named["broken.md"],
                "fence": named["fence.md"], "agents": named["AGENTS.md"],
+               # A long spec with front matter, read in the Docs pane.
+               "long_spec": request(path + "/docs", {"kind": "spec", "title": "Checkout spec", "feature_id": feature,
+                                                     "body": NOTES + "\n## Appendix\n\n" + "Line items stay in order.\n\n" * 60})["id"],
                "directory": str(directory)}
     subprocess.run(["node", "tests/browser.mjs", str(port), "--converter-ui", json.dumps(fixture)], check=True)
     assert request(f"{path}/docs/{doc}")["body"] == NOTES
