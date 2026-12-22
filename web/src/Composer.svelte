@@ -20,6 +20,7 @@
   import StartSprint from './StartSprint.svelte'
   import SprintPreview from './SprintPreview.svelte'
   import { sprintCommand } from './sprintGo'
+  import { mergeCommand } from './merge'
   import { sprintPreview } from './sprintPreview'
   import { featureScope, type Feature } from './planning'
   import RetrySubmission from './RetrySubmission.svelte'
@@ -242,6 +243,7 @@
     void ws.refresh()
   }
 
+  let granted = $state('')
   async function send() {
     if (disabled || ws.question || (running && !live)) return
     if (draft.sprint && !pending && !preview?.request) return
@@ -252,7 +254,21 @@
     }
     draft.busy = true
     draft.error = ''
+    granted = ''
     if (live) return steer(live, prompt)
+    // `merge #N` typed here is the operator's own grant, parsed exactly by the
+    // server too. It never reaches a model.
+    const number = !draft.literal && !setup ? mergeCommand(prompt) : undefined
+    if (number) {
+      try {
+        await api('/projects/' + ws.project!.id + '/merge-command', { text: prompt, request_id: crypto.randomUUID() })
+        granted = 'PR #' + number + ' merges when it’s ready.'
+        edit('')
+      } catch (e) {
+        draft.error = message(e)
+      } finally { finish() }
+      return
+    }
     try {
       const creating = !ws.thread
       if (preview) draft.retryText = prompt
@@ -359,6 +375,7 @@
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>
     {:else if draft.error}<p class="alert" role="alert">{draft.error}</p>{/if}
+    {#if granted}<p class="dim small" role="status">{granted}</p>{/if}
     {#if lostAdmin}<p class="notice small" role="status">Manage requires project admin access. Switch to Ask for advice.</p>{/if}
     {#if canManage && devSetup.current && !devSetup.paused}
       <div class="row wrap small">

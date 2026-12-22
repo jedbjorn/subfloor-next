@@ -20,6 +20,7 @@ mod confine;
 pub(crate) mod dev;
 mod documentation;
 pub(crate) mod drive;
+pub(crate) mod follow;
 mod git;
 mod lead_tools;
 pub(crate) mod limits;

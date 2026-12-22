@@ -1,4 +1,5 @@
 pub(crate) mod defaults;
+pub(crate) mod merge;
 pub(crate) mod repository;
 mod sprint;
 
@@ -584,6 +585,10 @@ pub struct Turn {
     sprint_go: Option<sprint::Command>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: Option<defaults::Launch>,
+    /// "Merge approved units" on a sprint launch: the operator's own grant
+    /// for this sprint's pull requests. Absent or false grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merge_approved: Option<bool>,
 }
 
 // The unique insert waits for a concurrent submit to commit or roll back.
@@ -707,6 +712,7 @@ impl Turn {
             stream_split: None,
             sprint_go: None,
             launch: None,
+            merge_approved: None,
         }
     }
 }
@@ -952,6 +958,12 @@ pub(crate) async fn enqueue(
         .fetch_one(&mut **tx).await?;
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if t.merge_approved == Some(true) {
+        if t.kind != "sprint" || delivery.is_none() {
+            return Err(bad("Merge approved units needs a reviewed sprint."));
+        }
+        crate::github::merge::launch_grant(tx, id, rid, login).await?;
     }
     let (lead, has_fallback) =
         crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;

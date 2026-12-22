@@ -93,13 +93,13 @@ impl Failure {
 
 /// Where the push goes: GitHub over HTTPS, or a scratch server's own
 /// `file://` stand-in for tests. Never anything else.
-struct Remote {
-    url: String,
-    protocol: &'static str,
-    bind: Option<PathBuf>,
+pub(super) struct Remote {
+    pub url: String,
+    pub protocol: &'static str,
+    pub bind: Option<PathBuf>,
 }
 
-fn remote(repository: &str) -> Option<Remote> {
+pub(super) fn remote(repository: &str) -> Option<Remote> {
     if !super::broker::valid_repository(repository) {
         return None;
     }
@@ -127,6 +127,12 @@ fn remote(repository: &str) -> Option<Remote> {
 /// libraries, name service and CA files; the project's objects read-only
 /// with their alternates masked; a bounded private work directory.
 fn sandbox(objects: &Path, remote: Option<&Path>) -> Vec<OsString> {
+    sandbox_with(objects, remote.into_iter().collect::<Vec<_>>().as_slice())
+}
+
+/// The same sandbox with more host directories bound read-write at their
+/// own paths: the test remote, or the host fetch's scratch repository.
+pub(super) fn sandbox_with(objects: &Path, binds: &[&Path]) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--unshare-all",
         "--share-net",
@@ -180,8 +186,8 @@ fn sandbox(objects: &Path, remote: Option<&Path>) -> Vec<OsString> {
         ]
         .map(OsString::from),
     );
-    if let Some(dir) = remote {
-        args.extend([OsString::from("--bind"), dir.into(), dir.into()]);
+    for dir in binds {
+        args.extend([OsString::from("--bind"), (*dir).into(), (*dir).into()]);
     }
     args.extend(
         [
@@ -201,7 +207,7 @@ fn sandbox(objects: &Path, remote: Option<&Path>) -> Vec<OsString> {
 
 /// A pipe holding the token, its write end already closed. Both ends are
 /// close-on-exec, so no other child the server starts can inherit it.
-fn token_pipe(token: &Secret) -> std::io::Result<OwnedFd> {
+pub(super) fn token_pipe(token: &Secret) -> std::io::Result<OwnedFd> {
     let mut fds = [0; 2];
     // SAFETY: pipe2 fills both descriptors on success; each is owned once.
     let (read, write) = unsafe {
@@ -215,6 +221,30 @@ fn token_pipe(token: &Secret) -> std::io::Result<OwnedFd> {
     write.write_all(token.expose().as_bytes())?;
     drop(write);
     Ok(read)
+}
+
+/// A bubblewrap child with the push limits that inherits `pipe` as its
+/// descriptor 3 and nothing else of the server's.
+pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
+    let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
+    process::push_limits(&mut cmd);
+    let raw = pipe.as_raw_fd();
+    // SAFETY: only dup2 and fcntl, async-signal-safe, on a descriptor this
+    // process owns until after spawn. The copy at 3 is not close-on-exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            if raw == TOKEN_FD {
+                let flags = libc::fcntl(raw, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(raw, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            } else if libc::dup2(raw, TOKEN_FD) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd
 }
 
 /// Push the approved tree as one commit on `branch`. Returns the commit ID.
@@ -250,24 +280,7 @@ pub(crate) async fn push(
         return Err(Failure::Rebuild);
     }
     let pipe = token_pipe(token).map_err(|_| Failure::Push)?;
-    let mut cmd = process::command(Path::new("/usr/bin/bwrap"), Path::new("/"));
-    process::push_limits(&mut cmd);
-    let raw = pipe.as_raw_fd();
-    // SAFETY: only dup2 and fcntl, async-signal-safe, on a descriptor this
-    // process owns until after spawn. The copy at 3 is not close-on-exec.
-    unsafe {
-        cmd.pre_exec(move || {
-            if raw == TOKEN_FD {
-                let flags = libc::fcntl(raw, libc::F_GETFD);
-                if flags < 0 || libc::fcntl(raw, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            } else if libc::dup2(raw, TOKEN_FD) < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    let mut cmd = child(&pipe);
     cmd.args(sandbox(&objects, remote.bind.as_deref()))
         .args([
             "--",

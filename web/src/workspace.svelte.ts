@@ -67,6 +67,7 @@ export type Assignment = {
   stream_split?: { stream_id: string }
   selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
+  merge_approved?: boolean
   expected_environment_revision?: number; expected_plan_revision?: number
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }

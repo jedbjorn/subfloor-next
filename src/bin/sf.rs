@@ -1,5 +1,5 @@
 //! Local operator CLI. Uses the same API and permissions as the desktop.
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
 use serde::Deserialize;
@@ -115,6 +115,31 @@ enum Action {
         /// Repeat the same UUID only to recover this assignment's receipt
         #[arg(long)]
         request_id: Option<Uuid>,
+        /// Leave this sprint's approved pull requests for you to merge. By
+        /// default each one merges when its checks pass.
+        #[arg(long)]
+        no_merge: bool,
+    },
+    /// Merge a pull request Subfloor opened once it is ready, or take that back
+    Merge {
+        project: Uuid,
+        /// The pull request number, like 12 or #12
+        pr: Option<String>,
+        /// Take back merge authority until the merge starts
+        #[arg(long, requires = "pr")]
+        revoke: bool,
+        /// After a merge, fast-forward a clean server checkout on the default branch
+        #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke"])]
+        follow_checkout: Option<String>,
+    },
+    /// Show, pause or allow merges of a sprint's approved pull requests
+    Merges {
+        run: Uuid,
+        /// Stop merging this sprint's pull requests until you allow it again
+        #[arg(long)]
+        pause: bool,
+        #[arg(long, conflicts_with = "pause")]
+        allow: bool,
     },
     /// Chat with DevOps as the server owner, even before adding a project
     Ops(ops::Command),
@@ -680,6 +705,7 @@ async fn main() -> Result<()> {
             live_drive,
             no_live_drive,
             request_id,
+            no_merge,
         } => {
             let (number, instruction) = sprint::parse(&feature)?;
             let flag = (live_drive || no_live_drive).then_some(live_drive);
@@ -696,8 +722,46 @@ async fn main() -> Result<()> {
                 project,
                 json!({"kind":"sprint","role":"DEV","prompt":"",
                     "launch":{"use_current":true,"drive":flag.or(instruction)},
-                    "sprint_go":{"number":number,"use_current":true}}),
+                    "sprint_go":{"number":number,"use_current":true},
+                    "merge_approved":!no_merge}),
             )
+        }
+        Action::Merge {
+            project,
+            pr,
+            revoke,
+            follow_checkout,
+        } => match (pr, follow_checkout) {
+            (Some(pr), _) => {
+                let digits = pr.strip_prefix('#').unwrap_or(&pr);
+                ensure!(
+                    !digits.is_empty()
+                        && !digits.starts_with('0')
+                        && digits.bytes().all(|c| c.is_ascii_digit()),
+                    "Use a pull request number like 12 or #12."
+                );
+                let number: i32 = digits.parse().context("Use a pull request number like 12.")?;
+                let url = format!("{base}/projects/{project}/pull-requests/{number}/merge");
+                if revoke {
+                    client.post(format!("{url}/revoke")).json(&json!({}))
+                } else {
+                    client
+                        .post(url)
+                        .json(&json!({"via":"cli","request_id":Uuid::new_v4()}))
+                }
+            }
+            (None, Some(follow)) => client
+                .post(format!("{base}/projects/{project}/merge-settings"))
+                .json(&json!({"follow_checkout": follow == "on"})),
+            (None, None) => client.get(format!("{base}/projects/{project}/merge-settings")),
+        },
+        Action::Merges { run, pause, allow } => {
+            let url = format!("{base}/runs/{run}/merges");
+            if pause || allow {
+                client.post(url).json(&json!({"allow": allow}))
+            } else {
+                client.get(url)
+            }
         }
         Action::Ops(command) => command.build(&client, &base),
         Action::Machine(command) => command.build(&client, &base).await?,
