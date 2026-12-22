@@ -7,6 +7,15 @@ fn pixel(icon: &Image<'_>, x: usize, y: usize) -> [u8; 4] {
     icon.rgba()[start..start + 4].try_into().unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn windows_carry_the_launchers_name() {
+    let script = include_str!("../../scripts/install-launcher");
+    let profile = LAUNCHER.strip_prefix("dev.subfloor.next.").unwrap();
+    assert!(script.contains(&format!("\nprofile={profile}\n")));
+    assert!(script.contains("/dev.subfloor.next.$profile.desktop"));
+}
+
 #[test]
 fn tray_preserves_the_packaged_mark_and_only_tints_the_trial_top_tile() {
     let mark = tauri::include_image!("icons/32x32.png");

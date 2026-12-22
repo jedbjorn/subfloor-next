@@ -435,7 +435,15 @@ fn trial_port() -> Option<u16> {
     Some(port)
 }
 
+/// The launcher's file name without `.desktop` (scripts/install-launcher).
+/// Linux desktops find a window's icon and name by it.
+#[cfg(target_os = "linux")]
+const LAUNCHER: &str = "dev.subfloor.next.local";
+
 fn main() {
+    // GTK reads it once, when the first window opens.
+    #[cfg(target_os = "linux")]
+    webkit2gtk::glib::set_prgname(Some(LAUNCHER));
     let instance =
         tauri_plugin_single_instance::Builder::new().callback(|app, _, _| show_main(app));
     let (title, tray_id, instance) = if std::env::args_os().nth(1).is_some_and(|s| s == "--trial") {
