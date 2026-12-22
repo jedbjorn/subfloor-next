@@ -7,6 +7,7 @@ html { scroll-behavior: auto }
 body { overflow-x: hidden }
 .wrap { width: min(1200px, calc(100% - 96px)); margin: 0 auto; position: relative }
 a { color: inherit }
+h2, h3, p { margin: 0 }
 
 /* header */
 .top { height: 76px; display: flex; align-items: center; gap: 36px }
@@ -22,10 +23,10 @@ a { color: inherit }
 .eyebrow { display: inline-flex; align-items: center; gap: 12px; margin: 0 0 26px }
 .eyebrow::before { content: ""; width: 28px; height: 1px; background: var(--sunset) }
 h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spacing: -0.034em; font-weight: 640; text-wrap: balance }
-.lede { margin: 26px 0 34px; font-size: 19px; line-height: 1.5; color: var(--dim); max-width: 520px }
+.lede { margin: 26px 0 34px; font-size: 19px; line-height: 1.5; color: var(--dim); max-width: 540px }
 .lede b { color: var(--ink); font-weight: 500 }
 .cta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
-.cta .pill { height: 42px; padding: 0 22px; font-size: 14px }
+.cta .pill, .more .pill { height: 42px; padding: 0 22px; font-size: 14px }
 .stagebox { position: relative; align-self: stretch }
 /* The mark is 80 units square; the datum passes through the lowest slab's edge, 14 units below centre. */
 .mark { position: absolute; width: 560px; height: 560px; right: -20px; bottom: calc(-560px * 0.325); z-index: 2; border-radius: 16px; touch-action: none; cursor: grab }
@@ -36,7 +37,7 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 
 /* below the floor */
 .below { background: var(--canvas) }
-.install { display: grid; grid-template-columns: minmax(0, 1fr) 520px; padding: 44px 0 56px; scroll-margin-top: 16px }
+.install { display: grid; grid-template-columns: minmax(0, 1fr) 520px; padding: 44px 0 64px; scroll-margin-top: 16px }
 .install .label { margin-bottom: 14px }
 .cmd {
   display: inline-flex; align-items: center; height: 56px; padding: 0 10px 0 22px; max-width: 100%;
@@ -54,11 +55,95 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .needs .label { margin: 0 6px 0 0; line-height: 18px }
 .needs span:not(.label) { font-size: 13px; color: var(--ink); line-height: 18px }
 
-/* three layers, three values */
-.layers { padding: 40px 0 96px; scroll-margin-top: 16px }
-.layers .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px }
+.headrow { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 40px }
+.headrow h2 { font-size: 34px; letter-spacing: -0.026em; line-height: 1.1; font-weight: 640 }
+
+/* status glyphs: grey is settled, blue is moving */
+.st { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--settled) }
+.st--info { color: var(--blue-text) }
+.fact { display: inline-flex; align-items: center; gap: 6px; color: var(--dim) }
+.sf-working { width: 18px; height: 18px; flex: none; overflow: visible }
+.sf-working .l2 { opacity: 0.7 }
+.sf-working .l1 { opacity: 0.4 }
+
+/* how work moves: one sprint, played on the parts of the app's Review screen */
+.how { padding: 40px 0 104px; scroll-margin-top: 16px }
+.how .wrap { border-top: 1px solid var(--line); padding-top: 64px }
+.run { display: grid; grid-template-columns: 318px minmax(0, 1fr); gap: 40px; align-items: start }
+.side { display: grid; gap: 18px; justify-items: start }
+.beats { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; width: 100% }
+.beat {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 3px 10px; width: 100%; padding: 14px 16px 15px 18px;
+  font: inherit; color: inherit; text-align: left; background: transparent; cursor: pointer; position: relative;
+  border: 1px solid transparent; border-radius: 12px;
+}
+.beat .code { grid-row: 1 / span 2; padding-top: 6px; color: var(--faint) }
+.beat b { font-size: 17px; line-height: 1.3; letter-spacing: -0.012em; font-weight: 630 }
+.beat .t { color: var(--dim); font-size: 14px; line-height: 1.5 }
+.beat:hover { border-color: var(--line) }
+.beat[aria-current] { background: var(--panel); border-color: var(--line); box-shadow: var(--lit), var(--lift-1) }
+.beat[aria-current] .code { color: var(--blue-text) }
+/* the lit edge of the step in hand, as on a working role in the app */
+.beat[aria-current]::before { content: ""; position: absolute; left: -1px; top: 15px; bottom: 15px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
+.play { margin-left: 18px }
+
+.win { background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--lit), var(--lift-2); overflow: hidden; font-size: 12.5px; line-height: 1.5 }
+.winbar { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--line) }
+.winbar .code { color: var(--blue-text); font-size: 12.5px }
+.winbar .sl { color: var(--line-2) }
+.winbar .ttl { font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+.seg { margin-left: auto; display: inline-flex; flex: none; padding: 3px; border-radius: 999px; background: var(--well); border: 1px solid var(--line) }
+.seg span { height: 24px; padding: 0 13px; display: grid; place-items: center; border-radius: 999px; font: 600 12px/1 var(--sans); color: var(--dim) }
+.seg .on { background: var(--blue); color: var(--on-blue); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) }
+.panes { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 14px; padding: 14px; align-items: start }
+.win .card { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; box-shadow: var(--lit), var(--lift-1); padding: 14px 16px 8px }
+.win .rv { padding-bottom: 16px }
+.sum { color: var(--dim) }
+.sum b, .rvhead b { color: var(--ink); font-size: 13.5px; font-weight: 620 }
+.labels { display: flex; justify-content: space-between; gap: 6px; margin: 12px 0 6px; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums }
+/* progress is light rising: sunset on a hairline, one segment a step */
+.bar { display: flex; gap: 3px; height: 2px; margin-bottom: 8px }
+.bar span { flex: 1 1 0; background: var(--line) }
+.bar .done, .bar .active { background: var(--sunset) }
+.steps { list-style: none; margin: 0; padding: 0; font-size: 12.5px; font-variant-numeric: tabular-nums }
+.steps li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 33px; padding: 6px 0; color: var(--ink) }
+.steps li + li { border-top: 1px solid var(--line) }
+.steps li::before { content: ""; width: 7px; height: 7px; border: 1px solid var(--line-2); border-radius: 50% }
+.steps .done::before { background: var(--blue-text); border-color: var(--blue-text) }
+.steps .active { color: var(--blue-text) }
+.steps .active b { font-weight: 600 }
+.steps .active::before { border-color: var(--blue-text); box-shadow: 0 0 0 3px var(--selection) }
+.steps .pending { color: var(--dim) }
+.steps .pending small { visibility: hidden }
+.steps .n { display: grid; min-width: 0 }
+.steps b { font-weight: 440 }
+.steps small { font-size: 11.5px; line-height: 1.4; color: var(--dim); font-weight: 400 }
+.steps i { font-style: normal; font-weight: 600; color: var(--soft) }
+.steps .d { font-size: 12px; color: var(--soft) }
+.steps .pending .d { color: var(--faint) }
+.rvhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px }
+.now { display: inline-flex; align-items: center; gap: 7px; color: var(--dim); min-width: 0 }
+.now .code { color: var(--blue-text); font-size: 11.5px }
+.now .code:empty, .now .sf-working, .now.live .st { display: none }
+.now.live .sf-working { display: block }
+.round { display: grid; gap: 7px; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line) }
+.rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
+.rh b { font-size: 13px; font-weight: 600 }
+.tree { margin-left: auto; font: 500 11.5px/1 var(--mono); color: var(--faint) }
+.sh { font: 500 12px/1.5 var(--mono); color: var(--soft) }
+.verdict { display: grid; gap: 3px; padding-top: 3px; color: var(--dim) }
+.verdict b { color: var(--ink); font-weight: 600 }
+.verdict .vh { display: flex; align-items: center; gap: 7px }
+.verdict code { font: 500 11.5px/1 var(--mono); color: var(--soft) }
+.win .is-off { visibility: hidden; opacity: 0 }
+.after { margin: 26px 0 0 358px; font-size: 15px; color: var(--dim) }
+.after b { color: var(--ink); font-weight: 560 }
+
+/* three layers, three reasons */
+.why { background: var(--bg); border-top: 1px solid var(--line); padding: 88px 0 96px; scroll-margin-top: 16px }
+.why .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px }
 .layer {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 26px 26px 28px;
+  display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 26px 26px 26px;
   box-shadow: var(--lit), var(--lift-1); position: relative; overflow: hidden;
 }
 .layer .ico { width: 44px; height: 44px; margin-bottom: 26px }
@@ -67,27 +152,33 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .layer .label, .layer p.label { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 12px; font-size: 11px; line-height: 1; color: var(--dim) }
 .layer .label span { color: var(--faint) }
 .layer h3 { margin: 0 0 10px; font-size: 22px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 630 }
-.layer p { margin: 0; color: var(--dim); font-size: 15px; line-height: 1.55 }
-.layer .code { color: var(--blue-text); font-size: 12.5px }
+.layer > p { color: var(--dim); font-size: 15px; line-height: 1.55; margin-bottom: 24px }
 .layer.lit::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--sunset) }
+/* a part of the app, with sample data */
+.piece { margin-top: auto; background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; padding: 10px 13px; font-size: 12.5px; line-height: 1.5; color: var(--dim) }
+.piece .steps li { min-height: 0 }
+.receipt .ph { display: flex; align-items: center; gap: 8px; margin-bottom: 2px }
+.receipt .ph b { color: var(--soft); font-weight: 600 }
+.receipt p + p { margin-left: 24px }
+.receipt .lnk { color: var(--blue-text) }
+.receipt .undo { margin-left: 6px; text-decoration: underline; text-underline-offset: 3px }
+.vault { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px }
+.vault div { flex: 1 1 auto; min-width: 0 }
+.vault b { color: var(--ink); font-size: 13.5px; font-weight: 600 }
+.vault .pill { cursor: default; color: var(--soft) }
 
-/* how work moves */
-.how { background: var(--bg); border-top: 1px solid var(--line); padding: 84px 0 96px }
-.how .headrow { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 44px }
-.how h2 { margin: 0; font-size: 34px; letter-spacing: -0.026em; line-height: 1.1; font-weight: 640 }
-.steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); margin: 0; padding: 0; list-style: none }
-.step { padding: 22px 28px 0 0; position: relative }
-.step + .step { padding-left: 28px; border-left: 1px solid var(--line) }
-.step::before { content: ""; position: absolute; top: -1px; left: 0; width: 44px; height: 1px; background: var(--blue) }
-.step + .step::before { left: 28px }
-.step:last-child::before { background: var(--sunset) }
-.step .code { display: block; margin-bottom: 16px; color: var(--blue-text) }
-.step:last-child .code { color: var(--sunset-text) }
-.step h3 { margin: 0 0 8px; font-size: 19px; letter-spacing: -0.015em; font-weight: 630 }
-.step p { margin: 0; color: var(--dim); font-size: 14.5px; line-height: 1.55 }
-.more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line) }
-.more p { margin: 0; color: var(--dim); font-size: 14.5px; max-width: 640px }
-.more .pill { margin-left: auto }
+/* what it is, in three words */
+.stance { list-style: none; margin: 72px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line) }
+.stance li { padding: 24px 28px 0 0; position: relative }
+.stance li + li { padding-left: 28px; border-left: 1px solid var(--line) }
+.stance li::before { content: ""; position: absolute; top: -1px; left: 0; width: 44px; height: 1px; background: var(--mark-1) }
+.stance li + li::before { left: 28px; background: var(--mark-2) }
+.stance li:last-child::before { background: var(--sunset) }
+.stance h3 { margin: 0 0 8px; font-size: 19px; letter-spacing: -0.015em; font-weight: 630 }
+.stance p { color: var(--dim); font-size: 14.5px; line-height: 1.55 }
+.more { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 56px; padding-top: 28px; border-top: 1px solid var(--line) }
+.more .text { margin-left: 14px; font-size: 14px; color: var(--dim); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px }
+.more .text:hover { color: var(--ink); text-decoration-color: currentColor }
 
 footer { background: var(--canvas); border-top: 1px solid var(--line) }
 footer .wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 28px; padding: 30px 0 }
@@ -97,16 +188,50 @@ footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 22px; f
 footer nav a { color: var(--dim); text-decoration: none }
 footer nav a:hover { color: var(--ink) }
 
+/* Motion. The step in hand breathes; what a step produced rises into place; a repair comes back the
+   way the floor slab lands: a little off, a beat, then square. */
+@media (prefers-reduced-motion: no-preference) {
+  .beat { transition: background-color .2s var(--ease-out), border-color .2s var(--ease-out), box-shadow .2s var(--ease-out) }
+  .bar span { transition: background-color .3s var(--ease-out) }
+  .bar .active { animation: breathe 2.4s var(--ease-in-out) infinite }
+  .win .round, .win .verdict, .win .fact, .win .sh { transition: opacity .4s var(--ease-out), transform .4s var(--ease-out) }
+  .win .is-off { transform: translateY(6px); transition: none }
+  .sf-working path { opacity: 0.34; animation: sf-work 2.4s var(--ease-in-out) infinite }
+  .sf-working .l2 { animation-delay: .2s }
+  .sf-working .l1 { animation-delay: .4s }
+  .sf-correct { animation: sf-correct .95s both; transform-origin: 50% 100% }
+  .layer.will-land { opacity: 0 }
+  .layer.will-land.landed { animation: sf-rise .6s var(--ease-out) both }
+  .layer.will-land.landed:nth-child(2) { animation-delay: .1s }
+  .layer.lit.will-land.landed { animation: sf-correct 1.05s .22s both; transform-origin: 50% 100% }
+}
+@keyframes breathe { 0%, 100% { opacity: .34 } 40%, 60% { opacity: 1 } }
+@keyframes sf-work { 0% { opacity: .34 } 24% { opacity: 1 } 52% { opacity: 1 } 84%, 100% { opacity: .34 } }
+@keyframes sf-rise { from { opacity: 0; transform: translateY(14px) } to { opacity: 1; transform: none } }
+@keyframes sf-correct {
+  0%   { opacity: 0; transform: translate(9px, -16px) rotate(2.6deg) scale(.985, 1.05); animation-timing-function: cubic-bezier(.5, 0, .9, .5) }
+  17%  { opacity: 1; transform: translate(8px, 1.5px) rotate(2.4deg) scale(1.025, .93); animation-timing-function: cubic-bezier(.2, .9, .3, 1) }
+  27%  { opacity: 1; transform: translate(8px, 0) rotate(2.2deg) scale(1, 1) }
+  44%  { transform: translate(8px, 0) rotate(2.2deg) scale(1, 1); animation-timing-function: cubic-bezier(.4, 0, .6, 1) }
+  56%  { transform: translate(10px, 1.5px) rotate(3deg) scale(1.02, .95); animation-timing-function: cubic-bezier(.3, 0, .2, 1) }
+  74%  { transform: translate(-2.5px, -3px) rotate(-.9deg) scale(.99, 1.03); animation-timing-function: cubic-bezier(.5, 0, .8, .5) }
+  85%  { transform: translate(.5px, 1px) rotate(.25deg) scale(1.012, .975); animation-timing-function: cubic-bezier(.2, .8, .3, 1) }
+  100% { opacity: 1; transform: none }
+}
+
 @media (max-width: 1040px) {
   .wrap { width: calc(100% - 64px) }
   .hero, .install { grid-template-columns: minmax(0, 1fr) 360px }
   .hero { min-height: 400px }
   .mark { width: 440px; height: 440px; right: -24px; bottom: calc(-440px * 0.325) }
-  .layers .grid { gap: 16px }
-  .layer { padding: 22px 22px 24px }
-  .steps { grid-template-columns: 1fr 1fr; border-top: 0 }
-  .step, .step + .step { padding: 22px 28px 26px 0; border-left: 0; border-top: 1px solid var(--line) }
-  .step + .step::before { left: 0 }
+  .run { grid-template-columns: minmax(0, 1fr); gap: 24px }
+  .beats { grid-template-columns: 1fr 1fr }
+  .after { margin-left: 0 }
+  .why .grid { gap: 16px }
+  .layer { padding: 22px 22px 22px }
+  .stance { grid-template-columns: 1fr; border-top: 0 }
+  .stance li, .stance li + li { padding: 22px 0 26px; border-left: 0; border-top: 1px solid var(--line) }
+  .stance li + li::before { left: 0 }
   .top nav .wide { display: none }
 }
 @media (max-width: 860px) {
@@ -116,7 +241,8 @@ footer nav a:hover { color: var(--ink) }
   .stagebox { height: 300px }
   .mark { width: 400px; height: 400px; right: 50%; margin-right: -200px; bottom: calc(-400px * 0.325) }
   .install { padding-top: 160px }
-  .layers .grid { grid-template-columns: 1fr }
+  .why .grid { grid-template-columns: 1fr }
+  .panes { grid-template-columns: minmax(0, 1fr) }
 }
 @media (max-width: 640px) {
   .wrap { width: calc(100% - 40px) }
@@ -127,9 +253,19 @@ footer nav a:hover { color: var(--ink) }
   .install { padding-top: 130px }
   .cmd { font-size: 15px; padding-left: 16px }
   .cmd button { margin-left: 16px }
-  .steps { grid-template-columns: 1fr }
-  .how .headrow { flex-direction: column; gap: 14px }
-  .more .pill { margin-left: 0 }
+  .headrow { flex-direction: column; gap: 14px; margin-bottom: 28px }
+  .headrow h2 { font-size: 30px }
+  .how .wrap { padding-top: 48px }
+  .how { padding-bottom: 72px }
+  .beats { grid-template-columns: 1fr }
+  .beat { padding-left: 14px; padding-right: 12px }
+  .winbar { padding: 0 12px 0 14px }
+  .seg { display: none }
+  .panes { padding: 10px; gap: 10px }
+  .win .card { padding: 12px 13px 6px }
+  .win .rv { padding-bottom: 14px }
+  .why { padding: 64px 0 72px }
+  .more .text { margin-left: 0 }
   footer nav { margin-left: 0 }
 }
 @media (max-width: 380px) {
