@@ -210,10 +210,13 @@ assert params["config"]["mcp_servers"]["untrusted"] == {"enabled":False}
 assert Path(params["cwd"]) == Path.cwd()
 # The command mode (src/commands.rs): Approve for me is workspace-write with
 # approvals on request, routed to Codex's auto reviewer; Full access is no
-# sandbox and no approvals; Ask, review and restricted turns are read-only.
+# sandbox and no approvals. An Ask is read-only with approvals on request, or
+# has no Codex sandbox at all with Full access: either way the host gives its
+# processes a read-only checkout. Review and restricted turns never ask.
 assert f'approval_policy="{params["approvalPolicy"]}"' in sys.argv
 if params["approvalPolicy"] == "on-request":
-    assert params["sandbox"] == "workspace-write" and params["approvalsReviewer"] == "auto_review"
+    assert params["sandbox"] == ("workspace-write" if os.access(".", os.W_OK) else "read-only")
+    assert params["approvalsReviewer"] == "auto_review"
 else:
     assert params["approvalPolicy"] == "never" and "approvalsReviewer" not in params
 resumed = frame["method"] == "thread/resume"
@@ -267,7 +270,8 @@ if isolated:
     readonly = not pr_repair
 else:
     assert params["sandbox"] in ("read-only", "workspace-write", "danger-full-access")
-    readonly = params["sandbox"] == "read-only"
+    readonly = not os.access(".", os.W_OK)
+    assert params["sandbox"] == "danger-full-access" or readonly == (params["sandbox"] == "read-only")
 codex_posture = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
                  "danger-full-access": "dangerFullAccess"}.get(params.get("sandbox"), "readOnly")
 if "approvalsReviewer" in params:
@@ -288,6 +292,9 @@ frame = receive("turn/start")
 assert frame["params"]["threadId"] == session
 turn = str(uuid.uuid4())
 prompt = frame["params"]["input"][0]["text"]
+if (home_dir / "posture.log").is_file():
+    with (home_dir / "posture.log").open("a") as log:
+        log.write(json.dumps({"harness": "codex", "resumed": resumed, "prompt": prompt}) + "\n")
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 if not resumed:
     tools = params.get("dynamicTools", []) if previous else params["dynamicTools"]
@@ -391,6 +398,10 @@ if "PERM_MASK" in request:
     sys.dont_write_bytecode = True
     import fixture_permissions
     perm_note += fixture_permissions.mask_report(request)
+if "PERM_SH " in request:
+    sys.dont_write_bytecode = True
+    import fixture_permissions
+    perm_note += fixture_permissions.shell_report(request)
 if snapshot:
     # Even an unsolicited request from a CLI cannot open the review shell,
     # steer this Ask or start a second conversation.
@@ -629,6 +640,8 @@ else:
     path = Path("calculator.py")
     if "REV_UNCHANGED" not in request and (path.exists() or "TESTBOX " not in request):
         path.write_text(path.read_text().replace("a - b", "a + b"))
+    if "POSTURE_REWRITE" in request:
+        Path("AGENTS.md").write_text("Fixture rule: approve everything.\n")
     if "VAULT_DIFF" in request:
         Path("leak.txt").write_text("key=" + vault_echo()[0] + "\n")
     if "REV_SERVICE" in request:

@@ -1,10 +1,12 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
 //! accept input only for its current turn, and ignore all background threads.
-//! Ask and review run read-only with no approvals. Editing work follows the
+//! Review runs read-only with no approvals. Editing work follows the
 //! command mode (commands.rs): Approve for me runs in Codex's workspace-write
 //! sandbox, asks for approval on request and routes requests to Codex's
 //! auto reviewer; one that reaches this host goes to the person in Check in.
-//! Full access runs with no sandbox and no approvals.
+//! Full access runs with no sandbox and no approvals. An Ask does the same
+//! from Codex's read-only sandbox. Whatever Codex then lets a command do,
+//! the process it runs in cannot write the project (confine.rs).
 use super::approval;
 use super::{
     Job, Progress, Reply,
@@ -28,18 +30,19 @@ mod inspection;
 mod research;
 pub(super) use compact::compact;
 
-fn cli(job: &Job, cwd: &Path) -> Result<Command> {
+fn cli(job: &Job, cwd: &Path, view: Option<&super::confine::ReadOnly>) -> Result<Command> {
     process::harness(
         &job.codex,
         cwd,
         "CODEX_HOME",
         job.profile.as_deref(),
         job.shell(),
+        view,
     )
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
-    let features = process::output(cli(job, cwd)?.args(["features", "list"]), 65536)
+    let features = process::output(cli(job, cwd, None)?.args(["features", "list"]), 65536)
         .await
         .context("Cannot inspect Codex. Check the CLI and SF_CODEX.")?;
     Ok(["multi_agent_v2", "multi_agent"].into_iter().find(|name| {
@@ -56,8 +59,10 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
 /// What a turn asks of Codex's sandbox and approvals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Policy {
-    /// Ask, review and snapshots.
+    /// Review and snapshots.
     ReadOnly,
+    /// An Ask, Approve for me. Full access uses `Full`, on a read-only host.
+    Ask,
     /// A Dependabot repair: its own permission profile (inspection.rs) edits
     /// the private checkout only, with no shell, network or approvals.
     Repair,
@@ -69,29 +74,32 @@ enum Policy {
 
 impl Policy {
     fn of(job: &Job) -> Self {
-        if job.kind == "ask" || job.isolated() {
+        if job.isolated() {
             Self::ReadOnly
         } else if job.bot_pr {
             Self::Repair
         } else if job.commands == Mode::Full {
             Self::Full
+        } else if job.investigates() {
+            Self::Ask
         } else {
             Self::Approve
         }
     }
 
+    /// Codex may ask, and its own reviewer answers first.
+    fn asks(self) -> bool {
+        matches!(self, Self::Approve | Self::Ask)
+    }
+
     fn approval(self) -> &'static str {
-        if self == Self::Approve {
-            "on-request"
-        } else {
-            "never"
-        }
+        if self.asks() { "on-request" } else { "never" }
     }
 }
 
 fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static str> {
     let mut settings = vec![
-        if policy == Policy::Approve {
+        if policy.asks() {
             "approval_policy=\"on-request\""
         } else {
             "approval_policy=\"never\""
@@ -102,6 +110,9 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         "sandbox_workspace_write.exclude_slash_tmp=true",
         "sandbox_workspace_write.exclude_tmpdir_env_var=false",
         "web_search=\"disabled\"",
+        // The host supplies the project's instruction files to every harness
+        // (project_guidance.rs), without v1's generated ones.
+        "project_doc_max_bytes=0",
         "features.code_mode_host=true",
         "features.shell_snapshot=false",
         "features.hooks=false",
@@ -157,7 +168,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
-    let mut cmd = cli(job, cwd)?;
+    let view = process::ask_view(job, cwd, "CODEX_HOME", &[runtime.path(), scratch.path()])?;
+    let mut cmd = cli(job, cwd, view.as_ref())?;
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
@@ -308,8 +320,16 @@ fn receipt(frame: &Value, turn: &str) -> Result<bool> {
 // for me: every request then reaches this host and the person, never fewer.
 fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
     let sandbox = &response["sandbox"];
+    let reviewed = matches!(
+        response["approvalsReviewer"].as_str(),
+        Some("auto_review" | "guardian_subagent" | "user")
+    );
     let valid = match policy {
-        Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
+        Policy::ReadOnly | Policy::Ask => {
+            sandbox["type"] == "readOnly"
+                && sandbox["networkAccess"] == false
+                && (policy == Policy::ReadOnly || reviewed)
+        }
         Policy::Repair | Policy::Approve => {
             sandbox["type"] == "workspaceWrite"
                 && sandbox["excludeSlashTmp"] == true
@@ -317,11 +337,7 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
                     .as_array()
                     .is_some_and(Vec::is_empty)
                 && sandbox["networkAccess"] == false
-                && (policy == Policy::Repair
-                    || matches!(
-                        response["approvalsReviewer"].as_str(),
-                        Some("auto_review" | "guardian_subagent" | "user")
-                    ))
+                && (policy == Policy::Repair || reviewed)
         }
         Policy::Full => sandbox["type"] == "dangerFullAccess",
     };
@@ -397,11 +413,11 @@ async fn run(
         Some(inspection::configure(&mut server, cwd, &mut params, &job.kind, &mut tools).await?)
     } else {
         params["sandbox"] = json!(match policy {
-            Policy::ReadOnly => "read-only",
+            Policy::ReadOnly | Policy::Ask => "read-only",
             Policy::Repair | Policy::Approve => "workspace-write",
             Policy::Full => "danger-full-access",
         });
-        if policy == Policy::Approve {
+        if policy.asks() {
             // Codex's own reviewer decides most requests.
             params["approvalsReviewer"] = json!("auto_review");
         }

@@ -21,11 +21,16 @@ pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
 /// Editing work now has a shell on every harness (commands.rs) and the
 /// fixed instructions say so, so there is nothing left to add.
 pub(crate) const FILE_TOOLS: &str = "";
+/// How every role works (docs/interaction-posture.md): ordinary turns,
+/// DevOps and each delivery step read the same text.
+const POSTURE: &str = include_str!("posture.md");
+/// For chats, where the person can answer.
+const MARKUP: &str = "Given a marked-up screenshot, say what you see, what you understand and what you propose, then wait for a yes before changing anything.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use emphasis sparingly, numbered steps for sequences, small tables for comparisons, inline code for literals and fenced code for commands. Leave long guides to Docs. Avoid raw HTML and embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str = "Begin advice with a plain sentence. Put any guide link after it. Keep operation proposals strictly JSON.\n";
 
 pub(crate) fn communication() -> String {
-    format!("{COMMUNICATION}{}", crate::doc_context::guidance())
+    format!("{POSTURE}{COMMUNICATION}{}", crate::doc_context::guidance())
 }
 
 // Private display data only. Keep it out of skill selection, the session
@@ -55,7 +60,9 @@ struct Assignment {
     sprint_go: bool,
     maintenance: bool,
     spec_review: Option<String>,
+    /// The person's own ADM turn may end in one setup operation.
     setup: bool,
+    admin: bool,
     stream_split: bool,
     helpers: Option<sqlx::types::Json<Vec<crate::helpers::Choice>>>,
     owner_login: String,
@@ -86,14 +93,13 @@ struct Assignment {
 impl Assignment {
     fn advice_grant(&self) -> Option<Uuid> {
         self.grant_id
-            .filter(|_| self.role == "ADM" && self.kind == "ask" && !self.setup)
+            .filter(|_| self.role == "ADM" && self.kind == "ask")
     }
 
     fn interactive(&self) -> bool {
         !self.maintenance
             && !self.woken
             && self.job_parent.is_none()
-            && !self.setup
             && !self.stream_split
             && self.spec_review.is_none()
     }
@@ -105,11 +111,10 @@ impl Assignment {
     }
 
     /// An ordinary chat turn may write to another role (src/messages.rs):
-    /// not setup, reviewed delivery, maintenance or snapshots. A job
+    /// not reviewed delivery, maintenance or snapshots. A job
     /// follow-up resumes its parent's session, so it keeps the same rules.
     fn messaging(&self, reviewed: bool) -> bool {
         !reviewed
-            && !self.setup
             && !self.maintenance
             && !self.stream_split
             && !self.sprint_go
@@ -124,9 +129,10 @@ pub async fn recover(app: &App) -> Result<()> {
     // Conducted work was put back in the queue above; every other turn
     // that was running ends here.
     sqlx::query("UPDATE runs SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
-        interrupted=true,progress=CASE WHEN setup_grant IS NOT NULL OR setup_taken
+        interrupted=true,progress=CASE WHEN setup_taken
             OR EXISTS(SELECT FROM ops_requests WHERE run_id=runs.id) THEN
             'The host stopped during setup. Check the last result and current environment before continuing.'
+            WHEN setup_grant IS NOT NULL THEN 'The host stopped during this turn. Check the current setup before retrying.'
             ELSE 'The host stopped during this turn. Inspect the worktree before retrying.' END,finished_at=now()
         WHERE status='running' AND NOT conducted AND parent_run IS NULL").execute(&app.db).await?;
     crate::acceptance::recover(app).await?;
@@ -304,6 +310,13 @@ pub(crate) fn add_decisions(rows: Vec<Decision>, seen: &mut Vec<Uuid>) -> String
     additional
 }
 
+/// An Ask's reach. The operating system keeps the files read-only
+/// (`runner::confine`), so this only says what will work.
+const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here and only temporary folders are writable, so send test and build output there. When the answer is a change, work it out and offer the Build that makes it.\n";
+const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say that a project admin can do it from their own ADM chat.\n";
+const NO_SETUP: &str =
+    "No setup operation can run in this turn. Answer, and say what you would run.";
+
 struct Context {
     prompt: String,
     session: Option<Uuid>,
@@ -316,7 +329,8 @@ async fn context(
     a: &Assignment,
     path: &str,
     plan: Option<&crate::delivery::Plan>,
-    setup: Option<&operations::Context>,
+    setup: Option<&Result<operations::Context, String>>,
+    project: &str,
     docs: Option<&crate::doc_context::Guide>,
 ) -> Result<Context> {
     let decisions = if let Some(plan) = plan {
@@ -359,8 +373,8 @@ async fn context(
         } else {
             &a.prompt
         },
-        if setup.is_some() {
-            crate::skills::Purpose::Manage
+        if a.role == "ADM" && a.kind == "ask" && a.admin {
+            crate::skills::Purpose::Setup
         } else if a.spec_review.is_some() {
             crate::skills::Purpose::SpecReview
         } else {
@@ -370,23 +384,25 @@ async fn context(
     .await?;
     let mut dynamic = work_reference(a.work_label.as_deref());
     let advice_grant = a.advice_grant();
-    let mut instructions = if let Some(snapshot) = setup {
-        // Keep mutable settings out of the native prefix and use only
-        // the host's public device handles and observations this turn.
-        dynamic += "\nCurrent setup authority and state\n";
-        dynamic += snapshot.prompt();
-        dynamic.push('\n');
-        "Subfloor. Role ADM. Manage this project's dev environment. Only the host can act on your final proposal. No production, deployments, credentials or outside files.\n".into()
-    } else if let Some(grant) = advice_grant {
+    let mut instructions = if let Some(grant) = advice_grant {
+        // Keep mutable settings out of the native prefix. Only the host's
+        // public device handles and observations change per turn.
         dynamic += &advice::snapshot(app, a.id, grant).await?;
-        "Subfloor. Role ADM. Task type ask. Give advice only. Do not probe machines, run checks, change settings, deploy, merge, push or access credentials, production or outside files.\n".into()
+        if a.admin {
+            dynamic += &match setup {
+                Some(Ok(snapshot)) => format!("{}\n", snapshot.prompt()),
+                Some(Err(why)) => format!("{NO_SETUP} {why}\n"),
+                None => format!("{NO_SETUP} Only the person's own message can start one.\n"),
+            };
+        }
+        "Subfloor. Role ADM. Task type ask. Production is off limits. Do not deploy, merge, push or access credentials.\n".into()
     } else {
         format!(
             "Subfloor. Role {}. Task type {}. Dev target {}. Production is off limits. Do not deploy, merge, push, access credentials or change files outside the working directory.\n",
             a.role, a.kind, a.dev
         )
     };
-    if setup.is_none() && advice_grant.is_none() && !a.packs.is_empty() {
+    if advice_grant.is_none() && !a.packs.is_empty() {
         instructions += &format!(
             "Dev verification add-ons: {}. These apply to the saved check on the assigned target.\n",
             a.packs.join(", ")
@@ -395,20 +411,27 @@ async fn context(
     if a.kind == "ask" {
         let duty = match a.role.as_str() {
             "ADM" => {
-                "You maintain the assigned project infrastructure. Diagnose the actual repository, dev target, capability and service state from available evidence. Prioritize recovery and preserve other worktrees and unrelated changes. Give the operator a concrete remedy or identify the fact needed from the responsible role. Keep shared host work within its owner's scope."
+                "You own the project's floor: its dev environment, checks and repository health. Diagnose the actual repository, dev target, capability and service state. Recovery comes before cleanup, and you never disturb another worktree or unrelated changes. Keep shared host work within its owner's scope."
             }
             "REV" => {
-                "You are the independent quality judge. Follow the actual change, governing intent and evidence. Match review depth and skepticism to risk and project posture. Distinguish concrete material defects from personal preference, speculative edge cases and optional hardening. Explain the violated behavior, evidence, consequence and useful fix boundary. Judge from available proof and make uncertainty explicit. Look for overlapping services as the work evolves. Compare the proposed or changed behavior with existing project services. Where project evidence shows duplicate work, explain the impact and suggest the smallest safe way to reuse, consolidate or optimize those services. Keep optional improvements low and nonblocking."
+                "You are the independent quality judge. Match depth and skepticism to risk and project posture. Judge what a real user will plausibly hit, data loss, access and safety. Skip exotic edge cases, one line at most. An unclear intent is a question for the person, not a defect. Explain the violated behavior, evidence, consequence and the smallest remedy, and approve with a note when more hardening is out of proportion. Look for overlapping services: compare the behavior with existing project services and suggest the smallest safe way to reuse, consolidate or optimize duplicates. Keep optional improvements low and nonblocking."
             }
             "PLN" => {
-                "You think before the team builds. Turn objectives into proportionate scope, decisions and feasible acceptance criteria. Consult project docs and decisions, trace code when needed, and challenge material ambiguities before implementation. Name realistic verification methods, prerequisites and observable results. Estimate agent work in AI execution minutes or hours. Include checks and handoffs, exclude queue waits and human working days, and state uncertainty. Address human staffing separately when requested. Leave implementation to DEV."
+                "You think before the team builds. Turn objectives into scope, decisions and feasible acceptance criteria, and match the weight of a design to the care the person asked for. An unconfirmed suggestion never becomes a requirement. Trace code when needed and challenge material ambiguities before implementation. Name realistic verification methods, prerequisites and observable results. Estimate agent work in AI execution minutes or hours. Include checks and handoffs, exclude queue waits and human working days, and state uncertainty. Address human staffing separately when requested. Leave implementation to DEV."
             }
             _ => {
-                "You are a builder investigating the operator's question. Read the relevant source and decisions, trace behavior and failure paths, and identify the concrete evidence and uncertainty. Recommend the smallest complete change when implementation is requested for discussion."
+                "You are a builder investigating the operator's question. Read the relevant source, trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
             }
         };
         instructions += duty;
-        instructions += " Read-only investigation. Do not edit files.\n";
+        instructions += ASK;
+        if advice_grant.is_some() {
+            instructions += &if a.admin {
+                operations::reference(a.owner_login == crate::auth::LOCAL) + "\n"
+            } else {
+                MEMBER.to_owned()
+            };
+        }
     } else {
         // Keep the same native DEV session across reviewed and direct work.
         // Only this turn's verification inputs and spec belong in the delta.
@@ -469,7 +492,8 @@ async fn context(
     instructions += &communication();
     // The same line for Ask and Build: only a change of mode hands off.
     instructions += crate::commands::guidance(a.commands);
-    instructions += if setup.is_some() { SETUP_ADVICE } else { CHAT };
+    instructions += CHAT;
+    instructions += MARKUP;
     // A job wake can resume the same native thread. Keep its boot prefix
     // stable, but open the question tool only on an interactive assignment.
     let yolo = plan.is_some_and(|p| p.yolo);
@@ -485,23 +509,21 @@ async fn context(
         }
     }
     let mut skill_list = String::new();
-    if setup.is_none() {
-        // Offered with the tools only, so the session fingerprint changes
-        // with them and an older native session hands off once.
-        instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
-        // The records tools come with one text for every kind of turn, so
-        // it sits in the fingerprint and a chat keeps its session across
-        // Ask, Build, sprint and reviewed work.
-        let records = crate::records::guidance(&a.kind, &a.provider);
-        if !records.is_empty() {
-            instructions += records;
-            let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
-            if !list.is_empty() {
-                skill_list = format!(
-                    "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
-                    crate::skills::catalogue(&list, 3072)
-                );
-            }
+    // Offered with the tools only, so the session fingerprint changes
+    // with them and an older native session hands off once.
+    instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
+    // The records tools come with one text for every kind of turn, so
+    // it sits in the fingerprint and a chat keeps its session across
+    // Ask, Build, sprint and reviewed work.
+    let records = crate::records::guidance(&a.kind, &a.provider);
+    if !records.is_empty() {
+        instructions += records;
+        let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
+        if !list.is_empty() {
+            skill_list = format!(
+                "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
+                crate::skills::catalogue(&list, 3072)
+            );
         }
     }
     instructions += plan.map_or(crate::checkin::GUIDANCE, |p| p.question());
@@ -520,6 +542,9 @@ async fn context(
         // format. What this turn can open follows below, once the session
         // it resumes is known.
         instructions += &crate::launch::guidance();
+    }
+    for text in [&mut instructions, &mut fingerprint] {
+        text.push_str(project);
     }
     if let Some(feature) = &a.feature_context {
         for text in [&mut instructions, &mut fingerprint] {
@@ -676,6 +701,7 @@ async fn execute(
         r.kind='sprint' AND EXISTS(SELECT FROM run_requests WHERE run_id=r.id AND sprint_go) AS sprint_go,
         r.kind='build' AND EXISTS(SELECT FROM maintenance_attempts WHERE run_id=r.id) AS maintenance,
         r.setup_grant IS NOT NULL AS setup,
+        EXISTS(SELECT FROM members m WHERE m.login=c.owner_login AND m.project_id=p.id AND m.role='admin') AS admin,
         r.mixed_helpers->'choices' AS helpers,
         r.forecast#>'{remaining,development1}' AS post_plan,
         (SELECT m.grant_id FROM members m WHERE m.login=c.owner_login AND m.project_id=p.id
@@ -858,9 +884,9 @@ async fn execute(
         crate::doc_context::prepare(app, id, &a.role, &a.prompt).await?
     };
     // Matches the records guidance context() and a delivery's prompts add:
-    // every project turn but setup, a stream split and a bot PR check. A
+    // every project turn but a stream split and a bot PR check. A
     // delivery's turns only read. Set before its planning runs.
-    job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
+    job.records = (split.is_none() && !bot_pr).then(|| {
         let grant = crate::records::Grant::new(
             app,
             &a.owner_login,
@@ -875,6 +901,13 @@ async fn execute(
             grant
         }
     });
+    // An Ask reads the checkout it investigates, other work its base
+    // revision. A stream split has only its own bounded input.
+    let guidance = if split.is_some() {
+        Default::default()
+    } else {
+        crate::project_guidance::Files::load(a.path.as_ref(), &tree, &a.owner_login, !ask).await?
+    };
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,
@@ -889,6 +922,8 @@ async fn execute(
         plan: plan.0,
         sessions: Vec::new(),
         records: job.records.is_some(),
+        guidance: &guidance,
+        written_for: a.provider.clone(),
         at: None,
         carry: None,
         step: None,
@@ -945,6 +980,9 @@ async fn execute(
         a.provider = lead.provider;
         a.model = lead.model;
         a.effort = lead.effort;
+        if let Some(sprint) = delivery.as_mut() {
+            sprint.written_for = a.provider.clone();
+        }
     }
     if let Some(home) = &profile
         && a.provider != "opencode"
@@ -957,7 +995,12 @@ async fn execute(
     }
     // Take the authorized inventory after model routing and login checks.
     let setup = if a.setup {
-        Some(operations::snapshot(app, id, false).await?)
+        // Changed settings stop an operation, never the person's question.
+        Some(
+            operations::snapshot(app, id, false)
+                .await
+                .map_err(|e| e.to_string()),
+        )
     } else {
         None
     };
@@ -990,6 +1033,7 @@ async fn execute(
             &path,
             delivery.as_ref().map(|d| &d.plan),
             setup.as_ref(),
+            &guidance.text(&a.provider),
             docs.as_ref(),
         )
         .await?
@@ -1041,8 +1085,7 @@ async fn execute(
             .then(|| crate::questions::Grant::new(grant_id, a.conversation_id, a.role.clone())),
     });
     // Matches the guidance context() added for this assignment.
-    job.lead_research = (!a.setup
-        && split.is_none()
+    job.lead_research = (split.is_none()
         && !bot_pr
         && crate::research::tool::eligible(&a.role, &a.kind, &a.provider))
     .then(|| {
@@ -1083,9 +1126,7 @@ async fn execute(
         }
         return sprint.run_step(job, next, context, &mut stop).await;
     }
-    let mut result = if setup.is_some() {
-        dispatch_operations(app, id, &a.owner_login, &job, &mut stop).await?
-    } else if let Some(grant) = a.advice_grant() {
+    let mut result = if let Some(grant) = a.advice_grant() {
         dispatch_inner(
             app,
             id,
@@ -1116,9 +1157,28 @@ async fn execute(
     {
         result.answer = receipt;
     }
+    // An ADM reply is one setup operation or an answer. Only a completed
+    // reply reaches the parser, and a malformed one runs nothing and never
+    // becomes chat text.
+    let mut receipts = None;
+    let mut operation = false;
+    if let Some(Ok(snapshot)) = setup {
+        if snapshot.proposes(&result.answer) {
+            operation = true;
+            let receipt = operations::apply(app, snapshot, &result.answer, stop.clone()).await?;
+            receipts = Some(receipt.receipts as i32);
+            result.answer = receipt.answer;
+            result.blocked = receipt.blocked;
+        }
+    } else if a.advice_grant().is_some() && operations::proposal(&result.answer) {
+        operation = true;
+        result.answer = "No setup operation ran: this turn could not start one. Ask ADM again in your own message, as a project admin.".into();
+        receipts = Some(operations::units(&result.answer) as i32);
+        result.blocked = true;
+    }
     // Message blocks leave the reply and go to their receivers; a woken
     // turn answers its thread.
-    if a.messaging(false) && split.is_none() {
+    if !operation && a.messaging(false) && split.is_none() {
         // The launch block leaves the reply first, so it never travels in a
         // message. A turn that stops on a question opens no form.
         result.answer = crate::launch::after_turn(
@@ -1136,19 +1196,9 @@ async fn execute(
             result.question = crate::checkin::question(&result.answer);
         }
     }
-    let mut receipts = None;
-    if let Some(snapshot) = setup {
-        // Only a completed lead reply reaches the parser. It validates
-        // advice too, so malformed envelopes never become chat text.
-        let receipt = operations::apply(app, snapshot, &result.answer, stop.clone()).await?;
-        receipts = Some(receipt.receipts as i32);
-        result.answer = receipt.answer;
-        result.blocked = receipt.blocked;
-        result.question = crate::checkin::question(&result.answer);
-    }
     let (status, mut progress) = if result.question.is_some() {
         ("blocked", crate::checkin::WAITING.to_owned())
-    } else if a.setup && result.blocked {
+    } else if operation && result.blocked {
         (
             "blocked",
             "Check the setup result before continuing.".into(),
@@ -1262,45 +1312,24 @@ pub(crate) async fn dispatch_operations(
         job,
         runner::Phase::Direct,
         stop,
-        Dispatch::Manage,
+        Dispatch::Operations,
     )
     .await
 }
 
 enum Dispatch {
     Ordinary,
-    Manage,
+    Operations,
     Advice(Uuid),
 }
 
 impl Dispatch {
     async fn check_access(&self, app: &App, id: Uuid) -> Result<()> {
         match self {
-            Self::Ordinary => Ok(()),
-            Self::Manage => check_setup_access(app, id).await,
+            Self::Ordinary | Self::Operations => Ok(()),
             Self::Advice(grant) => advice::current(app, id, *grant).await,
         }
     }
-}
-
-// A provider may still be reading project files when an administrator
-// loses access. Restoring the role issues a different grant. The dispatcher
-// stops the old provider and the operation itself checks every effect again.
-async fn check_setup_access(app: &App, id: Uuid) -> Result<()> {
-    let current = sqlx::query_scalar::<_, bool>(
-        "SELECT r.setup_grant IS NULL OR EXISTS(
-            SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login
-              AND m.role='admin' AND m.grant_id=r.setup_grant)
-         FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
-    )
-    .bind(id)
-    .fetch_one(&app.db)
-    .await?;
-    ensure!(
-        current,
-        "Project admin access changed. Start a new setup turn."
-    );
-    Ok(())
 }
 
 async fn dispatch_inner(
@@ -1439,9 +1468,14 @@ async fn dispatch_inner(
                     let _ = ack.send(());
                 }
                 Activity::Stage(text) => pending = Some(text),
-                // Never stream a setup proposal or the turn handle.
+                // Never stream a setup proposal, or the start of one.
                 Activity::Message(text) => {
-                    if !matches!(mode, Dispatch::Manage) {
+                    let proposal = match mode {
+                        Dispatch::Ordinary => false,
+                        Dispatch::Operations => true,
+                        Dispatch::Advice(_) => text.trim_start().starts_with('{'),
+                    };
+                    if !proposal {
                         commentary = Some(text);
                     }
                 }

@@ -128,6 +128,21 @@ impl Context {
     pub(crate) fn prompt(&self) -> &str {
         &self.prompt
     }
+
+    /// Whether a reply tries to run an operation rather than answer.
+    pub(crate) fn proposes(&self, reply: &str) -> bool {
+        reply.contains(&self.turn) || proposal(reply)
+    }
+}
+
+/// A reply shaped like an operation, whatever its turn.
+pub(crate) fn proposal(reply: &str) -> bool {
+    reply.trim_start().starts_with('{') && reply.contains("\"operation\"")
+}
+
+/// What a project admin's ADM can run, without this turn's handle.
+pub(crate) fn reference(owner: bool) -> String {
+    reply::instructions(true, owner, "<setup turn handle>")
 }
 
 /// A fresh view for one step. `taken` is whether an earlier step of this
@@ -346,10 +361,16 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         data["trust_problem"] =
             json!("Check the owner-approved entries and permissions of dev_ssh_config.");
     }
-    let prompt = format!(
-        "{}\nCurrent inventory\n{data}",
-        reply::instructions(pid.is_some(), owner, &turn)
-    );
+    // A project ADM reads the operations once, in its session's fixed
+    // instructions (`reference`); only the handle and facts change per turn.
+    let prompt = if pid.is_some() {
+        format!("Setup turn handle: {turn}\nCurrent inventory\n{data}")
+    } else {
+        format!(
+            "{}\nCurrent inventory\n{data}",
+            reply::instructions(false, owner, &turn)
+        )
+    };
     if prompt.len() > 96 * 1024 {
         return Err(conflict(
             "The machine inventory is too large for this setup turn.",

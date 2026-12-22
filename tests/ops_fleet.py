@@ -22,7 +22,7 @@ if plans.exists() and request in json.loads(plans.read_text()):
     plan = json.loads(plans.read_text())[request]
     calls = Path(__file__).with_name("fleet-calls.jsonl")
     done = sum(1 for line in calls.read_text().splitlines() if json.loads(line)["request"] == request) if calls.exists() else 0
-    handle = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+    handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
     inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
     server = inventory.get("server", {})
     projects = {p["name"]: p["project"] for p in server.get("projects", [])}
@@ -78,7 +78,7 @@ def install(h):
     testbox.install(h)
     ops_admin.provider(h)
     fake = Path(h.env["SF_CODEX"])
-    ops_admin.private_copy(fake, fake, 'answers = Path(__file__).with_name("ops-answers.json")', PLANNER)
+    ops_admin.private_copy(fake, fake, 'answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"', PLANNER)
 
 
 def exercise(h, root):

@@ -33,6 +33,12 @@
 //! Both command modes keep this mask: Full access means no harness
 //! approvals or sandbox, never these paths. OpenCode and research sandboxes
 //! start from an empty root instead and never see these paths.
+//!
+//! An Ask turn (`ReadOnly`) sees the same host with every file read-only,
+//! whatever its harness or command mode: only a `/tmp` of its own, its
+//! private scratch and the harness's data stay writable. The system's
+//! container sockets are hidden there too (the account's own are under the
+//! hidden runtime folder), since a container could write what it cannot.
 use anyhow::{Result, ensure};
 use std::{
     ffi::OsString,
@@ -58,6 +64,62 @@ struct Masks {
     read_only: Vec<PathBuf>,
     /// The SSH agent socket, bound back after the hidden directories.
     sockets: Vec<PathBuf>,
+}
+
+/// The host seen by an Ask turn: nothing in the project can be written.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ReadOnly {
+    /// Checkouts, state and the harness itself, wherever they live.
+    pub keep: Vec<PathBuf>,
+    /// The harness's own data and this turn's scratch.
+    pub writable: Vec<PathBuf>,
+    /// The harness's settings, instructions and extensions inside its data:
+    /// they would outlive the turn and steer later sessions.
+    pub settings: Vec<PathBuf>,
+    /// `(copy, path)`: a private copy the harness may change in place of a
+    /// single file it shares with the person's other sessions.
+    pub copies: Vec<(PathBuf, PathBuf)>,
+}
+
+impl ReadOnly {
+    /// The mounts under the credential mask, in the order they apply.
+    fn arguments(&self) -> Vec<OsString> {
+        let mut args: Vec<OsString> = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev"]
+            .into_iter()
+            .chain(["--tmpfs", "/tmp"])
+            .map(OsString::from)
+            .collect();
+        // A launcher that is a link below the hidden /tmp still has to be found.
+        for path in &self.keep {
+            if path.starts_with("/tmp")
+                && path.is_symlink()
+                && let Some(target) = existing(path)
+            {
+                args.extend([OsString::from("--symlink"), target.into(), path.into()]);
+            }
+        }
+        let mut bind = |how: &str, from: &Path, to: &Path| {
+            if let Some(from) = existing(from) {
+                args.extend([OsString::from(how), from.into(), to.into()]);
+            }
+        };
+        let real = |p: &Path| existing(p).unwrap_or_else(|| p.to_owned());
+        for path in &self.keep {
+            bind("--ro-bind", path, &real(path));
+        }
+        for path in &self.writable {
+            bind("--bind", path, &real(path));
+        }
+        for (copy, path) in &self.copies {
+            bind("--bind", copy, &real(path));
+        }
+        for socket in ["/run/docker.sock", "/run/podman/podman.sock"] {
+            if Path::new(socket).exists() {
+                bind("--ro-bind", Path::new("/dev/null"), Path::new(socket));
+            }
+        }
+        args
+    }
 }
 
 /// The server account's SSH agent socket, when one is running.
@@ -350,20 +412,16 @@ fn masks(profile: Option<&Path>) -> Masks {
 }
 
 /// bwrap arguments up to and including `--`, for a harness started in `cwd`.
-fn arguments(cwd: &Path, masks: &Masks) -> Vec<OsString> {
-    let mut args: Vec<OsString> = [
-        "--unshare-user",
-        "--unshare-pid",
-        "--die-with-parent",
-        "--dev-bind",
-        "/",
-        "/",
-        "--proc",
-        "/proc",
-    ]
-    .into_iter()
-    .map(OsString::from)
-    .collect();
+fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["--unshare-user", "--unshare-pid", "--die-with-parent"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    match ask {
+        Some(view) => args.extend(view.arguments()),
+        None => args.extend(["--dev-bind", "/", "/"].map(OsString::from)),
+    }
+    args.extend(["--proc", "/proc"].map(OsString::from));
     for dir in &masks.read_only {
         args.extend([OsString::from("--ro-bind"), dir.into(), dir.into()]);
     }
@@ -386,17 +444,32 @@ fn arguments(cwd: &Path, masks: &Masks) -> Vec<OsString> {
     for file in &masks.files {
         args.extend([OsString::from("--ro-bind"), "/dev/null".into(), file.into()]);
     }
+    // Last, over a member's own profile too.
+    for path in ask.iter().flat_map(|view| &view.settings) {
+        if let Some(path) = existing(path) {
+            args.extend([
+                OsString::from("--ro-bind"),
+                path.clone().into(),
+                path.into(),
+            ]);
+        }
+    }
     args.extend([OsString::from("--chdir"), cwd.into(), "--".into()]);
     args
 }
 
 /// The wrapper's arguments for this launch; the caller appends the CLI.
-pub(crate) fn wrap(cwd: &Path, profile: Option<&Path>, agent: Option<PathBuf>) -> Vec<OsString> {
+pub(crate) fn wrap(
+    cwd: &Path,
+    profile: Option<&Path>,
+    agent: Option<PathBuf>,
+    ask: Option<&ReadOnly>,
+) -> Vec<OsString> {
     let mut masks = masks(profile);
     masks.sockets.extend(agent);
     masks.dirs.retain(|dir| !cwd.starts_with(dir));
     masks.empty.retain(|dir| !cwd.starts_with(dir));
-    arguments(cwd, &masks)
+    arguments(cwd, &masks, ask)
 }
 
 /// Fail before a turn starts, with a clear message, if this host cannot
@@ -406,7 +479,8 @@ pub(crate) async fn check() -> Result<()> {
     let ready = *READY
         .get_or_init(|| async {
             let mut cmd = super::process::command(Path::new(BWRAP), Path::new("/"));
-            cmd.args(wrap(Path::new("/"), None, None)).arg("/bin/true");
+            cmd.args(wrap(Path::new("/"), None, None, None))
+                .arg("/bin/true");
             super::process::output(&mut cmd, 1024).await.is_ok()
         })
         .await;
@@ -428,7 +502,7 @@ mod tests {
             empty: vec!["/home/someone/.mozilla".into()],
             ..Masks::default()
         };
-        let args: Vec<String> = arguments(Path::new("/state/worktrees/x"), &masks)
+        let args: Vec<String> = arguments(Path::new("/state/worktrees/x"), &masks, None)
             .into_iter()
             .map(|a| a.into_string().unwrap())
             .collect();
@@ -479,13 +553,64 @@ mod tests {
             parent = std::process::id(),
         );
         let mut cmd = crate::runner::process::command(Path::new(BWRAP), &root);
-        cmd.args(arguments(&root, &masks))
+        cmd.args(arguments(&root, &masks, None))
             .args(["/bin/sh", "-c", &script]);
         let out = crate::runner::process::output(&mut cmd, 4096)
             .await
             .unwrap();
         assert_eq!(out, "ownseen isolated\n");
         check().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_ask_reads_the_host_and_writes_only_its_own_data() {
+        let scratch = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        for dir in ["repo", "data", "temp"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        for (name, text) in [
+            ("repo/file", "source"),
+            ("data/config", "settings"),
+            ("shared", "shared"),
+            ("temp/shared", "shared"),
+        ] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        let view = ReadOnly {
+            keep: vec![root.join("repo")],
+            writable: vec![root.join("data"), root.join("temp"), root.join("absent")],
+            settings: vec![root.join("data/config")],
+            copies: vec![(root.join("temp/shared"), root.join("shared"))],
+        };
+        let script = "cat file; w() { (echo x > \"$1\") 2>/dev/null && echo \"$1 written\"; }; \
+             w file; w new; w ../data/config; rm -f ../data/config 2>/dev/null; w /etc/new; \
+             w ../data/new; w ../temp/new; w ../shared; true";
+        let mut cmd = crate::runner::process::command(Path::new(BWRAP), &root.join("repo"));
+        cmd.args(arguments(
+            &root.join("repo"),
+            &Masks::default(),
+            Some(&view),
+        ))
+        .args(["/bin/sh", "-c", script]);
+        let out = crate::runner::process::output(&mut cmd, 4096)
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            "source../data/new written\n../temp/new written\n../shared written\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("shared")).unwrap(),
+            "shared"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("data/config")).unwrap(),
+            "settings"
+        );
     }
 
     #[tokio::test]
@@ -542,7 +667,7 @@ mod tests {
             o = socket_dir.join("other").display(),
         );
         let mut cmd = crate::runner::process::command(Path::new(BWRAP), &root);
-        cmd.args(arguments(&root, &masks))
+        cmd.args(arguments(&root, &masks, None))
             .args(["/bin/sh", "-c", &script]);
         let out = crate::runner::process::output(&mut cmd, 4096)
             .await

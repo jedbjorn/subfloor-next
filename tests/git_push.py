@@ -250,12 +250,14 @@ def exercise(h, project, fresh):
     hidden = [str(root / "gh" / "hosts.yml"), str(root / ".config" / "gh" / "hosts.yml"),
               str(root / "gh"), str(h.state / "vault.key"), str(h.state / "pg")]
     visible = [str(h.repo / ".test-repository")]
-    (root / "probe.json").write_text(json.dumps({"hidden": hidden, "visible": visible, "server": h.daemon.pid}))
+    homes = {"codex": Path(h.env["CODEX_HOME"]), "claude": Path(h.env["CLAUDE_CONFIG_DIR"])}
+    for home in homes.values():
+        (home / "probe.json").write_text(json.dumps({"hidden": hidden, "visible": visible, "server": h.daemon.pid}))
     for provider, selection in (("codex", {"provider": "codex", "workload": "question", "model": "first"}),
                                 ("claude", {"provider": "claude", "workload": "question", "model": "sonnet"})):
         h.wait_for(request(path + "/runs", {"kind": "ask", "prompt": "PROBE_HARNESS", "selection": selection}),
                    "complete")
-        probe = json.loads((root / f"probe-{provider}.json").read_text())
+        probe = json.loads((homes[provider] / f"probe-{provider}.json").read_text())
         assert probe["paths"] == {**{p: "hidden" for p in hidden}, **{p: "visible" for p in visible}}, probe
         assert probe["env"] == [] and probe["server"] is False, probe
     print("✓ Codex and Claude harnesses cannot read the gh sign-in, vault key or database, see GH_* or the server.",

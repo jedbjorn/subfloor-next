@@ -27,9 +27,12 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     def facts():
         captured = log()[-1]
         text = captured["prompt"]
-        assert captured["handle"] == "no-grant" and "Current inventory" not in text
+        data = json.loads(text.split("Current project dev facts\n")[1].splitlines()[0])
+        # Only an admin's own turn carries a handle for one operation.
+        admin = data["project_role"] == "admin"
+        assert (captured["handle"] != "no-grant") == admin == ("Current inventory" in text)
         assert ("Subfloor. Role ADM." in text) != captured["resumed"]
-        return json.loads(text.split("Current project dev facts for read-only ADM Ask\n")[1].splitlines()[0])
+        return data
 
     def assignment(machine):
         return next(t for t in api(env)["environments"] if t["id"] == machine)
@@ -44,8 +47,8 @@ def exercise(h, pid, other, root, local, vm, reply, submit, log, guest_wait):
     selected = assignment(vm)
     assert selected["active"] and selected["observation"]["runner"]
     stamp = contact.stat().st_mtime_ns
-    first = send("What is wrong with dev?", {"action": "check", "target": "local"})
-    assert not first["setup"] and '"operation"' in first["answer"]
+    first = send("What is wrong with dev?")
+    assert not first["setup"] and first["answer"] == "Advice."
     chat = first["conversation_id"]
     assert facts()["project_role"] == "admin" and facts()["server_owner"]
     active, spare = facts()["assigned"]

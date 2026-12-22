@@ -5,7 +5,10 @@
 //! loopback, which carries bytes to the vault key proxy's socket. OpenCode
 //! holds a run token, never a provider key.
 //!
-//! Full access adds the web for its shell: a second forwarded port to the
+//! An Ask mounts the checkout read-only, with its Git history readable
+//! (`history`). Editing work sees no Git metadata.
+//!
+//! An Ask and Full access add the web for the shell: a second forwarded port to the
 //! egress proxy (`research::egress`), with `HTTPS_PROXY` set to it and a
 //! lease for this run. That proxy carries HTTPS (and plain HTTP on port 80)
 //! to public addresses only and refuses loopback, private and tailnet ones,
@@ -95,6 +98,77 @@ fn inspect(root: PathBuf) -> Result<()> {
     Ok(())
 }
 
+/// The Git directory of a registered checkout, following a worktree's own
+/// pointer. The checkout's pointer file is writable by editing work, so it
+/// counts only when it leads into the registered repository.
+fn git_dirs(cwd: &Path, repo: &Path) -> Option<(PathBuf, PathBuf)> {
+    let open = |root: &Path| -> Option<(PathBuf, PathBuf)> {
+        let entry = root.join(".git");
+        let meta = entry.symlink_metadata().ok()?;
+        if meta.is_dir() {
+            let dir = entry.canonicalize().ok()?;
+            return Some((dir.clone(), dir));
+        }
+        let text = meta.is_file().then(|| fs::read_to_string(&entry).ok())??;
+        let own = root.join(text.strip_prefix("gitdir:")?.trim());
+        let own = own.canonicalize().ok()?;
+        let common = fs::read_to_string(own.join("commondir")).ok()?;
+        let common = own.join(common.trim()).canonicalize().ok()?;
+        Some((own, common))
+    };
+    let (own, common) = open(cwd)?;
+    let (_, registered) = open(repo)?;
+    (common == registered && (own == common || own.parent()? == common.join("worktrees")))
+        .then_some((own, common))
+}
+
+/// Let an Ask read the checkout's history: the repository's own Git folder,
+/// read-only, with a configuration that keeps only its format. Remote
+/// addresses (which can carry a sign-in), hooks, helpers and submodule
+/// folders stay out. False when there is no Git folder it may read.
+fn history(cmd: &mut Command, cwd: &Path, repo: &Path, scratch: &Path) -> Result<bool> {
+    const KEEP: &str = "^(core\\.(repositoryformatversion|bare|filemode|ignorecase|symlinks|precomposeunicode)|extensions\\.(objectformat|compatobjectformat|refstorage))$";
+    let Some((own, common)) = git_dirs(cwd, repo) else {
+        return Ok(false);
+    };
+    let out = std::process::Command::new("git")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["config", "--file"])
+        .arg(common.join("config"))
+        .args(["--get-regexp", KEEP])
+        .output()?;
+    if !out.status.success() {
+        return Ok(false);
+    }
+    let mut text = String::new();
+    for line in String::from_utf8(out.stdout)?.lines() {
+        let (key, value) = line.split_once(' ').unwrap_or((line, "true"));
+        let (section, name) = key.split_once('.').context("Invalid Git setting")?;
+        ensure!(
+            value.bytes().all(|b| b.is_ascii_alphanumeric()),
+            "Invalid Git setting"
+        );
+        text.push_str(&format!("[{section}]\n\t{name} = {value}\n"));
+    }
+    let config = scratch.join("git-config");
+    fs::write(&config, text)?;
+    // A linked worktree's pointer names the real path; a plain checkout has
+    // the folder inside the workspace.
+    let inside = if own == common {
+        PathBuf::from("/workspace/.git")
+    } else {
+        cmd.arg("--ro-bind").arg(&common).arg(&common);
+        common.clone()
+    };
+    cmd.arg("--ro-bind").arg(config).arg(inside.join("config"));
+    if common.join("modules").is_dir() {
+        cmd.arg("--tmpfs").arg(inside.join("modules"));
+    }
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    Ok(true)
+}
+
 /// The no-network base every harness sandbox starts from (OpenCode, and the
 /// research sandbox). No network namespace is shared: bwrap gives the
 /// sandbox its own network with only `lo`, so the harness cannot reach the
@@ -175,8 +249,8 @@ impl Launch {
         fs::write(&config, serde_json::to_vec(&generated)?)?;
         let written: Value = serde_json::from_slice(&fs::read(&config)?)?;
         ensure!(daemon.confirm(&written, &base), lead::POSTURE);
-        // Full access: the web through the egress proxy, for this run only.
-        let egress = (shell == Some(crate::commands::Mode::Full))
+        // The web through the egress proxy, for this run only.
+        let egress = (job.investigates() || shell == Some(crate::commands::Mode::Full))
             .then(|| {
                 let socket = crate::research::egress::socket()?;
                 let lease = crate::research::egress::lease(
@@ -205,9 +279,10 @@ impl Launch {
             .arg(if ask { "--ro-bind" } else { "--bind" })
             .arg(cwd)
             .arg("/workspace");
-        // Hide both the repository administration tree and the linked
-        // worktree's pointer file. No Git operations are delegated to ACP.
-        if cwd.join(".git").is_dir() {
+        // Otherwise hide both the repository administration tree and the
+        // linked worktree's pointer file.
+        if job.investigates() && history(&mut cmd, cwd, &job.repo, scratch)? {
+        } else if cwd.join(".git").is_dir() {
             cmd.args([
                 "--tmpfs",
                 "/workspace/.git",
@@ -279,11 +354,12 @@ impl Launch {
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
-/// `shell` turns the shell on for editing work in a command mode. OpenCode
+/// `shell` turns the shell on in a command mode; `ask` leaves out edits
+/// (and the workspace is mounted read-only). OpenCode
 /// has no reviewer of its own: Approve for me keeps its built-in asks (a
 /// path outside the checkout, a repeated failing call), which the host puts
 /// to the person; Full access asks nothing. Either way the shell runs inside
-/// this offline sandbox, with the key proxy as the only way out.
+/// this sandbox.
 pub(super) fn settings(
     account: &Account,
     model: &str,
@@ -302,7 +378,7 @@ pub(super) fn settings(
     if interactive {
         permissions.push(json!({"action":"question","resource":"*","effect":"allow"}));
     }
-    if let Some(mode) = shell.filter(|_| !ask) {
+    if let Some(mode) = shell {
         let asks = if mode == crate::commands::Mode::Approve {
             "ask"
         } else {
@@ -389,7 +465,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
     }
     assert!(settings(&account("openai", "openai"), "demo/m-1", true, false, None).is_err());
-    // The shell per mode, and never on an Ask.
+    // The shell per mode; an Ask has it without edits.
     use crate::commands::Mode;
     let rules = |ask, shell| {
         let cfg = settings(
@@ -408,11 +484,11 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
             .collect::<Vec<_>>()
     };
     assert!(rules(false, None).iter().all(|r| !r.starts_with("shell")));
-    assert!(
-        rules(true, Some(Mode::Full))
-            .iter()
-            .all(|r| !r.starts_with("shell"))
-    );
+    for mode in [Mode::Approve, Mode::Full] {
+        let ask = rules(true, Some(mode));
+        assert!(ask.contains(&"shell:*:allow".to_owned()));
+        assert!(ask.iter().all(|r| !r.starts_with("edit")));
+    }
     let approve = rules(false, Some(Mode::Approve));
     for rule in [
         "shell:*:allow",
@@ -433,6 +509,48 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         full.iter()
             .all(|r| !r.ends_with(":ask") && !r.starts_with("execute"))
     );
+    Ok(())
+}
+
+#[test]
+fn an_ask_reads_only_the_registered_repositorys_history() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let git = |cwd: &Path, args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(["-c", "user.name=t", "-c", "user.email=tester@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}");
+    };
+    for name in ["repo", "other"] {
+        fs::create_dir(root.join(name))?;
+        git(&root.join(name), &["init", "-q"]);
+        git(
+            &root.join(name),
+            &["commit", "-q", "--allow-empty", "-m", "one"],
+        );
+    }
+    let repo = root.join("repo");
+    git(
+        &repo,
+        &["remote", "add", "origin", "https://private.example/x"],
+    );
+    git(&repo, &["worktree", "add", "-q", "../tree"]);
+    let tree = root.join("tree");
+    assert_eq!(git_dirs(&tree, &repo).unwrap().1, repo.join(".git"));
+    let mut cmd = Command::new("true");
+    assert!(history(&mut cmd, &tree, &repo, &root)?);
+    let config = fs::read_to_string(root.join("git-config"))?;
+    assert!(config.contains("repositoryformatversion = 0"), "{config}");
+    assert!(!config.contains("remote") && !config.contains("private"));
+    // A rewritten pointer cannot expose another folder.
+    let other = root.join("other/.git");
+    fs::write(tree.join(".git"), format!("gitdir: {}", other.display()))?;
+    assert!(git_dirs(&tree, &repo).is_none());
+    assert!(!history(&mut cmd, &tree, &repo, &root)?);
     Ok(())
 }
 

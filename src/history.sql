@@ -4,13 +4,11 @@ WITH conversation AS (
         SELECT string_agg((CASE WHEN i.decision THEN E'\n' ELSE E'\nOperator update: ' END)||i.body,'' ORDER BY i.created_at,i.position)
         FROM operator_updates i WHERE i.run_id=runs.id),'') AS prompt
     FROM runs WHERE conversation_id=$1 AND id<>$2 AND answer<>''
-        AND setup_grant IS NOT DISTINCT FROM (SELECT setup_grant FROM runs WHERE id=$2)
         -- ADM advice may summarize admin-only assignments. A restored or
         -- changed membership starts with the newly authorized facts alone.
-        AND (setup_grant IS NOT NULL OR (SELECT role FROM conversations WHERE id=$1)<>'ADM'
-             OR split_part(session_scope,'/',2)=(SELECT md5(m.grant_id::text)
-                 FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
-                 WHERE c.id=$1))
+        AND ((SELECT role FROM conversations WHERE id=$1)<>'ADM' OR EXISTS(
+            SELECT FROM conversations c JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+            WHERE c.id=$1 AND (m.grant_id=runs.setup_grant OR split_part(session_scope,'/',2)=md5(m.grant_id::text))))
         AND status IN ('complete','verified','blocked','failed')
 ), ranked AS (
     SELECT id, row_number() OVER w AS pos, count(*) OVER () AS total,

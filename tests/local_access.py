@@ -64,17 +64,21 @@ def check(h, project, fresh):
     (other / "owner/token").write_text("another server's sample\n")
     (state / "desktop").mkdir(exist_ok=True)
     (state / "desktop/cookies").write_text("sample webview store")
-    plan, result = home / "plan.json", home / "result.json"
-    plan.write_text(json.dumps({
+    # In each harness's own data: all an Ask can write.
+    folders = {"claude": Path(env["CLAUDE_CONFIG_DIR"]), "codex": Path(env["CODEX_HOME"])}
+    scheme = {
         "port": h.port, "proxy": h.proxy_port(), "host": h.HOST, "owner": h.OWNER, "member": h.USER, "own": OWN,
-        "project": project["id"], "result": str(result), "writable": [str(p) for p in profiles],
+        "project": project["id"], "writable": [str(p) for p in profiles],
         "hidden": [str(p) for p in (token, token.parent, state / "desktop", state / "desktop/cookies", state / "pg",
                                     other / "owner", other / "owner/token",
-                                    *(p / "Cookies" for p in profiles))]}))
+                                    *(p / "Cookies" for p in profiles))]}
+    for folder in folders.values():
+        (folder / "plan.json").write_text(json.dumps({**scheme, "result": str(folder / "result.json")}))
     for mode in ("approve", "full"):
         api("server/commands", {"mode": mode})
         # Read-only Ask turns share the host network too.
         for selection, kind in ((CLAUDE, "build"), (CLAUDE, "ask"), (CODEX, "build"), (CODEX, "ask")):
+            plan, result = (folders[selection["provider"]] / name for name in ("plan.json", "result.json"))
             result.unlink(missing_ok=True)
             turn = wait(api(f"projects/{project['id']}/runs", {"kind": kind, "selection": selection,
                                                                "prompt": f"LOCAL_ACCESS {plan} "}),

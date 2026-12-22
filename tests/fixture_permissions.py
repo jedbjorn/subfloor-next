@@ -44,3 +44,11 @@ def ssh_report(request):
     # Tailscale SSH needs only the daemon's socket folder, outside the mask.
     tailscale = "tailscale folder as on the host" if os.path.isdir("/var/run/tailscale") == (tsdir == "1") else "tailscale folder differs"
     return " SSH " + ", ".join([agent, key, public, config, known, reach, tailscale]) + "."
+
+
+def shell_report(request):
+    """PERM_SH <script> PERM_SH_END: what the turn's own shell can really do."""
+    import subprocess
+    script = request.split("PERM_SH ", 1)[1].split(" PERM_SH_END", 1)[0]
+    done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=30)
+    return " Shell " + "; ".join(done.stdout.split("\n")).strip("; ") + "."

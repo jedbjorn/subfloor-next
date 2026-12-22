@@ -35,7 +35,7 @@ def install(h):
 
 
 def prompts(h):
-    return [json.loads(line) for line in (h.fixture_home / "prompts").read_text().splitlines()]
+    return communication.seen(h)
 
 
 def before_project(h):
@@ -104,7 +104,7 @@ def before_project(h):
     goal = "Help me connect my first Linux dev VM."
     (h.fixture_home / "ops-answers.json").write_text(json.dumps({goal: "Prepare a dedicated dev account."}))
     first = ops(goal)
-    assert first["answer"] == "Prepare a dedicated dev account." and first["context_stats"]["receipt"] == 0
+    assert first["answer"] == "Prepare a dedicated dev account." and first["context_stats"].get("receipt", 0) == 0
     second = ops("Continue", conversation_id=first["conversation_id"],
                  choice={"provider": "claude", "model": "sonnet", "effort": "high"})
     assert second["provider"] == "claude"
@@ -160,7 +160,7 @@ def exercise(h, project, fresh):
         first_text = prompts(h)[-1]
         assert first_text.count(guidance) == first_text.count(MARKER) == 1
         assert LIVE in first_text and "SF_PROOF_DIR" in first_text
-        assert "Read-only investigation" in first_text and "Use actual observation 207." in first_text
+        assert "This is an Ask." in first_text and "Use actual observation 207." in first_text
         assert "UNTRUSTED_COLLISION" not in first_text
         follow = turn("How do I enable mixed helpers in Subfloor?", conversation_id=first["conversation_id"])
         check(follow, "models#consult-other-models-during-a-build")
@@ -171,7 +171,7 @@ def exercise(h, project, fresh):
         assert final["context_stats"]["resumed"] and SKILL not in final["skills"]
         delta = prompts(h)[-1].strip()
         if role == "ADM":
-            assert delta.startswith("Current project dev facts for read-only ADM Ask\n")
+            assert delta.startswith("Current project dev facts\n")
             assert MARKER not in delta and guidance not in delta and "Subfloor. Role" not in delta
             delta = delta.split("\n\n")[-1]
         assert delta == "Current operator request:\n" + final["prompt"]
@@ -220,15 +220,15 @@ def exercise(h, project, fresh):
     result = turn(goal, role="ADM", setup=True, request_id=str(uuid.uuid4()))
     check(result, "admin#give-adm-a-setup-goal")
     text = prompts(h)[-1]
-    assert "Current inventory" in text and "one whole JSON object" in text
-    assert result["answer"] == "Check the test dependencies." and result["context_stats"]["receipt"] == 0
+    assert "Current inventory" in text and "exactly one JSON object" in text
+    assert result["answer"] == "Check the test dependencies." and result["context_stats"].get("receipt", 0) == 0
     spec = api(path + "/docs", {"kind": "spec", "title": "$subfloor-docs admin#live-drive",
                                 "body": "Help me enable mixed helpers in Subfloor."})["id"]
     review = turn("", role="REV", request_id=str(uuid.uuid4()), spec_review={"document_id": spec, "revision": 1})
     assert SKILL not in review["skills"] and MARKER not in prompts(h)[-1]
     quote = turn("What code is missing?\n\n> $subfloor-docs admin#live-drive")
     assert SKILL not in quote["skills"] and MARKER not in prompts(h)[-1]
-    print("✓ ADM Manage inventory stays authoritative, saved specs and quoted requests stay inert", flush=True)
+    print("✓ ADM inventory stays authoritative, saved specs and quoted requests stay inert", flush=True)
 
     ordinary = turn("Add a GitHub login to the calculator.", "verified", "build")
     assert SKILL not in ordinary["skills"] and MARKER not in prompts(h)[-1]

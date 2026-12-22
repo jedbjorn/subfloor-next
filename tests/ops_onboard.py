@@ -18,7 +18,7 @@ if plans.exists() and request in json.loads(plans.read_text()):
     plan = json.loads(plans.read_text())[request]
     marker = "Done so far for this request (host receipts"
     receipts = prompt.split(marker, 1)[1].split("\nCurrent operator request:\n")[0] if marker in prompt else ""
-    handle = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+    handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
     inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
     projects = {p["name"]: p["project"] for p in inventory.get("server", {}).get("projects", [])}
     def act(**op):
@@ -70,7 +70,7 @@ KEY = "sk-" + "test4fake" * 3
 def install(h):
     ops_admin.provider(h)
     fake = Path(h.env["SF_CODEX"])
-    ops_admin.private_copy(fake, fake, 'answers = Path(__file__).with_name("ops-answers.json")', PLANNER)
+    ops_admin.private_copy(fake, fake, 'answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"', PLANNER)
 
 
 def git(repo, *args):

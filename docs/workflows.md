@@ -93,14 +93,14 @@ Checks D19 D07 S07 A06 D03
 
 ## Set up a project with ADM
 
-1. As a project admin, choose **Set up dev** in chat or **Admin → Environments → Manage with ADM**. Check any draft already open. **Ask** gives advice. **Manage** lets ADM act on this project's dev setup.
-2. Describe the outcome, such as “Use Builder with PostgreSQL, run the usual checks and exercise the checkout flow.” ADM can inspect the repository and suggest settings. The server checks its authority before acting.
+1. As a project admin, choose **Set up dev** in chat or **Admin → Environments → Manage with ADM**. Check any draft already open. There is no mode to switch: ADM answers a question and acts on a request.
+2. Describe the outcome, such as “Use Builder with PostgreSQL, run the usual checks and exercise the checkout flow.” ADM inspects the repository and runs the setup. The server checks its authority before acting.
 3. Look for the committed revision, check results and active target in the receipt. A failed baseline keeps the old settings. A machine that was attached during setup can remain available.
 4. If the project needs a shared machine, ask ADM to request one. The owner can offer it through DevOps. Tell ADM to continue with the assigned machine. Another project can reuse it without repeating enrollment.
 
 Checks D18 D07 D05 D08 A06
 
-![Setup draft in Manage](preview/adm-setup.png)
+![Setup draft for ADM](preview/adm-setup.png)
 ![Verified dev target](preview/adm-receipt.png)
 ![Read the result on a phone](preview/adm-receipt-phone.png)
 
@@ -122,7 +122,7 @@ Checks U12 Q04 M16
 
 1. Give any role the goal. For example, ask “What do I need to use Live drive in this project?” The agent can use the current product docs and explain the next step.
 2. To request an exact section, type `$subfloor-docs admin#live-drive` on its own line. Add your question below. Product help is separate from project Docs.
-3. If you want ADM to change the dev setup, use **Manage** and describe the result. Check the host receipt before relying on the change. Use DevOps for a shared machine.
+3. If you want ADM to change the dev setup, tell it the result you want. Check the host receipt before relying on the change. Use DevOps for a shared machine.
 4. For offline manual lookup before signing in, run `./scripts/subfloor cli docs` from the Linux installation. Try `./scripts/subfloor cli docs "mixed helpers"` or use `--list` to see the available sections.
 
 Checks M20 D20 U13
@@ -133,7 +133,7 @@ Checks M20 D20 U13
 
 ## Ask, build and review
 
-1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask is read-only. For test suggestions, choose **ADM → New chat → Suggest checks**.
+1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask runs commands to find out and never edits files. For test suggestions, choose **ADM → New chat → Suggest checks**.
 2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree. Uncommitted edits stay in the source checkout.
 3. To add a reviewer in Solo or Team, choose **Review & Live drive → Independent review with REV** before sending. Confirm the saved check and REV model. Optionally add [Live drive](#set-up-live-drive). Choose **Apply options**.
 4. Send the message. Every Build appears under **Sprints → Mini-sprints**. A supported Codex lead can use up to five native helpers at once, one level deep. Claude Code uses restricted file tools. Open **Review changes** to inspect the result.

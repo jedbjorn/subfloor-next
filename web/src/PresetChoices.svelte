@@ -34,7 +34,7 @@
       onclick={() => choose(key)}>
       <span class="row"><Icon size={16}/>{name}</span>
       {#if implement}
-        <b>{build ? 'Build · ' + style + (build.live_drive ? ' · Live drive' : '') : 'Ask · Read-only'}</b>
+        <b>{build ? 'Build · ' + style + (build.live_drive ? ' · Live drive' : '') : 'Ask · No file edits'}</b>
       {/if}
       <small class="truncate">
         {#if lead}

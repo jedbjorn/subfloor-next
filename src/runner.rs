@@ -82,17 +82,22 @@ pub struct Job {
     /// The project records tools for a project turn; `records::offered`
     /// decides per turn.
     pub records: Option<crate::records::Grant>,
-    /// Command access for editing work (commands.rs). Ask turns, review and
-    /// the tool-less kinds ignore it and stay read-only.
+    /// Command access (commands.rs) for editing work and Ask. Review and
+    /// the tool-less kinds ignore it.
     pub commands: crate::commands::Mode,
 }
 
 impl Job {
-    /// Whether this turn gets a shell: editing work only. Ask, review, the
-    /// tool-less kinds and a Dependabot repair (which must never run
-    /// package scripts) keep file tools only.
+    /// Whether this turn gets a shell. Review, the tool-less kinds and a
+    /// Dependabot repair (which must never run package scripts) do not.
     pub(crate) fn shell(&self) -> bool {
-        !self.isolated() && self.kind != "ask" && !self.bot_pr
+        !self.isolated() && !self.bot_pr
+    }
+
+    /// An Ask: a shell to look at anything, on a host whose files the
+    /// operating system keeps read-only (`confine::ReadOnly`).
+    pub(crate) fn investigates(&self) -> bool {
+        self.kind == "ask" && self.shell()
     }
 
     pub(crate) fn helpers(&self) -> Option<&crate::helpers::Grant> {
@@ -161,6 +166,19 @@ pub async fn init_repo(path: &Path) -> Result<()> {
     timeout(Duration::from_secs(10), git::initialize(path))
         .await
         .context("Git initialization timed out")?
+}
+
+pub(crate) async fn base_revision(repo: &Path, worktree: &Path) -> Result<String> {
+    git::base_revision(repo, worktree).await
+}
+
+pub(crate) async fn file_at(
+    repo: &Path,
+    revision: &str,
+    name: &str,
+    limit: usize,
+) -> Result<Option<String>> {
+    git::file_at(repo, revision, name, limit).await
 }
 
 pub async fn validate_repo(path: &Path) -> Result<String> {
@@ -598,7 +616,7 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
     }
     let ask = job.kind == "ask";
     progress.stage(if ask {
-        "Opening the checkout for read-only investigation"
+        "Opening the checkout to investigate"
     } else {
         "Preparing the conversation worktree from committed code"
     });

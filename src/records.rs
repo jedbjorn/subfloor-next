@@ -48,7 +48,7 @@ const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the 
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. Do not ask the person to make a change you can make. In an Ask, change records only as the person asked, plus flags. In reviewed work, only look records up: the host records its findings.\n",
+    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. In an Ask, change existing records only as the person asked; raise flags as you find them. In reviewed work, only look records up: the host records its findings.\n",
     crate::markdown_guidance!()
 );
 const DELIVERY_REFUSED: &str = "Record changes are off in reviewed work. The host records its findings. Report what should change instead.";
