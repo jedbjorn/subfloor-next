@@ -3,7 +3,7 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
@@ -11,6 +11,8 @@ export type AttentionItem = {
   level: 'amber' | 'red'
   until?: number
   project?: string
+  /** When the condition began (Unix seconds), for "since 14:02". */
+  since?: number
 }
 
 const rank: Record<Level, number> = { none: 0, green: 1, blue: 2, amber: 3, red: 4 }
@@ -42,8 +44,12 @@ export type Rollup = {
   areas: Record<'connections' | 'vault' | 'research' | 'server', Level>
   /** Project activity, per project. */
   activity: Record<string, Level>
-  /** Project-scoped settings items (tokens), per project. */
+  /** Project-scoped settings items (tokens and GitHub), per project. */
   projectSettings: Record<string, Level>
+  /** Project tokens alone, per project (Settings → Tokens). */
+  projectTokens: Record<string, Level>
+  /** GitHub can't be read for a project's pull requests (Settings → GitHub). */
+  projectGithub: Record<string, Level>
   /** The owner's Server machines: test boxes and add-ons that need a look. */
   server: Level
 }
@@ -64,6 +70,8 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   const areas: Rollup['areas'] = { connections: 'none', vault: 'none', research: 'none', server: 'none' }
   const activity: Record<string, Level> = {}
   const projectSettings: Record<string, Level> = {}
+  const projectTokens: Record<string, Level> = {}
+  const projectGithub: Record<string, Level> = {}
   let settings: Level = 'none'
   let server: Level = 'none'
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
@@ -75,11 +83,36 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
       server = highest(server, item.level)
     } else if (item.project) {
       projectSettings[item.project] = highest(projectSettings[item.project], item.level)
+      const own = item.area === 'github' ? projectGithub : projectTokens
+      own[item.project] = highest(own[item.project], item.level)
     } else if (item.area === 'connections' || item.area === 'vault' || item.area === 'research') {
       areas[item.area] = highest(areas[item.area], item.level)
       settings = highest(settings, item.level)
     }
   }
   const drawer = highest(settings, server, ...Object.values(activity), ...Object.values(projectSettings))
-  return { drawer, settings, areas, activity, projectSettings, server }
+  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server }
+}
+
+/** The words for a project's settings badge in the drawer. */
+export function projectSettingsLabel(project: string, levels: Rollup) {
+  const github = levels.projectGithub[project] ?? 'none'
+  if (github !== 'none' && highest(github, levels.projectTokens[project]) === github) {
+    return github === 'red' ? 'GitHub access lost' : 'GitHub unreachable'
+  }
+  return levels.projectTokens[project] === 'red' ? 'Token needs attention now' : 'Token expires soon'
+}
+
+/** One sentence for Settings → GitHub: what GitHub won't answer and since when. */
+export function githubNotice(items: AttentionItem[], project: string, time: (ms: number) => string): string | undefined {
+  const mine = items.filter(i => i.area === 'github' && i.project === project)
+  const pick = (source: string) => mine.find(i => i.source === source)
+  const lost = pick('github-access-lost')
+  const since = (i: AttentionItem) => i.since ? ' since ' + time(i.since * 1000) : ''
+  if (lost) return 'GitHub access lost' + since(lost) + '. Pull requests are not read until the connection changes or you choose Check now.'
+  const down = pick('github-unreachable')
+  if (down) return 'GitHub unreachable' + since(down) + '. Pull requests are read again automatically.'
+  const limited = pick('github-rate-limited')
+  if (limited) return 'GitHub rate limit' + since(limited) + '. Pull requests are read again after the reset.'
+  return undefined
 }

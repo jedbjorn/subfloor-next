@@ -9,6 +9,7 @@ pub(crate) mod dependabot;
 mod maintenance;
 mod open;
 mod push;
+pub(crate) mod watch;
 pub(crate) use maintenance::{Boundary, bot_ready, observe};
 
 use crate::{
@@ -39,6 +40,11 @@ pub fn routes() -> Router<App> {
             "/api/runs/{id}/github/open",
             get(open::show).post(open::open),
         )
+        .route(
+            "/api/runs/{id}/github/watch",
+            get(watch::show).post(watch::check),
+        )
+        .route("/api/projects/{id}/pull-requests", get(watch::project))
 }
 
 #[derive(sqlx::FromRow, Deserialize, Serialize)]
@@ -147,6 +153,8 @@ async fn configure(
     .await?;
     let saved = settings(&mut tx, id, &login, local).await?;
     tx.commit().await?;
+    // A changed connection lets parked pull requests be read again.
+    watch::wake();
     app.changed();
     Ok(Json(json!(saved)))
 }

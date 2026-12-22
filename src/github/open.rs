@@ -111,6 +111,7 @@ pub(crate) async fn show(
         "pull_request": pull,
         "repository": approved.repository,
         "blocked": blocked,
+        "watch": super::watch::view(&app.db, run).await?,
     })))
 }
 
@@ -131,8 +132,9 @@ pub(crate) async fn open(
     let access = app.permissions.subscribe();
     let start = approved(&app, &login, run).await?;
     if let Some(pull) = stored(&app, run).await? {
+        let watch = super::watch::view(&app.db, run).await?;
         return Ok(Json(
-            json!({"pull_request": pull, "repository": start.repository, "blocked": null}),
+            json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch}),
         ));
     }
     if let Some(reason) = blocked(&start).await {
@@ -249,8 +251,9 @@ pub(crate) async fn open(
         return Err(missing());
     }
     let pull = stored(&app, run).await?.ok_or_else(missing)?;
+    let watch = super::watch::view(&app.db, run).await?;
     Ok(Json(
-        json!({"pull_request": pull, "repository": repository, "blocked": null}),
+        json!({"pull_request": pull, "repository": repository, "blocked": null, "watch": watch}),
     ))
 }
 

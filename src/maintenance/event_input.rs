@@ -75,7 +75,9 @@ impl Profile {
         Some(profile)
     }
 
-    pub(super) fn verify(&self, bytes: &[u8]) -> Option<Event> {
+    /// The delivery ID and exact body of an envelope signed with the host
+    /// secret, and its event name. Nothing in the body is read before this.
+    fn authentic(&self, bytes: &[u8]) -> Option<(Envelope, Uuid, Vec<u8>)> {
         let packet = Envelope::parse(bytes)?;
         let (delivery, body) = packet.decode()?;
         let hex = packet.signature.strip_prefix("sha256=")?;
@@ -90,6 +92,64 @@ impl Profile {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.secret.as_bytes()).ok()?;
         mac.update(&body);
         mac.verify_slice(&signature).ok()?;
+        Some((packet, delivery, body))
+    }
+
+    /// A signed check run, check suite, status or pull request delivery from
+    /// this installation, reduced to the repository, PR numbers and head
+    /// commits it names. Only ever a reason to read sooner.
+    pub(super) fn hint(&self, bytes: &[u8]) -> Option<Hint> {
+        let (packet, delivery, body) = self.authentic(bytes)?;
+        let payload = serde_json::from_str::<Object<HintPayload>>(std::str::from_utf8(&body).ok()?)
+            .ok()?
+            .fields;
+        let repo = payload.repository;
+        if payload.installation.id != self.installation_id
+            || repo.id <= 0
+            || !valid_repository(&repo.full_name)
+        {
+            return None;
+        }
+        let (numbers, heads): (Vec<i32>, Vec<String>) = match packet.event.as_str() {
+            "check_run" | "check_suite" => {
+                let suite = if packet.event == "check_run" {
+                    payload.check_run
+                } else {
+                    payload.check_suite
+                }?
+                .fields;
+                let numbers = suite.pull_requests.into_iter().map(|p| p.fields.number);
+                (numbers.collect(), vec![suite.head_sha])
+            }
+            "status" => (vec![], vec![payload.sha?]),
+            "pull_request" => {
+                let pr = payload.pull_request?.fields;
+                if payload.number != Some(pr.number) {
+                    return None;
+                }
+                (vec![pr.number], vec![pr.head.sha])
+            }
+            _ => return None,
+        };
+        let heads: Vec<String> = heads
+            .into_iter()
+            .filter(|h| h.len() == 40 && h.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
+            .collect();
+        let numbers: Vec<i32> = numbers.into_iter().filter(|n| *n > 0).take(16).collect();
+        if numbers.is_empty() && heads.is_empty() {
+            return None;
+        }
+        Some(Hint {
+            delivery,
+            digest: Sha256::digest(&body).to_vec(),
+            repository: repo.full_name,
+            numbers,
+            heads,
+        })
+    }
+
+    pub(super) fn verify(&self, bytes: &[u8]) -> Option<Event> {
+        let (packet, delivery, body) = self.authentic(bytes)?;
 
         let payload = serde_json::from_str::<Object<Payload>>(std::str::from_utf8(&body).ok()?)
             .ok()?
@@ -173,6 +233,51 @@ pub(super) struct Event {
 pub(super) enum Kind {
     Alert,
     Pull { id: i64, head: String },
+}
+
+pub(super) struct Hint {
+    pub(super) delivery: Uuid,
+    pub(super) digest: Vec<u8>,
+    pub(super) repository: String,
+    pub(super) numbers: Vec<i32>,
+    pub(super) heads: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct HintPayload {
+    #[serde(deserialize_with = "object")]
+    repository: Repository,
+    #[serde(deserialize_with = "object")]
+    installation: Installation,
+    check_run: Option<Object<Suite>>,
+    check_suite: Option<Object<Suite>>,
+    pull_request: Option<Object<HintPull>>,
+    number: Option<i32>,
+    sha: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Suite {
+    head_sha: String,
+    #[serde(default)]
+    pull_requests: Vec<Object<Number>>,
+}
+
+#[derive(Deserialize)]
+struct Number {
+    number: i32,
+}
+
+#[derive(Deserialize)]
+struct HintPull {
+    number: i32,
+    #[serde(deserialize_with = "object")]
+    head: Sha,
+}
+
+#[derive(Deserialize)]
+struct Sha {
+    sha: String,
 }
 
 // Flatten requires a JSON object. Ordinary Serde structs also accept an

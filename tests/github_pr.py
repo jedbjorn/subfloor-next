@@ -1,9 +1,11 @@
 #!/usr/bin/python3 -I
 """Deterministic gh fixture and host tests. Run via integration.py --github."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -186,8 +188,105 @@ def host_pull(root, method, route):
         print("HTTP/2.0 201 Created\r\n")
         print(json.dumps(pull))
         return True
+    number = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
+    commit = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?"
+                          r"(filter=latest&per_page=100|per_page=100)", route)
+    script = root / "watch.json"
+    if (number or commit) and (pulls.exists() or script.exists()):
+        assert method == "GET"
+        watched(root, listed, script, number, commit, route)
+        return True
     assert method == "GET", route
     return False
+
+
+REASONS = {200: "OK", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests",
+           500: "Internal Server Error", 502: "Bad Gateway", 504: "Gateway Timeout"}
+
+
+def answer(status, headers, data):
+    """Like gh api --include: status line and headers, then the body. An
+    HTTP error still prints both and exits 1."""
+    sys.stdout.write(f"HTTP/2.0 {status} {REASONS.get(status, 'Status')}\r\n")
+    for key, value in headers.items():
+        sys.stdout.write(f"{key}: {value}\r\n")
+    sys.stdout.write("\r\n" + json.dumps(data) + "\n")
+    sys.stdout.flush()
+    if status != 200:
+        print(f"gh: {REASONS.get(status, 'Error')} (HTTP {status})", file=sys.stderr)
+        sys.exit(1)
+
+
+def watched(root, listed, script, number, commit, route):
+    """The PR watcher's reads (pr_watch.py). watch.json scripts each PR as a
+    list of steps; every read of pulls/N takes the next step and the last one
+    repeats. Check runs and statuses answer from the step of the PR whose
+    last-read head they name. Without a script, the stored PR as opened."""
+    with (root / "watch.lock").open("a") as lock:
+        # The test rewrites the script between reads; never lose its write.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        plan = json.loads(script.read_text()) if script.exists() else {}
+        step, pull = advance(plan, script, listed, number, commit)
+        # When, what and the status it gets, written under the same lock.
+        status = (step or {}).get("status" if number else commit.group(2) + "_status", 200)
+        with (root / "watch-calls.log").open("a") as out:
+            print(f"{time.time():.3f} {status} {route}", file=out)
+    respond(listed, number, commit, step, pull)
+
+
+def advance(plan, script, listed, number, commit):
+    """The step this read answers from, and the head it names."""
+    if number:
+        key = number.group(1)
+        pull = next((p for p in listed if str(p["number"]) == key), None)
+        entry = plan.get(key)
+        if entry is None:
+            return None, pull
+        steps, at = entry["steps"], entry.get("at", 0)
+        step = steps[min(at, len(steps) - 1)]
+        head = step.get("head", pull["head"]["sha"])
+        entry.update(at=at + 1, current=step, head=head)
+        script.write_text(json.dumps(plan))
+        return step, pull
+    head = commit.group(1)
+    return next((e["current"] for e in plan.values() if e.get("head") == head and "current" in e), {}), None
+
+
+def respond(listed, number, commit, step, pull):
+    if number:
+        if step is None:
+            answer(200, {}, pull) if pull else answer(404, {}, {"message": "Not Found"})
+            return
+        head = step.get("head", pull["head"]["sha"])
+        if step.get("status", 200) != 200:
+            answer(step["status"], step.get("headers", {}), {"message": "PRIVATE_ERROR"})
+            return
+        state = step.get("state", "open")
+        merged = state == "merged"
+        data = {**pull, "state": "closed" if state in ("closed", "merged") else "open", "merged": merged,
+                "merged_at": "2026-12-22T10:00:00Z" if merged else None,
+                "draft": step.get("draft", pull["draft"]), "mergeable_state": step.get("mergeable", "unknown"),
+                "head": {**pull["head"], "sha": head}, "title": "PRIVATE_TITLE", "body": "PRIVATE_BODY"}
+        answer(200, {}, data)
+        return
+    head, kind = commit.group(1), commit.group(2)
+    failure = step.get(kind + "_status", 200)
+    if failure != 200:
+        answer(failure, {}, {"message": "PRIVATE_ERROR"})
+        return
+    url = f"https://api.github.com/repos/{REPO}/"
+    if kind == "check-runs":
+        runs = []
+        for i, c in enumerate(step.get("checks", [])):
+            id = c.get("id", 100 + i)
+            runs.append({"id": id, "name": c["name"], "head_sha": head, "app": {"id": c.get("app", TESTS["issuer"])},
+                         "url": url + f"check-runs/{id}", "status": c.get("status", "completed"),
+                         "conclusion": c.get("conclusion"), "output": {"title": "PRIVATE_TITLE"}})
+        answer(200, {}, {"total_count": len(runs), "check_runs": runs})
+    else:
+        answer(200, {}, [{"id": 200 + i, "state": s["state"], "context": s["context"],
+                          "creator": {"id": s.get("creator", LINT["issuer"])}, "url": url + "statuses/" + head}
+                         for i, s in enumerate(step.get("statuses", []))])
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@
   import Telescope from '@lucide/svelte/icons/telescope'
   import X from '@lucide/svelte/icons/x'
   import type { Project } from './api'
-  import { highest, levelLabels } from './attention'
+  import { highest, levelLabels, projectSettingsLabel } from './attention'
   import { attention } from './attention.svelte'
   import Badge from './Badge.svelte'
   import { matches } from './search'
@@ -106,7 +106,7 @@
               {const activity = $derived(levels.activity[p.id] ?? 'none')}
               {const tokens = $derived(levels.projectSettings[p.id] ?? 'none')}
               {#if tokens !== 'none' && highest(tokens, activity) === tokens && tokens !== activity}
-                <Badge kind="settings" level={tokens} label={tokens === 'red' ? 'Token needs attention now' : 'Token expires soon'}/>
+                <Badge kind="settings" level={tokens} label={projectSettingsLabel(p.id, levels)}/>
               {:else if activity !== 'none'}
                 <Badge kind="project" level={activity}
                   label={activity === 'amber' ? 'Needs attention' : activity === 'blue' ? 'Running' : 'Finished'}/>
