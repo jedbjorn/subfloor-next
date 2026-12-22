@@ -57,7 +57,10 @@ def migration(h, project, fresh):
         DROP TABLE feature_counters,feature_numbers;
         ALTER TABLE run_requests DROP COLUMN sprint_go;
     """ + (migrations / "0043_feature_numbers.sql").read_text()
-        + (migrations / "0048_planning_numbers.sql").read_text() + "COMMIT;")
+        + (migrations / "0048_planning_numbers.sql").read_text()
+        # Who changed each record last sits beside its number: later columns.
+        + "".join(line + "\n" for line in (migrations / "0093_who_changed.sql").read_text().splitlines()
+                  if line.startswith("ALTER TABLE") and "_numbers " in line) + "COMMIT;")
     h.launch()
     imported = numbers(other)
     assert sorted(imported) == [1, 2, 3, 4] and numbers(path) == {1: first}

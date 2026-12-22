@@ -129,7 +129,9 @@ def state_checks(host, url, receipt, source):
         item = decisions[target("decision", d["id"])]
         assert d["decision"] in item["body"] and d["rationale"] in item["body"]
         assert item["status"] == ("active" if receipt["activate"] else "proposed")
-        assert item["accepted_by"] == ("local" if receipt["activate"] else None)
+        # Stored, and never shown to a project's only member.
+        assert host.sql(f"SELECT coalesce(accepted_by,'') FROM decisions WHERE id='{item['id']}'") \
+            == ("local" if receipt["activate"] else "") and item["accepted_by"] is None
     plan = call(url + "/plan")
     by_id = {row["id"]: row for group in ("docs", "features", "streams", "flags") for row in plan[group]}
     by_id.update(decisions)
