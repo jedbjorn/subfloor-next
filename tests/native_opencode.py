@@ -500,8 +500,8 @@ def vault_checks(h, repo):
     MODE["value"] = "429"
     limited = turn("demo/"+MODEL, "Check the rate limit.")
     h.await_input(limited, lambda r: "Provider not responding, retry 2" in r["progress"], timeout=30)
-    limited = h.wait_for(limited, "failed", timeout=150)
-    assert "kept rate limiting demo" in limited["progress"] and "provider-text" not in json.dumps(limited)
+    limited = h.wait_for(limited, "blocked", timeout=150)
+    assert "hit a usage limit" in limited["progress"] and "provider-text" not in json.dumps(limited)
     assert sum(s["path"] == "/v1/chat/completions" for s in SEEN[-12:]) >= 5
     MODE["value"] = "ok"
     assert KEY not in json.dumps(h.request("state")) and ROTATED not in json.dumps(h.request("vault"))
