@@ -88,6 +88,7 @@ enum Action {
     /// A smaller team lets running work finish on the seats it drains.
     Team {
         project: Uuid,
+        /// solo, small (1 PLN, 2 DEV, 1 REV) or large (2 PLN, 4 DEV, 3 REV)
         #[arg(value_enum)]
         mode: Option<TeamMode>,
     },

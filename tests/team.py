@@ -58,8 +58,10 @@ def exercise(h, project):
     assert roster("small") == SMALL
     request(team, {"mode": "large"})
     assert roster("large") == LARGE
-    # Shrinking with nothing running closes the lanes above the new count at once.
-    assert request(team, {"mode": "small"})["seats"] == request(team)["seats"]
+    # sf team shows and sets the mode. Shrinking with nothing running closes
+    # the lanes above the new count at once.
+    assert h.cli("team", pid) == request(team)
+    assert h.cli("team", pid, "small")["seats"] == request(team)["seats"]
     assert roster("small") == SMALL
     assert sql(f"SELECT string_agg(role||lane,',' ORDER BY role,lane) FROM project_seats "
                f"WHERE project_id='{pid}' AND state='closed'") == "DEV3,DEV4,PLN2,REV2,REV3"

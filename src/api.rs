@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 use sqlx::{Acquire, Postgres, Transaction};
 use uuid::Uuid;
 
-type Actor = Extension<Operator>;
 use crate::team::is_team as team;
+type Actor = Extension<Operator>;
 fn ok() -> Api {
     Ok(Json(json!({"ok":true})))
 }
