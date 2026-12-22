@@ -481,22 +481,19 @@ def check_sprint_and_member(h, project, run):
     assert ask(f"runs/{sprint['id']}/bundle", raw=True)[1].startswith(b"# v2 git bundle")
     print("✓ Concluded Team sprint preserves the signed-off report, ordinary sprints stay separate", flush=True)
 
-    # A queued check is observable and cancellable while another check runs
-    # (checks take turns). Changing the checkout before dispatch prevents execution.
+    # A check no longer waits behind turns: it starts at once beside them, can
+    # be cancelled, and a checkout that moves while it runs blocks it.
     settings(h, project, "sleep 15", named=[])
-    guest_url = endpoint(guest)
-    ask(guest_url, packet(ask(guest_url, remote=h.USER)), remote=h.USER)
-    hold = until(h, guest_url, lambda c: "Running the saved dev check" in c["detail"], h.USER)
     queued = start(h, sprint)
-    assert queued["status"] == "queued"
+    assert queued["status"] in ("queued", "running")
     check_pending_position(h, url, sprint, queued)
     wait(h, sprint, "cancelled")
-    assert start(h, sprint)["status"] == "queued"
-    git(h.repo, "commit", "--allow-empty", "-qm", "Concurrent integration before dispatch")
-    ask(guest_url + "/cancel", {"id": hold["id"]}, remote=h.USER)
+    assert start(h, sprint)["status"] in ("queued", "running")
+    command(h, sprint)
+    git(h.repo, "commit", "--allow-empty", "-qm", "Concurrent integration during the check")
     assert wait(h, sprint, "blocked")["passed"] is None
-    until(h, guest_url, lambda c: c["status"] not in ("queued", "running"), h.USER)
 
+    guest_url = endpoint(guest)
     ask(guest_url, status=404)
     old = ask(guest_url, remote=h.USER)
     ask(guest_url, packet(old), remote=h.USER)
@@ -513,7 +510,7 @@ def check_sprint_and_member(h, project, run):
     h.sql(f"UPDATE runs SET diff=diff||'drift' WHERE id='{sprint['id']}'")
     ask(endpoint(sprint), status=404)
     ask(endpoint(sprint), packet(preview), status=404)
-    print("✓ Queued cancellation, stale dispatch, revocation and immediate reinvite, invalidated approval", flush=True)
+    print("✓ Cancellation, a checkout moved during the check, revocation and immediate reinvite, invalidated approval", flush=True)
 
 
 def exercise(h, project, other):
