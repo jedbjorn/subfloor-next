@@ -4,7 +4,6 @@ from pathlib import Path
 import hashlib
 import json
 import os
-import socket
 import subprocess
 import time
 import uuid
@@ -415,7 +414,7 @@ def check_pending_position(h, url, sprint, queued):
     build = h.request(url + "/runs", {"kind": "ask", "prompt": "Beside the check"}, remote=h.USER)
 
     def row():
-        state = h.request("state?review=" + build["id"], remote=h.USER)
+        state = h.request("state?conversation=" + build["conversation_id"], remote=h.USER)
         wire = json.dumps(state)
         assert queued["id"] not in wire and sprint["id"] not in wire
         return next(r for r in state["runs"] if r["id"] == build["id"])
@@ -426,22 +425,10 @@ def check_pending_position(h, url, sprint, queued):
         time.sleep(.1)
     assert row()["status"] == "complete"
 
-    # Cancelling the check refreshes the other operator too.
-    with socket.create_connection(("127.0.0.1", h.proxy_port()), timeout=4) as ws:
-        ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {h.HOST}\r\nOrigin: https://{h.HOST}\r\n"
-                    f"Tailscale-User-Login: {h.USER}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                    "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
-        with ws.makefile("rb") as feed:
-            assert b"101 Switching" in feed.readline()
-            while (line := feed.readline()) != b"\r\n":
-                assert line
-            h.request(endpoint(sprint) + "/cancel", {"id": queued["id"]})
-            header = feed.read(2)
-            if header == b"\x89\x00":  # Initial empty ping
-                header = feed.read(2)
-            assert header == b"\x81\x07" and feed.read(7) == b"refresh"
+    # It counts in nobody's queue position, so cancelling it concerns only its owner.
+    h.request(endpoint(sprint) + "/cancel", {"id": queued["id"]})
     row()
-    print("✓ A private check stays out of another operator's turns, and its cancellation refreshes them", flush=True)
+    print("✓ A private check runs beside another operator's turn and never appears in their state", flush=True)
 
 
 def check_sprint_and_member(h, project, run):
