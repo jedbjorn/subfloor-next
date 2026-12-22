@@ -98,6 +98,8 @@ export interface Escalation {
   objections: string
   rewrite: boolean
   choice?: 'go' | 'stop' | 'rewrite'
+  /** YOLO said go without asking. */
+  auto?: boolean
 }
 
 export type CheckItem = CheckTurn & (
@@ -269,12 +271,28 @@ export interface DeliveryRound {
   gaps?: string
 }
 
+export interface Liberty {
+  what: string
+  where?: string
+  why?: string
+  /** The step that declared it, or Host, or Found in the code. */
+  by: string
+  mark: 'confirmed' | 'not_found' | 'undeclared' | 'unchecked' | 'host'
+  note?: string
+}
+
+export interface LibertyReport { checked: boolean; skipped?: string; checker?: Lead; items: Liberty[] }
+
 export interface Delivery {
   bot_pr?: BotSource
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
     'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
-    'limited' | 'continuing'
+    'limited' | 'continuing' | 'liberties'
+  /** YOLO: delivered without stopping to ask. */
+  yolo?: boolean
+  /** The liberties YOLO work took, as the check marked them. */
+  liberties?: LibertyReport | null
   /** The step that stopped at a usage limit, or is about to continue after one. */
   paused?: LimitPause | null
   repairs?: RepairLimit

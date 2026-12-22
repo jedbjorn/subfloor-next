@@ -16,6 +16,7 @@
   import CheckReceipts from './CheckReceipts.svelte'
   import { botLabel } from './github'
   import GitHubResults from './GitHubResults.svelte'
+  import Liberties from './Liberties.svelte'
 
   let { run, delivery, inspect }: { run: Run; delivery: Delivery; inspect: (id: number) => void } = $props()
   let title = $derived(run.kind === 'sprint' ? 'Sprint review' : 'Build review')
@@ -33,7 +34,7 @@
 
 <Card as="section" class="delivery-review" aria-label={title}>
   <div class="row wrap">
-    <h3 class="grow">{title}</h3>
+    <h3 class="grow">{title}{#if delivery.yolo} <span class="yolo mono" title="Delivered without stopping to ask">YOLO</span>{/if}</h3>
     <RunStatus {run} {...outcome(run, outdated)} written/>
     {#if units.length && canSteer(run)}
       <button class="link" disabled={ws.stale} onclick={() => ws.openThread(run.conversation_id)}>Steer DEV</button>
@@ -106,6 +107,7 @@
       <p class="small dim">No automatic retry. Check the evidence before continuing.</p>
     {/if}
   {/if}
+  {#if delivery.yolo && delivery.liberties}<Liberties report={delivery.liberties}/>{/if}
   {#if flags.size}
     <div class="row wrap">
       <b>Project flags</b>
@@ -290,6 +292,7 @@
   :global(.delivery-review), article, .scope, .people { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px }
   :global(.delivery-review) { padding: 16px; margin-bottom: 14px; overflow-wrap: anywhere; color: var(--soft) }
   h3, h4 { color: var(--ink) }
+  .yolo { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 10.5px; letter-spacing: .06em; color: var(--accent); vertical-align: 2px; font-weight: 600 }
   h3.grow, article .row > span.grow { flex-basis: max-content }
   p, code { white-space: pre-wrap }
   code { font-size: 12px }
