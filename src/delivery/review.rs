@@ -314,6 +314,7 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
         )
         .await?;
         self.confirm_source().await?;
+        self.begin(job, "REV", None, "review", attempt).await?;
         let round = &self.plan.rounds[attempt];
         let phase = self.independent(candidate, repair.as_deref(), round);
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;

@@ -273,6 +273,21 @@ if "PROBE_HARNESS" in request:
     harness_probe.record("codex")
 def vault_echo():
     return (Path(os.environ["CODEX_HOME"]) / "vault-echo").read_text().split()
+# Usage limits, shaped like codex-cli 0.178.0. A step the host continued
+# after a limit says so in its prompt, and never meets the same limit again.
+carried = "stopped at a usage limit" in prompt or "stopped the previous turn on this step" in prompt
+limit_seat = "REV" if reviewing else "DEV" if not readonly else "PLN"
+def usage_limit(reset_in=3600):
+    if reset_in:
+        emit("account/rateLimits/updated",rateLimits={"limitId":"codex","primary":{
+             "windowDurationMins":300,"resetsAt":int(time.time())+reset_in,"usedPercent":100}})
+    emit("turn/completed",turn={"id":turn,"status":"failed","error":{
+         "message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}})
+    sys.exit(1)
+if f"LIMIT_{limit_seat}_CODEX_START" in prompt and not carried:
+    print(json.dumps({"id":frame["id"],"error":{"code":-32603,"message":"You've hit your usage limit.",
+                      "data":{"codexErrorInfo":"usageLimitExceeded"}}}),flush=True)
+    sys.exit(1)
 if not isolated and "Choose a report layout" in request and "features.default_mode_request_user_input=true" in sys.argv:
     ask(request, frame)
 else:
@@ -398,6 +413,9 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             reply(msg,turnId=turn)
             if "finish now" in msg["params"]["input"][0]["text"]:
                 break
+    if reviewing and "LIMIT_REV_CODEX_MID" in prompt:
+        emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
+        usage_limit()
     answer = fixture_delivery.review(prompt) if reviewing else fixture_delivery.repair(prompt)
     emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
     emit("turn/completed",turn={"id":turn,"status":"completed"})
@@ -539,6 +557,15 @@ else:
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
 answer += lead_research
+if "LIMIT_DEV_" in prompt and not readonly:
+    if carried:
+        # The edits made before the limit are still in this checkout.
+        if "_MID" in prompt:
+            assert Path("partial.txt").read_text() == "before the limit\n"
+        Path("continued.txt").write_text("continued on codex\n")
+    elif "LIMIT_DEV_CODEX_MID" in prompt:
+        Path("partial.txt").write_text("before the limit\n")
+        usage_limit(0 if "LIMIT_RESET_UNKNOWN" in prompt else 3600)
 if updates:
     answer += " Applied " + " / ".join(updates)
 if "VAULT_ECHO" in request:

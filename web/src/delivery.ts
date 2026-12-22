@@ -1,6 +1,8 @@
 import type { Delivery, DeliveryRound, Project, RepairLimit, Run, Status, UnitLimit, WorkUnit } from './api'
 import { featureLabel, reference } from './references.ts'
 import { matches } from './search.ts'
+import type { Lead } from './models.svelte'
+import type { Step } from './timing'
 
 type Assignment = Pick<Run, 'kind' | 'work_ref' | 'feature_ref'>
 
@@ -117,10 +119,16 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         driving: 'Live drive', review: 'REV reviewing · round ' + delivery.rounds.length, repair: 'DEV repair ' + delivery.rounds.length,
         concluding: 'PLN concluding', approved: 'Finishing', changes_requested: 'Finishing',
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
-        escalated: 'Finishing', resuming: 'Preparing the repair',
+        escalated: 'Finishing', resuming: 'Preparing the repair', limited: 'Paused · usage limit',
+        continuing: 'Continuing on another model',
       }[delivery.stage] }
+    case 'queued':
+      if (delivery.stage === 'continuing') return { status, label: delivery.paused?.choice === 'reset'
+        ? 'Continuing after the reset' : 'Continuing on another model' }
+      return { status }
     case 'blocked':
       if (delivery.stage === 'escalated') return { status, label: 'Waiting for you · round ' + delivery.rounds.length }
+      if (delivery.stage === 'limited') return { status, label: 'Paused · usage limit' }
       if (delivery.stage === 'stalled' && latest?.verdict === 'stalled') return { status, label: 'REV stalled' }
       if (delivery.plan?.feasible === false) return { status, label: 'PLN found a blocker' }
       if (delivery.stage === 'concluding') return { status, label: 'Conclusion blocked' }
@@ -144,4 +152,28 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
 export function checkLabel(check: DeliveryRound['check'], active: boolean) {
   if (check === 'pending') return active ? 'Check pending' : 'Check incomplete'
   return 'Check ' + check
+}
+
+/** Why a step did not run on the preset's first choice, in two or three words. */
+export function routeWhy(reason?: string | null) {
+  if (!reason) return ''
+  if (reason === 'fallback after limit' || reason === 'switched by you' || reason === 'switched by planner') return reason
+  return reason.includes('Using your fallback') ? 'fallback at 90%' : ''
+}
+
+/** The model that ran a timeline step, and why when it was not the preset's first. */
+export function stepLead(step: Pick<Step, 'stage' | 'round' | 'unit'>, d?: Delivery | null): { lead: Lead; why: string } | undefined {
+  if (!d) return
+  const pick = (lead?: Lead | null, reason?: string | null) => lead ? { lead, why: routeWhy(reason) } : undefined
+  const round = d.rounds[step.round - 1]
+  switch (step.stage) {
+    case 'planning': return pick(d.plan?.planner, d.plan?.route_reason)
+    case 'concluding': return pick(d.conclusion?.planner, d.conclusion?.route_reason)
+    case 'review': return pick(round?.reviewer, round?.route_reason)
+    case 'repair': return round?.developer ? pick(round.developer, round.dev_route_reason) : pick(d.repairer, d.repair_route_reason)
+    case 'development': {
+      const unit = step.unit ? d.units?.find(u => u.id === step.unit) : undefined
+      return unit ? pick(unit.developer, unit.route_reason) : pick(round?.developer, round?.dev_route_reason)
+    }
+  }
 }

@@ -5,7 +5,8 @@
   // `steps` of a run, one segment each. The step in hand breathes unless the run is `paused`.
   // The step a run halted on leaves the sunset for the status colours: `stopped` is red, where
   // work stopped and wants a person; `cancelled` is the settled grey, where someone called it off.
-  type Step = { state: 'done' | 'active' | 'stopped' | 'cancelled' | 'skipped' | 'pending' | (string & {}); title?: string }
+  // `paused` is amber: the step waits on a person, as at a usage limit, and nothing failed.
+  type Step = { state: 'done' | 'active' | 'stopped' | 'cancelled' | 'skipped' | 'pending' | 'paused' | (string & {}); title?: string }
   let { label, value, max, steps, text, paused = false, class: klass }: {
     label: string
     value?: number
@@ -40,6 +41,7 @@
      sign, or the grey of the cancelled cross. */
   .bar .stopped { background: var(--danger) }
   .bar .cancelled { background: var(--settled) }
+  .bar .paused { background: var(--amber-fill) }
   .bar .skipped { background: none; border-top: 2px dotted var(--line-2) }
   @media (prefers-reduced-motion: no-preference) {
     .bar:not(.paused) .active { animation: breathe 2.4s var(--ease-in-out) infinite }
