@@ -191,6 +191,14 @@ assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-b
 
 RECORDS_WRITE = "Keep the project's records current with update_project_record"
 RECORDS_READ = "with project_records instead of guessing"
+MACHINES = ["run_on_machine", "machine_output", "test_box"]
+def without_machines(names):
+    """The offered tools before the machine tools. Those come last and explain
+    themselves, so nothing in the prompt says that they do."""
+    for offered in (MACHINES, MACHINES[:2]):
+        if names[-len(offered):] == offered:
+            return names[:-len(offered)]
+    return names
 
 initial = receive("initialize")
 if isolated or not previous:
@@ -304,10 +312,7 @@ if not resumed:
     # Build and Sprint work, reading only for the independent delivery roles.
     records = (["project_records", "update_project_record"] if RECORDS_WRITE in prompt
                else ["project_records"] if RECORDS_READ in prompt else [])
-    # The machine tools explain themselves, so nothing in the prompt says they come.
-    sys.dont_write_bytecode = True
-    import fixture_machines
-    machines = tools[len(fixture_machines.without([t["name"] for t in tools])):]
+    machines = tools[len(without_machines([t["name"] for t in tools])):]
     assert not machines or not readonly
     assert all(t["type"] == "function" and not t["deferLoading"] for t in machines)
     tools = tools[:len(tools) - len(machines)]

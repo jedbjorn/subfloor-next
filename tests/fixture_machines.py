@@ -9,19 +9,6 @@ import re
 import subprocess
 import time
 
-NAMES = ["run_on_machine", "machine_output", "test_box"]
-
-
-def without(names, prefix=""):
-    """The offered tools before the machine tools, which carry no guidance
-    in the prompt: a project with another machine has them."""
-    names = list(names)
-    for offered in (NAMES, NAMES[:2]):
-        if names[-len(offered):] == [prefix + n for n in offered]:
-            return names[:-len(offered)]
-    return names
-
-
 def lead(request, call, forge=None):
     """`call(tool, args, call_id)` returns (ok, text). `forge(tool, args)`
     sends one as another turn's and returns the host's error."""

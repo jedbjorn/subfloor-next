@@ -581,10 +581,15 @@ key,prompt = receive_user()
 # turn (it is part of the session fingerprint) and the tools on every turn.
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
-# The machine tools explain themselves, so nothing in the prompt says they come.
-sys.dont_write_bytecode = True
-import fixture_machines
-every_tool, daemon_tools = daemon_tools, fixture_machines.without(daemon_tools)
+MACHINES = ["run_on_machine", "machine_output", "test_box"]
+def without_machines(names):
+    """The offered tools before the machine tools. Those come last and explain
+    themselves, so nothing in the prompt says that they do."""
+    for offered in (MACHINES, MACHINES[:2]):
+        if names[-len(offered):] == offered:
+            return names[:-len(offered)]
+    return names
+every_tool, daemon_tools = daemon_tools, without_machines(daemon_tools)
 assert daemon_tools == every_tool or not readonly
 if "--resume" in args:
     tail = daemon_tools[1:]
@@ -825,6 +830,8 @@ if "RESEARCH_" in request:
     lead_extra = fixture_research.claude_lead(
         request, prompt, lead_call, lambda tool, arguments: lead_call(tool, arguments, wait=False))
 if "MACHINES {" in request:
+    sys.dont_write_bytecode = True
+    import fixture_machines
     lead_extra = fixture_machines.lead(request, lead_call)
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
