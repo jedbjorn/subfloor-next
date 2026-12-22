@@ -168,7 +168,10 @@ class Trial:
     # -- HTTP -----------------------------------------------------------------------
     def request(self, path, data=None, raw=False, timeout=20, method=None):
         body = None if data is None else json.dumps(data).encode()
-        req = urllib.request.Request(self.base + path, data=body, headers={"content-type": "application/json"},
+        headers = {"content-type": "application/json"}
+        with contextlib.suppress(OSError):
+            headers["authorization"] = "Bearer " + (self.state / "owner/token").read_text().strip()
+        req = urllib.request.Request(self.base + path, data=body, headers=headers,
                                      method=method)
         try:
             with self.opener.open(req, timeout=timeout) as res:

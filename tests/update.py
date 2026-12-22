@@ -98,7 +98,7 @@ class Install:
             "SF_TAILNET_HOST": HOST, "SF_OWNER": OWNER, "SF_TIMEOUT": "40",
             "SF_CODEX": "/bin/false", "SF_CLAUDE": "/bin/false", "SF_OPENCODE": "off",
             # A scratch server beside a real one: one Subfloor server per computer otherwise.
-            "SF_SCRATCH_SERVER": "1",
+            "SF_SCRATCH_SERVER": "1", "SF_TEST_SERVE_PEER": "1",
             "SF_TAILSCALE": str(ROOT / "tests/fixture-dev"), "SF_DEV_SSH": str(ROOT / "tests/fixture-dev"),
             "SF_COMPONENTS_UPSTREAM": "http://127.0.0.1:9", "SF_UPDATES_UPSTREAM": upstream,
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "CARGO_NET_OFFLINE": "true",
@@ -127,7 +127,9 @@ class Install:
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
         hdr = {"content-type": "application/json"}
         if remote:
-            hdr.update({"host": HOST, "tailscale-user-login": remote})
+            hdr.update({"host": HOST, "tailscale-user-login": remote, "x-forwarded-for": "100.64.0.50"})
+        elif (self.state / "owner/token").is_file():
+            hdr["authorization"] = "Bearer " + (self.state / "owner/token").read_text().strip()
         hdr.update(headers or {})
         conn.request("GET" if data is None else "POST", "/api/" + path,
                      None if data is None else json.dumps(data), hdr)
@@ -453,7 +455,8 @@ def release(scratch, version, server, *, arch=ARCH):
 
 def browser(install, phase, project, version=PRE):
     subprocess.run(["node", "tests/update.mjs", str(install.port), phase, project, version], cwd=ROOT, check=True,
-                   timeout=400)
+                   timeout=400, env={**os.environ, "NODE_OPTIONS": "--import=" + (ROOT / "tests/local_access.mjs").as_uri(),
+                                     "SF_TEST_PORT": str(install.port), "SF_TEST_TOKEN": str(install.state / "owner/token")})
 
 
 def archive_suite(scratch, port, upstream_port, new_server):

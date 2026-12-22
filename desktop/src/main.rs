@@ -8,6 +8,7 @@ mod downloads;
 #[cfg(target_os = "linux")]
 #[path = "../../src/login.rs"]
 mod login;
+mod owner;
 mod servers;
 mod tray_icon;
 
@@ -156,7 +157,8 @@ fn status_client() -> reqwest::Result<Client> {
 }
 
 async fn read_status(client: &Client, url: &Url) -> StatusProbe {
-    let Ok(mut response) = client.get(url.clone()).send().await else {
+    let request = owner::authorize(client.get(url.clone()), url);
+    let Ok(mut response) = request.send().await else {
         return StatusProbe::Unavailable;
     };
     match response.status() {
@@ -175,6 +177,13 @@ async fn read_status(client: &Client, url: &Url) -> StatusProbe {
             return StatusProbe::Unavailable;
         }
         body.extend_from_slice(&chunk);
+    }
+    // A server that only says it is up needs its link: its own page tells how.
+    if body == br#"{"ready":true}"# {
+        return StatusProbe::Available(Status {
+            running: 0,
+            action_needed: 0,
+        });
     }
     serde_json::from_slice(&body)
         .map(StatusProbe::Available)
@@ -226,7 +235,11 @@ async fn monitor(
                         status.action_needed,
                     );
                 }
-                if connect && window.navigate(server.clone()).is_ok() {
+                if connect
+                    && window
+                        .navigate(owner::entry(&client, &server).await)
+                        .is_ok()
+                {
                     connect = false;
                     local_page = None;
                 }
@@ -272,6 +285,7 @@ fn setup(
     let on_load = connections.reload.clone();
     let navigation = connections.clone();
     let popup = connections.clone();
+    let pages = client.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(1280.0, 820.0)
@@ -290,7 +304,11 @@ fn setup(
         })
         .on_new_window(move |url, _| {
             if !popup.request_picker(&url) && browser_url(&url) {
-                let _ = open::that_detached(url.as_str());
+                let (client, server) = (pages.clone(), popup.active());
+                tauri::async_runtime::spawn(async move {
+                    let url = owner::page(&client, &server, &url).await;
+                    let _ = open::that_detached(url.as_str());
+                });
             }
             NewWindowResponse::Deny
         })

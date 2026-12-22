@@ -4,7 +4,7 @@ The Linux host builds as one Rust package with two binaries. The Tauri client ha
 
 | Capability | Owner in source checkout | Current scope |
 | --- | --- | --- |
-| Host lifecycle and identity | `scripts/subfloor`, `src/main.rs`, `src/auth.rs`, `src/connections.rs`, `src/sharing.rs` | Private PostgreSQL cluster or explicit local DB, one daemon per DB, private Serve identity, invites, separate model profiles and official login flow |
+| Host lifecycle and identity | `scripts/subfloor`, `src/main.rs`, `src/auth.rs`, `src/auth/`, `src/connections.rs`, `src/sharing.rs` | Private PostgreSQL cluster or explicit local DB, one daemon per DB, local owner token and browser link, private Serve identity, invites, separate model profiles and official login flow |
 | Project state | `src/api.rs`, `src/turns.sql` | Member-scoped decisions, preferences, private conversation and patch access, durable launch receipts |
 | Work references | `migrations/0048_planning_numbers.sql`, `migrations/0049_work_labels.sql`, `web/src/references.ts`, `src/communication.md` | Number and name for shared records, private deliveries and operator guidance. Captured labels on spec reviews, links and published reports |
 | [Project drawer](workspace.md#switch-projects) | `web/src/NavigationDrawer.svelte`, `web/src/workspace.svelte.ts`, `src/api.rs` | Search across accepted projects, personal activity badges and per-window page, conversation and draft recovery |

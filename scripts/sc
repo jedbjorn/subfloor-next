@@ -150,6 +150,17 @@ def box(args):
     return code
 
 
+def owner():
+    """The owner's token, for the operator's own terminal. Agents cannot read it."""
+    state = os.getenv("SF_STATE") or os.path.join(
+        os.getenv("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "subfloor-next")
+    try:
+        with open(os.path.join(state, "owner", "token"), encoding="ascii") as f:
+            return {"Authorization": "Bearer " + f.read().strip()}
+    except OSError:
+        return {}
+
+
 def operator(action, body, project):
     if action in ("list", "start"):
         endpoint = "/projects/" + str(project) + "/jobs"
@@ -167,7 +178,7 @@ def operator(action, body, project):
             fcntl.flock(lock, fcntl.LOCK_SH)
             if not os.path.isfile("/proc/self/fd/8/exe"):
                 raise SystemExit("The trial stopped. Check trial status before retrying.")
-        conn.request("POST" if payload else "GET", "/api" + endpoint, payload, {"Content-Type":"application/json"})
+        conn.request("POST" if payload else "GET", "/api" + endpoint, payload, {"Content-Type":"application/json", **owner()})
         response = conn.getresponse()
         data = json.loads(response.read())
         if response.status != 200:

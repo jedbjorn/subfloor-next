@@ -660,6 +660,8 @@ Tested on Linux x86-64 with PostgreSQL 18, Rust 1.100.1, Node 24, Codex CLI 0.17
 
 ## Repeat the critical path
 
+`python3 tests/integration.py --local-access` makes a scripted turn, inside the real harness mask, try the loopback port, the Serve proxy port with forged headers, the owner token and the browser profiles, then checks the link, the cookie and a restart in Chromium.
+
 After building from source, run `python3 tests/integration.py --browser`. This uses a deterministic CLI fixture and exercises the whole host. The fixture never contacts a model.
 
 For a real provider check, run `python3 tests/integration.py --live` from a normal Linux terminal with a signed-in Codex CLI. This explicitly makes a model call using a disposable arithmetic project. It checks the resulting patch and verification status before stopping its own temporary database and removing the fixture. The command honors `SF_CODEX`, `SF_MODEL` and `SF_EFFORT`. Leave `SF_CODEX` unset for the installed Codex CLI.

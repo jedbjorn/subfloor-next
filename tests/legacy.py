@@ -14,7 +14,7 @@ from legacy_export import LONG_TITLE, ODD_CHANGES, ODD_PREDICTED, fixture, invok
 def upload(host, path, body, status=200, token=None):
     """Send actual file bytes. Decoding and re-encoding would hide discrepancies."""
     connection = http.client.HTTPConnection("127.0.0.1", host.port, timeout=15)
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **host.owner_headers()}
     if token is not None:
         headers["X-Legacy-Preview"] = token
     connection.request("POST", "/api/" + path, body, headers)

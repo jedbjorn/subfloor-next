@@ -21,7 +21,7 @@ export async function serve(portFile, host, login, servers) {
   }
   function forward(req) {
     const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, agent,
-      headers: { ...req.headers, host, 'x-forwarded-host': host, origin: 'https://' + host, 'tailscale-user-login': login } })
+      headers: { ...req.headers, host, 'x-forwarded-host': host, origin: 'https://' + host, 'tailscale-user-login': login, 'x-forwarded-for': '100.64.0.50' } })
     requests.add(upstream)
     upstream.once('close', () => requests.delete(upstream))
     return upstream

@@ -1,12 +1,15 @@
+pub(crate) mod local;
+pub(crate) mod peer;
+
 use crate::{
     Api, App,
     connections::{self, Access},
     denied,
 };
 use axum::{
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::StatusCode,
-    http::{HeaderMap, HeaderValue, Method, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, header},
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
@@ -37,30 +40,44 @@ pub async fn permitted(app: &App, login: &str) -> sqlx::Result<bool> {
     .await
 }
 
+/// For the small pages shown instead of the app.
+const PAGE_HEADERS: [(HeaderName, &str); 3] = [
+    (header::CACHE_CONTROL, "no-store"),
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    ),
+    (header::REFERRER_POLICY, "no-referrer"),
+];
+
 fn unavailable(req: &Request) -> Api<Response> {
     if req.method() != Method::GET || req.uri().path() != "/" {
         return Err(denied());
     }
-    Ok((StatusCode::FORBIDDEN, [
-        (header::CACHE_CONTROL,"no-store"),
-        (header::CONTENT_SECURITY_POLICY,"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"),
-        (header::REFERRER_POLICY,"no-referrer")
-    ], Html(include_str!("access.html"))).into_response())
+    Ok((
+        StatusCode::FORBIDDEN,
+        PAGE_HEADERS,
+        Html(include_str!("access.html")),
+    )
+        .into_response())
 }
 
 // Browsers set Host from the URL, so a loopback name defeats DNS rebinding and
 // the Origin check below still pins requests to the exact Host the visitor used.
 // The port grants nothing on top, so `ssh -L 8080:127.0.0.1:PORT` works too.
+// The name alone proves nothing: `local::visit` asks for the owner's token.
 fn loopback(host: &str) -> bool {
-    let (name, port) = host
-        .split_once(':')
-        .map_or((host, None), |(name, port)| (name, Some(port)));
-    matches!(name, "127.0.0.1" | "localhost")
-        && port.is_none_or(|p| {
-            (1..=5).contains(&p.len())
-                && p.bytes().all(|b| b.is_ascii_digit())
-                && p.parse::<u16>().is_ok_and(|p| p > 0)
-        })
+    let name = host.split_once(':').map_or(host, |(name, _)| name);
+    matches!(name, "127.0.0.1" | "localhost") && port(host)
+}
+
+/// No port, or one written as browsers do.
+fn port(host: &str) -> bool {
+    host.split_once(':').is_none_or(|(_, p)| {
+        (1..=5).contains(&p.len())
+            && p.bytes().all(|b| b.is_ascii_digit())
+            && p.parse::<u16>().is_ok_and(|p| p > 0)
+    })
 }
 
 // Serve forwards the Host the browser sent: the bare name on 443 and
@@ -127,9 +144,8 @@ static LOOKUPS: Semaphore = Semaphore::const_new(4);
 /// by its WireGuard key. The node's tags come from the tailnet policy, which
 /// strips tags from nodes shared in from other tailnets. A tailnet client
 /// can therefore neither name another address nor give itself the tag.
-/// Any process on this server can connect to the loopback proxy port and
-/// write these headers itself, so that port grants nothing the server's own
-/// loopback port, which is the owner by design, does not already grant.
+/// Only a connection tailscaled itself made to the proxy port gets this far
+/// (`peer`), and never a visit from this computer's own address (`local`).
 pub async fn operator_device(access: &Access, ip: IpAddr) -> bool {
     let Some(domain) = access
         .host
@@ -189,12 +205,20 @@ pub async fn identify(
     next: Next,
 ) -> Api<Response> {
     let mut device = None;
+    let mut renew = None;
     let headers = req.headers();
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(denied)?;
     let (login, scheme, host) = if proxy {
+        if !req
+            .extensions()
+            .get::<ConnectInfo<peer::Serve>>()
+            .is_some_and(|ConnectInfo(peer)| peer.0)
+        {
+            return Err(denied());
+        }
         let access = app.access();
         // Tailscale Serve keeps the Host the visitor used for a TCP target and
         // reports it in X-Forwarded-Host as well (an older Unix-socket route
@@ -208,18 +232,23 @@ pub async fn identify(
         if !paired(&access, host) {
             return Err(denied());
         }
+        let Some(visitor) = visitor_address(headers) else {
+            return unavailable(&req);
+        };
+        if let Some(answer) = local::own_visit(&req, visitor) {
+            return answer;
+        }
         let login = match headers.get("tailscale-user-login") {
             // Serve sends no login for a tagged device. Funnel visits never qualify.
-            None => match visitor_address(headers) {
-                Some(ip)
-                    if !headers.contains_key("tailscale-funnel-request")
-                        && operator_device(&access, ip).await =>
+            None => {
+                if headers.contains_key("tailscale-funnel-request")
+                    || !operator_device(&access, visitor).await
                 {
-                    device = Some(OperatorDevice(ip));
-                    LOCAL.to_owned()
+                    return unavailable(&req);
                 }
-                _ => return unavailable(&req),
-            },
+                device = Some(OperatorDevice(visitor));
+                LOCAL.to_owned()
+            }
             Some(value) => {
                 let Ok(login) = value.to_str() else {
                     return unavailable(&req);
@@ -236,18 +265,21 @@ pub async fn identify(
         };
         (login, "https", host)
     } else {
-        if !loopback(host)
-            || [
-                "x-forwarded-for",
-                "x-forwarded-host",
-                "x-forwarded-proto",
-                "forwarded",
-                "tailscale-user-login",
-            ]
-            .iter()
-            .any(|h| headers.contains_key(*h))
+        if [
+            "x-forwarded-for",
+            "x-forwarded-host",
+            "x-forwarded-proto",
+            "forwarded",
+            "tailscale-user-login",
+        ]
+        .iter()
+        .any(|h| headers.contains_key(*h))
         {
             return Err(denied());
+        }
+        match local::visit(&req, host)? {
+            local::Visit::Owner(cookie) => renew = cookie,
+            local::Visit::Answer(answer) => return Ok(answer),
         }
         (LOCAL.to_owned(), "http", host)
     };
@@ -289,6 +321,9 @@ pub async fn identify(
         HeaderValue::from_static("no-referrer"),
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(cookie) = renew {
+        h.insert(header::SET_COOKIE, cookie);
+    }
     h.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"));
     Ok(res)

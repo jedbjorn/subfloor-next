@@ -84,7 +84,7 @@ arch=$(uname -m)
 # Every lifecycle step goes through the launcher, without the update lock.
 sub() { "$root/scripts/subfloor" "$@" 8>&-; }
 up() { sub status >/dev/null 2>&1; }
-api() { curl -q --noproxy '*' -sf --max-time 5 "http://127.0.0.1:$SF_PORT/api/$1"; }
+api() { curl -q --noproxy '*' -sf --max-time 5 -H @<(owner_header) "http://127.0.0.1:$SF_PORT/api/$1"; }
 field() { python3 -IS -c 'import json, sys
 value = json.load(sys.stdin)
 for key in sys.argv[1:]:

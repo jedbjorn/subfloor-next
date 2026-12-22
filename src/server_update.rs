@@ -359,6 +359,15 @@ fn newer(install: &Install, row: &Row) -> bool {
     }
 }
 
+/// Which build answers. The one update fact told without a sign-in: the
+/// update script of an older version checks it before keeping this one.
+pub(crate) fn build() -> Value {
+    match install::detect() {
+        Some(i) => json!({"version": i.version.to_string(), "revision": i.revision}),
+        None => json!({"version": env!("CARGO_PKG_VERSION"), "revision": null}),
+    }
+}
+
 async fn snapshot(app: &App) -> Api {
     let progress = ingest(app).await;
     let row = row(app).await?;

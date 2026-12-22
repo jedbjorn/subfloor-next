@@ -25,6 +25,21 @@ sf_port() {
     export SF_PORT SF_PORT_DEFAULT=1
 }
 sf_port
+# The owner's proof to the server on its local port, as a curl header file:
+# curl -H @<(owner_header) ... The token never goes on a command line, into a
+# log or into the environment. Empty for a server without one (0.4.0-alpha.3).
+owner_header() {
+    if [[ -r $SF_STATE/owner/token ]]; then
+        printf 'Authorization: Bearer %s\n' "$(<"$SF_STATE/owner/token")"
+    fi
+}
+# A fresh link that signs this computer's browser in: one use, ten minutes.
+# Print it for a person, never into a file.
+owner_link() {
+    curl -q --noproxy '*' -sf --max-time 5 -H @<(owner_header) -H 'Content-Type: application/json' \
+        -d '{}' "http://127.0.0.1:$SF_PORT/api/local/link" |
+        python3 -IS -c 'import json, sys; print(json.load(sys.stdin)["url"])' 2>/dev/null
+}
 SF_VERSION=0.4.0-alpha.3
 export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
 if [[ -x "$PWD/bin/subfloord" ]]; then

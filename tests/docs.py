@@ -79,7 +79,7 @@ def before_project(h):
         conn = HTTPConnection("127.0.0.1", h.port, timeout=5)
         try:
             conn.request("GET", path + "?project=private-fixture",
-                         headers={"Referer": "http://127.0.0.1/private-project"})
+                         headers={"Referer": "http://127.0.0.1/private-project", **h.owner_headers()})
             response = conn.getresponse()
             assert response.status == 307, path
             assert response.getheader("Location") == docs_url(target)

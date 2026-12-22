@@ -47,6 +47,9 @@ def display(port, *args):
                    SUBFLOOR_URL=f"http://127.0.0.1:{port}", GDK_BACKEND="x11",
                    WEBKIT_DISABLE_DMABUF_RENDERER="1", NO_AT_BRIDGE="1", GSETTINGS_BACKEND="memory",
                    LIBGL_ALWAYS_SOFTWARE="1", SF_TEST_DISPLAY=directory)
+        if str(port) == os.environ.get("SF_TEST_PORT"):
+            # This computer's own server: the client signs in with its token.
+            env.update(SF_PORT=str(port), SF_STATE=str(Path(os.environ["SF_TEST_TOKEN"]).parents[1]))
         # Record the system-browser handoff without launching a real browser.
         opener = home / "xdg-open"
         opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/opened-urls"\n')
