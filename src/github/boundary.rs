@@ -93,19 +93,23 @@ pub(crate) fn refused(findings: &[Finding]) -> String {
     }
 }
 
+/// How a receipt starts. A pull request for a repair keeps the title and
+/// summary of the work it repairs (`open::approved`).
+pub(super) const RECEIPT: &str = "GitHub check:";
+
 /// What the agent is told: where, what kind, and the repair.
 pub(crate) fn receipt(findings: &[Finding]) -> String {
-    let mut out =
-        String::from("GitHub check: this change was not sent, because it holds secrets.\n");
+    let mut out = format!("{RECEIPT} not sent, it holds secrets.\n");
     for finding in findings.iter().take(LISTED) {
         out += &format!("- {}\n", finding.line(true));
     }
-    out += "Take each value out and read it from the environment or the vault instead. Then search the checkout for other copies. Never print a value.\n";
+    out += "Take each value out, other copies too, and read it from the environment or the vault. Never print a value.\n";
     if findings.iter().any(|f| f.commit.is_some()) {
         out += "A value in an unsent commit also has to leave that commit.\n";
     }
     if findings.iter().any(|f| f.kind.is_some()) {
-        out += "If a value is not a real key, leave it and say why in your answer. A person can allow it. You cannot.\n";
+        out +=
+            "If one is not a real key, leave it and say why. A person can allow it. You cannot.\n";
     }
     out
 }

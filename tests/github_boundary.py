@@ -182,6 +182,8 @@ def exercise(h, project, fresh):
     assert fixed["conversation_id"] == run["conversation_id"] and fixed["delivery"]["rounds"][-1]["verdict"] == "approved"
     assert "refusals" not in api("check-in")
     assert api(opening(fixed), {})["pull_request"]["number"]
+    sent = json.loads((root / "pulls.json").read_text())[-1]
+    assert sent["title"] == "Correct addition GITHUB_BOUNDARY" and "Added late.txt.\n\nRemoved late.txt." in sent["body"], sent
     clean()
     print("✓ A vault value has no Allow; one action has DEV remove it, and the reviewed repair is sent", flush=True)
 

@@ -56,16 +56,23 @@ async fn approved(app: &App, login: &str, run: Uuid) -> Api<Approved> {
                 floor(extract(epoch FROM r.finished_at))::bigint AS completed,
                 r.review_fingerprint AS fingerprint,g.revision,g.repository,
                 (SELECT w.work_ref->>'title' FROM work_references w
-                  WHERE w.run_id=r.id AND w.conversation_id=c.id LIMIT 1) AS title,
-                r.prompt,r.answer
+                  WHERE w.run_id=o.id AND w.conversation_id=c.id LIMIT 1) AS title,
+                o.prompt,CASE WHEN o.id=r.id THEN r.answer
+                  ELSE concat_ws(E'\\n\\n',o.answer,r.answer) END AS answer
          FROM runs r JOIN conversations c ON r.conversation_id=c.id
          JOIN projects p ON p.id=c.project_id
          JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
          LEFT JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
+         -- What the work was: a secret repair speaks for what it repairs.
+         JOIN LATERAL (SELECT x.id,x.prompt,x.answer FROM runs x
+             WHERE x.conversation_id=c.id AND (x.id=r.id OR (starts_with(r.prompt,$3)
+                 AND x.kind=r.kind AND x.created_at<r.created_at AND NOT starts_with(x.prompt,$3)))
+             ORDER BY starts_with(x.prompt,$3),x.created_at DESC LIMIT 1) o ON true
          WHERE r.id=$1 AND c.owner_login=$2 AND git_handoff(r,p.id,true)",
     )
     .bind(run)
     .bind(login)
+    .bind(boundary::RECEIPT)
     .fetch_one(&app.db)
     .await?)
 }

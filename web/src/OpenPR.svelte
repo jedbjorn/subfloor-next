@@ -65,8 +65,9 @@
     <p class="dim" role="status">{data.blocked}</p>
   {:else if data?.refused}
     <h3><Status state="you" size="heading" decorative/> {refusalLine(data.refused)}</h3>
-    <RefusalDetail refusal={data.refused} bind:busy onchange={() => { error = '' }}/>
-    <div class="row wrap"><Button size="sm" variant="quiet" onclick={open} disabled={busy || ws.stale}>{busy ? 'Checking…' : 'Check again'}</Button></div>
+    <RefusalDetail refusal={data.refused} bind:busy onchange={() => { error = '' }}>
+      <Button size="sm" variant="quiet" onclick={open} disabled={busy || ws.stale}>Check again</Button>
+    </RefusalDetail>
   {:else if data}
     <div class="row wrap">
       <h3 class="grow">Pull request</h3>

@@ -20,9 +20,10 @@ await page.route('**/*', route => {
 const dialog = page.getByRole('dialog', { name: 'Git handoff' })
 const checkin = page.getByRole('dialog', { name: 'Check in' })
 const shots = process.env.SF_SCREENSHOTS
+const theme = value => page.evaluate(t => { document.documentElement.dataset.theme = t }, value)
 async function shot(name) {
   for (const [scheme, width, height] of [['light', 1366, 900], ['dark', 1366, 900], ['light', 390, 844], ['dark', 390, 844]]) {
-    await page.emulateMedia({ colorScheme: scheme })
+    await theme(scheme === 'light' ? 'Light' : 'Dark')
     await page.setViewportSize({ width, height })
     const overflow = await page.locator('body, dialog, dialog .body, .pull, .item')
       .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName))
@@ -32,7 +33,6 @@ async function shot(name) {
     await page.waitForTimeout(250)
     await page.screenshot({ path: `${shots}/${name}-${scheme}${width < 400 ? '-phone' : ''}.png` })
   }
-  await page.emulateMedia({ colorScheme: 'light' })
   await page.setViewportSize({ width: 1366, height: 900 })
 }
 async function handoff() {
