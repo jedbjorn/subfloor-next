@@ -402,7 +402,7 @@ def lead_tools(h, api, home, project):
 
     # REV is never offered the tools, and a call is declined.
     path = f"projects/{project['id']}"
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     try:
         _, row = turn("RESEARCH_REFUSED", role="REV")
     finally:
@@ -490,7 +490,7 @@ def claude_lead_tools(h, api, home, project):
 
     # REV gets the manual only; a research call from it stops the run.
     path = f"projects/{project['id']}"
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     try:
         started, row = turn("RESEARCH_REFUSED", role="REV", status="failed")
     finally:

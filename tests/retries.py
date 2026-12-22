@@ -13,7 +13,7 @@ def exercise(h, project, other, browser_port):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url + "/runs"
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
     def key():
         return str(uuid.uuid4())
 

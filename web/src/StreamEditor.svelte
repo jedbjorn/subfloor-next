@@ -24,7 +24,7 @@
     if (!proposal || !parent) return
     if (ws.stale) return ws.syncMessage
     const stream = ws.plan.streams.find(s => s.id === parent?.id)
-    if (ws.project!.mode !== 'team' || stream?.name !== parent.name || stream.purpose !== parent.purpose ||
+    if (ws.project!.mode === 'solo' || stream?.name !== parent.name || stream.purpose !== parent.purpose ||
       childStreams(parent.id).length || current.length !== cards.length ||
       cards.some(f => !current.some(c => c.id === f.id && c.revision === f.revision))) {
       return 'This proposal is out of date. Open the stream to see its current features.'

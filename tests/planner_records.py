@@ -12,7 +12,7 @@ def exercise(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs, docs = url + "/runs", url + "/docs"
-    request(url, {**project, "mode":"team"})
+    request(url, {**project, "mode":"small"})
     feature = request(url + "/features", {"title":"Calculator totals", "status":"next"})["id"]
     draft = {"kind":"spec", "title":"Addition draft", "body":"Original scope", "feature_id":feature}
     draft_id = request(docs, draft)["id"]

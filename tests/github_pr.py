@@ -354,7 +354,7 @@ def exercise(h, project, other):
     scenario(h, approved)
     verified = h.cli("pr", run["id"], "--check", "42")
     assert verified["receipt"]["ready"]
-    request(path, {**project, "mode": "team"})
+    request(path, {**project, "mode": "small"})
     for planner in [None, reviewer]:
         sprint = h.wait_for(request(path + "/runs", {**turn, "kind": "sprint", "planner": planner,
                                                      "prompt": "Correct addition\nREV_REPAIR"}), "verified")

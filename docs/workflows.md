@@ -269,7 +269,7 @@ Checks W21 W22 W06 W07 Q05
 
 ## Plan a Team sprint
 
-1. An admin can enable **Settings → General → Project → Team → Save changes**. Team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships.
+1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**. Confirm scope, acceptance criteria, **Linked scope** when present, dev target and role models. Review accepts up to eight linked active specs totaling 32 KiB.
 4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check automatic repair and the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.

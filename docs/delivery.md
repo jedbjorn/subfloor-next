@@ -16,7 +16,7 @@ For example, choose **Use Quality for quick and medium** and save. In an empty D
 | Quality | DEV implements, the server verifies and REV judges the evidence. A saved check is required. |
 | Live drive | Adds a real interaction to the checks and includes independent review and automatic repairs. |
 | Mixed helpers | Lets a compatible Codex lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
-| Team sprint | PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
+| Team sprint | Small or Large team. PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
 
 **Ask** stays read-only. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
 
@@ -29,7 +29,7 @@ From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember
 - **Ask** investigates read-only and answers in chat.
 - **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears as a mini-sprint on the board.
 - **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
-- **Full Sprint** uses PLN, DEV, REV and PLN again on success. Team mode enables this path. Choose **Start sprint** from Sprints, a feature card, or the DEV composer. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
+- **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card, or the DEV composer. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
 
 Enter scope and acceptance criteria in the sprint dialog, review the target and saved check, and select the lead presets for the roles. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** are selected by default. Live drive is optional. Turning off planner or independent review permits the lighter Team workflow. The launch dialog shows the authorized model-turn ceiling and time limit. Ordinary direct Build remains the one-turn route. Opting into independent review excludes a separate background-job wake.
 
@@ -435,7 +435,7 @@ The deck packer reads a supported built folder with local assets. For fonts from
 ./scripts/subfloor cli timing PROJECT_ID
 ```
 
-A full sprint needs Team mode. `--plan` includes independent review and planner stages. `--live-drive` includes independent review. Use `--review-provider`, `--review-workload`, `--review-model`, `--review-effort` or the corresponding `--plan-*` options to choose those roles, and the ordinary lead options for DEV. `--feature FEATURE_ID` links a new conversation to its saved scope. `--round` for steering is the intended one-based DEV candidate round (2 is the first repair). It is required for repairs when two are authorized. The web client also binds the stage in its live update request. Review the current stage before sending a CLI update. Save reports to a new file, as the CLI refuses to overwrite an existing file.
+A full sprint needs a Small or Large team (`sf team PROJECT small`). `--plan` includes independent review and planner stages. `--live-drive` includes independent review. Use `--review-provider`, `--review-workload`, `--review-model`, `--review-effort` or the corresponding `--plan-*` options to choose those roles, and the ordinary lead options for DEV. `--feature FEATURE_ID` links a new conversation to its saved scope. `--round` for steering is the intended one-based DEV candidate round (2 is the first repair). It is required for repairs when two are authorized. The web client also binds the stage in its live update request. Review the current stage before sending a CLI update. Save reports to a new file, as the CLI refuses to overwrite an existing file.
 
 For a split build, pass `--unit` with the active unit's original plan number. During repair use the repair round alone. Each unit has its own live input window.
 

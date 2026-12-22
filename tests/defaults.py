@@ -230,7 +230,7 @@ def exercise(h, project, fresh):
 
     # A full Team sprint still uses the saved feature, fresh role sessions
     # and normal bounds, even when its source chat has a manual lead.
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     configure(drive="echo Verified behavior")
     feature = api(path + "/features", dict(title="UNITS_CHAIN", criteria="Verify the total.", status="next"))["id"]
     big = route("big")

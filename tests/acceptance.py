@@ -452,7 +452,7 @@ def check_sprint_and_member(h, project, run):
     url = f"projects/{pid}"
     base = run["delivery"]["rounds"][-1]["base"]
     git(h.repo, "switch", "-q", "--detach", base)
-    ask(url, {**project, "mode": "team"})
+    ask(url, {**project, "mode": "small"})
     editor = {"provider": "codex", "workload": "medium"}
     reviewer = {"provider": "claude", "model": "sonnet", "workload": "medium"}
     body = {"kind": "sprint", "prompt": "Correct addition", "selection": editor, "reviewer": reviewer}

@@ -1735,6 +1735,10 @@ def exercise(root):
         import git_handoff_ui
         git_handoff_ui.exercise(sys.modules[__name__], project)
         return
+    if "--team" in sys.argv:
+        import team
+        team.exercise(sys.modules[__name__], project)
+        return
     if "--units" in sys.argv:
         import units
         units.exercise(sys.modules[__name__], project)
@@ -1856,7 +1860,7 @@ def exercise(root):
         return
     if '--thinking' in sys.argv:
         import drive
-        request(url, {**project, "mode": "team"})
+        request(url, {**project, "mode": "small"})
         target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
         request(url + "/environments", {"action": "configure", "id": target["id"],
                 "revision": target["settings_revision"], "activate": True, "packs": [],
@@ -1972,12 +1976,12 @@ def exercise(root):
     request(outputs["markdown"],status=410)
     print("✓ Isolated edit, Git patch, local verification, output authorization, seeking and expiry",flush=True)
 
-    request(url,{**project,"mode":"team","dev":"Remote VM"})
+    request(url,{**project,"mode":"small","dev":"Remote VM"})
     result=turn("sprint","Fix the calculator\nAcceptance criteria\n2+3=5")
     assert "remote dev" in wait_for(result,"blocked")["verification"]
-    request(url,{**project,"mode":"team","verify":"exit 7"})
+    request(url,{**project,"mode":"small","verify":"exit 7"})
     assert "7" in wait_for(turn("build","Build and check"),"failed")["verification"]
-    request(url,{**project,"mode":"team"})
+    request(url,{**project,"mode":"small"})
     wait_for(turn("sprint","Fix arithmetic\nAcceptance criteria\n2+3=5"),"verified")
     long=turn("ask","Long running")
     wait_for(long,"running")

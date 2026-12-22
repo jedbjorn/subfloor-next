@@ -6,7 +6,7 @@ import subprocess
 def exercise(h, project, fresh):
     api = h.request
     path = "projects/" + project["id"]
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     launch = api(path + "/features", {"title": "Line totals", "status": "next"})
     alternate = api("projects/" + fresh["id"] + "/features", {"title": "Different project", "status": "next"})
     assert launch["number"] == alternate["number"]

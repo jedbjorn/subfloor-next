@@ -22,7 +22,7 @@
   let pending = $derived(ws.pending[key])
   let issue = $derived.by(() => {
     if (ws.stale) return ws.syncMessage
-    if (ws.project!.mode !== 'team') return 'PLN requires a Team project.'
+    if (ws.project!.mode === 'solo') return 'PLN requires a Team project.'
     if (pending) return
     if (ws.project!.plan_revision !== revision || ws.route.stream !== stream.id)
       return 'The plan changed. Reopen this stream.'

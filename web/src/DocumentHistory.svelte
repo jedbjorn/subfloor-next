@@ -49,7 +49,7 @@
 {:else}
   <Dialog title="History" {close} drawer>
     <div class="fields">
-      {#if ws.project!.mode === 'team'}
+      {#if ws.project!.mode !== 'solo'}
         <Segmented label="Document history" fill bind:value={tab}
           options={[{ value: 'revisions', label: 'Saved revisions' }, { value: 'reviews', label: 'My reviews' }]}/>
       {/if}

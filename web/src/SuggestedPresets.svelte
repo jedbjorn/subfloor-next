@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { api, ApiError, message, roles, timestamp } from './api'
+  import { api, ApiError, message, allRoles, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { models, providers, workloads, type Lead, type Preset, type Workload } from './models.svelte'
   import { families, suggest, suggestedIds, type Choice } from './suggestedPresets'
@@ -23,7 +23,7 @@
   let error = $state('')
   let stale = $state(false)
   const keys = Object.keys(workloads) as Workload[]
-  let rows = $derived(roles('team').map(role => ({
+  let rows = $derived(allRoles.map(role => ({
     role, slots: keys.map(workload => {
       const current = preview.presets.find(p => p.workload === workload && p.role === role)
       return { kept: !!current, preset: current ?? suggest(role, workload, choice, ids, catalog, ws.data!.model) }

@@ -9,7 +9,7 @@ def exercise(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url+"/runs"
-    team = {**project, "mode":"team"}
+    team = {**project, "mode":"small"}
     request(url,team)
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}

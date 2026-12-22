@@ -1,0 +1,159 @@
+"""Solo, Small team and Large team from integration.py --team.
+
+Seats follow the mode, sprints need a team, a smaller team drains seats and
+lets their work finish, and an earlier Team project upgrades to a Small team.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+
+SOLO = [("DEV", 1, "open"), ("REV", 1, "open")]
+SMALL = [("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "open"), ("REV", 1, "open")]
+LARGE = [("PLN", 1, "open"), ("PLN", 2, "open")] + [("DEV", n, "open") for n in range(1, 5)] + \
+    [("REV", n, "open") for n in range(1, 4)]
+
+
+def exercise(h, project):
+    request, wait, sql = h.request, h.wait_for, h.sql
+    pid = project["id"]
+    path = f"projects/{pid}"
+    runs = path + "/runs"
+    team = path + "/team"
+    codex = {"provider": "codex", "workload": "medium"}
+    claude = {"provider": "claude", "workload": "medium", "model": "sonnet"}
+
+    def roster(expected_mode=None):
+        found = request(team)
+        if expected_mode:
+            assert found["mode"] == expected_mode, found
+        listed = next(p for p in request("state?project=" + pid)["projects"] if p["id"] == pid)
+        assert listed["mode"] == found["mode"] and listed["seats"] == found["seats"]
+        return [(s["role"], s["lane"], s["state"]) for s in found["seats"]]
+
+    def busy():
+        return [(s["role"], s["lane"]) for s in request(team)["seats"] if s["busy"]]
+
+    def lane(turn):
+        return sql(f"SELECT coalesce(lane::text,'') FROM conversations WHERE id='{turn['conversation_id']}'")
+
+    def running(turn):
+        return h.await_input(turn, lambda row: row["status"] == "running" and row["input_open"], timeout=20)
+
+    def finish(turn, **extra):
+        request(f"runs/{turn['id']}/steer", {**h.update("finish now"), **extra})
+
+    # Solo is what Solo was: one DEV seat and the REV seat for reviewed Builds.
+    assert roster("solo") == SOLO
+    _, body = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts"}, status=400, raw=True)
+    assert b"Sprints require Team mode." in body, body
+    request(runs, {"kind": "ask", "role": "PLN", "prompt": "Plan the totals"}, status=400)
+    request(path, {**project, "mode": "team"}, status=400)
+    request(team, {"mode": "medium"}, status=400)
+    # Only a project admin changes the team.
+    request(team, {"mode": "large"}, remote=h.USER, status=403)
+
+    # The project form and the team route set the same mode, and each mode fills its seats.
+    request(path, {**project, "mode": "small"})
+    assert roster("small") == SMALL
+    request(team, {"mode": "large"})
+    assert roster("large") == LARGE
+    # sf team shows and sets the mode. Shrinking with nothing running closes
+    # the lanes above the new count at once.
+    assert h.cli("team", pid) == request(team)
+    assert h.cli("team", pid, "small")["seats"] == request(team)["seats"]
+    assert roster("small") == SMALL
+    assert sql(f"SELECT string_agg(role||lane,',' ORDER BY role,lane) FROM project_seats "
+               f"WHERE project_id='{pid}' AND state='closed'") == "DEV3,DEV4,PLN2,REV2,REV3"
+    print("✓ Solo, Small team and Large team fill their seats; Solo still refuses sprints", flush=True)
+
+    # Two DEV chats at once take DEV 1 and DEV 2. One turn runs at a time, so the second queues.
+    first = request(runs, {"kind": "ask", "prompt": "Long running first look", "selection": codex})
+    running(first)
+    second = request(runs, {"kind": "ask", "prompt": "Long running second look", "selection": codex})
+    assert (lane(first), lane(second)) == ("1", "2")
+    assert sorted(busy()) == [("DEV", 1), ("DEV", 2)]
+    # Solo drains DEV 2 and lets its queued turn finish. PLN 1 has nothing on it and closes.
+    assert request(team, {"mode": "solo"})["mode"] == "solo"
+    assert roster("solo") == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    # A draining seat takes no new turns: a third chat queues on DEV 1.
+    third = request(runs, {"kind": "ask", "prompt": "Which file adds the numbers?", "selection": codex})
+    assert lane(third) == "1"
+    finish(first)
+    assert wait(first, "complete")["status"] == "complete"
+    running(second)
+    assert roster() == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    finish(second)
+    wait(second, "complete")
+    wait(third, "complete")
+    assert roster() == SOLO
+    threads = {t["id"]: t for t in request("state?project=" + pid)["conversations"]}
+    assert threads[second["conversation_id"]]["lane"] == 2 and threads[first["conversation_id"]]["lane"] == 1
+    print("✓ Solo drained DEV 2: its queued turn ran and finished, then the seat closed; chats kept", flush=True)
+
+    # Sprints run in Small and Large. A switch to Solo mid-sprint drains PLN 1 and the sprint concludes.
+    request(team, {"mode": "small"})
+    sprint = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts\nREV_HOLD_DEV",
+                            "selection": codex, "planner": claude, "reviewer": claude})
+    h.await_input(sprint, lambda row: row["input_open"] and row["delivery"].get("stage") == "development",
+                  timeout=30)
+    assert {("PLN", 1), ("REV", 1)} <= set(busy()) and lane(sprint) == "1"
+    request(team, {"mode": "solo"})
+    assert roster("solo") == [("PLN", 1, "draining")] + SOLO
+    finish(sprint, stage="development")
+    done = wait(sprint, "verified", timeout=60)
+    assert done["delivery"]["stage"] == "concluded" and done["delivery"]["rounds"][-1]["verdict"] == "approved"
+    assert roster() == SOLO
+    request(team, {"mode": "large"})
+    big = request(runs, {"kind": "sprint", "prompt": "Add the two invoice amounts", "selection": codex})
+    assert wait(big, "verified", timeout=60)["kind"] == "sprint"
+    print("✓ Sprints run in Small and Large; Solo mid-sprint drained PLN 1 and the sprint concluded", flush=True)
+
+    # The browser: the three choices with their counts, a switch down with work running,
+    # the roster with a draining seat and chats labelled DEV 1 and DEV 2.
+    request(team, {"mode": "small"})
+    busy_turn = request(runs, {"kind": "ask", "prompt": "Long running export check", "selection": codex})
+    running(busy_turn)
+    queued = request(runs, {"kind": "ask", "prompt": "Long running import check", "selection": codex})
+    assert (lane(busy_turn), lane(queued)) == ("1", "2")
+    fixture = {"project": pid, "first": busy_turn["conversation_id"], "second": queued["conversation_id"]}
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--team", json.dumps(fixture)], check=True)
+    assert roster("solo") == [("DEV", 1, "open"), ("DEV", 2, "draining"), ("REV", 1, "open")]
+    finish(busy_turn)
+    wait(busy_turn, "complete")
+    running(queued)
+    finish(queued)
+    wait(queued, "complete")
+    assert roster() == SOLO
+    print("✓ Browser switch to Solo drained DEV 2 without cancelling its turn", flush=True)
+
+    # An earlier Team project upgrades to a Small team with PLN 1, DEV 2 and REV 1.
+    # Replay migration 0065 over the earlier schema in this private cluster.
+    request(team, {"mode": "large"})
+    chats = sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'")
+    h.stop()
+    migrations = Path(os.environ.get("SF_TEST_MIGRATIONS", "migrations"))
+    sql("""
+        BEGIN;
+        SET CONSTRAINTS ALL IMMEDIATE;
+        DROP TRIGGER team_roster ON projects;
+        DROP TRIGGER release_seats ON runs;
+        DROP FUNCTION team_roster(),release_seats(),resize_team(uuid),choose_seat(uuid),
+            team_seats(uuid),close_drained_seats(uuid);
+        DROP VIEW seat_work;
+        DROP FUNCTION team_size(text,text);
+        DROP TABLE project_seats;
+        ALTER TABLE conversations DROP COLUMN lane;
+        DROP TRIGGER disarm_event_environment ON projects;
+        CREATE TRIGGER disarm_event_environment AFTER UPDATE OF environment_revision,mode ON projects
+            FOR EACH ROW WHEN ((OLD.environment_revision,OLD.mode)<>(NEW.environment_revision,NEW.mode))
+            EXECUTE FUNCTION disarm_maintenance_events();
+        ALTER TABLE projects DROP CONSTRAINT projects_mode_check;
+        UPDATE projects SET mode=CASE WHEN mode='solo' THEN 'solo' ELSE 'team' END;
+        ALTER TABLE projects ADD CONSTRAINT projects_mode_check CHECK (mode IN ('solo','team'));
+    """ + (migrations / "0065_team.sql").read_text() + "COMMIT;")
+    h.launch()
+    assert roster("small") == SMALL
+    assert sql(f"SELECT count(*) FROM conversations WHERE project_id='{pid}'") == chats
+    assert sql("SELECT count(*) FROM project_seats WHERE state<>'open'") == "0"
+    print("✓ An earlier Team project upgraded to a Small team with PLN 1, DEV 2 and REV 1", flush=True)

@@ -104,7 +104,7 @@ struct Stored {
 async fn owned(db: &mut PgConnection, pid: Uuid, login: &str, run: Uuid) -> sqlx::Result<Stored> {
     sqlx::query_as(
         "SELECT s.stream_id,s.number,s.snapshot,CASE WHEN r.status='complete' THEN s.children END AS children,
-            p.mode<>'team' OR s.snapshot IS DISTINCT FROM stream_split_snapshot(p.id,s.stream_id) AS stale
+            p.mode='solo' OR s.snapshot IS DISTINCT FROM stream_split_snapshot(p.id,s.stream_id) AS stale
          FROM stream_splits s JOIN runs r ON r.id=s.run_id
          JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
          JOIN members m ON m.project_id=p.id AND m.login=c.owner_login

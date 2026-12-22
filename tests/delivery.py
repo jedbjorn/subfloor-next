@@ -11,7 +11,7 @@ def exercise(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url + "/runs"
-    team = {**project, "mode":"team"}
+    team = {**project, "mode":"small"}
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
     body = {"kind":"sprint","prompt":"Fix arithmetic. Include negative numbers.",
@@ -374,7 +374,7 @@ def exercise_roles(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url+"/runs"
-    team = {**project, "mode":"team"}
+    team = {**project, "mode":"small"}
     request(url,team)
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}

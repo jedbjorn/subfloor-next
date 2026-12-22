@@ -53,7 +53,7 @@ export function sprintScope(command: SprintCommand, plan: Plan, project: Project
     if (!feature) return matches.length ? 'Several features share this title. Choose a number.'
       : 'No matching feature in ' + project.name + '. Use a Roadmap number or exact title.'
     if (!Number.isSafeInteger(feature.number) || feature.number < 1) return 'Refresh the Roadmap to check the feature number.'
-    if (project.mode !== 'team') return 'Full sprints need Team mode. Check project settings.'
+    if (project.mode === 'solo') return 'Full sprints need Team mode. Check project settings.'
     if (occupied) return 'A sprint is already underway for this feature.'
     if (feature.status === 'retired' || feature.status === 'shipped') return 'This feature is ' + feature.status + '. Check its Roadmap status.'
     const blocker = feature.blockers.find(id => plan.features.find(f => f.id === id)?.status !== 'shipped')

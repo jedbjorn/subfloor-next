@@ -7,7 +7,7 @@ import subprocess
 
 def exercise(h, project, fresh):
     pid, other = project["id"], fresh["id"]
-    h.request("projects/" + pid, {**project, "mode": "team"})
+    h.request("projects/" + pid, {**project, "mode": "small"})
     h.request("projects/" + other, {**fresh, "name": "Invoices"})
     profile = Path(h.request("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()

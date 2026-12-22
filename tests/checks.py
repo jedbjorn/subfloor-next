@@ -73,7 +73,7 @@ def exercise(h, project, fresh):
     del legacy["named_checks"]
     api(env, legacy, status=409)
     api(path, {**project, "verify": ""}, status=400)
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     guest = api("state?project=" + pid, remote=h.USER)
     assert guest["projects"][0]["check_labels"] == ["Extra A"]
     assert "HIDDEN_SCRIPT" not in json.dumps(guest)

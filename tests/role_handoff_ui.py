@@ -7,7 +7,7 @@ import uuid
 def check(h, project, fresh):
     api, sql = h.request, h.sql
     pid, other = project["id"], fresh["id"]
-    api("projects/" + pid, {**project, "mode": "team"})
+    api("projects/" + pid, {**project, "mode": "small"})
     api("projects/" + other, {**fresh, "name": "Invoice export"})
 
     def chat(title, role, prompt, answer, project_id=pid, login="local"):

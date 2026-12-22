@@ -51,8 +51,8 @@ def exercise(h, project, fresh):
     doc = api(url + "/docs", {"feature_id": b, "title": "Design", "kind": "doc", "body": "PRIVATE_DOC"})
     api(url + "/decisions", {"body": "UNRELATED_DECISION"})
     api(runs, launch(sid), status=400)  # Solo
-    api(url, {**project, "mode": "team"})
-    api(other, {**fresh, "mode": "team"})
+    api(url, {**project, "mode": "small"})
+    api(other, {**fresh, "mode": "small"})
     api(runs, launch(outsider), status=400)
     api(runs, launch(manual), status=409)
     api(other + "/runs", launch(sid), status=404)
@@ -134,7 +134,7 @@ def exercise(h, project, fresh):
     api(url, {**project, "mode": "solo"})
     assert api(detail(turn))["stale"]
     api(split, move, status=409)
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     assert not api(detail(turn))["stale"]
     # A follow-up may repeat exactly the same data but can never create a draft.
     ordinary = {"role": "PLN", "kind": "ask", "prompt": "repeat context\n" + answer(children)}
@@ -224,7 +224,7 @@ def native(h, root):
     api = h.request
     project = api("projects", {"name": "Example", "path": str(root), "verify": h.CHECK})
     url = "projects/" + project["id"]
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     (root / "AGENTS.md").write_text("UNRELATED_PROJECT_INSTRUCTIONS")
     sid = api(url + "/streams", {"name": "Core Platform"})["id"]
     children = []

@@ -213,7 +213,7 @@ def check(request, sql, wait, during, root, user, cli):
     resumed = wait(launch("DEV_CONTEXT require resume", selection=claude, reviewer=codex,
                           conversation_id=mini["conversation_id"]), "verified")
     assert resumed["context_stats"]["resumed"]
-    request(url, {**project, "mode":"team"})
+    request(url, {**project, "mode":"small"})
     advice = wait(launch("repeat context", kind="ask", role="PLN"), "complete")
     assert "AI execution minutes or hours" in advice["answer"] and "human working days" in advice["answer"]
     assert "human staffing separately when requested" in advice["answer"]

@@ -104,8 +104,8 @@ def check(h, project, fresh):
     first = launch(spec, selection={"workload": "medium"})
     request(runs, first, status=400)  # Solo
     assert request(review_list) == {"revision": 1, "reviews": []}
-    request(url, {**project, "mode": "team"})
-    request(other, {**fresh, "mode": "team"})
+    request(url, {**project, "mode": "small"})
+    request(other, {**fresh, "mode": "small"})
     request(other + "/runs", first, status=409)
     request(other + "/runs", first, remote=h.USER, status=404)
     request(other + f"/docs/{spec}/reviews", status=404)

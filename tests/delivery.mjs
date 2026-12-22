@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue } from './model_field.mjs'
 
-// Runs after the linked calculator spec and the Team project have been set up.
+// Runs after the linked calculator spec and the Small team project have been set up.
 // All model activity here is handled by fixture-codex and fixture-claude.
 export async function delivery(page, browser, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -204,7 +204,7 @@ export async function delivery(page, browser, shot) {
     const state = await (await page.request.get(url.origin + '/api/state?project=' + projectId)).json()
     const target = state.projects.find(p => p.id === projectId)
     const edit = (verify, environment_revision) => page.request.post(url.origin + '/api/projects/' + target.id,
-      { data: { name: target.name, dev: target.dev, mode: 'team', target_id: target.machine_id, verify, environment_revision } })
+      { data: { name: target.name, dev: target.dev, mode: 'small', target_id: target.machine_id, verify, environment_revision } })
     await button('Start sprint').click()
     await scope.fill('Prepare a new addition test')
     await criteria.fill('Support positive and negative inputs.')
