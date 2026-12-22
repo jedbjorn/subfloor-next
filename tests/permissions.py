@@ -1,17 +1,50 @@
 """Command access (src/commands.rs) on the three fixture harnesses: each mode
 launches with its settings, a stopped command becomes a Check in question
-whose Allow and Deny do the right thing, Ask stays read-only, the mask holds
-in Full access, a project follows or overrides the server default, YOLO work
-(the test seam) forces Full access, and a mode change hands a native session
-off once."""
+whose Allow and Deny do the right thing, a command stopped while the person
+is away waits in Check in and Allow there finishes the work in the same
+session, Ask and review stay read-only, the mask holds in Full access while
+SSH stays usable through the agent, a project follows or overrides the
+server default, a YOLO mini-sprint runs its DEV step with Full access, a
+chat keeps its native session across Ask and Build, and OpenCode in Full
+access reaches the web only through the egress proxy."""
+import atexit
 import json
+import os
 from pathlib import Path
+import signal
+import socket
+import subprocess
+import tempfile
 import time
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
 OPENCODE = {"provider": "opencode", "workload": "quick", "model": "demo/office-8107"}
 
+
+def ssh_setup(env, home):
+    """A throwaway key, SSH config and agent in the disposable test home,
+    with the agent socket in a runtime folder the mask hides (so the run
+    sees it only because the mask binds that one socket back)."""
+    assert home.parent == Path(tempfile.gettempdir()) and home.name.startswith("subfloor-"), home
+    ssh = home / ".ssh"
+    ssh.mkdir(mode=0o700)
+    key = ssh / "id_ed25519"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "fixture-key", "-f", str(key)],
+                   check=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
+    (ssh / "config").write_text("Host fixture\n  HostName 127.0.0.1\n")
+    (ssh / "known_hosts").write_text("127.0.0.1 " + (ssh / "id_ed25519.pub").read_text().split(" ", 2)[1] + "\n")
+    runtime = home / "runtime"
+    runtime.mkdir(mode=0o700)
+    (runtime / "other").write_text("runtime only")
+    sock = runtime / "agent.sock"
+    out = subprocess.run(["ssh-agent", "-s", "-a", str(sock)], check=True, capture_output=True, text=True,
+                         env={"HOME": str(home), "PATH": "/usr/bin:/bin"}).stdout
+    pid = int(out.split("SSH_AGENT_PID=", 1)[1].split(";", 1)[0])
+    atexit.register(lambda: os.kill(pid, signal.SIGTERM))
+    subprocess.run(["ssh-add", "-q", str(key)], check=True, capture_output=True,
+                   env={"HOME": str(home), "PATH": "/usr/bin:/bin", "SSH_AUTH_SOCK": str(sock)})
+    env.update(SSH_AUTH_SOCK=str(sock), XDG_RUNTIME_DIR=str(runtime))
 
 def check(h, project, fresh):
     api, wait = h.request, h.wait_for
@@ -20,7 +53,6 @@ def check(h, project, fresh):
     home = Path(h.env["HOME"])
     # The suite plants sample credential files under HOME: only ever the
     # disposable temporary home integration.py made for isolated suites.
-    import tempfile
     assert home.parent == Path(tempfile.gettempdir()) and home.name.startswith("subfloor-"), home
     claude_log = Path(h.env["CLAUDE_CONFIG_DIR"]) / "permissions.log"
     codex_log = Path(h.env["CODEX_HOME"]) / "permissions.log"
@@ -42,6 +74,19 @@ def check(h, project, fresh):
     def last(log):
         return json.loads(log.read_text().splitlines()[-1])
 
+    def since(log, mark):
+        return [json.loads(line) for line in log.read_text().splitlines()[mark:]]
+
+    def lines(log):
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = probe.getsockname()[1]
+    ssh_marker = f"PERM_SSH {home} {closed} {int(os.path.isdir('/var/run/tailscale'))}"
+    ssh_expected = (" SSH agent lists the key, key hidden, public key read, config read, known_hosts read, "
+                    "ssh reached loopback, tailscale folder as on the host.")
+
     def question(turn, text):
         until = time.monotonic() + 20
         while time.monotonic() < until:
@@ -53,7 +98,8 @@ def check(h, project, fresh):
                     assert field["custom"] is False and field["max"] == 1
                     return batch
             time.sleep(.1)
-        raise AssertionError(f"no question for {turn}")
+        row = next(r for r in api("state?conversation=" + turn["conversation_id"])["runs"] if r["id"] == turn["id"])
+        raise AssertionError(f"no question for {turn}: {row['status']} {row['progress']} {row['answer']}")
 
     def answer(turn, batch, allow):
         api(f"runs/{turn['id']}/questions/{batch['id']}",
@@ -90,7 +136,36 @@ def check(h, project, fresh):
         answer(turn, batch, allow)
         row = wait(turn, "verified", timeout=60)
         assert row["answer"].endswith(" Edited after approval." if allow else " Edit refused."), row["answer"]
-    print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in", flush=True)
+    row = wait(launch("Correct addition " + ssh_marker, CLAUDE), "verified", timeout=60)
+    assert row["answer"].endswith(ssh_expected), row["answer"]
+    print("✓ Claude Code Approve for me: auto mode, stopped commands and held prompts asked in Check in, "
+          "SSH signs through the agent while the key file reads as empty", flush=True)
+
+    # ---- The person is away: the question expires, the agent finishes what
+    # it can without the command, and the turn waits in Check in naming it
+    # with no expiry. Allow there resumes the same session to run it; Deny
+    # closes it.
+    stopped = "Claude Code wants to run: git push --force origin main (Untrusted content)"
+    for allow in (True, False):
+        turn = launch("Correct addition PERM_STOPPED", CLAUDE)
+        question(turn, stopped)
+        row = wait(turn, "blocked", timeout=90)
+        assert row["question"] == stopped and row["answer"].endswith(" Finished without the push."), row
+        item = next(i for i in api("check-in")["questions"] if i["id"] == turn["id"])
+        assert item["command"] is True and item["question"] == stopped and "expires_ms" not in item, item
+        assert not api("questions")
+        if allow:
+            follow = api(f"runs/{turn['id']}/command", {"allow": True})
+            assert follow["conversation_id"] == turn["conversation_id"]
+            done = wait(follow, "verified", timeout=60)
+            assert done["answer"].endswith(" Pushed after the person allowed it in Check in."), done["answer"]
+            assert last(claude_log)["mode"] == "auto"
+        else:
+            assert api(f"runs/{turn['id']}/command", {"allow": False}) == {"ok": True}
+        assert all(i["id"] != turn["id"] for i in api("check-in")["questions"])
+        api(f"runs/{turn['id']}/command", {"allow": True}, status=409)
+    print("✓ Away overnight: the agent finished without the command, the turn waits in Check in with no "
+          "expiry, Allow resumed the same session to run it, Deny closed it", flush=True)
 
     # ---- Approve for me on Codex: workspace-write, approvals on request
     # through the auto reviewer; a request that reaches the host is asked.
@@ -121,36 +196,42 @@ def check(h, project, fresh):
     ssh = home / ".ssh"
     gh = home / ".config" / "gh"
     planted = {ssh / "id_fixture": "ssh-" + "fixture-private", gh / "hosts.yml": "oauth_" + "token: fixture",
-               home / ".netrc": "machine example.test password " + "fixture", home / "visible.txt": "plain"}
+               home / ".netrc": "machine example.test password " + "fixture",
+               home / ".pypirc": "[pypi]\npassword = " + "fixture",
+               home / ".aws" / "credentials": "aws_secret_access_key = " + "fixture",
+               home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain"}
     for path, text in planted.items():
         assert not path.exists(), path  # never overwrite anything
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_text(text)
     key = next(Path(h.state).rglob("vault.key"))
-    masked = [ssh / "id_fixture", gh / "hosts.yml", home / ".netrc", key]
-    marker = "PERM_MASK " + " ".join(map(str, masked + [home / "visible.txt"])) + " PERM_END"
-    expected = " Mask " + " ".join(f"{p}=hidden" for p in masked) + f" {home / 'visible.txt'}=SEEN:plain."
+    masked = [ssh / "id_fixture", ssh / "id_ed25519", gh / "hosts.yml", home / ".netrc", home / ".pypirc",
+              home / ".aws" / "credentials", home / "runtime" / "other", key]
+    # Deliberately visible: builds need them (a read-only registry token at most).
+    shown = {home / ".npmrc": "registry=https://registry.example.test/", home / "visible.txt": "plain",
+             ssh / "config": "Host fixture\n  HostName 127.0.0.1"}
+    marker = "PERM_MASK " + " ".join(map(str, masked + list(shown))) + " PERM_END"
+    expected = " Mask " + " ".join([f"{p}=hidden" for p in masked] + [f"{p}=SEEN:{t}" for p, t in shown.items()]) + "."
 
     seen = {}
 
-    def full_access(source):
-        row = wait(launch("Correct addition " + marker, CLAUDE), "verified", timeout=60)
-        seen[source] = row["conversation_id"]
-        assert row["commands"] == {"mode": "full", "source": source}, row["commands"]
-        assert row["answer"].endswith(expected), row["answer"]
-        logged = last(claude_log)
-        assert logged["mode"] == "dontAsk" and logged["allow"] == ["Bash", "Edit", "Write"], logged
-        assert "Bash" in logged["tools"].split(","), logged
-        row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
-        assert row["answer"].endswith(expected), row["answer"]
-        assert last(codex_log) == {"harness": "codex", "approval": "never", "sandbox": "danger-full-access",
-                                   "reviewer": None}
-        row = wait(launch("Correct addition PERM_POSTURE", OPENCODE), "verified", timeout=60)
-        assert "Posture full." in row["answer"], row["answer"]
-
     choose("full")
-    full_access("project")
-    print("✓ Full access on all three harnesses: no approvals or harness sandbox, credential mask holds", flush=True)
+    row = wait(launch("Correct addition " + marker, CLAUDE), "verified", timeout=60)
+    assert row["commands"] == {"mode": "full", "source": "project"}, row["commands"]
+    assert row["answer"].endswith(expected), row["answer"]
+    logged = last(claude_log)
+    assert logged["mode"] == "dontAsk" and logged["allow"] == ["Bash", "Edit", "Write"], logged
+    assert "Bash" in logged["tools"].split(","), logged
+    row = wait(launch("Correct addition " + ssh_marker, CLAUDE), "verified", timeout=60)
+    assert row["answer"].endswith(ssh_expected), row["answer"]
+    row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
+    assert row["answer"].endswith(expected), row["answer"]
+    assert last(codex_log) == {"harness": "codex", "approval": "never", "sandbox": "danger-full-access",
+                               "reviewer": None}
+    row = wait(launch(f"Correct addition PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE), "verified", timeout=60)
+    assert " Posture full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+    print("✓ Full access on all three harnesses: no approvals or harness sandbox, credential mask holds, "
+          "SSH through the agent, OpenCode on the web through the egress proxy only", flush=True)
 
     # ---- Ask stays read-only in both modes, on every harness.
     row = wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
@@ -160,8 +241,8 @@ def check(h, project, fresh):
     assert not {"Bash", "Edit", "Write"} & set(logged["tools"].split(",")), logged
     wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
     assert last(codex_log)["sandbox"] == "read-only" and last(codex_log)["approval"] == "never"
-    row = wait(launch("Ask about sums PERM_POSTURE", OPENCODE, kind="ask"), "complete")
-    assert "Posture readonly." in row["answer"], row["answer"]
+    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE, kind="ask"), "complete")
+    assert " Posture readonly. No egress. No direct network." in row["answer"], row["answer"]
     print("✓ Ask turns stay read-only with Full access on all three harnesses", flush=True)
 
     # ---- The project follows the server default until it chooses.
@@ -178,14 +259,37 @@ def check(h, project, fresh):
     choose(None)
     print("✓ A project follows the server default, and its own choice overrides it", flush=True)
 
-    # ---- YOLO work forces Full access whatever the project says (test seam
-    # for the per-sprint YOLO flag), and the mask still holds.
+    # ---- A YOLO mini-sprint in a project on Approve for me: its DEV step
+    # runs with Full access on each harness, review stays read-only, the
+    # mask holds; the same project's ordinary Build stays on Approve for me.
     choose("approve")
-    (Path(h.env["SF_TEST_YOLO"])).write_text(pid + "\n")
-    full_access("yolo")
-    Path(h.env["SF_TEST_YOLO"]).write_text("")
+    seen = {}
+
+    for dev, reviewer in ((CLAUDE, CODEX), (CODEX, CLAUDE), (OPENCODE, CODEX)):
+        marks = lines(claude_log), lines(codex_log)
+        prompt = "Correct addition " + (marker if dev is not OPENCODE else f"PERM_POSTURE PERM_EGRESS {h.port}")
+        row = wait(api(url + "/runs", {"kind": "build", "prompt": prompt, "selection": dev, "reviewer": reviewer,
+                                       "repairs": 1, "yolo": True}), "verified", timeout=120)
+        assert row["delivery"]["yolo"] is True and row["commands"] == {"mode": "full", "source": "yolo"}, row
+        seen.setdefault("yolo", row["conversation_id"])
+        claude_runs, codex_runs = since(claude_log, marks[0]), since(codex_log, marks[1])
+        assert not [r for r in claude_runs if r["mode"] == "auto"], claude_runs
+        assert not [r for r in codex_runs if r["approval"] == "on-request"], codex_runs
+        if dev is CLAUDE:
+            assert expected in row["answer"], row["answer"]
+            assert [r["allow"] for r in claude_runs if "Bash" in r["tools"].split(",")] == [["Bash", "Edit", "Write"]]
+        elif dev is CODEX:
+            assert expected in row["answer"], row["answer"]
+            assert [r["sandbox"] for r in codex_runs if r["sandbox"] != "restricted"] == ["danger-full-access"], codex_runs
+        else:
+            assert " Posture full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+        # Review: Claude Code without the shell, Codex in its restricted inspection profile.
+        assert all("Bash" not in r["tools"].split(",") for r in claude_runs if r["allow"] == []), claude_runs
+    row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
+    assert row["commands"] == {"mode": "approve", "source": "project"} and last(claude_log)["mode"] == "auto"
     choose(None)
-    print("✓ YOLO work runs with Full access on all three harnesses, credentials still hidden", flush=True)
+    print("✓ A YOLO mini-sprint on an Approve for me project ran DEV with Full access on all three harnesses, "
+          "review read-only, mask held; the project's own Build stayed on Approve for me", flush=True)
 
     # ---- Native sessions: same mode resumes; a mode change hands off once.
     first = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
@@ -194,13 +298,29 @@ def check(h, project, fresh):
     choose("full")
     wait(launch("Correct addition require fresh", CLAUDE, conversation_id=cid), "verified", timeout=60)
     wait(launch("Correct addition require resume", CLAUDE, conversation_id=cid), "verified", timeout=60)
-    ask = wait(launch("Ask about sums", CLAUDE, kind="ask", conversation_id=cid), "complete")
+    ask = wait(launch("Ask about sums require fresh", CLAUDE, kind="ask", conversation_id=cid), "complete")
     assert ask["commands"]["mode"] == "full"
     choose(None)
-    print("✓ Same-mode turns resume the native session; a mode change hands it off once", flush=True)
+    # On every harness: turns of the same kind resume the chat's native
+    # session though the shell and sandbox are set per turn. Ask and Build
+    # differ in their fixed instructions ("Task type"), so a switch between
+    # them starts a fresh session with the chat's history, as before.
+    for lead in (CLAUDE, CODEX, OPENCODE):
+        first = wait(launch("Correct addition", lead), "verified", timeout=60)
+        cid = first["conversation_id"]
+        wait(launch("Correct addition require resume", lead, conversation_id=cid), "verified", timeout=60)
+        wait(launch("Ask about sums require fresh", lead, kind="ask", conversation_id=cid), "complete")
+        wait(launch("Ask about sums require resume", lead, kind="ask", conversation_id=cid), "complete")
+        wait(launch("Correct addition require fresh", lead, conversation_id=cid), "verified", timeout=60)
+    print("✓ Same-kind turns resume the native session on all three harnesses with the shell set per turn; "
+          "an Ask/Build switch or a mode change starts a fresh one", flush=True)
 
     # The browser: the Commands control, the server default and the run detail.
-    import subprocess
-    fixture = {"project": pid, "conversation": seen["yolo"]}
+    # A command left waiting in Check in for the browser to Deny.
+    waiting = launch("Correct addition PERM_STOPPED", CLAUDE)
+    question(waiting, stopped)
+    wait(waiting, "blocked", timeout=90)
+    fixture = {"project": pid, "conversation": seen["yolo"], "waiting": waiting["id"], "stopped": stopped}
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--permissions", json.dumps(fixture)], check=True)
     assert current()["commands"] is None and api("state")["commands_default"] == "approve"
+    assert all(i["id"] != waiting["id"] for i in api("check-in")["questions"])

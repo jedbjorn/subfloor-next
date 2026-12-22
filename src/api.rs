@@ -692,6 +692,36 @@ pub async fn submit(
 }
 
 impl Turn {
+    /// A follow-up in the same chat that keeps the previous turn's lead.
+    pub(crate) fn follow_up(
+        conversation: Uuid,
+        kind: String,
+        prompt: String,
+        selection: crate::models::Selection,
+    ) -> Self {
+        Self {
+            conversation_id: Some(conversation),
+            kind,
+            selection: Some(selection),
+            reviewer: None,
+            repairs: None,
+            live_drive: false,
+            maintenance_base: None,
+            bot_pr: None,
+            ..Self::maintenance(
+                prompt,
+                crate::models::Lead {
+                    provider: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                String::new(),
+                false,
+                None,
+            )
+        }
+    }
+
     pub(crate) fn maintenance(
         prompt: String,
         lead: crate::models::Lead,

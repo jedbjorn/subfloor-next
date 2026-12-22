@@ -2214,8 +2214,9 @@ if __name__=="__main__":
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
         if "--permissions" in sys.argv:
-            # The YOLO test seam (src/commands.rs): projects listed here run with Full access.
-            env["SF_TEST_YOLO"]=str(Path(tmp)/"test-yolo")
+            # A throwaway SSH key and agent in the disposable home only.
+            import permissions
+            permissions.ssh_setup(env, Path(tmp))
         if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")

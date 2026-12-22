@@ -2,9 +2,11 @@
 //! sandbox or a permission rule), the host puts it to the person as a
 //! question on the run in Check in: what wants to run, Allow or Deny. The
 //! harness decides what is risky; this host never classifies commands.
-//! The question shares the run's question channel and its wait budget, so an
-//! unanswered one ends like any other expired question: the run stops as
-//! blocked with the question in Check in, and nothing runs.
+//! The question shares the run's question channel and its wait budget. An
+//! unanswered one denies: the agent finishes what it can without the
+//! command, the turn ends blocked with the question in Check in (no
+//! expiry, work kept in the checkout), and Allow there starts a follow-up in
+//! the same chat that runs it (`commands::decide`).
 use super::Job;
 use crate::{commands::Mode, questions};
 use anyhow::Result;

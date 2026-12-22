@@ -81,6 +81,21 @@
     }
   }
 
+  // Allow starts a follow-up in the same chat that runs the command and
+  // finishes; Deny closes the question.
+  async function decide(id: string, allow: boolean) {
+    failure = ''
+    saving = id
+    try {
+      await api('/runs/' + id + '/command', { allow }, AbortSignal.timeout(15000))
+    } catch (e) {
+      failure = message(e)
+    } finally {
+      await ws.refresh()
+      saving = ''
+    }
+  }
+
   async function setAside(id: string) {
     failure = ''
     saving = id
@@ -186,6 +201,10 @@
               {const seconds = $derived(Math.ceil((item.expires_ms - now()) / 1000))}
               <button class="link open" onclick={() => visit(item)}>{seconds > 0 ? 'Answer in chat' : 'Open chat'} <ArrowRight size={14}/></button>
               <QuestionTime {seconds}/>
+            {:else if item.command}
+              <button class="link open" disabled={!!saving} onclick={() => decide(item.id, true)}>Allow</button>
+              <button class="link" disabled={!!saving} onclick={() => decide(item.id, false)}>Deny</button>
+              <button class="link" onclick={() => visit(item)}>Open chat</button>
             {:else if item.question}
               {#if !item.escalation && !item.limit}<button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>{/if}
               {#if item.kind !== 'ask'}

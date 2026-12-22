@@ -45,9 +45,8 @@ const UNDECLARED: usize = 10;
 /// Whether this run, an envelope or one of its steps, is YOLO work. False
 /// for everything else. Read from the record, so a restart sees it too.
 ///
-/// JOIN (harness command access): the resolver of the project's command
-/// access ("Approve for me" / "Full access") takes `force_full` from this.
-#[allow(dead_code)]
+/// Harness command access: `jobs::execute` passes this to
+/// `commands::effective` as `force_full`, so YOLO work runs with Full access.
 pub(crate) async fn active<'e>(db: impl sqlx::PgExecutor<'e>, run: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT coalesce((e.delivery->>'yolo')::boolean,false) FROM runs r

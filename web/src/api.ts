@@ -78,6 +78,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   limit?: LimitPause
   /** The role message that woke this turn, when it now needs the person. */
   role_message?: { from_role: string; kind: MessageKind; subject: string }
+  /** A command stopped while the person was away: Allow or Deny it here. */
+  command?: true
 }
 
 /** A step paused at a provider's usage limit. Nothing failed. */

@@ -484,6 +484,7 @@ pub(super) async fn invoke(
             cwd,
             "CLAUDE_CONFIG_DIR",
             job.profile.as_deref(),
+            false,
         )?;
         cmd.env("XDG_RUNTIME_DIR", runtime.path())
             .env("TMPDIR", scratch.path())

@@ -64,8 +64,9 @@ impl<R: AsyncRead + Unpin> Events<R> {
 
 pub(crate) use super::scratch::create as scratch;
 
-// Providers use their existing CLI login. Never forward DB, API key, SSH
-// agent or deployment environment variables to either installation.
+// Providers use their existing CLI login. Never forward DB, API key or
+// deployment environment variables to either installation. The owner's
+// harness gets only the SSH agent socket's path (`harness`).
 pub(crate) fn provider(
     executable: &Path,
     cwd: &Path,
@@ -101,9 +102,19 @@ pub(crate) fn harness(
     cwd: &Path,
     config_dir: &str,
     profile: Option<&Path>,
+    shell: bool,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
-    cmd.args(super::confine::wrap(cwd, profile)).arg(executable);
+    // The owner's SSH agent, for a turn with a shell: usable for signing,
+    // its keys never readable.
+    let agent = (shell && profile.is_none())
+        .then(super::confine::ssh_agent)
+        .flatten();
+    if let Some(socket) = &agent {
+        cmd.env("SSH_AUTH_SOCK", socket);
+    }
+    cmd.args(super::confine::wrap(cwd, profile, agent))
+        .arg(executable);
     Ok(cmd)
 }
 

@@ -386,7 +386,12 @@ assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.e
 assert option("--output-format") == "stream-json"
 assert json.loads(option("--settings"))["disableAllHooks"]
 assert not set(os.environ).intersection({
-    "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
+    "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
+# Only an editing turn of the owner gets the SSH agent's socket, never a key.
+if "SSH_AUTH_SOCK" in os.environ:
+    import stat
+    assert stat.S_ISSOCK(os.stat(os.environ["SSH_AUTH_SOCK"]).st_mode)
+    assert "Bash" in option("--tools").split(","), option("--tools")
 assert option("--input-format") == "stream-json" and "--replay-user-messages" in args
 first = sys.stdin.readline()
 # Lines the CLI read while it waited for one control response.
@@ -727,6 +732,12 @@ if "PERM_STOPPED" in request:
         assert message.startswith(f"The person did not allow this command in Check in: {command}\n"), message
         perm_note = " Finished without the push."
     emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if "The person allowed this command in Check in: Claude Code wants to run: git push --force origin main" in request:
+    # Allow from Check in after the person was away: the same chat's session
+    # resumes and the command runs.
+    assert resumed and mode == "auto" and shell
+    Path("pushed.txt").write_text("pushed\n")
+    perm_note = " Pushed after the person allowed it in Check in."
 if "PERM_HELD" in request:
     # A permission prompt to the host for an edit (restricted mode asks
     # before writes to Git and tool files): the CLI waits for the answer.
@@ -753,6 +764,10 @@ if "PERM_MASK" in request:
     sys.dont_write_bytecode = True
     import fixture_permissions
     perm_note += fixture_permissions.mask_report(request)
+if "PERM_SSH" in request:
+    sys.dont_write_bytecode = True
+    import fixture_permissions
+    perm_note += fixture_permissions.ssh_report(request)
 
 lead_extra = ""
 if "DOCS_TOOL" in request:

@@ -90,6 +90,15 @@ impl Selection {
             && (allow_override || !self.custom())
     }
 
+    /// The previous turn's lead, as a follow-up keeps it.
+    pub(crate) fn continuing(workload: String, previous: Uuid) -> Self {
+        Self {
+            workload,
+            continue_from: Some(previous),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn saved(workload: String, expected: Lead, fallback: Option<Fallback>) -> Self {
         Self {
             workload,

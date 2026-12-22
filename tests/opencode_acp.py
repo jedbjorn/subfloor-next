@@ -660,14 +660,8 @@ if lead_names:
 else:
     assert "mcp" not in config and "SF_TOOLS_TOKEN" not in os.environ
 assert config["policies"] == policies, config["policies"]
-# Ordinary runs have no web tool, research server, proxy or egress port.
+# Ordinary runs have no web tool or research server.
 assert "websearch" not in config and "SF_RESEARCH_TOKEN" not in os.environ
-assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
-try:
-    socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
-    raise AssertionError("an ordinary OpenCode run has an egress port")
-except ConnectionRefusedError:
-    pass
 # Hostile provider text: it must never reach the operator.
 key = "provider text fixture-private " + token
 
@@ -713,6 +707,18 @@ else:
     commands = "readonly"
     assert posture in (FILES, FILES | {"edit"}) and not asked, (posture, asked)
 assert "execute" not in allowed
+# Only Full access has the egress port and a proxy: the web for its shell.
+proxies = {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
+if commands == "full":
+    assert len(proxies) == 4 and os.environ["NO_PROXY"] == "127.0.0.1,localhost", proxies
+    socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
+else:
+    assert not proxies, proxies
+    try:
+        socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
+        raise AssertionError("an OpenCode run without Full access has an egress port")
+    except ConnectionRefusedError:
+        pass
 if "edit" not in allowed:
     try:
         Path("calculator.py").open("a").close()
@@ -816,6 +822,27 @@ while True:
     perm_note = ""
     if "PERM_POSTURE" in request:
         perm_note += f" Posture {commands}."
+    if "PERM_EGRESS" in request:
+        # Full access: the web through the egress proxy only. The server's
+        # own port is refused there and unreachable directly.
+        port = int(request.split("PERM_EGRESS", 1)[1].split()[0])
+        proxy = os.environ.get("HTTPS_PROXY", "")
+        if proxy.startswith("http://sf:") and proxy.endswith("@127.0.0.1:4320"):
+            token = proxy[len("http://sf:"):].rsplit("@", 1)[0]
+            import base64
+            with socket.create_connection(("127.0.0.1", 4320), timeout=5) as relay:
+                auth = base64.b64encode(f"sf:{token}".encode()).decode()
+                relay.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                              f"Proxy-Authorization: Basic {auth}\r\n\r\n".encode())
+                head = relay.recv(4096).decode(errors="replace")
+            perm_note += " Egress refuses loopback." if "destination refused" in head else " Egress: " + head[:60]
+        else:
+            perm_note += " No egress."
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=2).close()
+            perm_note += " SERVER REACHED."
+        except OSError:
+            perm_note += " No direct network."
     if "PERM_OUTSIDE" in request:
         # OpenCode 2.6.3 asks before a path outside the checkout; a refusal
         # ends the prompt and the host's next prompt says what was refused.

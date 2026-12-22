@@ -112,16 +112,6 @@ pub async fn effective(
     ))
 }
 
-/// Test seam until the per-sprint YOLO flag joins: a scratch server treats
-/// the projects listed in the file `SF_TEST_YOLO` names as YOLO work. Read on
-/// every launch; ignored by every other server.
-pub fn test_yolo(project: Uuid) -> bool {
-    std::env::var_os("SF_SCRATCH_SERVER").is_some_and(|v| v == "1")
-        && std::env::var_os("SF_TEST_YOLO")
-            .and_then(|file| std::fs::read_to_string(file).ok())
-            .is_some_and(|ids| ids.split_whitespace().any(|id| id == project.to_string()))
-}
-
 /// Record the run's mode for its detail.
 pub async fn record(db: &sqlx::PgPool, run: Uuid, access: Access) -> sqlx::Result<()> {
     sqlx::query("UPDATE runs SET commands=$2 WHERE id=$1")
@@ -149,7 +139,70 @@ pub fn guidance(mode: Mode) -> &'static str {
 // ---------- The server default (Global settings) ----------
 
 pub fn routes() -> Router<App> {
-    Router::new().route("/api/server/commands", get(show).post(set))
+    Router::new()
+        .route("/api/server/commands", get(show).post(set))
+        .route("/api/runs/{id}/command", axum::routing::post(decide))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    allow: bool,
+}
+
+/// A command stopped while the person was away: the turn finished what it
+/// could, and its question waits in Check in with no expiry. Allow starts
+/// a follow-up in the same chat, on the same lead and native session, that
+/// runs it and finishes; Deny closes the question. Only for the chat's
+/// latest turn, unreviewed work, and the chat's owner.
+async fn decide(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    Json(decision): Json<Decision>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let found = sqlx::query_as::<_, (Uuid, Uuid, String, Option<String>, String)>(
+        "SELECT c.project_id,c.id,r.kind,r.workload,q.fields#>>'{0,question}'
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         JOIN LATERAL (SELECT q.fields FROM run_questions q WHERE q.run_id=r.id AND q.status='expired'
+             AND q.fields#>>'{0,header}'='Command'
+             AND starts_with(q.fields#>>'{0,question}',rtrim(r.question,'…'))
+             ORDER BY q.created_at DESC LIMIT 1) q ON true
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='blocked' AND r.delivery IS NULL
+           AND r.question IS NOT NULL AND NOT r.question_set_aside
+           AND NOT EXISTS(SELECT FROM runs l WHERE l.conversation_id=c.id AND l.created_at>r.created_at)
+         FOR UPDATE OF r",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((project, conversation, kind, workload, question)) = found else {
+        return Err(crate::conflict("This command is no longer waiting."));
+    };
+    sqlx::query("UPDATE runs SET question_set_aside=true WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let receipt = if decision.allow {
+        let prompt = format!(
+            "The person allowed this command in Check in: {question}\nRun it now and finish the task."
+        );
+        let selection =
+            crate::models::Selection::continuing(workload.unwrap_or_else(|| "medium".into()), id);
+        let turn = crate::api::Turn::follow_up(conversation, kind, prompt, selection);
+        crate::api::enqueue(&app, &mut tx, project, &login, turn, Uuid::new_v4())
+            .await?
+            .0
+    } else {
+        json!({"ok": true})
+    };
+    tx.commit().await?;
+    app.changed();
+    app.private_changed(&login);
+    Ok(Json(receipt))
 }
 
 async fn show(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {

@@ -182,7 +182,11 @@ if isolated:
     assert all(f"features.{name}=false" in sys.argv for name in (
         "shell_tool", "unified_exec", "view_image", "browser_use", "computer_use", "code_mode"))
 assert not set(os.environ).intersection({
-    "DATABASE_URL", "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY","OPENAI_API_KEY","SSH_AUTH_SOCK"})
+    "DATABASE_URL", "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY","OPENAI_API_KEY"})
+# Only an editing turn of the owner gets the SSH agent's socket, never a key.
+if "SSH_AUTH_SOCK" in os.environ:
+    import stat
+    assert stat.S_ISSOCK(os.stat(os.environ["SSH_AUTH_SOCK"]).st_mode)
 for var in ("XDG_RUNTIME_DIR", "TMPDIR"):
     assert Path(os.environ[var]).stat().st_mode & 0o777 == 0o700
 assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox"})

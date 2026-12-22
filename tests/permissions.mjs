@@ -2,7 +2,7 @@
 // settings, the server default in Global settings, and the mode on a run.
 import { strict as assert } from 'node:assert'
 
-export async function permissions(page, url, { project, conversation }) {
+export async function permissions(page, url, { project, conversation, waiting, stopped }) {
   const dir = process.env.SF_SCREENSHOTS
   const capture = async (locator, name) => {
     if (dir) await locator.screenshot({ path: dir + '/permissions-' + name + '.png', animations: 'disabled' })
@@ -76,5 +76,26 @@ export async function permissions(page, url, { project, conversation }) {
   await summary.waitFor()
   assert.match(await summary.innerText(), /Full access · YOLO sprint/)
   await capture(summary, 'run-light')
+  // Check in: a command stopped while the person was away, with Allow and Deny.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url + '/?project=' + project)
+  const open = async () => {
+    await button('Check in').click()
+    const panel = page.getByRole('dialog', { name: 'Check in' })
+    const stop = panel.locator('article.item').filter({ hasText: stopped })
+    await stop.waitFor()
+    return stop
+  }
+  let stop = await open()
+  assert.deepEqual(await stop.locator('.actions button').allTextContents(), ['Allow', 'Deny', 'Open chat'])
+  await capture(stop, 'checkin-light')
+  await theme('Dark')
+  stop = await open()
+  await capture(stop, 'checkin-dark')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await stop.scrollIntoViewIfNeeded()
+  await capture(stop, 'checkin-phone')
+  await button('Deny', stop).click()
+  await stop.waitFor({ state: 'detached' })
   console.log('✓ Commands in project and Global settings, saved and followed; the run shows Full access · YOLO sprint')
 }

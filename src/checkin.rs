@@ -76,6 +76,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
                 THEN t.delivery->'escalations'->-1 END,
             'limit',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='limited'
                 THEN t.delivery->'paused' END,
+            -- A command the person was away for: Allow or Deny it here.
+            'command',CASE WHEN r.question IS NOT NULL AND t.delivery IS NULL AND EXISTS(
+                SELECT FROM run_questions q WHERE q.run_id=t.id AND q.status='expired'
+                    AND q.fields#>>'{0,header}'='Command'
+                    AND starts_with(q.fields#>>'{0,question}',rtrim(r.question,'…'))) THEN true END,
             -- A role's escalation that now needs this person.
             'role_message',CASE WHEN t.role_message IS NOT NULL THEN (
                 SELECT jsonb_build_object('from_role',m.from_role,'kind',m.kind,'subject',m.subject)

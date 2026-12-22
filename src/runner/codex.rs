@@ -27,7 +27,13 @@ mod inspection;
 mod research;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
-    process::harness(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
+    process::harness(
+        &job.codex,
+        cwd,
+        "CODEX_HOME",
+        job.profile.as_deref(),
+        job.shell(),
+    )
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {

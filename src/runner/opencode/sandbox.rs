@@ -1,9 +1,16 @@
 //! ACP has no isolated workspace capability. The CLI sees only one checkout,
 //! a generated read-only config, and its own session's private data directory.
-//! It has no network: the only way out is the forwarder (this daemon's own
-//! executable as the sandbox entrypoint) on the sandbox loopback, which
-//! carries bytes to the vault key proxy's socket. OpenCode holds a run token,
-//! never a provider key.
+//! It has no network of its own: the only way out is the forwarder (this
+//! daemon's own executable as the sandbox entrypoint) on the sandbox
+//! loopback, which carries bytes to the vault key proxy's socket. OpenCode
+//! holds a run token, never a provider key.
+//!
+//! Full access adds the web for its shell: a second forwarded port to the
+//! egress proxy (`research::egress`), with `HTTPS_PROXY` set to it and a
+//! lease for this run. That proxy carries HTTPS (and plain HTTP on port 80)
+//! to public addresses only and refuses loopback, private and tailnet ones,
+//! so the server's own ports and the key proxy's upstream stay out of reach;
+//! provider calls still go to the key proxy on the sandbox loopback.
 use super::{Launch, forward, lead};
 use crate::{
     questions,
@@ -153,7 +160,7 @@ impl Launch {
         job: &Job,
         account: &Account,
         daemon: &lead::Daemon,
-    ) -> Result<Command> {
+    ) -> Result<(Command, Option<crate::research::egress::Lease>)> {
         let model = job
             .model
             .as_deref()
@@ -168,6 +175,17 @@ impl Launch {
         fs::write(&config, serde_json::to_vec(&generated)?)?;
         let written: Value = serde_json::from_slice(&fs::read(&config)?)?;
         ensure!(daemon.confirm(&written, &base), lead::POSTURE);
+        // Full access: the web through the egress proxy, for this run only.
+        let egress = (shell == Some(crate::commands::Mode::Full))
+            .then(|| {
+                let socket = crate::research::egress::socket()?;
+                let lease = crate::research::egress::lease(
+                    crate::auth::LOCAL,
+                    job.timeout + std::time::Duration::from_secs(300),
+                )?;
+                Some((socket, lease))
+            })
+            .flatten();
         let mut cmd = offline();
         cmd.args(["--tmpfs", "/home/agent", "--ro-bind"])
             .arg(&self.binary)
@@ -201,6 +219,15 @@ impl Launch {
             fs::write(&empty, "")?;
             cmd.arg("--ro-bind").arg(empty).arg("/workspace/.git");
         }
+        let mut ports = vec![proxy::SANDBOX_PORT.to_string()];
+        if let Some((socket, _)) = &egress {
+            use crate::research::sandbox::{EGRESS_PORT, EGRESS_SOCKET};
+            for path in ["/etc/ssl", "/etc/ca-certificates", "/etc/pki"] {
+                cmd.args(["--ro-bind-try", path, path]);
+            }
+            cmd.arg("--bind").arg(socket).arg(EGRESS_SOCKET);
+            ports.push(format!("{EGRESS_PORT}={EGRESS_SOCKET}"));
+        }
         cmd.args([
             "--chdir",
             "/workspace",
@@ -209,13 +236,9 @@ impl Launch {
             "--",
             "/h/forward",
             forward::ARG,
-            &proxy::SANDBOX_PORT.to_string(),
-            "--",
-            "/h/opencode",
-            "acp",
-            "--log-level",
-            "error",
         ])
+        .args(&ports)
+        .args(["--", "/h/opencode", "acp", "--log-level", "error"])
         .env("HOME", "/home/agent")
         .env("PATH", "/usr/bin:/bin")
         .env("XDG_CONFIG_HOME", "/home/agent/.config")
@@ -238,7 +261,17 @@ impl Launch {
             // Like the run token: off disk and revoked when the run ends.
             cmd.env(lead::TOKEN_ENV, tools);
         }
-        Ok(cmd)
+        let lease = egress.map(|(_, lease)| {
+            let url = crate::research::sandbox::proxy_url(lease.token());
+            for key in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+                cmd.env(key, url.as_str());
+            }
+            // Provider traffic stays on the sandbox loopback, to the key proxy.
+            cmd.env("NO_PROXY", "127.0.0.1,localhost")
+                .env("no_proxy", "127.0.0.1,localhost");
+            lease
+        });
+        Ok((cmd, lease))
     }
 }
 
