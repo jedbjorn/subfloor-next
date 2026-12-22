@@ -155,8 +155,16 @@ pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
         let trimmed = line.trim();
         if let Some(lines) = block.as_mut() {
             if trimmed == "```" {
-                let json = lines.join("\n");
-                blocks.push(serde_json::from_str::<Directive>(&json).ok());
+                let json = lines[1..].join("\n");
+                match serde_json::from_str::<Directive>(&json) {
+                    // A reply that quotes the instructions' example is
+                    // prose about the format, not a message: keep it as text.
+                    Ok(d) if d.body == EXAMPLE => {
+                        text.extend(lines.iter().copied());
+                        text.push(line);
+                    }
+                    parsed => blocks.push(parsed.ok()),
+                }
                 block = None;
             } else {
                 lines.push(line);
@@ -174,7 +182,7 @@ pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
             continue;
         }
         if trimmed == format!("```{FENCE}") {
-            block = Some(Vec::new());
+            block = Some(vec![line]);
             continue;
         }
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
@@ -547,6 +555,7 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
     };
     let mut lines = Vec::new();
     let mut threads = Vec::new();
+    let mut receivers: Vec<String> = Vec::new();
     for (i, block) in blocks.into_iter().enumerate() {
         let result = match block {
             _ if i >= PER_TURN => Err(format!("Not sent: at most {PER_TURN} messages a turn.")),
@@ -579,12 +588,21 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
             Ok(sent) => {
                 threads.push(sent.thread);
                 lines.extend(sent.line);
+                let to = name(&sent.to_role).to_owned();
+                if !receivers.contains(&to) {
+                    receivers.push(to);
+                }
             }
             Err(line) => lines.push(line),
         }
     }
     if !question && !text.is_empty() {
         reply_done(app, &sender, &text, &threads).await;
+    }
+    // A reply that was only messages still answers in the chat, so the
+    // turn counts as answered and the chat keeps its session.
+    if text.is_empty() && lines.is_empty() && !receivers.is_empty() {
+        text = format!("Sent to {}.", receivers.join(" and "));
     }
     if !lines.is_empty() {
         if !text.is_empty() {
@@ -1170,6 +1188,11 @@ mod tests {
         let quoted = "````md\n```subfloor-message\n{\"to\":\"ADM\",\"kind\":\"info\",\"body\":\"x\"}\n```\n````";
         let (text, blocks) = extract(quoted);
         assert!(blocks.is_empty() && text.contains("subfloor-message"));
+        // The instructions' own example, echoed in prose: text, not a message.
+        let echo = format!("The format is:\n{}Done.", guidance("DEV"));
+        let (text, blocks) = extract(&echo);
+        assert!(blocks.is_empty(), "{blocks:?}");
+        assert!(text.contains(EXAMPLE) && text.contains("```subfloor-message"));
         // Malformed, unknown fields and unfinished blocks are refused.
         for bad in [
             "```subfloor-message\nnot json\n```",

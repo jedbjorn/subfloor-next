@@ -4,6 +4,7 @@ to do:
 
 - ``ROLE_MSG send {json}``: end the reply with that message block (one per line);
 - ``ROLE_MSG say TEXT``: put TEXT in the reply as plain text;
+- ``ROLE_MSG echo``: quote the instructions' message format, example block included;
 - ``ROLE_MSG ops [ops]``: DevOps takes these operations, one per step; a
   ``"to":"@Name"`` names the project by its display name;
 - in a received message: ``ROLE_MSG answer`` answers plainly (the host sends
@@ -92,6 +93,11 @@ def answer(prompt, request, home):
     for line in text.splitlines():
         if "ROLE_MSG say " in line:
             parts.append(line.split("ROLE_MSG say ", 1)[1])
+    if "ROLE_MSG echo" in text:
+        # Repeat the instructions' format, example block and all, in prose.
+        start = prompt.index("Role messages. You can write to")
+        end = prompt.index("The host checks who may receive it.", start)
+        parts.append("Here is how a message looks:\n" + prompt[start:end].strip())
     pong = re.search(r"ROLE_MSG pong (\d+)", text)
     if woken and pong:
         n = int(pong.group(1)) + 1

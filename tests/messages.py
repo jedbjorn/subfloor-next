@@ -85,7 +85,7 @@ def exercise(h, project, fresh):
     escalation = {"to": "ADM", "kind": "escalation",
                   "body": "Which runner image should the dev check use?\nROLE_MSG answer"}
     dev = turn("DEV", "Check the runner. " + send(escalation))
-    assert "subfloor-message" not in dev["answer"] and "ROLE_MSG" not in dev["answer"], dev["answer"]
+    assert dev["answer"] == "Sent to ADM.", dev["answer"]
     item, = dev["role_messages"]
     assert (item["place"], item["from_role"], item["to_role"], item["kind"]) == ("sent", "DEV", "ADM", "escalation")
     settle()
@@ -108,11 +108,12 @@ def exercise(h, project, fresh):
     shown = chat(dev["conversation_id"])[-1]["role_messages"][0]
     assert shown["reply"]["body"] == "Use the fixture runner image #7." and shown["reply"]["kind"] == "done"
     nxt = turn("DEV", "ROLE_MSG check what came back", cid=dev["conversation_id"])
-    text = prompts("DEV")[-1]
+    text = prompts()[-1]
     assert "Role messages for you since your last turn" in text
     assert "From ADM · done · thread " + sent["thread_id"] in text and "Use the fixture runner image #7." in text
     assert rows(f"id='{reply['id']}'")[0]["delivered_run"] == nxt["id"]
     assert [m["place"] for m in nxt["role_messages"]] == ["read"]
+    assert nxt["context_stats"]["resumed"], nxt["context_stats"]
     print("✓ DEV escalates to ADM, ADM's chat wakes once and its answer reaches DEV's next turn", flush=True)
 
     # ---- ADM escalates to DevOps, and the answer comes back.
@@ -120,6 +121,8 @@ def exercise(h, project, fresh):
         "to": "DevOps", "kind": "escalation", "body": "Builder is offline for the Calculator checks.\nROLE_MSG answer"}),
         cid=adm_cid)
     settle()
+    # The person's turn resumes the native session the woken turn started.
+    assert adm["context_stats"]["resumed"], adm["context_stats"]
     up, = rows(f"from_run='{adm['id']}'")
     assert up["to_role"] == "OPS" and up["to_project"] is None and up["woke_run"]
     ops_cid = up["to_conversation"]
@@ -132,7 +135,7 @@ def exercise(h, project, fresh):
     assert back["kind"] == "done" and back["to_conversation"] == adm_cid and not back["wake"]
     assert back["body"] == "Use the shared runner image from yesterday."
     turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    assert "From DevOps · done" in prompts("ADM")[-1]
+    assert "From DevOps · done" in prompts()[-1]
     print("✓ ADM escalates to DevOps and DevOps's answer comes back on the thread", flush=True)
 
     # ---- DevOps writes to the admins of two projects about one issue.
@@ -220,10 +223,18 @@ def exercise(h, project, fresh):
     assert [m["kind"] for m in notes] == ["info", "done"] and not any(m["wake"] or m["woke_run"] for m in notes)
     assert int(sql(f"SELECT count(*) FROM runs WHERE conversation_id='{adm_cid}'")) == adm_runs
     seen = turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    text = prompts("ADM")[-1]
+    text = prompts()[-1]
     assert "FYI: the calculator tests take four minutes." in text and "Done: image #7 works." in text
     assert all(m["delivered_run"] == seen["id"] for m in rows(f"from_run='{quiet['id']}'"))
     print("✓ Info and done wake nobody and are read at the receiver's next turn", flush=True)
+
+    # ---- A reply that quotes the instructions' example sends nothing.
+    total = count()
+    echoed = turn("DEV", "ROLE_MSG echo", project_id=other)
+    assert '"body":"What you need and why, with item numbers."' in echoed["answer"], echoed["answer"]
+    assert "```subfloor-message" in echoed["answer"] and "Not sent" not in echoed["answer"]
+    assert count() == total and not sent_by(echoed)
+    print("✓ A reply quoting the example message block is prose: nothing is sent or refused", flush=True)
 
     # ---- An identical body is dropped.
     same = {"to": "ADM", "kind": "info", "body": "The cache lives in /tmp/calc."}
@@ -267,7 +278,7 @@ def exercise(h, project, fresh):
     assert held["held"] == "hourly" and not held["woke_run"]
     settle()
     turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    assert "Is the plan feasible?" in prompts("ADM")[-1]
+    assert "Is the plan feasible?" in prompts()[-1]
     print("✓ Past 10 waking messages an hour a sender's message waits for the receiver's next turn", flush=True)
 
     # ---- A woken turn that needs the person asks in Check in, and sends no done.
