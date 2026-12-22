@@ -104,7 +104,7 @@ def check(h, project, fresh, root):
     assert rows[1]["cause"] == "automatic" and rows[1]["status"] == "done", rows
     assert (rows[1]["tokens_before"], rows[1]["tokens_after"], rows[1]["run_id"]) == (520000, 12000, over["id"])
     assert rows[1]["input_tokens"] == 3751 and rows[1]["output_tokens"] == 1743
-    args = json.loads(s.notes(s.claude_home, "fixture-compact-args")[-1])
+    args = json.loads(s.notes(s.claude_home, "fixture-compact-args")[-1])["args"]
     assert args[:2] == ["--print", "/compact"] and "--disable-slash-commands" not in args
     for flag in ("--restricted", "--safe-mode", "--strict-mcp-config", "--no-chrome"):
         assert flag in args, args
@@ -258,3 +258,35 @@ def check(h, project, fresh, root):
     replay = s.ask("require fresh. repeat context", OPUS, swcid)
     assert replay["context_stats"]["budget"] == 262144
     print("✓ Stored and posted history budgets are ignored without an error", flush=True)
+
+    # 9. Every Claude compaction launch (manual, backstop, idle) runs without
+    #    --disable-slash-commands, so its prompt must be only the host's literal
+    #    /compact: no other free text in the arguments and nothing on stdin.
+    import re
+    uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+    values = {"/compact", "stream-json", "", "dontAsk", "none", "1", "500000",
+              '{"disableAllHooks":true,"autoMemoryEnabled":false}'}
+    launches = [json.loads(line) for line in s.notes(s.claude_home, "fixture-compact-args")]
+    causes = {r for r in s.sql("SELECT DISTINCT cause FROM chat_compactions WHERE provider='claude'").splitlines()}
+    assert {"manual", "automatic", "idle"} <= causes, causes
+    assert len(launches) >= 5, len(launches)
+    for launch in launches:
+        args = launch["args"]
+        assert launch["stdin"] == "" and args[:2] == ["--print", "/compact"] and args.count("/compact") == 1, launch
+        assert "--disable-slash-commands" not in args and args[-2] == "--resume" and uuid_re.fullmatch(args[-1])
+        free = [a for a in args[:-1] if not a.startswith("--") and a not in values]
+        assert not free, free
+        assert all(not a.startswith("--") or a.startswith("--model=") or "=" not in a for a in args), args
+    print("✓ Claude compactions send only the literal /compact, nothing on stdin", flush=True)
+
+    # 10. Migration order: a server that already applied a later migration
+    #     (0081, exposure) before 0080 still applies 0080.
+    h.stop()
+    s.sql("""DROP TABLE chat_compactions, chat_context, context_windows;
+             ALTER TABLE model_usage DROP COLUMN cache_write_input_tokens;
+             DELETE FROM _sqlx_migrations WHERE version=80""")
+    assert s.sql("SELECT count(*) FROM _sqlx_migrations WHERE version>80") != "0"
+    h.launch()
+    assert s.sql("SELECT count(*) FROM _sqlx_migrations WHERE version=80") == "1"
+    s.ask("CONTEXT=60000", CLAUDE)
+    print("✓ 0080 applies after a later migration", flush=True)

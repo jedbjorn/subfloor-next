@@ -21,14 +21,17 @@ def check(host, project, other):
         return call("state?project=" + project, remote=login)["preferences"]
 
     defaults = {"profile": "Default", "style": "Dark", "theme": "Dark",
-                "converter_profile": "doc", "converter_style": "dossier", "converter_direct": False}
+                "converter_profile": "doc", "converter_style": "dossier"}
     assert preferences() == preferences(member) == defaults
     for theme in ("editorial bauhaus terminal atelier dossier risograph almanac neongrid manuscript "
                   "expose drafting canopy sorbet riviera").split():
         call("preferences", {"converter_style": theme})
         assert preferences()["converter_style"] == theme
-    chosen = {"converter_profile": "deck", "converter_direct": True, "converter_style": "bauhaus"}
-    call("preferences", chosen)
+    chosen = {"converter_profile": "deck", "converter_style": "bauhaus"}
+    # Markdown always opens in MD Converter. An older client still sends the
+    # retired choice: accepted, ignored and never returned.
+    call("preferences", {**chosen, "converter_direct": True})
+    assert "converter_direct" not in preferences()
     # An older client still sends history_kib; it is ignored without an error.
     legacy = {"profile": "Reading", "style": "Sepia", "theme": "Light"}
     call("preferences", {**legacy, "history_kib": 64})
@@ -44,7 +47,7 @@ def check(host, project, other):
     call("preferences", {"profile": "Default"}, remote=member)
     for key in ["profile", "style", "converter_profile", "converter_style", "theme"]:
         call("preferences", {"converter_direct": False, key: "../other"}, status=400)
-    call("preferences", {"converter_direct": "true"}, status=422, raw=True)
+    call("preferences", {"converter_direct": "true"})
     assert preferences() == preferences(host.OWNER, second) == {**legacy, **chosen}
 
     def doc(project, text, kind="doc"):

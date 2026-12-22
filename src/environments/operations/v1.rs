@@ -419,106 +419,12 @@ fn singular(list: &str) -> String {
     list.strip_suffix('s').unwrap_or(list).to_owned()
 }
 
-fn token_kind(word: &str) -> Option<&'static str> {
-    let rest = |prefix: &str| word.strip_prefix(prefix).map(str::len).unwrap_or(0);
-    let alnum = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
-    let url_safe = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    if (word.starts_with("AKIA") || word.starts_with("ASIA"))
-        && word.len() == 20
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    {
-        return Some("AWS access key");
-    }
-    for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
-        if rest(prefix) >= 36 && alnum(&word[prefix.len()..]) {
-            return Some("GitHub token");
-        }
-    }
-    if rest("github_pat_") >= 22 && url_safe(&word[11..]) {
-        return Some("GitHub token");
-    }
-    if rest("sk-") >= 20 && url_safe(&word[3..]) && word[3..].bytes().any(|b| b.is_ascii_digit()) {
-        return Some("API key");
-    }
-    if ["xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-", "xoxo-"]
-        .iter()
-        .any(|p| rest(p) >= 10)
-    {
-        return Some("Slack token");
-    }
-    if rest("AIza") == 35 && url_safe(&word[4..]) {
-        return Some("Google API key");
-    }
-    let parts: Vec<_> = word.split('.').collect();
-    if word.starts_with("eyJ")
-        && parts.len() == 3
-        && parts.iter().all(|p| p.len() >= 10 && url_safe(p))
-    {
-        return Some("JSON web token");
-    }
-    None
-}
-
-/// Kinds of likely secrets in one text, each kind once.
+/// Kinds of likely secrets in one text, each kind once. The shapes are the
+/// shared detector's (`vault::detect`); a vault value is one more kind.
 pub(super) fn kinds(text: &str) -> Vec<&'static str> {
-    let mut kinds = Vec::new();
-    let mut add = |kind: &'static str| {
-        if !kinds.contains(&kind) {
-            kinds.push(kind)
-        }
-    };
-    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
-        add("private key");
-    }
-    let separators = |c: char| c.is_whitespace() || "\"'`,;()[]{}<>|=:".contains(c);
-    for word in text
-        .split(separators)
-        .map(|w| w.trim_matches(|c: char| ".!?".contains(c)))
-        .filter(|w| w.len() >= 16)
-    {
-        if let Some(kind) = token_kind(word) {
-            add(kind);
-        }
-    }
-    let lower = text.to_ascii_lowercase();
-    for key in [
-        "password",
-        "passwd",
-        "secret",
-        "api_key",
-        "apikey",
-        "token",
-        "access_key",
-    ] {
-        let mut at = 0;
-        while let Some(i) = lower[at..].find(key) {
-            let after = &text[at + i + key.len()..];
-            at += i + key.len();
-            let after = after.trim_start_matches(['"', '\'', ' ']);
-            let Some(value) = after.strip_prefix(['=', ':']) else {
-                continue;
-            };
-            let value = value
-                .trim_start_matches([' ', '"', '\''])
-                .split(|c: char| c.is_whitespace() || "\"'`,;".contains(c))
-                .next()
-                .unwrap_or_default();
-            if value.len() >= 12
-                && value.bytes().any(|b| b.is_ascii_digit())
-                && value.bytes().any(|b| b.is_ascii_alphabetic())
-                && !value.starts_with(['<', '$', '{', '*'])
-            {
-                add("password or token assignment");
-            }
-        }
-    }
+    let mut kinds = crate::vault::detect::kinds(text);
     if crate::vault::scrub::contains_secret(text) {
-        add("a value stored in the vault");
+        kinds.push("a value stored in the vault");
     }
     kinds
 }

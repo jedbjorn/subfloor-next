@@ -1807,6 +1807,10 @@ def exercise(root):
         import vault
         vault.check(sys.modules[__name__], project, fresh)
         return
+    if "--exposure" in sys.argv:
+        import exposure
+        exposure.check(sys.modules[__name__], project, fresh)
+        return
     if "--vault-ui" in sys.argv:
         import vault_ui
         vault_ui.check(sys.modules[__name__], project, fresh)
@@ -1928,6 +1932,10 @@ def exercise(root):
     if '--delivery' in sys.argv:
         import delivery
         delivery.exercise(sys.modules[__name__],project)
+        return
+    if '--yolo' in sys.argv:
+        import yolo
+        yolo.exercise(sys.modules[__name__],project)
         return
     if '--escalation' in sys.argv:
         import escalation
@@ -2111,7 +2119,7 @@ if __name__=="__main__":
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
-    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views"})
+    vault_test = bool(set(sys.argv) & {"--vault", "--vault-ui", "--attention-ui", "--research", "--research-ui", "--research-views", "--exposure"})
     if vault_test and len(sys.argv) != 2:
         sys.exit("Run the disposable vault fixture separately.")
     checks_test = "--checks" in sys.argv or "--checks-ui" in sys.argv

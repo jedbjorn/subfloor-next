@@ -16,6 +16,9 @@
   import Deferred from './Deferred.svelte'
   import DevOpsPicker from './DevOpsPicker.svelte'
   import RunStatus from './RunStatus.svelte'
+  import ExposureMark from './ExposureMark.svelte'
+  import ExposureCard from './ExposureCard.svelte'
+  import { exposures } from './exposure.svelte'
   import Cancel from './Cancel.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
@@ -134,6 +137,9 @@
       onscroll={e => { nearEnd = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 80 }}>
       {#if ops.turns.length}
         <div class="inner">
+          {#each exposures.items.filter(f => !f.project_id && f.status === 'open') as finding (finding.id)}
+            <div class="exposed"><ExposureCard {finding}/></div>
+          {/each}
           {#if ops.turns.length >= 50 && !exhausted}
             <Button disabled={paging} onclick={older}>Load older turns</Button>
           {/if}
@@ -147,6 +153,7 @@
               {/each}
               <div class="meta row wrap">
                 <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status}/>{/if}
+                <ExposureMark run={turn.id}/>
                 <span>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>
@@ -313,4 +320,5 @@
     h1 { font-size: 14px }
   }
   @media (max-height: 720px) { .art { display: none } }
+  .exposed :global(.item) { padding: 12px 14px 6px; overflow-wrap: anywhere }
 </style>

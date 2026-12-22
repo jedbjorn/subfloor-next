@@ -5,7 +5,7 @@
 //! vault change and every 15 seconds (so a lapsed grace window stops matching).
 //! Only exact occurrences are found: base64, reversed, split or partial values
 //! pass. Values under eight bytes are never scrubbed (too many false hits).
-use super::{Secret, State};
+use super::State;
 use std::{
     borrow::Cow,
     sync::{
@@ -21,42 +21,78 @@ pub(crate) const REDACTED: &str = "[redacted secret]";
 pub(crate) const BLOCKED: &str = "A vault value appears in the candidate. Rotate it.";
 const MIN: usize = 8;
 
-/// A set of secret strings, zeroized when dropped.
+/// Which vault entry a needle came from, and whether it is a value already
+/// rotated out (still matched during its grace window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Tag {
+    pub entry: uuid::Uuid,
+    pub previous: bool,
+}
+
+/// A set of secret strings, zeroized when dropped. Each may name its entry.
 #[derive(Default)]
-pub(crate) struct Needles(Vec<Zeroizing<String>>);
+pub(crate) struct Needles(Vec<(Zeroizing<String>, Option<Tag>)>);
 
 impl Needles {
+    #[cfg(test)]
     pub(crate) fn new<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> Self {
-        let mut list: Vec<Zeroizing<String>> = Vec::new();
-        for value in values {
+        Self::tagged(values.into_iter().map(|v| (v, None)))
+    }
+
+    /// Like `new`, remembering which entry each value belongs to. A value
+    /// stored twice keeps its first tag.
+    pub(crate) fn tagged<S: AsRef<str>>(
+        values: impl IntoIterator<Item = (S, Option<Tag>)>,
+    ) -> Self {
+        let mut list: Vec<(Zeroizing<String>, Option<Tag>)> = Vec::new();
+        for (value, tag) in values {
             let value = value.as_ref();
             // A value stored with padding is also redacted without it.
             for form in [value, value.trim()] {
-                if form.len() >= MIN && !list.iter().any(|n| n.as_str() == form) {
-                    list.push(Zeroizing::new(form.to_owned()));
+                if form.len() >= MIN && !list.iter().any(|(n, _)| n.as_str() == form) {
+                    list.push((Zeroizing::new(form.to_owned()), tag));
                 }
             }
         }
         Self(list)
     }
 
-    fn ranges(&self, text: &str) -> Vec<(usize, usize)> {
+    fn tagged_ranges(&self, text: &str) -> Vec<(usize, usize, Option<Tag>)> {
         let mut found = Vec::new();
-        for needle in &self.0 {
+        for (needle, tag) in &self.0 {
             let mut at = 0;
             while let Some(i) = text[at..].find(needle.as_str()) {
                 let start = at + i;
-                found.push((start, start + needle.len()));
+                found.push((start, start + needle.len(), *tag));
                 // Overlapping occurrences of one value must not leave a tail.
                 at = start + text[start..].chars().next().map_or(1, char::len_utf8);
             }
         }
-        found.sort_unstable();
+        found.sort_unstable_by_key(|&(start, stop, _)| (start, stop));
         found
     }
 
+    fn ranges(&self, text: &str) -> Vec<(usize, usize)> {
+        self.tagged_ranges(text)
+            .into_iter()
+            .map(|(start, stop, _)| (start, stop))
+            .collect()
+    }
+
+    /// Every exact occurrence with the entry it belongs to, sorted by start.
+    /// Byte ranges only: the caller decides what, if anything, to keep.
+    pub(crate) fn hits(&self, text: &str) -> Vec<(std::ops::Range<usize>, Option<Tag>)> {
+        if self.0.is_empty() || text.len() < MIN {
+            return Vec::new();
+        }
+        self.tagged_ranges(text)
+            .into_iter()
+            .map(|(start, stop, tag)| (start..stop, tag))
+            .collect()
+    }
+
     pub(crate) fn contains(&self, text: &str) -> bool {
-        self.0.iter().any(|n| text.contains(n.as_str()))
+        self.0.iter().any(|(n, _)| text.contains(n.as_str()))
     }
 
     pub(crate) fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
@@ -114,7 +150,7 @@ fn shared() -> &'static Shared {
     })
 }
 
-fn current() -> Arc<Needles> {
+pub(crate) fn current() -> Arc<Needles> {
     shared().needles.read().expect("scrub needles").clone()
 }
 
@@ -192,7 +228,13 @@ async fn rebuild() {
     };
     match values {
         Ok(values) => {
-            replace(Needles::new(values.iter().map(Secret::expose)));
+            replace(Needles::tagged(values.iter().map(|t| {
+                let tag = Tag {
+                    entry: t.entry,
+                    previous: t.previous,
+                };
+                (t.value.expose(), Some(tag))
+            })));
             state.built.store(target, Ordering::SeqCst);
         }
         // Keep the previous set (never fewer needles on a transient failure);

@@ -81,7 +81,8 @@ def claude_turn(request, emit, session):
 def claude(args):
     """A resumed `--print /compact`."""
     home = claude_home()
-    note(home, "fixture-compact-args", json.dumps(args))
+    # Claude Code appends piped stdin to the prompt: it must be empty.
+    note(home, "fixture-compact-args", json.dumps({"args": args, "stdin": sys.stdin.read()}))
     # Slash commands closed: Claude Code 2.1.354 answers without compacting.
     session = str(uuid.UUID(args[args.index("--resume") + 1]))
 

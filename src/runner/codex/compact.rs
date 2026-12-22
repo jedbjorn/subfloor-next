@@ -11,6 +11,7 @@ use super::super::{
 };
 use super::{decline, posture, rpc, settings};
 use crate::models::Telemetry;
+use crate::vault::detect::{self, At, Direction};
 use anyhow::{Context, Result};
 use serde_json::json;
 
@@ -67,7 +68,10 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
     .await
     {
         Ok(_) => None,
-        Err(error) => Some(format!("{error:#}")),
+        Err(error) => Some(detect::scrub_owned(
+            At::new("compaction", Direction::Host),
+            format!("{error:#}"),
+        )),
     };
     let mut out = Compact {
         refused,

@@ -32,6 +32,47 @@ const MAX_VIEWS: usize = 32;
 const MAX_PER_USER: usize = 8;
 const LIFETIME: Duration = Duration::from_secs(600);
 
+/// What every role is told about the Markdown it saves or attaches: the
+/// rules MD Converter actually enforces or renders differently. Constant, so
+/// it can sit in a session's fingerprinted prefix.
+#[macro_export]
+macro_rules! markdown_guidance {
+    () => {
+        "Markdown you save to Docs or attach as an output must open in MD Converter: UTF-8 text up to 1 MiB, front matter only as a valid YAML mapping between --- lines, every code fence closed, stats fences made of :::class1 to :::class4 cards, and no raw HTML (it shows as text). Boot documents and skills (AGENTS.md, CLAUDE.md, SKILL.md) keep their agent's standard format instead.\n"
+    };
+}
+
+/// Why MD Converter refuses these bytes, if it does. The one rule for the
+/// handoff and for Markdown that agents write into the app.
+pub(crate) fn unreadable(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() > MAX_BYTES as usize {
+        Some("MD Converter opens Markdown up to 1 MiB. Split it into smaller parts.")
+    } else if bytes.is_empty() {
+        Some("MD Converter needs a non-empty Markdown file.")
+    } else if bytes.contains(&0) || std::str::from_utf8(bytes).is_err() {
+        Some("MD Converter needs UTF-8 text without NUL bytes.")
+    } else {
+        None
+    }
+}
+
+/// A boot document or skill: instructions a harness reads from disk in its
+/// own standard format. Shown and kept as they are, never through MD
+/// Converter. `web/src/output.ts` `instructionFile` is the same rule.
+pub(crate) fn instruction_file(name: &str) -> bool {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    [
+        "AGENTS.md",
+        "AGENTS.override.md",
+        "CLAUDE.md",
+        "CLAUDE.local.md",
+        "GEMINI.md",
+        "SKILL.md",
+    ]
+    .iter()
+    .any(|file| base.eq_ignore_ascii_case(file))
+}
+
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/markdown/views", post(open))
@@ -112,8 +153,8 @@ impl Source {
                     .into(),
             )
         })?;
-        if bytes.is_empty() || bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-            return Err(bad("MD Converter needs a non-empty UTF-8 Markdown file."));
+        if let Some(reason) = unreadable(&bytes) {
+            return Err(bad(reason));
         }
         Ok((project, bytes))
     }
@@ -404,6 +445,26 @@ impl Drop for ViewFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converter_refusals_and_instruction_files() {
+        assert_eq!(unreadable(b"# Notes\n"), None);
+        assert!(unreadable(b"").is_some());
+        assert!(unreadable(b"a\0b").is_some());
+        assert!(unreadable(&[0xff, 0xfe]).is_some());
+        assert!(unreadable(&vec![b'a'; MAX_BYTES as usize + 1]).is_some());
+        for name in [
+            "AGENTS.md",
+            "skills/review/SKILL.md",
+            "claude.md",
+            r"docs\CLAUDE.local.md",
+        ] {
+            assert!(instruction_file(name), "{name}");
+        }
+        for name in ["notes.md", "SKILLS.md", "agents.md.txt", "MY-AGENTS.md"] {
+            assert!(!instruction_file(name), "{name}");
+        }
+    }
 
     #[test]
     fn only_object_inputs() {

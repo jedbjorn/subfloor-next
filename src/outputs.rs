@@ -350,6 +350,8 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
     let mut count = 0;
     let mut skipped = false;
     let mut blocked = false;
+    // Published anyway: the person can still preview or download them.
+    let mut unreadable = Vec::new();
     while let Some(entry) = list.next_entry().await? {
         count += 1;
         if count > 24 {
@@ -393,8 +395,24 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         if matches!(kind, "markdown" | "deck")
             && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
         {
+            // Noted as a finding too; the refusal is unchanged.
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new(
+                    "kept output",
+                    crate::vault::detect::Direction::Model,
+                )
+                .scope(crate::vault::detect::Scope::run(rid))
+                .detail(name.as_str()),
+                &String::from_utf8_lossy(&bytes),
+            );
             blocked = true;
             continue;
+        }
+        if kind == "markdown"
+            && !crate::markdown::instruction_file(&name)
+            && let Some(reason) = crate::markdown::unreadable(&bytes)
+        {
+            unreadable.push((name.clone(), reason));
         }
         // Never hold the host budget while reading untrusted worktree files.
         // Remove a staging file only after its individual commit succeeds.
@@ -414,6 +432,9 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
     }
     let _ = fs::remove_dir(at(&parent).join(rid.to_string())).await;
     anyhow::ensure!(!blocked, scrub::BLOCKED);
+    if let Some((name, reason)) = unreadable.first() {
+        anyhow::bail!("{name} won't open in MD Converter. {reason}");
+    }
     anyhow::ensure!(
         !skipped,
         "Some files exceeded publishing limits or were unsupported and remain in the worktree"

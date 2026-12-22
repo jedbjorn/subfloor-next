@@ -147,6 +147,7 @@ Inside the drawer each project keeps its own badge, and **Global settings** show
 - **GitHub signed out**: red for the server owner. A CLI that is not installed is not a notification.
 - **Vault tokens**: amber in the 14 days before an expiry date, red in the last day, after it, when a check rejects the token, or while the vault is locked. Project tokens mark that project and its **Settings → Tokens** section.
 - **Research**: amber when the chosen web client cannot be used: its key is missing, rejected, or the vault is locked.
+- **Exposed secrets**: red for each secret seen in an agent's context until it is handled; the count in the header opens **Check in**. See [Exposure notices](#token-vault).
 
 Members see only their own Claude Code sign-in ending, never the owner's accounts or vault. Sign-in status is checked again at most every five minutes, or whenever you open **Connections**.
 
@@ -173,6 +174,13 @@ The vault protects values in database dumps and keeps them out of the API, logs 
 A project's **GitHub** token is used for that project's GitHub reads (pull request checks and maintenance lookups): the server sets it as `GH_TOKEN` for the one short `gh` command it runs, and never passes it to an agent, a sandbox or any other project. Without a GitHub token, or while the vault is locked, those reads use the server owner's `gh` login as before. The AI provider keys serve [OpenCode](models.md#configure-opencode) through the key proxy below, for the server owner's runs only.
 
 **Redaction.** Every current vault value, and a rotated value for seven days after its replacement, is replaced with `[redacted secret]` wherever an agent's text is saved or shown: live progress, final answers, questions, check and Live drive logs, background job output and run errors. A new or rotated value counts from the moment it is saved. A diff or Markdown or HTML output that contains a vault value is refused instead, with "A vault value appears in the candidate. Rotate it.", because rewriting would corrupt the file. Redaction finds exact matches only. A value that is base64-encoded, reversed, split across lines, shortened or changed in any way passes, and so does a value shorter than 8 characters. Images, videos and Live drive screenshots are not scanned, and neither are notes or planning records written through `sf`. A project record an agent writes with its records tool is refused if it contains a vault value, and what it reads back is redacted. Treat redaction as a safety net, not a boundary, and rotate a value you think an agent saw.
+
+**Exposure notices.** When a secret reaches an agent, the app tells you so you can rotate it; you do not depend on the agent mentioning it. Nothing is stopped, paused or changed: the turn finishes exactly as it would have, and redaction removes what it always removed. Two kinds of notice appear in **Check in** under **Exposed secrets**, on the red count in the header and as a small mark on the turn where it happened:
+
+- **Key exposed to an agent. Rotate NAME.** A vault value appeared in a place redaction covers, or in a message you sent. **Rotate** opens that entry's Rotate. The notice closes by itself once the entry is rotated, or with **Mark handled**. Only the server owner sees these, since only the owner can rotate.
+- **Possible GitHub token seen in chat X (command output, …).** Text shaped like a known token (AWS, GitHub, `sk-` keys, Slack, Google, JSON web tokens, private keys, `password=` values) that is not in the vault. Information only: **Mark handled** closes it. A project admin sees the project's notices; a member sees those from their own chats. Notices from DevOps chats and from server text that belongs to no project go to the owner and also show in DevOps.
+
+The same secret seen again in a project adds to one notice with a count, first and last seen, and the last ten places; seen again after **Mark handled**, it opens again. The app never stores the value: only a 12-character fingerprint made with a salt kept in `exposure.salt` in the state directory, the kind or vault entry, and where it appeared (a path or the first words of a command, with secrets removed). Matching runs on the server, with no model and nothing sent anywhere. The same limits as redaction apply, and when the server is very busy some text may go unscanned; the turn is then marked **Partly unscanned**.
 
 ### Key proxy
 
@@ -223,6 +231,8 @@ The thinking animation follows the active role. The label tells you whether work
 
 Choose **Settings → General → Appearance → MD Converter**. Use **Document** for reading and **Deck** for slides. Choose a style and select **Save preferences**. The same account uses these choices across projects on this server.
 
-Enable **Open Markdown files from chat directly in MD Converter** if you usually want that view. Otherwise you can open a file normally and choose the converter when you need it. **Quick preview** has separate reading preferences. Opening or styling a Markdown file leaves the original content intact.
+Markdown files from chat and **My outputs**, and documents and specs selected in **Docs**, always open in MD Converter. **Quick preview** shows the plain view, with its own reading preferences. Opening or styling a Markdown file leaves the original content intact.
+
+Agents are told to write Markdown that MD Converter reads: UTF-8 up to 1 MiB, valid front matter, closed code fences, stats blocks with cards and no raw HTML. A document an agent saves through its records tool is refused, with the reason, when MD Converter can't open it, so the agent fixes it in the same turn. An output MD Converter can't open still publishes, with a one-line **Output warning** on the turn. Where a file converts differently from how it was written, such as an unclosed code fence, the converter shows one line saying so. Boot documents and skills (`AGENTS.md`, `CLAUDE.md`, `SKILL.md` and the instructions under **Settings → Skills**) are instructions an agent reads from disk, so the app shows them as plain text instead.
 
 Project documents remain in **Docs**. Run attachments have their own [retention rules](delivery.md#keep-a-finished-output).

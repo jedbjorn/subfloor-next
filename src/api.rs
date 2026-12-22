@@ -205,8 +205,8 @@ pub async fn state(
     };
     let prefs = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,
-           'converter_profile',converter_profile,'converter_style',converter_style,
-           'converter_direct',converter_direct) FROM operators WHERE login=$1",
+           'converter_profile',converter_profile,'converter_style',converter_style)
+         FROM operators WHERE login=$1",
     )
     .bind(&login)
     .fetch_one(db)
@@ -574,6 +574,10 @@ pub struct Turn {
     max_units: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     live_drive: bool,
+    /// YOLO: deliver without stopping to ask, then list the liberties taken.
+    /// Only on a reviewed sprint or mini-sprint the operator launches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    yolo: bool,
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
     feature_id: Option<Uuid>,
@@ -657,6 +661,7 @@ pub async fn submit(
         return Err(denied());
     }
     let mut tx = app.db.begin().await?;
+    let sent = t.prompt.clone();
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
     // Keep the original two-field receipt by default. A caller can request
     // the same private labels on the first submit and any exact retry.
@@ -675,6 +680,17 @@ pub async fn submit(
         .await?;
     }
     tx.commit().await?;
+    // A key pasted into a chat is an exposure too. The message is unchanged.
+    let uuid = |key: &str| receipt.0[key].as_str().and_then(|s| s.parse().ok());
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("chat message", crate::vault::detect::Direction::Person)
+            .scope(crate::vault::detect::Scope {
+                project: Some(id),
+                chat: uuid("conversation_id"),
+                run: uuid("id"),
+            }),
+        &sent,
+    );
     // Queue membership affects the visible position of other operators' turns.
     app.changed();
     Ok(receipt)
@@ -705,6 +721,7 @@ impl Turn {
             repairs: Some(1),
             max_units: None,
             live_drive: drive,
+            yolo: false,
             expected_environment_revision: None,
             expected_plan_revision: None,
             feature_id: None,
@@ -913,6 +930,16 @@ pub(crate) async fn enqueue(
             "Choose one to ten work units. Multiple units require a planned Team sprint.",
         ));
     }
+    if t.yolo
+        && (t.reviewer.is_none()
+            || !matches!(t.kind.as_str(), "build" | "sprint")
+            || t.maintenance_base.is_some()
+            || t.bot_pr.is_some())
+    {
+        return Err(bad(
+            "YOLO needs a sprint or mini-sprint with independent review.",
+        ));
+    }
     let mut delivery = None;
     if let Some(reviewer) = t.reviewer.as_ref() {
         if t.kind == "ask" || t.wake_on_jobs {
@@ -933,6 +960,7 @@ pub(crate) async fn enqueue(
             max_units,
             drive: t.live_drive,
             quick: t.kind == "build",
+            yolo: t.yolo,
         };
         let mut plan =
             crate::delivery::plan(app, tx, id, login, feature_id, prompt, options).await?;
@@ -1310,7 +1338,9 @@ pub struct Prefs {
     // `history_kib` from an older client is ignored: the budget is fixed.
     converter_profile: Option<String>,
     converter_style: Option<String>,
-    converter_direct: Option<bool>,
+    // `converter_direct` is gone: Markdown always opens in MD Converter. An
+    // older client still sends it; serde ignores it with any unknown field,
+    // and the stored column is no longer read.
 }
 pub async fn preferences(
     State(app): State<App>,
@@ -1354,15 +1384,14 @@ pub async fn preferences(
     }
     sqlx::query("UPDATE operators SET profile=coalesce($2,profile),style=coalesce($3,style),
         theme=coalesce($4,theme),
-        converter_profile=coalesce($5,converter_profile),converter_style=coalesce($6,converter_style),
-        converter_direct=coalesce($7,converter_direct) WHERE login=$1")
+        converter_profile=coalesce($5,converter_profile),converter_style=coalesce($6,converter_style)
+        WHERE login=$1")
         .bind(&login)
         .bind(p.profile)
         .bind(p.style)
         .bind(p.theme)
         .bind(p.converter_profile)
         .bind(p.converter_style)
-        .bind(p.converter_direct)
         .execute(&app.db)
         .await?;
     app.private_changed(&login);

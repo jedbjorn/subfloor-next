@@ -767,6 +767,14 @@ impl Caller {
         .map_err(|_| conflict(lease::NO_ANSWER))?;
         // Output goes to the agent that asked only, scrubbed of vault values.
         let scrub = |text: String| crate::vault::scrub::scrub_owned(text);
+        {
+            use crate::vault::detect::{At, Direction, Scope, seen};
+            let at = At::new("test box", Direction::Command)
+                .scope(Scope::run(self.run))
+                .detail(argv.join(" "));
+            seen(at.clone(), &ran.stdout);
+            seen(at, &ran.stderr);
+        }
         let mut stderr = ran.stderr;
         if stderr.len() > 16 * 1024 {
             let mut at = 16 * 1024;

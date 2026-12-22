@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Checkbox, Field, NavItem, Status, Tabs } from './lib/ui'
+  import { Button, Card, Field, NavItem, Status, Tabs } from './lib/ui'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import BookOpen from '@lucide/svelte/icons/book-open'
@@ -24,7 +24,9 @@
 
   let { global = false }: { global?: boolean } = $props()
   type GlobalSection = 'general' | 'connections' | 'vault' | 'research' | 'server'
-  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : 'general')
+  let globalSection = $state<GlobalSection>(ws.route.global === 'server' ? 'server' : ws.route.global === 'vault' ? 'vault' : 'general')
+  // An exposure finding's Rotate lands here while Global settings is open.
+  $effect(() => { if (global && ws.route.global === 'vault') globalSection = 'vault' })
   /** Server is in the address too: an update reloads the page and lands there again. */
   function show(next: GlobalSection) {
     globalSection = next
@@ -41,14 +43,13 @@
   let style = $state(ws.data!.preferences.style)
   let converter_profile = $state(ws.data!.preferences.converter_profile)
   let converter_style = $state(ws.data!.preferences.converter_style)
-  let converter_direct = $state(ws.data!.preferences.converter_direct)
   const previewProfiles = ['Default', 'Compact', 'Reading']
   const previewStyles = ['Dark', 'Light', 'Sepia']
   let valid = $derived(previewProfiles.includes(profile) && previewStyles.includes(style))
   let saved = $state(false)
   let busy = $state(false)
   let error = $state('')
-  let choices = $derived({ theme, profile, style, converter_profile, converter_style, converter_direct })
+  let choices = $derived({ theme, profile, style, converter_profile, converter_style })
   let changes = $derived(Object.entries(choices).filter(
     ([key, value]) => value !== ws.data!.preferences[key as keyof typeof choices]))
   async function save(e: SubmitEvent) {
@@ -142,14 +143,14 @@
     {:else if section === 'connections'}
       <Connections openVault={global && ws.data?.is_owner ? () => globalSection = 'vault' : undefined}/>
     {:else if section === 'vault' && ws.data?.is_owner}
-      <Vault add={vaultAdd}/>
+      <Vault add={vaultAdd} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
       <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
       <ServerTurns/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
-      {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
+      {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}
       <div class={['panels', { personal: global }]}>
         {#if !global}
@@ -183,8 +184,10 @@
                   </select>
                 </Field>
               </div>
-              <Checkbox bind:checked={converter_direct} class="direct">Open Markdown files from chat directly in MD Converter</Checkbox>
-              <h3>Quick preview</h3>
+              <div>
+                <h3>Quick preview</h3>
+                <p class="dim small">The plain view behind MD Converter.</p>
+              </div>
               <div class="pair">
                 <Field label="Profile">
                   <select bind:value={profile}>
@@ -225,6 +228,5 @@
   h2 { margin-bottom: 20px }
   h3 + p { margin-top: 5px }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-  form :global(.direct) { line-height: 1.4; font-weight: 400 }
   @media (max-width: 750px) { .panels { grid-template-columns: minmax(0,1fr) } }
 </style>

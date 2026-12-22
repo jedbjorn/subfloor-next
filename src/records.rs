@@ -43,12 +43,20 @@ const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
 
-/// Guidance where both tools are offered. Every word is read on every turn.
-pub(crate) const GUIDANCE: &str = "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. Do not ask the person to make a change you can make.\n";
-/// Added in an Ask, where files stay read-only.
-pub(crate) const ASK: &str = "In an Ask, change records only as the person asked, plus flags. Do not reorganise the board on your own initiative.\n";
+/// Guidance where both tools are offered. One text for every kind of turn,
+/// so a chat keeps its native session across Ask, Build, sprint and
+/// reviewed work; a resumed turn gets no extra words. Every word is read on
+/// every new session.
+pub(crate) const GUIDANCE: &str = concat!(
+    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. Do not ask the person to make a change you can make. In an Ask, change records only as the person asked, plus flags. In reviewed work, only look records up: the host records its findings.\n",
+    crate::markdown_guidance!()
+);
+const DELIVERY_REFUSED: &str = "Record changes are off in reviewed work. The host records its findings. Report what should change instead.";
 /// Guidance for the independent delivery roles, which only read.
-pub(crate) const READ_GUIDANCE: &str = "Look up project records (roadmap, specs and docs including frozen ones, decisions, flags, delivery reports) with project_records instead of guessing.\n";
+pub(crate) const READ_GUIDANCE: &str = concat!(
+    "Look up project records (roadmap, specs and docs including frozen ones, decisions, flags, delivery reports) with project_records instead of guessing.\n",
+    crate::markdown_guidance!()
+);
 
 /// The harnesses with a lead tool transport (`runner::lead_tools`).
 fn transport(provider: &str) -> bool {
@@ -71,6 +79,15 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
+    /// The chat run and project this grant serves, for exposure findings.
+    pub(crate) fn scope(&self) -> crate::vault::detect::Scope {
+        crate::vault::detect::Scope {
+            project: Some(self.project),
+            chat: None,
+            run: Some(self.run),
+        }
+    }
+
     pub(crate) fn new(
         app: &App,
         login: &str,
@@ -99,37 +116,29 @@ impl Grant {
     }
 }
 
-/// The grant and whether this turn may write: both tools in Ask, Build and
-/// Sprint work, reading only in a delivery's phases (DEV units and repair,
-/// REV, PLN planning and conclusion), nothing elsewhere.
+/// The grant and whether this turn is offered the writing tool: both tools
+/// in every Ask, Build and Sprint turn, reading only for the independent
+/// delivery roles (REV, PLN planning and conclusion), nothing elsewhere.
+/// A chat's turns all get the same tools, so a native session that keeps
+/// its tool definitions (Codex) can resume across them; a delivery's DEV
+/// turns are offered the writing tool, and `Turn::call` refuses it.
 pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
     let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
     match job.kind.as_str() {
-        "ask" | "build" | "sprint" => Some((grant, !grant.read_only)),
+        "ask" | "build" | "sprint" => Some((grant, true)),
         "review" => Some((grant, false)),
         _ => None,
     }
 }
 
 /// The guidance for a project turn of `kind` on `provider`, matching
-/// `offered` for the job `jobs` builds.
-pub(crate) fn guidance(kind: &str, provider: &str) -> String {
-    if !transport(provider) {
-        return String::new();
-    }
-    match kind {
-        "ask" => format!("{GUIDANCE}{ASK}"),
-        "build" | "sprint" => GUIDANCE.to_owned(),
-        _ => String::new(),
-    }
-}
-
-/// The guidance for a delivery's DEV turns, which get the reading tool only.
-pub(crate) fn reading(provider: &str) -> String {
-    if transport(provider) {
-        READ_GUIDANCE.to_owned()
+/// `offered` for the job `jobs` builds. The same text for every kind, so it
+/// can sit in the session fingerprint: an older session hands off once.
+pub(crate) fn guidance(kind: &str, provider: &str) -> &'static str {
+    if transport(provider) && matches!(kind, "ask" | "build" | "sprint") {
+        GUIDANCE
     } else {
-        String::new()
+        ""
     }
 }
 
@@ -239,6 +248,12 @@ impl Turn {
     /// can poll it beside the harness's own events.
     pub(crate) fn call(&self, tool: &str, call: &str, args: Value) -> Pending {
         let writing = tool == WRITE;
+        if writing && self.grant.read_only {
+            return Box::pin(std::future::ready(Reply {
+                ok: false,
+                text: DELIVERY_REFUSED.to_owned(),
+            }));
+        }
         {
             let mut state = self.state.lock().unwrap();
             let (used, limit, refusal) = if writing {
@@ -263,6 +278,17 @@ impl Turn {
             } else {
                 read::run(&grant, args).await
             };
+            let text = match &result {
+                Ok(text) | Err(text) => text,
+            };
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new(
+                    "project records",
+                    crate::vault::detect::Direction::Host,
+                )
+                .scope(grant.scope()),
+                text,
+            );
             let reply = match result {
                 Ok(text) => Reply {
                     ok: true,

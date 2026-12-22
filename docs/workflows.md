@@ -297,7 +297,7 @@ Checks V03 V06 V10 W06 W18
 
 1. Open **Sprints → Review run → Requirements**. DEV implements the agreed change. REV independently inspects the exact tree, patch, spec, accepted corrections and dev evidence in a fresh read-only session. DEV’s answer and private tool history stay out of that review.
 2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags**.
-3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN.
+3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN. With **YOLO** on, the round-5 check-in goes on by itself and the work ends with a checked list of the [liberties taken](delivery.md#yolo-deliver-without-stopping-to-ask); round 8 and sign-ins still ask.
 4. **REV stalled** records the reviewer’s judgment. **Changes requested** can remain at the spending limit. A missing provider, unavailable runner or timeout has a separate explanation. Inspect the evidence before deliberately starting new work.
 
 REV also looks for services doing the same work. A useful consolidation can go to **Flags** while the sprint closes. If two workers process the same job twice, REV can request a fix for the duplicate work.
@@ -601,8 +601,8 @@ Checks W11 W12 W14
 
 ## Read documents and decks
 
-1. Choose **Docs → document → Open in MD Converter**. Switch between **Document** and **Deck**. Use the contents or slide controls to navigate. The local, read-only viewer removes its temporary file on close and keeps the original in the database.
-2. In **Settings → General → Appearance → MD Converter**, choose a profile, one of 14 styles and whether chat Markdown opens directly. Choose **Save preferences**. The settings follow your account across projects. Quick preview has separate reading preferences.
+1. Choose **Docs → document**. It opens in MD Converter; the eye button switches to Quick preview and **Open in MD Converter** switches back. Switch between **Document** and **Deck**. Use the contents or slide controls to navigate. The local, read-only viewer removes its temporary file on close and keeps the original in the database.
+2. In **Settings → General → Appearance → MD Converter**, choose a profile and one of 14 styles. Choose **Save preferences**. Chat Markdown always opens in MD Converter. The settings follow your account across projects. Quick preview has separate reading preferences.
 3. Open a chat attachment to zoom an image, seek a video or view a standalone HTML deck. By default, images and videos expire after 24 hours. Markdown and decks last seven days.
 4. For a reply or Markdown file, choose **Save to Docs → Save document**. This publishes a durable copy to members. Chats, run outputs and usage remain personal in the app.
 

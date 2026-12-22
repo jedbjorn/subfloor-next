@@ -92,6 +92,8 @@ export interface Escalation {
   objections: string
   rewrite: boolean
   choice?: 'go' | 'stop' | 'rewrite'
+  /** YOLO said go without asking. */
+  auto?: boolean
 }
 
 export type CheckItem = CheckTurn & (
@@ -101,6 +103,23 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
+  exposures?: Exposure[]
+}
+/** How a secret reached the agent's context. */
+export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
+/** One place a secret was seen. Never the value. */
+export type ExposurePlace = {
+  at: number; surface: string; detail?: string; direction: ExposureDirection
+  chat?: string; run?: string; role?: string; chat_title?: string
+}
+/** A secret seen in an agent's context: a vault value (rotate it) or a token shape (information). */
+export type Exposure = {
+  id: string; kind: 'vault' | 'shape'; rule?: string
+  entry_id?: string; entry_name?: string; entry_exists?: boolean; entry_project?: string
+  project_id?: string; project_name?: string
+  count: number; first_seen: string; last_seen: string
+  status: 'open' | 'handled'; handled_by?: string; handled_at?: string
+  places: ExposurePlace[]
 }
 /** A thread where two roles went back and forth until waking stopped. */
 export type MessageWait = {
@@ -263,12 +282,28 @@ export interface DeliveryRound {
   gaps?: string
 }
 
+export interface Liberty {
+  what: string
+  where?: string
+  why?: string
+  /** The step that declared it, or Host, or Found in the code. */
+  by: string
+  mark: 'confirmed' | 'not_found' | 'undeclared' | 'unchecked' | 'host'
+  note?: string
+}
+
+export interface LibertyReport { checked: boolean; skipped?: string; checker?: Lead; items: Liberty[] }
+
 export interface Delivery {
   bot_pr?: BotSource
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
     'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
-    'limited' | 'continuing'
+    'limited' | 'continuing' | 'liberties'
+  /** YOLO: delivered without stopping to ask. */
+  yolo?: boolean
+  /** The liberties YOLO work took, as the check marked them. */
+  liberties?: LibertyReport | null
   /** The step that stopped at a usage limit, or is about to continue after one. */
   paused?: LimitPause | null
   repairs?: RepairLimit
@@ -432,7 +467,7 @@ export interface State {
   effort: string
   preferences: {
     profile: string; style: string; theme: string
-    converter_profile: Options['profile']; converter_style: Options['style']; converter_direct: boolean
+    converter_profile: Options['profile']; converter_style: Options['style']
   }
 }
 

@@ -20,8 +20,10 @@
     local: boolean; entries: Entry[]; kinds: Kind[]
   }
 
-  /** Open the add form for this kind once the listing loads (Research → Add key). */
-  let { project, add }: { project?: string; add?: string } = $props()
+  /** Open the add form for this kind once the listing loads (Research → Add key),
+   *  or Rotate for this entry (an exposure finding's Rotate). */
+  let { project, add, rotate }: { project?: string; add?: string; rotate?: string } = $props()
+  let rotated = ''
   let data = $state.raw<Listing>()
   let busy = $state(false)
   let error = $state('')
@@ -167,6 +169,13 @@
     if (add && data?.state !== 'locked' && kinds.some(k => k.kind === add)) {
       open({ mode: 'add' })
       form.kind = add
+    }
+  })
+  $effect(() => {
+    const entry = rotate && rotate !== rotated ? data?.entries.find(e => e.id === rotate) : undefined
+    if (entry && data?.state !== 'locked') {
+      rotated = entry.id
+      open({ mode: 'rotate', entry })
     }
   })
   onDestroy(() => { clearInterval(tick); for (const id of timers.keys()) if (id !== 'clipboard') hide(id) })

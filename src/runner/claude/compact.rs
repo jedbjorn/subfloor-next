@@ -13,6 +13,7 @@ use super::super::{
     process,
 };
 use crate::models::Telemetry;
+use crate::vault::detect::{self, At, Direction};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
@@ -67,6 +68,8 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
 }
 
 fn read(output: &str, spec: &Compaction) -> Result<Compact> {
+    // The summary becomes the session's context: scan it as a turn's answer.
+    detect::seen(At::new("compaction", Direction::Model), output);
     let mut out = Compact::default();
     let mut reading = crate::compaction::Reading {
         context: spec.before,
@@ -141,7 +144,7 @@ fn reason(value: &Value) -> String {
     let text = text.trim().trim_start_matches("Error:").trim();
     let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = line.chars().take(200).collect();
-    crate::vault::scrub::scrub_owned(short)
+    detect::scrub_owned(At::new("compaction", Direction::Host), short)
 }
 
 #[cfg(test)]

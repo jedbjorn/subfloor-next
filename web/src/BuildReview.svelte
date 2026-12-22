@@ -23,6 +23,7 @@
     initial.repairs = previous.repairs
     initial.review = true
     initial.drive = previous.live_drive
+    initial.yolo = !!previous.yolo
   } else {
     initial.reviewer.workload = untrack(() => selection.workload)
   }
@@ -35,6 +36,7 @@
     if (choice.editingRev || ws.stale || changed) return
     apply(choice.review ? {
       reviewer: models.request('REV', choice.reviewer), repairs: repairLimit(choice.repairs, choice.drive), live_drive: choice.drive,
+      yolo: choice.yolo || undefined,
     } : undefined)
   }
 </script>

@@ -1,0 +1,803 @@
+//! Secret detection for text that reaches an agent's context: exact vault
+//! values (which entry matched) and known token shapes (AWS, GitHub, `sk-`
+//! keys, Slack, Google, JSON web tokens, private keys, `password=` values).
+//!
+//! `detect` is pure: text in, findings out (kind or vault entry, a short
+//! fingerprint, byte range). It never returns, stores or prints a value.
+//! `seen` is the one call a scan point makes: it copies the text onto a
+//! bounded queue and returns at once. A full queue never waits: the text is
+//! skipped and its turn noted as partly unscanned. A finding never blocks,
+//! pauses, stops or changes a turn or its output. No model is involved and
+//! no text leaves the machine.
+use super::scrub::{self, Needles, Tag};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
+    path::Path,
+    sync::{
+        Mutex, OnceLock, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// What matched. A token shape is a fixed label, never the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Kind {
+    /// A value stored in the vault. `previous` is a value already rotated out.
+    Vault {
+        entry: Uuid,
+        previous: bool,
+    },
+    Shape(&'static str),
+}
+
+/// One finding in one text. Debug shows the kind, fingerprint and range only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Hit {
+    pub kind: Kind,
+    /// First 12 hex characters of sha256 over this install's salt and the value.
+    pub fingerprint: String,
+    pub range: Range<usize>,
+}
+
+// ---------------------------------------------------------------------------
+// Token shapes (moved from the v1 import's secret check, unchanged rules).
+
+fn token_kind(word: &str) -> Option<&'static str> {
+    let rest = |prefix: &str| word.strip_prefix(prefix).map(str::len).unwrap_or(0);
+    let alnum = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
+    let url_safe = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    if (word.starts_with("AKIA") || word.starts_with("ASIA"))
+        && word.len() == 20
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return Some("AWS access key");
+    }
+    for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
+        if rest(prefix) >= 36 && alnum(&word[prefix.len()..]) {
+            return Some("GitHub token");
+        }
+    }
+    if rest("github_pat_") >= 22 && url_safe(&word[11..]) {
+        return Some("GitHub token");
+    }
+    if rest("sk-") >= 20 && url_safe(&word[3..]) && word[3..].bytes().any(|b| b.is_ascii_digit()) {
+        return Some("API key");
+    }
+    if ["xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-", "xoxo-"]
+        .iter()
+        .any(|p| rest(p) >= 10)
+    {
+        return Some("Slack token");
+    }
+    if rest("AIza") == 35 && url_safe(&word[4..]) {
+        return Some("Google API key");
+    }
+    let parts: Vec<_> = word.split('.').collect();
+    if word.starts_with("eyJ")
+        && parts.len() == 3
+        && parts.iter().all(|p| p.len() >= 10 && url_safe(p))
+    {
+        return Some("JSON web token");
+    }
+    None
+}
+
+pub(crate) const PRIVATE_KEY: &str = "private key";
+pub(crate) const ASSIGNMENT: &str = "password or token assignment";
+
+/// Byte offset of a subslice of `text`.
+fn offset(text: &str, part: &str) -> usize {
+    part.as_ptr() as usize - text.as_ptr() as usize
+}
+
+/// Private key blocks: from `-----BEGIN ` through the matching END line,
+/// or to the end of the text when it was cut.
+fn private_keys(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(i) = text[at..].find("-----BEGIN ") {
+        let start = at + i;
+        let line_end = text[start..].find('\n').map_or(text.len(), |n| start + n);
+        if !text[start..line_end].contains("PRIVATE KEY-----") {
+            at = start + 11;
+            continue;
+        }
+        let stop = text[line_end..]
+            .find("-----END ")
+            .and_then(|e| {
+                let from = line_end + e;
+                text[from..]
+                    .find("PRIVATE KEY-----")
+                    .map(|k| from + k + "PRIVATE KEY-----".len())
+            })
+            .unwrap_or(text.len());
+        found.push(start..stop);
+        at = stop.max(start + 11);
+    }
+    found
+}
+
+/// Every token-shaped value with its byte range, in text order per rule:
+/// private keys, then single tokens, then `password=`-style values.
+pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
+    let mut found: Vec<(&'static str, Range<usize>)> = private_keys(text)
+        .into_iter()
+        .map(|r| (PRIVATE_KEY, r))
+        .collect();
+    let separators = |c: char| c.is_whitespace() || "\"'`,;()[]{}<>|=:".contains(c);
+    for word in text
+        .split(separators)
+        .map(|w| w.trim_matches(|c: char| ".!?".contains(c)))
+        .filter(|w| w.len() >= 16)
+    {
+        if let Some(kind) = token_kind(word) {
+            let start = offset(text, word);
+            found.push((kind, start..start + word.len()));
+        }
+    }
+    let lower = text.to_ascii_lowercase();
+    for key in [
+        "password",
+        "passwd",
+        "secret",
+        "api_key",
+        "apikey",
+        "token",
+        "access_key",
+    ] {
+        let mut at = 0;
+        while let Some(i) = lower[at..].find(key) {
+            let after = &text[at + i + key.len()..];
+            at += i + key.len();
+            let after = after.trim_start_matches(['"', '\'', ' ']);
+            let Some(value) = after.strip_prefix(['=', ':']) else {
+                continue;
+            };
+            let value = value
+                .trim_start_matches([' ', '"', '\''])
+                .split(|c: char| c.is_whitespace() || "\"'`,;".contains(c))
+                .next()
+                .unwrap_or_default();
+            if value.len() >= 12
+                && value.bytes().any(|b| b.is_ascii_digit())
+                && value.bytes().any(|b| b.is_ascii_alphabetic())
+                && !value.starts_with(['<', '$', '{', '*'])
+            {
+                let start = offset(text, value);
+                found.push((ASSIGNMENT, start..start + value.len()));
+            }
+        }
+    }
+    found
+}
+
+/// Kinds of likely secrets in one text, each kind once (the v1 import's
+/// check; vault values are added by the caller).
+pub(crate) fn kinds(text: &str) -> Vec<&'static str> {
+    let mut kinds = Vec::new();
+    if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY-----") {
+        kinds.push(PRIVATE_KEY);
+    }
+    for (kind, _) in shapes(text) {
+        if kind != PRIVATE_KEY && !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+// ---------------------------------------------------------------------------
+// Fingerprints.
+
+static SALT: OnceLock<[u8; 32]> = OnceLock::new();
+const SALT_FILE: &str = "exposure.salt";
+
+fn random_salt() -> [u8; 32] {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut salt = [0u8; 32];
+    if SystemRandom::new().fill(&mut salt).is_err() {
+        // Never a fixed salt: fall back to process-unique material.
+        let seed = format!("{:?}{}", std::time::SystemTime::now(), std::process::id());
+        salt.copy_from_slice(&Sha256::digest(seed.as_bytes()));
+    }
+    salt
+}
+
+/// Read this install's salt from the state directory, creating it (mode
+/// 0600) on first start. Kept outside the database, like the vault key, so a
+/// dump alone cannot confirm a guessed value against a fingerprint.
+pub(crate) fn install(state: &Path) {
+    let path = state.join(SALT_FILE);
+    let salt = match load_salt(&path) {
+        Some(salt) => salt,
+        None => {
+            let salt = random_salt();
+            if let Err(e) = write_salt(&path, &salt) {
+                eprintln!(
+                    "Exposure fingerprints stay valid only until restart: {}",
+                    e.kind()
+                );
+            }
+            salt
+        }
+    };
+    let _ = SALT.set(salt);
+}
+
+fn load_salt(path: &Path) -> Option<[u8; 32]> {
+    std::fs::read(path).ok()?.try_into().ok()
+}
+
+fn write_salt(path: &Path, salt: &[u8; 32]) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(salt)?;
+    file.sync_all()
+}
+
+fn salt() -> &'static [u8; 32] {
+    SALT.get_or_init(random_salt)
+}
+
+/// First 12 hex characters of sha256(salt, value).
+pub(crate) fn fingerprint_with(salt: &[u8], value: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(salt);
+    hash.update([0]);
+    hash.update(value.as_bytes());
+    hash.finalize()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Detection.
+
+/// Findings in `text` against the current vault values and the token shapes.
+pub(crate) fn detect(text: &str) -> Vec<Hit> {
+    detect_with(&scrub::current(), salt(), text)
+}
+
+/// `detect` with explicit needles and salt. A vault match wins over any
+/// token shape it overlaps; overlapping matches of one entry are one hit.
+pub(crate) fn detect_with(needles: &Needles, salt: &[u8], text: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
+    for (range, tag) in needles.hits(text) {
+        let Some(Tag { entry, previous }) = tag else {
+            continue;
+        };
+        let kind = Kind::Vault { entry, previous };
+        if let Some(last) = hits
+            .last_mut()
+            .filter(|h| h.kind == kind && range.start <= h.range.end)
+        {
+            last.range.end = last.range.end.max(range.end);
+            continue;
+        }
+        hits.push(Hit {
+            kind,
+            fingerprint: String::new(),
+            range,
+        });
+    }
+    let vault = hits.len();
+    for (shape, range) in shapes(text) {
+        let overlaps = |h: &Hit| h.range.start < range.end && range.start < h.range.end;
+        if hits[..vault].iter().any(overlaps) {
+            continue;
+        }
+        hits.push(Hit {
+            kind: Kind::Shape(shape),
+            fingerprint: String::new(),
+            range,
+        });
+    }
+    for hit in &mut hits {
+        // A padded value and its trimmed form are the same secret.
+        hit.fingerprint = fingerprint_with(salt, text[hit.range.clone()].trim());
+    }
+    hits
+}
+
+/// `text` with every finding replaced by `…`, whitespace folded, at most
+/// `max` characters: safe to keep as "where it appeared".
+pub(crate) fn clean(text: &str, max: usize) -> String {
+    let mut ranges: Vec<Range<usize>> = detect(text).into_iter().map(|h| h.range).collect();
+    ranges.sort_by_key(|r| r.start);
+    let mut out = String::with_capacity(text.len().min(max * 4));
+    let mut done = 0;
+    for r in ranges {
+        if r.start >= done {
+            out.push_str(&text[done..r.start]);
+            out.push('…');
+        }
+        done = done.max(r.end);
+    }
+    out.push_str(&text[done.min(text.len())..]);
+    // A redaction marker the scrubber already wrote stays as it is.
+    let folded = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = folded.chars().take(max).collect();
+    if short.len() < folded.len() {
+        short.pop();
+        short.push('…');
+    }
+    short
+}
+
+// ---------------------------------------------------------------------------
+// Scan points.
+
+/// How the text reached the agent's context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Direction {
+    /// Read from a file (the harness taps' file reads).
+    #[allow(dead_code)]
+    File,
+    /// Output of a command or check.
+    Command,
+    /// Sent by the person in a chat.
+    Person,
+    /// Written by the model.
+    Model,
+    /// Written by the host (a server reply to a tool, a log it relays).
+    Host,
+}
+
+/// Which chat, run and project a scan belongs to. Missing parts are filled
+/// from the run (or chat) when the finding is recorded; nothing known at all
+/// is a server-wide finding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scope {
+    pub project: Option<Uuid>,
+    pub chat: Option<Uuid>,
+    pub run: Option<Uuid>,
+}
+
+impl Scope {
+    pub(crate) fn run(run: Uuid) -> Self {
+        Self {
+            run: Some(run),
+            ..Self::default()
+        }
+    }
+
+    /// Explicit parts win; the rest come from `other`.
+    fn or(self, other: Scope) -> Self {
+        Self {
+            project: self.project.or(other.project),
+            chat: self.chat.or(other.chat),
+            run: self.run.or(other.run),
+        }
+    }
+}
+
+tokio::task_local! {
+    static SCOPE: Scope;
+}
+
+/// Run `work` with `scope` as the default for every `seen` inside it (the
+/// same task only: a spawned task passes its scope on explicitly).
+pub(crate) async fn within<F: std::future::Future>(scope: Scope, work: F) -> F::Output {
+    let scope = scope.or(current());
+    SCOPE.scope(scope, work).await
+}
+
+/// The scope set by the nearest `within`, if any.
+pub(crate) fn current() -> Scope {
+    SCOPE.try_with(|s| *s).unwrap_or_default()
+}
+
+/// Where a text appeared: the surface (tool name or place), a path or the
+/// first words of a command (cleaned before it is kept), and the direction.
+#[derive(Clone, Debug)]
+pub(crate) struct At {
+    pub surface: &'static str,
+    pub detail: String,
+    pub direction: Direction,
+    pub scope: Scope,
+}
+
+impl At {
+    pub(crate) fn new(surface: &'static str, direction: Direction) -> Self {
+        Self {
+            surface,
+            detail: String::new(),
+            direction,
+            scope: current(),
+        }
+    }
+
+    pub(crate) fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    /// Explicit scope parts; the rest stay from the surrounding `within`.
+    pub(crate) fn scope(mut self, scope: Scope) -> Self {
+        self.scope = scope.or(self.scope);
+        self
+    }
+}
+
+struct Item {
+    at: At,
+    text: String,
+}
+
+/// Items waiting at most; a scan point never waits for room.
+const DEPTH: usize = 512;
+/// Bytes waiting at most across all items.
+const BYTES: usize = 64 << 20;
+
+static QUEUE: OnceLock<mpsc::Sender<Item>> = OnceLock::new();
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
+/// Texts skipped because the queue was full, by scope, until the worker
+/// records them.
+static GAPS: Mutex<Vec<(Scope, u32)>> = Mutex::new(Vec::new());
+
+fn gap(scope: Scope) {
+    let mut gaps = GAPS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, n)) = gaps.iter_mut().find(|(s, _)| *s == scope) {
+        *n = n.saturating_add(1);
+    } else if gaps.len() < 1024 {
+        gaps.push((scope, 1));
+    }
+}
+
+/// Hand `text` to the exposure scanner and return at once. Never blocks,
+/// never changes `text` and never fails the caller. Before `start` (unit
+/// tests, the CLI) it does nothing.
+pub(crate) fn seen(at: At, text: &str) {
+    if text.len() < 8 {
+        return;
+    }
+    let Some(queue) = QUEUE.get() else {
+        return;
+    };
+    if QUEUED.fetch_add(text.len(), Ordering::SeqCst) + text.len() > BYTES {
+        QUEUED.fetch_sub(text.len(), Ordering::SeqCst);
+        gap(at.scope);
+        return;
+    }
+    let item = Item {
+        at,
+        text: text.to_owned(),
+    };
+    if let Err(e) = queue.try_send(item) {
+        let item = match e {
+            mpsc::error::TrySendError::Full(item) | mpsc::error::TrySendError::Closed(item) => item,
+        };
+        QUEUED.fetch_sub(item.text.len(), Ordering::SeqCst);
+        gap(item.at.scope);
+    }
+}
+
+/// `seen`, then the scrubber's usual redaction, for a scrub site that
+/// relays text: what is removed is exactly what `scrub_owned` removes.
+pub(crate) fn scrub_owned(at: At, text: String) -> String {
+    seen(at, &text);
+    scrub::scrub_owned(text)
+}
+
+/// One place a secret was seen, as stored (never the value).
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct Sighting {
+    pub surface: &'static str,
+    pub detail: String,
+    pub direction: Direction,
+}
+
+/// One sighting per run, place and secret: a value repeated inside one
+/// answer, or redacted twice on its way to the database, counts once.
+struct Recent {
+    seen: HashSet<(Uuid, String, &'static str)>,
+    order: VecDeque<(Uuid, String, &'static str)>,
+}
+
+impl Recent {
+    const CAP: usize = 4096;
+
+    fn new() -> Self {
+        Self {
+            seen: HashSet::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    /// True the first time a key is offered.
+    fn first(&mut self, key: (Uuid, String, &'static str)) -> bool {
+        if !self.seen.insert(key.clone()) {
+            return false;
+        }
+        self.order.push_back(key);
+        if self.order.len() > Self::CAP
+            && let Some(old) = self.order.pop_front()
+        {
+            self.seen.remove(&old);
+        }
+        true
+    }
+}
+
+/// The scanner: one task draining the queue into the findings store.
+/// Called once from `main`, after the vault and its redaction list.
+pub(crate) fn start(app: crate::App) {
+    let (tx, mut rx) = mpsc::channel::<Item>(DEPTH);
+    if QUEUE.set(tx).is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut recent = Recent::new();
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+            let gaps = std::mem::take(&mut *GAPS.lock().unwrap_or_else(PoisonError::into_inner));
+            for (scope, skipped) in gaps {
+                if let Err(e) = crate::exposure::unscanned(&app, scope, skipped).await {
+                    eprintln!(
+                        "Could not note an unscanned turn: {}",
+                        crate::exposure::short(&e)
+                    );
+                }
+            }
+            let item = match next {
+                Ok(Some(item)) => item,
+                Ok(None) => return,
+                Err(_) => continue,
+            };
+            QUEUED.fetch_sub(item.text.len(), Ordering::SeqCst);
+            scan(&app, &mut recent, item).await;
+        }
+    });
+}
+
+async fn scan(app: &crate::App, recent: &mut Recent, item: Item) {
+    let Item { at, text } = item;
+    let hits = detect(&text);
+    drop(text);
+    if hits.is_empty() {
+        return;
+    }
+    let mut once: HashMap<String, Kind> = HashMap::new();
+    for hit in hits {
+        once.entry(hit.fingerprint).or_insert(hit.kind);
+    }
+    let sighting = Sighting {
+        surface: at.surface,
+        detail: clean(&at.detail, 80),
+        direction: at.direction,
+    };
+    for (fingerprint, kind) in once {
+        if let Some(run) = at.scope.run
+            && !recent.first((run, fingerprint.clone(), at.surface))
+        {
+            continue;
+        }
+        if let Err(e) = crate::exposure::record(app, at.scope, kind, &fingerprint, &sighting).await
+        {
+            eprintln!(
+                "Could not record an exposure finding: {}",
+                crate::exposure::short(&e)
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Secret-shaped samples, assembled at run time from pieces.
+    fn github() -> String {
+        format!("{}_{}", "ghp", "Ab3".repeat(12))
+    }
+    fn aws() -> String {
+        format!("{}{}", "AKIA", "QWERTY0123456789")
+    }
+    fn api_key() -> String {
+        format!("{}-{}", "sk", "proj9x".repeat(5))
+    }
+    fn slack() -> String {
+        format!("{}-{}", "xoxb", "1234567890-abcdef")
+    }
+    fn google() -> String {
+        format!("{}{}", "AIza", "Sy0123456789abcdefghijklmnopqrstuvw")
+    }
+    fn jwt() -> String {
+        format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1", "eyJzdWIiOiIxMjM0", "c2lnbmF0dXJlLXBhcnQ"
+        )
+    }
+    fn pem() -> String {
+        format!(
+            "-----BEGIN OPENSSH {0} KEY-----\nb3BlbnNzaC1rZXk\n-----END OPENSSH {0} KEY-----",
+            "PRIVATE"
+        )
+    }
+    fn assignment() -> String {
+        format!("db_{}=Hunter2Hunter2x", "password")
+    }
+
+    #[test]
+    fn every_shape_is_found_with_its_range() {
+        let salt = [7u8; 32];
+        let none = Needles::default();
+        let cases = [
+            (github(), "GitHub token"),
+            (aws(), "AWS access key"),
+            (api_key(), "API key"),
+            (slack(), "Slack token"),
+            (google(), "Google API key"),
+            (jwt(), "JSON web token"),
+            (pem(), PRIVATE_KEY),
+        ];
+        for (value, kind) in &cases {
+            let text = format!("output: {value} done");
+            let hits = detect_with(&none, &salt, &text);
+            assert_eq!(hits.len(), 1, "{kind}");
+            assert_eq!(hits[0].kind, Kind::Shape(kind));
+            assert_eq!(&text[hits[0].range.clone()], value.as_str());
+            assert_eq!(hits[0].fingerprint, fingerprint_with(&salt, value));
+        }
+        let text = format!("then {} and go", assignment());
+        let hits = detect_with(&none, &salt, &text);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, Kind::Shape(ASSIGNMENT));
+        assert_eq!(&text[hits[0].range.clone()], "Hunter2Hunter2x");
+        for clean in [
+            "token: see the vault entry",
+            "The password must be at least 12 characters.",
+            "secret=${{ secrets.DEPLOY }}",
+            "sk-learn is a library",
+            "AKIA is the prefix of an AWS key",
+        ] {
+            assert!(detect_with(&none, &salt, clean).is_empty(), "{clean}");
+            assert!(kinds(clean).is_empty(), "{clean}");
+        }
+    }
+
+    #[test]
+    fn a_vault_value_names_its_entry_and_wins_over_a_shape() {
+        let salt = [1u8; 32];
+        let entry = Uuid::new_v4();
+        let value = github();
+        let needles = Needles::tagged([(
+            value.as_str(),
+            Some(Tag {
+                entry,
+                previous: false,
+            }),
+        )]);
+        let text = format!("token {value} and again {value}.");
+        let hits = detect_with(&needles, &salt, &text);
+        assert_eq!(hits.len(), 2);
+        for hit in &hits {
+            assert_eq!(
+                hit.kind,
+                Kind::Vault {
+                    entry,
+                    previous: false
+                }
+            );
+            assert_eq!(&text[hit.range.clone()], value);
+        }
+        // An untagged needle (a research run's own list) is not a vault finding.
+        let untagged = Needles::new([value.as_str()]);
+        assert!(matches!(
+            detect_with(&untagged, &salt, &text)[0].kind,
+            Kind::Shape(_)
+        ));
+        // A padded stored value fingerprints like its trimmed form.
+        let padded = format!("  {value}  ");
+        let needles = Needles::tagged([(
+            padded.as_str(),
+            Some(Tag {
+                entry,
+                previous: true,
+            }),
+        )]);
+        let hits = detect_with(&needles, &salt, &format!("x{padded}y"));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].fingerprint, fingerprint_with(&salt, &value));
+    }
+
+    #[test]
+    fn no_value_in_any_output_or_debug_print() {
+        let salt = [3u8; 32];
+        let value = api_key();
+        let entry = Uuid::new_v4();
+        let needles = Needles::tagged([(
+            value.as_str(),
+            Some(Tag {
+                entry,
+                previous: false,
+            }),
+        )]);
+        let text = format!("curl -H 'Authorization: Bearer {value}' {}", aws());
+        let hits = detect_with(&needles, &salt, &text);
+        let printed = format!("{hits:?}");
+        assert!(!printed.contains(&value) && !printed.contains(&aws()));
+        let sighting = Sighting {
+            surface: "shell",
+            detail: String::new(),
+            direction: Direction::Command,
+        };
+        assert!(!format!("{sighting:?}").contains(&value));
+        // Cleaning removes shapes even without needles installed.
+        let cleaned = clean(&format!("cat {} | grep {}", github(), assignment()), 80);
+        assert!(!cleaned.contains(&github()) && !cleaned.contains("Hunter2"));
+        assert!(cleaned.starts_with("cat … | grep"), "{cleaned}");
+        assert_eq!(clean("a  b\n c", 3), "a …");
+    }
+
+    #[test]
+    fn fingerprints_are_stable_per_salt_and_differ_across_salts() {
+        let value = github();
+        let a = fingerprint_with(&[1; 32], &value);
+        assert_eq!(a, fingerprint_with(&[1; 32], &value));
+        assert_eq!(a.len(), 12);
+        assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(a, fingerprint_with(&[2; 32], &value));
+        assert_ne!(a, fingerprint_with(&[1; 32], &aws()));
+    }
+
+    #[test]
+    fn the_salt_file_is_private_and_reused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SALT_FILE);
+        assert!(load_salt(&path).is_none());
+        let salt = random_salt();
+        write_salt(&path, &salt).unwrap();
+        assert_eq!(load_salt(&path), Some(salt));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        // Never overwritten: fingerprints stay stable across restarts.
+        assert!(write_salt(&path, &random_salt()).is_err());
+        assert_eq!(load_salt(&path), Some(salt));
+    }
+
+    #[test]
+    fn one_sighting_per_run_place_and_secret() {
+        let mut recent = Recent::new();
+        let run = Uuid::new_v4();
+        assert!(recent.first((run, "a".into(), "answer")));
+        assert!(!recent.first((run, "a".into(), "answer")));
+        assert!(recent.first((run, "a".into(), "check")));
+        assert!(recent.first((Uuid::new_v4(), "a".into(), "answer")));
+    }
+
+    #[tokio::test]
+    async fn scope_flows_through_within_and_explicit_parts_win() {
+        let run = Uuid::new_v4();
+        let chat = Uuid::new_v4();
+        assert_eq!(current(), Scope::default());
+        within(Scope::run(run), async {
+            let at = At::new("answer", Direction::Model);
+            assert_eq!(at.scope.run, Some(run));
+            let at = at.scope(Scope {
+                chat: Some(chat),
+                ..Scope::default()
+            });
+            assert_eq!((at.scope.run, at.scope.chat), (Some(run), Some(chat)));
+        })
+        .await;
+        // Not started: a scan point is a no-op.
+        seen(At::new("answer", Direction::Model), &github());
+    }
+}

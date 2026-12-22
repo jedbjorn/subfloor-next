@@ -138,6 +138,10 @@ fn mergeable_gate(state: Option<&str>) -> Result<(), Wait> {
 
 /// One line of GitHub's text, without control characters or secrets.
 fn line(text: &str, limit: usize) -> String {
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("GitHub", crate::vault::detect::Direction::Host),
+        text,
+    );
     let flat: String = scrub::scrub(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

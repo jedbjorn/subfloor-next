@@ -112,6 +112,7 @@
         planner: choice.review && choice.plan ? models.request('PLN', choice.planner) : undefined,
         max_units: choice.review && choice.plan && choice.maxUnits > 1 ? choice.maxUnits : undefined,
         live_drive: choice.review && choice.drive,
+        yolo: choice.review && choice.yolo ? true : undefined,
         repairs: choice.review ? repairLimit(choice.repairs, choice.drive) : undefined,
         merge_approved: choice.review && mergeSettings.github && merge ? true : undefined,
         expected_environment_revision: project.environment_revision,

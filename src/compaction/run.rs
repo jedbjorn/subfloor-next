@@ -2,7 +2,7 @@
 //! database, so a restart picks up exactly where the server stopped.
 use super::status::LATEST;
 use super::*;
-use crate::{App, runner::context};
+use crate::{App, runner::context, vault::detect};
 use anyhow::{Context, Result};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -167,22 +167,39 @@ pub(crate) async fn claim(app: &App, id: Uuid) -> sqlx::Result<bool> {
 }
 
 /// Run one claimed compaction to its end and record it.
-pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
+pub(crate) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) {
+    // Every scan point of the compaction, its errors included, knows the
+    // chat's latest run, as a turn's do (`crate::vault::detect`).
+    let run =
+        sqlx::query_scalar::<_, Option<Uuid>>("SELECT run_id FROM chat_compactions WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+    let scope = run.map(detect::Scope::run).unwrap_or_default();
+    detect::within(scope, compact(app, id, stop)).await;
+    notify(app, id).await;
+}
+
+async fn compact(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) {
     let outcome = tokio::select! {
         biased;
         _ = stop.wait_for(|s| *s) => Err(anyhow::anyhow!("The server stopped during the compaction. Your next message continues the chat.")),
         result = attempt(app, id) => result,
     };
     if let Err(error) = outcome {
-        let detail: String = crate::vault::scrub::scrub_owned(format!("{error:#}"))
-            .chars()
-            .take(300)
-            .collect();
+        let text = format!("{error:#}").replace('\0', "");
+        let detail: String =
+            detect::scrub_owned(detect::At::new("error", detect::Direction::Host), text)
+                .chars()
+                .take(300)
+                .collect();
         if let Err(e) = interrupted(app, id, &detail).await {
             eprintln!("Could not record compaction {id}: {e}");
         }
     }
-    notify(app, id).await;
 }
 
 async fn notify(app: &App, id: Uuid) {

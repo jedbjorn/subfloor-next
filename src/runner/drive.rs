@@ -211,6 +211,10 @@ pub(super) async fn observe(
     };
     // Proof files are media and are not scanned. The transcript is text.
     let mut observed = observed;
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("live drive", crate::vault::detect::Direction::Command),
+        &observed.log,
+    );
     observed.log = crate::vault::scrub::scrub_owned(observed.log);
     Ok(observed)
 }

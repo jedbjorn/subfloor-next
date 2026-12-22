@@ -1,0 +1,77 @@
+"""YOLO cases for the disposable calculator adapters: liberties blocks from
+the steps and the cheap liberty check. Markers in the request choose a case:
+YOLO_ASK (a step that would ask decides instead), YOLO_MISSING (a declared
+liberty the code does not show), YOLO_UNDECLARED (a change nobody declared),
+YOLO_CRED (a key only the person can enter), YOLO_CHECK_HOLD (the check waits
+on holds/yolo-check), YOLO_CHECK_FAIL (the check's turn fails)."""
+from pathlib import Path
+import json
+import os
+import time
+
+ON = "YOLO is on for this work"
+CHECK = "Subfloor. Role REV. Liberty check."
+QUESTION = "Question for you: Which rounding should totals use?"
+
+
+def block(items):
+    return "\n```liberties\n" + json.dumps(items) + "\n```"
+
+
+def dev(prompt, answer):
+    """The final reply of a DEV step that builds."""
+    if "YOLO_" not in prompt:
+        return answer
+    if ON not in prompt:
+        # Without YOLO the same work stops to ask, as it always has.
+        return answer + "\n" + QUESTION if "YOLO_ASK" in prompt else answer
+    assert "Only if you need an operator decision to proceed" not in prompt
+    assert "never ask for, read or handle a credential" in prompt
+    items = []
+    if "YOLO_ASK" in prompt:
+        items.append({"what": "Rounded totals to whole cents instead of asking (YOLO_CONFIRM)",
+                      "where": "calculator.py", "why": "The request did not say how to round"})
+    if "YOLO_MISSING" in prompt:
+        items.append({"what": "Added a currency formatter (YOLO_MISSING)", "where": "money.py",
+                      "why": "Totals read better with a currency sign"})
+    if "YOLO_UNDECLARED" in prompt:
+        Path("undeclared_helper.py").write_text("def helper():\n    return 1\n")
+    answer += block(items)
+    if "YOLO_CRED" in prompt:
+        answer += "\nQuestion for you: Enter the payment sandbox key in the vault so its check can run."
+    return answer
+
+
+def planner(prompt, request, reply):
+    """PLN's planning reply: a YOLO planner declares a scope choice too."""
+    if ON in prompt and "YOLO_" in request:
+        return reply + block([{"what": "Kept the scope to addition only (YOLO_CONFIRM)",
+                               "where": "calculator.py", "why": "The criteria name only totals"}])
+    return reply
+
+
+def hold(name):
+    homes = [Path(os.environ[v]) for v in ("CODEX_HOME", "CLAUDE_CONFIG_DIR") if os.environ.get(v)]
+    for home in homes:
+        (home / "holds").mkdir(exist_ok=True)
+        with open(home / "holds" / (name + ".started"), "a") as log:
+            log.write(f"{os.getpid()}\n")
+    while not any((home / "holds" / name).exists() for home in homes):
+        time.sleep(.1)
+
+
+def check(prompt):
+    """The liberty check: a confirmed, a not-found and an undeclared liberty."""
+    assert prompt.startswith(CHECK) and Path("changes.patch").is_file()
+    assert "Do not edit files" in prompt
+    claimed = json.loads(prompt.split("\nDeclared liberties: ")[1].splitlines()[0])
+    if "YOLO_CHECK_HOLD" in prompt:
+        hold("yolo-check")
+    items = [{"id": c["id"], "mark": "not_found" if "YOLO_MISSING" in c["what"] else "confirmed",
+              "note": "No money.py in the change" if "YOLO_MISSING" in c["what"] else "Seen in the change"}
+             for c in claimed]
+    undeclared = []
+    if Path("candidate/undeclared_helper.py").exists():
+        undeclared.append({"what": "Added an unrequested helper module", "where": "undeclared_helper.py",
+                           "why": "Not in the request"})
+    return json.dumps({"items": items, "undeclared": undeclared})

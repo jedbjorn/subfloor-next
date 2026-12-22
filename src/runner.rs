@@ -45,7 +45,10 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::vault::scrub::{self, scrub};
+use crate::vault::{
+    detect::{self, At, Direction},
+    scrub::{self, scrub},
+};
 
 pub struct Job {
     pub bot_pr: bool,
@@ -186,6 +189,8 @@ struct Progress {
     reset: std::sync::atomic::AtomicI64,
     /// The turn's context readings (`context`).
     context: std::sync::Mutex<crate::compaction::Reading>,
+    /// The run this step belongs to, for exposure findings from any task.
+    scope: detect::Scope,
 }
 
 impl Progress {
@@ -198,7 +203,26 @@ impl Progress {
             seen: AtomicU64::new(0),
             reset: std::sync::atomic::AtomicI64::new(0),
             context: Default::default(),
+            scope: detect::current(),
         }
+    }
+
+    /// Hand text that reached the agent's context to the exposure scanner.
+    /// Never waits and never changes `text`; a harness tap is this one call:
+    /// `progress.exposure(surface, direction, detail, text)` with the tool
+    /// name (or place), how the text arrived, a path or the command (cleaned
+    /// before it is kept) and the raw text, before any redaction.
+    pub(crate) fn exposure(
+        &self,
+        surface: &'static str,
+        direction: Direction,
+        detail: &str,
+        text: &str,
+    ) {
+        detect::seen(
+            At::new(surface, direction).scope(self.scope).detail(detail),
+            text,
+        );
     }
 
     /// Progress nobody reads, for unit tests.
@@ -241,6 +265,7 @@ impl Progress {
 
     fn stage(&self, message: &str) {
         self.touch();
+        self.exposure("progress", Direction::Model, "", message);
         let message = scrub(message).into_owned();
         let _ = self.channel.try_send(Activity::Stage(message));
     }
@@ -255,6 +280,7 @@ impl Progress {
         }
         // Redact the whole message first so a value cut by the excerpt limit
         // cannot survive as an unmatched prefix.
+        self.exposure("answer", Direction::Model, "", text);
         let text = scrub(text);
         let mut line = text[..text.floor_char_boundary(2048)].replace('\0', "");
         if text.len() > 2048 {
@@ -387,7 +413,13 @@ pub async fn run(
     };
     // Whatever a provider, check or remote runner returned, nothing readable
     // reaches the database with a vault value in it. The diff is blocked, not
-    // rewritten, in `deliver`.
+    // rewritten, in `deliver`. Each text is also handed, unchanged, to the
+    // exposure scanner first.
+    progress.exposure("answer", Direction::Model, "", &out.answer);
+    progress.exposure("check", Direction::Command, "", &out.verification);
+    if let Some(question) = &out.question {
+        progress.exposure("question", Direction::Model, "", question);
+    }
     out.answer = scrub::scrub_owned(out.answer);
     out.verification = scrub::scrub_owned(out.verification);
     out.question = out.question.map(scrub::scrub_owned);
@@ -411,6 +443,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     if let Some(window) = reply.telemetry.context.window {
         crate::compaction::learn(&job.provider, job.model.as_deref(), window);
     }
+    progress.exposure("answer", Direction::Model, "", &reply.answer);
     Ok(Outcome {
         review_read: reply.review_read,
         readings_saved: true,
@@ -473,6 +506,10 @@ pub(crate) async fn review_diff(job: &Job, previous: &str, tree: &str) -> Result
 
 // A patch is an artifact: rewriting it would corrupt it. Refuse it instead.
 fn clean(diff: String) -> Result<String> {
+    if scrub::contains_secret(&diff) {
+        // Noted as a finding too; the refusal itself is unchanged.
+        detect::seen(At::new("diff", Direction::Model), &diff);
+    }
     ensure!(!scrub::contains_secret(&diff), scrub::BLOCKED);
     Ok(diff)
 }
@@ -930,6 +967,10 @@ async fn check_dev_mode(
         log.push_str(&format!("\n{}", err.display()));
     }
     // PostgreSQL TEXT cannot contain a NUL code point, even in a setup error.
+    detect::seen(
+        At::new("check", Direction::Command).detail("local dev check"),
+        &log,
+    );
     let mut log = scrub::scrub_owned(log.replace('\0', "�"));
     if isolated {
         if !log.contains(&marker) {
