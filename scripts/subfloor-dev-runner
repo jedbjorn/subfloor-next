@@ -35,7 +35,7 @@ MAX_PACK = 64 * 1024 * 1024
 MAX_COMPONENT = 512 * 1024 * 1024
 MAX_BROWSERS = 1024 * 1024 * 1024
 MAX_UNPACKED = 3 * 1024 * 1024 * 1024
-RUNNER_VERSION = "1.2.0"
+RUNNER_VERSION = "1.3.0"
 PACK_VERSIONS = {
     "linux": {"linux": 1, "postgres": 1, "pm2": 1, "browser": 1},
     "macos": {"macos": 1, "postgres": 1, "pm2": 1},

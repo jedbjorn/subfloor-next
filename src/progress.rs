@@ -422,11 +422,20 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
         }
         steps.push(json!({"stage":stage,"round":round,"started_ms":at}));
     }
+    // A review check-in waits on the operator: REV finished its round, and
+    // nothing went wrong.
+    let asking = delivery["stage"] == "escalated";
     for i in 0..steps.len() {
         let state = if success || active.is_some_and(|last| i < last) {
             "done"
         } else if active == Some(i) {
-            if running { "active" } else { "stopped" }
+            if running {
+                "active"
+            } else if asking {
+                "done"
+            } else {
+                "stopped"
+            }
         } else {
             "pending"
         };
@@ -864,5 +873,23 @@ mod tests {
         let steps = &project(row)["timing"]["steps"];
         assert_eq!(steps[3]["state"], "done");
         assert_eq!(steps[4]["state"], "stopped");
+    }
+
+    #[test]
+    fn a_review_check_in_finishes_the_round_instead_of_stopping_it() {
+        let row = json!({"status":"blocked","job_wake":"off","question":"Round 5…",
+            "delivery":{"stage":"escalated","planner":null,
+                "rounds":[{"check":"passed","verdict":"changes_requested"}]},
+            "timing":{"queued_ms":1,"started_ms":100,"ended_ms":500,"check":true,
+                "milestones":{"development1":200,"checking1":250,"review1":300}}});
+        let steps = &project(row)["timing"]["steps"];
+        assert_eq!(steps[2]["stage"], "review");
+        assert!(
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|step| step["state"] == "done")
+        );
     }
 }

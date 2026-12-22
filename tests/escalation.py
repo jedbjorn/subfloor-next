@@ -43,6 +43,10 @@ def exercise(h, project):
     assert "regression test" in question and question.endswith(" Keep going or stop?"), question
     assert not item["escalation"]["rewrite"] and "choice" not in item["escalation"]
     assert row["progress"] == "Waiting for you after round 5 of review."
+    # Waiting on the operator is not a failure: REV's round is done, not stopped.
+    assert [s["state"] for s in row["timing"]["steps"]][-1] == "done", row["timing"]["steps"]
+    import subprocess
+    subprocess.run(["node", "tests/escalation.mjs", str(h.port), pid, row["id"]], check=True)
     # Nothing expires it: an hour later, and after a restart, it still waits
     # for the operator with no live question or model turn behind it.
     sql(f"UPDATE runs SET finished_at=finished_at-interval '1 hour' WHERE id='{row['id']}'")

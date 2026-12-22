@@ -120,7 +120,7 @@
               <button class="link open" onclick={() => visit(item)}>{seconds > 0 ? 'Answer in chat' : 'Open chat'} <ArrowRight size={14}/></button>
               <QuestionTime {seconds}/>
             {:else if item.question}
-              <button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>
+              {#if !item.escalation}<button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>{/if}
               {#if item.kind !== 'ask'}
                 <button class="link" onclick={() => visit(item, true)}>Review</button>
               {/if}

@@ -232,7 +232,7 @@
           <div class="meta row wrap">
             <span class="row role"><Layers size={15}/>{ws.role}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
-            <RunStatus {...status} past={run.id !== ws.runs.at(-1)?.id}/>
+            <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
             {#if run.id === turn}<span class="accent">Linked result</span>{/if}
           </div>
         {/if}

@@ -155,7 +155,7 @@ Tell ADM “Use Builder for this project, enable PostgreSQL and prove the test s
 
 ### Upgrading an installed runner
 
-Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at `~/.config/subfloor-next/bin/subfloor-dev-runner` on the dev account with the new trusted file, mode `0700`. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable.
+Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at `~/.config/subfloor-next/bin/subfloor-dev-runner` on the dev account with the new trusted file, mode `0700`. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable. Until then, checks on that machine say the runner differs from this server's. A runner you put on PATH yourself is never replaced either: an old one keeps its own 15-minute limit per check, and the machine card says so. Replace it the same way.
 
 ## 4. Pair the dev runner
 
