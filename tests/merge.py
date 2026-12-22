@@ -65,6 +65,9 @@ def exercise(h, project, fresh):
             fcntl.flock(lock, fcntl.LOCK_EX)
             plan = json.loads(plan_file.read_text()) if plan_file.exists() else {}
             old = {k: v for k, v in plan.get(str(number), {}).items() if k in ("current", "head")}
+            if "head" in steps[0]:
+                # GitHub knows a moved head at once, also for a merge under way.
+                old["head"] = steps[0]["head"]
             plan[str(number)] = {"steps": steps, "at": 0, **old}
             plan_file.write_text(json.dumps(plan))
 
