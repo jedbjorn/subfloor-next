@@ -1761,6 +1761,10 @@ def exercise(root):
         import units_ui
         units_ui.exercise(sys.modules[__name__], project)
         return
+    if "--conductor" in sys.argv:
+        import conductor_restart
+        conductor_restart.exercise(sys.modules[__name__], project)
+        return
     if "--questions" in sys.argv:
         import questions
         questions.check(sys.modules[__name__], project, fresh, root)

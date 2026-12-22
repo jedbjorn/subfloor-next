@@ -366,8 +366,15 @@ def exercise(h, project):
         h.daemon.wait(timeout=10)
         assert staged.is_file()
         h.launch()
-        row = wait(turn, "blocked")
-        assert "host stopped" in row["progress"]
+        # The interrupted step is a record of its own: the restart runs it
+        # again from the worktree. Cancelling it then cleans up as before.
+        resumed = f"SELECT count(*) FROM runs WHERE parent_run='{turn['id']}' AND restarts=1 AND status='running'"
+        deadline = time.monotonic() + 30
+        while sql(resumed) != "1":
+            assert time.monotonic() < deadline, "The interrupted step did not resume"
+            time.sleep(0.2)
+        request("runs/" + turn["id"] + "/cancel", {})
+        row = wait(turn, "cancelled")
         assert not list(runner.iterdir()) and not list(scratch.iterdir())
         assert not staged.exists() and list(temp.glob("subfloor-*")) == [unrelated]
         assert (unrelated / "notes").read_text() == "keep"
@@ -379,7 +386,7 @@ def exercise(h, project):
     turn = launch()
     h.await_input(turn, lambda _: any(runner.glob("work-*/checkout/checking")))
     interrupt(turn, next(runner.glob("work-*/checkout/checking")))
-    print("✓ Hard stop during verification removes its copy and keeps the conversation edits and saved patch", flush=True)
+    print("✓ Hard stop during verification removes its copy, resumes the step and keeps the conversation edits and saved patch", flush=True)
 
     configure(HTTP + f'echo {png} | base64 -d > "$SF_PROOF_DIR/answer.png"\n')
     turn = launch(prompt="REV_DRIVE REV_WAIT")
@@ -408,7 +415,7 @@ def exercise(h, project):
     h.launch()
     assert sql(f"SELECT bytes IS NULL FROM outputs WHERE id='{proof['id']}'") == "t"
     assert not list(runner.iterdir()) and not staged.exists()
-    print("✓ Hard stop during REV removes staged proof, patch and code. Authorized proof survives until expiry", flush=True)
+    print("✓ Hard stop during REV removes staged proof, patch and code, resumes the review. Authorized proof survives until expiry", flush=True)
 
     remote = request(endpoint, {"action": "register", "machine": {
         "name": "Test dev", "kind": "tailscale", "platform": "linux",

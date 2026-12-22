@@ -15,8 +15,9 @@ LARGE = [("PLN", 1, "open"), ("PLN", 2, "open")] + [("DEV", n, "open") for n in 
 
 
 def seat_work(migrations):
-    """The later seat_work view (0067: only running turns hold a seat), replayed after 0065."""
-    text = (migrations / "0067_scheduler.sql").read_text()
+    """The latest seat_work view, replayed after 0065: only running turns hold
+    a seat (0067), and a step holds a seat of its own role (0070)."""
+    text = (migrations / "0070_conductor.sql").read_text()
     return text[text.index("-- seat_work begin"):text.index("-- seat_work end")]
 
 
@@ -103,7 +104,8 @@ def exercise(h, project):
                             "selection": codex, "planner": claude, "reviewer": claude})
     h.await_input(sprint, lambda row: row["input_open"] and row["delivery"].get("stage") == "development",
                   timeout=30)
-    # A run holds its chat's seat (DEV 1); the PLN and REV stages inside it hold none.
+    # The sprint's develop step holds a DEV seat (DEV 1, the chat's); its PLN
+    # and REV steps take seats of their own roles only while they run.
     assert busy() == [("DEV", 1)] and lane(sprint) == "1", (busy(), lane(sprint))
     request(team, {"mode": "solo"})
     assert roster("solo") == SOLO

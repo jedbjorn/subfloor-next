@@ -261,6 +261,11 @@ def exercise(h, project):
         if case == "restart":
             h.stop()
             h.launch()
+            # The review is a step: it runs again as the same round.
+            again = during(delayed,"review")
+            assert again["status"]=="running" and len(again["delivery"]["rounds"])==1
+            assert sql(f"SELECT restarts FROM runs WHERE parent_run='{delayed['id']}' AND step='review'")=="1"
+            request("runs/"+delayed["id"]+"/cancel",{})
         if case == "target":
             request(url,{**team,"verify":"exit 13"})
             request(url,team)
@@ -271,10 +276,10 @@ def exercise(h, project):
             (path/"calculator.py").write_text("changed after capture")
         if case == "decisions":
             request(url+"/decisions",{"body":"Updated decimal handling","supersedes":decision})
-        stale = wait(delayed,"cancelled" if case=="cancel" else "blocked")
+        stale = wait(delayed,"cancelled" if case in ("cancel","restart") else "blocked")
         assert stale["diff"]==run["diff"] and stale["verification"]==run["verification"]
         assert stale["delivery"]["stage"]!="approved"
-    print("✓ Saved evidence after cancellation, restart, candidate drift, target revision and decision changes",flush=True)
+    print("✓ Saved evidence after cancellation, a review resumed after restart, candidate drift, target revision and decision changes",flush=True)
 
     # A paired dev runner, invoked by the local fixture only. Changing its
     # registration during REV must invalidate the result even under the same ID.
@@ -513,10 +518,16 @@ def exercise_roles(h, project):
     h.await_input(suspended,lambda r:r["delivery"]["stage"]=="concluding")
     h.stop()
     h.launch()
-    interrupted=wait(suspended,"blocked")
+    # The conclusion is a step of its own: a restart queues it again, and
+    # nothing it did not finish is recorded.
+    resumed=h.await_input(suspended,lambda r:r["delivery"]["stage"]=="concluding")
+    assert resumed["status"]=="running"
+    assert sql(f"SELECT restarts FROM runs WHERE parent_run='{suspended['id']}' AND step='conclude'")=="1"
+    request(f"runs/{suspended['id']}/cancel",{})
+    interrupted=wait(suspended,"cancelled")
     assert usage(interrupted)==usage(cancelled)=="plan,lead,review"
     assert count(interrupted,"delivery_documents")==0 and interrupted["diff"]
-    print("✓ PLN reserve updates reroute DEV and conclusion, interrupted or cancelled close never replayed",flush=True)
+    print("✓ PLN reserve updates reroute DEV and conclusion, an interrupted close resumes, a cancelled one is never replayed",flush=True)
 
     # A test image is enough for the integrity check. tests/drive.py separately
     # captures a real browser screenshot and exercises the paired runner.

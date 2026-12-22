@@ -221,19 +221,27 @@ def exercise(h, project):
             h.daemon.kill()
             h.daemon.wait(timeout=10)
             h.launch()
+            # Unit two is a step of its own: it runs again in the same
+            # worktree with unit one's edit, and unit one is not run again.
+            again=active(turn,2)
+            assert again["worktree"]==saved["worktree"] and again["diff"]==saved["diff"]
+            assert usage(again)=="plan,unit1"
+            assert sql(f"SELECT restarts FROM runs WHERE parent_run='{turn['id']}' AND step='unit' AND status='running'")=="1"
+            request(path+"/steer",{**h.update("Keep cents and finish now"),"unit":2})
+            row=wait(turn,"verified")
+            assert states(row)==["done"]*3 and usage(row)=="plan,unit1,unit2,unit3,review,conclusion"
+            assert Path(row["worktree"],"test_total.py").exists() and not list(scratch.iterdir())
+            continue
         row=wait(turn,"cancelled" if action=="cancel" else "blocked")
         assert states(row)==["done","stopped","pending"] and not row["delivery"].get("active_unit")
         assert usage(row)=="plan,unit1" and not row["delivery"]["rounds"] and not count(row,"delivery_documents")
         assert row["diff"]==saved["diff"] and row["answer"]==saved["answer"] and not row["input_open"]
         assert request(path+"/steer",correction)["status"]=="accepted"
         assert not Path(row["worktree"],"test_total.py").exists()
-        assert bool(ordered(row)[1]["ended_ms"])==(action!="restart")
+        assert ordered(row)[1]["ended_ms"]
         if action=="settings":
             configure()
-        if action=="restart":
-            assert "host stopped" in row["progress"] and not list(scratch.iterdir())
-            assert request(path+"/patch",raw=True)[1].decode()==saved["diff"]
-    print("✓ Cancel, changed dev settings and hard restart keep the prior patch, steering and usage without new turns",flush=True)
+    print("✓ Cancel and changed dev settings keep the prior patch, steering and usage; after a hard restart unit two resumed in its worktree and the sprint finished",flush=True)
 
     # The owner's session cannot inspect the invited operator's private unit
     # history. Losing the grant closes the active edit and keeps the rest idle.
