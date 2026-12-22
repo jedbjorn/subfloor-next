@@ -619,6 +619,20 @@ impl Sprint<'_> {
         guidance
     }
 
+    /// The same for a delivery's own repair turn: both
+    /// records tools as every DEV turn has them, changes refused.
+    fn dev_communication(&self) -> String {
+        let mut guidance = jobs::communication();
+        guidance += &jobs::work_reference(self.work_label);
+        if let Some(docs) = self.docs {
+            guidance.push_str(docs);
+        }
+        if self.records {
+            guidance.push_str(crate::records::GUIDANCE);
+        }
+        guidance
+    }
+
     async fn scope(&self) -> Result<String> {
         let updates = self.updates().await?;
         let all: Vec<_> = updates.iter().map(|(body, _)| body).collect();
@@ -806,7 +820,7 @@ Host dev evidence: {evidence}
 "#,
             scope = self.scope().await?,
             guidance = include_str!("delivery/developer.md"),
-            communication = self.communication(),
+            communication = self.dev_communication(),
             chat = jobs::CHAT,
             interactive = if job.inbox.as_ref().is_some_and(|i| i.questions.is_some()) {
                 crate::questions::GUIDANCE

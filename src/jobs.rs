@@ -454,23 +454,23 @@ async fn context(
             );
         }
     }
+    let mut skill_list = String::new();
     if setup.is_none() {
         // Offered with the tools only, so the session fingerprint changes
         // with them and an older native session hands off once.
         instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
-        // The records tools and the skills an agent may load come together.
-        // A delivery's DEV turns only read, as `execute` grants.
-        let records = if plan.is_some() {
-            crate::records::reading(&a.provider)
-        } else {
-            crate::records::guidance(&a.kind, &a.provider)
-        };
+        // The records tools come with one text for every kind of turn, so
+        // it sits in the fingerprint and a chat keeps its session across
+        // Ask, Build, sprint and reviewed work.
+        let records = crate::records::guidance(&a.kind, &a.provider);
         if !records.is_empty() {
-            instructions += &records;
+            instructions += records;
             let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
             if !list.is_empty() {
-                instructions += "Skills you can load with project_records (kind skill, name) when the task calls for one:\n";
-                instructions += &crate::skills::catalogue(&list, 3072);
+                skill_list = format!(
+                    "Skills you can load with project_records (kind skill, name) when the task calls for one:\n{}",
+                    crate::skills::catalogue(&list, 3072)
+                );
             }
         }
     }
@@ -480,6 +480,9 @@ async fn context(
     // new session reads how to send in its prefix, a resumed one keeps what
     // it started with and receives only its inbox.
     let mut fingerprint = instructions.clone();
+    // The skills an agent may load change when a project skill does. A new
+    // session reads the list; a resumed one lists them with project_records.
+    instructions += &skill_list;
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
