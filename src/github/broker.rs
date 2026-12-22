@@ -71,6 +71,37 @@ pub(crate) enum Write<'a> {
     /// Replace the body of a PR the host opened.
     #[cfg_attr(not(test), allow(dead_code))]
     UpdatePull { number: i32, body: &'a str },
+    /// Mark a draft PR ready for review: one fixed GraphQL mutation on the
+    /// node ID GitHub gave for that PR. Nothing else goes to GraphQL.
+    MarkReady { node: &'a str },
+    /// Squash-merge PR `number` only while its head is still `sha`, so
+    /// GitHub itself refuses when someone pushed since the checks.
+    Merge {
+        number: i32,
+        sha: &'a str,
+        title: &'a str,
+    },
+    /// Delete a host `sf/` branch after its merge. Never another ref.
+    DeleteRef { branch: &'a str },
+}
+
+/// The one GraphQL document the host ever sends.
+const MARK_READY: &str = "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id})\
+{pullRequest{number isDraft repository{nameWithOwner}}}}";
+
+/// Where a write goes: a fixed path in the bound repository, or GraphQL.
+#[derive(Debug, PartialEq)]
+enum Target {
+    Repo(String),
+    Graphql,
+}
+
+/// A GraphQL node ID as GitHub issues them.
+fn valid_node(id: &str) -> bool {
+    (1..=100).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-=".contains(&c))
 }
 
 const ACCEPT: &str = "Accept: application/vnd.github+json";
@@ -124,8 +155,8 @@ fn read_path(read: &Read<'_>, repository: &str) -> Result<String> {
     })
 }
 
-/// Method, path, JSON body and the one success status of a write.
-fn write_request(write: &Write<'_>) -> Result<(&'static str, String, Value, u16)> {
+/// Method, target, JSON body (none for a delete) and the one success status.
+fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Value>, u16)> {
     Ok(match *write {
         Write::CreatePull {
             title,
@@ -137,11 +168,11 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, String, Value, u16)
             ensure!(!title.trim().is_empty() && title.len() <= 256 && body.len() <= 65_000);
             (
                 "POST",
-                "pulls".into(),
-                serde_json::json!({
+                Target::Repo("pulls".into()),
+                Some(serde_json::json!({
                     "title": title, "head": head, "base": base, "body": body,
                     "draft": true, "maintainer_can_modify": false,
-                }),
+                })),
                 201,
             )
         }
@@ -149,9 +180,42 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, String, Value, u16)
             ensure!(number > 0 && body.len() <= 65_000);
             (
                 "PATCH",
-                format!("pulls/{number}"),
-                serde_json::json!({ "body": body }),
+                Target::Repo(format!("pulls/{number}")),
+                Some(serde_json::json!({ "body": body })),
                 200,
+            )
+        }
+        Write::MarkReady { node } => {
+            ensure!(valid_node(node));
+            (
+                "POST",
+                Target::Graphql,
+                Some(serde_json::json!({ "query": MARK_READY, "variables": { "id": node } })),
+                200,
+            )
+        }
+        Write::Merge { number, sha, title } => {
+            ensure!(number > 0 && matches!(sha.len(), 40 | 64));
+            ensure!(sha.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')));
+            ensure!(
+                !title.trim().is_empty() && title.len() <= 256 && !title.contains(char::is_control)
+            );
+            (
+                "PUT",
+                Target::Repo(format!("pulls/{number}/merge")),
+                Some(serde_json::json!({
+                    "sha": sha, "merge_method": "squash", "commit_title": title,
+                })),
+                200,
+            )
+        }
+        Write::DeleteRef { branch } => {
+            ensure!(super::push::valid_branch(branch));
+            (
+                "DELETE",
+                Target::Repo(format!("git/refs/heads/{branch}")),
+                None,
+                204,
             )
         }
     })
@@ -263,16 +327,46 @@ impl Repository<'_> {
 
     /// One write from the closed list, under the same binding recheck.
     pub(crate) async fn write(&self, write: Write<'_>) -> Result<Value> {
-        let (method, path, body, expect) = write_request(&write)?;
-        let input = serde_json::to_vec(&body)?;
+        let (method, target, body, expect) = write_request(&write)?;
+        let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         let raw = self
             .call(
-                arguments(method, true, &self.route(&path)),
-                Some(input),
+                arguments(method, input.is_some(), &self.target(&target)),
+                input,
                 None,
             )
             .await?;
         parse(&raw, expect)
+    }
+
+    /// One write from the closed list whose refusal matters: GitHub's status
+    /// and JSON body come back for the success status and for a refusal
+    /// (404, 405, 409, 422). Anything else, or no answer, is an error.
+    pub(crate) async fn send(&self, write: Write<'_>) -> Result<Reply> {
+        let (method, target, body, expect) = write_request(&write)?;
+        let input = body.as_ref().map(serde_json::to_vec).transpose()?;
+        ensure!(self.bound(None).await?, "binding changed");
+        let mut cmd = self.command().await;
+        cmd.0
+            .args(arguments(method, input.is_some(), &self.target(&target)));
+        let raw = timeout(
+            Duration::from_secs(30),
+            process::execute(&mut cmd.0, input.as_deref().unwrap_or(&[]), |pipe| {
+                process::capture(pipe, 1024 * 1024)
+            }),
+        )
+        .await;
+        cmd.finish().await;
+        let (_, out, _) = raw??;
+        ensure!(!out.truncated, "output exceeds the limit");
+        reply(&String::from_utf8(out.bytes)?, expect)
+    }
+
+    fn target(&self, target: &Target) -> String {
+        match target {
+            Target::Repo(path) => self.route(path),
+            Target::Graphql => "graphql".into(),
+        }
     }
 
     /// The last 32 KiB of one Actions job log as text, read whole and cut
@@ -575,6 +669,36 @@ pub(super) fn identifies(repo: &str, url: &Value, path: &str) -> bool {
     })
 }
 
+/// GitHub's answer to a write: the success status or a refusal.
+pub(crate) struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+fn reply(raw: &str, expect: u16) -> Result<Reply> {
+    let (headers, body) = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"))
+        .unwrap_or((raw, ""));
+    let status = headers
+        .lines()
+        .next()
+        .filter(|l| l.starts_with("HTTP/"))
+        .and_then(|l| l.split_ascii_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| anyhow::anyhow!("Missing response status"))?;
+    ensure!(
+        status == expect || matches!(status, 404 | 405 | 409 | 422),
+        "unexpected status {status}"
+    );
+    let body = if body.trim().is_empty() {
+        Value::Null
+    } else {
+        json::parse(body.trim_end().as_bytes(), None)?
+    };
+    Ok(Reply { status, body })
+}
+
 // gh --include prints a status line and headers. Reject partial data, including
 // short pages with a Link header. Neither headers nor CLI errors leave the broker.
 fn parse(raw: &str, expect: u16) -> Result<Value> {
@@ -629,10 +753,17 @@ mod tests {
             base: "main",
             body: "--method DELETE /repos/x/y",
         };
-        let (method, path, body, expect) = write_request(&write).unwrap();
-        assert_eq!((method, path.as_str(), expect), ("POST", "pulls", 201));
+        let (method, target, body, expect) = write_request(&write).unwrap();
+        assert_eq!(
+            (method, &target, expect),
+            ("POST", &Target::Repo("pulls".into()), 201)
+        );
+        let body = body.unwrap();
         assert_eq!(body["draft"], true);
         assert_eq!(body["body"], "--method DELETE /repos/x/y");
+        let Target::Repo(path) = target else {
+            unreachable!()
+        };
         let args = arguments(method, true, &format!("/repos/{REPO}/{path}"));
         assert_eq!(
             args,
@@ -663,9 +794,124 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            (update.0, update.1.as_str(), update.3),
-            ("PATCH", "pulls/7", 200)
+            (update.0, update.1, update.3),
+            ("PATCH", Target::Repo("pulls/7".into()), 200)
         );
+    }
+
+    #[test]
+    fn merge_ready_and_delete_are_fixed_and_narrow() {
+        let sha = "c".repeat(40);
+        let (method, target, body, expect) = write_request(&Write::Merge {
+            number: 7,
+            sha: &sha,
+            title: "Fix add (#7)",
+        })
+        .unwrap();
+        assert_eq!(
+            (method, target, expect),
+            ("PUT", Target::Repo("pulls/7/merge".into()), 200)
+        );
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({"sha": sha, "merge_method": "squash", "commit_title": "Fix add (#7)"})
+        );
+        for (number, sha, title) in [
+            (0, "c".repeat(40), "t"),
+            (7, "C".repeat(40), "t"),
+            (7, "c".repeat(39), "t"),
+            (7, "c".repeat(40), " "),
+            (7, "c".repeat(40), "a\nb"),
+        ] {
+            let merge = Write::Merge {
+                number,
+                sha: &sha,
+                title,
+            };
+            assert!(write_request(&merge).is_err(), "{number} {sha} {title}");
+        }
+        let (method, target, body, expect) = write_request(&Write::DeleteRef {
+            branch: "sf/b0123abcd-fix-add",
+        })
+        .unwrap();
+        assert_eq!(
+            (method, target, body, expect),
+            (
+                "DELETE",
+                Target::Repo("git/refs/heads/sf/b0123abcd-fix-add".into()),
+                None,
+                204
+            )
+        );
+        assert_eq!(
+            arguments("DELETE", false, "/repos/x/y/git/refs/heads/sf/b1"),
+            [
+                "api",
+                "--hostname",
+                "github.com",
+                "--method",
+                "DELETE",
+                "--include",
+                "-H",
+                ACCEPT,
+                "-H",
+                VERSION,
+                "/repos/x/y/git/refs/heads/sf/b1"
+            ]
+        );
+        for branch in [
+            "main",
+            "sf/../main",
+            "refs/heads/sf/x",
+            "sf/x/../../y",
+            "heads/main",
+        ] {
+            assert!(
+                write_request(&Write::DeleteRef { branch }).is_err(),
+                "{branch}"
+            );
+        }
+        let (method, target, body, _) = write_request(&Write::MarkReady {
+            node: "PR_kwDOAbc123",
+        })
+        .unwrap();
+        assert_eq!((method, target), ("POST", Target::Graphql));
+        let body = body.unwrap();
+        assert_eq!(body["query"], MARK_READY);
+        assert_eq!(
+            body["variables"],
+            serde_json::json!({"id": "PR_kwDOAbc123"})
+        );
+        assert!(MARK_READY.starts_with("mutation($id:ID!){markPullRequestReadyForReview("));
+        for node in ["", "a b", "x\"}", &"a".repeat(101), "id){deleteRepository"] {
+            assert!(write_request(&Write::MarkReady { node }).is_err(), "{node}");
+        }
+    }
+
+    #[test]
+    fn refusals_come_back_with_their_status() {
+        let merged = reply("HTTP/2.0 200 OK\r\nX: y\r\n\r\n{\"merged\":true}", 200).unwrap();
+        assert_eq!(
+            (merged.status, merged.body["merged"].clone()),
+            (200, Value::Bool(true))
+        );
+        for status in [404, 405, 409, 422] {
+            let raw = format!("HTTP/2.0 {status} Nope\r\n\r\n{{\"message\":\"m\"}}");
+            let r = reply(&raw, 200).unwrap();
+            assert_eq!((r.status, r.body["message"].as_str()), (status, Some("m")));
+        }
+        assert_eq!(
+            reply("HTTP/2.0 204 No Content\r\n\r\n", 204).unwrap().body,
+            Value::Null
+        );
+        for raw in [
+            "HTTP/2.0 500 Oops\r\n\r\n{}",
+            "",
+            "garbage",
+            "HTTP/2.0 201 Created\r\n\r\n{}",
+        ] {
+            assert!(reply(raw, 200).is_err(), "{raw}");
+        }
     }
 
     #[test]

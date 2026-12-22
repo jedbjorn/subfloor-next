@@ -258,7 +258,7 @@ Checks V11 V23 P09 P10
 
 1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
-3. Send once. The sprint opens in a new DEV chat. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
+3. Send once. The sprint opens in a new DEV chat. With GitHub connected its approved PR merges once checks pass; choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
 
 Checks W21 W22 W06 W07 Q05
 
@@ -359,7 +359,8 @@ Example sprint-sample
 1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. With GitHub connected, choose **Open pull request**: the server pushes one commit to a new `sf/` branch and opens a draft PR. Otherwise select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
 2. In a trusted local copy of the repository, use the commands in the panel. Set the path to your actual download. Git verifies that this repository has the required base and creates a new local branch. It leaves your checked-out files in place. If the branch name already exists, choose another.
 3. Compare the tree and parent with the two recorded IDs. If your destination has moved on, verify the integrated result again on dev. Your usual process handles PRs, CI, merge and release.
-4. An unreviewed Build still offers **Download patch**. Keep the patch, bundle and report private. The host needs the original base to reconstruct a bundle.
+4. For a PR Subfloor opened, choose **Merge when ready** or type `merge #12` in the project's chat. It merges once REV's tree is the PR head, the checks allow it and GitHub agrees. The line under the PR says what it waits on. Afterwards a clean checkout on the default branch moves forward and the integration check runs by itself.
+5. An unreviewed Build still offers **Download patch**. Keep the patch, bundle and report private. The host needs the original base to reconstruct a bundle.
 
 Checks V07 V09 D14 D15 D16
 

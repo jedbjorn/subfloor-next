@@ -62,12 +62,12 @@ def fixture():
         print((root / "gh-login-token").read_text())
         return
     method = args[4] if len(args) > 4 else ""
-    write = method in ("POST", "PATCH")
+    write = method in ("POST", "PATCH", "PUT")
     assert args[:-1] == [
         "api", "--hostname", "github.com", "--method", method, "--include",
         *(["--input", "-"] if write else []),
         "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
-    ] and method in ("GET", "POST", "PATCH")
+    ] and method in ("GET", "POST", "PATCH", "PUT", "DELETE")
     assert os.environ["GH_PROMPT_DISABLED"] == os.environ["GH_NO_UPDATE_NOTIFIER"] == "1"
     with calls.open("a") as out:
         print(method, args[-1], file=out)
@@ -181,12 +181,18 @@ def host_pull(root, method, route):
         number = int(counter.read_text()) + 1 if counter.exists() else 7
         counter.write_text(str(number))
         repo = {"full_name": REPO}
-        pull = {"number": number, "state": "open", "draft": True, "title": body["title"], "body": body["body"],
+        main = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/main"],
+                              capture_output=True, text=True).stdout.strip()
+        pull = {"id": 9000 + number, "node_id": f"PR_fixture{number}", "number": number, "state": "open",
+                "url": f"https://api.github.com/repos/{REPO}/pulls/{number}",
+                "draft": True, "title": body["title"], "body": body["body"],
                 "head": {"ref": body["head"], "sha": found.stdout.strip(), "repo": repo},
-                "base": {"ref": "main", "repo": repo}}
+                "base": {"ref": "main", "sha": main, "repo": repo}}
         pulls.write_text(json.dumps(listed + [pull]))
         print("HTTP/2.0 201 Created\r\n")
         print(json.dumps(pull))
+        return True
+    if merging(root, method, route, listed, pulls, remote):
         return True
     number = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
     commit = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?"
@@ -197,6 +203,110 @@ def host_pull(root, method, route):
         watched(root, listed, script, number, commit, route)
         return True
     assert method == "GET", route
+    return False
+
+
+def merging(root, method, route, listed, pulls, remote):
+    """The host's merge (merge.py): mark ready, merge by squash with the
+    expected head, delete its sf/ branch, and the commits it reads back.
+    merge.json may refuse (review, rule) or hold the answer after merging."""
+    def git(*args, **kwargs):
+        return subprocess.run(["git", "--git-dir", str(remote), *args], capture_output=True, text=True,
+                              **kwargs)
+
+    def reply(status, data=None):
+        reasons = {200: "OK", 204: "No Content", 404: "Not Found", 405: "Method Not Allowed",
+                   409: "Conflict", 422: "Unprocessable Entity"}
+        sys.stdout.write(f"HTTP/2.0 {status} {reasons[status]}\r\n\r\n")
+        if data is not None:
+            sys.stdout.write(json.dumps(data) + "\n")
+        sys.stdout.flush()
+        if status >= 400:
+            print(f"gh: {reasons[status]} (HTTP {status})", file=sys.stderr)
+            sys.exit(1)
+
+    config = json.loads((root / "merge.json").read_text()) if (root / "merge.json").exists() else {}
+    if route == "graphql":
+        assert method == "POST"
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"query", "variables"} and set(body["variables"]) == {"id"}, body
+        assert body["query"].startswith("mutation($id:ID!){markPullRequestReadyForReview(")
+        with (root / "watch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            listed = json.loads(pulls.read_text())
+            pull = next(p for p in listed if p.get("node_id") == body["variables"]["id"])
+            pull["draft"] = False
+            pulls.write_text(json.dumps(listed))
+        reply(200, {"data": {"markPullRequestReadyForReview": {"pullRequest": {
+            "number": pull["number"], "isDraft": False, "repository": {"nameWithOwner": REPO}}}}})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)/merge", route)
+    if found:
+        assert method == "PUT"
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"sha", "merge_method", "commit_title"} and body["merge_method"] == "squash", body
+        with (root / "watch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            listed = json.loads(pulls.read_text())
+            pull = next(p for p in listed if str(p["number"]) == found.group(1))
+            script = root / "watch.json"
+            plan = json.loads(script.read_text()) if script.exists() else {}
+            head = plan.get(found.group(1), {}).get("head") or pull["head"]["sha"]
+            with (root / "merge-calls.log").open("a") as out:
+                print(json.dumps({"number": pull["number"], "sha": body["sha"], "title": body["commit_title"]}),
+                      file=out)
+            refuse = config.get("refuse")
+            if pull.get("merged"):
+                reply(405, {"message": "Pull Request is not mergeable"})
+            if refuse == "review":
+                reply(405, {"message": "At least 1 approving review is required by reviewers with write access."})
+            if refuse == "rule":
+                reply(405, {"message": "Repository rule violations found\n\nCommits must have verified signatures.\n"})
+            if pull.get("draft"):
+                reply(405, {"message": "Pull Request is still a draft"})
+            if body["sha"] != head:
+                reply(409, {"message": "Head branch was modified. Review and try the merge again."})
+            tree = git("rev-parse", head + "^{tree}").stdout.strip()
+            parent = git("rev-parse", "refs/heads/main").stdout.strip()
+            people = {"GIT_AUTHOR_NAME": "GitHub", "GIT_AUTHOR_EMAIL": "noreply@github.invalid",
+                      "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.invalid"}
+            sha = git("commit-tree", tree, "-p", parent, "-m", body["commit_title"],
+                      env={**os.environ, **people}).stdout.strip()
+            assert git("update-ref", "refs/heads/main", sha, parent).returncode == 0
+            pull.update(state="closed", merged=True, merge_commit_sha=sha, draft=False,
+                        merged_at="2026-12-22T10:00:00Z")
+            pulls.write_text(json.dumps(listed))
+        if config.get("hold"):
+            # Merged on GitHub; the answer never reaches a server stopped now.
+            (root / "merge-held").touch()
+            while not (root / "merge-release").exists():
+                time.sleep(.02)
+            sys.exit(1)
+        reply(200, {"sha": sha, "merged": True, "message": "Pull Request successfully merged"})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/git/refs/heads/(.+)", route)
+    if found:
+        assert method == "DELETE" and found.group(1).startswith("sf/"), route
+        with (root / "deleted-refs.log").open("a") as out:
+            print(found.group(1), file=out)
+        if git("update-ref", "-d", "refs/heads/" + found.group(1),
+               git("rev-parse", "--verify", "-q", "refs/heads/" + found.group(1)).stdout.strip() or "x").returncode:
+            reply(422, {"message": "Reference does not exist"})
+        reply(204)
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})", route)
+    if found and remote.exists():
+        assert method == "GET"
+        raw = git("cat-file", "commit", found.group(1))
+        if raw.returncode:
+            return False
+        lines = raw.stdout.split("\n\n", 1)[0].splitlines()
+        tree = next(l.split()[1] for l in lines if l.startswith("tree "))
+        parents = [l.split()[1] for l in lines if l.startswith("parent ")]
+        url = f"https://api.github.com/repos/{REPO}/commits/{found.group(1)}"
+        answer(200, {}, {"sha": found.group(1), "url": url, "commit": {"tree": {"sha": tree}, "message": "x"},
+                         "parents": [{"sha": p} for p in parents]})
+        return True
     return False
 
 
@@ -261,12 +371,13 @@ def respond(listed, number, commit, step, pull):
         if step.get("status", 200) != 200:
             answer(step["status"], step.get("headers", {}), {"message": "PRIVATE_ERROR"})
             return
-        state = step.get("state", "open")
+        state = "merged" if pull.get("merged") else step.get("state", "open")
         merged = state == "merged"
         data = {**pull, "state": "closed" if state in ("closed", "merged") else "open", "merged": merged,
                 "merged_at": "2026-12-22T10:00:00Z" if merged else None,
-                "draft": step.get("draft", pull["draft"]), "mergeable_state": step.get("mergeable", "unknown"),
-                "head": {**pull["head"], "sha": head}, "title": "PRIVATE_TITLE", "body": "PRIVATE_BODY"}
+                "draft": False if merged else step.get("draft", pull["draft"]), "mergeable_state": step.get("mergeable", "unknown"),
+                "head": {**pull["head"], "sha": head}, "title": step.get("title", "PRIVATE_TITLE"),
+                "body": "PRIVATE_BODY"}
         answer(200, {}, data)
         return
     head, kind = commit.group(1), commit.group(2)

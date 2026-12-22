@@ -159,6 +159,39 @@ pub(super) async fn task_copy(repo: &Path, tree: &str, dir: &Path) -> Result<()>
     Ok(())
 }
 
+/// Where a new worktree starts. When the checkout is on a branch the host
+/// fetched after merging into it (`refs/subfloor/base/<branch>`), and that
+/// fetched commit already contains HEAD, so every commit of the operator's
+/// is in it: from there. Otherwise HEAD itself, as before any merge. The
+/// operator's branch and files are never touched.
+async fn start(repo: &Path) -> Result<String> {
+    let head = query(repo, &["rev-parse", "--verify", "HEAD^{commit}"])
+        .await
+        .context("Create an initial commit before building a candidate")?;
+    let branch = query(repo, &["symbolic-ref", "-q", "HEAD"]).await;
+    let Some(branch) = branch
+        .as_deref()
+        .ok()
+        .and_then(|b| b.strip_prefix("refs/heads/"))
+    else {
+        return Ok(head);
+    };
+    let base = super::follow::base_ref(branch);
+    let Ok(fetched) = query(
+        repo,
+        &["rev-parse", "--verify", "-q", &format!("{base}^{{commit}}")],
+    )
+    .await
+    else {
+        return Ok(head);
+    };
+    let mut contains = git(repo);
+    contains.args(["merge-base", "--is-ancestor", &head, &fetched]);
+    let (status, _, _) =
+        process::execute(&mut contains, &[], |p| process::capture(p, 1024)).await?;
+    Ok(if status.success() { fetched } else { head })
+}
+
 impl Checkout {
     pub async fn prepare(job: &Job) -> Result<Self> {
         let repo = fs::canonicalize(&job.repo)
@@ -197,9 +230,7 @@ impl Checkout {
                 !parent.starts_with(&repo),
                 "Keep Subfloor data outside the project checkout"
             );
-            let head = query(&repo, &["rev-parse", "--verify", "HEAD^{commit}"])
-                .await
-                .context("Create an initial commit before building a candidate")?;
+            let head = start(&repo).await?;
             let mut add = git(&repo);
             add.args(["worktree", "add", "--detach", "--quiet", "--"])
                 .arg(path)

@@ -57,7 +57,7 @@ static SCALE: LazyLock<f64> = LazyLock::new(|| {
         .unwrap_or(1.0)
 });
 
-fn secs(base: f64) -> f64 {
+pub(crate) fn secs(base: f64) -> f64 {
     base * *SCALE
 }
 
@@ -94,7 +94,6 @@ pub(crate) struct Transition {
 
 /// Every transition as it is recorded. A receiver that lags or starts late
 /// reads the rest from `since`, which is the durable record.
-#[allow(dead_code)] // Attached by the CI repair and merge slices.
 pub(crate) fn subscribe() -> broadcast::Receiver<Transition> {
     CHANGES.subscribe()
 }
@@ -628,7 +627,8 @@ const VIEW: &str = "jsonb_build_object(
     'mergeable',p.mergeable_state,
     'checked_at',run_ms(p.last_ok_at),'next_check_at',run_ms(p.next_poll_at),
     'problem',CASE WHEN p.failure_class IS NOT NULL THEN jsonb_build_object(
-        'kind',p.failure_class,'since',run_ms(p.failure_since)) END)";
+        'kind',p.failure_class,'since',run_ms(p.failure_since)) END,
+    'merge',merge_view(p.id))";
 
 /// The run's pull request, if the caller owns the run and is a member.
 async fn owned(db: &PgPool, login: &str, run: Uuid) -> Api<Uuid> {

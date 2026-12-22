@@ -82,7 +82,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             AND w.conversation_id=r.conversation_id AND w.project_id=r.project_id AND w.owner_login=r.owner_login
         GROUP BY bucket",
     )
-    .bind(login)
+    .bind(&login)
     .fetch_all(&app.db)
     .await?;
     let mut result = json!({"questions":[],"active":[],"recent":[],
@@ -91,6 +91,8 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         result["totals"][&name] = json!(count);
         result[&name] = items;
     }
+    // Pull requests whose merge waits on this person's approval on GitHub.
+    result["merges"] = crate::github::merge::waiting_on(&app.db, &login).await?;
     Ok(Json(result))
 }
 

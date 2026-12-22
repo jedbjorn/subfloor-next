@@ -96,7 +96,12 @@ export type CheckItem = CheckTurn & (
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'
-export type CheckIn = Record<CheckGroup, CheckItem[]> & { totals: Record<CheckGroup, number> }
+export type CheckIn = Record<CheckGroup, CheckItem[]> & { totals: Record<CheckGroup, number>; merges?: MergeWait[] }
+/** A pull request whose merge waits on the person's approval on GitHub. */
+export type MergeWait = {
+  run_id: string; project_id: string; project_name: string; number: number; repository: string
+  url: string; conversation_id: string; wait: 'approval' | 'blocked'; since: number
+}
 
 export interface Output {
   id: string

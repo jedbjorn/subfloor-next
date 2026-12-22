@@ -6,12 +6,14 @@
   import { featureLabel, specLabel } from './references'
   import DevSetup from './DevSetup.svelte'
   import { openFeature } from './planView'
+  import { mergeSettings } from './mergeSettings.svelte'
 
   let { preview, changed, refresh, busy }: {
     preview: ReturnType<typeof sprintPreview>; changed: boolean; refresh: () => void; busy: boolean
   } = $props()
   let { feature, issue, request, matches, occupied, specs } = $derived(preview)
   let project = $derived(ws.project!)
+  $effect(() => { mergeSettings.load(project.id) })
 </script>
 
 {#snippet lead(role: string, route: LeadRequest)}
@@ -79,7 +81,7 @@
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}
       {#if request.live_drive}<code>{project.live_drive}</code>{/if}
-      <p>No merge or deployment.</p>
+      <p>{mergeSettings.github ? 'Merges each approved PR when its checks pass · Pause merges on the sprint card.' : 'No merge or deployment.'}</p>
     </details>
   {/if}
 </div>

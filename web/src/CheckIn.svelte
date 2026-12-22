@@ -82,11 +82,27 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? items.merges?.length ?? 0 : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
         <p class="dim small">Showing the latest {rows.length} of {total}</p>
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.merges ?? [] as pr (pr.run_id)}
+          {const words = $derived(pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub')}
+          <Card as="article" class="item question">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{pr.project_name}</strong></span>
+              <span class="row"><span>Merge</span></span>
+            </div>
+            <h4 class="row"><Status state="you" label={words} size="dense" decorative/> PR #{pr.number} · {words}</h4>
+            <div class="row actions">
+              <a class="link open" href={pr.url} target="_blank" rel="noopener noreferrer">Open on GitHub <ArrowRight size={14}/></a>
+              <button class="link" onclick={() => ws.openThread(pr.conversation_id, pr.run_id, pr.project_id)}>Review</button>
+            </div>
+          </Card>
+        {/each}
       {/if}
       {#each rows as item (item.id)}
         {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
@@ -137,7 +153,7 @@
           </div>
         </Card>
       {:else}
-        <p class="dim small">{group.empty}</p>
+        {#if group.key !== 'questions' || !items.merges?.length}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}
