@@ -203,6 +203,18 @@ params = frame["params"]
 assert params["config"]["mcp_servers"]["untrusted"] == {"enabled":False}
 assert Path(params["cwd"]) == Path.cwd() and params["approvalPolicy"] == "never"
 resumed = frame["method"] == "thread/resume"
+sys.dont_write_bytecode = True
+try:
+    import fixture_compaction
+except ImportError:
+    # The runner's unit tests copy this file alone.
+    class fixture_compaction:
+        codex_launched = codex_turn = staticmethod(lambda *args: None)
+fixture_compaction.codex_launched(params)
+if resumed and mixed:
+    # Only a host-issued compaction resumes without delegation settings.
+    fixture_compaction.codex(frame, params, str(uuid.UUID(params["threadId"])))
+    sys.exit(0)
 if resumed:
     session = str(uuid.UUID(params["threadId"]))
     assert params["excludeTurns"] and "dynamicTools" not in params
@@ -471,6 +483,7 @@ if "require fresh" in request:
     assert not resumed
 if "native compact" in request:
     emit("item/completed", item={"type":"contextCompaction"})
+fixture_compaction.codex_turn(request, emit, session)
 if "second meter" in request:
     emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
          "windowDurationMins":10080,"resetsAt":int(time.time())+200,"usedPercent":96}})

@@ -515,7 +515,7 @@ Checks U07 W07 W08 W09 W10 Q05
 1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh Codex**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · 90% reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
 2. To change one role, pick a workload in **Model presets** and choose **Edit** beside DEV, ADM, REV or PLN. Set the provider, model and effort, then **Save preset**. These choices belong to your login on this project.
 3. An optional fallback can switch a new turn when reported usage reaches 90%. Check the age below each reading. **Unknown** keeps the primary and requires explicit permission for a fallback. The host can pause if neither provider is eligible.
-4. Open **Settings → General → Chat history → History budget**. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
+4. Open **Settings → General → Chat history** to inspect the last dispatch. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges, and long chats [compact](models.md#compact-a-long-chat) on their own. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
 5. To try another lead in the current conversation, use the model name below the composer.
 
 Checks M01 M03 M04 M05 M06 M07 M09 M10 M11

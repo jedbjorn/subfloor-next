@@ -50,7 +50,7 @@ type State = {
   sprints:Run[], mini_sprints:Run[], decisions:object[], preferences:Preferences
 }
 type Preferences = {
-  profile:string, style:string, theme:'Light'|'Dark'|'System', history_kib:64|128|256|512,
+  profile:string, style:string, theme:'Light'|'Dark'|'System',
   converter_profile:'doc'|'deck', converter_style:string, converter_direct:boolean
 }
 type Run = {
@@ -80,7 +80,9 @@ type Run = {
 | POST `/runs/{id}/questions/{batch}` | Submit one answer group or skip the group, with an idempotency key. |
 | POST `/projects` | Server owner. `{path,name?,mode?,create?,verify?,target_id?,registration?}`. Absolute existing repository path or explicit creation in a missing directory. Defaults to Solo and Local. Returns the project. |
 | POST `/projects/{id}` | Project admin. `{name,mode,verify,environment_revision?,dev?}`. The environment editor handles registered targets. Returns updated project. |
-| POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. |
+| POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. An older client's `history_kib` is ignored: the history budget is a fixed 256 KiB. |
+| GET `/conversations/{id}/context` | Chat owner. The status line: `last_message_at`, `context_tokens`, `cached_tokens`, `cache_write_tokens`, `context_window`, `limit`, `burn`, `model_activity_at`, `cache_minutes`, `idle_minutes`, `large`, `floor`, `compact:{supported,available,busy,pending}`, the latest 50 `compactions` and `server_time`. Sizes from another model before a switch read as null. |
+| POST `/conversations/{id}/compact` | Chat owner. `{}` queues a manual compaction of the chat's saved Claude Code or Codex session. 409 while a turn runs, while one is queued, with no saved session or under 100k tokens. |
 | GET `/projects/{id}/members` | Admin roster including invitations and current members. |
 | POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
 | GET `/projects/{id}/team` | `{mode,seats}` for a member. |
@@ -135,7 +137,7 @@ A reviewer requires a saved check. Reviewed assignments default to automatic rep
 
 `max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
-Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send `continue_from` with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use host defaults. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the personal history budget. Native sessions resume when compatible.
+Choose a lead by requesting role-specific workload, compatible overrides and optionally the expected resolved lead/fallback. An existing chat can send `continue_from` with the latest run ID and same workload to keep its selection. A mismatch requires rereading the conversation. Runs without a selection use host defaults. The provider session identifier stays on the server. Handoff and compaction indicators are per turn. Prompts, accepted live updates and final answers from answered turns can be shared within the fixed 256 KiB history budget. `GET /conversations/{id}/context` and `POST /conversations/{id}/compact` cover [chat compaction](models.md#compact-a-long-chat). Native sessions resume when compatible.
 
 - `GET /models` reads host lead defaults, recent usage and the operator's last provider readings. `POST /models/refresh {}` probes that operator's Codex account. It starts no model generation. The POST returns `{ok:true,family_refresh}`. GET includes the most recent explicit receipt or null. A receipt contains `checked_at`, `catalog_available`, `following`, `held` and `changed` with `{project,name,role,workload,slot,before,after,effort}` per update. It covers the caller's enrolled presets across current project grants. A quota probe at launch leaves the catalog and receipt alone.
 - `GET /models/available` returns `{now,claude,codex}` for the caller's own CLI profile. Each provider has `{status:"live"|"cached"|"fallback"|"unavailable",fetched_at,reason,default,models}`. `models` holds `{id,label,description?,efforts?}` as the harness reports them, `default` the CLI default (its `id` is the model it resolves to, if reported) or null, `fetched_at` unix seconds or null, and `reason` a fixed message or null. `cached` keeps the last good list after a failed read. `fallback` lists built-in Claude Code aliases when the CLI gave no list. Lists are cached per login for six hours or until the CLI binary changes. `POST /models/available {provider:"claude"|"codex"}` reads that CLI again and returns `{now,<provider>}`. Neither starts a model turn. A signed-out or missing CLI returns `unavailable`, not an error. See [model lists](models.md#where-model-lists-come-from).

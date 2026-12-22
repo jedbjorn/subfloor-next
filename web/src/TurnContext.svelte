@@ -4,20 +4,23 @@
   import TurnDocs from './TurnDocs.svelte'
   import { historyStats, type Run } from './api'
   import { describeLead } from './models.svelte'
+  import { tokens } from './chatStatus'
 
   let { run }: { run: Run } = $props()
   let stats = $derived(historyStats(run.context_stats))
   let skills = $derived(run.skills ?? [])
   let label = $derived(describeLead(run))
+  let read = $derived(run.context_stats && 'context_tokens' in run.context_stats ? run.context_stats.context_tokens : undefined)
 </script>
 
-{#if label || stats || skills.length}
+{#if label || stats || skills.length || read}
   <details ontoggle={e => {
     if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' })
   }}>
     <summary class="row wrap" aria-label="Model, history and skills">
       <ChevronRight size={13}/>
       <span>{label || 'Turn details'}</span>
+      {#if read}<span title="Context in this reply's last request">{tokens(read)} context</span>{/if}
       {#if stats?.resumed}<span class="accent">Session resumed</span>{/if}
       {#if stats?.switched}<span class="accent">Model switched</span>{/if}
       {#if stats?.native_compacted}<Status state="warning" label="Native compaction" size="dense" written/>{/if}

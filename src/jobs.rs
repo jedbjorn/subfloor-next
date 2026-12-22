@@ -109,6 +109,7 @@ impl Assignment {
 
 pub async fn recover(app: &App) -> Result<()> {
     runner::recover(&app.cfg.state)?;
+    crate::compaction::recover(app).await?;
     crate::conductor::recover::recover(app).await?;
     // Conducted work was put back in the queue above; every other turn
     // that was running ends here.
@@ -506,6 +507,9 @@ async fn context(
         &skills,
     )
     .await?;
+    if history.compacted {
+        dynamic += crate::compaction::REGROUND;
+    }
     if history.session.is_none()
         && matches!(a.role.as_str(), "REV" | "PLN")
         && !history.text.is_empty()

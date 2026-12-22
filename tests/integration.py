@@ -237,13 +237,14 @@ def continuity(url, pid):
     more=ask("require resume. repeat context",selection=claude,conversation_id=cid)
     assert "include tax" not in more["answer"] and "Subfloor. Role" not in more["answer"]
     # Oversized older exchanges must be excerpted while the full originals survive.
-    sql(f"""UPDATE runs SET answer=answer||repeat('é',1000) WHERE conversation_id='{cid}' AND prompt LIKE 'Step %'""")
+    sql(f"""UPDATE runs SET answer=answer||repeat('é',3000) WHERE conversation_id='{cid}' AND prompt LIKE 'Step %'""")
+    # The history budget is fixed at 256 KiB: an older client's choice is ignored.
     request("preferences",{"profile":"Reading","style":"Sepia","history_kib":64})
     compact=ask("require fresh. repeat context",selection=codex,conversation_id=cid)
     stats=compact["context_stats"]
-    assert stats["compacted"]>0 and stats["bytes"]<=65536 and stats["omitted"]==0
+    assert stats["compacted"]>0 and stats["budget"]==262144 and 65536<stats["bytes"]<=262144 and stats["omitted"]==0, stats
     assert "include tax" in compact["answer"] and "correction: use local tax rate" in compact["answer"]
-    assert sql(f"SELECT length(answer) FROM runs WHERE conversation_id='{cid}' AND prompt='Step 2'")=="1007"
+    assert sql(f"SELECT length(answer) FROM runs WHERE conversation_id='{cid}' AND prompt='Step 2'")=="3007"
     single=ask("require fresh. repeat context",selection={**codex,"model":"other"},conversation_id=cid)
     assert single["context_stats"]["switched"] and "to codex (other)" in single["answer"]
     # Relevance reordering and a newly published decision should update an
@@ -1785,6 +1786,14 @@ def exercise(root):
     if "--questions-ui" in sys.argv:
         import questions_ui
         questions_ui.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--compaction" in sys.argv:
+        import compaction
+        compaction.check(sys.modules[__name__], project, fresh, root)
+        return
+    if "--compaction-ui" in sys.argv:
+        import compaction_ui
+        compaction_ui.check(sys.modules[__name__], project, fresh, root)
         return
     if "--check-in" in sys.argv:
         import checkin

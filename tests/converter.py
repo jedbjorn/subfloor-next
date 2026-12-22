@@ -20,7 +20,7 @@ def check(host, project, other):
     def preferences(login=None, project=pid):
         return call("state?project=" + project, remote=login)["preferences"]
 
-    defaults = {"profile": "Default", "style": "Dark", "theme": "Dark", "history_kib": 256,
+    defaults = {"profile": "Default", "style": "Dark", "theme": "Dark",
                 "converter_profile": "doc", "converter_style": "dossier", "converter_direct": False}
     assert preferences() == preferences(member) == defaults
     for theme in ("editorial bauhaus terminal atelier dossier risograph almanac neongrid manuscript "
@@ -29,6 +29,7 @@ def check(host, project, other):
         assert preferences()["converter_style"] == theme
     chosen = {"converter_profile": "deck", "converter_direct": True, "converter_style": "bauhaus"}
     call("preferences", chosen)
+    # An older client still sends history_kib; it is ignored without an error.
     legacy = {"profile": "Reading", "style": "Sepia", "theme": "Light", "history_kib": 64}
     call("preferences", legacy)
     call("preferences", {"profile": "Reading", "style": "Sepia"})

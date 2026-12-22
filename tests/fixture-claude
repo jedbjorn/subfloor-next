@@ -23,8 +23,19 @@ if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
           "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
           "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence "
-          "--mcp-config")
+          "--mcp-config --autocompact --max-turns")
     sys.exit(0)
+
+
+def compaction_fixture():
+    """A resumed `--print /compact`, as Claude Code 2.1.354 runs one."""
+    import fixture_compaction
+    fixture_compaction.claude(args)
+    sys.exit(0)
+
+
+if args[:2] == ["--print", "/compact"]:
+    compaction_fixture()
 
 
 def option(name):
@@ -577,6 +588,9 @@ if "\nAssigned unit: " in prompt:
     if fixture_units.WAIT in assigned["task"]:
         request="Long running"
 resumed = "--resume" in args
+sys.dont_write_bytecode = True
+import fixture_compaction
+fixture_compaction.launched(args, prompt)
 if request.startswith("DEV_CONTEXT"):
     assert prompt.count("You are a builder.") == int(not resumed)
     assert "Host verification command: " in prompt and "PLN spec: " in prompt
@@ -713,6 +727,7 @@ if "native compact" in request:
     print(json.dumps({"type": "system", "subtype": "compact_boundary", "session_id": session}))
 if "mismatch session" in request:
     session = str(uuid.uuid4())
+context_usage, context_window = fixture_compaction.claude_turn(request, emit, session)
 updates = []
 if "hold for steering" in request or request.startswith("Long running"):
     emit("assistant",message={"content":[{"type":"text","text":"I’m checking the input amounts."},
@@ -812,7 +827,7 @@ print(json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "result": answer,
     "session_id": session, "num_turns": 1,
     "user_message_uuids": [key],
-    "usage": {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11},
-    "modelUsage": {"claude-fixture": {}},
+    "usage": {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11, **context_usage},
+    "modelUsage": {"claude-fixture": context_window},
     "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
 }))

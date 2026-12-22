@@ -307,6 +307,9 @@ interface HistoryStats {
   switched: boolean
   resumed: boolean
   native_compacted: boolean
+  /** The reply's last request read this many tokens (`src/compaction.rs`). */
+  context_tokens?: number
+  context_window?: number
 }
 interface GuideReceipt {
   section: string | null
@@ -428,7 +431,7 @@ export interface State {
   model: string
   effort: string
   preferences: {
-    profile: string; style: string; theme: string; history_kib: number
+    profile: string; style: string; theme: string
     converter_profile: Options['profile']; converter_style: Options['style']; converter_direct: boolean
   }
 }

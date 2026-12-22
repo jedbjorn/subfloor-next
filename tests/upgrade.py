@@ -167,7 +167,7 @@ def check(previous, candidate, base):
                 assert call("models")["cache"]["data"]["windows"][0]["used"]==51
             else:
                 assert not other["presets"] and not snapshot["presets"]
-            appearance={"profile":"Compact","style":"Sepia","theme":"Dark","history_kib":256}
+            appearance={"profile":"Compact","style":"Sepia","theme":"Dark"}
             converter={"converter_profile":"deck","converter_style":"canopy","converter_direct":True}
             defaults={"converter_profile":"doc","converter_style":"dossier","converter_direct":False}
             assert snapshot["preferences"]==other["preferences"]=={**appearance,**(converter if i else defaults)}

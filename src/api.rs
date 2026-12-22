@@ -204,7 +204,7 @@ pub async fn state(
         None => None,
     };
     let prefs = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,'history_kib',history_kib,
+        "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,
            'converter_profile',converter_profile,'converter_style',converter_style,
            'converter_direct',converter_direct) FROM operators WHERE login=$1",
     )
@@ -1307,7 +1307,7 @@ pub struct Prefs {
     profile: Option<String>,
     style: Option<String>,
     theme: Option<String>,
-    history_kib: Option<i32>,
+    // `history_kib` from an older client is ignored: the budget is fixed.
     converter_profile: Option<String>,
     converter_style: Option<String>,
     converter_direct: Option<bool>,
@@ -1352,20 +1352,14 @@ pub async fn preferences(
     {
         return Err(bad("Unknown theme."));
     }
-    if let Some(size) = p.history_kib
-        && !matches!(size, 64 | 128 | 256 | 512)
-    {
-        return Err(bad("Unknown history budget."));
-    }
     sqlx::query("UPDATE operators SET profile=coalesce($2,profile),style=coalesce($3,style),
-        theme=coalesce($4,theme),history_kib=coalesce($5,history_kib),
-        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style),
-        converter_direct=coalesce($8,converter_direct) WHERE login=$1")
+        theme=coalesce($4,theme),
+        converter_profile=coalesce($5,converter_profile),converter_style=coalesce($6,converter_style),
+        converter_direct=coalesce($7,converter_direct) WHERE login=$1")
         .bind(&login)
         .bind(p.profile)
         .bind(p.style)
         .bind(p.theme)
-        .bind(p.history_kib)
         .bind(p.converter_profile)
         .bind(p.converter_style)
         .bind(p.converter_direct)

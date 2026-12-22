@@ -37,9 +37,21 @@
   import QuestionReceipt from './QuestionReceipt.svelte'
   import RoleMessage from './RoleMessage.svelte'
   import { party } from './roleMessages'
+  import { chatContext } from './chatContext.svelte'
+  import { marker } from './chatStatus'
+  import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up'
 
   let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
   let job = $state<number>()
+  // Compactions sit under the turn they followed (`src/compaction.rs`).
+  let compactions = $derived.by(() => {
+    const byRun = new Map<string, import('./chatStatus').Compaction[]>()
+    if (chatContext.cid !== ws.thread?.id) return byRun
+    for (const k of chatContext.value?.compactions ?? []) {
+      if (k.run_id) byRun.set(k.run_id, [...byRun.get(k.run_id) ?? [], k])
+    }
+    return byRun
+  })
   let plan = $state.raw<Run>()
   let review = $state.raw<Run>()
   let handoff = $state.raw<Run>()
@@ -341,6 +353,16 @@
             </div>
           {/if}
         </article>
+        {#each compactions.get(run.id) ?? [] as k (k.id)}
+          {const mark = $derived(marker(k))}
+          {#if mark}
+            <div class={["compacted row small", !mark.ok && "bad"]} role="note">
+              <ChevronsDownUp size={13}/>
+              <span>{mark.text}</span>
+              <time class="dim" datetime={k.finished_at ?? k.created_at} title={timestamp(k.finished_at ?? k.created_at, true)}>{timestamp(k.finished_at ?? k.created_at)}</time>
+            </div>
+          {/if}
+        {/each}
         {#if batch && batch.run_id === run.id}
           {#key batch.id}
             <LiveQuestion {batch} {run}/>
@@ -361,6 +383,8 @@
 {/if}
 
 <style>
+  .compacted { gap: 6px; margin: 2px 0 10px; padding: 4px 10px; color: var(--dim); border-left: 2px solid var(--line); font-variant-numeric: tabular-nums }
+  .compacted.bad { color: var(--amber) }
   .transcript { position: relative; min-height: 0; flex: 1 }
   .lookup { padding: 8px var(--gutter); background: var(--selection); overflow-wrap: anywhere }
   .lookup .dim { margin-left: auto }

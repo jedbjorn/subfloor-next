@@ -49,7 +49,7 @@ The drawer summarizes your work on this server. When several things are happenin
 
 Open the **Status** gauge for the current project's repository. **Repository** opens the linked remote. For a local checkout without a supported web address, choose **Copy path** to copy its path on the server.
 
-Choose **Global settings** in the drawer to change your theme, Markdown defaults, [chat history budget](models.md#history-and-provider-changes) or connections across projects on this server. Use the project's **Settings** tab for model presets, members and skills.
+Choose **Global settings** in the drawer to change your theme, Markdown defaults or connections across projects on this server. It also shows [chat history](models.md#history-and-provider-changes) for the selected chat. Use the project's **Settings** tab for model presets, members and skills.
 
 ## Find the right conversation
 

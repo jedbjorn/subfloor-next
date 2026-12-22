@@ -120,7 +120,7 @@ For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the mode
 
 [DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose Codex or Claude Code for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
 
-Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. A cache hit depends on the provider.
+Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. See [Compact a long chat](#compact-a-long-chat). A cache hit depends on the provider.
 
 Upgrading to 0.3.0 can require a one-time clean handoff for an older session. The role instructions now include how to stop for an operator decision. Later compatible turns reuse the native thread. There is no fixed turn cutoff.
 
@@ -128,7 +128,23 @@ Changing provider or model starts a fresh session. Scope changes such as switchi
 
 In a [planned sprint with several DEV units](delivery.md#split-a-larger-build-into-work-units), compatible editing assignments can reuse the same native session. A read-only investigation has its own inspection session. If the primary reaches the reserve during the sprint, a permitted fallback receives a clean handoff, the current spec and the completed units’ findings. Use each unit’s detail to check the actual lead and any accepted correction.
 
-Set **History budget** to 64, 128, 256 or 512 KB (1,024 bytes per KB). The default is 256 KB. This applies to your future handoffs across projects on this server. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.
+A new session or model receives up to 256 KB of the chat (1,024 bytes per KB). There is no setting. Recent exchanges have priority and older ones may be excerpted or omitted. The panel shows byte usage and how many exchanges were included, excerpted or omitted. Your saved conversation remains intact.
+
+## Compact a long chat
+
+The line above the composer shows when the chat last spoke (hover for the exact time), its size against its compaction limit, such as **184k of 500k**, and the tokens the chat has used, cached reads included. Each reply's details show the size of its last request. DevOps chats show the same line without **Compact**, because every DevOps step starts a fresh session.
+
+Compaction replaces the session's earlier turns with a summary, so later turns read less. The limits are fixed:
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Compacts at | 500k tokens on a model with a 1M window. On a smaller window Claude Code compacts by itself near the window's end. | 250k tokens |
+| Cache life | 60 minutes | 45 minutes |
+| Idle compaction | after 50 quiet minutes | after 25 quiet minutes |
+
+The harness compacts during a turn when the chat reaches its limit. If a turn ends above the limit, Subfloor compacts before the next turn. A chat of 150k tokens or more that sits idle is compacted before its cache expires, so your next message reads a short summary instead of the whole chat uncached. An expired cache is never compacted on its own: that would read the whole chat uncached anyway. Under 100k tokens nothing is compacted or suggested, because an agent usually reads back most of what it lost.
+
+Near or after the cache's end, a large chat shows how much your next message would read uncached, with three choices: **Compact now**, **Continue here** or **New chat**. Choose **Compact** at any time on a chat over 100k. It waits for the current turn to finish and runs like a turn of the chat. The transcript marks each compaction with its sizes and cause (**Auto**, **Idle** or **Manual**). After a compaction the agent's next turn is told to re-read the project records and the checkout before answering. OpenCode compacts by itself and has no **Compact** button.
 
 ## Read usage
 
