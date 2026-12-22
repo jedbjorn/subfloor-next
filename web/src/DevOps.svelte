@@ -4,17 +4,22 @@
   import Send from '@lucide/svelte/icons/arrow-up'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Plus from '@lucide/svelte/icons/plus'
+  import PanelRight from '@lucide/svelte/icons/panel-right'
   import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import Server from '@lucide/svelte/icons/server'
   import MessagesSquare from '@lucide/svelte/icons/messages-square'
   import { api, active, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { describeLead, providers } from './models.svelte'
-  import { fitChat } from './viewport.svelte'
+  import { MediaQuery } from 'svelte/reactivity'
+  import { compact, fitChat } from './viewport.svelte'
   import { ops } from './ops.svelte'
+  import { reference } from './opsReference.svelte'
   import Dialog from './Dialog.svelte'
   import Deferred from './Deferred.svelte'
+  import DevOpsChats from './DevOpsChats.svelte'
   import DevOpsPicker from './DevOpsPicker.svelte'
+  import DevOpsReference from './DevOpsReference.svelte'
   import RunStatus from './RunStatus.svelte'
   import Cancel from './Cancel.svelte'
   import OperationAnswer from './OperationAnswer.svelte'
@@ -24,7 +29,7 @@
   import RoleMessage from './RoleMessage.svelte'
   import { party } from './roleMessages'
   import { runState } from './statusMap'
-  import { Button, Picker, Status } from './lib/ui'
+  import { Button, PickerButton, Status } from './lib/ui'
 
   let connections = $state(false)
   let picker = $state(false)
@@ -38,8 +43,15 @@
   let provider = $derived<'claude' | 'codex'>(ops.model?.provider === 'claude' ? 'claude' : 'codex')
   let status = $derived(accounts?.[provider])
   let login = $derived(status === 'missing' || status === 'disconnected')
-  let current = $derived(ops.last?.conversation_id ?? '')
-  let chosen = $derived(ops.page?.conversations.find(chat => chat.id === current))
+  // The chat list sits beside the chat, the reference beside that when there
+  // is room for all three. Narrower, each opens from a control as a drawer.
+  const roomy = new MediaQuery('(min-width: 1180px)')
+  let listing = $state(false)
+  let referring = $state(false)
+  // The row pressed, until its chat has loaded.
+  let target = $state<string>()
+  let current = $derived(target ?? ops.chat)
+  let chosen = $derived(ops.chats.find(chat => chat.id === current))
   let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
     (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
@@ -56,8 +68,26 @@
 
   onMount(() => {
     void checkAccounts()
-    return ops.open()
+    reference.refresh(true)
+    const close = ops.open()
+    return () => { close(); reference.stop() }
   })
+
+  function pick(id: string) {
+    listing = false
+    if (ops.busy || (id === ops.chat && ops.page)) return
+    target = id
+    void ops.read(id).finally(() => { if (target === id) target = undefined })
+  }
+
+  /** Words from the reference go into the message, unsent, with the caret after them. */
+  async function put(text: string, name = false) {
+    referring = false
+    if (!ops.add(text, name)) return
+    await tick()
+    input?.focus()
+    input?.setSelectionRange(input.value.length, input.value.length)
+  }
 
   fitChat()
 
@@ -66,6 +96,22 @@
     ws.receivedAt
     untrack(() => { if ((ops.running || ops.last?.question) && !ops.loading) void ops.read() })
   })
+  // The reference follows the workspace. A DevOps turn that Check in reports
+  // in another chat moves the chat list too.
+  $effect(() => {
+    ws.receivedAt
+    untrack(() => reference.refresh())
+  })
+  let reported: string | undefined
+  $effect(() => {
+    const signature = reference.signature
+    if (!reference.checkin) return
+    const changed = reported !== undefined && reported !== signature
+    reported = signature
+    if (changed) untrack(() => { if (!ops.loading && !ops.busy) void ops.read() })
+  })
+  $effect(() => { if (!compact.current) listing = false })
+  $effect(() => { if (roomy.current) referring = false })
   // A fast turn may finish while the first read is in flight.
   $effect(() => {
     if (!ops.running || ops.loading) return
@@ -109,24 +155,30 @@
     <button class="icon" onclick={() => ws.navigate({ ops: undefined })} aria-label="Back from DevOps"
       title={ws.project ? 'Back to ' + ws.project.name : 'Back to Welcome'}><ArrowLeft size={18}/></button>
     <h1 class="grow row"><Server class="accent" size={18}/>DevOps</h1>
+    {#if !roomy.current && !compact.current}
+      <button class="link" aria-haspopup="dialog" onclick={() => referring = true}><PanelRight size={15}/> Reference</button>
+    {/if}
     <button class="link" onclick={() => connections = true}>Connections</button>
     <button class="icon" aria-label="Refresh DevOps" title="Refresh DevOps" disabled={ops.loading || ops.busy}
-      onclick={() => { void ops.read(); void checkAccounts() }}><RefreshCw size={15} class={ops.loading ? 'spin' : ''}/></button>
+      onclick={() => { void ops.read(); void checkAccounts(); reference.refresh(true) }}><RefreshCw size={15} class={ops.loading ? 'spin' : ''}/></button>
   </div>
   {#if ws.syncMessage}<div class="sync-notice small warn" role="status">{ws.syncMessage}</div>{/if}
   {#if ops.error}<div class="alert" role="alert">{ops.error}</div>{/if}
+  <!-- Three columns: the chats, the chat, the reference. The chat's own markup keeps its indent below. -->
+  <div class="frame">
+  {#if !compact.current}
+    <aside class="chats" aria-label="DevOps chat history" data-panel>
+      <DevOpsChats {current} {pick}/>
+    </aside>
+  {/if}
+  <section class="chat" aria-label="DevOps chat">
   {#if ops.page && ops.model && ops.draft}
-    {#if ops.page.conversations.length}
+    {#if compact.current}
       <div class="history row inner">
-        <Picker class="grow" label="DevOps conversations" disabled={ops.busy || ops.loading} value={current}
-          selected={chosen?.title ?? 'New chat'} meta={chosen && timestamp(chosen.updated_at)}
-          onchange={event => ops.read(event.currentTarget.value)}>
-          {#if !current}<option value="">New chat</option>{/if}
-          {#each ops.page.conversations as chat (chat.id)}
-            <option value={chat.id}>{chat.title} · {timestamp(chat.updated_at)}</option>
-          {/each}
-        </Picker>
-        <Button size="field" disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</Button>
+        <PickerButton class="grow" label="DevOps chats" data-chat={current} selected={chosen?.title ?? 'New chat'}
+          meta={chosen && timestamp(chosen.updated_at)} onclick={() => listing = true}/>
+        <Button size="field" round aria-label="New chat" title="New chat" disabled={ops.busy || !current} onclick={() => pick('')}><Plus size={16}/></Button>
+        <Button size="field" round aria-label="Reference" title="Reference" aria-haspopup="dialog" onclick={() => referring = true}><PanelRight size={16}/></Button>
       </div>
     {/if}
     <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
@@ -245,7 +297,24 @@
   {:else if ops.loading}
     <p class="empty" role="status">Loading DevOps…</p>
   {/if}
+  </section>
+  {#if roomy.current}
+    <aside class="rail" aria-label="Reference" data-panel>
+      <DevOpsReference {put}/>
+    </aside>
+  {/if}
+  </div>
 </main>
+{#if listing && compact.current}
+  <Dialog title="DevOps chats" drawer="left" close={() => listing = false}>
+    <DevOpsChats {current} {pick} drawer/>
+  </Dialog>
+{/if}
+{#if referring && !roomy.current}
+  <Dialog title="Reference" drawer close={() => referring = false}>
+    <DevOpsReference {put} leave={() => referring = false} drawer/>
+  </Dialog>
+{/if}
 {#if connections}
   <Dialog title="Connections" close={() => { connections = false; void checkAccounts() }}>
     <Deferred label="connections" inline load={() => import('./Connections.svelte')}>
@@ -255,8 +324,14 @@
 {/if}
 
 <style>
-  main, .scroll, article { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
-  main, .scroll { flex: 1 }
+  main, .scroll, article, .chat, aside { display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+  main, .scroll, .chat { flex: 1 }
+  .frame { flex: 1; display: flex; min-height: 0; min-width: 0 }
+  aside { overflow-y: auto; overscroll-behavior: contain }
+  /* The chats: the page's own surface, parted by a hairline. */
+  .chats { flex: 0 0 clamp(236px, 19vw, 300px); padding: 0 12px 14px; background: var(--bg); border-right: 1px solid var(--line) }
+  /* The reference: one step darker, as a rail. */
+  .rail { flex: 0 0 clamp(300px, 24vw, 364px); padding: 0 16px 22px; background: var(--rail); border-left: 1px solid var(--line) }
   h1 { font-size: 19px }
   .pane-bar { gap: 18px }
   .scroll { overflow-y: auto; overflow-anchor: none; padding-block: 14px }

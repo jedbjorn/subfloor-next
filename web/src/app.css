@@ -168,6 +168,43 @@ small, .small { font-size: 12px }
 .group-label .eyebrow { min-width: 0; line-height: 1.45; overflow-wrap: anywhere }
 .group-label .mono { flex: none; font-size: 11px; line-height: 1; color: var(--faint) }
 .group-label::after { content: ''; flex: 1; align-self: center; height: 1px; background: var(--line) }
+/* One conversation in a history list: the title, one status in the column down the right, a meta line. */
+.conversation {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: 12px; row-gap: 5px; align-items: start; justify-content: stretch;
+  width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 11px; text-align: left;
+  color: var(--dim); font-size: 14px; line-height: 1.35; font-weight: 500; letter-spacing: -.005em; overflow-wrap: anywhere;
+}
+.conversation .t { display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.conversation .s { display: flex; justify-content: center; width: 18px; margin-top: 1px }
+.conversation .m {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 8px;
+  font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--faint); font-variant-numeric: tabular-nums;
+}
+button.conversation:hover { color: var(--ink) }
+.conversation[aria-current] { color: var(--ink); font-weight: 560; background: var(--panel); border-color: var(--line); box-shadow: var(--lit), var(--lift-1) }
+/* Rows of a list inside a card: a name with its codes, one line of detail, one status at the right end. */
+.list-rows { list-style: none; margin: 0; padding: 4px 0 }
+.list-row + .list-row { border-top: 1px solid var(--line) }
+.list-row .body {
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px; width: 100%; min-height: 42px; padding: 8px 16px;
+  text-align: left; text-decoration: none; color: inherit; border-radius: 0;
+}
+.list-row:first-child .body { border-radius: 9px 9px 0 0 }
+.list-row:last-child .body { border-radius: 0 0 9px 9px }
+.list-row:only-child .body { border-radius: 9px }
+.list-row :is(a, button).body:hover { background: var(--hover) }
+.list-row .lead { flex: none; display: flex; color: var(--faint) }
+.list-row .text { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 2px }
+.list-row .t { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; font-weight: 520; line-height: 1.35 }
+.list-row .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.list-row .code { flex: none; font-size: 10.5px; color: var(--faint) }
+.list-row .d {
+  display: -webkit-box; line-clamp: 2; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 12px; font-weight: 420; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere;
+}
+.list-row .d.mono { display: block; font-size: 11.5px; white-space: nowrap; text-overflow: ellipsis }
+.list-row .s { flex: none; display: flex; justify-content: center; width: 18px }
+.list-row.quiet .name { color: var(--dim) }
 .dim { color: var(--dim) }
 .accent { color: var(--blue-text) }
 .good { color: var(--green) }

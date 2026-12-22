@@ -82,11 +82,17 @@ async fn read(
     .fetch_one(&app.db)
     .await?;
     let choice = Choice::resolve(&app, saved.map(|s| s.0));
+    // Each chat carries where its latest turn stands, for the chat list:
+    // its status, and whether it waits on the owner (the check_in rule).
     let chats = sqlx::query_as::<_, (Uuid, Value)>(
         "SELECT id,to_jsonb(chat) FROM (
-            SELECT id,role,title,updated_at FROM conversations
-            WHERE owner_login=$1 AND role='OPS' AND project_id IS NULL
-            ORDER BY id IS NOT DISTINCT FROM $2 DESC,updated_at DESC,id DESC LIMIT 500
+            SELECT c.id,c.role,c.title,c.updated_at,l.status,
+                   coalesce(l.question IS NOT NULL AND NOT l.question_set_aside,false) AS question
+            FROM conversations c LEFT JOIN LATERAL (
+                SELECT r.status,r.question,r.question_set_aside FROM runs r
+                WHERE r.conversation_id=c.id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) l ON true
+            WHERE c.owner_login=$1 AND c.role='OPS' AND c.project_id IS NULL
+            ORDER BY c.id IS NOT DISTINCT FROM $2 DESC,c.updated_at DESC,c.id DESC LIMIT 500
         ) chat ORDER BY updated_at DESC,id DESC",
     )
     .bind(LOCAL)

@@ -45,3 +45,58 @@ def exercise(h, root):
     records = (h.fixture_home / "ops-inputs.jsonl").read_text()
     assert "guest.example.ts.net" not in records and "dev-builder" not in records
     assert h.sql("SELECT count(*) FROM dev_machines WHERE name='Builder'") == "1"
+    payload = fuller(h, root)
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--ops-reference", json.dumps(payload)], check=True)
+
+
+def fuller(h, root):
+    """Fill the server for the reference panel: machines in each state, a
+    production device and an unused tagged one, a test box that needs a look,
+    a second project with a machine request, and an admin's escalation that
+    now waits on the owner."""
+    def peer(name, system="linux", tag="tag:sf-test", up=True):
+        return {"HostName": name, "DNSName": name + ".example.ts.net.", "OS": system, "Tags": [tag], "Online": up}
+
+    (h.state / "tailnet").write_text(json.dumps({"BackendState": "Running", "Peer": {
+        "builder": peer("guest"), "runner2": peer("runner2"), "bench": peer("bench", "windows", up=False),
+        "mini": peer("mini", "macOS"), "box1": peer("box1"), "spare": peer("spare"),
+        "release": peer("release", tag="tag:sf-prod")}}))
+    seen = '{"available":true,"runner":true,"tools":[],"detail":"Online on Tailscale."}'
+    lost = '{"available":false,"runner":false,"tools":[],"detail":"The Tailscale device is offline."}'
+    h.sql(f"""
+        WITH added AS (
+            INSERT INTO dev_machines(name,kind,address,platform,runner,checked_at,observation) VALUES
+                ('Runner Two','tailscale','runner2.example.ts.net','linux','dev-runner2',now(),'{seen}'),
+                ('Win Bench','tailscale','bench.example.ts.net','windows','dev-bench',now()-interval '2 hours','{lost}'),
+                ('Mac Mini','tailscale','mini.example.ts.net','macos','dev-mini',NULL,NULL),
+                ('Box One','tailscale','box1.example.ts.net','linux','',now(),'{seen.replace('"runner":true', '"runner":false')}')
+            RETURNING id,name
+        )
+        INSERT INTO machine_maintenance(machine_id,paused,pause_note)
+        SELECT id,name='Mac Mini',CASE WHEN name='Mac Mini' THEN 'Disk swap' ELSE '' END FROM added;
+        INSERT INTO test_boxes(machine_id,reset,state,look)
+        SELECT id,'rolling','needs_look',jsonb_build_object('reason','changes','at',extract(epoch FROM now())::bigint)
+        FROM dev_machines WHERE name='Box One'""")
+    project = next(p for p in h.request("state")["projects"] if p["path"] == str(root))
+    other = h.request("projects", {"name": "Billing", "path": str(root.parent / "billing"), "create": True})
+    revision = h.request(f"projects/{other['id']}/environments")["request_revision"]
+    h.request(f"projects/{other['id']}/environments/request",
+              {"revision": revision, "action": "request", "kind": "vm", "platform": "windows", "packs": [],
+               "note": "For the installer build"})
+    # The owner's newest DevOps question was woken by the project admin's escalation.
+    run, chat = h.sql("""SELECT r.id||' '||c.id FROM runs r JOIN conversations c ON c.id=r.conversation_id
+        WHERE c.role='OPS' AND c.project_id IS NULL AND r.question IS NOT NULL AND NOT r.question_set_aside
+        ORDER BY r.created_at DESC LIMIT 1""").split()
+    admin = h.sql(f"SELECT id FROM conversations WHERE project_id='{project['id']}' AND role='ADM' ORDER BY updated_at LIMIT 1")
+    h.sql(f"""
+        WITH sent AS (
+            INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
+                to_role,to_conversation,owner_login,kind,body,wake,woke_run)
+            VALUES(gen_random_uuid(),'The Windows build needs a spare VM',1,'{project['id']}','ADM','{admin}',
+                'OPS','{chat}','local','escalation','The Windows build needs a spare VM.',true,'{run}')
+            RETURNING id
+        )
+        UPDATE runs SET role_message=(SELECT id FROM sent) WHERE id='{run}'""")
+    state = {p["id"]: p for p in h.request("state")["projects"]}
+    return {"project": {k: state[project["id"]][k] for k in ("name", "path", "dev")},
+            "other": {k: state[other["id"]][k] for k in ("name", "path", "dev")}}

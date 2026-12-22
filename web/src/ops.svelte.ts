@@ -5,9 +5,18 @@ import { workspace as ws } from './workspace.svelte'
 export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' | 'answer' | 'progress' |
   'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats' |
   'role_messages'> & Lead
+/** One DevOps chat in the history list, with where its latest turn stands. */
+export interface Chat {
+  id: string
+  title: string
+  updated_at: string
+  status?: Run['status'] | null
+  /** Its latest turn waits on the owner. */
+  question?: boolean
+}
 interface Page {
   conversation_id: string | null
-  conversations: { id: string; title: string; updated_at: string }[]
+  conversations: Chat[]
   turns: Turn[]
   choice: Lead
 }
@@ -46,10 +55,14 @@ class DevOps {
   private visible = false
   private prefill = ''
   page = $state.raw<Page>()
+  /** The chat list as last read, newest first. It stays while another chat loads. */
+  chats = $state.raw<Chat[]>([])
   older = $state.raw<Turn[]>([])
   busy = $state(false)
   loading = $state(false)
   error = $state('')
+  /** The chat in view: empty for a new one. */
+  chat = $derived(this.selected ?? '')
   draft = $derived(this.drafts[this.selected ?? ''])
   turns = $derived(this.selected && this.page?.conversation_id === this.selected
     ? [...this.older, ...this.page.turns] : [])
@@ -128,6 +141,7 @@ class DevOps {
       this.prefill = ''
       this.selected = next
       this.page = result
+      this.chats = result.conversations
       this.error = ''
     } catch (e) {
       if (request.signal.aborted) return
@@ -135,6 +149,7 @@ class DevOps {
         this.page = undefined
         this.older = []
         this.selected = undefined
+        this.chats = []
       }
       this.error = message(e)
     } finally {
@@ -155,6 +170,17 @@ class DevOps {
     this.draft.prompt = prompt
     if (prompt.trim()) this.draft.expected ??= this.current
     else if (!this.draft.choice) this.draft.expected = undefined
+  }
+
+  /**
+   * Put words into the draft without sending: a starting sentence on its own
+   * line, or a name after what is already typed.
+   */
+  add(text: string, name = false) {
+    if (!this.draft || this.draft.retry || this.busy) return false
+    const typed = this.draft.prompt.trimEnd()
+    this.edit(typed ? typed + (name ? ' ' : '\n') + text : text)
+    return true
   }
 
   choose(choice?: Lead, save = false) {
