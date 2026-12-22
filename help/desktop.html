@@ -263,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha2-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.2 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -282,10 +282,10 @@
 <p>The first release targets Linux. Native macOS and Windows clients are planned for a later milestone.</p>
 <p>Subfloor's Tauri window displays the same Svelte workspace the host serves to browsers. The client includes a connection page, a server chooser and tray controls. The Linux host owns the daemon, database, worktrees, jobs and web assets.</p>
 <h2 id="read-the-tray" tabindex="-1">Read the tray</h2>
-<p>The <a href="../guide/preview/desktop-kde-regular.png">tray icon</a> is a blue stack. An amber dot appears when <strong>Action needed</strong> is above zero. Open the menu for counts and choose <strong>Check in</strong> for waiting questions. Check <strong>Jobs</strong> for failed background commands.</p>
+<p>The <a href="../guide/preview/desktop-kde-regular.png">tray icon</a> is the Subfloor mark: two blue tiles over an orange one. An amber dot appears when <strong>Action needed</strong> is above zero. Open the menu for counts and choose <strong>Check in</strong> for waiting questions. Check <strong>Jobs</strong> for failed background commands.</p>
 <p>The icon updates on the next status check, normally within 15 seconds. If the server can’t be reached, the app clears the dot and shows a connection message in the menu. On KDE Plasma, click the icon to open the menu. Some panels require a right-click.</p>
 <h2 id="launch" tabindex="-1">Launch</h2>
-<p>On a Linux host with the repository or prebuilt archive ready, run <code>scripts/subfloor setup</code> once from the installation directory; on a machine with a display it adds <strong>Subfloor Next</strong> to Applications. Subfloor allows one install per computer, so there is one entry. Open <strong>Subfloor Next</strong> from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with <code>scripts/subfloor start</code>.</p>
+<p>On a Linux host with the repository or prebuilt archive ready, run <code>scripts/subfloor setup</code> once from the installation directory; when you have a desktop session on that machine (also over SSH) it adds <strong>Subfloor Next</strong> to Applications. Subfloor allows one install per computer, so there is one entry. Open <strong>Subfloor Next</strong> from the application launcher for subsequent visits. The local launch starts the services when needed. The standalone client can connect to an existing server. Start a local host separately with <code>scripts/subfloor start</code>.</p>
 <p>The default address is <code>http://127.0.0.1:39170/</code>. Set <code>SUBFLOOR_URL</code> when launching a standalone client to choose a different loopback port or trusted HTTPS server. Use the root origin without credentials, paths, query strings or fragments. Plain HTTP is restricted to loopback. Quit an existing client before using a new environment value.</p>
 <pre><code class="language-sh">SUBFLOOR_URL=https://subfloor.example.ts.net/ subfloor-desktop
 </code></pre>

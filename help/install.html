@@ -263,7 +263,7 @@
 <a class="h2" href="interaction-posture.html#speak-to-the-person-doing-the-work">Speak to the person doing the work</a>
 <a class="h2" href="interaction-posture.html#keep-controls-short">Keep controls short</a>
 <a class="h2" href="interaction-posture.html#review-a-workflow-by-running-it-twice">Review a workflow by running it twice</a></section>
-<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha1-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.1 MVP capability map</a>
+<section hidden><h2>Capability map</h2><a class="h1" href="capabilities.html#subfloor-next-040-alpha2-mvp-capability-map" hidden>Subfloor Next 0.4.0-alpha.2 MVP capability map</a>
 <a class="h2" href="capabilities.html#can-next-replace-v1-for-a-project">Can Next replace v1 for a project?</a></section>
 <section hidden><h2>Role posture</h2><a class="h1" href="role-posture.html#role-posture-preserved-from-original-subfloor" hidden>Role posture preserved from original Subfloor</a>
 <a class="h2" href="role-posture.html#role-posture-in-next">Role posture in Next</a>
@@ -282,7 +282,7 @@
 <p>On a Linux machine on your tailnet, from a clone or the extracted archive:</p>
 <pre><code class="language-sh">./scripts/subfloor setup
 </code></pre>
-<p>It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or <code>Issue: …</code> saying what to do.</p>
+<p>It installs missing packages (Tailscale included), builds, starts the server and pairs it with your tailnet. Everything that needs root is asked for once, with one sudo password. The last line is the address to open, or <code>Issue: …</code> saying what to do; the line before it says what to do once it is open.</p>
 <div class="table"><table>
 <thead>
 <tr>
@@ -317,7 +317,7 @@
 </tr>
 <tr>
 <td><code>--host-only</code> / <code>--desktop</code></td>
-<td>Browser host only, or also the tray app</td>
+<td>Browser host only, or also the tray app (the default when you have a desktop session on this machine, also over SSH)</td>
 </tr>
 <tr>
 <td><code>--dry-run</code></td>
@@ -329,7 +329,7 @@
 <p>One install per computer: when another install is here (a server running from it, its Applications entry, or its server holding the computer), setup stops with <code>Issue:</code> naming where it is. Keep that one, or run <code>./scripts/subfloor install</code> in the new folder to move to it, then setup again.</p>
 <p>Exit codes: 0 done, 1 other issue, 2 bad flag, 3 needs a choice (flag named), 4 sudo refused, 5 a dependency could not be installed, 6 build failed, 7 server would not start, 8 not connected to Tailscale.</p>
 <p>A human does two things: types the sudo password once, and in the Tailscale admin console tags the machines and merges the policy block (<a href="tailscale.html#1-set-up-access-in-tailscale">docs/tailscale.md</a>). The four tags are <code>tag:sf-server</code>, <code>tag:sf-operator</code>, <code>tag:sf-test</code> for every machine Subfloor works on, and <code>tag:sf-prod</code>, which Subfloor never uses.</p>
-<p><strong>Update:</strong> <code>./scripts/subfloor update</code>, or <strong>Update</strong> in <strong>Admin → Server</strong> (the owner only; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in <code>$SF_STATE/update</code> until the next update. Flags: <code>--check</code> (report only), <code>--dry-run</code>, <code>--yes</code>, <code>--when-idle</code> (wait for running work), <code>--to VERSION</code> (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).</p>
+<p><strong>Update:</strong> <code>./scripts/subfloor update</code>, or <strong>Update</strong> in <strong>Global settings → Server</strong> (the owner only, no project needed; the app checks daily and says when a newer version exists). A clone fast-forwards its branch from the upstream it tracks and rebuilds; a release install downloads the newest release for this platform, pre-releases included, and checks its checksums. The old server stops before the new one starts, the database is backed up first, ports and pairing stay, and a new version that does not start is undone. One install per computer: the install is replaced in place and the previous build and database are kept in <code>$SF_STATE/update</code> until the next update. Flags: <code>--check</code> (report only), <code>--dry-run</code>, <code>--yes</code>, <code>--when-idle</code> (wait for running work), <code>--to VERSION</code> (release installs). Exit codes as above, plus 6 (did not build; the previous version keeps running) and 7 (did not start; undone).</p>
 <p><strong>Change ports:</strong> <code>./scripts/subfloor cli tailnet --port N</code> moves the HTTPS port and keeps the pairing; <code>./scripts/subfloor port N</code> moves the local port. A port already in use is refused.</p>
 <p><strong>Remove:</strong> <code>./scripts/subfloor uninstall [--yes] [--keep-data]</code> turns tailnet access off (only Subfloor's own Serve routes), stops the server and deletes its state directory unless <code>--keep-data</code>. Packages and the checkout stay.</p>
 </main>
