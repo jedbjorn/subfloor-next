@@ -258,6 +258,16 @@ async fn submit(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    // A key pasted into a DevOps chat: a server-wide finding. Unchanged.
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("chat message", crate::vault::detect::Direction::Person)
+            .scope(crate::vault::detect::Scope {
+                project: None,
+                chat: Some(cid),
+                run: Some(id),
+            }),
+        prompt,
+    );
     app.private_changed(LOCAL);
     Ok(Json(json!({"id":id,"conversation_id":cid})))
 }

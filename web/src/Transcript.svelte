@@ -19,6 +19,7 @@
   import MachineSetup from './MachineSetup.svelte'
   import Outputs from './Outputs.svelte'
   import RunStatus from './RunStatus.svelte'
+  import ExposureMark from './ExposureMark.svelte'
   import { Button, Status } from './lib/ui'
   import { deliveryStates, jobStates } from './statusMap'
   import SaveToDocs from './SaveToDocs.svelte'
@@ -244,6 +245,7 @@
             <span class="row role"><Layers size={15}/>{ws.role}</span>
             {#if run.finished_at}<time title={timestamp(run.finished_at, true)}>{timestamp(run.finished_at)}</time>{/if}
             <RunStatus {run} {...status} past={run.id !== ws.runs.at(-1)?.id}/>
+            <ExposureMark run={run.id}/>
             {#if run.id === turn}<span class="accent">Linked result</span>{/if}
           </div>
         {/if}

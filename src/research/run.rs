@@ -320,12 +320,23 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     };
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();
-    let execution = runner::run(
-        &job,
-        runner::Phase::Direct,
-        progress,
-        readings.clone(),
-        stop,
+    // Findings in a research run belong to the chat that asked, if any.
+    let (project, chat, run) = sqlx::query_as::<_, (Option<Uuid>, Option<Uuid>, Option<Uuid>)>(
+        "SELECT project_id,conversation_id,parent_run_id FROM research_runs WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    .unwrap_or_default();
+    let execution = crate::vault::detect::within(
+        crate::vault::detect::Scope { project, chat, run },
+        runner::run(
+            &job,
+            runner::Phase::Direct,
+            progress,
+            readings.clone(),
+            stop,
+        ),
     );
     tokio::pin!(execution);
     // Receipts show the counts while the run goes.

@@ -109,5 +109,8 @@ def answer(prompt, request, home):
         parts.append("Use the fixture runner image #7.")
     for line in text.splitlines():
         if "ROLE_MSG send " in line:
+            if "@VAULT_ECHO@" in line:
+                # The exposure suite: a made-up value the test wrote beside the fixture.
+                line = line.replace("@VAULT_ECHO@", (home / "vault-echo").read_text().split()[0])
             parts.append(block(json.loads(line.split("ROLE_MSG send ", 1)[1])))
     return "\n\n".join(parts) or "Nothing to send."

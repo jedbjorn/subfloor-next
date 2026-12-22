@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none' })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none', exposure: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -52,6 +52,15 @@ test('a test box that needs a look reaches the drawer and Server, not Global set
   const result = rollup({ a: 'idle' }, [look])
   assert.equal(result.server, 'red')
   assert.equal(result.drawer, 'red')
+  assert.equal(result.settings, 'none')
+})
+
+test('an exposed secret reaches the drawer, never a project token badge', () => {
+  const exposed: AttentionItem = { area: 'exposure', source: 'secret-exposed', level: 'red', project: 'a', since: 1 }
+  const result = rollup({ a: 'idle' }, [exposed])
+  assert.equal(result.exposure, 'red')
+  assert.equal(result.drawer, 'red')
+  assert.deepEqual(result.projectSettings, {})
   assert.equal(result.settings, 'none')
 })
 

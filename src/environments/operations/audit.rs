@@ -422,7 +422,13 @@ impl Session<'_> {
                 let _ = write!(
                     line,
                     ". Host: {}",
-                    json!(crate::vault::scrub::scrub_owned(reason))
+                    json!(crate::vault::detect::scrub_owned(
+                        crate::vault::detect::At::new(
+                            "devops",
+                            crate::vault::detect::Direction::Host
+                        ),
+                        reason
+                    ))
                 );
             }
             s.push(line);

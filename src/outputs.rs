@@ -395,6 +395,16 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
         if matches!(kind, "markdown" | "deck")
             && scrub::contains_secret(&String::from_utf8_lossy(&bytes))
         {
+            // Noted as a finding too; the refusal is unchanged.
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new(
+                    "kept output",
+                    crate::vault::detect::Direction::Model,
+                )
+                .scope(crate::vault::detect::Scope::run(rid))
+                .detail(name.as_str()),
+                &String::from_utf8_lossy(&bytes),
+            );
             blocked = true;
             continue;
         }

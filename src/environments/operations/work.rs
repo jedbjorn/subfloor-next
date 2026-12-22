@@ -43,6 +43,10 @@ fn clean(text: &str, limit: usize) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(limit)
         .collect();
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("devops", crate::vault::detect::Direction::Host),
+        &text,
+    );
     crate::vault::scrub::scrub_owned(text.trim().to_owned())
 }
 

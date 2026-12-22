@@ -289,7 +289,14 @@ pub async fn submit(
 
 // The model wrote these fields. The recorded copy never carries a vault value.
 fn redact(mut fields: Vec<Field>) -> Vec<Field> {
-    use crate::vault::scrub::scrub_owned as clean;
+    use crate::vault::{
+        detect::{At, Direction, seen},
+        scrub::scrub_owned,
+    };
+    let clean = |text: String| {
+        seen(At::new("question", Direction::Model), &text);
+        scrub_owned(text)
+    };
     for f in &mut fields {
         f.header = clean(std::mem::take(&mut f.header));
         f.question = clean(std::mem::take(&mut f.question));

@@ -79,6 +79,15 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
+    /// The chat run and project this grant serves, for exposure findings.
+    pub(crate) fn scope(&self) -> crate::vault::detect::Scope {
+        crate::vault::detect::Scope {
+            project: Some(self.project),
+            chat: None,
+            run: Some(self.run),
+        }
+    }
+
     pub(crate) fn new(
         app: &App,
         login: &str,
@@ -269,6 +278,17 @@ impl Turn {
             } else {
                 read::run(&grant, args).await
             };
+            let text = match &result {
+                Ok(text) | Err(text) => text,
+            };
+            crate::vault::detect::seen(
+                crate::vault::detect::At::new(
+                    "project records",
+                    crate::vault::detect::Direction::Host,
+                )
+                .scope(grant.scope()),
+                text,
+            );
             let reply = match result {
                 Ok(text) => Reply {
                     ok: true,

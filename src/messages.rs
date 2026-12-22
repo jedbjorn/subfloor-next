@@ -329,6 +329,15 @@ pub(crate) async fn send(
     if body == EXAMPLE {
         return Err("Not sent: that is the example text. Write what you need.".into());
     }
+    {
+        use crate::vault::detect::{At, Direction, Scope, seen};
+        let scope = Scope {
+            project: s.project,
+            chat: Some(s.conversation),
+            run: Some(s.run),
+        };
+        seen(At::new("role message", Direction::Model).scope(scope), body);
+    }
     let body = crate::vault::scrub::scrub_owned(body.to_owned());
     let wake = waking(&m.kind);
     let id = Uuid::new_v4();

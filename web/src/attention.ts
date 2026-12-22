@@ -3,7 +3,7 @@
 import type { ProjectBadge } from './api'
 
 export type Level = 'red' | 'amber' | 'blue' | 'green' | 'none'
-export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github'
+export type Area = 'connections' | 'vault' | 'research' | 'tokens' | 'server' | 'github' | 'exposure'
 /** One settings-level item from GET /api/attention. */
 export type AttentionItem = {
   area: Area
@@ -52,6 +52,8 @@ export type Rollup = {
   projectGithub: Record<string, Level>
   /** The owner's Server machines: test boxes and add-ons that need a look. */
   server: Level
+  /** Secrets seen in an agent's context, not yet handled (Check in). */
+  exposure: Level
 }
 
 /** A newer server version: shown with the version card in Global settings, which needs no project. */
@@ -74,11 +76,14 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
   const projectGithub: Record<string, Level> = {}
   let settings: Level = 'none'
   let server: Level = 'none'
+  let exposure: Level = 'none'
   for (const [id, badge] of Object.entries(badges)) activity[id] = projectLevel(badge)
   for (const item of items) {
     if (update(item)) {
       areas.server = highest(areas.server, item.level)
       settings = highest(settings, item.level)
+    } else if (item.area === 'exposure') {
+      exposure = highest(exposure, item.level)
     } else if (item.area === 'server') {
       server = highest(server, item.level)
     } else if (item.project) {
@@ -90,8 +95,8 @@ export function rollup(badges: Record<string, ProjectBadge>, items: AttentionIte
       settings = highest(settings, item.level)
     }
   }
-  const drawer = highest(settings, server, ...Object.values(activity), ...Object.values(projectSettings))
-  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server }
+  const drawer = highest(settings, server, exposure, ...Object.values(activity), ...Object.values(projectSettings))
+  return { drawer, settings, areas, activity, projectSettings, projectTokens, projectGithub, server, exposure }
 }
 
 /** The words for a project's settings badge in the drawer. */
