@@ -166,7 +166,7 @@ impl Sprint<'_> {
         job.prompt = format!(
             r#"Subfloor. Role PLN. Planning.
 {guidance}
-{communication}
+{yolo}{communication}
 {bounds}
 Inspect candidate/ at base {base} and the current dev readiness observation. Consider the actual verification command and any requested interaction. Do not promise unavailable proof. Your implementation spec is shared with the project and frozen on success. Start the spec with a concise descriptive Markdown heading. Write only project-safe behavior, requirements and test guidance in spec. Omit private requests, secrets, paths to operator files, chat and raw logs. Keep private considerations and next steps in reason.
 Agreed requirements: {scope}
@@ -176,6 +176,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 {units}Return one JSON object within 32 KiB. Copy the tree. Choose feasible true or false. Give reasons and a useful next step for any blocker. When justified, add estimate_minutes [low,high] in positive whole wall-clock MINUTES of remaining AI agent execution. Exclude planning already spent, queue waits, human schedules and manual deployment. Omit the estimate when uncertain.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
             guidance = include_str!("planner.md"),
+            yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             units = self.plan.planning_units(),
             bounds = READ_ONLY,
@@ -190,7 +191,8 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         };
         self.begin(job, "PLN", None, "plan", 0, route_reason.as_deref())
             .await?;
-        let result = jobs::dispatch(self.app, self.id, self.login, job, role, stop).await?;
+        let mut result = jobs::dispatch(self.app, self.id, self.login, job, role, stop).await?;
+        self.keep_liberties(&mut result.answer).await?;
         self.record(job, "plan", &result, route_reason.as_deref())
             .await?;
         runner::confirm_delivery(job, &initial).await?;
@@ -245,7 +247,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         job.prompt = format!(
             r#"Subfloor. Role PLN. Conclusion.
 {guidance}
-{communication}
+{yolo}{communication}
 {bounds}
 REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {base}. {proofs}
 Write the operator narrative for the printable HTML report as plain text in summary. Author a standalone, project-safe Markdown guide in docs beginning with a concise descriptive heading, including any meaningful behavior changes resulting from accepted steering. The host will freeze the exact governing spec alongside the guide.
@@ -260,6 +262,7 @@ Return one JSON object within 32 KiB for the exact tree.
                 ""
             },
             guidance = include_str!("conclusion.md"),
+            yolo = self.plan.yolo_guidance(),
             communication = self.communication(),
             bounds = READ_ONLY,
             base = candidate.base,
@@ -274,7 +277,8 @@ Return one JSON object within 32 KiB for the exact tree.
             .await?;
         let round = &self.plan.rounds[last];
         let phase = self.independent(candidate, None, round);
-        let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
+        let mut result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
+        self.keep_liberties(&mut result.answer).await?;
         self.record(job, "conclusion", &result, route_reason.as_deref())
             .await?;
         let narrative=decode::<Narrative>(&result.answer,32768)

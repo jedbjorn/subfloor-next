@@ -232,6 +232,10 @@ pub(crate) async fn execute_step(
     step: &crate::conductor::Step,
     stop: watch::Receiver<bool>,
 ) -> Result<()> {
+    // JOIN (harness command access): a conducted step launches its harness
+    // from here. YOLO work runs every step with full command access whatever
+    // the project's setting: `delivery::yolo::active(&app.db, step.id)` is the
+    // resolver's `force_full`.
     started(app, step.id, Some(step), stop).await
 }
 
@@ -419,6 +423,7 @@ async fn context(
         }
         if let Some(plan) = plan {
             dynamic += &plan.developer_guidance(&a.verify);
+            instructions += plan.yolo_guidance();
         }
         if let Some(extra) = a.named_checks.as_array().filter(|v| !v.is_empty()) {
             let labels: Vec<_> = extra.iter().map(|step| &step["label"]).collect();
@@ -443,7 +448,8 @@ async fn context(
     instructions += if setup.is_some() { SETUP_ADVICE } else { CHAT };
     // A job wake can resume the same native thread. Keep its boot prefix
     // stable, but open the question tool only on an interactive assignment.
-    if a.interactive() || a.job_parent.is_some() || a.woken {
+    let yolo = plan.is_some_and(|p| p.yolo);
+    if (a.interactive() || a.job_parent.is_some() || a.woken) && !yolo {
         instructions += crate::questions::GUIDANCE;
     }
     if a.job_parent.is_some() {
@@ -474,7 +480,7 @@ async fn context(
             }
         }
     }
-    instructions += crate::checkin::GUIDANCE;
+    instructions += plan.map_or(crate::checkin::GUIDANCE, |p| p.question());
     // Role messages stay out of the session fingerprint, so a chat keeps
     // its native session across Ask, Build, sprint and follow-up turns: a
     // new session reads how to send in its prefix, a resumed one keeps what

@@ -293,6 +293,47 @@ fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
 
 // Both forecasts are frozen by the host. Each carries its own start and
 // measured interval. Never substitute total elapsed time for the PLN interval.
+/// The liberties YOLO work took, as the check marked them.
+fn liberties(html: &mut String, delivery: &Value) {
+    if delivery["yolo"] != true {
+        return;
+    }
+    let report = &delivery["liberties"];
+    *html += r#"<section class="liberties"><h2>Liberties taken</h2>"#;
+    if report["checked"] != true {
+        *html += &format!("<p class=\"note\">{}</p>", escape(&report["skipped"]));
+    }
+    let list = items(&report["items"]);
+    if list.is_empty() {
+        *html += "<p>None. The team took no liberties beyond the request.</p>";
+    }
+    for item in list {
+        let mark = match text(&item["mark"]) {
+            "confirmed" => "Confirmed in code",
+            "not_found" => "Not found in code",
+            "undeclared" => "Found, not declared",
+            "host" => "Recorded by the host",
+            _ => "Not checked",
+        };
+        let place = if item["where"].is_string() {
+            format!(" · <code>{}</code>", escape(&item["where"]))
+        } else {
+            String::new()
+        };
+        *html += &format!(
+            "<p><strong>{mark}</strong> · {}{place}<br><span class=\"note\">{} · {}</span></p>",
+            escape(&item["what"]),
+            escape(&item["by"]),
+            escape(if item["note"].is_string() {
+                &item["note"]
+            } else {
+                &item["why"]
+            })
+        );
+    }
+    *html += "</section>";
+}
+
 fn comparison(label: &str, forecast: &Value) -> String {
     let (Some(low), Some(high)) = (
         forecast["low_seconds"].as_f64(),
@@ -481,6 +522,7 @@ impl Report<'_> {
             self.round(&mut html, round, i + 1, count);
         }
         work_units(&mut html, d, &r["timing"]);
+        liberties(&mut html, d);
         self.records(&mut html);
         html += r#"<section class="logs"><h2>Verification logs</h2>"#;
         for (i, round) in rounds.iter().enumerate().rev() {

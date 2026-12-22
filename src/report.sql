@@ -29,7 +29,7 @@ SELECT jsonb_build_object(
         'live_drive',CASE WHEN r.delivery->>'live_drive' IS NOT NULL THEN true END,
         'repairs',r.delivery->'repairs','timeout_seconds',r.delivery->'timeout_seconds',
         'units',r.delivery->'units','max_units',r.delivery->'max_units',
-        'rounds',r.delivery->'rounds'))
+        'rounds',r.delivery->'rounds','yolo',r.delivery->'yolo','liberties',r.delivery->'liberties'))
 FROM runs r JOIN conversations c ON r.conversation_id=c.id
 JOIN projects p ON p.id=c.project_id
 JOIN members m ON m.project_id=p.id AND m.login=c.owner_login
