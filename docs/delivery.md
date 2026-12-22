@@ -41,7 +41,7 @@ The server checks every value a role proposes. A preset that does not exist, a f
 
 A role cannot grant what only you can grant. **Merge approved units** and **YOLO** arrive on only when you said so in your own message in that chat; the form quotes your words. Otherwise they arrive off, whatever the role wrote.
 
-DEV can open a quick fix or a mini-sprint, and a sprint in a Team project. PLN can open a sprint. REV and ADM can open a sprint for a Roadmap feature. A sprint, or work another role proposed, starts in a new DEV chat; DEV's own quick fix or mini-sprint continues its chat.
+DEV and ADM can open a quick fix or a mini-sprint, and a sprint in a Team project. PLN can open a sprint. REV can open a sprint for a Roadmap feature. A sprint, or work another role proposed, starts in a new DEV chat; DEV's own quick fix or mini-sprint continues its chat.
 
 ## Start a sprint from chat
 

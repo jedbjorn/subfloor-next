@@ -422,7 +422,7 @@ async fn context(
     if a.kind == "ask" {
         let duty = match a.role.as_str() {
             "ADM" => {
-                "You own the project's floor: its environment, checks and repository health. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. Shared host work belongs to DevOps."
+                "You own the project's floor: its environment, checks and repository health. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. When a project file has to change, find the smallest fix, try it on a temporary copy and open a quick fix for it. Shared host work belongs to DevOps."
             }
             "REV" => {
                 "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Approve with a note when more hardening is out of proportion. Look for overlapping services and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."

@@ -261,7 +261,7 @@ Checks V11 V23 P09 P10
 3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **Merge approved units** and **YOLO** are on only if you asked for them in your own message; the form quotes your words.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
-DEV opens any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV and ADM open a sprint for a Roadmap feature.
+DEV and ADM open any of the three in a Team project and the first two in Solo. PLN opens a sprint. REV opens a sprint for a Roadmap feature.
 
 Checks W24 W05 W17 Q05
 
