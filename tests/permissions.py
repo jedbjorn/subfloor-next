@@ -131,8 +131,11 @@ def check(h, project, fresh):
     marker = "PERM_MASK " + " ".join(map(str, masked + [home / "visible.txt"])) + " PERM_END"
     expected = " Mask " + " ".join(f"{p}=hidden" for p in masked) + f" {home / 'visible.txt'}=SEEN:plain."
 
+    seen = {}
+
     def full_access(source):
         row = wait(launch("Correct addition " + marker, CLAUDE), "verified", timeout=60)
+        seen[source] = row["conversation_id"]
         assert row["commands"] == {"mode": "full", "source": source}, row["commands"]
         assert row["answer"].endswith(expected), row["answer"]
         logged = last(claude_log)
@@ -195,3 +198,9 @@ def check(h, project, fresh):
     assert ask["commands"]["mode"] == "full"
     choose(None)
     print("✓ Same-mode turns resume the native session; a mode change hands it off once", flush=True)
+
+    # The browser: the Commands control, the server default and the run detail.
+    import subprocess
+    fixture = {"project": pid, "conversation": seen["yolo"]}
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--permissions", json.dumps(fixture)], check=True)
+    assert current()["commands"] is None and api("state")["commands_default"] == "approve"
