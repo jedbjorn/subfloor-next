@@ -204,7 +204,7 @@ enum Action {
     Admin {
         project: Uuid,
         prompt: String,
-        /// Authorize ADM to manage this project's dev environment for this turn
+        /// Accepted from older scripts: ADM can always act for a project admin
         #[arg(long)]
         manage: bool,
         /// Continue a private ADM conversation

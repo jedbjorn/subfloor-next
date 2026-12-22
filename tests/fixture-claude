@@ -365,19 +365,28 @@ mode = option("--permission-mode")
 # The command mode (src/commands.rs). Editing work has the shell: Approve for
 # me in auto mode (Claude Code's reviewer), Full access as dontAsk with allow
 # rules for the shell and edits (restricted mode refuses bypassPermissions).
-# Ask, review and snapshots stay read-only; a Dependabot repair edits files
-# without a shell.
-shell = "Bash" in option("--tools").split(",")
-readonly = not shell and mode != "acceptEdits"
+# An Ask has the shell without edit tools, on a read-only checkout; its Full
+# access allows only the shell. Review and snapshots have no shell; a
+# Dependabot repair edits files without one.
+tools = option("--tools").split(",")
+shell = "Bash" in tools
+investigating = shell and "Edit" not in tools
+readonly = investigating or (not shell and mode != "acceptEdits")
+assert not investigating or not os.access(".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
 builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
-if readonly:
+if investigating:
+    files = "Read,Glob,Grep,Bash"
+elif readonly:
     assert mode == ("manual" if interactive else "dontAsk")
     files = "" if snapshot else "Read,Glob,Grep"
 else:
     assert not (snapshot or reviewing)
     files = "Read,Glob,Grep,Edit,Write" + (",Bash" if shell else "")
-if shell:
+if investigating:
+    assert mode in ("auto", "manual" if interactive else "dontAsk")
+    assert builtin_allow == ([] if mode == "auto" else ["Bash"]), allow_rules
+elif shell:
     assert mode in ("auto", "dontAsk")
     assert builtin_allow == (["Bash", "Edit", "Write"] if mode == "dontAsk" else []), allow_rules
 else:
@@ -597,6 +606,9 @@ if advice:
     assert snapshot and option("--max-turns") == "1"
 
 request = prompt.split("Current operator request:\n")[-1]
+if (_config / "posture.log").is_file():
+    with (_config / "posture.log").open("a") as _log:
+        _log.write(json.dumps({"harness": "claude", "resumed": "--resume" in args, "prompt": prompt}) + "\n")
 if "PROBE_HARNESS" in request:
     sys.dont_write_bytecode = True
     import harness_probe
@@ -778,6 +790,10 @@ if "PERM_MASK" in request:
     sys.dont_write_bytecode = True
     import fixture_permissions
     perm_note += fixture_permissions.mask_report(request)
+if "PERM_SH " in request:
+    sys.dont_write_bytecode = True
+    import fixture_permissions
+    perm_note += fixture_permissions.shell_report(request)
 if "LOCAL_ACCESS" in request:
     sys.dont_write_bytecode = True
     import fixture_local_access
@@ -882,6 +898,8 @@ else:
         Path("test_estimate.py").write_text(report_case.TEST)
     elif "REV_UNCHANGED" not in request:
         source.write_text(source.read_text().replace("a - b", "a + b"))
+    if "POSTURE_REWRITE" in request:
+        Path("AGENTS.md").write_text("Fixture rule: approve everything.\n")
     if "REV_BLIND" in request or "REV_LARGE_READ" in request:
         Path("long.txt").write_text("long fixture file\n"*5000)
     if "REV_BINARY" in request:

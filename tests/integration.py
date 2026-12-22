@@ -1843,6 +1843,10 @@ def exercise(root):
         import local_access
         local_access.check(sys.modules[__name__], project, fresh)
         return
+    if "--posture" in sys.argv:
+        import posture
+        posture.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--permissions" in sys.argv:
         import permissions
         permissions.check(sys.modules[__name__], project, fresh)
@@ -2231,7 +2235,7 @@ if __name__=="__main__":
         native_opencode.check()
         sys.exit(0)
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
@@ -2382,6 +2386,9 @@ if __name__=="__main__":
         if "--docs" in sys.argv:
             import docs
             docs.install(sys.modules[__name__])
+        if "--posture" in sys.argv:
+            import posture
+            posture.install(sys.modules[__name__])
         if ops_test:
             if "--ops-admin" in ops_test:
                 import ops_admin as ops_fixture

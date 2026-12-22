@@ -6,11 +6,11 @@ Open **Admin** as a project admin. It starts at **Environments**. A server owner
 
 Under **Chats → ADM** select **Set up dev** to start with a draft. You can also use **Admin → Environments → Manage with ADM**. Edit the goal and send when ready. An existing ADM draft stays intact.
 
-Open an **ADM** chat in Solo or Team. Choose **Manage** as a project admin to act on this project's dev setup. **Ask** is for advice. Both can read the repository with the selected model. A normal project member can use Ask. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.
+Open an **ADM** chat in Solo or Team and say what you want. ADM looks into it first: it reads the repository, runs commands and checks the saved status. When a project admin asks for a change to this project's dev setup, the host runs it from the same chat, with nothing to switch on. A question gets an answer and changes nothing. A project member's ADM investigates and says that a project admin can act. A project admin can manage existing assignments or request a new machine. The server owner can also connect an approved machine within that same request.
 
-Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. To refresh the observation or run a check, use **Manage**.
+Ask “What is wrong with my dev setup?” ADM reads the saved status each turn. It can tell a missing check from a stale observation or an unverified add-on. Members see the active target. Project admins can also see up to eight assigned targets, including the active target and any current offer, plus the request status. A machine observation expires after five minutes. A previous passing check describes the revision it tested. A project admin can ask ADM to refresh the observation or run a check.
 
-Try one of these goals in **Manage**.
+Try one of these goals.
 
 | What you say | What to look for |
 | --- | --- |
@@ -23,7 +23,7 @@ Try one of these goals in **Manage**.
 
 ### How to read the result
 
-In Manage, the model chooses an operation from an inventory scoped to your account. The host checks authority, runs the operation and records what happened. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
+ADM chooses an operation from an inventory scoped to your account, one per message you send. The host checks authority, runs the operation and records what happened. A turn that another role's message woke can't change setup. A reply with no receipt ran no operation. Enrollment, pairing and attachment can succeed before a later step stops. Read the receipt to see where to continue. A stopped service never automatically replays an interrupted change.
 
 For **setup**, the host first tests the proposed settings. It checks supported add-ons, runs Verification and any named checks on a disposable copy of committed HEAD, and exercises a requested Live drive on the same revision. Uncommitted edits in the original checkout stay out of the test. The result identifies the commit and tree. The host verifies that the target, assignment, project, permissions and checkout still match before saving or activating. A passing baseline describes this revision only. Each subsequent Build or Sprint checks its own candidate.
 
@@ -73,7 +73,7 @@ OPS shares the server's turns with project work. Close the client if needed. The
 
 PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
 
-An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn is read-only and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
+An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn edits no files, changes no setup and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
 
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 
@@ -173,7 +173,7 @@ A snapshot box is a libvirt VM on this server, reached as its tagged Tailscale d
 
 ### Use Admin from the server terminal
 
-Run these commands from the installation directory on the server. They use the loopback owner connection. `cli admin` asks the project's ADM a question. Add `--manage` for setup work. Both can spend a model turn. Continue an existing ADM chat with `--conversation CONVERSATION_ID`. If a response was lost, repeat the same command with the original `--request-id`. The `cli machine` and `cli env` controls work directly with the same records as the browser.
+Run these commands from the installation directory on the server. They use the loopback owner connection. `cli admin` sends the project's ADM a question or a setup goal and spends a model turn. `--manage` is still accepted: it only refuses the request early when you aren't a project admin. Continue an existing ADM chat with `--conversation CONVERSATION_ID`. If a response was lost, repeat the same command with the original `--request-id`. The `cli machine` and `cli env` controls work directly with the same records as the browser.
 
 ```sh
 ./scripts/subfloor cli projects
@@ -181,7 +181,7 @@ Run these commands from the installation directory on the server. They use the l
 ./scripts/subfloor cli machine devices
 ./scripts/subfloor cli env list PROJECT_ID
 ./scripts/subfloor cli admin PROJECT_ID 'What does the current dev environment need?'
-./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.' --manage
+./scripts/subfloor cli admin PROJECT_ID 'Set up local verification using our usual tests.'
 ```
 
 Replace `PROJECT_ID` and `MACHINE_ID` with the UUIDs from these listings. For changes, read the current revision values and refresh after every change. The server rejects stale edits. A connection has `revision`, a maintenance pause has `pause_revision` and a project's settings on a particular machine have `settings_revision`.
@@ -233,7 +233,7 @@ In **Review**, read **Verification results** on the relevant round. Open **Verif
 
 ## Live drive
 
-A project admin can ask [ADM in Manage](#give-adm-a-setup-goal), “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.
+A project admin can ask [ADM](#give-adm-a-setup-goal), “Exercise checkout on dev and verify the shipping total after a discount.” Ask for the behavior you want to prove. ADM can inspect the repository, propose a scenario and run it against the committed version. A working development target and a runnable example are prerequisites. If the behavior is new, set a passing baseline for the existing flow first.
 
 In **Admin → Environments → Configure**, save the **Verification command** and the optional **Live drive script** for the selected dev environment (up to 8,192 UTF-8 bytes each). A verification command can run the appropriate unit and integration tests. A Live drive scenario starts the real candidate, exercises a behavior, logs the observed result and exits nonzero when an assertion fails. Enable **Live drive** when launching a reviewed Build or full Sprint. See [delivery](delivery.md#live-drive-on-dev).
 

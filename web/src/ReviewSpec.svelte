@@ -60,7 +60,7 @@
         {#if doc.feature_id}<p class="dim small">{featureLabel(featureFor(doc.feature_id))}</p>{/if}
       </div>
       <div>
-        <h3>REV · Read-only Ask</h3>
+        <h3>REV · Ask</h3>
         <p class="dim small">Ask REV privately about gaps in this revision and how to test it.</p>
       </div>
       <ModelPicker role="REV" inlineChat bind:selection bind:editing/>

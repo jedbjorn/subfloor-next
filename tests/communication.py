@@ -1,5 +1,6 @@
 """Inspect provider inputs in an isolated host with synthetic replies."""
 import json
+from pathlib import Path
 import time
 import uuid
 
@@ -15,14 +16,23 @@ def install(h):
         ("CODEX", 'prompt = frame["params"]["input"][0]["text"]'),
         ("CLAUDE", "key,prompt = receive_user()"),
     ):
-        target = h.fixture_home / provider.lower()
+        # Each beside its own data, the part of the disposable home an Ask sees.
+        folder = Path(h.env[{"CODEX": "CODEX_HOME", "CLAUDE": "CLAUDE_CONFIG_DIR"}[provider]])
+        target = folder / ("capture-" + provider.lower())
         ops_admin.private_copy(h.env["SF_" + provider], target, line, f'''
 sys.dont_write_bytecode = True
 sys.path.insert(0, {str(h.ROOT / 'tests')!r})
-with Path(__file__).with_name("prompts").open("a") as out:
-    print(json.dumps(prompt), file=out)
+with Path(__file__).with_name("seen-prompts").open("a") as out:
+    print(json.dumps([time.time(), prompt]), file=out)
 ''')
         h.env["SF_" + provider] = str(target)
+
+
+def seen(h):
+    """Every prompt both providers got, in order."""
+    logs = [Path(h.env[name]) / "seen-prompts" for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR")]
+    items = [json.loads(line) for log in logs if log.exists() for line in log.read_text().splitlines()]
+    return [prompt for _, prompt in sorted(items)]
 
 
 def exercise(h, project, fresh):
@@ -32,19 +42,20 @@ def exercise(h, project, fresh):
     api(path, {**project, "mode": "small"})
 
     def prompts():
-        return [json.loads(line) for line in (h.fixture_home / "prompts").read_text().splitlines()]
+        return seen(h)
 
     def turn(prompt, status="complete", kind="ask", **kw):
         return wait(api(runs, {"kind": kind, "prompt": prompt, **kw}), status)
 
-    def fresh_prompt(text, role, chat=False):
+    def fresh_prompt(text, role, chat=False, posture=True):
         assert text.startswith("Subfloor. Role " + role + ".")
         assert text.count("lead with the answer, outcome or blocker") == 1
         assert all(term in text for term in (
             "every item by both its number and display name",
             "their language", "spec's exact title", "linked feature number and title",
-            "even if proof expires", "remains unverified", "smallest next step",
+            "even if proof expires", "remains unverified",
         ))
+        assert text.count("Be proactive. Investigate first") == posture
         assert "Message another role only when it must act or needs to know" in text
         assert "No thanks, acknowledgements or confirmations, no message on close" in text
         assert ("descriptive Markdown links" in text) == chat
@@ -83,7 +94,7 @@ def exercise(h, project, fresh):
         first = turn("Can we check negative inputs?", role=role, feature_id=feature)
         text = prompts()[-1]
         fresh_prompt(text, role, chat=True)
-        assert "Read-only investigation" in text and "Do not edit files" in text
+        assert "This is an Ask. Run the commands that find the answer" in text and "Project files are read-only here" in text
         assert all(term in text for term in (*scope_labels, feature_link, spec_link))
         header = next(line for line in text.splitlines() if line.startswith("Project links ("))
         assert header.endswith(f"{feature_link} ?tab=docs&doc={sibling} {spec_link}")
@@ -97,7 +108,7 @@ def exercise(h, project, fresh):
         assert follow["context_stats"]["resumed"]
         delta = prompts()[-1].strip()
         if role == "ADM":
-            assert delta.startswith("Current project dev facts for read-only ADM Ask\n")
+            assert delta.startswith("Current project dev facts\n")
             assert "Subfloor. Role" not in delta and h.CHECK not in delta
             delta = delta.split("\n\n")[-1]
         assert delta == "Current operator request:\nWhat should pass?"
@@ -121,7 +132,7 @@ def exercise(h, project, fresh):
     assert "subfloor-message" not in text
     assert all(term in text for term in (label, feature_link, spec_link, "Include negative amounts.",
                f"Spec #{saved['number']} · Sum both inputs (revision 2)"))
-    assert text.count(spec_link) == 1 and sibling not in text and "Give advice only" in text
+    assert text.count(spec_link) == 1 and sibling not in text and "This is an Ask." in text
     review(detached, 1)
     text = prompts()[-1]
     assert "?tab=docs&doc=" + detached in text and "?tab=roadmap&feature=" not in text
@@ -132,7 +143,8 @@ def exercise(h, project, fresh):
     split = turn("", role="PLN", request_id=request_id(), stream_split={"stream_id": stream},
                  expected_plan_revision=revision)
     text = prompts()[-1]
-    fresh_prompt(text, "PLN")
+    # A one-shot sort of cards has nothing to chase.
+    fresh_prompt(text, "PLN", posture=False)
     snapshot = text.split("Stream snapshot with short summary excerpts\n")[1].splitlines()[0]
     assert len(snapshot.encode()) <= 32768 and "revision" not in snapshot
     assert json.loads(snapshot)["number"] == group["number"] and json.loads(snapshot)["name"] == group["name"]
@@ -212,13 +224,14 @@ def exercise(h, project, fresh):
 
         advice = setup(message)
         text = prompts()[-1]
-        fresh_prompt(text, role)
+        fresh_prompt(text, role, chat=role == "ADM")
         assert guide in text
-        assert "Begin advice with a plain sentence" in text and "one whole JSON object" in text
-        # Owner DevOps writes to admins with a typed operation; setup turns send no block.
-        assert "subfloor-message" not in text
+        assert ("Begin advice with a plain sentence" in text) == ("one whole JSON object" in text) == (role == "OPS")
+        assert ("whole final reply exactly one JSON object" in text) == (role == "ADM")
+        # Owner DevOps writes to admins with a typed operation, ADM with a block.
+        assert ("subfloor-message" in text) == (role == "ADM")
         assert ("- message(to, kind, body): write to the ADM of project to." in text) == (role == "OPS")
-        assert advice["answer"] == answer and advice["context_stats"]["receipt"] == 0
+        assert advice["answer"] == answer and advice["context_stats"].get("receipt", 0) == 0
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{advice['id']}'") == "f"
         result = setup(check, conversation_id=advice["conversation_id"])
         again = prompts()[-1]
@@ -226,10 +239,10 @@ def exercise(h, project, fresh):
             fresh_prompt(again, role)
             assert advice["answer"] in again and feature_link not in again
         else:
-            assert result["context_stats"]["resumed"] and "Begin advice" not in again
-        assert "Current inventory" in again and "one whole JSON object" in again
+            assert result["context_stats"]["resumed"] and "one JSON object" not in again
+        assert "Current inventory" in again
         assert docs_url("help/admin.html#choose-a-dev-environment") in again
         assert result["answer"].startswith("Local · ") and '"operation"' not in result["answer"]
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{result['id']}'") == "t"
         assert h.sql("SELECT count(*) FROM machine_requests") == "0"
-    print("✓ Owner DevOps and ADM Manage distinguish linked advice from host actions", flush=True)
+    print("✓ Owner DevOps and ADM distinguish linked advice from host actions", flush=True)

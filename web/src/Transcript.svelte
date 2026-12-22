@@ -208,7 +208,7 @@
         {const woke = $derived(run.role_messages?.find(m => m.place === 'woke'))}
         <div class="meta row wrap user">
           {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
-            <span>{run.setup ? 'Manage' : workLabel(run)}</span>
+            <span>{run.setup ? 'Setup' : workLabel(run)}</span>
           {/if}
           {#if !run.spec_review && (run.feature_ref || run.feature_id) &&
             (!scope || scope.id !== run.feature_ref?.id || scope.title !== run.feature_ref.title)}

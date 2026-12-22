@@ -107,7 +107,7 @@ export async function defaults(page, browser, url, { project, other, drive, repo
     assert(await button('Send message', touch).isDisabled())
     await touch.getByRole('tooltip').filter({ hasText: driveHint }).waitFor()
     await button('Open Admin', touch).tap()
-    await button('Manage', touch).waitFor()
+    await touch.getByText('Can change dev settings').waitFor({ state: 'attached' })
     assert.match(await field('Message', touch).inputValue(), /Live drive/)
     await button('Back to draft', touch).tap()
     assert.equal(await field('Message', touch).inputValue(), 'Keep this feature draft')

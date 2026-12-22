@@ -644,7 +644,7 @@ pub(super) async fn prompt(
                     continue;
                 }
             };
-            // Editing work only: elsewhere a permission request stops the turn.
+            // Turns with a shell: elsewhere a permission request stops the turn.
             if frame["method"] == "session/request_permission"
                 && frame.get("id").is_some()
                 && job.shell()

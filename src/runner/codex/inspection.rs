@@ -31,7 +31,6 @@ pub(super) fn restrict(cmd: &mut Command) {
         "features.browser_use=false",
         "features.request_permissions_tool=false",
         "features.goals=false",
-        "project_doc_max_bytes=0",
         "skills.bundled.enabled=false",
         "notify=[]",
         "instructions=\"\"",

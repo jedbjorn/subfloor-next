@@ -7,8 +7,9 @@ from pathlib import Path
 
 
 def record(provider):
-    home = Path(os.environ.get("HOME", "/nonexistent"))
-    plan = home / "probe.json"
+    # An Ask can write only the harness's own data, so the plan is there too.
+    data = Path(os.environ["CODEX_HOME" if provider == "codex" else "CLAUDE_CONFIG_DIR"])
+    plan = data / "probe.json"
     if not plan.is_file():
         return
     paths = json.loads(plan.read_text())
@@ -25,4 +26,4 @@ def record(provider):
             seen[path] = "hidden"
     result = {"paths": seen, "env": sorted(k for k in os.environ if k.startswith(("GH_", "GITHUB_"))),
               "server": Path(f"/proc/{paths['server']}").exists()}
-    (home / f"probe-{provider}.json").write_text(json.dumps(result))
+    (data / f"probe-{provider}.json").write_text(json.dumps(result))

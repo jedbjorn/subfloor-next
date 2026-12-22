@@ -11,15 +11,15 @@ import opencode
 # Retain the normal fixture checks on harness permissions and handshakes.
 # Only the disposable copies learn how to return an operation for this turn.
 CODEX = r'''
-answers = Path(__file__).with_name("ops-answers.json")
+answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"
 choices = json.loads(answers.read_text()) if answers.exists() else {}
 if request in choices:
     assert readonly
     response = choices[request]
-    handles = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)
+    handles = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
     handle = handles[-1] if handles else "no-grant"
     with answers.with_name("ops-inputs.jsonl").open("a") as out:
-        print(json.dumps(dict(prompt=prompt, handle=handle, resumed=resumed)), file=out)
+        print(json.dumps(dict(prompt=prompt, handle=handle, resumed=resumed, at=time.time())), file=out)
     def envelope(action):
         return json.dumps(dict(version=1, turn=handle, operation=action))
     # Server DevOps hands each receipt back for the next step. These
@@ -55,7 +55,7 @@ if request in choices:
 
 ALTERNATE = r'''
 import re
-handle = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
 answer = json.dumps(dict(version=1, turn=handle, operation={"action":"setup","target":"local"}))
 '''
 
@@ -66,6 +66,26 @@ Host dev-builder
     IdentityFile ~/.ssh/dev
     IdentitiesOnly yes
 """
+
+
+def homes(h):
+    """The owner's Codex data and each member's: an Ask reads its answers
+    from and writes its capture to its own."""
+    members = [home / ".codex" for home in (h.state / "profiles").glob("*")]
+    for home in members:
+        home.mkdir(mode=0o700, exist_ok=True)
+    return [h.fixture_home, *members]
+
+
+def answer(h, messages):
+    for home in homes(h):
+        (home / "ops-answers.json").write_text(json.dumps(messages))
+
+
+def captured(h):
+    logs = [home / "ops-inputs.jsonl" for home in homes(h)]
+    items = [json.loads(line) for log in logs if log.exists() for line in log.read_text().splitlines()]
+    return sorted(items, key=lambda item: item["at"])
 
 
 def private_copy(original, destination, line, code):
@@ -109,12 +129,14 @@ def install(h):
     acp = Path(h.env["SF_OPENCODE"])
     private_copy(acp, acp, '        answer = "OpenCode checked the calculator."',
                  textwrap.indent('assert "edit" not in allowed\n' + ALTERNATE, "    "))
-    claude = h.fixture_home / "ops-claude"
+    # Beside its own data, which an Ask can still see.
+    folder = Path(h.env["CLAUDE_CONFIG_DIR"])
+    claude = folder / "ops-claude"
     private_copy(h.env["SF_CLAUDE"], claude,
                  '        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."',
-                 textwrap.indent('assert option("--tools") == "Read,Glob,Grep"\n' + ALTERNATE, "        "))
+                 textwrap.indent('assert option("--tools").startswith("Read,Glob,Grep,Bash") and not os.access(".", os.W_OK)\n' + ALTERNATE, "        "))
     # The copy runs from another folder and imports this beside itself.
-    (h.fixture_home / "fixture_compaction.py").write_bytes((h.ROOT / "tests/fixture_compaction.py").read_bytes())
+    (folder / "fixture_compaction.py").write_bytes((h.ROOT / "tests/fixture_compaction.py").read_bytes())
     h.env["SF_CLAUDE"] = str(claude)
 
 
@@ -189,16 +211,15 @@ def exercise(h, project, fresh, root):
     pid, other, local = project["id"], fresh["id"], project["machine_id"]
     url = f"projects/{pid}"
     runs = url + "/runs"
-    responses = h.fixture_home / "ops-answers.json"
     messages = {}
 
     def reply(prompt, response):
         messages[prompt] = response
-        responses.write_text(json.dumps(messages))
+        answer(h, messages)
         return prompt
 
     def log():
-        return [json.loads(s) for s in (h.fixture_home / "ops-inputs.jsonl").read_text().splitlines()]
+        return captured(h)
 
     def submit(prompt, **overrides):
         return dict({"role":"ADM", "kind":"ask", "prompt":prompt, "setup":True,
@@ -218,18 +239,25 @@ def exercise(h, project, fresh, root):
         api(runs, {**proposal, **change}, status=400)
     assert sql("SELECT count(*) FROM runs") == "0"
     assert sql("SELECT count(*) FROM run_requests") == "0"
+    # DEV has no setup path, and neither has an ADM turn without a retry key:
+    # the same well-formed proposal runs nothing.
     advice = reply("Explain $configure-dev", setup)
-    for role in ("DEV", "ADM"):
-        first = wait(api(runs, submit(advice, role=role, setup=False)), "complete")
-        assert not first["setup"] and "configure-dev" not in first["skills"]
-        assert log()[-1]["handle"] == "no-grant" and '"action": "setup"' in first["answer"]
-        if role == "DEV":
-            api(runs, submit(advice, conversation_id=first["conversation_id"]), status=400)
-            api(runs, submit(advice, setup=False, conversation_id=first["conversation_id"]), status=400)
-        else:
-            assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
+    first = wait(api(runs, submit(advice, role="DEV", setup=False)), "complete")
+    assert not first["setup"] and "configure-dev" not in first["skills"]
+    assert log()[-1]["handle"] == "no-grant" and '"action": "setup"' in first["answer"]
+    api(runs, submit(advice, conversation_id=first["conversation_id"]), status=400)
+    api(runs, submit(advice, setup=False, conversation_id=first["conversation_id"]), status=400)
+    unkeyed = submit(advice, setup=False)
+    del unkeyed["request_id"]
+    first = wait(api(runs, unkeyed), "blocked")
+    assert not first["setup"] and log()[-1]["handle"] == "no-grant"
+    assert "No setup operation ran" in first["answer"] and '"operation"' not in first["answer"]
+    assert '"observation":"unknown"' in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
+    # A question in an admin's ordinary ADM chat just gets its answer.
+    first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
+    assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
-    print("✓ Setup requires a current admin, explicit ADM Manage and a retry key. Ordinary Ask stays inert", flush=True)
+    print("✓ Setup requires a current admin, ADM and a retry key. A question gets just its answer", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only
     # the fixture commit, then leave a broken change in its working copy.
@@ -252,7 +280,7 @@ def exercise(h, project, fresh, root):
     goal = reply("Prepare this repo and exercise the app",
                  {**setup, "named_checks":[check], "live_drive":drive.HTTP, "packs":["linux"]})
     key = str(uuid.uuid4())
-    args = ("admin", pid, goal, "--manage", "--model", "chosen", "--request-id", key)
+    args = ("admin", pid, goal, "--model", "chosen", "--request-id", key)
     result = cli(*args)
     assert cli(*args) == result
     row = wait(result, "complete")
@@ -268,7 +296,7 @@ def exercise(h, project, fresh, root):
     print("✓ One CLI goal ran the saved and named checks, a pack and Live drive on committed HEAD", flush=True)
 
     # Keep the existing lead, consume a new snapshot and include the actual
-    # host receipt. Neither mode may resume the other's native history.
+    # host receipt. Setup and questions share one native session.
     prior = log()[-1]
     thread = ("--conversation", row["conversation_id"])
     prompt = reply("Done, continue", {"action":"check", "target":"local"})
@@ -280,14 +308,12 @@ def exercise(h, project, fresh, root):
     assert "configure-dev" not in next_input["prompt"]
     ask = reply("Private advisory question", "This is only advice.")
     reply_row = wait(cli("admin", pid, ask, *thread), "complete")
-    assert not reply_row["setup"] and not log()[-1]["resumed"]
-    assert all(t not in log()[-1]["prompt"] for t in (goal, "Current inventory", "configure-dev"))
+    assert not reply_row["setup"] and log()[-1]["resumed"]
+    assert goal not in log()[-1]["prompt"] and "configure-dev" not in log()[-1]["prompt"]
     query = reply("Which platform?", "Question for you: Which operating system?")
     question = wait(cli("admin", pid, query, "--manage", *thread), "blocked")
-    assert question["question"] == "Which operating system?" and not log()[-1]["resumed"]
-    assert goal in log()[-1]["prompt"] and ask not in log()[-1]["prompt"]
-    assert "only advice" not in log()[-1]["prompt"] and h.CHECK not in log()[-1]["prompt"]
-    assert api("state?conversation=" + row["conversation_id"])["conversations"][0]["setup"]
+    assert question["question"] == "Which operating system?" and log()[-1]["resumed"]
+    assert h.CHECK not in log()[-1]["prompt"]
     assert "setup_grant" not in json.dumps(question)
 
     # A fake provider tries to use another turn's handle, Markdown,
@@ -374,7 +400,7 @@ def exercise(h, project, fresh, root):
     role("user")
     role("admin")
     stopped = guest_wait(held, "failed")
-    assert "admin access changed" in stopped["progress"]
+    assert "access changed" in stopped["progress"]
     assert not api("machines")["requests"]
     guest_turn(submit(reply("Refresh admin view", "Ready."), conversation_id=asked["conversation_id"]))
     assert not log()[-1]["resumed"] and "Hold admin request" not in log()[-1]["prompt"]

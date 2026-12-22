@@ -97,7 +97,7 @@
     {#if issue && (model || !available)}
       <p class="small warn" role="status">{issue}</p>
     {:else}
-      <p class="small dim">No shell, job wake or fallback.</p>
+      <p class="small dim">No job wake or fallback.</p>
     {/if}
   {:else}
     {#snippet modelLabel()}Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}{/snippet}

@@ -36,7 +36,7 @@
   function triggerLabel(skill: Skill) {
     if (skill.builtin && skill.name === 'plan-feature') return 'PLN'
     if (skill.builtin && skill.name === 'review-change') return 'REV'
-    if (skill.builtin && skill.name === 'configure-dev') return 'ADM Manage'
+    if (skill.builtin && skill.name === 'configure-dev') return 'ADM setup'
     if (skill.builtin && skill.name === 'manage-fleet') return 'DevOps'
     return triggers[skill.trigger]
   }

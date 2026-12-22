@@ -6,7 +6,7 @@ Subfloor keeps ordinary chat lightweight. **Sprints** is the shared workspace's 
 
 In **Settings → Model presets → Delivery defaults**, choose how you want work delivered in this project. The server remembers the choice for your account across devices.
 
-Start in **Solo** with a read-only Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
+Start in **Solo** with an Ask, then use a **Direct** Quick fix on a small, well-understood change. Set up a reliable dev check with ADM and switch quick or medium work to **Quality** once it passes reliably. For larger features with saved acceptance criteria, try a Team sprint with one DEV unit. Add **Live drive** when your dev target has a working scenario for the behavior you want to observe.
 
 For example, choose **Use Quality for quick and medium** and save. In an empty DEV chat, choose **Build** for **Quick fix** or **Medium feature**, describe the change and send. The mini-sprint appears under **Sprints**. DEV implements it and the host runs the project checks. REV judges the result and requests a grouped fix if necessary.
 
@@ -18,7 +18,7 @@ For example, choose **Use Quality for quick and medium** and save. In an empty D
 | Mixed helpers | Lets a compatible Codex lead [consult the chosen DEV presets](models.md#consult-other-models-during-a-build). The server resolves the allowed choices anew for each Build. |
 | Team sprint | Small or Large team. PLN scopes the work and checks feasibility. DEV builds, REV judges and PLN closes a passing sprint. Choose up to ten DEV units. |
 
-**Ask** stays read-only. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
+**Ask** never edits files. Workload and model choices alone leave a typed question in Ask. The labeled Build action starts an implementation draft. Review the current options next to Send if this request should be different. A one-off change leaves your saved defaults alone.
 
 You can save a preference before the project has its checks. If the required check or scenario is missing at launch, use **Open Admin** to [set it up with ADM](admin.md#give-adm-a-setup-goal). Return to your draft once the setup succeeds. If the target, model or settings changed while the draft was open, check the updated choices before sending.
 
@@ -26,7 +26,7 @@ From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember
 
 ## Choose the workflow
 
-- **Ask** investigates read-only and answers in chat.
+- **Ask** investigates with commands, without editing files, and answers in chat.
 - **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears as a mini-sprint on the board.
 - **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
 - **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card, or the DEV composer, or ask a role in chat. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
@@ -177,7 +177,7 @@ Codex offers one choice or a typed alternative per question. Claude Code and Ope
 
 Codex and Claude Code can continue after a skip if the choice was optional. **OpenCode 2.6.3 stops after a skip or timeout.** Its first question stays in Check in. If DEV started an edit, inspect the partial patch before following up. No check or review runs on that unfinished attempt.
 
-Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls, ADM Manage and server DevOps. A question printed as ordinary text cannot create a live form.
+Live questions apply to supported interactive project leads in Ask and DEV implementation, including repairs. They stay out of automatic maintenance, background jobs, isolated planning and review, helper calls and server DevOps. A question printed as ordinary text cannot create a live form.
 
 **From a terminal**, run `./scripts/subfloor cli questions` on your server. The list prints both IDs. Replace RUN and QUESTION with those IDs.
 

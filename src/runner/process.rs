@@ -96,26 +96,108 @@ pub(crate) fn provider(
 }
 
 /// A model-driven harness CLI: `provider`, started inside the credential
-/// mask (`confine`). The caller appends the CLI's own arguments.
+/// mask (`confine`). The caller appends the CLI's own arguments. `ask` is
+/// the read-only host of an investigating turn.
 pub(crate) fn harness(
     executable: &Path,
     cwd: &Path,
     config_dir: &str,
     profile: Option<&Path>,
     shell: bool,
+    ask: Option<&super::confine::ReadOnly>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
-    // The owner's SSH agent, for a turn with a shell: usable for signing,
-    // its keys never readable.
-    let agent = (shell && profile.is_none())
+    // The owner's SSH agent, for an editing turn: usable for signing, its
+    // keys never readable. An Ask gets none: signing in to this very server
+    // would be a way around its read-only files.
+    let agent = (shell && ask.is_none() && profile.is_none())
         .then(super::confine::ssh_agent)
         .flatten();
     if let Some(socket) = &agent {
         cmd.env("SSH_AUTH_SOCK", socket);
     }
-    cmd.args(super::confine::wrap(cwd, profile, agent))
+    cmd.args(super::confine::wrap(cwd, profile, agent, ask))
         .arg(executable);
     Ok(cmd)
+}
+
+/// Inside a harness's data: what steers its later sessions.
+const SETTINGS: &[&str] = &[
+    "settings.json",
+    "settings.local.json",
+    "CLAUDE.md",
+    "agents",
+    "commands",
+    "hooks",
+    "output-styles",
+    "plugins",
+    "rules",
+    "skills",
+    "config.toml",
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "hooks.json",
+    "prompts",
+];
+
+/// The read-only host of one Ask turn, or None for editing work and the
+/// isolated kinds, which have their own confinement.
+pub(super) fn ask_view(
+    job: &super::Job,
+    cwd: &Path,
+    config_dir: &str,
+    scratch: &[&Path],
+) -> Result<Option<super::confine::ReadOnly>> {
+    if !job.investigates() {
+        return Ok(None);
+    }
+    let program = if config_dir == "CODEX_HOME" {
+        &job.codex
+    } else {
+        &job.claude
+    };
+    let mut view = super::confine::ReadOnly {
+        keep: super::scratch::state()
+            .into_iter()
+            .chain([cwd, job.repo.as_path(), program.as_path()])
+            .chain((!job.worktree.as_os_str().is_empty()).then_some(job.worktree.as_path()))
+            .map(Path::to_owned)
+            .collect(),
+        ..Default::default()
+    };
+    let folder = if config_dir == "CODEX_HOME" {
+        ".codex"
+    } else {
+        ".claude"
+    };
+    let data = if let Some(home) = &job.profile {
+        view.writable.push(home.clone());
+        Some(home.join(folder))
+    } else {
+        let home = env::var_os("HOME").map(std::path::PathBuf::from);
+        let named = env::var_os(config_dir).map(std::path::PathBuf::from);
+        // Without its own folder, Claude Code keeps a state file in the home,
+        // shared with the person's other sessions: this turn gets a copy.
+        if let (None, ".claude", Some(file), Some(dir)) = (
+            &named,
+            folder,
+            home.as_ref().map(|h| h.join(".claude.json")),
+            scratch.first(),
+        ) && file.is_file()
+        {
+            let copy = dir.join("claude.json");
+            std::fs::copy(&file, &copy)?;
+            view.copies.push((copy, file));
+        }
+        named.or_else(|| home.map(|h| h.join(folder)))
+    };
+    if let Some(data) = data {
+        view.settings = SETTINGS.iter().map(|name| data.join(name)).collect();
+        view.writable.push(data);
+    }
+    view.writable
+        .extend(scratch.iter().map(|p| (*p).to_owned()));
+    Ok(Some(view))
 }
 
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {

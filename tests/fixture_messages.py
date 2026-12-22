@@ -38,7 +38,7 @@ def thread(text):
 
 
 def ops(prompt, text, woken):
-    turn = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+    turn = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
     steps = re.findall(r"step (\d+) of at most", prompt)
     step = int(steps[-1]) if steps else 1
     plan = []

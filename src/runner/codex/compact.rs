@@ -25,6 +25,7 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
         spec.profile.as_deref(),
         // A compaction runs no commands: no shell, so no SSH agent.
         false,
+        None,
     )?;
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())

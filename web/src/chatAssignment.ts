@@ -30,13 +30,13 @@ export function chatAssignment(draft: Draft) {
   const custom = build && (draft.review !== undefined || draft.helpers !== undefined || draft.wake)
   const fields: Omit<Assignment, 'prompt'> = {
     kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
-    feature_id: !ws.thread ? ws.route.context : undefined, setup: draft.setup || undefined,
+    feature_id: !ws.thread ? ws.route.context : undefined,
     selection, wake_on_jobs: build && !review && !mixed && selection.expected.provider === 'codex' && draft.wake,
     mixed_helpers: mixed?.choices, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
     yolo: review && 'yolo' in review && review.yolo ? true : undefined,
     expected_environment_revision: build ? project.environment_revision : undefined,
     expected_plan_revision: build && linked ? project.plan_revision : undefined,
-    launch: draft.setup ? undefined : ws.launch(expected, custom, ws.thread ? latest?.id : undefined),
+    launch: ws.launch(expected, custom, ws.thread ? latest?.id : undefined),
   }
   return { fields, review, mixed, custom, helpersChanged,
     blocked: review && needsSetup(project, review.live_drive),

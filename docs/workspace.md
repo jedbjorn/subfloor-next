@@ -61,7 +61,7 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 | A small change | DEV, then [your usual delivery preset](delivery.md#delivery-defaults) |
 | A planned feature | Discuss it with PLN in a team, then [launch the sprint](delivery.md#start-a-sprint-from-chat) |
 | A second opinion | REV in a team, or [review a spec](delivery.md#review-a-spec-or-recover-an-edit) |
-| A working dev target | [ADM → Manage](admin.md#give-adm-a-setup-goal) as a project admin |
+| A working dev target | [ADM](admin.md#give-adm-a-setup-goal) as a project admin |
 | A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner |
 
 Use the model name by the composer for a [one-off change](models.md#choose-a-lead). **Settings → Model presets** is where you set a lasting preference. These choices belong to your account in this project.
@@ -108,7 +108,7 @@ In an Ask, Build or Sprint the agent also keeps the records current, as you: it 
 
 ## Ask an agent to use the docs
 
-Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” For a supported setup action, use **Manage** and say what to configure. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.
+Tell the role what you want to get done. For example, ask ADM “How do I set up Live drive for this project?” As a project admin, tell ADM what to configure and it does it. DevOps handles shared machines. A role can look up a procedure even when another person has to perform it.
 
 For a specific lookup, put `$subfloor-docs` and a topic or section on a line of their own. You can add the goal on the next line.
 

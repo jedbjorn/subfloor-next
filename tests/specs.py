@@ -182,7 +182,7 @@ def check(h, project, fresh):
     assert f"Spec #{saved['number']} · {title} (revision 1)" in prompt
     assert f"Feature #{original_card['number']} · Calculator" in prompt and "Later calculator" not in prompt
     assert all(word in prompt for word in (spec, "revision 1", "Role REV", "Round to cents",
-               "Tax schedules", "Apply VAT", "DEV implement", "REV verify", "Read-only investigation"))
+               "Tax schedules", "Apply VAT", "DEV implement", "REV verify", "This is an Ask."))
     assert not result["skills"]
     assert all(word not in prompt for word in ("UNRELATED_SPEC", "UNAPPROVED_PROPOSAL", "CHANGED_AFTER_QUEUING"))
     assert request(detail) == {**pending, "status": "complete", "answered": True,
