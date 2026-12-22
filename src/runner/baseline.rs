@@ -533,7 +533,7 @@ pub(crate) async fn run(
     let machine = lease.reserve().await?;
     app.changed();
     let result = timeout(
-        Duration::from_secs(app.cfg.timeout.min(900)),
+        Duration::from_secs(app.cfg.timeout),
         lease.perform(machine, &plan, &mut steps),
     )
     .await;

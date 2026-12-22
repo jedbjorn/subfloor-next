@@ -147,6 +147,11 @@ pub async fn prepare(
         let receipt = previous
             .as_ref()
             .and_then(|p| p.setup_receipt.as_deref())
+            // Answers saved before 0.4 began with this host stamp.
+            .map(|s| {
+                s.strip_prefix("Advice only · no operations ran\n\n")
+                    .unwrap_or(s)
+            })
             .map(|s| {
                 format!(
                     "Previous setup result from the host\n{}\n",

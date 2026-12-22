@@ -8,7 +8,7 @@ def check(h, project, fresh, root):
     api, wait, sql = h.request, h.wait_for, h.sql
     pid, other = project["id"], fresh["id"]
     url = f"projects/{pid}"
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     api(f"projects/{other}", {**fresh, "name": "Invoice export"})
     (Path(fresh["path"])/".test-repository").write_text("Subfloor integration test")
     (Path(api("connections/profile", {"login": h.USER})["home"])/"connected").touch()

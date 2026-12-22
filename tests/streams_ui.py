@@ -4,11 +4,51 @@ from pathlib import Path
 import subprocess
 
 
+def grouping(h):
+    """Two projects of their own for the lists read by stream: one with streams, one with none."""
+    api = h.request
+    def project(name):
+        return api("projects", {"path": str(h.repo.parent / name), "create": True})["id"]
+
+    pid = project("grouped")
+    url = "projects/" + pid
+    billing, search, reports = (api(url + "/streams", {"name": name, "purpose": "Work on " + name})["id"]
+                                for name in ("Billing", "Search", "Reports"))
+    own, shared = (api(url + "/decisions", {"body": body})["id"]
+                   for body in ("Invoices are numbered per customer", "Exports are CSV first"))
+    api(url + "/decisions", {"body": "Keep one currency per account"})
+    for body in ("Charge tax by delivery address", "Round to two places"):
+        h.sql(f"INSERT INTO decisions(project_id,author,body,status) VALUES('{pid}','local','{body}','proposed')")
+
+    # Numbered as listed. The plan lists the last change first, so the list order is not the page's.
+    cards = [api(url + "/features", {"title": title, "stream_id": stream, "status": status, "decisions": linked})["id"]
+             for title, stream, status, linked in (
+                 ("Export invoices", billing, "next", [own, shared]), ("Saved views", search, "next", [shared]),
+                 ("Monthly summary", reports, "next", []), ("Colour theme", None, "next", []),
+                 ("Refund a payment", billing, "next", []), ("Search by date", search, "in_progress", []),
+                 ("Old price list", billing, "retired", []), ("Legacy filters", search, "retired", []))]
+    for title, feature, resolved in (
+            ("Check tax rounding", cards[0], False), ("Confirm result order", cards[1], False),
+            ("Check rounding again", cards[4], False), ("Pick a licence", None, False),
+            ("Check the date picker", cards[5], True)):
+        api(url + "/flags", {"title": title, "body": "", "feature_id": feature, "resolved": resolved})
+
+    plain = project("plain")
+    url = "projects/" + plain
+    first, second = (api(url + "/features", {"title": title, "stream_id": None, "status": "next"})["id"]
+                     for title in ("Tidy the home page", "Write the first guide"))
+    api(url + "/flags", {"title": "Check the footer links", "body": "", "feature_id": first, "resolved": False})
+    api(url + "/flags", {"title": "Confirm the licence text", "body": "", "feature_id": None, "resolved": False})
+    for body in ("Keep the site static", "One page per guide"):
+        api(url + "/decisions", {"body": body})
+    return {"grouped": pid, "plain": plain}
+
+
 def exercise(h, project, fresh):
     url = "projects/" + project["id"]
     solo = "projects/" + fresh["id"]
     api = h.request
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     api(url + "/presets", {"role": "PLN", "workload": "medium", "provider": "codex",
                           "model": "planning-fixture", "effort": "high"})
     api("preferences", {"theme": "Light", "style": "Light"}, remote=h.USER)
@@ -41,7 +81,7 @@ def exercise(h, project, fresh):
         {"name": "Verification", "purpose": "Check builds, patches and access.", "features": [a, b, d]},
         {"name": "Invitations", "purpose": "Invite people to a project.", "features": [c]},
     ]
-    data = {"pid": project["id"], "solo": fresh["id"], "single": single, "guest": h.USER,
+    data = {"pid": project["id"], "solo": fresh["id"], "single": single, "guest": h.USER, **grouping(h),
             "repo": str(h.repo), "core": core, "routing": routing, "docs": docs, "large": large,
             "children": children, "reply": str(Path(h.env["CODEX_HOME"]) / "split-reply")}
     subprocess.run(["node", "tests/streams.mjs", str(h.port), json.dumps(data)], check=True)

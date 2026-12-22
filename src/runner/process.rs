@@ -94,6 +94,19 @@ pub(crate) fn provider(
     Ok(cmd)
 }
 
+/// A model-driven harness CLI: `provider`, started inside the credential
+/// mask (`confine`). The caller appends the CLI's own arguments.
+pub(crate) fn harness(
+    executable: &Path,
+    cwd: &Path,
+    config_dir: &str,
+    profile: Option<&Path>,
+) -> Result<Command> {
+    let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
+    cmd.args(super::confine::wrap(cwd, profile)).arg(executable);
+    Ok(cmd)
+}
+
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {
     limited_command(executable, cwd, 256 * 1024 * 1024)
 }
@@ -155,6 +168,18 @@ pub(super) fn inspection_limits(cmd: &mut Command) {
     }
 }
 
+/// The host push packs and sends objects, so it gets more room than an
+/// inspection, still bounded.
+pub(crate) fn push_limits(cmd: &mut Command) {
+    // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
+    unsafe {
+        cmd.pre_exec(|| {
+            limit(libc::RLIMIT_AS, 2048 * 1024 * 1024)?;
+            limit(libc::RLIMIT_CPU, 300)
+        });
+    }
+}
+
 // kill_on_drop covers only the direct child. Close any remaining members of
 // its process group on cancellation, timeout, I/O failure and normal exit.
 pub(crate) struct ProcessGroup(pub(crate) i32);
@@ -181,7 +206,7 @@ impl Capture {
 }
 
 // Continue draining after the cap. A full pipe must never stall the child.
-pub(super) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Capture> {
+pub(crate) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) -> Result<Capture> {
     let mut bytes = Vec::new();
     let mut buf = vec![0; 8192];
     let mut truncated = false;
@@ -197,7 +222,7 @@ pub(super) async fn capture(mut reader: impl AsyncRead + Unpin, limit: usize) ->
     Ok(Capture { bytes, truncated })
 }
 
-pub(super) async fn execute<T, F: Future<Output = Result<T>>>(
+pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
     cmd: &mut Command,
     input: &[u8],
     read: impl FnOnce(ChildStdout) -> F,

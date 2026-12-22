@@ -36,11 +36,13 @@ type Kind = 'ask' | 'build' | 'sprint'
 type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
 type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 type Project = {
-  id:string, name:string, path:string, mode:'solo'|'team', role:'admin'|'user', shared:boolean,
+  id:string, name:string, path:string, mode:'solo'|'small'|'large', role:'admin'|'user', shared:boolean,
   dev:string, machine_id:string, environment_revision:number, verify:string, live_drive:string,
-  plan_revision:number, active_jobs:number
+  plan_revision:number, active_jobs:number, seats:Seat[]
 }
-type Thread = { id:string, title:string, updated_at:string, role:Role, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
+// Open and draining seats. A draining seat takes no new turns and closes once its work ends.
+type Seat = { role:'PLN'|'DEV'|'REV', lane:number, state:'open'|'draining', busy:boolean }
+type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
 type State = {
   server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
@@ -81,6 +83,8 @@ type Run = {
 | POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. |
 | GET `/projects/{id}/members` | Admin roster including invitations and current members. |
 | POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
+| GET `/projects/{id}/team` | `{mode,seats}` for a member. |
+| POST `/projects/{id}/team` | Admin only `{mode:'solo'|'small'|'large'}`. Opens seats, or drains the extra ones: running and queued turns finish, then the seat closes. Returns `{mode,seats}`. |
 | POST `/invitations/{id}` | Invitee `{action:'join'|'decline'}`. |
 | POST `/runs/{id}/cancel` | `{}` requests cancellation. |
 | GET `/runs/{id}/patch` | Cumulative Git patch for latest saved candidate. `?round=1` etc chooses an individual reviewed candidate (one-based). |
@@ -93,14 +97,14 @@ type Run = {
 
 ## Submit work and select models
 
-`POST /api/projects/{id}/runs` returns `{id,conversation_id}`. With the optional request header `X-Subfloor-References: 1` the receipt also supplies known `work_ref` and `feature_ref` values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. `conversation_id:null` opens a new chat. Only DEV can Build or Sprint, and Sprint requires Team mode. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.
+`POST /api/projects/{id}/runs` returns `{id,conversation_id}`. With the optional request header `X-Subfloor-References: 1` the receipt also supplies known `work_ref` and `feature_ref` values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. `conversation_id:null` opens a new chat. Only DEV can Build or Sprint, and Sprint requires a Small or Large team. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.
 
 ```ts
 type Lead = {provider:'codex'|'claude'|'opencode', model:string|null, effort:string|null}
 type Fallback = Lead & {allow_unknown:boolean}
 type BuildSlot = 'quick'|'medium'|'big'
 type DeliveryPolicy = {
-  review:boolean, repairs:0|1|2, live_drive:boolean, max_units:1|2|3|4|5, helpers:BuildSlot[]
+  review:boolean, repairs:0|1, live_drive:boolean, max_units:1..10, helpers:BuildSlot[]
 }
 type DeliveryDefaults = Record<BuildSlot,DeliveryPolicy> & {
   grant:string, sprint:DeliveryPolicy|null
@@ -120,14 +124,14 @@ type RunRequest = {
   sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
              {number:number, use_current:true},
   mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
-  live_drive?:boolean, repairs?:0|1|2, max_units?:1|2|3|4|5, wake_on_jobs?:boolean,
+  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean,
   expected_environment_revision?:number, expected_plan_revision?:number
 }
 ```
 
 An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
 
-A reviewer requires a saved check. Reviewed assignments default to one grouped repair. Without Live drive, `repairs` can be 0, 1 or 2. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
 `max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
@@ -141,7 +145,7 @@ Choose a lead by requesting role-specific workload, compatible overrides and opt
 
 ### Personal delivery settings
 
-`GET /api/state` includes `delivery_defaults` for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate `sprint` slot starts as null. A saved sprint uses PLN and REV and can authorize up to five DEV units. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with `live_drive:true` requires review and a positive repair allowance. The CLI's one-off `--live-drive` includes one repair if the saved non-drive sprint specified zero.
+`GET /api/state` includes `delivery_defaults` for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate `sprint` slot starts as null. A saved sprint uses PLN and REV and can authorize up to ten DEV units. `review_rounds` (1–20, default 5) sets how many review rounds without approval pass before you are asked. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with `live_drive:true` requires review and a positive repair allowance. The CLI's one-off `--live-drive` includes one repair if the saved non-drive sprint specified zero.
 
 Use `POST /api/projects/{id}/delivery-defaults` with `{project,user,expected,defaults}`. Send the original and new complete `DeliveryDefaults` with the same membership identifier. Treat `grant` as an opaque value from state. A successful response is `{ok:true}`. An identical retry is safe. A concurrent change can return 409. Save only intentional defaults. Picking a model for this conversation, removing a review for one Build or answering a question leaves this endpoint untouched.
 
@@ -202,7 +206,13 @@ An identical retry may repeat the submission key and original request. The respo
 
 ## Live steering and reviewed delivery
 
-`POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. Repair requires a round when two repairs are authorized. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
+`POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. From the second repair on, a repair update requires its round. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
+
+`POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again 3 rounds later; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
+
+`POST /runs/{id}/route` takes `{role,unit?,provider,model,effort?,now?}` from the owner of reviewed work that is queued, running or waiting (`limited` or `escalated`). `role` is `PLN`, `DEV` or `REV`; `unit` (1–10) only with `DEV`. `provider` is `claude`, `codex` or `opencode`, and `model` and `effort` must be in that provider's current `GET /models/available` list. For `opencode` the list is `opencode.models`, the server owner's vault models for the run's project; it takes the `DEV` seat only, with no `effort`, and a read-only report unit stays on the preset. The pick applies from the seat's next step for the rest of the work and outranks a planner's pick and the preset. With `now:true` and that seat's step running, the step stops and continues on the pick in the same checkout. The reply is `{ok,stopping}`. A finished run returns 409. Maintenance work keeps its lead.
+
+A step at a usage limit with no usable fallback blocks with `delivery.stage:"limited"`, the line in `question` and `delivery.paused` `{seat,unit?,step,round,lead,provider,reset_at?,choice?}`. `POST /runs/{id}/limit` takes `{choice:"continue",pick:{provider,model,effort?}}`, with the same rules as a route pick for the paused seat, which requeues it on the pick, or `{choice:"wait"}`, allowed only with a known `reset_at`. Either way it resumes by itself once `reset_at` passes. A run that moves on, or is about to, shows `delivery.stage:"continuing"`. Each round, unit and planner step records `route_reason`, which includes `fallback after limit`, `switched by you` or `switched by planner`. An Ask or unreviewed Build at a limit ends `blocked` with `limited:{provider,reset_at}`.
 
 ```ts
 type LiveInput = {
@@ -230,8 +240,10 @@ type WorkUnit = {
 }
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
-        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
-  repairs?:0|1|2, timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
+        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
+        'limited'|'continuing',
+  paused?:LimitPause|null,
+  repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
   planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],
@@ -364,6 +376,8 @@ All reads of the local API use the current membership. Opening settings or a rec
 - CI modes are `off`, `advisory` and `required`. Required mode takes 1–16 distinct entries in `required`, otherwise leave it empty. Each has `source:"check"|"status"`, numeric `issuer` (app or creator ID) and exact `name`.
 - `GET /runs/{id}/github` returns `{settings,base,tree,receipt,previous}` to the owner of the approved run. Base and tree are the approved local IDs. The last checked PR and an earlier one, when present, are private receipts.
 - `POST /runs/{id}/github` accepts `{revision,number,expected}` with the project settings revision, PR number and displayed receipt ID (null on first use). Check or replace a PR explicitly. Refresh on a conflict. Receipts include `id,number,checked_ms,stale,ready,result,head,tree,base,ci,checks`. The time is in Unix milliseconds. Treat an old or interrupted check as historical. Readiness is an observation at the recorded time. It grants no merge authority.
+- `GET /runs/{id}/github/open` returns `{pull_request,repository,blocked,watch}` to the owner of the approved run. `blocked` is a one-line reason when the repository isn't on GitHub or isn't connected. `POST` with `{}` pushes the approved tree as one commit to a new `sf/` branch and opens a draft PR. `pull_request` holds `repository,number,url,branch,head,base,tree,draft,state,opened_at`. A second call returns the stored PR without calling GitHub. A refused push, a signed-out `gh` or a branch holding other commits returns 409 with one line and stores nothing.
+- `GET /runs/{id}/github/watch` returns what the server last read of the PR it opened for that run: `{number,state,draft,head,head_moved,checks:{state,total,done,failing},mergeable,checked_at,next_check_at,problem,transitions}`. `checks.state` is `pending`, `red`, `green` or `none`. `problem` is null or `{kind,since}` with kind `unreachable`, `rate_limited` or `access_lost`. Times are Unix milliseconds. `POST` with `{}` reads the PR now (Check now), also after access was lost or it was merged or closed; a rate-limit wait still holds. `GET /projects/{id}/pull-requests` returns `{pull_requests}` keyed by run for the caller's own runs. CLI: `sf pr RUN --watch` and `sf pr RUN --check-now`.
 
 ## Production health summaries
 

@@ -247,7 +247,7 @@ async function github() {
   if (phase === 'moved') {
     await latest.getByText(/checkout no longer confirms/).waitFor()
     await shot('checkout-moved-light')
-    await button('Local branch').click()
+    await button('Pull request').click()
     await dialog.getByRole('link', {name:'Download bundle'}).waitFor()
     assert.equal(readFileSync(log, 'utf8'), calls)
     console.log('✓ New checkout with identical tree voids the current pass and preserves the export')

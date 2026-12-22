@@ -426,9 +426,15 @@ pub struct Telemetry {
     output: Option<i64>,
     reasoning: Option<i64>,
     last_total: Option<i64>,
+    peak_rss_kb: Option<i64>,
 }
 
 impl Telemetry {
+    /// The peak resident memory of the turn's processes, in KiB.
+    pub(crate) fn peak_rss(&mut self, kb: Option<i64>) {
+        self.peak_rss_kb = kb;
+    }
+
     /// The model the harness reported for the turn.
     pub(crate) fn model(&self) -> Option<&str> {
         self.model.as_deref()
@@ -516,6 +522,26 @@ pub async fn record(
     record_in(&app.db, id, data, step, route).await
 }
 
+/// Server DevOps calls its lead once per step of a request: one usage row
+/// for the turn, adding each step's tokens.
+pub(crate) async fn record_more(app: &App, id: Uuid, data: &Telemetry) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,peak_rss_kb)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'lead',$8) ON CONFLICT (run_id,step) DO UPDATE SET
+        input_tokens=CASE WHEN model_usage.input_tokens IS NULL AND EXCLUDED.input_tokens IS NULL THEN NULL
+            ELSE coalesce(model_usage.input_tokens,0)+coalesce(EXCLUDED.input_tokens,0) END,
+        cached_input_tokens=CASE WHEN model_usage.cached_input_tokens IS NULL AND EXCLUDED.cached_input_tokens IS NULL THEN NULL
+            ELSE coalesce(model_usage.cached_input_tokens,0)+coalesce(EXCLUDED.cached_input_tokens,0) END,
+        output_tokens=CASE WHEN model_usage.output_tokens IS NULL AND EXCLUDED.output_tokens IS NULL THEN NULL
+            ELSE coalesce(model_usage.output_tokens,0)+coalesce(EXCLUDED.output_tokens,0) END,
+        reasoning_output_tokens=CASE WHEN model_usage.reasoning_output_tokens IS NULL AND EXCLUDED.reasoning_output_tokens IS NULL THEN NULL
+            ELSE coalesce(model_usage.reasoning_output_tokens,0)+coalesce(EXCLUDED.reasoning_output_tokens,0) END,
+        peak_rss_kb=greatest(model_usage.peak_rss_kb,EXCLUDED.peak_rss_kb)")
+        .bind(id).bind(&data.model).bind(&data.effort)
+        .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(data.peak_rss_kb)
+        .execute(&app.db).await?;
+    Ok(())
+}
+
 pub(crate) async fn record_in<'e>(
     db: impl sqlx::PgExecutor<'e>,
     id: Uuid,
@@ -523,10 +549,11 @@ pub(crate) async fn record_in<'e>(
     step: &str,
     route: Option<Value>,
 ) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (run_id,step) DO NOTHING")
+    sqlx::query("INSERT INTO model_usage(run_id,model,effort,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,step,route,peak_rss_kb)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (run_id,step) DO NOTHING")
         .bind(id).bind(&data.model).bind(&data.effort)
         .bind(data.input).bind(data.cached).bind(data.output).bind(data.reasoning).bind(step).bind(route)
+        .bind(data.peak_rss_kb)
         .execute(db).await?;
     Ok(())
 }

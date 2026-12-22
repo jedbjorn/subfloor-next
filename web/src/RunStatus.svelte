@@ -25,6 +25,10 @@
   let stopping = $derived(active(status) && !!run?.cancel_requested)
   let question = $derived(status === 'running' && !!run && ws.questionRun === run.id)
   let waiting = $derived(status === 'running' && !!run && (run.status !== 'running' || stage === 'jobs'))
+  // A review check-in or a reviewed step at a usage limit waits on the
+  // operator, which is not a failure. A single turn at a limit has stopped.
+  let limited = $derived(status === 'blocked' && !!run && (stage === 'limited' || stage === 'continuing'))
+  let checkin = $derived(limited || status === 'blocked' && stage === 'escalated' && !!run && 'question' in run && !!run.question)
 
   // A thread's running badge alone doesn't identify the worker. Ask and DEV
   // expose their live input window. Read-only PLN and REV never accept input.
@@ -37,6 +41,8 @@
     if (question) return ws.question?.status === 'submitted' ? 'Sending reply…' : 'Waiting for your answer'
     if (waiting) return 'Waiting for jobs'
     if (label) return label
+    if (limited) return 'Usage limit'
+    if (checkin) return 'Waiting for you'
     if (status !== 'running' || !run) return undefined
     if (stage === 'checking') return 'Checking candidate'
     if (stage === 'driving') return 'Live drive'
@@ -44,7 +50,7 @@
     if ('kind' in run && run.kind === 'ask' && run.input_open) return ws.role + ' investigating'
   })
   let words = $derived((stale && run ? 'Last known · ' : '') + (title ?? status[0].toUpperCase() + status.slice(1)))
-  let state = $derived(runState(status, { stage, stale, stopping, question, jobs: waiting, past }))
+  let state = $derived(runState(status, { stage, stale, stopping, question, checkin, jobs: waiting, past }))
   let progress = $derived(prominent && !question && run?.progress && run.progress.toLowerCase() !== status &&
     run.progress !== title ? run.progress : '')
 </script>

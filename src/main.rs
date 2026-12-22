@@ -23,6 +23,7 @@ mod legacy;
 mod login;
 mod maintenance;
 mod markdown;
+mod messages;
 mod models;
 mod ops;
 mod outputs;
@@ -34,10 +35,12 @@ mod records;
 mod report;
 mod research;
 mod runner;
+mod scheduler;
 mod server_update;
 mod sharing;
 mod skills;
 mod steering;
+mod team;
 #[cfg(test)]
 mod test_db;
 mod vault;
@@ -85,7 +88,11 @@ struct Config {
     model: Option<String>,
     #[arg(long, env = "SF_EFFORT")]
     effort: Option<String>,
-    #[arg(long, env = "SF_TIMEOUT", default_value_t = 3600)]
+    /// The per-step limit in seconds. A reviewed step (each model turn,
+    /// check and Live drive) stops after this long without progress; an
+    /// Ask or unreviewed Build stops after this long in total. No limit
+    /// applies to a whole sprint.
+    #[arg(long, env = "SF_TIMEOUT", default_value_t = 7200)]
     timeout: u64,
     /// Optional Tailscale Serve HTTPS host. Only the Serve proxy port accepts proxy identity.
     #[arg(long, env = "SF_TAILNET_HOST")]
@@ -279,14 +286,17 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(legacy::routes())
         .merge(maintenance::routes())
         .merge(markdown::routes())
+        .merge(messages::routes())
         .merge(models::routes())
         .merge(ops::routes())
         .merge(outputs::routes())
         .merge(planning::routes())
         .merge(research::routes())
+        .merge(scheduler::routes())
         .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
+        .merge(team::routes())
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
@@ -307,6 +317,12 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/projects/{id}/timing", get(progress::report))
         .route("/api/runs/{id}/cancel", post(api::cancel))
         .route("/api/runs/{id}/set-aside", post(checkin::set_aside))
+        .route(
+            "/api/runs/{id}/escalation",
+            post(delivery::escalation::answer),
+        )
+        .route("/api/runs/{id}/route", post(delivery::limits::set_route))
+        .route("/api/runs/{id}/limit", post(delivery::limits::answer))
         .route("/api/runs/{id}/activity", get(api::activity))
         .route("/api/runs/{id}/steer", post(steering::send))
         .route("/api/runs/{id}/patch", get(api::patch))
@@ -370,15 +386,22 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("release") {
         std::process::exit(server_update::release::main(&args[1..]));
     }
-    daemon()
+    // Several turns run at once, and a step that consults a helper nests a
+    // second harness run inside its own; 8 MiB leaves room for both.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_stack_size(8 << 20)
+        .enable_all()
+        .build()?
+        .block_on(daemon())
 }
 
-#[tokio::main(worker_threads = 2)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
     // Before anything can replace the executable on disk.
     server_update::install::detect();
     runner::opencode::settle(&mut cfg);
+    runner::configure_step_limit(cfg.timeout);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"
@@ -405,8 +428,24 @@ async fn daemon() -> Result<()> {
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
+    // Several turns poll and publish at once: up to 24 connections, within
+    // what the database allows beside its reserved and maintenance slots.
+    let allowed: i64 = {
+        use sqlx::Connection;
+        let mut probe = sqlx::PgConnection::connect(&url)
+            .await
+            .context("PostgreSQL connection failed")?;
+        let max: String = sqlx::query_scalar("SHOW max_connections")
+            .fetch_one(&mut probe)
+            .await?;
+        let reserved: String = sqlx::query_scalar("SHOW superuser_reserved_connections")
+            .fetch_one(&mut probe)
+            .await?;
+        probe.close().await?;
+        max.parse::<i64>().unwrap_or(16) - reserved.parse::<i64>().unwrap_or(3) - 4
+    };
     let db = PgPoolOptions::new()
-        .max_connections(6)
+        .max_connections(allowed.clamp(6, 24) as u32)
         .acquire_timeout(Duration::from_secs(5))
         .connect(&url)
         .await
@@ -482,10 +521,13 @@ async fn daemon() -> Result<()> {
             eprintln!("Tailscale Serve proxy port ready at 127.0.0.1:{port}");
         }
     }
-    let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
+    let worker = tokio::spawn(scheduler::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));
+    tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
+    tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
+    tokio::spawn(messages::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

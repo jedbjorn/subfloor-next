@@ -12,7 +12,8 @@
   import type { SprintDraft } from './devSetup.svelte'
   import { needsSetup, repairLimit } from './deliveryDefaults'
   import { models, type Selection } from './models.svelte'
-  import { Button, Field } from './lib/ui'
+  import { Button, Checkbox, Field } from './lib/ui'
+  import { mergeSettings } from './mergeSettings.svelte'
 
   let { close, conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false, initialDrive, initialReviewer, initialPlanner, resume }: {
     initialReviewer?: Selection; initialPlanner?: Selection; resume?: SprintDraft
@@ -41,6 +42,9 @@
   let choice = $state(untrack(() => resume?.choice ?? initial))
   let editingDev = $state(false)
   let wake = $state(untrack(() => resume?.wake ?? false))
+  // Merge approved units: the operator's grant for this sprint's PRs, on by default.
+  let merge = $state(true)
+  $effect(() => { mergeSettings.load(project.id) })
   function settings() {
     const { user, timeout_seconds, delivery_defaults, model, effort, presets } = ws.data!
     // Enrollment alone leaves the reviewed models and fallback policy intact.
@@ -64,7 +68,7 @@
   let issue = $derived.by(() => {
     if (ws.stale) return ws.syncMessage
     if (pending) return
-    if (project.id !== ws.project!.id || ws.project!.mode !== 'team') return 'Reopen this sprint in a Team project.'
+    if (project.id !== ws.project!.id || ws.project!.mode === 'solo') return 'Reopen this sprint in a Team project.'
     if (project.environment_revision !== ws.project!.environment_revision || project.machine_id !== ws.project!.machine_id)
       return 'The dev target changed. Reopen this sprint to confirm the check.'
     if (ws.project!.dev_paused) return project.dev + ' is paused for maintenance. New sprints cannot start here until it resumes.'
@@ -109,6 +113,7 @@
         max_units: choice.review && choice.plan && choice.maxUnits > 1 ? choice.maxUnits : undefined,
         live_drive: choice.review && choice.drive,
         repairs: choice.review ? repairLimit(choice.repairs, choice.drive) : undefined,
+        merge_approved: choice.review && mergeSettings.github && merge ? true : undefined,
         expected_environment_revision: project.environment_revision,
         expected_plan_revision: linked ? project.plan_revision : undefined,
       })
@@ -149,6 +154,9 @@
         <ModelPicker role="DEV" bind:selection sprint bind:editing={editingDev} previous={conversation ? ws.runs.at(-1) : undefined}/>
       {/snippet}
     </DeliveryFields>
+    {#if choice.review && mergeSettings.github}
+      <Checkbox bind:checked={merge}>Merge approved units <span class="dim">· each approved PR merges when its checks pass</span></Checkbox>
+    {/if}
     {#if pending && !busy}
       <RetrySubmission request={pending} {disabled} changed={prompt !== pending.prompt}
         retry={start} discard={() => { delete ws.pending[key]; error = '' }}/>

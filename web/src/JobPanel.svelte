@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Status } from './lib/ui'
+  import { Button, Status, Stop } from './lib/ui'
   import { jobStates } from './statusMap'
   import { tick, untrack } from 'svelte'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
@@ -132,11 +132,9 @@
           <div class="actions">
             {#if confirm}
               <Button disabled={stopping} onclick={() => confirm = false}>Keep running</Button>
-              <Button variant="danger" disabled={stopping} onclick={() => stop(current!.id)}>Confirm stop</Button>
+              <Stop size="md" confirming label="Confirm stop" disabled={stopping} onclick={() => stop(current!.id)}/>
             {:else}
-              <Button variant="danger" disabled={current.cancel_requested} onclick={() => confirm = true}>
-                {current.cancel_requested ? 'Stopping…' : 'Stop job'}
-              </Button>
+              <Stop size="md" label="Stop job" stopping={current.cancel_requested} onclick={() => confirm = true}/>
             {/if}
           </div>
         {/if}

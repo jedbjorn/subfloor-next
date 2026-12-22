@@ -19,7 +19,7 @@ def exercise(h, project):
     build = turn("Correct addition", reviewer=reviewer)
     direct = turn("Fix addition")
     assert build["git_handoff"] and not direct.get("git_handoff")
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     run = turn("Fix the calculator and test fractional amounts\nUNITS_CHAIN REV_REPAIR REV_LOW",
                kind="sprint", reviewer=reviewer, planner=reviewer, max_units=3)
     first, final = run["delivery"]["rounds"]

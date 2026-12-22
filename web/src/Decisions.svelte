@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card, Checkbox, Field, Status } from './lib/ui'
+  import { Button, Card, Checkbox, Field, GroupLabel, Status } from './lib/ui'
   import Plus from '@lucide/svelte/icons/plus'
   import BookCheck from '@lucide/svelte/icons/book-check'
   import Check from '@lucide/svelte/icons/check'
@@ -8,7 +8,8 @@
   import { api, message, timestamp, type Decision } from './api'
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
-  import { matchesItem, reference } from './references'
+  import { matchesItem, reference, streamLabel } from './references'
+  import { groupByStream, groupLabel, labelled, several } from './streamGroups'
   import { clicked } from './selection'
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
@@ -21,13 +22,28 @@
   let items = $derived(ws.data!.decisions.filter(item =>
     (!status || (status === 'imported' ? item.imported : item.status === status)) && matchesItem(query, item,
       reference(item, 'Decision'), item.body, item.author, item.status, item.previous?.title)))
+  // A decision sits with the stream of the features that link it: one stream, several, or none.
+  // Inside a group the newest is first, as the server lists them.
+  let streamsOf = $derived.by(() => {
+    const found = new Map<string, Set<string>>()
+    for (const f of ws.plan.features) if (f.stream_id) for (const id of f.decisions) {
+      found.set(id, (found.get(id) ?? new Set()).add(f.stream_id))
+    }
+    return found
+  })
+  let groups = $derived(groupByStream(items, ws.plan.streams, item => streamsOf.get(item.id)))
+  let named = $derived(labelled(groups))
+  function touched(id: string) {
+    return ws.plan.streams.filter(s => streamsOf.get(id)?.has(s.id)).sort((a, b) => a.number - b.number).map(streamLabel).join(', ')
+  }
   $effect(() => {
     const id = ws.route.decision
     if (id) document.getElementById('decision-' + id)?.scrollIntoView({ block: 'center' })
   })
   // Only proposals can be accepted. Picks that a filter hides are never sent.
   const picked = new SvelteSet<string>()
-  let pickable = $derived(admin ? items.filter(item => item.status === 'proposed') : [])
+  // In the order on screen, so a Shift-click takes the rows between two picks.
+  let pickable = $derived(admin ? groups.flatMap(group => group.items).filter(item => item.status === 'proposed') : [])
   let chosen = $derived(pickable.filter(item => picked.has(item.id)))
   let anchor: string | undefined
   let confirming = $state(false)
@@ -123,29 +139,37 @@
       {/if}
     </Card>
   {/if}
-  {#each items as item (item.id)}
-    <Card as="article" pad class={{ selected: item.id === ws.route.decision }} id={'decision-' + item.id}>
-      <div class="row wrap meta">
-        {#if admin && item.status === 'proposed' && pickable.length > 1}
-          <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
-        {/if}
-        <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
-        <span class="truncate">{item.author}</span>
-        <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
-        <span class="grow"></span>
-        {#if item.status === 'active'}
-          <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
-        {:else if admin}
-          <Button size="sm" onclick={() => edit(ws.data!.decisions.find(d => d.id === item.supersedes), item)}><Check size={14}/> Accept</Button>
-        {/if}
-      </div>
-      <h3>{reference(item, 'Decision')}</h3>
-      {#if item.previous}
-        <p class="dim small">Replaces {reference(item.previous, 'Decision')}</p>
+  {#each groups as group (group.key)}
+    <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
+      {#if named}
+        <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
       {/if}
-      {const text = $derived(rulingText(item))}
-      {#if text}<Markdown {text}/>{/if}
-    </Card>
+      {#each group.items as item (item.id)}
+        <Card as="article" pad class={{ selected: item.id === ws.route.decision }} id={'decision-' + item.id}>
+          <div class="row wrap meta">
+            {#if admin && item.status === 'proposed' && pickable.length > 1}
+              <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
+            {/if}
+            <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
+            <span class="truncate">{item.author}</span>
+            <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
+            <span class="grow"></span>
+            {#if item.status === 'active'}
+              <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
+            {:else if admin}
+              <Button size="sm" onclick={() => edit(ws.data!.decisions.find(d => d.id === item.supersedes), item)}><Check size={14}/> Accept</Button>
+            {/if}
+          </div>
+          <h3>{reference(item, 'Decision')}</h3>
+          {#if group.key === several}<p class="dim small">{touched(item.id)}</p>{/if}
+          {#if item.previous}
+            <p class="dim small">Replaces {reference(item.previous, 'Decision')}</p>
+          {/if}
+          {const text = $derived(rulingText(item))}
+          {#if text}<Markdown {text}/>{/if}
+        </Card>
+      {/each}
+    </div>
   {:else}
     {#if query.trim() || status}
       <p class="empty" role="status">No matching decisions.</p>
@@ -207,6 +231,8 @@
 
 <style>
   .fields { overflow-wrap: anywhere }
+  .group + .group { margin-top: calc(var(--section-gap) + 6px) }
+  .group :global(.group-label) { margin: 10px 0 12px }
   :global(.record.selected) { border-color: var(--accent) }
   /* The bar of a bulk selection rides above the list as it scrolls: raised, like anything that floats. */
   :global(.surface.bulk) { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }

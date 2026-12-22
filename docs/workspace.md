@@ -19,7 +19,7 @@ Use your install from [Run the app](https://jedbjorn.github.io/subfloor-next/hel
 1. For the first project, start on Local and ask [ADM](admin.md#give-adm-a-setup-goal) to find and prove a check on the current commit. Set [Quality](delivery.md#delivery-defaults) for quick and medium work. Ask DEV for a small fix. Check the actual result, open the proof and send a follow-up.
 2. On the other project, choose the actual dev environment. If it needs a machine, start with [DevOps](admin.md#give-devops-a-server-goal). Ask ADM to verify the target and required [add-ons](admin.md#test-a-shared-setup). Confirm a passing project check before relying on the machine.
 3. Switch projects while DEV works. Check that project decisions, target and presets stay with their project. On a server you’ve already connected to your phone, open **Check in** there. On a server reachable only on this machine, use another browser tab. Try steering a running assignment or answering a question. Your MD Converter style should follow you.
-4. For a larger test, use Team and [launch one ready feature from chat](delivery.md#start-a-sprint-from-chat). Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.
+4. For a larger test, use a Small team and [launch one ready feature from chat](delivery.md#start-a-sprint-from-chat). Compare the plan, review judgment, any repairs, proof, final documentation and remaining integration steps with what you expect from original Subfloor.
 
 If a task feels harder than it did before, keep the prompt, the result you expected and the actual receipt. A screenshot or a short example helps. Keep credentials and raw logs private.
 
@@ -42,7 +42,7 @@ The drawer summarizes your work on this server. When several things are happenin
 | Indicator | What it means |
 | --- | --- |
 | Amber exclamation | An agent needs an answer or a recent issue needs attention. Open [Check in](delivery.md#check-in-across-projects) for the exact chat. Check **Jobs** for a failed command and **Review** for integration check results. |
-| Blue activity | Work is running or queued. You can switch projects and let it continue. |
+| Blue activity | Work is running or queued. You can switch projects and let it continue. A queued turn says what it waits for: a seat, memory or a free turn. |
 | Green check | Work finished successfully within the last 24 hours. Review the result before you deploy. |
 | No badge | No current work or recent result to show. |
 | Amber or red triangle | A project token expires soon or has a problem. Open the project's **Settings → Tokens**. |
@@ -59,8 +59,8 @@ In **Chats**, choose a role and select **New chat**. Each chat keeps its own his
 | --- | --- |
 | An explanation or investigation | **Ask** in the relevant role |
 | A small change | DEV, then [your usual delivery preset](delivery.md#delivery-defaults) |
-| A planned feature | Discuss it with PLN in Team, then [launch the sprint](delivery.md#start-a-sprint-from-chat) |
-| A second opinion | REV in Team, or [review a spec](delivery.md#review-a-spec-or-recover-an-edit) |
+| A planned feature | Discuss it with PLN in a team, then [launch the sprint](delivery.md#start-a-sprint-from-chat) |
+| A second opinion | REV in a team, or [review a spec](delivery.md#review-a-spec-or-recover-an-edit) |
 | A working dev target | [ADM → Manage](admin.md#give-adm-a-setup-goal) as a project admin |
 | A shared machine | [DevOps](admin.md#give-devops-a-server-goal) as the server owner |
 
@@ -82,7 +82,7 @@ The server owner can add a project. Choose **Existing repo** and enter its path 
 
 Coming from original Subfloor? [Transfer your selected project knowledge](admin.md#transfer-v1-project-knowledge) before starting a conversation.
 
-**Solo** includes DEV, ADM, direct work and independent Build review. **Team** adds PLN and REV chats and full sprints, even for one person. As a project admin, choose **Settings → General → Project mode → Team → Save changes**. On desktop, select **Solo** at the bottom of the role list to open project settings.
+**Solo** includes DEV, ADM, direct work and independent Build review. A team adds PLN and REV chats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
 
 Choose **Local** to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
 

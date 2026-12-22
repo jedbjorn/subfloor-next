@@ -284,7 +284,10 @@ async fn cancellation_stops_child_group_and_timeout_is_bounded() {
     let mut job = f.job("build", "wait", None);
     job.timeout = Duration::from_millis(100);
     let err = perform(job).await.unwrap_err();
-    assert!(err.to_string().contains("timed out"));
+    assert!(
+        err.to_string()
+            .contains("ran past the 0 s limit and was stopped")
+    );
 }
 
 #[tokio::test]
@@ -491,4 +494,41 @@ async fn both_providers_resume_exact_ids_and_report_only_native_compaction() {
             .unwrap_err();
         assert!(format!("{err:#}").contains("different session"), "{err:#}");
     }
+}
+
+#[tokio::test]
+async fn a_busy_step_outlives_the_quiet_limit_and_a_silent_one_stops() {
+    let progress = Progress::quiet();
+    let quiet = Duration::from_millis(300);
+    let busy = async {
+        for _ in 0..8 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            progress.note("tool event");
+        }
+    };
+    tokio::select! {
+        _ = progress.silent(quiet, ceiling(quiet)) => panic!("a step with progress was stopped"),
+        _ = busy => {}
+    }
+    let silent = tokio::time::Instant::now();
+    progress.silent(quiet, ceiling(quiet)).await;
+    let waited = silent.elapsed();
+    assert!(waited >= Duration::from_millis(250) && waited < Duration::from_millis(900));
+    // However busy, a step ends at the ceiling.
+    let busy = Progress::quiet();
+    let start = tokio::time::Instant::now();
+    let chatter = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            busy.stage("still going");
+        }
+    };
+    tokio::select! {
+        _ = busy.silent(Duration::from_millis(100), Duration::from_millis(400)) => {}
+        _ = chatter => unreachable!(),
+    }
+    assert!(start.elapsed() >= Duration::from_millis(400));
+    assert_eq!(span(Duration::from_secs(7200)), "2 h");
+    assert_eq!(span(Duration::from_secs(40)), "40 s");
+    assert_eq!(span(Duration::from_secs(5400)), "90 min");
 }

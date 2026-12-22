@@ -212,7 +212,10 @@ pub(super) async fn import(
         .await
         .map_err(|_| rejected())?;
     let profile = event_input::profile(&app).map_err(|_| rejected())?;
-    let event = profile.verify(&bytes).ok_or_else(rejected)?;
+    let Some(event) = profile.verify(&bytes) else {
+        let hint = profile.hint(&bytes).ok_or_else(rejected)?;
+        return hinted(&app, hint).await?.ok_or_else(rejected);
+    };
     let mut tx = app.db.begin().await?;
     let id =
         sqlx::query_scalar("SELECT project_id FROM maintenance_projects WHERE event_repository=$1")
@@ -284,6 +287,38 @@ pub(super) async fn import(
         app.private_changed(LOCAL)
     }
     Ok(response)
+}
+
+/// A check, status or pull request delivery for a pull request the host
+/// watches: read it now. It sets no state. One that names no watched pull
+/// request is refused like any unsupported delivery, and consumes nothing.
+async fn hinted(app: &App, hint: event_input::Hint) -> Api<Option<Json<serde_json::Value>>> {
+    let mut tx = app.db.begin().await?;
+    let matched =
+        crate::github::watch::hint(&mut tx, &hint.repository, &hint.numbers, &hint.heads).await?;
+    if matched == 0 {
+        return Ok(None);
+    }
+    let delivery = Sha256::digest(hint.delivery.as_bytes());
+    for digest in [hint.digest.as_slice(), delivery.as_slice()] {
+        if sqlx::query("INSERT INTO maintenance_event_keys VALUES($1) ON CONFLICT DO NOTHING")
+            .bind(digest)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 0
+        {
+            // Dropping the transaction undoes the read request too.
+            return Ok(Some(Json(
+                json!({"status":"duplicate","reason":"Already received."}),
+            )));
+        }
+    }
+    tx.commit().await?;
+    crate::github::watch::wake();
+    Ok(Some(Json(
+        json!({"status":"checking","reason":"Checking the pull request now."}),
+    )))
 }
 
 impl Receipt {

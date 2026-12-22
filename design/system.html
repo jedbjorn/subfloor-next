@@ -16,6 +16,10 @@
   .comp .ex .prog { width: 320px; }
   .comp .ex .working { margin: 0; }
   .comp .ex .seg { margin-left: 0; }
+  .comp .ex .state { display: grid; justify-items: start; gap: 9px; }
+  .comp .ex .pill.is-hover { color: var(--ink); border-color: var(--dim); }
+  .comp .ex .groups .units { padding: 6px 0 14px; }
+  .comp .ex .groups .units li { grid-template-columns: 34px 1fr; padding: 0; height: 34px; }
   .sizes-row { display: flex; align-items: flex-end; gap: 22px; }
   .sizes-row figure { margin: 0; display: grid; justify-items: center; gap: 10px; }
   .sizes-row figcaption { font: 500 10.5px/1 var(--mono); color: var(--faint); }
@@ -136,6 +140,7 @@
       <li><b>Words are written out only where the status is the subject:</b> the card that asks you the question, the heading of a unit's page.</li>
       <li><b>One status per row,</b> in one column down the right. The most serious wins; the rest goes in the label.</li>
       <li><b>A warning is an amber glyph,</b> not a sign. Offline has its own; any other takes the asterisk. It turns red only as "blocked", when work has stopped.</li>
+      <li><b>An action is not a status.</b> Stopping a run is an ordinary pill with the stop square, in grey. Red is for work that failed or is blocked, and for a control that removes something for good.</li>
     </ol>
   </div>
 </section>
@@ -146,7 +151,11 @@
 
   <div class="comp"><span class="label">Pill</span>
     <div class="ex"><button class="pill pill--primary">Send</button><button class="pill">Open unit</button><button class="pill pill--quiet">Review changes</button><button class="pill pill--primary pill--sm">+ Chat</button><button class="pill pill--sm">Check in</button><button class="pill pill--danger">Remove</button><button class="pill pill--primary pill--round" aria-label="Send"><i data-ic="arrow-up"></i></button><span style="display:inline-flex;align-items:flex-end;gap:8px"><label class="field" style="width:120px">PR number<input value="42"></label><button class="pill pill--primary pill--field">Check PR</button></span></div>
-    <div class="spec"><b>.pill</b> 34 high · <b>--sm</b> 28<br><b>--primary</b> a slab: lit top, 2 px edge<br>one primary per view · <b>--danger</b> removes or stops<br><b>--round</b> an icon alone · <b>--field</b> 38, beside an input</div></div>
+    <div class="spec"><b>.pill</b> 34 high · <b>--sm</b> 28<br><b>--primary</b> a slab: lit top, 2 px edge<br>one primary per view · <b>--danger</b> removes for good<br><b>--round</b> an icon alone · <b>--field</b> 38, beside an input</div></div>
+
+  <div class="comp"><span class="label">Stop<small style="display:block;margin-top:8px;font:420 12.5px/1.45 var(--sans);letter-spacing:0;text-transform:none;color:var(--faint)">A run, a job, a check.</small></span>
+    <div class="ex" style="gap:26px"><span class="state"><button class="pill pill--quiet pill--sm"><i data-ic="stop"></i>Cancel</button><span class="cap">At rest</span></span><span class="state"><button class="pill pill--quiet pill--sm is-hover"><i data-ic="stop"></i>Cancel</button><span class="cap">Hover</span></span><span class="state"><button class="pill pill--quiet pill--sm" disabled><i data-ic="stop"></i>Stopping…</button><span class="cap">Asked</span></span><span class="state"><span style="display:flex;gap:8px"><button class="pill">Keep running</button><button class="pill"><i data-ic="stop"></i>Confirm stop</button></span><span class="cap">Confirming, where it asks twice</span></span></div>
+    <div class="spec"><b>.pill--quiet</b> and the stop square<br>grey at rest, ink on hover<br>asked: it says so and waits<br>confirming: two plain pills, in ink<br>never red: red is failed or blocked,<br><b>--danger</b> is for what removes</div></div>
 
   <div class="comp"><span class="label">Switch</span>
     <div class="ex"><div class="seg"><span class="on">Chat</span><span>Diff</span></div><div class="seg"><span>Ask</span><span class="on">Build</span></div><div class="seg seg--fill" style="width:320px"><span>Local branch</span><span class="on">GitHub PR</span><span>Integration</span></div></div>
@@ -156,9 +165,20 @@
     <div class="ex" style="align-items:flex-start;gap:24px"><label class="field" style="width:250px">Verification command<input value="npm test"><small>Runs after every unit.</small></label><label class="field" style="width:170px">Reasoning effort<select><option>High</option><option>Medium</option></select></label></div>
     <div class="spec"><b>.field</b> the label, 13 / 500, over its control<br>control: --well, --line-2, radius 9<br>focus: blue edge and a 3 px wash<br>one short hint under it, in --dim<br><b>--dense</b> label 4 px from the control, in a packed form</div></div>
 
+  <div class="comp"><span class="label">Picker</span>
+    <div class="ex" style="align-items:flex-start;gap:24px"><span style="display:flex;gap:8px;width:400px"><span class="picker" style="flex:1"><select aria-label="Conversations"><option>My dev machine keeps dropping off the tailnet after a reboot · 10:38</option><option>Which dev machines are available? · Dec 20</option></select><span class="face" aria-hidden="true"><span class="t">My dev machine keeps dropping off the tailnet after a reboot</span><span class="m">10:38</span><i data-ic="chevron-down"></i></span></span><button class="pill pill--field">+ New chat</button></span><span class="picker picker--wrap" style="width:190px"><select aria-label="Linked feature"><option>F12 · Scientific keys and keyboard input</option><option>Project-wide</option></select><span class="face" aria-hidden="true"><span class="t">F12 · Scientific keys and keyboard input</span><i data-ic="chevron-down"></i></span></span></div>
+    <div class="spec"><b>.picker</b> one record from a list<br>the browser's select does the choosing<br>the closed state is drawn: the title in ink,<br>cut with an ellipsis, one meta in --faint<br>as tall as an input · <b>--wrap</b> in a form</div></div>
+
   <div class="comp"><span class="label">Checkbox</span>
     <div class="ex" style="gap:22px"><label class="check"><input type="checkbox" checked>Independent review</label><label class="check"><input type="checkbox">Live drive</label><label class="check"><input type="checkbox" disabled>Plan and conclude</label></div>
     <div class="spec"><b>.check</b> a choice in a form, a pick from a list<br>the browser's box, 16 px, in --blue<br>its words are its label</div></div>
+
+  <div class="comp"><span class="label">Group label</span>
+    <div class="ex" data-panel style="align-items:flex-start;gap:28px">
+      <div class="groups" style="width:300px"><div class="group-label"><span class="label">Stream #1 · Billing</span><span class="mono">2</span></div><ul class="units"><li><span class="code">#12</span><span class="u">Export invoices</span></li><li><span class="code">#31</span><span class="u">Saved cards</span></li></ul><div class="group-label"><span class="label">Stream #2 · Search</span><span class="mono">1</span></div><ul class="units"><li><span class="code">#7</span><span class="u">Saved views</span></li></ul><div class="group-label"><span class="label">Unassigned</span><span class="mono">1</span></div><ul class="units"><li><span class="code">#40</span><span class="u">Colour theme</span></li></ul></div>
+      <div style="width:170px"><div class="group-label"><span class="label">#9 · Data import and export</span><span class="mono">4</span></div></div>
+    </div>
+    <div class="spec"><b>.group-label</b> one per group<br>label type, count in mono, a hairline<br>the rows under it do not repeat it<br>a long name wraps, the hairline gives way</div></div>
 
   <div class="comp"><span class="label">Status glyph</span>
     <div class="ex"><i data-st="done"></i><i data-st="stopped"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning" data-label="Vault key expires Friday"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>
@@ -207,8 +227,8 @@
     <div class="spec"><b>.card.ask</b><br>the one place the status is written out:<br>who asks, then the question, in ink</div></div>
 
   <div class="comp"><span class="label">Thinking line</span>
-    <div class="ex"><div class="working"><svg class="sf-mark sf-working sf-working--line" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><span><span class="code" style="color:var(--blue-text)">REV1</span>&ensp;is reading the diff</span></div></div>
-    <div class="spec"><b>.sf-working--line</b> 20 px, one per chat<br><b>.sf-working</b> in lists: opacity only<br><b>.is-rest</b> all lit, still</div></div>
+    <div class="ex"><div class="working"><svg class="sf-mark sf-working sf-working--line" viewBox="0 0 32 32" aria-hidden="true"><path class="l3" d="M1 23.5L6 21L16 26L26 21L31 23.5L16 31Z"/><path class="l2" d="M1 16L6 13.5L16 18.5L26 13.5L31 16L16 23.5Z"/><path class="l1" d="M1 8.5L16 1L31 8.5L16 16Z"/></svg><span><span class="code" style="color:var(--blue-text)">REV1</span>&ensp;is reading the diff</span><button class="pill pill--quiet pill--sm"><i data-ic="stop"></i>Cancel</button></div></div>
+    <div class="spec"><b>.sf-working--line</b> 20 px, one per chat<br><b>.sf-working</b> in lists: opacity only<br><b>.is-rest</b> all lit, still<br>the line is the mark, the words and the<br>stop: no card, no colour but the mark's</div></div>
 
   <div class="comp" style="border-bottom:1px solid var(--line)"><span class="label">Overlay</span>
     <div class="ex"><a href="ui.html#viewer">ui.html#viewer</a><span class="cap">An image over the dimmed chat: scrim, solid picture and caption, previous, next, full screen, close.</span></div>

@@ -47,8 +47,13 @@ def check(request, sql, wait, during, root, user, cli):
     assert queued == launch("Add numbers", request_id=receipt)
     other = launch("Cancel this")
     assert [r["id"] for r in board()["mini_sprints"]] == [other["id"], queued["id"]]
-    assert detail(queued)["timing"]["ahead"] == 1
-    assert detail(other)["timing"]["ahead"] == 2
+    # Solo runs one turn at a time. Ahead counts earlier waiting turns; the reason says why.
+    for _ in range(50):
+        if detail(other)["timing"]["held"]:
+            break
+        time.sleep(.1)
+    assert [(detail(r)["timing"]["ahead"], detail(r)["timing"]["held"]) for r in (queued, other)] == \
+        [(0, "Waiting for the project's current turn"), (1, "Waiting for the project's current turn")]
     request("runs/" + other["id"] + "/cancel", {})
     cancelled = wait(other, "cancelled")["timing"]
     assert cancelled["started_ms"] is None and not cancelled["initial"]
@@ -213,7 +218,7 @@ def check(request, sql, wait, during, root, user, cli):
     resumed = wait(launch("DEV_CONTEXT require resume", selection=claude, reviewer=codex,
                           conversation_id=mini["conversation_id"]), "verified")
     assert resumed["context_stats"]["resumed"]
-    request(url, {**project, "mode":"team"})
+    request(url, {**project, "mode":"small"})
     advice = wait(launch("repeat context", kind="ask", role="PLN"), "complete")
     assert "AI execution minutes or hours" in advice["answer"] and "human working days" in advice["answer"]
     assert "human staffing separately when requested" in advice["answer"]
@@ -266,7 +271,7 @@ def check(request, sql, wait, during, root, user, cli):
     sql("""UPDATE runs SET delivery=jsonb_set(delivery,'{rounds,1,reviewer,provider}','"claude"')
              WHERE prompt='Prior handoff'""")
     for marker, expected in (("REV_STALL","blocked"),("REV_FAIL","failed")):
-        row = wait(sprint(marker + " TIMING_MIXED PLN_ESTIMATE", repairs=2), expected)
+        row = wait(sprint(marker + " TIMING_MIXED PLN_ESTIMATE", repairs=1), expected)
         assert [s["state"] for s in row["timing"]["steps"]] == ["done"]*3+["stopped","pending"]
         assert row["timing"]["planner"] and row["timing"]["planner"]["result"] is None
         assert row["timing"]["initial"]["mixed_routes"] and row["timing"]["initial"]["result"] is None

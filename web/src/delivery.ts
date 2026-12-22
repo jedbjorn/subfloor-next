@@ -1,6 +1,8 @@
 import type { Delivery, DeliveryRound, Project, RepairLimit, Run, Status, UnitLimit, WorkUnit } from './api'
 import { featureLabel, reference } from './references.ts'
 import { matches } from './search.ts'
+import type { Lead } from './models.svelte'
+import type { Step } from './timing'
 
 type Assignment = Pick<Run, 'kind' | 'work_ref' | 'feature_ref'>
 
@@ -24,9 +26,24 @@ export function changedDev(run: Run, project: Project) {
   return run.environment_revision !== project.environment_revision || run.machine_id !== project.machine_id
 }
 
-export function turnLimit(repairs: RepairLimit, planner: boolean, maxUnits: UnitLimit = 1) {
+/** Review rounds in a typical reviewed run: at least 3, most often 4. */
+export const typicalRounds = 4
+
+/** Model turns with no repair, or in a typical run with automatic repair. */
+export function turnCount(repairs: RepairLimit, planner: boolean, maxUnits: UnitLimit = 1) {
   // Only a planned sprint can split DEV. One REV judges the combined candidate.
-  return (planner ? maxUnits + 3 : 2) + repairs * 2
+  const once = planner ? maxUnits + 3 : 2
+  return repairs ? once + (typicalRounds - 1) * 2 : once
+}
+
+/** Repairs have no fixed count, so never print a maximum for them. */
+export function turnText(repairs: RepairLimit, planner: boolean, maxUnits: UnitLimit = 1) {
+  const n = turnCount(repairs, planner, maxUnits)
+  return repairs ? `About ${n} model turns for a typical ${typicalRounds} review rounds` : `Up to ${n} model turns`
+}
+
+export function repairText(repairs: RepairLimit | undefined, rounds = 5) {
+  return repairs === 0 ? 'No automatic repair' : `Automatic repair · asks you after ${rounds} rounds`
 }
 
 export function activeUnit(delivery?: Delivery | null) {
@@ -55,7 +72,13 @@ export function unitState(unit: WorkUnit, running: boolean) {
 }
 
 export function timeLimit(seconds: number) {
+  if (seconds >= 7200 && seconds % 3600 === 0) return seconds / 3600 + ' h'
   return seconds % 60 === 0 ? seconds / 60 + ' min' : seconds + ' sec'
+}
+
+/** What bounds a reviewed run's time: each step, never the whole run. */
+export function stepLimit(seconds: number) {
+  return 'A step stops after ' + timeLimit(seconds) + ' without progress'
 }
 
 export function liveRound(delivery: Delivery) {
@@ -92,12 +115,20 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         return { status, label: unit ? unitLabel(unit.id, delivery.units) + (unit.kind === 'report' ? ' · Read-only report' : '') : 'DEV handoff' }
       }
       return { status, label: {
-        planning: 'PLN planning', development: 'DEV working', checking: 'Checking candidate',
-        driving: 'Live drive', review: 'REV reviewing', repair: 'DEV repair ' + delivery.rounds.length,
+        planning: 'PLN planning', development: 'DEV working', checking: 'Checking · round ' + delivery.rounds.length,
+        driving: 'Live drive', review: 'REV reviewing · round ' + delivery.rounds.length, repair: 'DEV repair ' + delivery.rounds.length,
         concluding: 'PLN concluding', approved: 'Finishing', changes_requested: 'Finishing',
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
+        escalated: 'Finishing', resuming: 'Preparing the repair', limited: 'Paused · usage limit',
+        continuing: 'Continuing on another model',
       }[delivery.stage] }
+    case 'queued':
+      if (delivery.stage === 'continuing') return { status, label: delivery.paused?.choice === 'reset'
+        ? 'Continuing after the reset' : 'Continuing on another model' }
+      return { status }
     case 'blocked':
+      if (delivery.stage === 'escalated') return { status, label: 'Waiting for you · round ' + delivery.rounds.length }
+      if (delivery.stage === 'limited') return { status, label: 'Paused · usage limit' }
       if (delivery.stage === 'stalled' && latest?.verdict === 'stalled') return { status, label: 'REV stalled' }
       if (delivery.plan?.feasible === false) return { status, label: 'PLN found a blocker' }
       if (delivery.stage === 'concluding') return { status, label: 'Conclusion blocked' }
@@ -121,4 +152,28 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
 export function checkLabel(check: DeliveryRound['check'], active: boolean) {
   if (check === 'pending') return active ? 'Check pending' : 'Check incomplete'
   return 'Check ' + check
+}
+
+/** Why a step did not run on the preset's first choice, in two or three words. */
+export function routeWhy(reason?: string | null) {
+  if (!reason) return ''
+  if (reason === 'fallback after limit' || reason === 'switched by you' || reason === 'switched by planner') return reason
+  return reason.includes('Using your fallback') ? 'fallback at 90%' : ''
+}
+
+/** The model that ran a timeline step, and why when it was not the preset's first. */
+export function stepLead(step: Pick<Step, 'stage' | 'round' | 'unit'>, d?: Delivery | null): { lead: Lead; why: string } | undefined {
+  if (!d) return
+  const pick = (lead?: Lead | null, reason?: string | null) => lead ? { lead, why: routeWhy(reason) } : undefined
+  const round = d.rounds[step.round - 1]
+  switch (step.stage) {
+    case 'planning': return pick(d.plan?.planner, d.plan?.route_reason)
+    case 'concluding': return pick(d.conclusion?.planner, d.conclusion?.route_reason)
+    case 'review': return pick(round?.reviewer, round?.route_reason)
+    case 'repair': return round?.developer ? pick(round.developer, round.dev_route_reason) : pick(d.repairer, d.repair_route_reason)
+    case 'development': {
+      const unit = step.unit ? d.units?.find(u => u.id === step.unit) : undefined
+      return unit ? pick(unit.developer, unit.route_reason) : pick(round?.developer, round?.dev_route_reason)
+    }
+  }
 }

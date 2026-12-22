@@ -777,6 +777,14 @@ while True:
         send(id=frame["id"], error={"code": -32603, "message": "Internal error: " + key,
                                     "data": {"service": "session", "errorName": "provider.transport"}})
         sys.exit(0)
+    if "provider limit" in request:
+        # OpenCode 2.6.3 after its own retries: the provider kept limiting.
+        Path("partial.txt").write_text("before the limit\n")
+        retry(2)
+        send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key,
+                                    "data": {"service": "session", "errorName": "provider.rate-limit",
+                                             "status": 429, "retryAfterMs": 2000}})
+        sys.exit(0)
     if "retry then answer" in request:
         retry(2, clear=False)
         time.sleep(3)
@@ -800,6 +808,10 @@ while True:
                                           "from calculator import add\nassert add(1,2)==3\n")
             answer = "Added a regression test."
         else:
+            if "stopped at a usage limit" in prompt and "LIMIT_DEV_" in prompt:
+                # Took over a step another lead began: its edits are on disk.
+                assert Path("partial.txt").read_text() == "before the limit\n"
+                Path("continued.txt").write_text("continued on opencode\n")
             Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
             answer = "Changed calculator.py."
     elif "probe the sandbox network" in request:

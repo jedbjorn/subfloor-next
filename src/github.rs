@@ -4,8 +4,14 @@ pub(crate) mod bot_pr;
 pub(crate) mod broker;
 mod checks;
 mod compare;
+mod credential;
 pub(crate) mod dependabot;
 mod maintenance;
+pub(crate) mod merge;
+mod open;
+mod push;
+mod sync;
+pub(crate) mod watch;
 pub(crate) use maintenance::{Boundary, bot_ready, observe};
 
 use crate::{
@@ -16,7 +22,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Extension, Path, State},
-    routing::get,
+    routing::{get, post},
 };
 use broker::Repository;
 use checks::Key;
@@ -32,6 +38,32 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/github", get(project).post(configure))
         .route("/api/runs/{id}/github", get(show).post(check))
+        .route(
+            "/api/runs/{id}/github/open",
+            get(open::show).post(open::open),
+        )
+        .route(
+            "/api/runs/{id}/github/watch",
+            get(watch::show).post(watch::check),
+        )
+        .route("/api/projects/{id}/pull-requests", get(watch::project))
+        .route(
+            "/api/projects/{id}/pull-requests/{number}/merge",
+            post(merge::grant),
+        )
+        .route(
+            "/api/projects/{id}/pull-requests/{number}/merge/revoke",
+            post(merge::revoke),
+        )
+        .route("/api/projects/{id}/merge-command", post(merge::command))
+        .route(
+            "/api/projects/{id}/merge-settings",
+            get(merge::settings).post(merge::configure),
+        )
+        .route(
+            "/api/runs/{id}/merges",
+            get(merge::sprint_show).post(merge::sprint_set),
+        )
 }
 
 #[derive(sqlx::FromRow, Deserialize, Serialize)]
@@ -140,6 +172,8 @@ async fn configure(
     .await?;
     let saved = settings(&mut tx, id, &login, local).await?;
     tx.commit().await?;
+    // A changed connection lets parked pull requests be read again.
+    watch::wake();
     app.changed();
     Ok(Json(json!(saved)))
 }

@@ -20,7 +20,11 @@
   import OperationAnswer from './OperationAnswer.svelte'
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
-  import { Button } from './lib/ui'
+  import Thinking from './Thinking.svelte'
+  import RoleMessage from './RoleMessage.svelte'
+  import { party } from './roleMessages'
+  import { runState } from './statusMap'
+  import { Button, Picker, Status } from './lib/ui'
 
   let connections = $state(false)
   let picker = $state(false)
@@ -35,6 +39,7 @@
   let status = $derived(accounts?.[provider])
   let login = $derived(status === 'missing' || status === 'disconnected')
   let current = $derived(ops.last?.conversation_id ?? '')
+  let chosen = $derived(ops.page?.conversations.find(chat => chat.id === current))
   let disabled = $derived(ops.busy || ops.loading || ops.running || ws.stale || ops.drift || !ops.draft?.prompt.trim() ||
     (!ops.draft?.retry && login))
   let retry = $derived(ops.draft?.retry)
@@ -113,14 +118,15 @@
   {#if ops.page && ops.model && ops.draft}
     {#if ops.page.conversations.length}
       <div class="history row inner">
-        <select class="grow" aria-label="DevOps conversations" disabled={ops.busy || ops.loading}
-          value={current} onchange={event => ops.read(event.currentTarget.value)}>
+        <Picker class="grow" label="DevOps conversations" disabled={ops.busy || ops.loading} value={current}
+          selected={chosen?.title ?? 'New chat'} meta={chosen && timestamp(chosen.updated_at)}
+          onchange={event => ops.read(event.currentTarget.value)}>
           {#if !current}<option value="">New chat</option>{/if}
           {#each ops.page.conversations as chat (chat.id)}
             <option value={chat.id}>{chat.title} · {timestamp(chat.updated_at)}</option>
           {/each}
-        </select>
-        <Button disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</Button>
+        </Picker>
+        <Button size="field" disabled={ops.busy || ops.loading || !current} onclick={() => ops.read('')}><Plus size={15}/> New chat</Button>
       </div>
     {/if}
     <div class="scroll" bind:this={box} bind:clientHeight={height} role="log" aria-label="DevOps conversation"
@@ -131,18 +137,32 @@
             <Button disabled={paging} onclick={older}>Load older turns</Button>
           {/if}
           {#each ops.turns as turn (turn.id)}
+            {const woke = $derived(turn.role_messages?.find(m => m.place === 'woke'))}
             <article>
-              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>You</div>
-              <div class="prompt">{turn.prompt}</div>
+              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>{woke ? 'From ' + party(woke.from_role, woke.from_seat, woke.from_project, true) : 'You'}</div>
+              {#if woke}<div class="woke"><RoleMessage message={woke} ops/></div>{:else}<div class="prompt">{turn.prompt}</div>{/if}
+              {#each turn.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
+                <div class="woke"><RoleMessage message={note} ops/></div>
+              {/each}
               <div class="meta row wrap">
-                <strong class="accent">DevOps</strong><RunStatus status={turn.status}/>
+                <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status}/>{/if}
                 <span>{describeLead(turn)}</span>
                 {#if turn.skills?.includes('subfloor-docs')}<TurnDocs section={turn.context_stats?.docs?.section}/>{/if}
               </div>
-              <div class="reply">
-                {#if turn.answer}<OperationAnswer text={turn.answer}/>{/if}
+              <!-- A turn at work is the thinking line: the mark, what it is doing, the stop. No card until there is an answer. -->
+              <div class={['reply', { working: active(turn.status) && !turn.answer }]}>
+                {#if turn.answer}<OperationAnswer text={turn.answer} receipt={turn.context_stats?.receipt}/>{/if}
+                {#each turn.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
+                  <RoleMessage message={sent} ops/>
+                {/each}
                 {#if active(turn.status)}
-                  <div class="row wrap">
+                  {const stopping = $derived(turn.cancel_requested || turn.progress === 'Stopping…')}
+                  <div class="row current">
+                    {#if turn.status === 'running' && !stopping && !ws.stale}
+                      <Thinking/>
+                    {:else}
+                      <Status state={runState(turn.status, { stale: ws.stale, stopping })} size="heading" decorative live={false} class="held"/>
+                    {/if}
                     <span class="dim grow">{turn.progress || 'Waiting for an agent'}</span><Cancel run={turn}/>
                   </div>
                 {:else if !turn.answer || turn.status === 'failed' || turn.status === 'blocked'}
@@ -156,7 +176,7 @@
         <div class="empty">
           <div class="art"><Stack/></div>
           <h2>What does this server need?</h2>
-          <p>Ask how to set up this server, connect devices or add dev machines.</p>
+          <p>Ask DevOps to set up this server, bring in v1 projects or add dev machines.</p>
           {#if !ws.project}
             <p><button class="link" onclick={() => ws.navigate({ ops: undefined })}>Add your first project</button></p>
           {/if}
@@ -242,7 +262,6 @@
   .scroll { overflow-y: auto; overflow-anchor: none; padding-block: 14px }
   .inner { margin-inline: auto; width: min(100%, 945px); padding-inline: var(--gutter) }
   .history { margin-top: 12px; margin-bottom: 5px }
-  select { min-width: 0; text-overflow: ellipsis; height: 34px; background: var(--bg) }
   .art { width: 178px; margin: auto }
   .empty h2 { font-size: clamp(22px, 2vw, 26px) }
   .empty p { margin-top: 8px; line-height: 1.65; font-size: 13.5px }
@@ -251,6 +270,7 @@
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }
   .prompt, .reply { max-width: 94%; border-radius: 4px 14px 14px; padding: 14px 17px; overflow-wrap: anywhere }
+  .woke { align-self: flex-start; width: min(94%, 40rem) }
   .prompt {
     align-self: flex-end; white-space: pre-wrap; background: var(--blue-wash); padding: 11px 15px;
     border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 14px 14px 4px 14px;
@@ -259,7 +279,12 @@
     align-self: flex-start; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--lit), var(--lift-1);
     display: grid; grid-template-columns: minmax(0,1fr); gap: 10px;
   }
-  .reply .row { min-width: min(45vw, 360px) }
+  .current { flex-wrap: wrap; min-width: min(45vw, 360px); min-height: 28px; gap: 6px 12px; font-size: 13px }
+  .current :global(.bad) { flex-basis: 100% }
+  /* The line starts under the name above it, and the words do not move when the mark changes. */
+  .current :global(.sf-working.thinking) { margin-inline: 0 }
+  .current :global(.held) { width: 20px; justify-content: center }
+  .reply.working { background: none; border-color: transparent; box-shadow: none; padding: 4px 0; max-width: 100% }
   .composer { padding-block: 8px max(8px,env(safe-area-inset-bottom)) }
   .box { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; padding: 14px 14px 12px 16px; box-shadow: var(--lit), var(--lift-2) }
   .box:focus-within { border-color: var(--blue-edge) }

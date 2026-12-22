@@ -101,7 +101,7 @@ def check(h, project, fresh, root):
     (Path(fresh["path"])/".test-repository").write_text("Subfloor integration test")
     other = wait(launch("Audit\nCHECK_IN_QUESTION Which machine?", project_id=fresh["id"],
                         selection=claude, role="ADM"), "blocked")
-    team = {**project, "mode": "team"}
+    team = {**project, "mode": "small"}
     api(url, team)
     plan = wait(launch("Scope\nCHECK_IN_QUESTION Which version?", role="PLN", selection=claude), "blocked")
     judge = wait(launch("Quality\nCHECK_IN_QUESTION Which standard?", role="REV", selection=claude), "blocked")

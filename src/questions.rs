@@ -344,7 +344,8 @@ pub async fn open<'a>(
         .min(Duration::from_secs(300))
         .saturating_sub(now.elapsed());
     // Share a five-minute human wait budget across the assignment. Leave
-    // time for the provider's final reply within the original timeout.
+    // time for the provider's final reply within the limit: the whole turn's
+    // for an Ask or unreviewed Build, the quiet step limit for a reviewed step.
     let opened = sqlx::query_as::<_, (Uuid, i64)>(
         "WITH budget AS (
             SELECT least($4 * interval '1 millisecond',
@@ -355,8 +356,8 @@ pub async fn open<'a>(
                 AND count(*) FILTER(WHERE closed_at IS NULL OR status='expired'
                     OR (invocation=$2 AND session_key<>$3))=0
         ), slot AS (
-            SELECT t.*,least(room,started_at-statement_timestamp()+
-                least(timeout_seconds,$5)*interval '1 second' - $6*interval '1 second') AS allowance
+            SELECT t.*,least(room,CASE WHEN timeout_seconds IS NULL THEN started_at-statement_timestamp() ELSE interval '0' END
+                + $5*interval '1 second' - $6*interval '1 second') AS allowance
             FROM question_turns t,budget WHERE run_id=$1 AND invocation=$2
               AND NOT EXISTS(SELECT FROM run_inputs WHERE run_id=$1 AND status IN ('pending','sending'))
         )

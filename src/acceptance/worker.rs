@@ -83,15 +83,18 @@ async fn watch_check(db: &PgPool, check: &Check) -> Result<()> {
     }
 }
 
-// Run inside the single host worker. Preserve FIFO ordering with ordinary
-// turns without creating a turn, allocating a model, or touching chat state.
+// Run in the scheduler's check loop, one at a time, beside the turns. The
+// host check lease orders it with the turns' checks on the same machine. No
+// turn, model or chat state is involved.
 pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx::Result<bool> {
-    let check=sqlx::query_as::<_,Check>(
+    let check = sqlx::query_as::<_, Check>(
         "UPDATE acceptance_checks SET status='running',detail='Confirming the integrated commit…'
         WHERE id=(SELECT a.id FROM acceptance_checks a WHERE a.status='queued'
-            AND NOT EXISTS(SELECT FROM runs r WHERE r.status='queued' AND (r.created_at,r.id)<(a.created_at,a.id))
             ORDER BY a.created_at,a.id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        AND status='queued' RETURNING *").fetch_optional(&app.db).await?;
+        AND status='queued' RETURNING *",
+    )
+    .fetch_optional(&app.db)
+    .await?;
     let Some(check) = check else { return Ok(false) };
     app.private_changed(&check.login);
     let interrupted = async {
@@ -99,7 +102,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
             let _ = shutdown.changed().await;
         }
     };
-    let budget = Duration::from_secs(app.cfg.timeout.min(900));
+    let budget = Duration::from_secs(app.cfg.timeout);
     let result = tokio::select! {
         biased;
         _=interrupted=>Err(anyhow::anyhow!(INTERRUPTED)),

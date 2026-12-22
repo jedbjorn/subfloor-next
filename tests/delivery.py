@@ -11,7 +11,7 @@ def exercise(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url + "/runs"
-    team = {**project, "mode":"team"}
+    team = {**project, "mode":"small"}
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
     body = {"kind":"sprint","prompt":"Fix arithmetic. Include negative numbers.",
@@ -26,6 +26,13 @@ def exercise(h, project):
     def usage(row):
         return sql(f"""SELECT string_agg(step,',' ORDER BY recorded_at)
                       FROM model_usage WHERE run_id='{row['id']}'""")
+
+    def stop(row, rounds):
+        assert row["delivery"]["stage"]=="escalated" and f"Round {rounds} of review" in row["question"]
+        request(f"runs/{row['id']}/escalation",{"choice":"stop","round":rounds})
+        row = wait(row,"blocked")
+        assert not row.get("question") and row["delivery"]["escalations"][-1]["choice"]=="stop"
+        return row
 
     def during(turn, stage):
         return h.await_input(turn, lambda r:r["delivery"]["stage"] == stage)
@@ -100,8 +107,12 @@ def exercise(h, project):
     assert b"later edit" not in patch(inline,1)
     print("✓ Complete inline changes, oversized and binary evidence limits, historical candidate advisory",flush=True)
 
+    # A second rejection is a check-in after two rounds; stopping keeps the record.
+    h.ask_after(pid,2)
     for marker, status in [("REV_REPAIR","verified"),("REV_REJECT","blocked")]:
         result = verify(marker,status,selection=claude,reviewer=codex)
+        if status=="blocked":
+            result = stop(result,2)
         assert usage(result)=="lead,review,repair,recheck"
         delivery = result["delivery"]
         first,second = delivery["rounds"]
@@ -111,6 +122,7 @@ def exercise(h, project):
         assert second["verdict"]==delivery["stage"]==("approved" if status=="verified" else "changes_requested")
         assert "test_add.py" in result["diff"]
         assert b"test_add.py" not in patch(result,1) and patch(result,2).decode()==result["diff"]
+    h.ask_after(pid,5)
     reverted = verify("REV_REPAIR REV_REVERT","failed",selection=claude,reviewer=codex)
     first, second = reverted["delivery"]["rounds"]
     assert first["has_patch"] and not second["has_patch"] and not reverted["diff"]
@@ -178,10 +190,11 @@ def exercise(h, project):
     assert "calculator.py adds both inputs" not in continuation["answer"]
     print("✓ Frozen specs, scoped accepted input on both DEV turns, stale steering, CLI and clean history",flush=True)
 
+    h.ask_after(pid,2)
     repair = launch("REV_REPAIR_STEER")
     h.await_input(repair,lambda r:r["delivery"]["stage"]=="repair" and r["input_open"])
     request("runs/"+repair["id"]+"/steer",{**h.update("Add a negative regression case and finish now"),"stage":"repair"})
-    unresolved = wait(repair,"blocked")
+    unresolved = stop(wait(repair,"blocked"),2)
     assert usage(unresolved)=="lead,review,repair,recheck"
     last = unresolved["delivery"]["rounds"][-1]
     assert last["verdict"]=="changes_requested" and "negative" in last["gaps"]
@@ -195,6 +208,7 @@ def exercise(h, project):
     stopped = wait(queued,"blocked")
     assert not usage(stopped) and "decision" in stopped["progress"]
     assert "Use exact decimals" in stopped["delivery"]["scope"] and "New rule while queued" not in stopped["delivery"]["scope"]
+    h.ask_after(pid,5)
     print("✓ Material repair update stays blocking and queued scope cannot adopt a changed decision",flush=True)
 
     def preset(role):
@@ -286,14 +300,24 @@ def exercise(h, project):
     request(url,team)
     print("✓ Both rounds verified on paired fixture runner and stale registration rejected",flush=True)
 
-    # Two individually shorter stages still share one assignment deadline.
+    # SF_TIMEOUT guards each step, not the whole delivery: a sprint longer than
+    # it concludes, a check longer than it once did is allowed, and only a
+    # silent step stops, keeping what came before.
     h.stop()
-    h.env["SF_TIMEOUT"]="4"
+    h.env["SF_TIMEOUT"]="6"
     h.launch()
-    request(url,{**team,"verify":h.CHECK+"\nsleep 2"})
-    timeout = verify("REV_SLOW","blocked",selection=claude)
-    assert timeout["delivery"]["rounds"][0]["check"]=="passed" and "timed out" in timeout["progress"]
+    request(url,{**team,"verify":h.CHECK+"\nsleep 4"})
+    started = time.monotonic()
+    long = verify("REV_SLOW REV_REPAIR",selection=claude)
+    assert time.monotonic()-started > 12 and len(long["delivery"]["rounds"])==2
+    assert all(r["check"]=="passed" for r in long["delivery"]["rounds"])
+    request(url,{**team,"verify":h.CHECK})
+    silent = wait(launch("REV_WAIT",selection=claude),"blocked",timeout=40)
+    assert "stalled: no progress for 6 s" in silent["progress"] and "Earlier results are kept" in silent["progress"], silent
+    first, = silent["delivery"]["rounds"]
+    assert first["check"]=="passed" and silent["diff"] and first["tree"] in first["verification"]
     request(url,team)
+    print("✓ A delivery longer than the step limit concludes and a silent REV turn stalls with earlier results kept",flush=True)
     h.stop()
     h.env["SF_TIMEOUT"]="40"
     h.launch()
@@ -341,7 +365,7 @@ def exercise(h, project):
         raise AssertionError(active)
     request("state?review="+active["id"],remote=h.USER,status=403)
     patch(guest_review,1,remote=h.USER,status=403)
-    print("✓ Overall sprint deadline, absent REV login, operator profile, private evidence and revocation",flush=True)
+    print("✓ Absent REV login, operator profile, private evidence and revocation",flush=True)
 
 
 def exercise_roles(h, project):
@@ -350,7 +374,7 @@ def exercise_roles(h, project):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url+"/runs"
-    team = {**project, "mode":"team"}
+    team = {**project, "mode":"small"}
     request(url,team)
     codex = {"provider":"codex","workload":"big","model":"standard"}
     claude = {"provider":"claude","workload":"medium","model":"sonnet","effort":"high"}
@@ -412,21 +436,21 @@ def exercise_roles(h, project):
     cancelled=wait(waiting,"cancelled")
     assert not count(cancelled,"delivery_documents") and cancelled["diff"]
     for marker,verdict,status in (("REV_STALL","stalled","blocked"),("REV_FAIL","failed","failed")):
-        result=verify(marker,status,repairs=2)
+        result=verify(marker,status,repairs=1)
         assert usage(result)=="plan,lead,review"
         assert result["delivery"]["stage"]==verdict and result["delivery"]["rounds"][0]["verdict"]==verdict
         assert not count(result,"delivery_documents")
     print("✓ No DEV after infeasible planning, no documents after cancellation or invalid close, explicit early REV stall and failure",flush=True)
 
-    low=verify("REV_LOW",repairs=2,**quick)
+    low=verify("REV_LOW",repairs=1,**quick)
     assert usage(low)=="lead,review" and count(low,"delivery_flags")==1 and not count(low,"delivery_documents")
-    uncertain=verify("REV_LOW_ONLY_FIX","blocked",repairs=2,**quick)
+    uncertain=verify("REV_LOW_ONLY_FIX","blocked",repairs=1,**quick)
     assert usage(uncertain)=="lead,review" and not count(uncertain,"delivery_flags")
     zero=verify("REV_REPAIR","blocked",repairs=0,**quick)
     assert usage(zero)=="lead,review" and zero["delivery"]["stage"]=="changes_requested"
-    stalled=verify("REV_REPAIR REV_NO_FIX","blocked",repairs=2,**quick)
+    stalled=verify("REV_REPAIR REV_NO_FIX","blocked",repairs=1,**quick)
     assert usage(stalled)=="lead,review,repair,recheck" and stalled["delivery"]["stage"]=="stalled"
-    twice=verify("REV_TWO",repairs=2,**quick)
+    twice=verify("REV_TWO",repairs=1,**quick)
     assert usage(twice)=="lead,review,repair,recheck,repair2,recheck2"
     assert len({r["tree"] for r in twice["delivery"]["rounds"]})==3
     for i in [1,2,3]:
@@ -434,14 +458,15 @@ def exercise_roles(h, project):
         assert (b"test_add.py" in patch)==(i>=2) and (b"test_second.py" in patch)==(i==3)
     print("✓ Low-only unlikely issue flagged without churn, zero, one and two authorized follow-up pairs bounded",flush=True)
 
-    steered=launch("REV_REPAIR_STEER REV_TWO",selection=codex,reviewer=claude,repairs=2,**quick)
+    steered=launch("REV_REPAIR_STEER REV_TWO",selection=codex,reviewer=claude,repairs=1,**quick)
     path=f"runs/{steered['id']}/steer"
     pending=None
     for n in (2,3):
         h.await_input(steered,lambda r: r["input_open"] and r["delivery"]["stage"]=="repair" and len(r["delivery"]["rounds"])==n-1)
         if pending:
             assert request(path,pending)["status"]=="accepted"
-        for extra in ({},{"round":n-1}):
+        # Without a round an update means the first repair; later ones name theirs.
+        for extra in ({"round":n-1},) if n==2 else ({},{"round":n-1}):
             request(path,{**h.update("stale repair"),"stage":"repair",**extra},status=409)
         pending={**h.update(f"Correction for round {n} and finish now"),"stage":"repair","round":n}
         request(path,pending)

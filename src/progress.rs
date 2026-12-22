@@ -179,23 +179,55 @@ fn timed(query: &str) -> String {
     )
 }
 
-pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, Option<i64>, bool)>> {
+/// Start the run the scheduler admitted, on the seat it chose. A seat that
+/// began draining since, or a run cancelled since, stays put.
+pub(crate) async fn claim(
+    app: &App,
+    id: Uuid,
+    lane: Option<i32>,
+) -> sqlx::Result<Option<(Uuid, bool, bool)>> {
     let mut tx = app.db.begin().await?;
-    let next = sqlx::query_as::<_, (Uuid, Option<i64>, bool, bool)>(
-        "UPDATE runs SET status='running',progress='Preparing',started_at=statement_timestamp()
-        WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY created_at,id
-                  LIMIT 1 FOR UPDATE SKIP LOCKED)
-        AND status='queued' RETURNING id, CASE WHEN delivery IS NOT NULL
-            THEN coalesce((delivery->>'timeout_seconds')::bigint,$1) END,
+    if let Some(lane) = lane {
+        // A team change waits for this share lock, so it never drains a
+        // seat a turn is taking.
+        let open = sqlx::query_scalar::<_, i32>(
+            "SELECT s.lane FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN project_seats s ON s.project_id=c.project_id AND s.role=c.role
+             WHERE r.id=$1 AND s.lane=$2 AND s.state='open' FOR SHARE OF s",
+        )
+        .bind(id)
+        .bind(lane)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if open.is_none() {
+            return Ok(None);
+        }
+    }
+    let next = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
+        "UPDATE runs SET status='running',progress='Preparing',lane=$2,held=NULL,
+            started_at=CASE WHEN delivery->>'stage' IN ('resuming','continuing') AND started_at IS NOT NULL
+                THEN started_at ELSE statement_timestamp() END
+        WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING id, delivery IS NOT NULL,
             kind<>'ask' AND job_parent IS NULL,
             EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=runs.id AND a.notify_revision IS NOT NULL)",
     )
-    .bind(app.cfg.timeout as i64)
+    .bind(id)
+    .bind(lane)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, timeout, estimate, notify)) = next else {
+    let Some((id, reviewed, estimate, notify)) = next else {
         return Ok(None);
     };
+    // The chat's seat label follows the seat it now runs on.
+    if lane.is_some() {
+        sqlx::query(
+            "UPDATE conversations c SET lane=$2 FROM runs r WHERE r.id=$1 AND c.id=r.conversation_id",
+        )
+        .bind(id)
+        .bind(lane)
+        .execute(&mut *tx)
+        .await?;
+    }
     if estimate {
         // Match the route known before dispatch. Later reserve changes cannot
         // change an already issued forecast. No cross-project fallbacks.
@@ -241,7 +273,7 @@ pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, Option<i64>, 
             .await?;
     }
     tx.commit().await?;
-    Ok(Some((id, timeout, notify)))
+    Ok(Some((id, reviewed, notify)))
 }
 
 fn seconds(ms: i64) -> f64 {
@@ -422,11 +454,25 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
         }
         steps.push(json!({"stage":stage,"round":round,"started_ms":at}));
     }
+    // A review check-in waits on the operator: REV finished its round, and
+    // nothing went wrong.
+    let asking = delivery["stage"] == "escalated";
+    // A step at a usage limit, or about to continue after one, is paused:
+    // it neither failed nor finished.
+    let paused = matches!(delivery["stage"].as_str(), Some("limited" | "continuing"));
     for i in 0..steps.len() {
         let state = if success || active.is_some_and(|last| i < last) {
             "done"
         } else if active == Some(i) {
-            if running { "active" } else { "stopped" }
+            if running {
+                "active"
+            } else if asking {
+                "done"
+            } else if paused {
+                "paused"
+            } else {
+                "stopped"
+            }
         } else {
             "pending"
         };
@@ -591,7 +637,7 @@ pub(crate) fn project(mut run: Value) -> Value {
     }
     continuation(&mut steps, &run, &clock);
     run["timing"] = json!({
-        "queued_ms":clock["queued_ms"],"started_ms":start,"ended_ms":end,"ahead":clock["ahead"],
+        "queued_ms":clock["queued_ms"],"started_ms":start,"ended_ms":end,"ahead":clock["ahead"],"held":clock["held"],
         "interrupted":clock["interrupted"],"steps":steps,
         "mixed_routes":history["mixed_routes"]==true,"samples":history["samples"].as_u64().unwrap_or_default(),"last_seconds":history["last_seconds"],
         "initial":forecast(start,&history["initial"],finish,&waits), "refined":refined,
@@ -864,5 +910,41 @@ mod tests {
         let steps = &project(row)["timing"]["steps"];
         assert_eq!(steps[3]["state"], "done");
         assert_eq!(steps[4]["state"], "stopped");
+    }
+
+    #[test]
+    fn a_review_check_in_finishes_the_round_instead_of_stopping_it() {
+        let row = json!({"status":"blocked","job_wake":"off","question":"Round 5…",
+            "delivery":{"stage":"escalated","planner":null,
+                "rounds":[{"check":"passed","verdict":"changes_requested"}]},
+            "timing":{"queued_ms":1,"started_ms":100,"ended_ms":500,"check":true,
+                "milestones":{"development1":200,"checking1":250,"review1":300}}});
+        let steps = &project(row)["timing"]["steps"];
+        assert_eq!(steps[2]["stage"], "review");
+        assert!(
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|step| step["state"] == "done")
+        );
+    }
+
+    #[test]
+    fn a_usage_limit_pauses_the_step_instead_of_stopping_it() {
+        let row = json!({"status":"blocked","job_wake":"off","question":"DEV paused…",
+            "delivery":{"stage":"limited","planner":null,"rounds":[]},
+            "timing":{"queued_ms":1,"started_ms":100,"ended_ms":500,"check":true,
+                "milestones":{"development1":200}}});
+        let steps = &project(row)["timing"]["steps"];
+        assert_eq!(steps[0]["stage"], "development");
+        assert_eq!(steps[0]["state"], "paused");
+        assert!(
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["state"] != "stopped")
+        );
     }
 }

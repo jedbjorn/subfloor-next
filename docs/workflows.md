@@ -80,8 +80,8 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 ## Onboard a machine with DevOps
 
 1. As server owner, open **DevOps** on the welcome screen or **Chats → OPS** after adding a project. You can also use `sf ops` on the server. For local dev, go straight to [project setup](#set-up-a-project-with-adm).
-2. Ask “How do I onboard my Linux VM?” DevOps lists the one-time steps. Provide a dedicated dev account and verify the host key on the server. Keep credentials out of chat.
-3. Once the trusted entry exists, send “Enroll Builder and check it.” Look for the host’s receipt showing pairing, availability and installed tools. **Advice only** means the model gave instructions without running an operation.
+2. Ask “How do I onboard my Linux VM?” DevOps hands you only what a person does: a dedicated dev account and a host key verified on the server. Keep credentials out of chat.
+3. Once the trusted entry exists, send “Enroll Builder and check it.” DevOps registers, pairs and checks it in one go. The host’s receipt shows pairing, availability and installed tools.
 4. Ask DevOps to offer the machine to a requesting project. Projects using it keep their own checks. The owner can ask what else uses the machine before pausing assignments.
 
 Checks D19 D07 S07 A06 D03
@@ -106,7 +106,7 @@ Checks D18 D07 D05 D08 A06
 
 ## Open the manual
 
-1. Ask DevOps or ADM first. Both read this manual and answer with the real steps and a link.
+1. Ask DevOps or ADM first. Both read this manual, do the steps their role covers and hand you only what needs a person.
 2. Where setup takes several steps, choose the circled **i** beside it. For example, open **Settings → Connections → Remote access → i**. The matching public manual opens in a browser. The circled **i** beside the **Settings** title opens the whole manual.
 3. Follow the links or search the manual for another section. Return to the app. Your active dialog and draft are still there. Help links work the same from a shared server. For project documents, use the main **Docs** tab.
 
@@ -258,7 +258,7 @@ Checks V11 V23 P09 P10
 
 1. In a Team project with a saved dev check, use the number on a Roadmap card with acceptance criteria. The number stays with the feature when you move it.
 2. In an idle chat, type **sprint. feature 42. go** with your number. **/sprint #42** works too. Add **with live drive** or **without live drive** for a one-off exception. The composer shows the feature, target, role presets, repair allowance and maximum turns. **Customize** lets you change this assignment.
-3. Send once. The sprint opens in a new DEV chat. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
+3. Send once. The sprint opens in a new DEV chat. With GitHub connected its approved PR merges once checks pass; choose **Pause merges** on the sprint card to keep it for yourself. It takes the scope from the feature, including linked decisions and specs. The original conversation stays separate. If the title matches several cards, choose the number first. A running agent still receives live steering.
 
 Checks W21 W22 W06 W07 Q05
 
@@ -269,10 +269,10 @@ Checks W21 W22 W06 W07 Q05
 
 ## Plan a Team sprint
 
-1. An admin can enable **Settings → General → Project → Team → Save changes**. Team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships.
+1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**. Confirm scope, acceptance criteria, **Linked scope** when present, dev target and role models. Review accepts up to eight linked active specs totaling 32 KiB.
-4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check the repair, turn and time limits. The default is one hour for the whole assignment. The examples use shorter limits for testing.
+4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check automatic repair and the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
 
 Checks W04 W05 V01 V02 V12 V13
@@ -282,7 +282,7 @@ Checks W04 W05 V01 V02 V12 V13
 
 ## Follow dependent work
 
-1. For a larger feature, authorize up to five DEV units when you start a full Team sprint. PLN decides how many it needs. For example, an import feature could require an investigation of the file format, a parser and a screen to preview the results.
+1. For a larger feature, authorize up to ten DEV units when you start a full Team sprint. PLN decides how many it needs. For example, an import feature could require an investigation of the file format, a parser and a screen to preview the results.
 2. Open **Review run**. Each unit keeps its number in the plan. A prerequisite can run first even when it has a higher number. Select any unit to see its task, dependencies, actual model, time and result.
 3. A **Read-only report** gives later units findings from an isolated copy. A **Build** edits the shared candidate. Steer an active editing unit with a specific correction. A draft for an earlier assignment stays with you until you decide where to use it.
 4. The units run one at a time. After the last one, the host checks the combined change and runs any requested Live drive. REV judges the result once per round and the whole sprint shares one repair allowance. A blocking question stops further handoffs and appears in **Check in**.
@@ -297,7 +297,7 @@ Checks V03 V06 V10 W06 W18
 
 1. Open **Sprints → Review run → Requirements**. DEV implements the agreed change. REV independently inspects the exact tree, patch, spec, accepted corrections and dev evidence in a fresh read-only session. DEV’s answer and private tool history stay out of that review.
 2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags**.
-3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repairs. For other reviewed work you can choose zero, one or two grouped repairs. A reviewed Build allows up to two, four or six model turns. Full sprints add two PLN turns and one DEV turn per extra work unit.
+3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, then every 3, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN.
 4. **REV stalled** records the reviewer’s judgment. **Changes requested** can remain at the spending limit. A missing provider, unavailable runner or timeout has a separate explanation. Inspect the evidence before deliberately starting new work.
 
 REV also looks for services doing the same work. A useful consolidation can go to **Flags** while the sprint closes. If two workers process the same job twice, REV can request a fix for the duplicate work.
@@ -356,10 +356,11 @@ Example sprint-sample
 
 ## Take the reviewed change into Git
 
-1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. Select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
+1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. With GitHub connected, choose **Open pull request**: the server pushes one commit to a new `sf/` branch and opens a draft PR. Otherwise select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
 2. In a trusted local copy of the repository, use the commands in the panel. Set the path to your actual download. Git verifies that this repository has the required base and creates a new local branch. It leaves your checked-out files in place. If the branch name already exists, choose another.
 3. Compare the tree and parent with the two recorded IDs. If your destination has moved on, verify the integrated result again on dev. Your usual process handles PRs, CI, merge and release.
-4. An unreviewed Build still offers **Download patch**. Keep the patch, bundle and report private. The host needs the original base to reconstruct a bundle.
+4. For a PR Subfloor opened, choose **Merge when ready** or type `merge #12` in the project's chat. It merges once REV's tree is the PR head, the checks allow it and GitHub agrees. The line under the PR says what it waits on. Afterwards a clean checkout on the default branch moves forward and the integration check runs by itself.
+5. An unreviewed Build still offers **Download patch**. Keep the patch, bundle and report private. The host needs the original base to reconstruct a bundle.
 
 Checks V07 V09 D14 D15 D16
 
@@ -373,6 +374,7 @@ Checks V07 V09 D14 D15 D16
 2. Under **Questions for you**, a countdown and **Answer in chat** mean the lead is still waiting. **Reply in chat** opens a stopped assignment. Check its partial changes before starting another request.
 3. Use **Set aside** for a stopped question. The original conversation stays available. Reading and setting aside questions use no model turns.
 4. Open **Active** to follow or steer ongoing work. **Recent issues** links to the latest blocked and failed turns from the last 24 hours. Background commands are in **Jobs**.
+5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. If two roles go back and forth six times without you, the thread stops and one line names both roles and the subject. **Open chat** shows the thread; **Set aside** hides the line.
 
 Checks S01 S08 U04 U07 U08 W12 D19
 
@@ -404,7 +406,7 @@ Checks U04 U07 U08 U11 W07
 ## Check a pull request and CI
 
 1. **Optional.** CI starts **Off**. A server owner can open **Settings → GitHub** locally and enter `owner/repo`. Review the access this gives every member before choosing **Connect repository**. GitHub reads use the server owner’s CLI account.
-2. Open **Review → Git handoff → GitHub PR** for an approved change. Enter the number of the PR you or your tools created. Choose **Check PR**. Subfloor compares the PR head’s tree and parent with the reviewed tree and base, then checks that the PR stayed still.
+2. Open **Review → Git handoff → Existing PR** for an approved change. Enter the number of the PR you, your tools or **Open pull request** created. Choose **Check PR**. Subfloor compares the PR head’s tree and parent with the reviewed tree and base, then checks that the PR stayed still.
 3. For CI, a project admin can switch to **Advisory** first and choose **Save project CI**. Check a PR. Under **Edit project CI → Required**, choose **Require** beside each needed result. Check the source and issuing app or creator. Save the settings and choose **Refresh PR**.
 4. Read the timestamp and any blockers. Required checks can prevent a ready handoff. Advisory checks remain visible. Refresh after changes. A matching snapshot grants no merge authority. Verify the merged result on dev.
 
@@ -576,7 +578,7 @@ Checks M12 M13 R06
 1. The Linux operator installs the standalone OpenCode executable on the server, where the host finds it like Codex and Claude Code, then adds an AI provider key with its model IDs in **Global settings → Vault**. Use the instructions in the release’s `docs/models.md`. The key stays in the vault; OpenCode gets only a run token.
 2. Open **Settings → Connections → Refresh**. When OpenCode shows **Configured**, the server can read your settings. This step sends no model request.
 3. In **Settings → Model presets**, edit **DEV** or **ADM** for the selected project and workload. Choose **OpenCode**, one of your models and **Save preset**. You can also switch the lead from a chat.
-4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. For a Team sprint, choose **Single unit** and select Codex or Claude Code for PLN and REV. OpenCode has no quota reading, automatic fallback, effort control or background job wake.
+4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. For a Team sprint, choose **Single unit** and select Codex or Claude Code for PLN and REV. OpenCode has no quota reading, automatic fallback, effort control or background job wake. A running or paused sprint can also move its DEV seat to OpenCode with **Switch model** or **Continue…**.
 
 Checks M02 M06 M07 M14 W07
 
@@ -781,6 +783,8 @@ Checks D16 D17 D08
 ![Review the draft](preview/diagnostics-draft.png)
 
 ## Transfer v1 knowledge
+
+When v1 runs on this server, ask DevOps “Onboard my v1 projects in ~/Repos.” In one request it adds each v1 folder as a project, exports, checks for secrets and imports, and stops at the first failure with the reason. Accepting the imported decisions, and anything the secret check flags, stays with you. From another machine:
 
 1. Pause the original project. Run `./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json` to take a private online backup and export it, or pass an existing completed backup as `BACKUP`. Keep the backup intact. Inspect the file and remove secrets and obsolete instructions.
 2. As server owner, open **Existing repo** in a clean personal Next project. Before any chat, job, edit or invitation, use **Admin → Import from v1 → Choose JSON**. Check the server, source, destination, counts and linked records.

@@ -46,6 +46,12 @@ impl Secret {
         &self.0
     }
 
+    /// A credential read from outside the vault (the owner's `gh` sign-in),
+    /// held under the same rules as a vault value.
+    pub(crate) fn outside(value: Zeroizing<String>) -> Self {
+        Self(value)
+    }
+
     /// A value made up by a test (tests outside the vault module cannot
     /// reach the private field).
     #[cfg(test)]
@@ -160,6 +166,13 @@ pub(crate) struct Vault {
     path: PathBuf,
     key: RwLock<Keyring>,
     hooks: Mutex<Vec<Hook>>,
+}
+
+impl Vault {
+    /// The key file, so harness sandboxes can hide it and its kept copies.
+    pub(crate) fn key_path(&self) -> &std::path::Path {
+        &self.path
+    }
 }
 
 /// A symlinked state directory must not read as "not private": resolve the

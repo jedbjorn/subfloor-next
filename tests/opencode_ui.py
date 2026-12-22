@@ -9,7 +9,7 @@ import opencode
 def check(h, project, fresh):
     pid = project["id"]
     url = f"projects/{pid}"
-    h.request(url, {**project, "mode": "team"})
+    h.request(url, {**project, "mode": "small"})
     target = next(e for e in h.request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
     h.request(url + "/environments", {"action": "configure", "id": target["id"],
               "revision": target["settings_revision"], "verify": h.CHECK,

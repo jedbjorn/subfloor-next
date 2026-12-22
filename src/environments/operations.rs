@@ -1,11 +1,18 @@
 //! The model can select a single operation. Only the worker holding the
 //! original turn and a current grant can apply it. Effects and partial
 //! receipts commit together so a lost provider response cannot repeat them.
+mod audit;
 mod context;
+mod fleet;
 mod machines;
+mod message;
 mod reply;
+mod server;
 #[cfg(test)]
 mod tests;
+mod upkeep;
+mod v1;
+mod work;
 
 use super::{
     HERE, LOCAL, PROBES, Pause, Registration, Tx, attach, lock_admin, pause, requests,
@@ -23,12 +30,66 @@ use context::{Choice, Project, Registered, Request};
 pub(crate) use context::{Context, snapshot};
 use reply::{Action, Proposal};
 use serde_json::{Value, json};
+use server::{Handles, Known};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 pub(crate) struct Receipt {
     pub answer: String,
     pub blocked: bool,
+    /// How much of `answer` the host wrote, in UTF-16 code units as the
+    /// browser counts them. The rest is the model's own answer.
+    pub receipts: usize,
+}
+
+/// What one request has done so far: host receipts, then the final answer.
+#[derive(Default)]
+pub(crate) struct Ledger {
+    pub taken: bool,
+    /// When the whole request must end. Long host operations stop by then.
+    pub deadline: Option<tokio::time::Instant>,
+    receipts: String,
+    answer: String,
+    blocked: bool,
+}
+
+pub(crate) enum Next {
+    /// The model answered in prose. Nothing ran in this step.
+    Answered,
+    /// The operation ran and its receipt is saved.
+    Applied,
+    /// The step failed. Its reason is the last receipt.
+    Stopped,
+}
+
+impl Ledger {
+    pub fn receipts(&self) -> &str {
+        &self.receipts
+    }
+    /// A host-side stop, such as the step ceiling.
+    pub fn stop(&mut self, reason: &str) {
+        self.receipts = join(&self.receipts, reason);
+        self.blocked = true;
+    }
+    pub fn receipt(&self) -> Receipt {
+        Receipt {
+            answer: join(&self.receipts, &self.answer),
+            blocked: self.blocked,
+            receipts: units(&self.receipts),
+        }
+    }
+}
+
+fn join(first: &str, second: &str) -> String {
+    match (first.is_empty(), second.is_empty()) {
+        (true, _) => second.into(),
+        (_, true) => first.into(),
+        _ => format!("{first}\n\n{second}"),
+    }
+}
+
+pub(crate) fn units(text: &str) -> usize {
+    text.encode_utf16().count()
 }
 
 fn stale() -> crate::ApiError {
@@ -46,15 +107,35 @@ struct Session<'a> {
     request: Option<Request>,
     stop: watch::Receiver<bool>,
     taken: bool,
+    deadline: Option<tokio::time::Instant>,
+    /// The owner sent this request from the server itself.
+    loopback: bool,
+    /// Receipts from earlier steps of this request.
+    earlier: String,
     answer: String,
 }
 
+/// One reply, one operation at most: the project ADM chat.
 pub(crate) async fn apply(
     app: &App,
     context: Context,
     final_reply: &str,
     shutdown: watch::Receiver<bool>,
 ) -> anyhow::Result<Receipt> {
+    let mut ledger = Ledger::default();
+    step(app, context, final_reply, shutdown, &mut ledger).await?;
+    Ok(ledger.receipt())
+}
+
+/// Apply one step of a request. Server DevOps calls this again with the
+/// same ledger after each applied operation.
+pub(crate) async fn step(
+    app: &App,
+    context: Context,
+    final_reply: &str,
+    shutdown: watch::Receiver<bool>,
+    ledger: &mut Ledger,
+) -> anyhow::Result<Next> {
     let Context {
         run,
         login,
@@ -62,6 +143,8 @@ pub(crate) async fn apply(
         turn,
         inventory,
         requests,
+        handles,
+        loopback,
         ..
     } = context;
     let mut session = Session {
@@ -71,27 +154,33 @@ pub(crate) async fn apply(
         project,
         request: None,
         stop: shutdown,
-        taken: false,
+        taken: ledger.taken,
+        deadline: ledger.deadline,
+        loopback,
+        earlier: ledger.receipts.clone(),
         answer: String::new(),
     };
     let result = match reply::parse(final_reply, &turn) {
         Ok(None) => {
-            session.answer = format!("Advice only · no operations ran\n\n{}", final_reply.trim());
-            Ok(())
+            ledger.answer = final_reply.trim().to_owned();
+            return Ok(Next::Answered);
         }
-        Ok(Some(action)) => session.perform(action, inventory, requests).await,
+        Ok(Some(action)) => session.perform(action, inventory, requests, handles).await,
         Err(e) => Err(e),
     };
-    let blocked = result.is_err();
-    if let Err(e) = result {
+    if let Err(e) = &result {
         if !session.answer.is_empty() {
             session.answer.push('\n');
         }
         session.answer.push_str(&e.1);
     }
-    Ok(Receipt {
-        answer: session.answer,
-        blocked,
+    ledger.taken = session.taken;
+    ledger.receipts = join(&ledger.receipts, &session.answer);
+    Ok(if result.is_ok() {
+        Next::Applied
+    } else {
+        ledger.blocked = true;
+        Next::Stopped
     })
 }
 
@@ -192,11 +281,17 @@ impl Session<'_> {
         } else {
             format!("{}\n{detail}", self.answer)
         };
-        sqlx::query("UPDATE runs SET setup_taken=true,answer=$2 WHERE id=$1")
-            .bind(self.run)
-            .bind(&answer)
-            .execute(&mut *tx)
-            .await?;
+        // Everything saved while the request runs is the host's receipt.
+        let saved = join(&self.earlier, &answer);
+        sqlx::query(
+            "UPDATE runs SET setup_taken=true,answer=$2,
+             context_stats=context_stats||jsonb_build_object('receipt',$3::int) WHERE id=$1",
+        )
+        .bind(self.run)
+        .bind(&saved)
+        .bind(units(&saved) as i32)
+        .execute(&mut *tx)
+        .await?;
         self.running()?;
         tx.commit().await?;
         self.taken = true;
@@ -210,10 +305,41 @@ impl Session<'_> {
         action: Action,
         inventory: Vec<Choice>,
         requests: Vec<(String, Request)>,
+        handles: Handles,
     ) -> Api<()> {
         if !action.allowed(self.project.is_some(), self.login == LOCAL) {
             return Err(denied());
         }
+        if self.project.is_none() && !action.read_only() {
+            let woken = sqlx::query_scalar::<_, bool>(
+                "SELECT role_message IS NOT NULL FROM runs WHERE id=$1",
+            )
+            .bind(self.run)
+            .fetch_one(&self.app.db)
+            .await?;
+            if woken {
+                return Err(conflict(
+                    "No operation ran: a role's message is not the owner's request. Read, reply or report; the owner decides.",
+                ));
+            }
+        }
+        if let Action::Message {
+            to,
+            kind,
+            body,
+            thread,
+        } = action
+        {
+            return self.message(to, kind, body, thread, &handles).await;
+        }
+        let action = match self.server(action, &handles.projects).await {
+            Ok(done) => return done,
+            Err(action) => *action,
+        };
+        let action = match self.fleet(action, &inventory, &handles).await {
+            Ok(done) => return done,
+            Err(action) => *action,
+        };
         let mut requests = requests.into_iter();
         if let Action::Offer { request, .. } | Action::Block { request, .. } = &action {
             self.request = Some(requests.find(|(id, _)| id == request).ok_or_else(stale)?.1);
@@ -229,6 +355,7 @@ impl Session<'_> {
             | Action::Offer { target, .. }
             | Action::Pause { target, .. }
             | Action::Resume { target } => target,
+            _ => return Err(denied()),
         };
         let mut choice = inventory
             .into_iter()

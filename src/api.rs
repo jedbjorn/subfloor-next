@@ -1,4 +1,5 @@
 pub(crate) mod defaults;
+pub(crate) mod merge;
 pub(crate) mod repository;
 mod sprint;
 
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use sqlx::{Acquire, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::team::is_team as team;
 type Actor = Extension<Operator>;
 fn ok() -> Api {
     Ok(Json(json!({"ok":true})))
@@ -150,7 +152,8 @@ pub async fn state(
           'check_labels',jsonb_path_query_array(e.named_checks,'$[*].label'),
           'active_jobs',(SELECT count(*) FROM background_jobs j WHERE j.project_id=p.id
               AND j.owner_login=m.login AND j.state IN ('queued','running')),
-          'shared',EXISTS(SELECT FROM members a WHERE a.project_id=p.id AND a.login<>'local'))
+          'shared',EXISTS(SELECT FROM members a WHERE a.project_id=p.id AND a.login<>'local'),
+          'seats',team_seats(p.id))
         FROM projects p JOIN members m ON m.project_id=p.id
         JOIN machine_maintenance s ON s.machine_id=p.machine_id
         JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
@@ -344,12 +347,7 @@ pub struct Project {
 }
 impl Project {
     fn validate(&mut self) -> Api<()> {
-        if self.mode.is_empty() {
-            self.mode = "solo".into()
-        }
-        if !matches!(self.mode.as_str(), "solo" | "team") {
-            return Err(bad("Choose Solo or Team."));
-        }
+        self.mode = crate::team::mode(&self.mode)?.into();
         self.name = text(&self.name, 120)?.into();
         if let Some(registration) = &self.registration {
             registration.validate()?;
@@ -371,7 +369,7 @@ impl Project {
 pub async fn add_project(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
-    Json(mut p): Json<Project>,
+    Json(p): Json<Project>,
 ) -> Api {
     if login != LOCAL {
         return Err(denied());
@@ -399,6 +397,41 @@ pub async fn add_project(
             "Choose a folder outside Subfloor’s private state directory.",
         ));
     }
+    // Reserve the project and its first machine before creating a new checkout.
+    // A conflicting connection or folder should leave no new files behind.
+    let mut tx = app.db.begin().await?;
+    let value = insert_project(&mut tx, &root, p, &login).await?;
+    tx.commit().await?;
+    app.changed();
+    Ok(Json(value))
+}
+
+/// The owner's DevOps adds an existing repository root the host has already
+/// resolved and checked, with the same rules as the Add project form.
+pub(crate) async fn add_existing(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    root: &std::path::Path,
+) -> Api<Value> {
+    let p = Project {
+        create: false,
+        path: String::new(),
+        name: String::new(),
+        mode: String::new(),
+        dev: String::new(),
+        verify: String::new(),
+        target_id: None,
+        registration: None,
+        environment_revision: None,
+    };
+    insert_project(tx, root, p, LOCAL).await
+}
+
+async fn insert_project(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    root: &std::path::Path,
+    mut p: Project,
+    login: &str,
+) -> Api<Value> {
     if p.name.trim().is_empty() {
         p.name = root
             .file_name()
@@ -407,9 +440,6 @@ pub async fn add_project(
             .to_string();
     }
     p.validate()?;
-    // Reserve the project and its first machine before creating a new checkout.
-    // A conflicting connection or folder should leave no new files behind.
-    let mut tx = app.db.begin().await?;
     let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO projects (name,path,mode,dev,verify)
         VALUES ($1,$2,$3,$4,$5) RETURNING id",
@@ -419,11 +449,11 @@ pub async fn add_project(
     .bind(&p.mode)
     .bind(&p.dev)
     .bind(&p.verify)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    crate::environments::initialize(&mut tx, id).await?;
+    crate::environments::initialize(tx, id).await?;
     crate::environments::project_target(
-        &mut tx,
+        tx,
         id,
         true,
         &p.dev,
@@ -446,28 +476,26 @@ pub async fn add_project(
                     bad("Unable to create that folder on the host.")
                 }
             })?;
-        crate::runner::init_repo(&root).await.map_err(|_|bad("Created the folder, but Git initialization failed. Check the directory on the host."))?;
+        crate::runner::init_repo(root).await.map_err(|_|bad("Created the folder, but Git initialization failed. Check the directory on the host."))?;
     }
     if !root.join(".git").exists() {
         return Err(bad("Choose the root of a Git repository."));
     }
-    crate::runner::validate_repo(&root)
+    crate::runner::validate_repo(root)
         .await
         .map_err(|_| bad("Choose a Git repository with at least one commit."))?;
     let mut value =
         sqlx::query_scalar::<_, Value>("SELECT to_jsonb(p) FROM projects p WHERE id=$1")
             .bind(id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     sqlx::query("INSERT INTO members(project_id,login,role) VALUES($1,$2,'admin')")
         .bind(id)
         .bind(login)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
     value["role"] = json!("admin");
-    app.changed();
-    Ok(Json(value))
+    Ok(value)
 }
 
 pub async fn edit_project(
@@ -557,6 +585,10 @@ pub struct Turn {
     sprint_go: Option<sprint::Command>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: Option<defaults::Launch>,
+    /// "Merge approved units" on a sprint launch: the operator's own grant
+    /// for this sprint's pull requests. Absent or false grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merge_approved: Option<bool>,
 }
 
 // The unique insert waits for a concurrent submit to commit or roll back.
@@ -680,6 +712,7 @@ impl Turn {
             stream_split: None,
             sprint_go: None,
             launch: None,
+            merge_approved: None,
         }
     }
 }
@@ -729,7 +762,7 @@ pub(crate) async fn enqueue(
         return Err(bad("Use sf sprint with a project and a feature number."));
     }
     if let Some(go) = t.sprint_go.take() {
-        if mode != "team" {
+        if !team(&mode) {
             return Err(bad("Sprints require Team mode."));
         }
         go.prepare(app, tx, id, login, &mut t).await?;
@@ -738,7 +771,7 @@ pub(crate) async fn enqueue(
     if let Some(launch) = &launch {
         launch.prepare(app, tx, id, login, &mut t).await?;
     }
-    let new_ask = mode == "team"
+    let new_ask = team(&mode)
         && t.kind == "ask"
         && t.request_id.is_some()
         && t.conversation_id.is_none()
@@ -801,7 +834,7 @@ pub(crate) async fn enqueue(
         .await?
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
-        if !matches!(role, "ADM" | "DEV") && !(mode == "team" && matches!(role, "REV" | "PLN")) {
+        if !matches!(role, "ADM" | "DEV") && !(team(&mode) && matches!(role, "REV" | "PLN")) {
             return Err(bad("Role unavailable for this mode."));
         }
         // Generated review and split titles are already bounded by their
@@ -827,15 +860,16 @@ pub(crate) async fn enqueue(
     }
     if launch.is_some()
         && (t.role.as_ref() != Some(&role)
-            || (mode != "team" && matches!(role.as_str(), "PLN" | "REV")))
+            || (!team(&mode) && matches!(role.as_str(), "PLN" | "REV")))
     {
         return Err(conflict(
             "The chat role changed. Check the current conversation and project mode.",
         ));
     }
-    if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && mode != "team") {
+    if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && !team(&mode)) {
         return Err(bad("Build with DEV. Sprints require Team mode."));
     }
+    crate::team::seat(tx, cid).await?;
     let feature_id = if t.conversation_id.is_some() {
         let (linked, last, active) = sqlx::query_as::<_, (Option<Uuid>, Uuid, bool)>(
             "SELECT feature_id,id,status IN ('running','queued') FROM runs
@@ -872,9 +906,11 @@ pub(crate) async fn enqueue(
         scope = Some(crate::planning::snapshot(tx, id, feature, source.is_none()).await?);
     }
     let max_units = t.max_units.unwrap_or(1);
-    if !(1..=5).contains(&max_units) || (max_units > 1 && t.planner.is_none()) {
+    if !(1..=crate::delivery::MAX_UNITS).contains(&max_units)
+        || (max_units > 1 && t.planner.is_none())
+    {
         return Err(bad(
-            "Choose one to five work units. Multiple units require a planned Team sprint.",
+            "Choose one to ten work units. Multiple units require a planned Team sprint.",
         ));
     }
     let mut delivery = None;
@@ -922,6 +958,12 @@ pub(crate) async fn enqueue(
         .fetch_one(&mut **tx).await?;
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if t.merge_approved == Some(true) {
+        if t.kind != "sprint" || delivery.is_none() {
+            return Err(bad("Merge approved units needs a reviewed sprint."));
+        }
+        crate::github::merge::launch_grant(tx, id, rid, login).await?;
     }
     let (lead, has_fallback) =
         crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;
@@ -985,6 +1027,12 @@ pub async fn cancel(
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
 ) -> Api {
+    cancel_run(&app, &login, id).await?;
+    ok()
+}
+
+/// Cancel one of the operator's own runs. The route and DevOps share it.
+pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     let changed: Option<Uuid> = sqlx::query_scalar("UPDATE runs SET cancel_requested=true,
         progress=CASE status WHEN 'queued' THEN 'Cancelled' ELSE 'Stopping…' END,
         finished_at=CASE status WHEN 'queued' THEN now() END,
@@ -994,15 +1042,16 @@ pub async fn cancel(
           AND (EXISTS(SELECT FROM members m WHERE m.project_id=c.project_id AND m.login=c.owner_login)
                OR (c.project_id IS NULL AND c.role='OPS' AND c.owner_login=$3))
         RETURNING runs.conversation_id")
-        .bind(&login).bind(id).bind(LOCAL).fetch_optional(&app.db).await?;
+        .bind(login).bind(id).bind(LOCAL).fetch_optional(&app.db).await?;
     let Some(conversation) = changed else {
         return Err(conflict("No active run to cancel."));
     };
+    crate::scheduler::interrupt(id);
     // Research the conversation started keeps running after a turn ends,
     // but not after the operator cancels it.
-    crate::research::stop_conversation(&app, &login, conversation).await?;
+    crate::research::stop_conversation(app, login, conversation).await?;
     app.changed();
-    ok()
+    Ok(())
 }
 
 #[derive(Deserialize)]

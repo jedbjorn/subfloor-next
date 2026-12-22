@@ -21,7 +21,7 @@ use axum::{
 use install::{CloneProblem, Install, Kind};
 use release::Pick;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -407,9 +407,15 @@ async fn act(
     if login != LOCAL {
         return Err(denied());
     }
+    perform(&app, &req.action).await
+}
+
+/// One owner action on this server's update. The route and DevOps share it.
+pub(crate) async fn perform(app: &App, action: &str) -> Api {
+    let app = app.clone();
     // A run that just finished is recorded first, so "seen" covers its outcome.
     let in_flight = ingest(&app).await;
-    match req.action.as_str() {
+    match action {
         "check" => {
             if supported(&app).is_none() {
                 return Err(conflict(UNSUPPORTED));
@@ -439,7 +445,7 @@ async fn act(
             if !newer(install, &row(&app).await?) {
                 return Err(conflict(NOTHING));
             }
-            let when_idle = req.action == "update-when-idle";
+            let when_idle = action == "update-when-idle";
             if !when_idle && !idle(&app).await? {
                 return Err(conflict(BUSY));
             }
@@ -548,6 +554,25 @@ fn start(app: &App, install: &Install, when_idle: bool) -> std::io::Result<()> {
 }
 
 /// The drawer's amber item: a newer version the owner has not seen yet.
+/// The version and update facts the owner sees in Global settings, for
+/// DevOps. Read-only: no progress file is ingested here.
+pub async fn picture(app: &App) -> Value {
+    let install = install::detect();
+    let usable = supported(app);
+    let row = row(app).await.ok();
+    let available = usable
+        .zip(row.as_ref())
+        .filter(|(i, row)| newer(i, row))
+        .and_then(|(_, row)| row.available.as_deref())
+        .map(|v| v[..v.len().min(12)].to_owned());
+    json!({
+        "running": install.map(label).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        "can_update_itself": usable.is_some(),
+        "available": available,
+        "problem": usable.and(row.as_ref()).and_then(|r| r.problem.as_deref()).map(problem_message),
+    })
+}
+
 pub async fn attention(app: &App) -> Option<&'static str> {
     let install = supported(app)?;
     let row = row(app).await.ok()?;

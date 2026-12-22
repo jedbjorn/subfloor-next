@@ -3,7 +3,8 @@
   import type { ClassValue, HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements'
 
   // A pill. `primary` is the blue slab with dark text: one per view. The default is the outlined
-  // secondary, `quiet` recedes further, `danger` is for an action that removes or stops something.
+  // secondary, `quiet` recedes further, `danger` is for an action that removes something for good.
+  // To stop a run, a job or a check use `Stop`: an ordinary action, never red.
   // With `href` it is a link that looks the same. `round` is an icon alone: give it an `aria-label`.
   // `size="field"` stands as tall as the input beside it.
   type Props = Omit<HTMLButtonAttributes, 'class'> & Pick<HTMLAnchorAttributes, 'href' | 'target' | 'rel' | 'download'> & {

@@ -14,7 +14,8 @@
   import Shield from '@lucide/svelte/icons/shield'
   import Server from '@lucide/svelte/icons/server'
   import GitCompare from '@lucide/svelte/icons/git-compare'
-  import { active, roles, timestamp, type Role } from './api'
+  import { active, roles, timestamp, type Role, type Seat } from './api'
+  import { modeNames, seatLabel, seatName } from './team'
   import { workspace as ws } from './workspace.svelte'
   import Composer from './Composer.svelte'
   import Deferred from './Deferred.svelte'
@@ -31,6 +32,17 @@
   let filter = $state<Role | ''>('')
   let selectedRole = $derived(inbox ? filter : ws.role)
   let roleList = $derived(roles(ws.project!.mode))
+  let seats = $derived(ws.project!.seats ?? [])
+  // The roster under each role: its seats when it has more than one, or one is draining.
+  // A role the mode no longer offers still shows a seat that is finishing its work.
+  function roster(role: Role) {
+    const own = seats.filter(s => s.role === role)
+    return own.length > 1 || own.some(s => s.state === 'draining') ? own : []
+  }
+  let leaving = $derived(seats.filter(s => !roleList.includes(s.role) && s.state === 'draining'))
+  function openSeat(seat: Seat) {
+    open(seat.role, ws.data!.conversations.find(t => t.role === seat.role && t.lane === seat.lane)?.id)
+  }
   let unavailable = $derived(ws.route.draft && !roleList.includes(ws.route.draft))
   let threads = $derived(ws.data!.conversations.filter(t =>
     (!selectedRole || t.role === selectedRole) && matchesWork(query, t, t.title, t.status, t.kind, t.role, t.preview, t.question)))
@@ -48,6 +60,23 @@
     else ws.newChat(role)
   }
 </script>
+
+{#snippet seatRows(list: Seat[])}
+  {#if list.length}
+    <ul class="seats" aria-label="Seats">
+      {#each list as seat (seatName(seat))}
+        <li>
+          <button class={['seat', { draining: seat.state === 'draining' }]} onclick={() => openSeat(seat)}
+            aria-pressed={!!ws.thread && ws.thread.role === seat.role && ws.thread.lane === seat.lane}>
+            <span class="name">{seatName(seat)}</span>
+            {#if seat.state === 'draining'}<Status state="waiting" label="Draining" size="dense" embedded/>
+            {:else if seat.busy}<Status state="working" label="Active" size="dense" embedded/>{/if}
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
 
 <WorkspacePage title="Chats" search="Search chats" bind:query panes detail={!inbox}>
   {#snippet info()}
@@ -80,13 +109,15 @@
               {#if !ws.stale && list.some(questionLabel)}<Status state="you" label="Question for you" size="dense" embedded/>
               {:else if live}<Status state="working" label="Active" size="dense" embedded/>{/if}
             </button>
+            {@render seatRows(roster(role))}
           {/each}
+          {@render seatRows(leaving)}
           {#if ws.data!.is_owner}
             <button class="role ops" aria-label="DevOps" title="DevOps · Manage server machines" onclick={() => ws.devOps()}>
               <Server size={15}/>OPS
             </button>
           {/if}
-          <button class="mode" title="Project settings" onclick={() => ws.navigate({ tab: 'Settings' })}>{ws.project!.mode}</button>
+          <button class="mode" title="Project settings" onclick={() => ws.navigate({ tab: 'Settings' })}>{modeNames[ws.project!.mode]}</button>
         </div>
         {/if}
         <div class="history">
@@ -128,7 +159,7 @@
                 {#if t.work_ref && !t.work_ref.title.startsWith(t.title)}<span class="dim">Chat · {t.title}</span>{/if}
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
-                  {#if inbox}<RoleCode live code={t.role}/>{/if}
+                  {#if inbox || seatLabel(ws.project!, t.role, t.lane) !== t.role}<RoleCode live code={seatLabel(ws.project!, t.role, t.lane)}/>{/if}
                   {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
@@ -152,7 +183,7 @@
             {#if compact.current}
               <button class="icon" aria-label="Back to chats" onclick={() => ws.showInbox()}><ArrowLeft size={18}/></button>
             {/if}
-            <RoleCode live code={ws.role}/>
+            <RoleCode live code={ws.thread ? seatLabel(ws.project!, ws.thread.role, ws.thread.lane) : ws.role}/>
             <span class="sep">/</span>
             <h3 class="grow">{title}</h3>
             {#if reviewable.length}
@@ -233,6 +264,16 @@
   .role.live::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 0 2px 2px 0; background: var(--sunset) }
   /* The rail is narrow: its one status is the small size and sits a little into the row. */
   .role :global(.st), .role :global(.sig) { margin-left: auto; position: relative; left: -4px; --st: 14px; --sg: 14px; --pad: 3px }
+  /* A role's seats, under it: DEV 1, DEV 2. A draining seat is set back and finishes its work. */
+  .seats { list-style: none; margin: -2px 0 6px; padding: 0 0 0 14px; display: grid; gap: 2px }
+  .seat {
+    position: relative; width: 100%; height: 26px; padding: 0 8px; justify-content: flex-start; gap: 6px;
+    border-radius: 7px; font: 500 11px/1 var(--mono); letter-spacing: .06em; color: var(--faint);
+  }
+  .seat:hover { color: var(--ink) }
+  .seat[aria-pressed=true] { color: var(--blue-text) }
+  .seat.draining { font-style: italic }
+  .seat :global(.st), .seat :global(.sig) { margin-left: auto; --st: 12px; --sg: 12px; --pad: 2px }
   .mode { text-transform: uppercase; letter-spacing: .14em; color: var(--faint); font-size: 10px; font-weight: 600; padding: 14px; margin-top: auto; border-top: 1px solid var(--line) }
   .mode:hover { color: var(--blue-text) }
   .history { flex: 1; background: var(--bg) }

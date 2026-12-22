@@ -174,6 +174,8 @@ enum Status {
     Queued,
     Synced,
     Duplicate,
+    /// A watched pull request will be read now.
+    Checking,
 }
 
 #[derive(Deserialize, Serialize)]

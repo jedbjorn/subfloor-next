@@ -165,6 +165,7 @@ pub(super) async fn observe(
             .drive(checkout, tree, script, packs, round, lease)
             .await?
     } else {
+        let _lease = super::dev::lease(crate::environments::HERE).await;
         let scratch = super::scratch::drive()?;
         let dir = scratch.path().join("checkout");
         fs::create_dir(&dir).await?;
@@ -193,7 +194,8 @@ pub(super) async fn observe(
             "--observe",
         ]);
         let input =
-            serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs)}))?;
+            serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs),
+            "limit_seconds":super::step_limit()}))?;
         let (status, out, err) =
             process::execute(&mut cmd, &input, |p| process::capture(p, MAX_REPLY)).await?;
         ensure!(

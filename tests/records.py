@@ -21,8 +21,8 @@ def check(h, project, fresh):
     api(f"projects/{fresh['id']}/docs", {"title": "Elsewhere", "body": "OTHER_PROJECT_BODY", "kind": "doc",
                                         "feature_id": None})
     numbers = f"spec={spec} doc={doc['number']}"
-    # PLN chats need a Team project.
-    api(url, {**project, "mode": "team"})
+    # PLN chats need a team project (Small).
+    api(url, {**project, "mode": "small"})
     try:
         exercise(h, api, url, feature, doc, numbers)
     finally:

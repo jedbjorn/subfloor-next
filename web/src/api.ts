@@ -13,13 +13,19 @@ export type Kind = 'ask' | 'build' | 'sprint'
 export type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
 export type ProjectBadge = 'attention' | 'running' | 'finished' | 'idle'
 
+export type Mode = 'solo' | 'small' | 'large'
+export type SeatRole = 'PLN' | 'DEV' | 'REV'
+export interface Seat { role: SeatRole; lane: number; state: 'open' | 'draining'; busy: boolean }
+
 export interface Project {
   active_jobs: number
   plan_revision: number
   id: string
   name: string
   path: string
-  mode: 'solo' | 'team'
+  mode: Mode
+  /** Open and draining seats. A draining seat finishes its turn, then closes. */
+  seats?: Seat[]
   dev: string
   dev_paused: boolean
   machine_id: string
@@ -47,6 +53,8 @@ export interface Thread extends WorkRefs {
   title: string
   updated_at: string
   role: Role
+  /** The seat that last took a turn here, such as 2 for DEV 2. */
+  lane?: number | null
   status: Status
   kind: Kind
   preview: string
@@ -58,6 +66,32 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   conversation_id: string
   progress: string
   cancel_requested: boolean
+  escalation?: Escalation
+  /** The seat a running turn holds, such as 2 for DEV 2. */
+  lane?: number
+  limit?: LimitPause
+  /** The role message that woke this turn, when it now needs the person. */
+  role_message?: { from_role: string; kind: MessageKind; subject: string }
+}
+
+/** A step paused at a provider's usage limit. Nothing failed. */
+export interface LimitPause {
+  seat: 'PLN' | 'DEV' | 'REV'
+  unit?: number | null
+  step: 'plan' | 'develop' | 'unit' | 'review' | 'repair' | 'conclude'
+  round: number
+  lead: Lead
+  provider?: string | null
+  reset_at?: number | null
+  choice?: 'wait' | 'continue' | 'reset' | 'fallback' | 'switch' | null
+}
+
+/** A pause after a stretch of review rounds without approval. */
+export interface Escalation {
+  round: number
+  objections: string
+  rewrite: boolean
+  choice?: 'go' | 'stop' | 'rewrite'
 }
 
 export type CheckItem = CheckTurn & (
@@ -65,7 +99,30 @@ export type CheckItem = CheckTurn & (
 )
 
 export type CheckGroup = 'questions' | 'active' | 'recent'
-export type CheckIn = Record<CheckGroup, CheckItem[]> & { totals: Record<CheckGroup, number> }
+export type CheckIn = Record<CheckGroup, CheckItem[]> & {
+  totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
+}
+/** A thread where two roles went back and forth until waking stopped. */
+export type MessageWait = {
+  thread_id: string; subject: string; hops: number; roles: [string, string]
+  project_id?: string; project_name?: string; conversation_id?: string; from_conversation?: string
+  created_at: string
+}
+export type MessageKind = 'request' | 'escalation' | 'info' | 'done'
+/** A role's message on a turn: the one that woke it, ones it read, ones it sent. */
+export interface RoleMessage {
+  id: string; thread_id: string; place: 'woke' | 'sent' | 'read'
+  kind: MessageKind; body: string; created_at: string
+  from_role: string; from_seat?: number; to_role: string; to_seat?: number
+  from_project?: string; to_project?: string
+  held?: 'hops' | 'hourly' | 'gone'; woke?: boolean; pending?: boolean
+  reply?: { kind: MessageKind; body: string; created_at: string; from_role: string }
+}
+/** A pull request whose merge waits on the person's approval on GitHub. */
+export type MergeWait = {
+  run_id: string; project_id: string; project_name: string; number: number; repository: string
+  url: string; conversation_id: string; wait: 'approval' | 'blocked'; since: number
+}
 
 export interface Output {
   id: string
@@ -143,8 +200,9 @@ export interface Job extends JobSummary, WorkRefs {
   follow_up_status: Status | null
 }
 
+/** Automatic repair: 1 on, 0 off. Records from before may hold 2 (on). */
 export type RepairLimit = 0 | 1 | 2
-export type UnitLimit = 1 | 2 | 3 | 4 | 5
+export type UnitLimit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
 
 export interface WorkUnit {
   id: number
@@ -209,8 +267,14 @@ export interface Delivery {
   bot_pr?: BotSource
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
-    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded'
+    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
+    'limited' | 'continuing'
+  /** The step that stopped at a usage limit, or is about to continue after one. */
+  paused?: LimitPause | null
   repairs?: RepairLimit
+  review_rounds?: number
+  continued_after?: number
+  escalations?: Escalation[]
   max_units?: UnitLimit
   units?: WorkUnit[]
   active_unit?: number | null
@@ -264,6 +328,7 @@ export interface Run extends WorkRefs {
   mixed_helpers?: HelperReceipt | null
   research?: ResearchReceipt[]
   records?: RecordWrite[]
+  role_messages?: RoleMessage[]
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef
@@ -275,6 +340,8 @@ export interface Run extends WorkRefs {
   delivery: Delivery | null
   lead_policy: { primary: Lead; fallback: Fallback } | null
   route_reason: string | null
+  /** An Ask or unreviewed Build turn that stopped at a usage limit. */
+  limited?: { provider: string; reset_at: number | null } | null
   input_open: boolean
   live_message: string
   inputs: LiveInput[]
@@ -294,7 +361,8 @@ export interface Run extends WorkRefs {
   effort: string | null
   provider: 'codex' | 'claude' | 'opencode'
   model_override: boolean
-  context_stats: (HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt } | null
+  // `receipt`: how much of the answer of a DevOps or machine setup turn the host wrote.
+  context_stats: (((HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt }) & { receipt?: number }) | null
   id: string
   conversation_id: string
   kind: Kind
@@ -315,6 +383,8 @@ export interface Run extends WorkRefs {
   packs: string[]
   worktree: string
   worktree_may_be_newer: boolean
+  /** A spec of the feature changed after launch. The work keeps its launch scope. */
+  spec_changed?: boolean
   outputs: Output[]
 }
 
@@ -367,8 +437,11 @@ export function active(status?: Status | JobSummary['state']) {
   return status === 'running' || status === 'queued'
 }
 
-export function roles(mode?: Project['mode']): Role[] {
-  return mode === 'team' ? ['DEV', 'PLN', 'REV', 'ADM'] : ['DEV', 'ADM']
+export const allRoles: Role[] = ['DEV', 'PLN', 'REV', 'ADM']
+
+/** Chat roles a mode offers. Solo's REV seat only reviews Builds. */
+export function roles(mode?: Mode): Role[] {
+  return mode && mode !== 'solo' ? allRoles : ['DEV', 'ADM']
 }
 
 export function message(e: unknown): string {

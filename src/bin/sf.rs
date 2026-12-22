@@ -1,5 +1,5 @@
 //! Local operator CLI. Uses the same API and permissions as the desktop.
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
 use serde::Deserialize;
@@ -78,12 +78,22 @@ enum Action {
         #[arg(long)]
         refresh: bool,
     },
+    /// List the models each harness offers you now, as the pickers show them
+    Models,
     /// Locate the private CLI home for an accepted server member
     Profile { login: String },
-    /// List projects, IDs, verification targets and modes
+    /// List projects, IDs, verification targets, modes and seats
     Projects,
     /// List this project's roadmap features and stable numbers
     Features { project: Uuid },
+    /// Show the project's mode and seats, or set the mode as a project admin.
+    /// A smaller team lets running work finish on the seats it drains.
+    Team {
+        project: Uuid,
+        /// solo, small (1 PLN, 2 DEV, 1 REV) or large (2 PLN, 4 DEV, 3 REV)
+        #[arg(value_enum)]
+        mode: Option<TeamMode>,
+    },
     /// Build with your saved delivery choices. Use sf run for an independent one-off assignment.
     Build {
         project: Uuid,
@@ -105,6 +115,31 @@ enum Action {
         /// Repeat the same UUID only to recover this assignment's receipt
         #[arg(long)]
         request_id: Option<Uuid>,
+        /// Leave this sprint's approved pull requests for you to merge. By
+        /// default each one merges when its checks pass.
+        #[arg(long)]
+        no_merge: bool,
+    },
+    /// Merge a pull request Subfloor opened once it is ready, or take that back
+    Merge {
+        project: Uuid,
+        /// The pull request number, like 12 or #12
+        pr: Option<String>,
+        /// Take back merge authority until the merge starts
+        #[arg(long, requires = "pr")]
+        revoke: bool,
+        /// After a merge, fast-forward a clean server checkout on the default branch
+        #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke"])]
+        follow_checkout: Option<String>,
+    },
+    /// Show, pause or allow merges of a sprint's approved pull requests
+    Merges {
+        run: Uuid,
+        /// Stop merging this sprint's pull requests until you allow it again
+        #[arg(long)]
+        pause: bool,
+        #[arg(long, conflicts_with = "pause")]
+        allow: bool,
     },
     /// Chat with DevOps as the server owner, even before adding a project
     Ops(ops::Command),
@@ -137,8 +172,18 @@ enum Action {
     Pr {
         run: Uuid,
         /// Read this GitHub PR now and replace or refresh the receipt
-        #[arg(long)]
+        #[arg(long, conflicts_with = "open")]
         check: Option<i32>,
+        /// Push the approved tree to a new sf/ branch and open a draft PR
+        #[arg(long)]
+        open: bool,
+        /// Show what the server last read of the PR it opened: checks,
+        /// draft or ready, merged or closed, and recent changes
+        #[arg(long, conflicts_with_all = ["check", "open", "check_now"])]
+        watch: bool,
+        /// Read the PR the server opened now, also after GitHub access was lost
+        #[arg(long, conflicts_with_all = ["check", "open"])]
+        check_now: bool,
     },
     /// Open an existing repository in Solo mode
     Add {
@@ -195,6 +240,38 @@ enum Action {
     },
     /// Stop the selected queued or running turn
     Cancel { run: Uuid },
+    /// Pick the model for a seat of a running or paused sprint, from its next step on
+    Route {
+        run: Uuid,
+        #[arg(long, value_parser=["PLN","DEV","REV"])]
+        role: String,
+        /// One DEV work unit only
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
+        unit: Option<u8>,
+        /// OpenCode takes DEV only, without an effort
+        #[arg(long, value_parser=["claude","codex","opencode"])]
+        provider: String,
+        /// A model ID that `sf models` lists for this provider
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        effort: Option<String>,
+        /// Stop the seat's running step and continue it on this model
+        #[arg(long)]
+        now: bool,
+    },
+    /// Answer a step paused at a usage limit: continue with a model, or wait for the reset
+    Limit {
+        run: Uuid,
+        #[arg(value_parser=["continue","wait"])]
+        choice: String,
+        #[arg(long, value_parser=["claude","codex","opencode"], required_if_eq("choice","continue"))]
+        provider: Option<String>,
+        #[arg(long, required_if_eq("choice", "continue"))]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
     /// List your live questions across projects, including choices and time left
     Questions {
         /// Print the API response as JSON
@@ -209,11 +286,11 @@ enum Action {
         body: String,
         #[arg(long)]
         id: Option<Uuid>,
-        /// Expected DEV round, required when two repairs are authorized
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        /// Expected DEV round, required from the second repair on
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..))]
         round: Option<u8>,
         /// Expected PLN unit number, required while editing a multi-unit sprint
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=5))]
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=10))]
         unit: Option<u8>,
     },
     /// Publish or propose a project decision
@@ -234,7 +311,7 @@ enum Action {
     Patch {
         run: Uuid,
         /// Download a specific saved candidate (default latest)
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..))]
         round: Option<u8>,
     },
     /// Save a private Git bundle of the final approved change
@@ -279,8 +356,8 @@ struct Handoff {
     /// Run the saved interaction on dev. Includes independent review and automatic repair
     #[arg(long, conflicts_with = "wake_on_jobs")]
     live_drive: bool,
-    /// Maximum DEV and REV repair pairs. Defaults to 1. Live drive requires at least 1.
-    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=2))]
+    /// Automatic repair: 1 (default) repairs while REV requests changes, asking you after every few rounds; 0 stops at the first request. Live drive requires 1.
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=1))]
     repairs: Option<u8>,
     /// REV preset, defaults to medium
     #[arg(long,value_parser=["question","quick","medium","big"])]
@@ -296,7 +373,7 @@ struct Handoff {
     #[arg(long, conflicts_with = "wake_on_jobs")]
     plan: bool,
     /// Allow PLN to divide the sprint into at most this many DEV units (default 1)
-    #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=5))]
+    #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=10))]
     max_units: Option<u8>,
     /// PLN preset, defaults to big
     #[arg(long,requires="plan",value_parser=["question","quick","medium","big"])]
@@ -307,6 +384,15 @@ struct Handoff {
     plan_model: Option<String>,
     #[arg(long, requires = "plan")]
     plan_effort: Option<String>,
+}
+/// Solo: DEV 1, REV 1 for reviewed Builds. Small team: PLN 1, DEV 2, REV 1.
+/// Large team: PLN 2, DEV 4, REV 3.
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TeamMode {
+    Solo,
+    Small,
+    Large,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
@@ -578,10 +664,18 @@ async fn main() -> Result<()> {
             }
             client.get(format!("{base}/models"))
         }
+        Action::Models => client.get(format!("{base}/models/available")),
         Action::Profile { login } => client
             .post(format!("{base}/connections/profile"))
             .json(&json!({"login":login})),
         Action::Projects => client.get(format!("{base}/state")),
+        Action::Team { project, mode } => {
+            let url = format!("{base}/projects/{project}/team");
+            match mode {
+                Some(mode) => client.post(url).json(&json!({"mode":mode})),
+                None => client.get(url),
+            }
+        }
         Action::Features { project } => {
             let cards = sprint::features(&client, &base, project).await?;
             println!("{}", serde_json::to_string_pretty(&cards)?);
@@ -612,6 +706,7 @@ async fn main() -> Result<()> {
             live_drive,
             no_live_drive,
             request_id,
+            no_merge,
         } => {
             let (number, instruction) = sprint::parse(&feature)?;
             let flag = (live_drive || no_live_drive).then_some(live_drive);
@@ -628,8 +723,46 @@ async fn main() -> Result<()> {
                 project,
                 json!({"kind":"sprint","role":"DEV","prompt":"",
                     "launch":{"use_current":true,"drive":flag.or(instruction)},
-                    "sprint_go":{"number":number,"use_current":true}}),
+                    "sprint_go":{"number":number,"use_current":true},
+                    "merge_approved":!no_merge}),
             )
+        }
+        Action::Merge {
+            project,
+            pr,
+            revoke,
+            follow_checkout,
+        } => match (pr, follow_checkout) {
+            (Some(pr), _) => {
+                let digits = pr.strip_prefix('#').unwrap_or(&pr);
+                ensure!(
+                    !digits.is_empty()
+                        && !digits.starts_with('0')
+                        && digits.bytes().all(|c| c.is_ascii_digit()),
+                    "Use a pull request number like 12 or #12."
+                );
+                let number: i32 = digits.parse().context("Use a pull request number like 12.")?;
+                let url = format!("{base}/projects/{project}/pull-requests/{number}/merge");
+                if revoke {
+                    client.post(format!("{url}/revoke")).json(&json!({}))
+                } else {
+                    client
+                        .post(url)
+                        .json(&json!({"via":"cli","request_id":Uuid::new_v4()}))
+                }
+            }
+            (None, Some(follow)) => client
+                .post(format!("{base}/projects/{project}/merge-settings"))
+                .json(&json!({"follow_checkout": follow == "on"})),
+            (None, None) => client.get(format!("{base}/projects/{project}/merge-settings")),
+        },
+        Action::Merges { run, pause, allow } => {
+            let url = format!("{base}/runs/{run}/merges");
+            if pause || allow {
+                client.post(url).json(&json!({"allow": allow}))
+            } else {
+                client.get(url)
+            }
         }
         Action::Ops(command) => command.build(&client, &base),
         Action::Machine(command) => command.build(&client, &base).await?,
@@ -647,7 +780,23 @@ async fn main() -> Result<()> {
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
-        Action::Pr { run, check } => github::pull(&client, &base, run, check).await?,
+        Action::Pr { run, open: true, .. } => {
+            // The push itself may take up to three minutes.
+            client
+                .post(format!("{base}/runs/{run}/github/open"))
+                .timeout(Duration::from_secs(240))
+                .json(&json!({}))
+        }
+        Action::Pr { run, watch: true, .. } => client.get(format!("{base}/runs/{run}/github/watch")),
+        Action::Pr {
+            run,
+            check_now: true,
+            ..
+        } => client
+            .post(format!("{base}/runs/{run}/github/watch"))
+            .timeout(Duration::from_secs(90))
+            .json(&json!({})),
+        Action::Pr { run, check, .. } => github::pull(&client, &base, run, check).await?,
         Action::Add {
             path,
             verify,
@@ -730,6 +879,28 @@ async fn main() -> Result<()> {
         Action::Cancel { run } => client
             .post(format!("{base}/runs/{run}/cancel"))
             .json(&json!({})),
+        Action::Route {
+            run,
+            role,
+            unit,
+            provider,
+            model,
+            effort,
+            now,
+        } => client.post(format!("{base}/runs/{run}/route")).json(
+            &json!({"role":role,"unit":unit,"provider":provider,"model":model,"effort":effort,"now":now}),
+        ),
+        Action::Limit {
+            run,
+            choice,
+            provider,
+            model,
+            effort,
+        } => client.post(format!("{base}/runs/{run}/limit")).json(&match provider {
+            Some(provider) => json!({"choice":choice,
+                "pick":{"provider":provider,"model":model,"effort":effort}}),
+            None => json!({"choice":choice}),
+        }),
         Action::Questions { json } => return questions::list(&client, &base, json).await,
         Action::Answer(answer) => return answer.submit(&client, &base).await,
         Action::Steer {

@@ -57,7 +57,7 @@ def exercise(h, project, other):
 
     # Keep candidate and integrated evidence separate on a concluded sprint.
     h.request(settings, {**h.request(settings), "repository": ""})
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     reviewer = {"provider": "claude", "model": "sonnet", "workload": "medium"}
     turn = h.request(path + "/runs", {
         "kind": "sprint", "prompt": "Correct addition\nUNITS_CHAIN REV_REPAIR REV_LOW",

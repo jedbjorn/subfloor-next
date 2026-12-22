@@ -118,7 +118,7 @@ fn database_scoping() {
                 ids.push(
                     sqlx::query_scalar::<_, Uuid>(
                         "INSERT INTO projects(path,name,mode,dev,verify)
-                         VALUES ($1,$2,'team','true','true') RETURNING id",
+                         VALUES ($1,$2,'small','true','true') RETURNING id",
                     )
                     .bind(format!("/nowhere/{name}/{i}"))
                     .bind(format!("p{i}"))

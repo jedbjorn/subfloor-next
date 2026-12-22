@@ -43,6 +43,12 @@ test('finished work is quiet', () => {
   assert.equal(columnStates.Finished, 'done')
 })
 
+test('a review check-in waits on the operator: needs you, never the red stop', () => {
+  assert.equal(runState('blocked', { checkin: true }), 'you')
+  assert.equal(runState('blocked'), 'blocked')
+  assert.equal(runState('blocked', { checkin: true, past: true }), 'failed')
+})
+
 test('the most serious of several statuses wins', () => {
   assert.equal(mostSerious(), undefined)
   assert.equal(mostSerious(undefined, false, 'done'), 'done')

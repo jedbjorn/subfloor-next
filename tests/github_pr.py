@@ -1,10 +1,13 @@
 #!/usr/bin/python3 -I
 """Deterministic gh fixture and host tests. Run via integration.py --github."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import time
 
@@ -49,11 +52,27 @@ def fixture():
         print(args[-1], file=out)
     if args == ["auth", "status", "--hostname", "github.com"]:
         return
+    calls = root / "github-calls.log"
+    if args == ["auth", "token", "--hostname", "github.com"]:
+        with calls.open("a") as out:
+            print("auth token github.com", file=out)
+        if (root / "gh-signed-out").exists():
+            print("You are not logged into any GitHub hosts.", file=sys.stderr)
+            sys.exit(1)
+        print((root / "gh-login-token").read_text())
+        return
+    method = args[4] if len(args) > 4 else ""
+    write = method in ("POST", "PATCH", "PUT")
     assert args[:-1] == [
-        "api", "--hostname", "github.com", "--method", "GET", "--include",
+        "api", "--hostname", "github.com", "--method", method, "--include",
+        *(["--input", "-"] if write else []),
         "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
-    ]
+    ] and method in ("GET", "POST", "PATCH", "PUT", "DELETE")
     assert os.environ["GH_PROMPT_DISABLED"] == os.environ["GH_NO_UPDATE_NOTIFIER"] == "1"
+    with calls.open("a") as out:
+        print(method, args[-1], file=out)
+    if host_pull(root, method, args[-1]):
+        return
     prefix = f"/repos/{REPO}/"
     assert args[-1].startswith(prefix)
     path = args[-1][len(prefix):]
@@ -125,6 +144,260 @@ def fixture():
         raise AssertionError(path)
     print()
     print(json.dumps(data))
+
+
+def host_pull(root, method, route):
+    """The repository and the host's own pull requests (git_push.py): the
+    file:// stand-in for GitHub holds the branches, pulls.json the PRs."""
+    pulls = root / "pulls.json"
+    remote = root / "remote" / f"{REPO}.git"
+    listed = json.loads(pulls.read_text()) if pulls.exists() else []
+    if route == f"/repos/{REPO}":
+        assert method == "GET"
+        data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
+                "default_branch": "main", "private": True}
+        print("HTTP/2.0 200 OK\r\n")
+        print(json.dumps(data))
+        return True
+    head = f"/repos/{REPO}/pulls?head=example:"
+    if route.startswith(head):
+        assert method == "GET"
+        branch, query = route[len(head):].split("&", 1)
+        assert query == "state=open&per_page=10" and branch.startswith("sf/")
+        print("HTTP/2.0 200 OK\r\n")
+        print(json.dumps([p for p in listed if p["head"]["ref"] == branch and p["state"] == "open"]))
+        return True
+    if route == f"/repos/{REPO}/pulls" and method == "POST":
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"title", "head", "base", "body", "draft", "maintainer_can_modify"}, body
+        assert body["draft"] is True and body["maintainer_can_modify"] is False and body["base"] == "main"
+        found = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "--verify", "-q",
+                                "refs/heads/" + body["head"]], capture_output=True, text=True)
+        if found.returncode or any(p["head"]["ref"] == body["head"] and p["state"] == "open" for p in listed):
+            print("HTTP/2.0 422 Unprocessable Entity\r\n")
+            print(json.dumps({"message": "Validation Failed"}))
+            sys.exit(1)
+        counter = root / "pull-counter"
+        number = int(counter.read_text()) + 1 if counter.exists() else 7
+        counter.write_text(str(number))
+        repo = {"full_name": REPO}
+        main = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "refs/heads/main"],
+                              capture_output=True, text=True).stdout.strip()
+        pull = {"id": 9000 + number, "node_id": f"PR_fixture{number}", "number": number, "state": "open",
+                "url": f"https://api.github.com/repos/{REPO}/pulls/{number}",
+                "draft": True, "title": body["title"], "body": body["body"],
+                "head": {"ref": body["head"], "sha": found.stdout.strip(), "repo": repo},
+                "base": {"ref": "main", "sha": main, "repo": repo}}
+        pulls.write_text(json.dumps(listed + [pull]))
+        print("HTTP/2.0 201 Created\r\n")
+        print(json.dumps(pull))
+        return True
+    if merging(root, method, route, listed, pulls, remote):
+        return True
+    number = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
+    commit = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?"
+                          r"(filter=latest&per_page=100|per_page=100)", route)
+    script = root / "watch.json"
+    if (number or commit) and (pulls.exists() or script.exists()):
+        assert method == "GET"
+        watched(root, listed, script, number, commit, route)
+        return True
+    assert method == "GET", route
+    return False
+
+
+def merging(root, method, route, listed, pulls, remote):
+    """The host's merge (merge.py): mark ready, merge by squash with the
+    expected head, delete its sf/ branch, and the commits it reads back.
+    merge.json may refuse (review, rule) or hold the answer after merging."""
+    def git(*args, **kwargs):
+        return subprocess.run(["git", "--git-dir", str(remote), *args], capture_output=True, text=True,
+                              **kwargs)
+
+    def reply(status, data=None):
+        reasons = {200: "OK", 204: "No Content", 404: "Not Found", 405: "Method Not Allowed",
+                   409: "Conflict", 422: "Unprocessable Entity"}
+        sys.stdout.write(f"HTTP/2.0 {status} {reasons[status]}\r\n\r\n")
+        if data is not None:
+            sys.stdout.write(json.dumps(data) + "\n")
+        sys.stdout.flush()
+        if status >= 400:
+            print(f"gh: {reasons[status]} (HTTP {status})", file=sys.stderr)
+            sys.exit(1)
+
+    config = json.loads((root / "merge.json").read_text()) if (root / "merge.json").exists() else {}
+    if route == "graphql":
+        assert method == "POST"
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"query", "variables"} and set(body["variables"]) == {"id"}, body
+        assert body["query"].startswith("mutation($id:ID!){markPullRequestReadyForReview(")
+        with (root / "watch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            listed = json.loads(pulls.read_text())
+            pull = next(p for p in listed if p.get("node_id") == body["variables"]["id"])
+            pull["draft"] = False
+            pulls.write_text(json.dumps(listed))
+        reply(200, {"data": {"markPullRequestReadyForReview": {"pullRequest": {
+            "number": pull["number"], "isDraft": False, "repository": {"nameWithOwner": REPO}}}}})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)/merge", route)
+    if found:
+        assert method == "PUT"
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"sha", "merge_method", "commit_title"} and body["merge_method"] == "squash", body
+        with (root / "watch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            listed = json.loads(pulls.read_text())
+            pull = next(p for p in listed if str(p["number"]) == found.group(1))
+            script = root / "watch.json"
+            plan = json.loads(script.read_text()) if script.exists() else {}
+            head = plan.get(found.group(1), {}).get("head") or pull["head"]["sha"]
+            with (root / "merge-calls.log").open("a") as out:
+                print(json.dumps({"number": pull["number"], "sha": body["sha"], "title": body["commit_title"]}),
+                      file=out)
+            refuse = config.get("refuse")
+            if pull.get("merged"):
+                reply(405, {"message": "Pull Request is not mergeable"})
+            if refuse == "review":
+                reply(405, {"message": "At least 1 approving review is required by reviewers with write access."})
+            if refuse == "rule":
+                reply(405, {"message": "Repository rule violations found\n\nCommits must have verified signatures.\n"})
+            if pull.get("draft"):
+                reply(405, {"message": "Pull Request is still a draft"})
+            if body["sha"] != head:
+                reply(409, {"message": "Head branch was modified. Review and try the merge again."})
+            tree = git("rev-parse", head + "^{tree}").stdout.strip()
+            parent = git("rev-parse", "refs/heads/main").stdout.strip()
+            people = {"GIT_AUTHOR_NAME": "GitHub", "GIT_AUTHOR_EMAIL": "noreply@github.invalid",
+                      "GIT_COMMITTER_NAME": "GitHub", "GIT_COMMITTER_EMAIL": "noreply@github.invalid"}
+            sha = git("commit-tree", tree, "-p", parent, "-m", body["commit_title"],
+                      env={**os.environ, **people}).stdout.strip()
+            assert git("update-ref", "refs/heads/main", sha, parent).returncode == 0
+            pull.update(state="closed", merged=True, merge_commit_sha=sha, draft=False,
+                        merged_at="2026-12-22T10:00:00Z")
+            pulls.write_text(json.dumps(listed))
+        if config.get("hold"):
+            # Merged on GitHub; the answer never reaches a server stopped now.
+            (root / "merge-held").touch()
+            while not (root / "merge-release").exists():
+                time.sleep(.02)
+            sys.exit(1)
+        reply(200, {"sha": sha, "merged": True, "message": "Pull Request successfully merged"})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/git/refs/heads/(.+)", route)
+    if found:
+        assert method == "DELETE" and found.group(1).startswith("sf/"), route
+        with (root / "deleted-refs.log").open("a") as out:
+            print(found.group(1), file=out)
+        if git("update-ref", "-d", "refs/heads/" + found.group(1),
+               git("rev-parse", "--verify", "-q", "refs/heads/" + found.group(1)).stdout.strip() or "x").returncode:
+            reply(422, {"message": "Reference does not exist"})
+        reply(204)
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})", route)
+    if found and remote.exists():
+        assert method == "GET"
+        raw = git("cat-file", "commit", found.group(1))
+        if raw.returncode:
+            return False
+        lines = raw.stdout.split("\n\n", 1)[0].splitlines()
+        tree = next(l.split()[1] for l in lines if l.startswith("tree "))
+        parents = [l.split()[1] for l in lines if l.startswith("parent ")]
+        url = f"https://api.github.com/repos/{REPO}/commits/{found.group(1)}"
+        answer(200, {}, {"sha": found.group(1), "url": url, "commit": {"tree": {"sha": tree}, "message": "x"},
+                         "parents": [{"sha": p} for p in parents]})
+        return True
+    return False
+
+
+REASONS = {200: "OK", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 429: "Too Many Requests",
+           500: "Internal Server Error", 502: "Bad Gateway", 504: "Gateway Timeout"}
+
+
+def answer(status, headers, data):
+    """Like gh api --include: status line and headers, then the body. An
+    HTTP error still prints both and exits 1."""
+    sys.stdout.write(f"HTTP/2.0 {status} {REASONS.get(status, 'Status')}\r\n")
+    for key, value in headers.items():
+        sys.stdout.write(f"{key}: {value}\r\n")
+    sys.stdout.write("\r\n" + json.dumps(data) + "\n")
+    sys.stdout.flush()
+    if status != 200:
+        print(f"gh: {REASONS.get(status, 'Error')} (HTTP {status})", file=sys.stderr)
+        sys.exit(1)
+
+
+def watched(root, listed, script, number, commit, route):
+    """The PR watcher's reads (pr_watch.py). watch.json scripts each PR as a
+    list of steps; every read of pulls/N takes the next step and the last one
+    repeats. Check runs and statuses answer from the step of the PR whose
+    last-read head they name. Without a script, the stored PR as opened."""
+    with (root / "watch.lock").open("a") as lock:
+        # The test rewrites the script between reads; never lose its write.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        plan = json.loads(script.read_text()) if script.exists() else {}
+        step, pull = advance(plan, script, listed, number, commit)
+        # When, what and the status it gets, written under the same lock.
+        status = (step or {}).get("status" if number else commit.group(2) + "_status", 200)
+        with (root / "watch-calls.log").open("a") as out:
+            print(f"{time.time():.3f} {status} {route}", file=out)
+    respond(listed, number, commit, step, pull)
+
+
+def advance(plan, script, listed, number, commit):
+    """The step this read answers from, and the head it names."""
+    if number:
+        key = number.group(1)
+        pull = next((p for p in listed if str(p["number"]) == key), None)
+        entry = plan.get(key)
+        if entry is None:
+            return None, pull
+        steps, at = entry["steps"], entry.get("at", 0)
+        step = steps[min(at, len(steps) - 1)]
+        head = step.get("head", pull["head"]["sha"])
+        entry.update(at=at + 1, current=step, head=head)
+        script.write_text(json.dumps(plan))
+        return step, pull
+    head = commit.group(1)
+    return next((e["current"] for e in plan.values() if e.get("head") == head and "current" in e), {}), None
+
+
+def respond(listed, number, commit, step, pull):
+    if number:
+        if step is None:
+            answer(200, {}, pull) if pull else answer(404, {}, {"message": "Not Found"})
+            return
+        head = step.get("head", pull["head"]["sha"])
+        if step.get("status", 200) != 200:
+            answer(step["status"], step.get("headers", {}), {"message": "PRIVATE_ERROR"})
+            return
+        state = "merged" if pull.get("merged") else step.get("state", "open")
+        merged = state == "merged"
+        data = {**pull, "state": "closed" if state in ("closed", "merged") else "open", "merged": merged,
+                "merged_at": "2026-12-22T10:00:00Z" if merged else None,
+                "draft": False if merged else step.get("draft", pull["draft"]), "mergeable_state": step.get("mergeable", "unknown"),
+                "head": {**pull["head"], "sha": head}, "title": step.get("title", "PRIVATE_TITLE"),
+                "body": "PRIVATE_BODY"}
+        answer(200, {}, data)
+        return
+    head, kind = commit.group(1), commit.group(2)
+    failure = step.get(kind + "_status", 200)
+    if failure != 200:
+        answer(failure, {}, {"message": "PRIVATE_ERROR"})
+        return
+    url = f"https://api.github.com/repos/{REPO}/"
+    if kind == "check-runs":
+        runs = []
+        for i, c in enumerate(step.get("checks", [])):
+            id = c.get("id", 100 + i)
+            runs.append({"id": id, "name": c["name"], "head_sha": head, "app": {"id": c.get("app", TESTS["issuer"])},
+                         "url": url + f"check-runs/{id}", "status": c.get("status", "completed"),
+                         "conclusion": c.get("conclusion"), "output": {"title": "PRIVATE_TITLE"}})
+        answer(200, {}, {"total_count": len(runs), "check_runs": runs})
+    else:
+        answer(200, {}, [{"id": 200 + i, "state": s["state"], "context": s["context"],
+                          "creator": {"id": s.get("creator", LINT["issuer"])}, "url": url + "statuses/" + head}
+                         for i, s in enumerate(step.get("statuses", []))])
 
 
 if __name__ == "__main__":
@@ -354,7 +627,7 @@ def exercise(h, project, other):
     scenario(h, approved)
     verified = h.cli("pr", run["id"], "--check", "42")
     assert verified["receipt"]["ready"]
-    request(path, {**project, "mode": "team"})
+    request(path, {**project, "mode": "small"})
     for planner in [None, reviewer]:
         sprint = h.wait_for(request(path + "/runs", {**turn, "kind": "sprint", "planner": planner,
                                                      "prompt": "Correct addition\nREV_REPAIR"}), "verified")

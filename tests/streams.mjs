@@ -4,10 +4,11 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
 import { pickModel, modelValue } from './model_field.mjs'
+import { grouping } from './grouping.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, payload] = process.argv.slice(2)
-const { pid, solo, single, guest, repo, core, routing, docs, large, children, reply } = JSON.parse(payload)
+const { pid, solo, single, guest, repo, core, routing, docs, large, children, reply, ...lists } = JSON.parse(payload)
 const origin = 'http://127.0.0.1:' + port
 const endpoint = origin + '/api/projects/' + pid
 const board = '/?tab=roadmap&project=' + pid
@@ -50,6 +51,7 @@ async function send() {
 }
 
 try {
+  await grouping(page, origin, lists, shot)
   await page.goto(origin + '/?tab=roadmap&project=' + solo + '&stream=' + single)
   await click('Split stream')
   assert.equal(await button(page, ask).count(), 0)
@@ -100,7 +102,7 @@ try {
   assert.equal(await field(page, 'Stream').inputValue(), '')
   await submit('Choose Stream #2 · Model routing')
   await submit('Save changes')
-  await page.locator('.card').filter({ hasText:title }).getByText('Model routing').waitFor()
+  await page.getByRole('group', { name:'Stream #2 · Model routing', exact:true }).locator('.card').filter({ hasText:title }).waitFor()
   await phone.setViewportSize({width:320,height:680})
   await phone.goto('https://subfloor.example.ts.net' + board)
   await click('Add feature', phone)

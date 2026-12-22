@@ -12,6 +12,7 @@
   import Research from './Research.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ServerUpdate from './ServerUpdate.svelte'
+  import ServerTurns from './ServerTurns.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
@@ -33,7 +34,8 @@
   let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
   let areas = $derived({ ...attention.levels.areas,
-    tokens: (ws.project && attention.levels.projectSettings[ws.project.id]) || 'none' } as Record<string, Level>)
+    tokens: (ws.project && attention.levels.projectTokens[ws.project.id]) || 'none',
+    github: (ws.project && attention.levels.projectGithub[ws.project.id]) || 'none' } as Record<string, Level>)
   let theme = $state(ws.data!.preferences.theme)
   let profile = $state(ws.data!.preferences.profile)
   let style = $state(ws.data!.preferences.style)
@@ -77,7 +79,8 @@
       <NavItem pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</NavItem>
       {#if ws.project!.role === 'admin'}
         <NavItem pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</NavItem>
-        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</NavItem>
+        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}
+          aria-describedby={areas.github === 'none' ? undefined : 'settings-github-status'}>GitHub{@render flag('github')}</NavItem>
       {/if}
       <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
         aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
@@ -144,6 +147,7 @@
       <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
+      <ServerTurns/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id}/>{/key}
     {:else}

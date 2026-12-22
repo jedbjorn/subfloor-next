@@ -422,7 +422,7 @@ def exercise(h, project):
     paired_recovery(home, remote, pid, quick, h.CHECK)
     assert env(remote)["live_drive"] == ""
     assert request(endpoint + "/" + remote + "/check", {})["observation"]["live_drive"]
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
     team = test_rounds(remote, kind="sprint", planner=body["reviewer"])
     assert team["delivery"]["conclusion"]
     assert not list((home / ".config/subfloor-next/drive-workspaces").iterdir())

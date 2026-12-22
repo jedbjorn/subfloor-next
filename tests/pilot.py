@@ -81,7 +81,7 @@ def pilot(home):
                      dict(project=one, user=plan["user"], expected=before, defaults=saved))
         assert snapshot(two)["delivery_defaults"]["quick"] == defaults.DIRECT
 
-        host.request(team_path, {**team, "mode": "team"})
+        host.request(team_path, {**team, "mode": "small"})
         feature = host.request(team_path + "/features", dict(title="Fix addition & <totals>", status="next",
                                criteria="The sum of 2 and 3 is 5.", summary="Keep negative inputs working."))
         lookup = next(row for row in cli("features", two) if row["id"] == feature["id"])

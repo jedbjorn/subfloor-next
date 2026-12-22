@@ -147,7 +147,7 @@
         {#if occupied}
           <p class="warn">Choose an empty personal project before inviting anyone or starting work.</p>
         {:else}
-          <p>Pause v1, then make the JSON in the Next folder on v1's machine. ADM can walk you through it.</p>
+          <p>v1 on this server? Ask DevOps to onboard it: it exports, checks and imports for you. From another machine, pause v1 and make the JSON there.</p>
           <code class="command">./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json</code>
           <div class="row wrap">
             <input hidden type="file" accept=".json,application/json" aria-label="Reviewed knowledge JSON" bind:this={picker}
@@ -190,6 +190,9 @@
         </div>
         {#if preview}
           <p>Future chats may use roadmap details and linked drafts.</p>
+          {#if report.counts.changed}
+            <p class="warn">{count(report.counts.changed, 'record')} changed to fit Next, with no text lost. Filter records by Changed to see each.</p>
+          {/if}
           {#if current}
             <div class="choice">
               <Checkbox checked={report.activate} onchange={e => run('preview', e.currentTarget.checked)}>
@@ -207,7 +210,7 @@
         {:else}
           {const c = $derived(report.counts)}
           <div>
-            <p>Imported {count(c.features, 'feature')}, {count(c.documents + c.checklists + (c.flag_documents ?? 0), 'doc')}, {count(c.decisions, 'decision')} and {count(c.flags, 'flag')}.</p>
+            <p>Imported {count(c.features, 'feature')}, {count(c.documents + c.checklists + (c.flag_documents ?? 0) + (c.extra_documents ?? 0), 'doc')}, {count(c.decisions, 'decision')} and {count(c.flags, 'flag')}.</p>
             {#if pending || c.checklists}
               <p>{[pending && count(pending, 'decision') + (pending === 1 ? ' needs' : ' need') + ' your OK.', c.checklists && count(c.checklists, 'task list') + ' hidden in Docs.'].filter(Boolean).join(' ')}</p>
             {/if}
@@ -229,6 +232,7 @@
             <code>JSON SHA-256 {report.file_sha256}</code>
             <p>Frozen and retired counts can overlap. Tasks become checklist documents.</p>
             {#if report.counts.flag_documents}<p>{report.counts.flag_documents} long {report.counts.flag_documents === 1 ? 'flag keeps its' : 'flags keep their'} full text in a linked doc.</p>{/if}
+            {#if report.counts.changed}<p>{count(report.counts.changed, 'record')} changed to fit Next. Filter by Changed to see how.</p>{/if}
             <div class="row wrap">
               {#each Object.entries(report.skipped) as [key, count]}<span>{count} {key.replaceAll('_', ' ')}</span>{/each}
             </div>

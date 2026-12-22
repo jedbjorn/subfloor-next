@@ -8,7 +8,7 @@ def run(h, url):
     projects = h.request("state")["projects"]
     project = next(p for p in projects if p["id"] == pid)
     other = next(p["id"] for p in projects if p["id"] != pid)
-    h.request(url, {**project, "mode": "team"})
+    h.request(url, {**project, "mode": "small"})
     h.request("preferences", {"theme": "Light", "style": "Light"}, remote=h.USER)
     h.request(url + "/presets", {"role": "REV", "workload": "medium", "provider": "codex",
                                   "model": "standard", "effort": "high"})

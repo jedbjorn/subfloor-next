@@ -93,7 +93,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
     assert.equal(await button('Ask').getAttribute('aria-pressed'), 'true')
   }
   const { name, dev, machine_id, environment_revision, verify } = saved.projects.find(p => p.id === project)
-  assert((await page.request.post(endpoint, { data: { name, dev, mode: 'team', target_id: machine_id, verify, environment_revision } })).ok())
+  assert((await page.request.post(endpoint, { data: { name, dev, mode: 'small', target_id: machine_id, verify, environment_revision } })).ok())
   await page.goto(url + '/?project=' + project + '&tab=sprints')
   await button('Start sprint').click()
   for (const [role, model] of [['DEV', 'gpt-6.10-astra'], ['PLN', 'my-planner-id'], ['REV', 'opus']]) {

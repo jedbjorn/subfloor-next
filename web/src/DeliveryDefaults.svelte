@@ -3,7 +3,7 @@
   import Dialog from './Dialog.svelte'
   import DevSetup from './DevSetup.svelte'
   import { devSetup } from './devSetup.svelte'
-  import { direct, quality, repairLimit, type Policy, type Slot } from './deliveryDefaults'
+  import { direct, quality, repairLimit, unitChoices, type Policy, type Slot } from './deliveryDefaults'
   import { helperChoices, helperLabel, fallbackLabel } from './mixed'
   import { models, workloads } from './models.svelte'
   import { api, ApiError, message } from './api'
@@ -100,15 +100,24 @@
         <label class="row">DEV work units
           <select bind:value={values.sprint.max_units}>
             <option value={1}>Single unit</option>
-            {#each [2,3,4,5] as n}<option value={n}>Up to {n} units</option>{/each}
+            {#each unitChoices as n}<option value={n}>Up to {n} units</option>{/each}
           </select>
         </label>
         {@render checks(values.sprint, 'Team sprint')}
         <button class="link" onclick={() => values.sprint = null}>Reset sprint</button>
       {:else}
         <button class="link" onclick={() => values.sprint = { ...quality }}>Customize sprint</button>
-        <span class="dim">1 DEV unit · Up to 1 repair · Live drive off</span>
+        <span class="dim">1 DEV unit · Automatic repair · Live drive off</span>
       {/if}
+    </section>
+    <section>
+      <label class="row">Ask me after review rounds without approval
+        <select aria-label="Review rounds before asking" value={values.review_rounds ?? 5}
+          onchange={e => values.review_rounds = Number(e.currentTarget.value)}>
+          {#each Array.from({ length: 20 }, (_, i) => i + 1) as n}<option value={n}>{n}</option>{/each}
+        </select>
+      </label>
+      <span class="dim">Then every 3 more. Most work needs 3 or 4 rounds.</span>
     </section>
     {#if needsDrive}
       <DevSetup pause={() => ({ defaults: { original, values } })}/>
@@ -129,15 +138,9 @@
     <Checkbox checked={policy.live_drive} aria-label={name + ' Live drive'}
       title={needsDrive ? 'Set up dev environment for Live drive' : undefined}
       onchange={e => drive(policy, e.currentTarget.checked)}>Live drive</Checkbox>
-    {#if policy.live_drive}
-      <span class="dim">Includes up to {policy.repairs} automatic {policy.repairs === 1 ? 'repair' : 'repairs'}</span>
-    {:else}
-      <select aria-label={name + ' automatic repairs'} bind:value={policy.repairs}>
-        <option value={0}>No repairs</option>
-        <option value={1}>Up to 1 repair</option>
-        <option value={2}>Up to 2 repairs</option>
-      </select>
-    {/if}
+    <Checkbox checked={!!policy.repairs || policy.live_drive} disabled={policy.live_drive}
+      aria-label={name + ' automatic repair'}
+      onchange={e => policy.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
   </div>
 {/snippet}
 

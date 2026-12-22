@@ -2,7 +2,7 @@
 //! fresh, tool-free snapshot. Never bind a server turn to a borrowed project.
 use crate::{
     Api, App, api,
-    auth::{LOCAL, Operator},
+    auth::{LOCAL, LocalConnection, Operator},
     bad, checkin, conflict, connections, denied,
     environments::operations,
     history, jobs, missing, models, research,
@@ -107,7 +107,8 @@ async fn read(
             SELECT r.id,r.conversation_id,q.request_id,r.status,r.progress,r.cancel_requested,
                    r.created_at,r.finished_at,r.prompt,r.answer,r.kind,r.provider,r.model,r.effort,r.skills,r.context_stats,
                    CASE WHEN r.question IS NOT NULL THEN
-                       (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question
+                       (SELECT question FROM check_in WHERE id=r.id AND owner_login=$2) END AS question,
+                   role_message_items(r.id,$2) AS role_messages
             FROM runs r JOIN ops_requests q ON q.run_id=r.id
             JOIN conversations c ON c.id=r.conversation_id
             WHERE c.id=$1 AND c.owner_login=$2 AND c.role='OPS' AND c.project_id IS NULL
@@ -142,6 +143,7 @@ struct Turn {
 async fn submit(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
+    Extension(LocalConnection(loopback)): Extension<LocalConnection>,
     Json(turn): Json<Turn>,
 ) -> Api {
     if login != LOCAL {
@@ -247,11 +249,12 @@ async fn submit(
     .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom)
     .fetch_one(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO ops_requests(request_id,payload_hash,run_id) VALUES($1,sha256($2),$3)",
+        "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,$4)",
     )
     .bind(turn.request_id)
     .bind(payload)
     .bind(id)
+    .bind(loopback)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -259,18 +262,92 @@ async fn submit(
     Ok(Json(json!({"id":id,"conversation_id":cid})))
 }
 
+/// Queue a DevOps turn for a role's message (src/messages.rs), in the
+/// owner's latest DevOps chat or a new one. It is a read-only turn: the
+/// message is not the owner's request.
+pub(crate) async fn wake(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    app: &App,
+    conversation: Option<Uuid>,
+    title: &str,
+    prompt: &str,
+    message: Uuid,
+) -> Result<Uuid> {
+    let saved = sqlx::query_scalar::<_, Option<DbJson<Choice>>>(
+        "SELECT ops_choice FROM operators WHERE login=$1 FOR UPDATE",
+    )
+    .bind(LOCAL)
+    .fetch_one(&mut **tx)
+    .await?;
+    let (cid, choice) = match conversation {
+        Some(cid) => {
+            sqlx::query("UPDATE conversations SET updated_at=now() WHERE id=$1")
+                .bind(cid)
+                .execute(&mut **tx)
+                .await?;
+            let previous = sqlx::query_as::<_, Choice>(
+                "SELECT provider,model,effort FROM runs WHERE conversation_id=$1
+                 ORDER BY created_at DESC,id DESC LIMIT 1",
+            )
+            .bind(cid)
+            .fetch_optional(&mut **tx)
+            .await?;
+            (
+                cid,
+                previous.unwrap_or_else(|| Choice::resolve(app, saved.map(|s| s.0))),
+            )
+        }
+        None => {
+            let cid = sqlx::query_scalar::<_, Uuid>(
+                "INSERT INTO conversations(owner_login,role,title) VALUES($1,'OPS',$2) RETURNING id",
+            )
+            .bind(LOCAL)
+            .bind(title)
+            .fetch_one(&mut **tx)
+            .await?;
+            (cid, Choice::resolve(app, saved.map(|s| s.0)))
+        }
+    };
+    let id = sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO runs(conversation_id,kind,prompt,dev,verify,skills,workload,provider,model,effort,role_message)
+         VALUES($1,'ask',$2,'','',ARRAY['manage-fleet'],'question',$3,$4,$5,$6) RETURNING id",
+    )
+    .bind(cid)
+    .bind(prompt)
+    .bind(&choice.provider)
+    .bind(&choice.model)
+    .bind(&choice.effort)
+    .bind(message)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,false)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(message.as_bytes().as_slice())
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(id)
+}
+
 #[derive(sqlx::FromRow)]
 struct Assignment {
     conversation_id: Uuid,
     prompt: String,
     budget: i32,
+    woken: bool,
     #[sqlx(flatten)]
     lead: Choice,
 }
 
+/// One request may take this many operations before the host stops it.
+const MAX_STEPS: usize = 40;
+
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,o.history_kib*1024 AS budget
+        "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,o.history_kib*1024 AS budget,
+            r.role_message IS NOT NULL AS woken
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN ops_requests q ON q.run_id=r.id JOIN operators o ON o.login=c.owner_login
          WHERE r.id=$1 AND c.role='OPS' AND c.project_id IS NULL AND c.owner_login=$2
@@ -281,35 +358,34 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     if connections::provider_status(app, &a.lead.provider, profile.as_deref()).await != "connected"
     {
         // Keep the original goal available when the owner returns after login.
-        let receipt = operations::Receipt {
-            blocked: true,
-            answer: format!(
-                "No operation ran. Connect {} on this server in Settings → Connections, then ask DevOps to continue here.",
-                a.lead.provider
-            ),
-        };
-        return finish(app, id, receipt).await;
+        let mut ledger = operations::Ledger::default();
+        ledger.stop(&format!(
+            "No operation ran. Connect {} on this server in Settings → Connections, then ask DevOps to continue here.",
+            a.lead.provider
+        ));
+        return finish(app, id, ledger.receipt()).await;
     }
     let (history, mut stats) = history::replay(app, id, a.conversation_id, a.budget).await?;
-    let context = operations::snapshot(app, id).await?;
-    let docs = crate::doc_context::prepare(app, id, "OPS", &a.prompt).await?;
+    // Only the owner's own words select public guide excerpts.
+    let docs = if a.woken {
+        None
+    } else {
+        crate::doc_context::prepare(app, id, "OPS", &a.prompt).await?
+    };
+    // Messages from admins that woke no one, and threads waiting on DevOps.
+    let inbox = crate::messages::inbox(app, id).await?;
+    let label = if a.woken {
+        crate::messages::LABEL
+    } else {
+        "Current operator request:"
+    };
     let mut skills = vec!["manage-fleet".to_owned()];
     if let Some(guide) = &docs {
         guide.record(&mut stats, &mut skills);
     }
-    let prompt = format!(
-        "Subfloor. Role OPS. You are the server owner's DevOps agent. Only the host acts on your final proposal.\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\nCurrent operator request:\n{request}",
-        fleet = include_str!("../skills/manage-fleet/SKILL.md"),
-        guide = jobs::communication(),
-        advice = jobs::SETUP_ADVICE,
-        research = research::tool::guidance("OPS", "ops", &a.lead.provider),
-        question = checkin::GUIDANCE,
-        docs = docs.map(|guide| guide.text).unwrap_or_default(),
-        inventory = context.prompt(),
-        request = a.prompt
-    );
+    let docs = docs.map(|guide| guide.text).unwrap_or_default();
     sqlx::query(
-        "UPDATE runs SET context_stats=$2,skills=$3,progress='Reviewing dev machines and requests'
+        "UPDATE runs SET context_stats=$2,skills=$3,progress='Reviewing the server'
         WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
     )
     .bind(id)
@@ -318,44 +394,144 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     .fetch_one(&app.db)
     .await?;
     app.private_changed(LOCAL);
-    // Keep DevOps isolated from projects, native sessions, delegation and
-    // steering. Codex, Claude Code and OpenCode can request a public guide
-    // or research from the host.
-    let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
-        research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
-    });
-    let job = Job {
-        bot_pr: false,
-        kind: "ops".into(),
-        prompt,
-        profile,
-        provider: a.lead.provider,
-        model: a.lead.model,
-        effort: a.lead.effort,
-        codex: app.cfg.codex.clone(),
-        claude: app.cfg.claude.clone(),
-        timeout: Duration::from_secs(app.cfg.timeout),
-        repo: Default::default(),
-        worktree: Default::default(),
-        session: None,
-        mixed: None,
-        inbox: None,
-        background: None,
-        opencode: None,
-        remote: None,
-        verify: None,
-        named_checks: None,
-        packs: Vec::new(),
-        research: None,
-        lead_research,
-        records: None,
-    };
-    let result = jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await?;
-    if let Err(e) = models::record(app, id, &result.telemetry, "lead", None).await {
-        eprintln!("Failed to record usage for {id}: {e}");
+    // DevOps carries the request to its end: after each operation the host
+    // hands its receipt back for the next step, until the model answers, a
+    // step fails, the owner cancels or the step ceiling is reached.
+    // The existing timeout bounds the whole request, not each step.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(app.cfg.timeout);
+    let mut ledger = operations::Ledger::default();
+    ledger.deadline = Some(deadline);
+    for step in 1..=MAX_STEPS {
+        if step > 1 && !still_running(app, id).await? {
+            break;
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if step > 1 && left.is_zero() {
+            ledger.stop("Stopped at the time limit for one request. Ask DevOps to carry on.");
+            break;
+        }
+        let context = match operations::snapshot(app, id, ledger.taken).await {
+            Ok(context) => context,
+            // A later step keeps the receipts already saved.
+            Err(e) if ledger.taken => {
+                ledger.stop(&e.to_string());
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let progress = if ledger.receipts().is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Done so far for this request (host receipts, step {step} of at most {MAX_STEPS}). Take the next step, or answer when the goal is done or needs a person.\n{}\n",
+                recent(ledger.receipts())
+            )
+        };
+        let prompt = format!(
+            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{label}\n{request}",
+            fleet = include_str!("../skills/manage-fleet/SKILL.md"),
+            guide = jobs::communication(),
+            advice = jobs::SETUP_ADVICE,
+            research = research::tool::guidance("OPS", "ops", &a.lead.provider),
+            question = checkin::GUIDANCE,
+            inventory = context.prompt(),
+            request = a.prompt
+        );
+        if step > 1 {
+            sqlx::query(
+                "UPDATE runs SET progress='Choosing the next step'
+                 WHERE id=$1 AND status='running' AND NOT cancel_requested",
+            )
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+            app.private_changed(LOCAL);
+        }
+        // Keep DevOps isolated from projects, native sessions, delegation and
+        // steering. Codex, Claude Code and OpenCode can request a public guide
+        // or research from the host.
+        let lead_research = research::tool::eligible("OPS", "ops", &a.lead.provider).then(|| {
+            research::tool::Grant::new(app, LOCAL, id, a.conversation_id, None, &a.lead.provider)
+        });
+        let job = Job {
+            bot_pr: false,
+            kind: "ops".into(),
+            prompt,
+            profile: profile.clone(),
+            provider: a.lead.provider.clone(),
+            model: a.lead.model.clone(),
+            effort: a.lead.effort.clone(),
+            codex: app.cfg.codex.clone(),
+            claude: app.cfg.claude.clone(),
+            timeout: left,
+            repo: Default::default(),
+            worktree: Default::default(),
+            session: None,
+            mixed: None,
+            inbox: None,
+            background: None,
+            opencode: None,
+            remote: None,
+            verify: None,
+            named_checks: None,
+            packs: Vec::new(),
+            research: None,
+            lead_research,
+            records: None,
+        };
+        let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {
+            Ok(result) => result,
+            // A later step's failure keeps the receipts already saved.
+            Err(e) if ledger.taken => {
+                ledger.stop(&format!("The model stopped before the next step: {e}"));
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        if let Err(e) = models::record_more(app, id, &result.telemetry).await {
+            eprintln!("Failed to record usage for {id}: {e}");
+        }
+        match operations::step(app, context, &result.answer, stop.clone(), &mut ledger).await? {
+            operations::Next::Applied if step == MAX_STEPS => ledger.stop(&format!(
+                "Stopped after {MAX_STEPS} operations, the most one request runs. Ask DevOps to carry on."
+            )),
+            operations::Next::Applied => {}
+            operations::Next::Answered | operations::Next::Stopped => break,
+        }
     }
-    let receipt = operations::apply(app, context, &result.answer, stop).await?;
+    let receipt = ledger.receipt();
+    // A woken DevOps turn that did not write on its thread answers it.
+    if a.woken && !receipt.blocked && checkin::question(&receipt.answer).is_none() {
+        let written: Vec<Uuid> =
+            sqlx::query_scalar("SELECT thread_id FROM role_messages WHERE from_run=$1")
+                .bind(id)
+                .fetch_all(&app.db)
+                .await?;
+        if let Ok(sender) = crate::messages::Sender::load(&app.db, id).await {
+            crate::messages::reply_done(app, &sender, &receipt.answer, &written).await;
+            crate::messages::wake_soon(app);
+        }
+    }
     finish(app, id, receipt).await
+}
+
+/// The latest receipts of a long request, within a bounded prompt.
+fn recent(receipts: &str) -> String {
+    const KEEP: usize = 48 * 1024;
+    if receipts.len() <= KEEP {
+        return receipts.to_owned();
+    }
+    let start = receipts.ceil_char_boundary(receipts.len() - KEEP);
+    format!("[Earlier receipts omitted]\n{}", &receipts[start..])
+}
+
+async fn still_running(app: &App, id: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, bool>(
+        "SELECT status='running' AND NOT cancel_requested FROM runs WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await?)
 }
 
 async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()> {
@@ -372,6 +548,8 @@ async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()>
         status=CASE WHEN cancel_requested THEN 'cancelled' ELSE $2 END,
         progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $3 END,
         answer=CASE WHEN cancel_requested THEN answer ELSE $4 END,
+        context_stats=CASE WHEN cancel_requested THEN context_stats
+            ELSE context_stats||jsonb_build_object('receipt',$6::int) END,
         question=CASE WHEN NOT cancel_requested THEN $5 END
         WHERE id=$1 AND status='running'",
     )
@@ -380,6 +558,7 @@ async fn finish(app: &App, id: Uuid, receipt: operations::Receipt) -> Result<()>
     .bind(progress)
     .bind(receipt.answer)
     .bind(question)
+    .bind(receipt.receipts as i32)
     .execute(&app.db)
     .await?;
     Ok(())

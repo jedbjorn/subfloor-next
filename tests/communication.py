@@ -29,7 +29,7 @@ def exercise(h, project, fresh):
     api, wait = h.request, h.wait_for
     path = "projects/" + project["id"]
     runs = path + "/runs"
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
 
     def prompts():
         return [json.loads(line) for line in (h.fixture_home / "prompts").read_text().splitlines()]
@@ -45,6 +45,8 @@ def exercise(h, project, fresh):
             "their language", "spec's exact title", "linked feature number and title",
             "even if proof expires", "remains unverified", "smallest next step",
         ))
+        assert "Message another role only when it must act or needs to know" in text
+        assert "No thanks, acknowledgements or confirmations, no message on close" in text
         assert ("descriptive Markdown links" in text) == chat
         if chat:
             assert "fenced code for commands" in text and "small tables" in text
@@ -86,6 +88,10 @@ def exercise(h, project, fresh):
         header = next(line for line in text.splitlines() if line.startswith("Project links ("))
         assert header.endswith(f"{feature_link} ?tab=docs&doc={sibling} {spec_link}")
         assert cards[0] not in text and detached not in text
+        # An Ask may send a role message along the chain, and says to whom.
+        assert text.count("```subfloor-message") == 1 and "The host checks who may receive it." in text
+        assert ("You can write to DevOps, and DEV only after the operator allows it." in text) == (role == "ADM")
+        assert ("You can write to ADM in this project." in text) == (role != "ADM")
         assert not first["worktree"] and not first.get("question") and not first["delivery"]
         follow = turn("What should pass?", conversation_id=first["conversation_id"])
         assert follow["context_stats"]["resumed"]
@@ -112,6 +118,7 @@ def exercise(h, project, fresh):
     review(document, 2)
     text = prompts()[-1]
     fresh_prompt(text, "REV", chat=True)
+    assert "subfloor-message" not in text
     assert all(term in text for term in (label, feature_link, spec_link, "Include negative amounts.",
                f"Spec #{saved['number']} · Sum both inputs (revision 2)"))
     assert text.count(spec_link) == 1 and sibling not in text and "Give advice only" in text
@@ -132,6 +139,7 @@ def exercise(h, project, fresh):
     labels = {f["id"]: f["title"] for f in json.loads(snapshot)["features"]}
     assert labels == {uid: f"#{numbers[uid]} {title}" for uid in cards}
     assert not split["skills"] and spec_link not in text and "Do not use tools" in text
+    assert "subfloor-message" not in text
     print("✓ Private and detached specs, Markdown procedure and numbered read-only stream snapshot", flush=True)
 
     # Keep one assignment intact through planning, investigation, two edits,
@@ -152,6 +160,9 @@ def exercise(h, project, fresh):
         assert text.count(docs_url("help/delivery.html#split-a-larger-build-into-work-units")) == 1
     assert "Subfloor. Role" not in delta and "lead with the answer" not in delta
     assert "Read-only report" in report and "One authorized repair" in repair
+    # Sprint steps, spec reviews and stream splits answer the host, not another role.
+    assert not any("subfloor-message" in text for text in (plan, report, edit, delta, review1, repair, review2,
+                                                           conclusion))
     assert "plain text in summary" in conclusion
     for text in (plan, review1, review2, conclusion):
         assert "Question for you:" not in text and "Return one JSON object" in text
@@ -204,7 +215,10 @@ def exercise(h, project, fresh):
         fresh_prompt(text, role)
         assert guide in text
         assert "Begin advice with a plain sentence" in text and "one whole JSON object" in text
-        assert advice["answer"] == "Advice only · no operations ran\n\n" + answer
+        # Owner DevOps writes to admins with a typed operation; setup turns send no block.
+        assert "subfloor-message" not in text
+        assert ("- message(to, kind, body): write to the ADM of project to." in text) == (role == "OPS")
+        assert advice["answer"] == answer and advice["context_stats"]["receipt"] == 0
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{advice['id']}'") == "f"
         result = setup(check, conversation_id=advice["conversation_id"])
         again = prompts()[-1]

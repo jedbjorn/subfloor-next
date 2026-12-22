@@ -4,7 +4,7 @@
   import { workspace as ws } from './workspace.svelte'
   import { reference } from './references'
   import { matches } from './search'
-  import type { Entry, Report } from './legacy'
+  import { describeChange, type Entry, type Report } from './legacy'
   import { Button, Card, Checkbox } from './lib/ui'
 
   let { report }: { report: Report } = $props()
@@ -28,10 +28,11 @@
   const batch = 30
   let limit = $state(batch)
   let rows = $derived(report.items.filter(i => i.kind === selected))
-  let statuses = $derived([...new Set(rows.flatMap(i => i.retired && i.frozen ? ['retired', 'frozen'] : [i.status]))])
+  let statuses = $derived([...new Set(rows.flatMap(i => i.retired && i.frozen ? ['retired', 'frozen'] : [i.status])),
+    ...rows.some(i => i.changes?.length) ? ['changed'] : []])
   let number = $derived(/^#\d+$/.test(query.trim()) ? Number(query.trim().slice(1)) : undefined)
   let results = $derived(rows.filter(i =>
-    (!status || i.status === status || status === 'frozen' && i.frozen) &&
+    (!status || i.status === status || status === 'frozen' && i.frozen || status === 'changed' && !!i.changes?.length) &&
     (number !== undefined ? i.source_id === number || i.next?.number === number
       : !query.trim() || matches(query, original(i), target(i), i.text, i.id ?? undefined))))
   function select(kind: Entry['kind']) {
@@ -119,6 +120,7 @@
         <strong><bdi>{original(item)}</bdi></strong>
         {#if item.text && item.text !== item.title}<p>{item.text}</p>{/if}
         {#if references}<small class="dim">{references}</small>{/if}
+        {#if item.changes?.length}<small class="warn">{item.changes.map(describeChange).join(' · ')}</small>{/if}
         {#if canOpen}
           <button class="link" onclick={() => open(item)}>
             <bdi>{destination ?? 'Open in Next · ' + original(item)}</bdi><ArrowUpRight size={14}/>

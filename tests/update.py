@@ -38,6 +38,9 @@ USER = "operator@example.test"
 HOST = "subfloor.example.ts.net"
 VERSION = re.search(r"^SF_VERSION=(.+)$", (ROOT / "scripts/env").read_text(), re.M)[1]
 REPO = re.search(r'^repository = "https://github.com/([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
+# The newest migration in this checkout, and the probe an update adds after it.
+LAST = max(int(m.name[:4]) for m in (ROOT / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
+PROBE = LAST + 1
 ARCH = os.uname().machine
 
 
@@ -304,7 +307,7 @@ def clone_suite(scratch, port):
         # The fix and a migration; the update waits for running work, then goes through.
         def probe(p):
             subprocess.run([*GIT, "-C", str(p), "revert", "--no-edit", "HEAD"], check=True, stdout=subprocess.DEVNULL)
-            (p / "migrations/0064_update_probe.sql").write_text("CREATE TABLE update_probe (id integer);\n")
+            (p / f"migrations/{PROBE:04d}_update_probe.sql").write_text("CREATE TABLE update_probe (id integer);\n")
             main = p / "src/main.rs"
             main.write_text(main.read_text() + "// Update probe: the migration above is embedded.\n")
         new = push(pusher, "Add an update probe migration", probe)
@@ -327,7 +330,7 @@ def clone_suite(scratch, port):
         after = install.update_state()
         assert after["running"]["revision"] == new and after["running"]["kind"] == "clone", after
         assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
-        assert migrations(install) == 64 and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
+        assert migrations(install) == PROBE and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
         install.intact(project, decision)
         paired(install)
         environ = Path(f"/proc/{install.pid()}/environ").read_bytes().split(b"\0")
@@ -528,7 +531,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         code, lines = install.run("update", "--yes", "--to", PRE2, timeout=300)
         assert code == 7 and last(lines) == f"Issue: The new version did not start, so the update was undone: {VERSION} is running again.", lines
         assert install.update_state()["running"]["version"] == VERSION and install.run("status")[0] == 0
-        assert install.sql("SELECT to_regclass('update_damage') IS NULL") == "t" and migrations(install) == 63
+        assert install.sql("SELECT to_regclass('update_damage') IS NULL") == "t" and migrations(install) == LAST
         assert (root / "VERSION").read_text() == VERSION + "\n"
         assert [p.name for p in apps.iterdir()] == [root.name]
         install.intact(project, decision)
@@ -566,7 +569,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
         after = install.update_state()
         assert after["running"]["version"] == PRE and after["outcome"] is None, after
         assert install.pid() != server and (install.state / "proxy-port").read_text() == proxy
-        assert migrations(install) == 64 and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
+        assert migrations(install) == PROBE and install.sql("SELECT to_regclass('update_probe') IS NOT NULL") == "t"
         install.intact(project, decision)
         paired(install)
         assert (root / "VERSION").read_text() == PRE + "\n"

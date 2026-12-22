@@ -44,12 +44,15 @@ impl Policy {
     fn validate(&self, sprint: bool) -> Api<()> {
         crate::delivery::repair_limit(Some(self.repairs), self.live_drive)?;
         if !self.review && (self.repairs > 0 || self.live_drive) {
-            return Err(bad("Choose Quality for Live drive or up to two repairs."));
+            return Err(bad("Choose Quality for Live drive or automatic repair."));
         }
         if sprint {
-            if !self.review || !(1..=5).contains(&self.max_units) || !self.helpers.is_empty() {
+            if !self.review
+                || !(1..=crate::delivery::MAX_UNITS).contains(&self.max_units)
+                || !self.helpers.is_empty()
+            {
                 return Err(bad(
-                    "Save a planned, reviewed sprint with one to five DEV units and no mixed helpers.",
+                    "Save a planned, reviewed sprint with one to ten DEV units and no mixed helpers.",
                 ));
             }
         } else if self.max_units != 1
@@ -80,7 +83,7 @@ impl Policy {
     }
 }
 
-#[derive(Default, Deserialize, Serialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Policies {
     quick: Policy,
@@ -88,6 +91,21 @@ struct Policies {
     big: Policy,
     #[serde(deserialize_with = "Option::deserialize")]
     sprint: Option<Policy>,
+    /// Review rounds without approval before you are asked to continue.
+    #[serde(default = "crate::delivery::escalation::review_rounds")]
+    review_rounds: u8,
+}
+
+impl Default for Policies {
+    fn default() -> Self {
+        Self {
+            quick: Policy::default(),
+            medium: Policy::default(),
+            big: Policy::default(),
+            sprint: None,
+            review_rounds: crate::delivery::escalation::REVIEW_ROUNDS,
+        }
+    }
 }
 
 impl Policies {
@@ -173,6 +191,9 @@ pub(crate) async fn save(
         ));
     }
     let next = &edit.defaults.policies;
+    if !(1..=20).contains(&next.review_rounds) {
+        return Err(bad("Ask after 1 to 20 review rounds."));
+    }
     if let Some(policy) = &next.sprint {
         policy.validate(true)?;
     }
@@ -279,7 +300,7 @@ impl Launch {
                     || view.timeout_seconds != app.cfg.timeout
                 {
                     return Err(conflict(
-                        "Your project, account or time limit changed. Review the current choices.",
+                        "Your project, account or step limit changed. Review the current choices.",
                     ));
                 }
                 if turn.conversation_id.is_some() != view.from_run.is_some()

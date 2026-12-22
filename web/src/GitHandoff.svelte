@@ -7,6 +7,7 @@
   import { featureLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import CheckReceipts from './CheckReceipts.svelte'
+  import OpenPR from './OpenPR.svelte'
 
   let { run, round, canCheck, linked }: { run: Run; round: DeliveryRound; canCheck: boolean; linked: boolean } = $props()
   let tab = $derived<'local' | 'github' | 'integration'>(linked ? 'integration' : 'local')
@@ -53,8 +54,8 @@
     {#if run.feature_ref || run.feature_id}<span class="small dim">{featureLabel(run.feature_ref)}</span>{/if}
   </div>
   <Segmented label="Git handoff options" fill>
-    <button aria-pressed={tab === 'local'} onclick={() => tab = 'local'}>Local branch</button>
-    <button aria-pressed={tab === 'github'} onclick={() => tab = 'github'}>GitHub PR</button>
+    <button aria-pressed={tab === 'local'} onclick={() => tab = 'local'}>Pull request</button>
+    <button aria-pressed={tab === 'github'} onclick={() => tab = 'github'}>Existing PR</button>
     {#if canCheck}
       <button aria-pressed={tab === 'integration'} onclick={() => tab = 'integration'}>Integration</button>
     {/if}
@@ -76,34 +77,34 @@
       <p class="alert" role="alert">Couldn’t open PR details. Reload this page to try again.</p>
     {/await}
   {:else}
+    <OpenPR runId={run.id} {round} rounds={run.delivery?.rounds.length}/>
     <section>
-      <div class="row wrap">
-        <h3 class="grow"><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
-        <Button variant="primary" class="bundle" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</Button>
-      </div>
-      <p>Keep the bundle private. Import into a clone with the parent commit.</p>
-      {#if run.worktree_may_be_newer}<p class="warn">This bundle excludes later worktree edits.</p>{/if}
+      <h3><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
       {#if changedDev(run, ws.project!)}<p class="warn">Dev target changed. Verify on the current target.</p>{/if}
       <dl>
         <dt>Approved tree</dt><dd><code>{round.tree}</code></dd>
         <dt>Parent commit</dt><dd><code>{round.base}</code></dd>
       </dl>
+      {#if round.checks?.length}
+        <h3>Dev checks · {run.dev} · Environment {run.environment_revision}</h3>
+        <CheckReceipts checks={round.checks}/>
+      {/if}
+    </section>
+    <section class="other">
+      <div class="row wrap">
+        <h3 class="grow dim">Other ways</h3>
+        <Button class="bundle" href={'/api/runs/' + run.id + '/bundle'} download><Download size={15}/> Download bundle</Button>
+      </div>
+      <p>Keep the bundle private. Import into a clone with the parent commit.</p>
+      {#if run.worktree_may_be_newer}<p class="warn">This bundle excludes later worktree edits.</p>{/if}
       <div>
         <button class="link" onclick={() => copy('download', download)}>
           <Copy size={14}/><span aria-live="polite">{copied === 'download' ? 'Copied' : 'Copy server download command'}</span>
         </button>
         {#if failed === 'download'}<pre><code>{download}</code></pre>{/if}
       </div>
-      {#if round.checks?.length}
-        <h3>Dev checks · {run.dev} · Environment {run.environment_revision}</h3>
-        <CheckReceipts checks={round.checks}/>
-      {/if}
-    </section>
-    <section>
       {@render commands('Create a local branch', 'import', create)}
       <p>Set <code>file</code> to the download path.</p>
-    </section>
-    <section>
       {@render commands('Compare tree, parent and HEAD', 'comparison', compare)}
     </section>
   {/if}
@@ -111,6 +112,7 @@
 
 <style>
   .panel, section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+  .other { border-top: 1px solid var(--line); padding-top: 14px }
   .panel { gap: 18px; font-size: 13px; overflow-wrap: anywhere; color: var(--soft) }
   h3.grow { min-width: max-content }
   dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 4px 0 0 }

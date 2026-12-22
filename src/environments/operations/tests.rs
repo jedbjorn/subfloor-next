@@ -154,3 +154,81 @@ fn reject_invalid_proposals_before_registration_or_pairing() {
         );
     }
 }
+
+#[test]
+fn server_operations_take_only_a_folder_or_a_handle() {
+    for op in [
+        json!({"action":"find_v1","folder":"~/Repos"}),
+        json!({"action":"add_project","folder":"~/Repos/app"}),
+        json!({"action":"export_v1","project":"p1"}),
+        json!({"action":"check_export","project":"p1"}),
+        json!({"action":"preview_import","project":"p1"}),
+        json!({"action":"import_v1","project":"p1"}),
+        json!({"action":"import_v1","project":"p1","accept_flagged":true}),
+        json!({"action":"undo_import","project":"p1"}),
+        json!({"action":"onboard_v1","folder":"~/Repos/app"}),
+    ] {
+        let parsed = action(op.clone());
+        // Server DevOps only: never a project ADM chat or another member.
+        assert!(parsed.allowed(false, true), "{op}");
+        assert!(!parsed.allowed(true, true) && !parsed.allowed(false, false));
+    }
+    for malformed in [
+        r#"{"action":"export_v1","project":"p1","program":"/bin/sh"}"#,
+        r#"{"action":"export_v1","project":"p1","args":["--output","/tmp/x"]}"#,
+        r#"{"action":"find_v1","folder":"~/Repos","command":"ls"}"#,
+        r#"{"action":"find_v1"}"#,
+        r#"{"action":"import_v1","project":"p1","activate":true}"#,
+        r#"{"action":"import_v1","project":"p1","token":"forged"}"#,
+        r#"{"action":"onboard_v1","folder":["~/a","~/b"]}"#,
+        r#"{"action":"run","program":"subfloor-v1-export"}"#,
+    ] {
+        assert!(parse(malformed).is_err(), "{malformed}");
+    }
+}
+
+#[test]
+fn fleet_operations_take_only_handles_listed_names_and_fixed_words() {
+    for op in [
+        json!({"action":"add_device","device":"d1"}),
+        json!({"action":"rename_machine","target":"m2","name":"Builder"}),
+        json!({"action":"forget_machine","target":"m2"}),
+        json!({"action":"register_box","target":"m2"}),
+        json!({"action":"list_vms"}),
+        json!({"action":"adopt_box","target":"m2","vm":"testbox1","snapshot":"clean"}),
+        json!({"action":"test_box","target":"m2","do":"reset"}),
+        json!({"action":"test_box","target":"m2","do":"restart"}),
+        json!({"action":"pin_addon","addon":"a1"}),
+        json!({"action":"server_update","do":"schedule"}),
+        json!({"action":"cli_update","cli":"codex","do":"check"}),
+        json!({"action":"audit"}),
+        json!({"action":"audit","parts":["keys","access"]}),
+        json!({"action":"cancel_work","work":"w1"}),
+        json!({"action":"read_repo","project":"p1"}),
+    ] {
+        let parsed = action(op.clone());
+        assert!(parsed.allowed(false, true), "{op}");
+        assert!(!parsed.allowed(true, true) && !parsed.allowed(false, false));
+    }
+    for malformed in [
+        r#"{"action":"test_box","target":"m2","do":"create"}"#,
+        r#"{"action":"test_box","target":"m2","do":"snapshot"}"#,
+        r#"{"action":"test_box","target":"m2","do":"reset","snapshot":"clean"}"#,
+        r#"{"action":"adopt_box","target":"m2","vm":"testbox1"}"#,
+        r#"{"action":"adopt_box","target":"m2","vm":"testbox1","snapshot":"clean","uri":"qemu+ssh://elsewhere/system"}"#,
+        r#"{"action":"add_device","device":"d1","address":"elsewhere.example.test"}"#,
+        r#"{"action":"register_box","target":"m2","account":"root"}"#,
+        r#"{"action":"pin_addon","addon":"a1","version":"9.9.9"}"#,
+        r#"{"action":"server_update","do":"update"}"#,
+        r#"{"action":"cli_update","cli":"codex","do":"update","command":"curl"}"#,
+        r#"{"action":"audit","parts":["files"]}"#,
+        r#"{"action":"audit","path":"/etc"}"#,
+        r#"{"action":"read_repo","project":"p1","args":["show","HEAD:secrets"]}"#,
+        r#"{"action":"read_repo","folder":"~/Repos/app"}"#,
+        r#"{"action":"cancel_work","run":"00000000-0000-0000-0000-000000000000"}"#,
+        r#"{"action":"install_package","name":"nginx"}"#,
+        r#"{"action":"create_vm","name":"new"}"#,
+    ] {
+        assert!(parse(malformed).is_err(), "{malformed}");
+    }
+}

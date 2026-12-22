@@ -24,6 +24,11 @@ WITH selected AS MATERIALIZED (
             SELECT FROM runs later WHERE later.conversation_id=r.conversation_id
               AND (later.created_at,later.id)>(r.created_at,r.id) AND later.worktree=r.worktree
               AND later.kind IN ('build','sprint'))) AS worktree_may_be_newer,
+        -- Unfinished reviewed work keeps its launch scope. Say when a spec of
+        -- its feature changed since, without ever changing what it works to.
+        (r.delivery IS NOT NULL AND r.feature_id IS NOT NULL AND r.status IN ('queued','running','blocked')
+            AND EXISTS (SELECT FROM documents d WHERE d.project_id=$2 AND d.feature_id=r.feature_id
+                AND d.kind='spec' AND NOT d.frozen AND d.updated_at>r.created_at)) AS spec_changed,
         CASE WHEN r.delivery IS NULL THEN NULL
              WHEN $4 IS NOT NULL THEN ((r.delivery - 'decisions' - 'decision_ids') #- '{plan,spec}' #- '{plan,reason}' #- '{conclusion,summary}')
                 || jsonb_build_object('units',coalesce((
@@ -42,7 +47,7 @@ WITH selected AS MATERIALIZED (
                       THEN substr(r.feature_context,strpos(r.feature_context,E'\n')+1)
                       ELSE coalesce(r.feature_context,'') END || coalesce(r.delivery->>'decisions','')) END AS delivery,
         CASE WHEN $4 IS NOT NULL THEN left(r.prompt,800) ELSE r.prompt END AS prompt,
-        r.input_open,r.live_message,r.lead_policy,r.route_reason,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
+        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',i.id,'body',i.body,'status',i.status,
                 'stage',i.stage,'round',i.round,'unit',i.unit,'provider',CASE
@@ -98,7 +103,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
  SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
           'number',w.number,'title',w.title,'detail',w.detail,'role',w.role) ORDER BY w.id)
  FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
-)))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
+),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
+))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
  'delivery_documents',(
     SELECT jsonb_build_object(
         'spec',jsonb_build_object('id',s.id,'number',sn.number,'title',s.title,'revision',s.revision),

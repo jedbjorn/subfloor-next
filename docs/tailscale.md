@@ -149,13 +149,13 @@ Host dev-builder
 
 ### What the agents can take over
 
-Tell DevOps “Enroll Builder and check it.” For a manually installed runner, use the machine ID it returns to pair the account once. After a missing prerequisite is in place, continue in the same chat. For an owner working inside a project, ADM can handle enrollment as part of the project setup goal.
+Tell DevOps “Enroll Builder and check it.” It registers, pairs and checks the machine itself. A manually installed runner on Windows or macOS needs one person step: pair the account with the command in the receipt. Then tell DevOps you're ready and it picks up the goal. For an owner working inside a project, ADM can handle enrollment as part of the project setup goal.
 
 Tell ADM “Use Builder for this project, enable PostgreSQL and prove the test suite.” Check the receipt for the machine, commit, completed checks and active target. A failed baseline leaves the previous active dev settings in place. Use the same display name for another project with its own checks and add-ons.
 
 ### Upgrading an installed runner
 
-Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at `~/.config/subfloor-next/bin/subfloor-dev-runner` on the dev account with the new trusted file, mode `0700`. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable.
+Automatic Linux installation pins the bundled executable. If a later server release changes the runner, pause the machine, allow accepted work to finish and review the new distribution. As the owner, replace the existing private runner at `~/.config/subfloor-next/bin/subfloor-dev-runner` on the dev account with the new trusted file, mode `0700`. Preserve its machine pairing. Resume, check the machine and rerun setup. The enrollment action never overwrites a different executable. Until then, checks on that machine say the runner differs from this server's. A runner you put on PATH yourself is never replaced either: an old one keeps its own 15-minute limit per check, and the machine card says so. Replace it the same way.
 
 ## 4. Pair the dev runner
 

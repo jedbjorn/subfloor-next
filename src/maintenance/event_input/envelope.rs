@@ -33,7 +33,10 @@ impl Envelope {
         let hex = self.signature.strip_prefix("sha256=")?;
         if delivery.is_nil()
             || delivery.to_string() != self.delivery
-            || !matches!(self.event.as_str(), "dependabot_alert" | "pull_request")
+            || !matches!(
+                self.event.as_str(),
+                "dependabot_alert" | "pull_request" | "check_run" | "check_suite" | "status"
+            )
             || hex.len() != 64
             || !hex
                 .bytes()

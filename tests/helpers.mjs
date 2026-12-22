@@ -216,7 +216,7 @@ try {
   await authorize(/Quick fix/, /Medium feature/)
   await button('Review and Live drive').click()
   await page.getByLabel('Independent review with REV').check()
-  await page.getByLabel('Automatic repairs').selectOption({label:'Up to 2 repairs'})
+  await page.getByRole('checkbox', { name: 'Automatic repair' }).check()
   await page.getByText(/Plus up to 5 helper requests/).waitFor()
   await button('Apply options').click()
   await shot('composer')
@@ -228,7 +228,8 @@ try {
   assert.match(text, /DEV · Quick fix.*DEV · Medium feature.*Repair 1 · Quick fix.*Repair 1 · Medium feature.*Repair 2 · Quick fix/s)
   assert.match(text, /Input 23 · Output 11/)
   assert.equal((text.match(/Complete/g) ?? []).length,5)
-  assert.equal(posts.at(-1).repairs,2)
+  // Automatic repair is on or off; rounds continue until review passes.
+  assert.equal(posts.at(-1).repairs,1)
   assert.equal(posts.at(-1).mixed_helpers.length,2)
   await ticket.scrollIntoViewIfNeeded()
   await shot('receipt')

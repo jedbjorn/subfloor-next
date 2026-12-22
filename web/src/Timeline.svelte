@@ -4,9 +4,10 @@
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
   import { now } from './clock.svelte'
-  import { prerequisites, timeLimit } from './delivery'
+  import { prerequisites, stepLead } from './delivery'
+  import { describeLead } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { beyondLimit, clockRange, duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, runLimit, stepTime, type Timing } from './timing'
+  import { duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, stepTime, type Timing } from './timing'
   import Progress from './Progress.svelte'
 
   let { run, timing, inspect }: { run: Run; timing: Timing; inspect: (id: number) => void } = $props()
@@ -15,7 +16,6 @@
   let expanded = $state(untrack(() => activeRun))
   let current = $derived(activeRun && !ws.stale && expanded ? now() : null)
   let wait = $derived(liveWait(timing, current))
-  let limit = $derived(runLimit(run, ws.data!.timeout_seconds))
   let queueEnd = $derived(timing.started_ms ?? (run.status === 'queued' ? current : null))
   let done = $derived(timing.steps.filter(s => s.state === 'done').length)
   const names = { initial: 'History · From start', planner: 'PLN · After planning', refined: 'History · From this step' }
@@ -27,7 +27,7 @@
   <summary>
     <strong>Timeline</strong>
     <span class="dim">
-      · {live ? phase(live, run.delivery?.units) : run.status === 'queued' ? 'Queued' : done + ' of ' + timing.steps.length + ' steps'}
+      · {live ? phase(live, run.delivery?.units) : run.status === 'queued' ? timing.held ?? 'Queued' : done + ' of ' + timing.steps.length + ' steps'}
       {#if run.delivery?.units?.length} · {run.delivery.units.length} work units{/if}
       {#if timing.started_ms !== null && timing.ended_ms !== null && !timing.interrupted}
         · {interval(timing.started_ms, timing.ended_ms, timing.wait_ms)} {timing.wait_ms ? 'AI time' : 'execution'}
@@ -36,7 +36,7 @@
     </span>
   </summary>
   {#if expanded}
-    <Progress {timing} {limit} units={run.delivery?.units} status={run.status} followup={!!run.job_parent} stopping={run.cancel_requested}
+    <Progress {timing} units={run.delivery?.units} status={run.status} followup={!!run.job_parent} stopping={run.cancel_requested}
       waiting={ws.questionRun === run.id}/>
     <div class="history">
       <ol aria-label="Delivery timeline">
@@ -54,14 +54,19 @@
             {:else}
               <time>—</time>
             {/if}
-            {const label = $derived(phase(step, run.delivery?.units) + (step.state === 'active' ? ' · Active' : step.state === 'stopped' ? ' · Stopped' : ''))}
+            {const label = $derived(phase(step, run.delivery?.units) + (step.state === 'active' ? ' · Active'
+              : step.state === 'stopped' ? ' · Stopped' : step.state === 'paused' ? ' · Paused' : ''))}
+            {const ran = $derived(step.state !== 'pending' && step.state !== 'skipped' ? stepLead(step, run.delivery) : undefined)}
             {#if unit}
               <button onclick={() => inspect(unit.id)} aria-haspopup="dialog">
                 <span class="title">{label}</span>
                 {#if unit.requires.length}<span class="dim">{prerequisites(unit, run.delivery?.units)}</span>{/if}
+                {#if ran}<span class="dim model">{describeLead(ran.lead)}{#if ran.why} · <b>{ran.why}</b>{/if}</span>{/if}
               </button>
             {:else}
-              <span>{label}</span>
+              <span class="step">{label}
+                {#if ran}<span class="dim model">{describeLead(ran.lead)}{#if ran.why} · <b>{ran.why}</b>{/if}</span>{/if}
+              </span>
             {/if}
             <span>{step.state === 'skipped' ? 'Skipped' : step.state === 'pending' ? (activeRun ? 'Pending' : '—') : interval(step.started_ms, step.ended_ms ?? (step.state === 'active' ? current : null), waitMs)}
               {#if waitMs}<br/><span class="dim">+ {duration(waitMs / 1000)} wait</span>{/if}
@@ -71,9 +76,6 @@
       </ol>
       <div class="forecasts">
         <h4>AI execution time</h4>
-        {#if limit && current}
-          <p>Run limit · {timeLimit(limit.seconds)} from start · Around {clockRange(current, limit.at_ms)}</p>
-        {/if}
         {#each sources as source}
           {const forecast = $derived(timing[source])}
           {#if forecast}
@@ -83,9 +85,7 @@
               {#if forecast.result && forecast.actual_seconds !== null}
                 <span>{duration(forecast.actual_seconds)} actual · <b><Status state={forecastStates[forecast.result]} label={labels[forecast.result]} size="dense" written/></b></span>
               {:else if run.status === 'running' && current && !run.cancel_requested && !timing.interrupted}
-                {const overlap = $derived(beyondLimit(forecast, limit, wait.extra))}
                 {#if exceeded(forecast, current, wait.extra)}<Status state="warning" label="Past estimate" size="dense" written/>{/if}
-                {#if overlap}<span><Status state="warning" label={(overlap === 'all' ? 'Entire window' : 'Part of window') + ' exceeds run limit'} size="dense" written/></span>{/if}
               {/if}
               {#if forecast.wait_ms || wait.paused || wait.extra}
                 <span>Original finish {originalWindow(forecast, current ?? forecast.at_ms)} · {duration(((forecast.wait_ms ?? 0) + wait.extra) / 1000)} wait</span>
@@ -122,6 +122,11 @@
   li.cancelled::before { background: var(--settled); border-color: var(--settled) }
   li.active { color: var(--accent); font-weight: 600 }
   li.active::before { border-color: var(--accent); box-shadow: 0 0 0 3px var(--selection) }
+  /* Paused at a usage limit: waiting on the operator, not stopped. */
+  li.paused::before { background: var(--amber-fill); border-color: var(--amber-rim) }
+  .step { display: grid }
+  .model { display: block; font-size: 11.5px; font-weight: 400 }
+  .model b { font-weight: 600 }
   time { color: var(--dim); font-size: 11.5px }
   li.pending, li.skipped { color: var(--dim) }
   li button { display: grid; justify-content: stretch; gap: 1px; text-align: left; font-weight: inherit }

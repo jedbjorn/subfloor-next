@@ -4,7 +4,7 @@
   import Check from '@lucide/svelte/icons/check'
   import ListChecks from '@lucide/svelte/icons/list-checks'
   import Pencil from '@lucide/svelte/icons/pencil'
-  import { api, ApiError, message, roles, type Role } from './api'
+  import { api, ApiError, message, allRoles, roles, type Role } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
   import { codexEfforts, codexFamily } from './leadChoices'
@@ -124,7 +124,7 @@
     <p class="page-note">Choose your leads for <strong>{ws.project!.name}</strong>. Existing chats keep their lead.</p>
     <PresetChoices selected={workload} {choose}/>
     <Card class="roles">
-      {#each roles('team') as role}
+      {#each allRoles as role}
         {const lead = $derived(models.resolve(role, { workload }))}
         {const preset = $derived(models.preset(role, workload))}
         <div class="role">

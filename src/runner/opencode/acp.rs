@@ -176,6 +176,16 @@ pub(super) async fn connect(
     Ok(sid)
 }
 
+/// The provider kept rate limiting after OpenCode's own retries: a limit,
+/// not a failure.
+pub(super) fn rate_limited(frame: &Value, id: u64) -> bool {
+    frame["jsonrpc"] == "2.0"
+        && frame["id"] == id
+        && frame.get("method").is_none()
+        && frame["error"]["code"] == -32603
+        && frame["error"]["data"]["errorName"] == "provider.rate-limit"
+}
+
 /// Fixed operator messages for the few OpenCode failures observed in real
 /// 2.6.3 runs, keyed on (JSON-RPC code, `data.errorName`, `data.status`).
 /// Only values from our own configuration are interpolated. Provider and
@@ -410,11 +420,7 @@ mod replay {
     #[test]
     fn retry_frames_become_fixed_progress_lines() {
         let (channel, mut events) = tokio::sync::mpsc::channel(32);
-        let progress = Progress {
-            channel,
-            readings: Default::default(),
-            count: Default::default(),
-        };
+        let progress = Progress::new(channel, Default::default());
         let mut answer = Answer::default();
         let mut feed = |frame: Value| {
             answer
@@ -643,6 +649,9 @@ pub(super) async fn prompt(
                     .await?;
                 continue;
             }
+            if rate_limited(&frame, id) {
+                return Err(progress.limited("opencode"));
+            }
             let known = provider_error(&frame, id, model, host);
             if let Some(r) = result(
                 &frame,
@@ -706,11 +715,7 @@ pub(super) async fn prompt(
 #[test]
 fn only_top_level_final_message_is_returned() {
     let (channel, mut events) = tokio::sync::mpsc::channel(16);
-    let progress = Progress {
-        channel,
-        readings: Default::default(),
-        count: Default::default(),
-    };
+    let progress = Progress::new(channel, Default::default());
     let mut answer = Answer::default();
     let mut push = |session: &str, event: &str, id: &str, text: &str| {
         let frame = json!({"method":"session/update","params":{"sessionId":session,

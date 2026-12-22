@@ -1,0 +1,1462 @@
+//! Merge authority and the host's merge. A pull request the host opened
+//! merges only on the operator's word (naming it, or launching its sprint
+//! with "Merge approved units") and only when the reviewed tree is exactly
+//! what GitHub would merge. The host merges through the fixed merge endpoint
+//! with the expected head; no agent holds a credential or decides to merge.
+//! Waiting is never failure: each pass records the one condition it waits on
+//! and runs again when the watcher reports a change.
+use super::{
+    broker::{Read, Reply, Repository, Write},
+    compare, sync, watch,
+};
+use crate::{Api, App, auth::Operator, bad, conflict, denied, missing, vault::scrub};
+use axum::{
+    Json,
+    extract::{Extension, Path, State},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::{
+    collections::HashMap,
+    path::Path as FsPath,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
+use tokio::sync::{Notify, broadcast};
+use uuid::Uuid;
+
+/// GitHub is computing mergeability, unreachable, or the outcome of a merge
+/// call is unknown: look again after this long (seconds, before the scale).
+const RETRY: f64 = 120.0;
+/// A follow-up step that could not finish (fetch, busy dev machine).
+const FOLLOW_RETRY: f64 = 60.0;
+/// Follow-up attempts before a step gives up with its note.
+const FOLLOW_TRIES: i32 = 8;
+/// The longest the loop sleeps without looking at the table.
+const TICK: f64 = 30.0;
+
+static WAKE: Notify = Notify::const_new();
+static PASSES: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
+    LazyLock::new(Mutex::default);
+
+fn slot(id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
+    PASSES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(id)
+        .or_default()
+        .clone()
+}
+
+/// Who may give, keep or take back merge authority over a piece of work: a
+/// project member who owns that work, or a project admin.
+pub(crate) fn may_merge(role: Option<&str>, login: &str, owner: &str) -> bool {
+    match role {
+        Some("admin") => true,
+        Some(_) => login == owner,
+        None => false,
+    }
+}
+
+/// What a granted pull request waits on, as the screens say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Wait {
+    ChecksRunning,
+    ChecksFailed,
+    Approval,
+    Blocked,
+    Rule,
+    Behind,
+    Conflicted,
+    HeadMoved,
+    Github,
+    Closed,
+    Binding,
+    Authority,
+    ApprovalChanged,
+    Refused,
+}
+
+impl Wait {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Wait::ChecksRunning => "checks_running",
+            Wait::ChecksFailed => "checks_failed",
+            Wait::Approval => "approval",
+            Wait::Blocked => "blocked",
+            Wait::Rule => "rule",
+            Wait::Behind => "behind",
+            Wait::Conflicted => "conflicted",
+            Wait::HeadMoved => "head_moved",
+            Wait::Github => "github",
+            Wait::Closed => "closed",
+            Wait::Binding => "binding",
+            Wait::Authority => "authority",
+            Wait::ApprovalChanged => "approval_changed",
+            Wait::Refused => "refused",
+        }
+    }
+
+    /// Waits that only GitHub's own progress ends, with no change the
+    /// watcher would report: look again on a timer.
+    fn retries(self) -> bool {
+        matches!(self, Wait::Github)
+    }
+}
+
+/// Whether CI lets the merge go at this head, under the project's policy.
+/// Off: not required. Advisory: wait for a result, then record it, never
+/// blocking. Required: the selected checks green.
+fn ci_gate(policy: &str, state: Option<&str>) -> Result<&'static str, Wait> {
+    match (policy, state) {
+        ("off", Some("green")) => Ok("green"),
+        ("off", _) => Ok("off"),
+        ("advisory", Some("green")) => Ok("green"),
+        ("advisory", Some("none")) => Ok("none"),
+        ("advisory", Some("red")) => Ok("advisory_red"),
+        ("advisory", _) => Err(Wait::ChecksRunning),
+        ("required", Some("green")) => Ok("green"),
+        ("required", Some("red")) => Err(Wait::ChecksFailed),
+        _ => Err(Wait::ChecksRunning),
+    }
+}
+
+/// GitHub's mergeable state: go, or what it waits on. Unknown means GitHub
+/// is still computing it. Blocked is never tried: a token that may bypass
+/// a required review or rule would merge past it, and the host never
+/// approves anything.
+fn mergeable_gate(state: Option<&str>) -> Result<(), Wait> {
+    match state {
+        Some("clean" | "unstable" | "has_hooks" | "draft") => Ok(()),
+        Some("blocked") => Err(Wait::Blocked),
+        Some("dirty") => Err(Wait::Conflicted),
+        Some("behind") => Err(Wait::Behind),
+        _ => Err(Wait::Github),
+    }
+}
+
+/// One line of GitHub's text, without control characters or secrets.
+fn line(text: &str, limit: usize) -> String {
+    let flat: String = scrub::scrub(text)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = flat[..flat.floor_char_boundary(limit)].trim().to_owned();
+    if flat.len() > out.len() {
+        out.push('…');
+    }
+    out
+}
+
+/// What a refused merge call waits on, with GitHub's reason when it gives
+/// one. 405 is a rule or a missing approval, 409 a moved head.
+fn refusal(status: u16, message: &str) -> (Wait, Option<String>) {
+    let lower = message.to_ascii_lowercase();
+    match status {
+        409 => (Wait::HeadMoved, None),
+        405 if lower.contains("approv") || lower.contains("review") => (Wait::Approval, None),
+        405 if lower.contains("rule")
+            || lower.contains("protected")
+            || lower.contains("required status") =>
+        {
+            // "Repository rule violations found\n\n<the rule>": name the rule.
+            let named = message
+                .split_once("found")
+                .map(|(_, rest)| rest)
+                .and_then(|rest| rest.lines().map(str::trim).find(|l| !l.is_empty()))
+                .unwrap_or(message);
+            let named = line(named, 120);
+            (Wait::Rule, (!named.is_empty()).then_some(named))
+        }
+        _ => {
+            let reason = line(message, 160);
+            (Wait::Refused, (!reason.is_empty()).then_some(reason))
+        }
+    }
+}
+
+/// The squash commit's subject: the PR title as GitHub has it, one line.
+fn subject(title: &str, number: i32) -> String {
+    let title = line(title, 200);
+    if title.is_empty() {
+        format!("Merge pull request #{number}")
+    } else {
+        format!("{title} (#{number})")
+    }
+}
+
+// ---------------------------------------------------------------- grants
+
+/// The merge state of one pull request, as the screens show it.
+async fn view(db: &PgPool, pr: Uuid) -> sqlx::Result<Value> {
+    sqlx::query_scalar("SELECT merge_view($1)")
+        .bind(pr)
+        .fetch_one(db)
+        .await
+}
+
+#[derive(sqlx::FromRow)]
+struct Target {
+    id: Uuid,
+    state: String,
+    owner: String,
+    repository: String,
+    bound: Option<String>,
+    merged: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct GrantRequest {
+    request_id: Option<Uuid>,
+    via: Option<String>,
+}
+
+/// Give merge authority over PR `number` of this project. The caller must
+/// be a member who owns the work or a project admin. Repeating it is safe.
+async fn give(
+    app: &App,
+    login: &str,
+    project: Uuid,
+    number: i32,
+    via: &str,
+    request: Option<Uuid>,
+) -> Api<Value> {
+    let mut tx = app.db.begin().await?;
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM members WHERE project_id=$1 AND login=$2 FOR SHARE")
+            .bind(project)
+            .bind(login)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(role) = role else {
+        return Err(missing());
+    };
+    let target = sqlx::query_as::<_, Target>(
+        "SELECT p.id,p.state,c.owner_login AS owner,p.repository,g.repository AS bound,
+                EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id) AS merged
+         FROM pull_requests p JOIN runs r ON r.id=p.run_id
+         JOIN conversations c ON c.id=r.conversation_id
+         LEFT JOIN github_projects g ON g.project_id=p.project_id
+         WHERE p.project_id=$1 AND p.number=$2
+         ORDER BY lower(p.repository)=lower(coalesce(g.repository,'')) DESC,p.created_at DESC
+         LIMIT 1 FOR UPDATE OF p",
+    )
+    .bind(project)
+    .bind(number)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        conflict(&format!(
+            "Subfloor didn't open pull request #{number} in this project."
+        ))
+    })?;
+    if !may_merge(Some(&role), login, &target.owner) {
+        return Err(denied());
+    }
+    if target.merged || target.state == "merged" {
+        return Err(conflict(&format!(
+            "Pull request #{number} is already merged."
+        )));
+    }
+    if target.state == "closed" {
+        return Err(conflict(&format!("Pull request #{number} is closed.")));
+    }
+    if !target
+        .bound
+        .as_deref()
+        .is_some_and(|b| b.eq_ignore_ascii_case(&target.repository))
+    {
+        return Err(conflict(
+            "This project's GitHub connection changed since the pull request was opened.",
+        ));
+    }
+    let live: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM merge_grants WHERE revoked_at IS NULL AND kind='pr' AND pr_id=$1",
+    )
+    .bind(target.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if live.is_none() {
+        sqlx::query(
+            "INSERT INTO merge_grants(project_id,kind,pr_id,repository,granted_by,via,request_id)
+             VALUES ($1,'pr',$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+        )
+        .bind(project)
+        .bind(target.id)
+        .bind(&target.repository)
+        .bind(login)
+        .bind(via)
+        .bind(request)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE pull_requests SET merge_next_at=now() WHERE id=$1")
+            .bind(target.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    WAKE.notify_one();
+    changed(app, project).await;
+    Ok(json!({"number": number, "merge": view(&app.db, target.id).await?}))
+}
+
+/// Tell every member's screens that merge state changed in this project.
+async fn changed(app: &App, project: Uuid) {
+    let logins: Vec<String> = sqlx::query_scalar("SELECT login FROM members WHERE project_id=$1")
+        .bind(project)
+        .fetch_all(&app.db)
+        .await
+        .unwrap_or_default();
+    for login in logins {
+        app.private_changed(&login);
+    }
+}
+
+/// "Merge when ready" and `sf merge PROJECT PR`.
+pub(crate) async fn grant(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path((project, number)): Path<(Uuid, i32)>,
+    Json(input): Json<GrantRequest>,
+) -> Api {
+    let via = match input.via.as_deref() {
+        None | Some("button") => "button",
+        Some("cli") => "cli",
+        _ => return Err(bad("Use Merge when ready or sf merge.")),
+    };
+    if number < 1 {
+        return Err(bad("Use a positive pull request number."));
+    }
+    give(&app, &login, project, number, via, input.request_id)
+        .await
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Command {
+    text: String,
+    request_id: Option<Uuid>,
+}
+
+/// `merge #N` or `/merge N` typed in this project's chat. The host parses
+/// the operator's own text exactly; anything else is not a grant.
+pub(crate) async fn command(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(project): Path<Uuid>,
+    Json(input): Json<Command>,
+) -> Api {
+    let number = crate::api::merge::parse(&input.text)
+        .ok_or_else(|| bad("Type merge #N to merge a pull request Subfloor opened."))?;
+    give(&app, &login, project, number, "chat", input.request_id)
+        .await
+        .map(Json)
+}
+
+/// Take back merge authority over PR `number`, until the merge starts.
+pub(crate) async fn revoke(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path((project, number)): Path<(Uuid, i32)>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM members WHERE project_id=$1 AND login=$2 FOR SHARE")
+            .bind(project)
+            .bind(&login)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(role) = role else {
+        return Err(missing());
+    };
+    let (id, owner): (Uuid, String) = sqlx::query_as(
+        "SELECT p.id,c.owner_login FROM pull_requests p JOIN runs r ON r.id=p.run_id
+         JOIN conversations c ON c.id=r.conversation_id
+         WHERE p.project_id=$1 AND p.number=$2 ORDER BY p.created_at DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(number)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    if !may_merge(Some(&role), &login, &owner) {
+        return Err(denied());
+    }
+    // The pass locks the grant while it records that the merge starts, so
+    // either this sees that row or the pass sees the revocation.
+    sqlx::query(
+        "UPDATE merge_grants SET revoked_at=now(),revoked_by=$2
+         WHERE pr_id=$1 AND kind='pr' AND revoked_at IS NULL",
+    )
+    .bind(id)
+    .bind(&login)
+    .execute(&mut *tx)
+    .await?;
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM merges WHERE pull_request=$1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(conflict("The merge has already started."));
+    }
+    sqlx::query("UPDATE pull_requests SET merge_wait=NULL,merge_reason=NULL WHERE id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    changed(&app, project).await;
+    Ok(Json(
+        json!({"number": number, "merge": view(&app.db, id).await?}),
+    ))
+}
+
+#[derive(sqlx::FromRow)]
+struct Sprint {
+    project: Uuid,
+    owner: String,
+    role: Option<String>,
+    bound: Option<String>,
+}
+
+async fn sprint(db: &mut sqlx::PgConnection, run: Uuid, login: &str) -> Api<Sprint> {
+    let found = sqlx::query_as::<_, Sprint>(
+        "SELECT c.project_id AS project,c.owner_login AS owner,m.role,g.repository AS bound
+         FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         LEFT JOIN members m ON m.project_id=c.project_id AND m.login=$2
+         LEFT JOIN github_projects g ON g.project_id=c.project_id AND g.repository<>''
+         WHERE r.id=$1 AND r.kind='sprint' FOR SHARE OF r",
+    )
+    .bind(run)
+    .bind(login)
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(missing)?;
+    if found.role.is_none() {
+        return Err(missing());
+    }
+    Ok(found)
+}
+
+async fn sprint_view(db: &PgPool, run: Uuid, can: bool) -> sqlx::Result<Value> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object('allowed',g.id IS NOT NULL,'can_change',$2,
+            'grant',CASE WHEN g.id IS NOT NULL THEN jsonb_build_object('by',g.granted_by,
+                'at',run_ms(g.granted_at),'via',g.via) END)
+         FROM (SELECT 1) one LEFT JOIN merge_grants g
+           ON g.sprint_run_id=$1 AND g.kind='sprint' AND g.revoked_at IS NULL",
+    )
+    .bind(run)
+    .bind(can)
+    .fetch_one(db)
+    .await
+}
+
+/// Whether this sprint's approved pull requests merge without a click.
+pub(crate) async fn sprint_show(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(run): Path<Uuid>,
+) -> Api {
+    let mut db = app.db.acquire().await?;
+    let s = sprint(&mut db, run, &login).await?;
+    let can = may_merge(s.role.as_deref(), &login, &s.owner);
+    Ok(Json(sprint_view(&app.db, run, can).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Allow {
+    allow: bool,
+}
+
+/// "Pause merges" (allow false) and allowing them again on a sprint.
+pub(crate) async fn sprint_set(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(run): Path<Uuid>,
+    Json(input): Json<Allow>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let s = sprint(&mut tx, run, &login).await?;
+    if !may_merge(s.role.as_deref(), &login, &s.owner) {
+        return Err(denied());
+    }
+    if input.allow {
+        let bound = s.bound.ok_or_else(|| {
+            conflict("Connect this project to GitHub under Settings → GitHub first.")
+        })?;
+        sqlx::query(
+            "INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
+             VALUES ($1,'sprint',$2,$3,$4,'button') ON CONFLICT DO NOTHING",
+        )
+        .bind(s.project)
+        .bind(run)
+        .bind(bound)
+        .bind(&login)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE pull_requests SET merge_next_at=now() WHERE run_id=$1 AND state='open'",
+        )
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "UPDATE merge_grants SET revoked_at=now(),revoked_by=$2
+             WHERE sprint_run_id=$1 AND kind='sprint' AND revoked_at IS NULL",
+        )
+        .bind(run)
+        .bind(&login)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    WAKE.notify_one();
+    changed(&app, s.project).await;
+    Ok(Json(sprint_view(&app.db, run, true).await?))
+}
+
+/// Record "Merge approved units" for a sprint being launched, in the launch
+/// transaction. Only the operator's own launch reaches this. Without a
+/// GitHub connection there is nothing to merge and nothing is recorded:
+/// "Allow merges" on the sprint grants it after connecting.
+pub(crate) async fn launch_grant(
+    tx: &mut sqlx::PgConnection,
+    project: Uuid,
+    run: Uuid,
+    login: &str,
+) -> Api<()> {
+    let bound: Option<String> = sqlx::query_scalar(
+        "SELECT repository FROM github_projects WHERE project_id=$1 AND repository<>''",
+    )
+    .bind(project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(bound) = bound else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO merge_grants(project_id,kind,sprint_run_id,repository,granted_by,via)
+         VALUES ($1,'sprint',$2,$3,$4,'launch')",
+    )
+    .bind(project)
+    .bind(run)
+    .bind(bound)
+    .bind(login)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Settings {
+    follow_checkout: bool,
+}
+
+/// Whether a merge fast-forwards a clean checkout on the default branch.
+pub(crate) async fn settings(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(project): Path<Uuid>,
+) -> Api {
+    Ok(Json(sqlx::query_scalar(
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'can_edit',m.role='admin',
+            'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''))
+         FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
+    )
+    .bind(project)
+    .bind(&login)
+    .fetch_one(&app.db)
+    .await?))
+}
+
+pub(crate) async fn configure(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(project): Path<Uuid>,
+    Json(input): Json<Settings>,
+) -> Api {
+    let done = sqlx::query(
+        "UPDATE projects p SET follow_checkout=$3 FROM members m
+         WHERE p.id=$1 AND m.project_id=p.id AND m.login=$2 AND m.role='admin'",
+    )
+    .bind(project)
+    .bind(&login)
+    .bind(input.follow_checkout)
+    .execute(&app.db)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(denied());
+    }
+    app.changed();
+    settings(State(app), Extension(Operator(login)), Path(project)).await
+}
+
+// ---------------------------------------------------------------- the pass
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    project_id: Uuid,
+    repository: String,
+    number: i32,
+    branch: String,
+    head_sha: String,
+    approved_tree: Option<String>,
+    ci_state: String,
+    ci_head: Option<String>,
+    bound: Option<String>,
+    revision: Option<i64>,
+    ci: String,
+    owner: String,
+    approved: bool,
+    merge_state: Option<String>,
+    merge_grant: Option<Uuid>,
+}
+
+async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
+    sqlx::query_as(
+        "SELECT p.id,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
+            p.ci_state,p.ci_head,g.repository AS bound,g.revision,coalesce(g.ci,'off') AS ci,
+            c.owner_login AS owner,
+            coalesce(git_handoff(r,p.project_id,true) AND r.delivery#>>'{rounds,-1,tree}'=p.approved_tree
+                AND EXISTS(SELECT FROM members o WHERE o.project_id=p.project_id AND o.login=c.owner_login),
+                false) AS approved,
+            m.state AS merge_state,m.grant_id AS merge_grant
+         FROM pull_requests p JOIN runs r ON r.id=p.run_id
+         JOIN conversations c ON c.id=r.conversation_id
+         LEFT JOIN github_projects g ON g.project_id=p.project_id
+         LEFT JOIN merges m ON m.pull_request=p.id
+         WHERE p.id=$1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+}
+
+#[derive(sqlx::FromRow)]
+struct Grant {
+    id: Uuid,
+    repository: String,
+    granted_by: String,
+    role: Option<String>,
+}
+
+/// The live grants covering this pull request, with their givers' roles now.
+async fn grants(db: &PgPool, row: &Row) -> sqlx::Result<Vec<Grant>> {
+    sqlx::query_as(
+        "SELECT g.id,g.repository,g.granted_by,m.role FROM merge_grants g
+         JOIN pull_requests p ON p.id=$1
+         LEFT JOIN members m ON m.project_id=g.project_id AND m.login=g.granted_by
+         WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
+           AND (g.pr_id=p.id OR g.sprint_run_id=p.run_id)
+         ORDER BY g.kind='pr' DESC,g.granted_at",
+    )
+    .bind(row.id)
+    .fetch_all(db)
+    .await
+}
+
+/// Record what this pull request waits on. Waits GitHub alone ends are
+/// looked at again on a timer; the rest wait for the watcher.
+async fn wait(
+    app: &App,
+    row: &Row,
+    wait: Option<Wait>,
+    reason: Option<String>,
+) -> sqlx::Result<()> {
+    // A pass only ever brings the next one forward: a grant given while
+    // this pass ran has already asked for another, and keeps it.
+    let next = wait.filter(|w| w.retries()).map(|_| watch::secs(RETRY));
+    let moved = sqlx::query(
+        "UPDATE pull_requests SET merge_wait=$2,merge_reason=$3,merge_checked_at=now(),
+            merge_next_at=CASE WHEN $4::float8 IS NULL THEN merge_next_at
+                ELSE least(merge_next_at,now()+$4*interval '1 second') END
+         WHERE id=$1 AND (merge_wait IS DISTINCT FROM $2 OR merge_reason IS DISTINCT FROM $3)",
+    )
+    .bind(row.id)
+    .bind(wait.map(Wait::code))
+    .bind(reason)
+    .bind(next)
+    .execute(&app.db)
+    .await?
+    .rows_affected()
+        > 0;
+    if !moved {
+        sqlx::query(
+            "UPDATE pull_requests SET merge_checked_at=now(),
+                merge_next_at=CASE WHEN $2::float8 IS NULL THEN merge_next_at
+                    ELSE least(merge_next_at,now()+$2*interval '1 second') END
+             WHERE id=$1",
+        )
+        .bind(row.id)
+        .bind(next)
+        .execute(&app.db)
+        .await?;
+    } else {
+        changed(app, row.project_id).await;
+    }
+    Ok(())
+}
+
+/// What the pass keeps from a fresh read of the pull request, if it is the
+/// one the host opened.
+struct Fresh {
+    state: &'static str,
+    head: String,
+    draft: bool,
+    mergeable: Option<String>,
+    node: String,
+    title: String,
+    merge_sha: Option<String>,
+}
+
+fn fresh(pr: &Value, repository: &str, number: i32, branch: &str) -> Option<Fresh> {
+    let same = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(repository))
+    };
+    let plain =
+        |s: &str| s.len() == 40 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    let head = pr["head"]["sha"].as_str().filter(|s| plain(s))?;
+    if pr["number"].as_i64() != Some(number.into())
+        || pr["head"]["ref"] != branch
+        || !same(&pr["head"]["repo"]["full_name"])
+        || !same(&pr["base"]["repo"]["full_name"])
+    {
+        return None;
+    }
+    let merged = pr["merged"] == true;
+    let state = match pr["state"].as_str()? {
+        "open" if !merged => "open",
+        "closed" if merged => "merged",
+        "closed" => "closed",
+        _ => return None,
+    };
+    Some(Fresh {
+        state,
+        head: head.to_owned(),
+        draft: pr["draft"] == true,
+        mergeable: pr["mergeable_state"].as_str().map(str::to_owned),
+        node: pr["node_id"].as_str().unwrap_or_default().to_owned(),
+        title: pr["title"].as_str().unwrap_or_default().to_owned(),
+        merge_sha: pr["merge_commit_sha"]
+            .as_str()
+            .filter(|s| plain(s))
+            .map(str::to_owned),
+    })
+}
+
+/// Record a merge GitHub confirmed, once. Starts the follow-up.
+async fn merged(
+    app: &App,
+    row: &Row,
+    grant: Uuid,
+    head: &str,
+    sha: &str,
+    by_host: bool,
+) -> sqlx::Result<()> {
+    let mut tx = app.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,by_host,state,merge_sha,
+            merged_at,next_follow_at)
+         VALUES ($1,$2,$3,$4,$5,'unknown',$6,'merged',$7,now(),now())
+         ON CONFLICT (pull_request) DO UPDATE SET state='merged',merge_sha=$7,merged_at=now(),
+            next_follow_at=now() WHERE merges.state='merging'",
+    )
+    .bind(row.id)
+    .bind(row.project_id)
+    .bind(grant)
+    .bind(head)
+    .bind(row.approved_tree.as_deref().unwrap_or(head))
+    .bind(by_host)
+    .bind(sha)
+    .execute(&mut *tx)
+    .await?;
+    // The watcher records the merged state on its next read: read now.
+    sqlx::query(
+        "UPDATE pull_requests SET merge_wait=NULL,merge_reason=NULL,merge_next_at=NULL,
+            merge_checked_at=now(),next_poll_at=CASE WHEN state='open' THEN now() ELSE next_poll_at END
+         WHERE id=$1",
+    )
+    .bind(row.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    watch::wake();
+    WAKE.notify_one();
+    eprintln!(
+        "Merge: {}#{} merged as {}",
+        row.repository,
+        row.number,
+        &sha[..12]
+    );
+    changed(app, row.project_id).await;
+    Ok(())
+}
+
+async fn forget(db: &PgPool, row: &Row) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM merges WHERE pull_request=$1 AND state='merging'")
+        .bind(row.id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// One pass over one pull request. The caller holds its slot.
+async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
+    let Some(row) = load(&app.db, id).await? else {
+        return Ok(());
+    };
+    if row.merge_state.as_deref() == Some("merged") {
+        return Ok(());
+    }
+    let merging = row.merge_state.as_deref() == Some("merging");
+    let live = grants(&app.db, &row).await?;
+    // Nothing merges without a grant, however green.
+    if live.is_empty() && !merging {
+        return Ok(wait(app, &row, None, None).await?);
+    }
+    let grant = live
+        .iter()
+        .find(|g| may_merge(g.role.as_deref(), &g.granted_by, &row.owner));
+    let bound = row
+        .bound
+        .as_deref()
+        .filter(|b| b.eq_ignore_ascii_case(&row.repository));
+    let Some(name) = bound else {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::Binding), None).await?);
+    };
+    let repo = Repository {
+        db: &app.db,
+        project: row.project_id,
+        revision: row.revision.unwrap_or(0),
+        name,
+    };
+    // Read the pull request first: a merge already done is success, also
+    // after a restart between deciding and recording.
+    let Some(pr) = repo
+        .get(Read::Pull(row.number))
+        .await
+        .ok()
+        .and_then(|v| fresh(&v, name, row.number, &row.branch))
+    else {
+        return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+    };
+    if pr.state == "merged" {
+        let sha = pr.merge_sha.as_deref().unwrap_or(&pr.head);
+        let by = row
+            .merge_grant
+            .or(grant.map(|g| g.id))
+            .or(live.first().map(|g| g.id));
+        if let Some(by) = by {
+            merged(app, &row, by, &pr.head, sha, merging).await?;
+        }
+        return Ok(());
+    }
+    if pr.state == "closed" {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::Closed), None).await?);
+    }
+    let Some(grant) = grant else {
+        forget(&app.db, &row).await?;
+        let lapsed = (!live.is_empty()).then_some(Wait::Authority);
+        return Ok(wait(app, &row, lapsed, None).await?);
+    };
+    if !grant.repository.eq_ignore_ascii_case(name) {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::Binding), None).await?);
+    }
+    let Some(approved) = row.approved_tree.as_deref().filter(|_| row.approved) else {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::ApprovalChanged), None).await?);
+    };
+    // Exactly the reviewed commit: the head the host pushed, whose tree is
+    // the approved tree, as GitHub reports it.
+    if pr.head != row.head_sha {
+        forget(&app.db, &row).await?;
+        return Ok(wait(app, &row, Some(Wait::HeadMoved), None).await?);
+    }
+    match compare::head_commit(&repo, &pr.head).await {
+        Ok((tree, _)) if tree == approved => {}
+        Ok(_) => {
+            forget(&app.db, &row).await?;
+            return Ok(wait(app, &row, Some(Wait::HeadMoved), None).await?);
+        }
+        Err(_) => return Ok(wait(app, &row, Some(Wait::Github), None).await?),
+    }
+    let checks =
+        (row.ci_head.as_deref() == Some(pr.head.as_str())).then_some(row.ci_state.as_str());
+    let ci = match ci_gate(&row.ci, checks) {
+        Ok(ci) => ci,
+        Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
+    };
+    if let Err(w) = mergeable_gate(pr.mergeable.as_deref()) {
+        return Ok(wait(app, &row, Some(w), None).await?);
+    }
+    if pr.draft {
+        let ready = repo.send(Write::MarkReady { node: &pr.node }).await;
+        let done = ready.as_ref().is_ok_and(|r| {
+            let p = &r.body["data"]["markPullRequestReadyForReview"]["pullRequest"];
+            r.status == 200
+                && r.body.get("errors").is_none()
+                && p["number"].as_i64() == Some(row.number.into())
+                && p["isDraft"] == false
+                && p["repository"]["nameWithOwner"]
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(name))
+        });
+        if !done {
+            eprintln!(
+                "Merge: {}#{} couldn't be marked ready",
+                row.repository, row.number
+            );
+        }
+        // Either way, merge only after reading what GitHub says about the
+        // ready PR: a draft's mergeable state hides a required review.
+        return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+    }
+    // Decide: the grant must still be live while the merge is recorded as
+    // started. A revocation either lands first or sees this row.
+    let mut tx = app.db.begin().await?;
+    let still: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM merge_grants WHERE id=$1 AND revoked_at IS NULL FOR SHARE",
+    )
+    .bind(grant.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still.is_none() {
+        tx.rollback().await?;
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO merges(pull_request,project_id,grant_id,head_sha,tree,ci,state)
+         VALUES ($1,$2,$3,$4,$5,$6,'merging')
+         ON CONFLICT (pull_request) DO UPDATE SET decided_at=now(),grant_id=$3,ci=$6
+            WHERE merges.state='merging'",
+    )
+    .bind(row.id)
+    .bind(row.project_id)
+    .bind(grant.id)
+    .bind(&pr.head)
+    .bind(approved)
+    .bind(ci)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let reply = repo
+        .send(Write::Merge {
+            number: row.number,
+            sha: &pr.head,
+            title: &subject(&pr.title, row.number),
+        })
+        .await;
+    match reply {
+        Ok(Reply { status: 200, body }) => {
+            let sha = body["sha"].as_str().filter(|s| {
+                s.len() == pr.head.len()
+                    && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+            });
+            match (body["merged"] == true, sha) {
+                (true, Some(sha)) => merged(app, &row, grant.id, &pr.head, sha, true).await?,
+                // An answer that doesn't say what happened: read again soon.
+                _ => wait(app, &row, Some(Wait::Github), None).await?,
+            }
+        }
+        Ok(Reply { status, body }) => {
+            forget(&app.db, &row).await?;
+            let (w, reason) = refusal(status, body["message"].as_str().unwrap_or_default());
+            eprintln!(
+                "Merge: {}#{} waits: GitHub answered {status}",
+                row.repository, row.number
+            );
+            wait(app, &row, Some(w), reason).await?;
+        }
+        // No answer: the merge may or may not have happened. The row stays
+        // 'merging', and the next pass reads the pull request first.
+        Err(_) => wait(app, &row, Some(Wait::Github), None).await?,
+    }
+    Ok(())
+}
+
+async fn attempt(app: &App, id: Uuid) {
+    let slot = slot(id);
+    let _guard = slot.lock().await;
+    if let Err(e) = pass(app, id).await {
+        eprintln!("Merge: could not finish a pass: {e}");
+        let _ = sqlx::query(
+            "UPDATE pull_requests SET merge_next_at=least(merge_next_at,now()+$2*interval '1 second')
+             WHERE id=$1",
+        )
+        .bind(id)
+        .bind(watch::secs(RETRY))
+        .execute(&app.db)
+        .await;
+    }
+}
+
+// ---------------------------------------------------------------- follow-up
+
+#[derive(sqlx::FromRow)]
+struct Follow {
+    id: Uuid,
+    project_id: Uuid,
+    run_id: Uuid,
+    merge_sha: String,
+    branch: String,
+    number: i32,
+    repository: String,
+    base_sha: Option<String>,
+    pr_base: String,
+    branch_deleted: bool,
+    checkout: Option<String>,
+    integration: Option<Uuid>,
+    path: String,
+    follow_checkout: bool,
+    owner: String,
+    bound: Option<String>,
+    revision: Option<i64>,
+}
+
+/// After a merge, in order and each once: delete the `sf/` branch, fetch
+/// the default branch into `refs/subfloor/base/<branch>`, move a clean checkout on
+/// the default branch forward, queue the integration check for it.
+async fn follow(app: &App, id: Uuid) -> anyhow::Result<()> {
+    let Some(f) = sqlx::query_as::<_, Follow>(
+        "SELECT m.id,m.project_id,p.run_id,m.merge_sha,p.branch,p.number,p.repository,
+            m.base_sha,p.base_sha AS pr_base,m.branch_deleted,m.checkout,m.integration,pj.path,
+            pj.follow_checkout,c.owner_login AS owner,g.repository AS bound,g.revision
+         FROM merges m JOIN pull_requests p ON p.id=m.pull_request
+         JOIN projects pj ON pj.id=m.project_id
+         JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
+         LEFT JOIN github_projects g ON g.project_id=m.project_id
+         WHERE m.id=$1 AND m.state='merged' AND m.followed_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let Some(name) = f
+        .bound
+        .as_deref()
+        .filter(|b| b.eq_ignore_ascii_case(&f.repository))
+    else {
+        return done(
+            app,
+            &f,
+            Some("GitHub connection changed · checkout left as is"),
+        )
+        .await;
+    };
+    let repo = Repository {
+        db: &app.db,
+        project: f.project_id,
+        revision: f.revision.unwrap_or(0),
+        name,
+    };
+    if !f.branch_deleted {
+        let gone = repo
+            .send(Write::DeleteRef { branch: &f.branch })
+            .await
+            .is_ok_and(|r| matches!(r.status, 204 | 404 | 422));
+        if gone {
+            sqlx::query("UPDATE merges SET branch_deleted=true WHERE id=$1")
+                .bind(f.id)
+                .execute(&app.db)
+                .await?;
+        }
+    }
+    let base = match f.base_sha.clone() {
+        Some(base) => base,
+        None => {
+            let fetched = async {
+                let default = repo.describe().await?;
+                let default = default["default_branch"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let sha = sync::fetch(
+                    f.project_id,
+                    FsPath::new(&f.path),
+                    name,
+                    &default,
+                    &f.pr_base,
+                )
+                .await?;
+                anyhow::Ok((default, sha))
+            }
+            .await;
+            match fetched {
+                Ok((_, sha)) => {
+                    sqlx::query("UPDATE merges SET base_sha=$2 WHERE id=$1")
+                        .bind(f.id)
+                        .bind(&sha)
+                        .execute(&app.db)
+                        .await?;
+                    sha
+                }
+                Err(e) => {
+                    eprintln!("Merge: {}#{} fetch failed: {e}", f.repository, f.number);
+                    return later(app, &f, "Couldn't fetch the default branch · retrying").await;
+                }
+            }
+        }
+    };
+    let checkout = match f.checkout.clone() {
+        Some(c) => c,
+        None => {
+            let default = repo
+                .describe()
+                .await
+                .ok()
+                .and_then(|d| d["default_branch"].as_str().map(str::to_owned));
+            let outcome = match default {
+                Some(default) => crate::runner::follow::follow(
+                    FsPath::new(&f.path),
+                    &default,
+                    &base,
+                    f.follow_checkout,
+                )
+                .await
+                .map(|c| c.code())
+                .unwrap_or("unavailable"),
+                None => return later(app, &f, "Couldn't read the default branch · retrying").await,
+            };
+            sqlx::query("UPDATE merges SET checkout=$2 WHERE id=$1")
+                .bind(f.id)
+                .bind(outcome)
+                .execute(&app.db)
+                .await?;
+            outcome.to_owned()
+        }
+    };
+    if !matches!(checkout.as_str(), "updated" | "current") || f.integration.is_some() {
+        return done(app, &f, None).await;
+    }
+    let head = crate::runner::acceptance::head(&f.path, &f.merge_sha).await;
+    // The integration check is for the merge commit itself: a checkout with
+    // later commits on top, or a base that moved past the merge, waits for
+    // the operator's own check.
+    if head.as_ref().is_some_and(|h| h.commit != f.merge_sha) {
+        return done(
+            app,
+            &f,
+            Some("Integration check not started · the checkout isn't at the merge commit"),
+        )
+        .await;
+    }
+    let Some(commit) = head.map(|h| h.commit) else {
+        return done(
+            app,
+            &f,
+            Some("Integration check not started · couldn't read the checkout"),
+        )
+        .await;
+    };
+    match crate::acceptance::queue_merged(app, f.run_id, &f.owner, &commit, f.number, f.id).await {
+        Ok(check) => {
+            sqlx::query("UPDATE merges SET integration=$2 WHERE id=$1")
+                .bind(f.id)
+                .bind(check)
+                .execute(&app.db)
+                .await?;
+            done(app, &f, None).await
+        }
+        Err(crate::acceptance::NotQueued::Busy) => {
+            later(app, &f, "Integration check waits for the dev machine").await
+        }
+        Err(crate::acceptance::NotQueued::Blocked(reason)) => {
+            let note = format!("Integration check not started · {}", line(&reason, 160));
+            done(app, &f, Some(&note)).await
+        }
+    }
+}
+
+async fn done(app: &App, f: &Follow, note: Option<&str>) -> anyhow::Result<()> {
+    sqlx::query("UPDATE merges SET followed_at=now(),next_follow_at=NULL,note=$2 WHERE id=$1")
+        .bind(f.id)
+        .bind(note)
+        .execute(&app.db)
+        .await?;
+    changed(app, f.project_id).await;
+    Ok(())
+}
+
+/// Try a follow-up step again later; after a few tries keep its note.
+async fn later(app: &App, f: &Follow, note: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE merges SET note=$2,
+            followed_at=CASE WHEN extract(epoch FROM now()-merged_at)>$4 THEN now() END,
+            next_follow_at=CASE WHEN extract(epoch FROM now()-merged_at)>$4 THEN NULL
+                ELSE now()+$3*interval '1 second' END
+         WHERE id=$1",
+    )
+    .bind(f.id)
+    .bind(note)
+    .bind(watch::secs(FOLLOW_RETRY))
+    .bind(watch::secs(FOLLOW_RETRY) * f64::from(FOLLOW_TRIES))
+    .execute(&app.db)
+    .await?;
+    changed(app, f.project_id).await;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- worker
+
+pub(crate) async fn worker(app: App, mut stop: tokio::sync::watch::Receiver<bool>) {
+    let mut changes = watch::subscribe();
+    // A restart picks up merges in flight, granted pull requests and
+    // unfinished follow-ups at once.
+    let resumed = async {
+        sqlx::query(
+            "UPDATE pull_requests p SET merge_next_at=now()
+             WHERE EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id AND m.state='merging')
+                OR (p.state='open' AND NOT EXISTS(SELECT FROM merges m WHERE m.pull_request=p.id)
+                    AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
+                        AND (g.pr_id=p.id OR g.sprint_run_id=p.run_id)))",
+        )
+        .execute(&app.db)
+        .await?;
+        sqlx::query(
+            "UPDATE merges SET next_follow_at=now() WHERE state='merged' AND followed_at IS NULL",
+        )
+        .execute(&app.db)
+        .await
+    };
+    if let Err(e) = resumed.await {
+        eprintln!("Merge: could not resume: {e}");
+    }
+    loop {
+        let wait = match tick(&app, &stop).await {
+            Ok(wait) => wait,
+            Err(e) => {
+                eprintln!("Merge paused: {e}");
+                watch::secs(TICK)
+            }
+        };
+        let wait = Duration::from_secs_f64(wait.clamp(0.02, watch::secs(TICK).max(0.02)));
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = WAKE.notified() => {}
+            change = changes.recv() => match change {
+                Ok(t) => attempt(&app, t.pull_request).await,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _ = sqlx::query(
+                        "UPDATE pull_requests SET merge_next_at=now() WHERE state='open'
+                           AND EXISTS(SELECT FROM merge_grants g WHERE g.revoked_at IS NULL
+                               AND (g.pr_id=pull_requests.id OR g.sprint_run_id=pull_requests.run_id))",
+                    )
+                    .execute(&app.db)
+                    .await;
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    changes = watch::subscribe();
+                }
+            },
+            _ = stop.changed() => return,
+        }
+        if *stop.borrow() {
+            return;
+        }
+    }
+}
+
+/// Passes and follow-ups that are due. Returns seconds until the next one.
+async fn tick(app: &App, stop: &tokio::sync::watch::Receiver<bool>) -> sqlx::Result<f64> {
+    let due: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pull_requests WHERE merge_next_at<=now() ORDER BY merge_next_at LIMIT 16",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for id in due {
+        if *stop.borrow() {
+            break;
+        }
+        sqlx::query(
+            "UPDATE pull_requests SET merge_next_at=NULL WHERE id=$1 AND merge_next_at<=now()",
+        )
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+        attempt(app, id).await;
+    }
+    let follows: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM merges WHERE followed_at IS NULL AND state='merged' AND next_follow_at<=now()
+         ORDER BY next_follow_at LIMIT 4",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    for id in follows {
+        if *stop.borrow() {
+            break;
+        }
+        sqlx::query("UPDATE merges SET next_follow_at=NULL WHERE id=$1")
+            .bind(id)
+            .execute(&app.db)
+            .await?;
+        if let Err(e) = follow(app, id).await {
+            eprintln!("Merge: follow-up paused: {e}");
+            let _ = sqlx::query(
+                "UPDATE merges SET next_follow_at=now()+$2*interval '1 second' WHERE id=$1",
+            )
+            .bind(id)
+            .bind(watch::secs(FOLLOW_RETRY))
+            .execute(&app.db)
+            .await;
+        }
+    }
+    let next: Option<f64> = sqlx::query_scalar(
+        "SELECT extract(epoch FROM least(
+            (SELECT min(merge_next_at) FROM pull_requests WHERE merge_next_at IS NOT NULL),
+            (SELECT min(next_follow_at) FROM merges WHERE followed_at IS NULL))-now())::float8",
+    )
+    .fetch_one(&app.db)
+    .await?;
+    Ok(next.unwrap_or(f64::MAX))
+}
+
+/// Pull requests whose merge waits on the person: approval on GitHub. For
+/// Check in, for the people who may merge them.
+pub(crate) async fn waiting_on(db: &PgPool, login: &str) -> sqlx::Result<Value> {
+    sqlx::query_scalar(
+        "SELECT coalesce(jsonb_agg(jsonb_build_object('run_id',p.run_id,'project_id',p.project_id,
+                'project_name',pj.name,'number',p.number,'repository',p.repository,
+                'url','https://github.com/'||p.repository||'/pull/'||p.number,
+                'conversation_id',c.id,'wait',p.merge_wait,'since',run_ms(p.merge_checked_at))
+                ORDER BY p.merge_checked_at DESC),'[]')
+         FROM pull_requests p JOIN projects pj ON pj.id=p.project_id
+         JOIN runs r ON r.id=p.run_id JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=p.project_id AND m.login=$1
+         WHERE p.merge_wait IN ('approval','blocked') AND p.state='open'
+           AND (m.role='admin' OR c.owner_login=$1)
+           AND NOT EXISTS(SELECT FROM merges x WHERE x.pull_request=p.id)",
+    )
+    .bind(login)
+    .fetch_one(db)
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_members_who_own_the_work_or_administer_it_may_merge() {
+        assert!(may_merge(Some("admin"), "admin@x", "owner@x"));
+        assert!(may_merge(Some("user"), "owner@x", "owner@x"));
+        assert!(!may_merge(Some("user"), "other@x", "owner@x"));
+        assert!(!may_merge(None, "owner@x", "owner@x"));
+        assert!(!may_merge(None, "admin@x", "owner@x"));
+    }
+
+    #[test]
+    fn ci_follows_the_project_policy() {
+        assert_eq!(ci_gate("off", None), Ok("off"));
+        assert_eq!(ci_gate("off", Some("red")), Ok("off"));
+        assert_eq!(ci_gate("off", Some("pending")), Ok("off"));
+        assert_eq!(ci_gate("advisory", Some("red")), Ok("advisory_red"));
+        assert_eq!(ci_gate("advisory", Some("none")), Ok("none"));
+        assert_eq!(
+            ci_gate("advisory", Some("pending")),
+            Err(Wait::ChecksRunning)
+        );
+        assert_eq!(ci_gate("advisory", None), Err(Wait::ChecksRunning));
+        assert_eq!(ci_gate("required", Some("green")), Ok("green"));
+        assert_eq!(ci_gate("required", Some("red")), Err(Wait::ChecksFailed));
+        assert_eq!(ci_gate("required", Some("none")), Err(Wait::ChecksRunning));
+        assert_eq!(ci_gate("required", None), Err(Wait::ChecksRunning));
+    }
+
+    #[test]
+    fn mergeable_states_wait_or_go() {
+        for go in ["clean", "unstable", "has_hooks", "draft"] {
+            assert_eq!(mergeable_gate(Some(go)), Ok(()), "{go}");
+        }
+        assert_eq!(mergeable_gate(Some("blocked")), Err(Wait::Blocked));
+        assert_eq!(mergeable_gate(Some("dirty")), Err(Wait::Conflicted));
+        assert_eq!(mergeable_gate(Some("behind")), Err(Wait::Behind));
+        assert_eq!(mergeable_gate(Some("unknown")), Err(Wait::Github));
+        assert_eq!(mergeable_gate(None), Err(Wait::Github));
+    }
+
+    #[test]
+    fn refusals_say_what_they_wait_on() {
+        assert_eq!(
+            refusal(409, "Head branch was modified."),
+            (Wait::HeadMoved, None)
+        );
+        assert_eq!(
+            refusal(
+                405,
+                "At least 1 approving review is required by reviewers with write access."
+            ),
+            (Wait::Approval, None)
+        );
+        assert_eq!(
+            refusal(
+                405,
+                "Repository rule violations found\n\nCommits must have verified signatures.\n"
+            ),
+            (
+                Wait::Rule,
+                Some("Commits must have verified signatures.".into())
+            )
+        );
+        assert_eq!(
+            refusal(405, "Required status check \"build\" is expected."),
+            (
+                Wait::Rule,
+                Some("Required status check \"build\" is expected.".into())
+            )
+        );
+        assert_eq!(
+            refusal(422, "Validation\u{7} Failed"),
+            (Wait::Refused, Some("Validation Failed".into()))
+        );
+        let (w, reason) = refusal(405, &"x".repeat(500));
+        assert_eq!(w, Wait::Refused);
+        assert!(reason.unwrap().chars().count() <= 161);
+    }
+
+    #[test]
+    fn the_squash_subject_is_the_title_on_one_line() {
+        assert_eq!(subject("Fix add\n\nmore", 7), "Fix add more (#7)");
+        assert_eq!(subject("  ", 7), "Merge pull request #7");
+        assert!(subject(&"é".repeat(300), 7).ends_with("… (#7)"));
+    }
+
+    #[test]
+    fn only_the_host_pull_request_is_read() {
+        let pr = json!({"number": 7, "state": "open", "merged": false, "draft": true,
+            "node_id": "PR_x", "title": "t", "mergeable_state": "clean",
+            "head": {"ref": "sf/b1-x", "sha": "c".repeat(40), "repo": {"full_name": "Example/Calc"}},
+            "base": {"repo": {"full_name": "example/calc"}}});
+        let f = fresh(&pr, "example/calc", 7, "sf/b1-x").unwrap();
+        assert_eq!((f.state, f.draft, f.node.as_str()), ("open", true, "PR_x"));
+        assert!(fresh(&pr, "example/calc", 8, "sf/b1-x").is_none());
+        assert!(fresh(&pr, "example/calc", 7, "sf/b1-y").is_none());
+        assert!(fresh(&pr, "other/calc", 7, "sf/b1-x").is_none());
+        let mut merged = pr.clone();
+        merged["state"] = json!("closed");
+        merged["merged"] = json!(true);
+        merged["merge_commit_sha"] = json!("d".repeat(40));
+        let f = fresh(&merged, "example/calc", 7, "sf/b1-x").unwrap();
+        assert_eq!(
+            (f.state, f.merge_sha.as_deref()),
+            ("merged", Some("d".repeat(40).as_str()))
+        );
+        let mut odd = pr;
+        odd["state"] = json!("open");
+        odd["merged"] = json!(true);
+        assert!(fresh(&odd, "example/calc", 7, "sf/b1-x").is_none());
+    }
+}
