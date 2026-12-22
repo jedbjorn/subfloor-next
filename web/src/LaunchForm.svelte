@@ -333,7 +333,8 @@
         {/if}
         {#if review}
           <Checkbox checked={!!repairs} disabled={v.drive} onchange={e => v.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
-          <p class="dim small hint">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}{v.drive ? ' Live drive always repairs.' : ''}</p>
+          <p class="dim small hint">{!repairs ? 'Stops at the first request for changes.'
+            : `${v.drive ? 'Live drive always repairs.' : 'Repairs until REV approves.'} Asks you after ${rounds} rounds, then every 3.`}</p>
         {/if}
         {#if canWake}
           <JobWake bind:checked={v.wake} disabled={review}/>

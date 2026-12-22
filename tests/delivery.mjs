@@ -218,6 +218,7 @@ export async function delivery(page, browser, shot) {
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
       await card.getByLabel(/Past result/).waitFor()
       await button('Start sprint').click()
+      await moreOptions(dialog)
       const option = dialog.getByRole('checkbox', { name: /Independent review/ })
       assert(await option.isDisabled())
       assert(!await option.isChecked())
