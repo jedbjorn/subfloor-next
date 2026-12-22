@@ -209,3 +209,63 @@ fn private_file_reinstallation_pairing_and_checkout_boundaries() {
         assert!(pin(&path).is_none());
     }
 }
+
+#[test]
+fn signed_check_and_pull_deliveries_are_hints_only() {
+    let profile = fixture();
+    let repo = json!({"id":21,"full_name":"sample/app"});
+    let head = "c".repeat(40);
+    let run = json!({"action":"completed","repository":repo,"installation":{"id":17},
+        "check_run":{"head_sha":head,"name":"PRIVATE","pull_requests":[{"number":7}]}});
+    let hint = |event: &str, payload: &Value| {
+        profile.hint(
+            profile
+                .signed(event, payload.to_string().as_bytes())
+                .to_string()
+                .as_bytes(),
+        )
+    };
+    let found = hint("check_run", &run).unwrap();
+    assert_eq!(
+        (found.repository.as_str(), found.numbers.as_slice()),
+        ("sample/app", &[7][..])
+    );
+    assert_eq!(found.heads, std::slice::from_ref(&head));
+    // A check run is never a Dependabot event.
+    assert!(profile.check("check_run", &run).is_none());
+    let suite = json!({"action":"completed","repository":repo,"installation":{"id":17},
+        "check_suite":{"head_sha":head,"pull_requests":[]}});
+    assert_eq!(
+        hint("check_suite", &suite).unwrap().heads,
+        std::slice::from_ref(&head)
+    );
+    let status = json!({"repository":repo,"installation":{"id":17},"sha":head,"state":"failure"});
+    assert!(hint("status", &status).unwrap().numbers.is_empty());
+    let mut ours = pull();
+    ours["action"] = json!("closed");
+    ours["pull_request"]["user"] = json!({"id":5,"login":"PRIVATE","type":"User"});
+    assert_eq!(hint(PR, &ours).unwrap().numbers, [4]);
+    // Unsigned, another installation, a bad head or a mismatched number: nothing.
+    let mut packet = profile.signed("check_run", run.to_string().as_bytes());
+    packet["signature"] = json!(format!("sha256={}", "0".repeat(64)));
+    assert!(profile.hint(packet.to_string().as_bytes()).is_none());
+    for (event, mut payload, field, invalid) in [
+        ("check_run", run.clone(), "/installation/id", json!(18)),
+        (
+            "check_run",
+            run.clone(),
+            "/check_run/head_sha",
+            json!("C".repeat(40)),
+        ),
+        ("status", status.clone(), "/sha", json!("short")),
+        (PR, ours.clone(), "/number", json!(5)),
+    ] {
+        *payload.pointer_mut(field).unwrap() = invalid;
+        if event == "check_run" && field == "/check_run/head_sha" {
+            payload["check_run"]["pull_requests"] = json!([]);
+        }
+        assert!(hint(event, &payload).is_none(), "{field}");
+    }
+    assert!(hint(ALERT, &alert()).is_none());
+    assert!(hint("check_run", &status).is_none());
+}

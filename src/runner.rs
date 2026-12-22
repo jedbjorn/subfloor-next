@@ -22,6 +22,7 @@ mod documentation;
 pub(crate) mod drive;
 mod git;
 mod lead_tools;
+pub(crate) mod limits;
 pub(crate) mod opencode;
 mod pack;
 pub(crate) mod process;
@@ -176,6 +177,8 @@ struct Progress {
     /// sign of progress: any provider event, stage or usage reading.
     started: tokio::time::Instant,
     seen: AtomicU64,
+    /// The latest reset of a window this turn reported as fully used.
+    reset: std::sync::atomic::AtomicI64,
 }
 
 impl Progress {
@@ -186,6 +189,7 @@ impl Progress {
             count: AtomicUsize::new(0),
             started: tokio::time::Instant::now(),
             seen: AtomicU64::new(0),
+            reset: std::sync::atomic::AtomicI64::new(0),
         }
     }
 
@@ -215,7 +219,16 @@ impl Progress {
 
     fn limits(&self, windows: Option<serde_json::Value>) {
         self.touch();
+        if let Some(at) = windows.as_ref().and_then(limits::full_reset) {
+            self.reset.fetch_max(at, Ordering::Relaxed);
+        }
         self.readings.update(windows);
+    }
+
+    /// The turn ended at the provider's limit.
+    fn limited(&self, provider: &str) -> anyhow::Error {
+        let at = self.reset.load(Ordering::Relaxed);
+        limits::Limited::error(provider, (at > 0).then_some(at))
     }
 
     fn stage(&self, message: &str) {

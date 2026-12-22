@@ -75,6 +75,14 @@ const STEP_LIMIT_RUNNER: (u64, u64, u64) = (1, 3, 0);
 /// copy differs from this server's refuses to run until the owner swaps it.
 pub(crate) const STALE_INSTALL: &str = "This machine's dev runner differs from this server's. Replace ~/.config/subfloor-next/bin/subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner (mode 0700), then check the machine.";
 
+/// The machine check's line after the server replaced its own runner.
+static REPLACED: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "Paired dev runner is online. The server replaced the runner it installed with its own version {}.",
+        enroll::bundled_version()
+    )
+});
+
 /// Whether a paired runner predates the per-step limit and stops each check
 /// or Live drive after its own 15 minutes.
 fn fifteen_minute_runner(version: &Value) -> bool {
@@ -463,18 +471,34 @@ impl Machine {
         data.push(b'\n');
         data.extend_from_slice(&pack);
         drop(pack);
-        let mut cmd = match target {
-            Some(t) => t.ssh(state, self, false)?,
-            None => self.manual_ssh(state).await?,
+        let mut replaced = false;
+        let (status, out) = loop {
+            let mut cmd = match target {
+                Some(t) => t.ssh(state, self, false)?,
+                None => self.manual_ssh(state).await?,
+            };
+            let (status, out, _) =
+                process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+            if !status.success()
+                && let Some(t) = target.filter(|t| t.install)
+                && serde_json::from_slice::<Value>(&out.bytes)
+                    .is_ok_and(|v| v["blocked"] == "binary")
+            {
+                // This server installed it and nobody changed it since:
+                // replace it with the bundled runner, once, and call again.
+                if !replaced && t.replace(state, self).await.unwrap_or(false) {
+                    replaced = true;
+                    eprintln!(
+                        "Dev machine {}: replaced the runner this server installed with version {}.",
+                        self.id,
+                        enroll::bundled_version()
+                    );
+                    continue;
+                }
+                anyhow::bail!(STALE_INSTALL);
+            }
+            break (status, out);
         };
-        let (status, out, _) =
-            process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
-        if !status.success()
-            && target.is_some_and(|t| t.install)
-            && serde_json::from_slice::<Value>(&out.bytes).is_ok_and(|v| v["blocked"] == "binary")
-        {
-            anyhow::bail!(STALE_INSTALL);
-        }
         ensure!(
             status.success() && !out.truncated,
             "Runner did not return a bounded response"
@@ -488,6 +512,10 @@ impl Machine {
         );
         if let Some(t) = target {
             t.current(state)?;
+        }
+        let mut value = value;
+        if replaced {
+            value["replaced_runner"] = json!(true);
         }
         Ok(value)
     }
@@ -596,7 +624,9 @@ impl Machine {
                 years.dedup();
                 let components = crate::components::observed(&self.platform, &v["components"]);
                 json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,
-                    "detail":if fifteen_minute_runner(&json!(version)) {
+                    "detail":if v["replaced_runner"] == true {
+                        REPLACED.as_str()
+                    } else if fifteen_minute_runner(&json!(version)) {
                         "Paired dev runner is online, but its version stops each check at 15 minutes. Replace it with this server's copy."
                     } else {
                         "Paired dev runner is online."

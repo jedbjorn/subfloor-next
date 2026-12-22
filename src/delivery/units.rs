@@ -255,7 +255,7 @@ fn bounded_answer(raw: &str, question: Option<&str>) -> String {
 /// A fresh editing thread's startup. The handoff was written for the
 /// primary lead; a lead on another harness is not offered research
 /// (`research::tool::offered`), so its guidance must not promise it.
-fn fresh_startup(handoff: &str, research: bool) -> String {
+pub(super) fn fresh_startup(handoff: &str, research: bool) -> String {
     if research {
         handoff.to_owned()
     } else {
@@ -388,6 +388,19 @@ impl Sprint<'_> {
         job.background = None;
         let base = candidate.base.clone();
         let count = self.plan.units.len();
+        // After a limit or a switch, finished units stand and the stopped
+        // one starts again on the routed model with its edits on disk.
+        if let Some(pause) = &self.carry {
+            for unit in &mut self.plan.units {
+                if unit.state == State::Active {
+                    unit.state = State::Pending;
+                }
+            }
+            if self.plan.units.iter().any(|u| u.state == State::Done) {
+                editor.initial = None;
+            }
+            editor.last = Some((pause.at.lead.clone(), None));
+        }
         for order in 1..=count {
             let idx = self
                 .plan
@@ -396,6 +409,9 @@ impl Sprint<'_> {
                 .position(|u| u.order == order)
                 .context(INVALID)?;
             let unit = &self.plan.units[idx];
+            if self.carry.is_some() && unit.state == State::Done {
+                continue;
+            }
             ensure!(
                 unit.state == State::Pending
                     && unit
@@ -406,13 +422,21 @@ impl Sprint<'_> {
                 INVALID
             );
             let report = unit.task.kind == Kind::Report;
-            let (lead, reason) = if order == 1 {
-                // Initial DEV routing, including the latest PLN meter, was
-                // applied to the run before preparing its conversation.
-                (primary.clone(), initial_reason.clone())
+            let preset = self
+                .dev_policy
+                .as_ref()
+                .map_or(primary.clone(), |p| p.primary.clone());
+            let (lead, reason) = self
+                .route(job, "DEV", Some(unit.id), &preset, self.dev_policy.clone())
+                .await?;
+            // Initial DEV routing, including the latest PLN meter, was
+            // applied to the run before preparing its conversation.
+            let reason = if order == 1 && lead == primary && self.carry.is_none() {
+                initial_reason.clone()
             } else {
-                self.choose(job, &primary, self.dev_policy.clone()).await?
+                reason
             };
+            let unit = &self.plan.units[idx];
             select(
                 self.app,
                 job,
@@ -456,6 +480,13 @@ impl Sprint<'_> {
                 Some(prompt)
             };
             job.prompt = self.unit_prompt(unit, startup, job).await?;
+            if self
+                .carry
+                .as_ref()
+                .is_some_and(|p| p.at.unit == Some(unit.id))
+            {
+                job.prompt += &self.carry_note(&lead, false);
+            }
             runner::confirm_delivery(job, &candidate).await?;
             self.plan.active_unit = Some(idx + 1);
             let unit = &mut self.plan.units[idx];
@@ -466,7 +497,9 @@ impl Sprint<'_> {
             unit.started_ms = Some(millis(self.app).await?);
             unit.state = State::Active;
             let message = format!("DEV unit #{} · {}", unit.id, unit.task.title);
+            let id = unit.id;
             self.save("development", &message, None).await?;
+            self.begin(job, "DEV", Some(id), "unit", 0).await?;
 
             let mut reply = if report {
                 let snapshot = Outcome {

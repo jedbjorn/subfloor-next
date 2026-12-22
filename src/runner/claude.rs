@@ -160,7 +160,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         // The CLI reports API and sign-in failures, then exits non-zero. The
         // reported cause is more useful than the exit status.
         let _ = session.close().await;
-        bail!(failure(&fault, &event, job.model.as_deref()));
+        let reason = failure(&fault, &event, job.model.as_deref());
+        // A usage limit is not a failure: the caller pauses or switches.
+        if reason == LIMITED {
+            return Err(progress.limited("claude"));
+        }
+        bail!(reason);
     }
     session.finish().await?;
     if event["permission_denials"]
@@ -196,8 +201,8 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
 
 pub(super) const SIGNED_OUT: &str =
     "Claude Code is signed out. Sign in under Settings → Connections.";
-pub(super) const LIMITED: &str =
-    "Claude Code hit a usage limit. Wait for it to reset, or pick another model.";
+/// The start of the typed usage-limit ending's message.
+pub(super) const LIMITED: &str = "Claude Code hit a usage limit";
 pub(super) const BILLING: &str = "The Claude account has a billing problem or no credits left.";
 pub(super) const OVERLOADED: &str = "Anthropic's API is overloaded. Retry in a few minutes.";
 pub(super) const DENIED: &str =

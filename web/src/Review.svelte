@@ -1,7 +1,7 @@
 <script lang="ts">
   import Download from '@lucide/svelte/icons/download'
   import GitBranch from '@lucide/svelte/icons/git-branch'
-  import { timestamp, type Run } from './api'
+  import { active, timestamp, type Run } from './api'
   import { parseDiff } from './diff'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
@@ -14,6 +14,9 @@
   import { featureLabel } from './references'
   import { openFeature } from './planView'
   import Escalation from './Escalation.svelte'
+  import LimitPause from './LimitPause.svelte'
+  import RouteSwitch from './RouteSwitch.svelte'
+  import PRChip from './PRChip.svelte'
   import { Button, Card, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
@@ -46,6 +49,7 @@
       <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>
     {/if}
     {#if approved}
+      <PRChip runId={run.id}/>
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>
@@ -70,10 +74,21 @@
       <p>{run.question}</p>
       {#if run.delivery?.stage === 'escalated' && run.delivery.escalations?.length}
         <Escalation run={run.id} escalation={run.delivery.escalations.at(-1)!}/>
+      {:else if run.delivery?.stage === 'limited' && run.delivery.paused}
+        <LimitPause run={run.id} pause={run.delivery.paused}/>
       {:else}
         <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Reply in chat</button></div>
       {/if}
     </Card>
+  {/if}
+  {#if run.delivery && !run.delivery.bot_pr && (active(run.status) || run.delivery.stage === 'limited')}
+    {#key run.id}
+      <Card class="details">
+        <h3>Models</h3>
+        <p class="small dim">Your pick for a seat applies from its next step for the rest of this work.</p>
+        <RouteSwitch run={run.id} delivery={run.delivery}/>
+      </Card>
+    {/key}
   {/if}
   {#if run.mixed_helpers}
     {#key run.id}

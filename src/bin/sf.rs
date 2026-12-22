@@ -78,6 +78,8 @@ enum Action {
         #[arg(long)]
         refresh: bool,
     },
+    /// List the models each harness offers you now, as the pickers show them
+    Models,
     /// Locate the private CLI home for an accepted server member
     Profile { login: String },
     /// List projects, IDs, verification targets, modes and seats
@@ -150,6 +152,13 @@ enum Action {
         /// Push the approved tree to a new sf/ branch and open a draft PR
         #[arg(long)]
         open: bool,
+        /// Show what the server last read of the PR it opened: checks,
+        /// draft or ready, merged or closed, and recent changes
+        #[arg(long, conflicts_with_all = ["check", "open", "check_now"])]
+        watch: bool,
+        /// Read the PR the server opened now, also after GitHub access was lost
+        #[arg(long, conflicts_with_all = ["check", "open"])]
+        check_now: bool,
     },
     /// Open an existing repository in Solo mode
     Add {
@@ -206,6 +215,37 @@ enum Action {
     },
     /// Stop the selected queued or running turn
     Cancel { run: Uuid },
+    /// Pick the model for a seat of a running or paused sprint, from its next step on
+    Route {
+        run: Uuid,
+        #[arg(long, value_parser=["PLN","DEV","REV"])]
+        role: String,
+        /// One DEV work unit only
+        #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
+        unit: Option<u8>,
+        #[arg(long, value_parser=["claude","codex"])]
+        provider: String,
+        /// A model ID that `sf models` lists for this provider
+        #[arg(long)]
+        model: String,
+        #[arg(long)]
+        effort: Option<String>,
+        /// Stop the seat's running step and continue it on this model
+        #[arg(long)]
+        now: bool,
+    },
+    /// Answer a step paused at a usage limit: continue with a model, or wait for the reset
+    Limit {
+        run: Uuid,
+        #[arg(value_parser=["continue","wait"])]
+        choice: String,
+        #[arg(long, value_parser=["claude","codex"], required_if_eq("choice","continue"))]
+        provider: Option<String>,
+        #[arg(long, required_if_eq("choice", "continue"))]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
     /// List your live questions across projects, including choices and time left
     Questions {
         /// Print the API response as JSON
@@ -598,6 +638,7 @@ async fn main() -> Result<()> {
             }
             client.get(format!("{base}/models"))
         }
+        Action::Models => client.get(format!("{base}/models/available")),
         Action::Profile { login } => client
             .post(format!("{base}/connections/profile"))
             .json(&json!({"login":login})),
@@ -681,6 +722,15 @@ async fn main() -> Result<()> {
                 .timeout(Duration::from_secs(240))
                 .json(&json!({}))
         }
+        Action::Pr { run, watch: true, .. } => client.get(format!("{base}/runs/{run}/github/watch")),
+        Action::Pr {
+            run,
+            check_now: true,
+            ..
+        } => client
+            .post(format!("{base}/runs/{run}/github/watch"))
+            .timeout(Duration::from_secs(90))
+            .json(&json!({})),
         Action::Pr { run, check, .. } => github::pull(&client, &base, run, check).await?,
         Action::Add {
             path,
@@ -764,6 +814,28 @@ async fn main() -> Result<()> {
         Action::Cancel { run } => client
             .post(format!("{base}/runs/{run}/cancel"))
             .json(&json!({})),
+        Action::Route {
+            run,
+            role,
+            unit,
+            provider,
+            model,
+            effort,
+            now,
+        } => client.post(format!("{base}/runs/{run}/route")).json(
+            &json!({"role":role,"unit":unit,"provider":provider,"model":model,"effort":effort,"now":now}),
+        ),
+        Action::Limit {
+            run,
+            choice,
+            provider,
+            model,
+            effort,
+        } => client.post(format!("{base}/runs/{run}/limit")).json(&match provider {
+            Some(provider) => json!({"choice":choice,
+                "pick":{"provider":provider,"model":model,"effort":effort}}),
+            None => json!({"choice":choice}),
+        }),
         Action::Questions { json } => return questions::list(&client, &base, json).await,
         Action::Answer(answer) => return answer.submit(&client, &base).await,
         Action::Steer {

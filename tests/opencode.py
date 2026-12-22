@@ -293,6 +293,17 @@ def check(h, project, fresh):
     assert all(r["developer"]["provider"] == "opencode" and r["reviewer"]["provider"] == "codex"
                for r in reviewed["delivery"]["rounds"])
     assert "test_add.py" in reviewed["diff"]
+    # A usage limit ends a single turn in one line and keeps its edit; in
+    # reviewed work it pauses the step for the operator instead.
+    limit = wait(launch("provider limit", kind="build"), "blocked")
+    assert limit["progress"] == ("OpenCode hit a usage limit. The reset time is unknown. This turn stopped there "
+                                 "and keeps what it did. Send it again after the reset, or pick another model."), limit
+    assert limit["limited"] == {"provider": "opencode", "reset_at": None}
+    assert (Path(limit["worktree"]) / "partial.txt").is_file()
+    paused = wait(launch("provider limit", kind="build", reviewer=CODEX), "blocked")
+    assert paused["delivery"]["stage"] == "limited", paused["delivery"]
+    assert paused["question"].startswith("DEV paused: OpenCode hit its usage limit and did not say when it resets."), paused
+    print("✓ An OpenCode rate limit ends a Build in one line and pauses reviewed work", flush=True)
     import drive
     target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
     request(url + "/environments", {"action": "configure", "id": target["id"],

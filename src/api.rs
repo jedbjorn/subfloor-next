@@ -1034,7 +1034,7 @@ pub(crate) async fn cancel_run(app: &App, login: &str, id: Uuid) -> Api<()> {
     let Some(conversation) = changed else {
         return Err(conflict("No active run to cancel."));
     };
-    crate::scheduler::cancel(id);
+    crate::scheduler::interrupt(id);
     // Research the conversation started keeps running after a turn ends,
     // but not after the operator cancels it.
     crate::research::stop_conversation(app, login, conversation).await?;

@@ -4,7 +4,8 @@
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
   import { now } from './clock.svelte'
-  import { prerequisites } from './delivery'
+  import { prerequisites, stepLead } from './delivery'
+  import { describeLead } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, stepTime, type Timing } from './timing'
   import Progress from './Progress.svelte'
@@ -53,14 +54,19 @@
             {:else}
               <time>—</time>
             {/if}
-            {const label = $derived(phase(step, run.delivery?.units) + (step.state === 'active' ? ' · Active' : step.state === 'stopped' ? ' · Stopped' : ''))}
+            {const label = $derived(phase(step, run.delivery?.units) + (step.state === 'active' ? ' · Active'
+              : step.state === 'stopped' ? ' · Stopped' : step.state === 'paused' ? ' · Paused' : ''))}
+            {const ran = $derived(step.state !== 'pending' && step.state !== 'skipped' ? stepLead(step, run.delivery) : undefined)}
             {#if unit}
               <button onclick={() => inspect(unit.id)} aria-haspopup="dialog">
                 <span class="title">{label}</span>
                 {#if unit.requires.length}<span class="dim">{prerequisites(unit, run.delivery?.units)}</span>{/if}
+                {#if ran}<span class="dim model">{describeLead(ran.lead)}{#if ran.why} · <b>{ran.why}</b>{/if}</span>{/if}
               </button>
             {:else}
-              <span>{label}</span>
+              <span class="step">{label}
+                {#if ran}<span class="dim model">{describeLead(ran.lead)}{#if ran.why} · <b>{ran.why}</b>{/if}</span>{/if}
+              </span>
             {/if}
             <span>{step.state === 'skipped' ? 'Skipped' : step.state === 'pending' ? (activeRun ? 'Pending' : '—') : interval(step.started_ms, step.ended_ms ?? (step.state === 'active' ? current : null), waitMs)}
               {#if waitMs}<br/><span class="dim">+ {duration(waitMs / 1000)} wait</span>{/if}
@@ -116,6 +122,11 @@
   li.cancelled::before { background: var(--settled); border-color: var(--settled) }
   li.active { color: var(--accent); font-weight: 600 }
   li.active::before { border-color: var(--accent); box-shadow: 0 0 0 3px var(--selection) }
+  /* Paused at a usage limit: waiting on the operator, not stopped. */
+  li.paused::before { background: var(--amber-fill); border-color: var(--amber-rim) }
+  .step { display: grid }
+  .model { display: block; font-size: 11.5px; font-weight: 400 }
+  .model b { font-weight: 600 }
   time { color: var(--dim); font-size: 11.5px }
   li.pending, li.skipped { color: var(--dim) }
   li button { display: grid; justify-content: stretch; gap: 1px; text-align: left; font-weight: inherit }

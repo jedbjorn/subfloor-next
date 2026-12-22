@@ -210,6 +210,10 @@ An identical retry may repeat the submission key and original request. The respo
 
 `POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again 3 rounds later; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
 
+`POST /runs/{id}/route` takes `{role,unit?,provider,model,effort?,now?}` from the owner of reviewed work that is queued, running or waiting (`limited` or `escalated`). `role` is `PLN`, `DEV` or `REV`; `unit` (1–10) only with `DEV`. `provider` is `claude` or `codex`, and `model` and `effort` must be in that provider's current `GET /models/available` list. The pick applies from the seat's next step for the rest of the work and outranks a planner's pick and the preset. With `now:true` and that seat's step running, the step stops and continues on the pick in the same checkout. The reply is `{ok,stopping}`. A finished run returns 409. Maintenance work keeps its lead.
+
+A step at a usage limit with no usable fallback blocks with `delivery.stage:"limited"`, the line in `question` and `delivery.paused` `{seat,unit?,step,round,lead,provider,reset_at?,choice?}`. `POST /runs/{id}/limit` takes `{choice:"continue",pick:{provider,model,effort?}}`, which requeues it on the pick, or `{choice:"wait"}`, allowed only with a known `reset_at`. Either way it resumes by itself once `reset_at` passes. A run that moves on, or is about to, shows `delivery.stage:"continuing"`. Each round, unit and planner step records `route_reason`, which includes `fallback after limit`, `switched by you` or `switched by planner`. An Ask or unreviewed Build at a limit ends `blocked` with `limited:{provider,reset_at}`.
+
 ```ts
 type LiveInput = {
   id:string, body:string, stage?:'development'|'repair'|null, round?:number|null, unit?:number|null,
@@ -236,7 +240,9 @@ type WorkUnit = {
 }
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
-        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
+        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
+        'limited'|'continuing',
+  paused?:LimitPause|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
@@ -370,7 +376,8 @@ All reads of the local API use the current membership. Opening settings or a rec
 - CI modes are `off`, `advisory` and `required`. Required mode takes 1–16 distinct entries in `required`, otherwise leave it empty. Each has `source:"check"|"status"`, numeric `issuer` (app or creator ID) and exact `name`.
 - `GET /runs/{id}/github` returns `{settings,base,tree,receipt,previous}` to the owner of the approved run. Base and tree are the approved local IDs. The last checked PR and an earlier one, when present, are private receipts.
 - `POST /runs/{id}/github` accepts `{revision,number,expected}` with the project settings revision, PR number and displayed receipt ID (null on first use). Check or replace a PR explicitly. Refresh on a conflict. Receipts include `id,number,checked_ms,stale,ready,result,head,tree,base,ci,checks`. The time is in Unix milliseconds. Treat an old or interrupted check as historical. Readiness is an observation at the recorded time. It grants no merge authority.
-- `GET /runs/{id}/github/open` returns `{pull_request,repository,blocked}` to the owner of the approved run. `blocked` is a one-line reason when the repository isn't on GitHub or isn't connected. `POST` with `{}` pushes the approved tree as one commit to a new `sf/` branch and opens a draft PR. `pull_request` holds `repository,number,url,branch,head,base,tree,draft,state,opened_at`. A second call returns the stored PR without calling GitHub. A refused push, a signed-out `gh` or a branch holding other commits returns 409 with one line and stores nothing.
+- `GET /runs/{id}/github/open` returns `{pull_request,repository,blocked,watch}` to the owner of the approved run. `blocked` is a one-line reason when the repository isn't on GitHub or isn't connected. `POST` with `{}` pushes the approved tree as one commit to a new `sf/` branch and opens a draft PR. `pull_request` holds `repository,number,url,branch,head,base,tree,draft,state,opened_at`. A second call returns the stored PR without calling GitHub. A refused push, a signed-out `gh` or a branch holding other commits returns 409 with one line and stores nothing.
+- `GET /runs/{id}/github/watch` returns what the server last read of the PR it opened for that run: `{number,state,draft,head,head_moved,checks:{state,total,done,failing},mergeable,checked_at,next_check_at,problem,transitions}`. `checks.state` is `pending`, `red`, `green` or `none`. `problem` is null or `{kind,since}` with kind `unreachable`, `rate_limited` or `access_lost`. Times are Unix milliseconds. `POST` with `{}` reads the PR now (Check now), also after access was lost or it was merged or closed; a rate-limit wait still holds. `GET /projects/{id}/pull-requests` returns `{pull_requests}` keyed by run for the caller's own runs. CLI: `sf pr RUN --watch` and `sf pr RUN --check-now`.
 
 ## Production health summaries
 

@@ -205,7 +205,7 @@ pub(crate) async fn claim(
     }
     let next = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
         "UPDATE runs SET status='running',progress='Preparing',lane=$2,held=NULL,
-            started_at=CASE WHEN delivery->>'stage'='resuming' AND started_at IS NOT NULL
+            started_at=CASE WHEN delivery->>'stage' IN ('resuming','continuing') AND started_at IS NOT NULL
                 THEN started_at ELSE statement_timestamp() END
         WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING id, delivery IS NOT NULL,
             kind<>'ask' AND job_parent IS NULL,
@@ -457,6 +457,9 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
     // A review check-in waits on the operator: REV finished its round, and
     // nothing went wrong.
     let asking = delivery["stage"] == "escalated";
+    // A step at a usage limit, or about to continue after one, is paused:
+    // it neither failed nor finished.
+    let paused = matches!(delivery["stage"].as_str(), Some("limited" | "continuing"));
     for i in 0..steps.len() {
         let state = if success || active.is_some_and(|last| i < last) {
             "done"
@@ -465,6 +468,8 @@ fn steps(run: &Value, clock: &Value, success: bool, waits: &Waits) -> (Vec<Value
                 "active"
             } else if asking {
                 "done"
+            } else if paused {
+                "paused"
             } else {
                 "stopped"
             }
@@ -922,6 +927,24 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|step| step["state"] == "done")
+        );
+    }
+
+    #[test]
+    fn a_usage_limit_pauses_the_step_instead_of_stopping_it() {
+        let row = json!({"status":"blocked","job_wake":"off","question":"DEV paused…",
+            "delivery":{"stage":"limited","planner":null,"rounds":[]},
+            "timing":{"queued_ms":1,"started_ms":100,"ended_ms":500,"check":true,
+                "milestones":{"development1":200}}});
+        let steps = &project(row)["timing"]["steps"];
+        assert_eq!(steps[0]["stage"], "development");
+        assert_eq!(steps[0]["state"], "paused");
+        assert!(
+            steps
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["state"] != "stopped")
         );
     }
 }

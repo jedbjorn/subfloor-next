@@ -111,7 +111,7 @@ impl Sprint<'_> {
             primary: primary.clone(),
             fallback,
         });
-        let (lead, reason) = self.choose(job, primary, policy).await?;
+        let (lead, reason) = self.route(job, "PLN", None, primary, policy).await?;
         select(self.app, job, "review", lead.clone()).await?;
         Ok((lead, reason))
     }
@@ -169,6 +169,15 @@ impl Sprint<'_> {
         // A delivery resumed after an escalation keeps its plan and candidate.
         if self.plan.resume_after().is_some() {
             return Ok(None);
+        }
+        // So does one resuming a step after a limit, unless it stopped while
+        // planning. Units continue from the checkout as it is now.
+        if let Some(pause) = self.plan.continuing().filter(|p| p.at.step != "plan") {
+            return Ok(if pause.at.step == "unit" {
+                Some(runner::planned_checkout(job).await?)
+            } else {
+                None
+            });
         }
         if let Some(base) = &self.plan.maintenance_base {
             current(self.app, self.id).await?;
@@ -247,6 +256,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             repair: None,
             proofs: None,
         };
+        self.begin(job, "PLN", None, "plan", 0).await?;
         let result = jobs::dispatch(self.app, self.id, self.login, job, role, stop).await?;
         self.record(job, "plan", &result, route_reason.as_deref())
             .await?;
@@ -327,6 +337,9 @@ Return one JSON object within 32 KiB for the exact tree.
             history = json!(history),
             evidence = self.evidence(job, candidate, round)
         );
+        let last = self.plan.rounds.len() - 1;
+        self.begin(job, "PLN", None, "conclude", last).await?;
+        let round = &self.plan.rounds[last];
         let phase = self.independent(candidate, None, round);
         let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
         self.record(job, "conclusion", &result, route_reason.as_deref())

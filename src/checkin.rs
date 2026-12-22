@@ -72,7 +72,9 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
             'question',coalesce(r.live_prompt,r.question),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
             'escalation',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='escalated'
-                THEN t.delivery->'escalations'->-1 END
+                THEN t.delivery->'escalations'->-1 END,
+            'limit',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='limited'
+                THEN t.delivery->'paused' END
         )) ORDER BY position) FILTER (WHERE position<=100)
         FROM ranked r LEFT JOIN projects p ON p.id=r.project_id
         LEFT JOIN runs t ON position<=100 AND t.id=r.id

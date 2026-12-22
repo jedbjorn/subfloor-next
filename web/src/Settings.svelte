@@ -34,7 +34,8 @@
   let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
   let areas = $derived({ ...attention.levels.areas,
-    tokens: (ws.project && attention.levels.projectSettings[ws.project.id]) || 'none' } as Record<string, Level>)
+    tokens: (ws.project && attention.levels.projectTokens[ws.project.id]) || 'none',
+    github: (ws.project && attention.levels.projectGithub[ws.project.id]) || 'none' } as Record<string, Level>)
   let theme = $state(ws.data!.preferences.theme)
   let profile = $state(ws.data!.preferences.profile)
   let style = $state(ws.data!.preferences.style)
@@ -78,7 +79,8 @@
       <NavItem pressed={ws.route.settings === 'skills'} onclick={() => ws.navigate({ settings: 'skills', preset: undefined })}>Skills</NavItem>
       {#if ws.project!.role === 'admin'}
         <NavItem pressed={ws.route.settings === 'members'} onclick={() => ws.navigate({ settings: 'members', preset: undefined })}>Members</NavItem>
-        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}>GitHub</NavItem>
+        <NavItem pressed={ws.route.settings === 'github'} onclick={() => ws.navigate({ settings: 'github', preset: undefined })}
+          aria-describedby={areas.github === 'none' ? undefined : 'settings-github-status'}>GitHub{@render flag('github')}</NavItem>
       {/if}
       <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
         aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>

@@ -68,6 +68,19 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   escalation?: Escalation
   /** The seat a running turn holds, such as 2 for DEV 2. */
   lane?: number
+  limit?: LimitPause
+}
+
+/** A step paused at a provider's usage limit. Nothing failed. */
+export interface LimitPause {
+  seat: 'PLN' | 'DEV' | 'REV'
+  unit?: number | null
+  step: 'plan' | 'develop' | 'unit' | 'review' | 'repair' | 'conclude'
+  round: number
+  lead: Lead
+  provider?: string | null
+  reset_at?: number | null
+  choice?: 'wait' | 'continue' | 'reset' | 'fallback' | 'switch' | null
 }
 
 /** A pause after a stretch of review rounds without approval. */
@@ -228,7 +241,10 @@ export interface Delivery {
   bot_pr?: BotSource
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
-    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming'
+    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming' |
+    'limited' | 'continuing'
+  /** The step that stopped at a usage limit, or is about to continue after one. */
+  paused?: LimitPause | null
   repairs?: RepairLimit
   review_rounds?: number
   continued_after?: number
@@ -296,6 +312,8 @@ export interface Run extends WorkRefs {
   delivery: Delivery | null
   lead_policy: { primary: Lead; fallback: Fallback } | null
   route_reason: string | null
+  /** An Ask or unreviewed Build turn that stopped at a usage limit. */
+  limited?: { provider: string; reset_at: number | null } | null
   input_open: boolean
   live_message: string
   inputs: LiveInput[]

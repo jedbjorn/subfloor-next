@@ -507,9 +507,31 @@ def hold_turn(prompt, home):
     for name in names:
         with open(holds / (name + ".started"), "a") as log:
             log.write(f"{os.getpid()}\n")
+        # Held open while waiting, so a test sees from the host, by this
+        # path in /proc/*/fd, whether the turn's process still exists.
+        alive = open(holds / (name + ".alive"), "a")
         while not (holds / name).exists():
             time.sleep(.1)
+        alive.close()
     del ballast
+
+
+def route_directive(prompt, request):
+    """PLN sets a sprint seat's model on the operator's word, as the host asked."""
+    marker = "reply with exactly this one JSON object and nothing else:\n"
+    if marker not in prompt:
+        return "No sprint seats were offered in this turn."
+    reply = json.loads(prompt.split(marker, 1)[1].split("\n", 1)[0])
+    words = dict(w.split("=", 1) for w in request.split("\nSprint seats.")[0].split() if "=" in w)
+    for k in ("sprint", "unit"):
+        if k in words:
+            reply["route"][k] = int(words[k])
+    for k in ("role", "provider", "model", "effort"):
+        if k in words:
+            reply["route"][k] = words[k]
+    if "turn" in words:
+        reply["turn"] = words["turn"]
+    return json.dumps(reply)
 
 
 key,prompt = receive_user()
@@ -561,6 +583,44 @@ permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--too
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ["HOME"]) / ".claude"))
+# Usage limits, as Claude Code 2.1.353 ends a limited turn: a rejected
+# rate_limit_event, a synthetic error frame and a 429 result. A step the
+# host continued after a limit says so in its prompt.
+carried = "stopped at a usage limit" in prompt or "stopped the previous turn on this step" in prompt
+limit_seat = "REV" if reviewing else "DEV" if not readonly else "PLN"
+def usage_limit():
+    info = {"status": "rejected", "rateLimitType": "five_hour"}
+    if "LIMIT_RESET_UNKNOWN" not in prompt:
+        info["resetsAt"] = int(time.time()) + 3600
+    emit("rate_limit_event", rate_limit_info=info)
+    text = "You've hit your limit"
+    emit("assistant", message={"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":text}]},
+         parent_tool_use_id=None, user_message_uuid=key, user_message_uuids=[key], is_api_error_message=True,
+         error="rate_limit")
+    emit("result", subtype="success", is_error=True, result=text, num_turns=1, stop_reason="stop_sequence",
+         terminal_reason="api_error", user_message_uuids=[key], api_error_status=429,
+         api_error_type="rate_limit_error")
+    sys.exit(1)
+if not carried and f"LIMIT_{limit_seat}_CLAUDE_START" in prompt:
+    usage_limit()
+if not carried and "LIMIT_DEV_CLAUDE_MID" in prompt and limit_seat == "DEV":
+    # Edits first, then the limit: they stay in the checkout.
+    Path("partial.txt").write_text("before the limit\n")
+    usage_limit()
+if "LIMIT_TURN" in request:
+    # An Ask or unreviewed Build meets the limit; a Build after an edit.
+    if not readonly:
+        Path("partial.txt").write_text("before the limit\n")
+    usage_limit()
+if not carried and "SWITCH_HOLD" in request and not readonly:
+    # Busy until the operator stops this step to continue on another model.
+    emit("assistant", message={"content":[{"type":"text","text":"I’m working through the calculator."}]})
+    Path("partial.txt").write_text("before the limit\n")
+    time.sleep(30)
+if carried and "LIMIT_DEV_" in prompt and not readonly:
+    if "_MID" in prompt:
+        assert Path("partial.txt").read_text() == "before the limit\n"
+    Path("continued.txt").write_text("continued on claude\n")
 if request.startswith("PROVIDER_FAULT"):
     # Mirror Claude Code 2.1.353: a synthetic assistant frame carries the error
     # code, a result reports is_error with subtype success, then exit 1.
@@ -690,6 +750,8 @@ elif readonly:
                 {"type":"tool_result","tool_use_id":"toolu_read","content":excerpt}]},
                 tool_use_result={"type":"text","file":{"filePath":str(path),"content":excerpt}})
         answer = fixture_delivery.review(prompt)
+    elif "ROUTE_DIRECTIVE" in request:
+        answer = route_directive(prompt, request)
     else:
         answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."
 elif Path("analytics.py").is_file():

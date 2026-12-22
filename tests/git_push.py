@@ -26,6 +26,10 @@ ALLOWED = [
     re.compile(rf"GET /repos/{REPO}"),
     re.compile(rf"GET /repos/{REPO}/pulls\?head=example:sf/[a-z0-9-]+&state=open&per_page=10"),
     re.compile(rf"POST /repos/{REPO}/pulls"),
+    # The PR watcher (pr_watch.py): one PR by number and its head's checks.
+    re.compile(rf"GET /repos/{REPO}/pulls/\d+"),
+    re.compile(rf"GET /repos/{REPO}/commits/[0-9a-f]{{40}}/check-runs\?filter=latest&per_page=100"),
+    re.compile(rf"GET /repos/{REPO}/commits/[0-9a-f]{{40}}/statuses\?per_page=100"),
 ]
 
 
@@ -123,7 +127,7 @@ def exercise(h, project, fresh):
 
     # One line, with what to do, until the project is on GitHub and connected.
     state = api(endpoint)
-    assert state == {"pull_request": None, "repository": None, "blocked": NOT_GITHUB}, state
+    assert state == {"pull_request": None, "repository": None, "blocked": NOT_GITHUB, "watch": None}, state
     assert api(endpoint, {}, status=409) == {"error": NOT_GITHUB}
     git("-C", str(h.repo), "remote", "add", "origin", "https://gitlab.example.test/example/calculator.git")
     assert api(endpoint)["blocked"] == NOT_GITHUB
@@ -134,7 +138,7 @@ def exercise(h, project, fresh):
     assert not logged()
     settings = path + "/github"
     request(settings, {"repository": REPO, "ci": "off", "required": [], "revision": 0})
-    assert api(endpoint) == {"pull_request": None, "repository": REPO, "blocked": None}
+    assert api(endpoint) == {"pull_request": None, "repository": REPO, "blocked": None, "watch": None}
     print("✓ A repository off GitHub, then an unconnected one, each give one line and make no GitHub call.",
           flush=True)
 

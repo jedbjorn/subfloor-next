@@ -342,8 +342,9 @@ pub(crate) fn wake() {
     WAKE.notify_one();
 }
 
-/// Stop a running turn now rather than at its next check of the row.
-pub(crate) fn cancel(run: Uuid) {
+/// Stop a running turn now rather than at its next check of the row: a
+/// cancel, or a step stopped to continue on another model. The row says which.
+pub(crate) fn interrupt(run: Uuid) {
     if let Some(sender) = RUNNING.lock().expect("running turns").get(&run) {
         sender.send_replace(true);
     }
@@ -437,10 +438,19 @@ async fn pass(
         pressure: memory::pressure(),
         updating,
     };
+    // A step requeued from inside its own turn (a usage limit with a
+    // fallback, a model switch) waits until that turn has wound down, and
+    // keeps its seat meanwhile.
+    let winding: HashSet<Uuid> = RUNNING
+        .lock()
+        .expect("running turns")
+        .keys()
+        .copied()
+        .collect();
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     for row in rows {
         let class = Class::from(row.class);
-        if row.status == "running" {
+        if row.status == "running" || winding.contains(&row.id) {
             running.push(Running {
                 project: row.project_id,
                 conversation: row.conversation_id,
@@ -543,6 +553,13 @@ pub async fn worker(app: App, shutdown: watch::Receiver<bool>) {
     let mut stop = shutdown.clone();
     let mut tasks = JoinSet::new();
     while !*stop.borrow() {
+        // Paused steps whose usage limit has reset go back in the queue. This
+        // runs at least every 5 seconds, queue or not.
+        match crate::delivery::limits::wake(&app).await {
+            Ok(true) => app.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Could not resume work after a usage limit reset: {error}"),
+        }
         loop {
             match crate::background::continue_chat(&app).await {
                 Ok(true) => app.changed(),

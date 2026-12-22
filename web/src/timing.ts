@@ -23,7 +23,7 @@ export interface Step {
   round: number
   unit?: number
   kind?: 'report' | 'build'
-  state: 'done' | 'active' | 'pending' | 'stopped' | 'skipped'
+  state: 'done' | 'active' | 'pending' | 'stopped' | 'skipped' | 'paused'
   started_ms: number | null
   ended_ms: number | null
   wait_ms?: number
