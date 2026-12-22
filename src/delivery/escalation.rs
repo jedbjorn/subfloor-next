@@ -129,7 +129,7 @@ impl Sprint<'_> {
         let rewrite = round >= SPEC_ROUNDS
             && self.plan.maintenance_base.is_none()
             && sqlx::query_scalar::<_, bool>(
-                "SELECT r.feature_id IS NOT NULL AND p.mode='team' FROM runs r
+                "SELECT r.feature_id IS NOT NULL AND p.mode<>'solo' FROM runs r
                  JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
                  WHERE r.id=$1",
             )
