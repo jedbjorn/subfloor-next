@@ -67,13 +67,13 @@ export async function reportUI(page, url, { project, run, analytics = false }, s
   await page.goBack()
   await review.getByRole('button', { name: new RegExp('^Doc #\\d+ · ' + docTitle + '$') }).click()
   // The list and the document toolbar can repeat the title. Require the
-  // actual Markdown body, including when the reader chunk is still loading.
-  const reader = page.getByRole('article')
-  await reader.getByRole('heading', { level: 1, name: docTitle, exact: true }).waitFor()
+  // actual document, which reads in MD Converter.
+  const reader = page.frameLocator('.read iframe[title="MD Converter"]')
+  await reader.locator('.brand-name').getByText(docTitle, { exact: true }).waitFor()
   await reader.getByText(analytics ? 'Session identity now includes the project' : 'Both fees count toward the total.', { exact: false }).waitFor()
   await page.goBack()
   await review.getByRole('button', { name: new RegExp('^Spec #\\d+ · ' + specTitle + ' · revision 1 · Frozen$') }).click()
-  await reader.getByRole('heading', { level: 1, name: specTitle, exact: true }).waitFor()
+  await reader.locator('.brand-name').getByText(specTitle, { exact: true }).waitFor()
   await page.getByRole('button', { name: 'New draft' }).waitFor()
   await shot('sprint-spec')
   await page.goBack()
