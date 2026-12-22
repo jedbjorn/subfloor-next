@@ -7,4 +7,4 @@
     _.  '-._        _.-'  ._
     '-._    '-.__.-'    _.-'      N E X T
         '-._        _.-'
-            '-.__.-'              a team of coding agents, on your own machines
+            '-.__.-'              your team has perfect memory now

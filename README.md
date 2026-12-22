@@ -1,6 +1,8 @@
-<p align="center"><a href="https://jedbjorn.github.io/subfloor-next/"><img src="docs/brand/readme-banner.png" width="100%" alt="Subfloor Next. A team of coding agents, on your own machines."></a></p>
+<p align="center"><a href="https://jedbjorn.github.io/subfloor-next/"><img src="docs/brand/readme-banner.png" width="100%" alt="Subfloor Next. Your team has perfect memory now."></a></p>
 
-Subfloor Next runs a team of coding agents on your own Linux server: planners, developers and reviewers, working on your Git repositories in sprints you can check.
+**Your team has perfect memory now.** You know what was done last year. Now you know why. The project keeps every decision you record, with its reason, and every teammate's agents work from it.
+
+Subfloor Next is a self-hosted app for building with Claude Code, Codex and OpenCode, on your own Linux server.
 
 ## Install
 
@@ -16,9 +18,12 @@ Flags, updates and removal are in [INSTALL.md](INSTALL.md). Agents installing Su
 
 ## What you get
 
-- **A team with roles.** Each chat has one job and a code: `PLN` plans, `DEV` builds, `REV` reviews. `ADM` sets up the project, `OPS` the servers.
+- **Decisions, not a memory file.** A person settles it, in one sentence with its reason. A new decision replaces the old one, and the old one stays readable, so you can follow how you got here. The ones that matter are there when an agent starts; it looks up the rest.
+- **One memory for the team.** Every member's agents read the same roadmap, specs, docs, decisions and flags. Chats and accounts stay each person's own.
+- **It learns, with Jev.** Optional: [Jev](docs/workspace.md#decisions-and-documents), a small decision model from TypeSafe, learns when it can stop asking you, with Undo. It runs on your own TypeSafe key and sees the chat around each decision.
+- **Roles.** Each chat has one job and a code: `PLN` plans, `DEV` builds, `REV` reviews. `ADM` sets up the project, `OPS` the servers.
 - **Sprints with verification.** A planner cuts the work into units. Developers build in their own worktrees; your checkout is left alone. Your checks run, an independent reviewer judges the evidence, and you decide what merges.
-- **Your harnesses.** Claude Code, Codex and OpenCode, signed in with your own accounts.
+- **Your harnesses.** Claude Code, Codex and OpenCode, on your own accounts. OpenCode is for the server owner only for now.
 - **A vault for keys.** API keys are sealed on the server, global or per project, with one place to rotate them. OpenCode gets a per-run stand-in token, never the key.
 - **Access through your tailnet.** No public login. Tailscale tags decide which devices are owners, servers and work machines, and every machine Subfloor links is on your tailnet.
 - **Test machines.** Dev machines and disposable test boxes, taken for a run and checked for a clean release afterwards.

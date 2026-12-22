@@ -43,8 +43,8 @@ const pieces = [
       .tag { left: 0; right: 0; top: 546px; text-align: center; font-size: 21px; color: var(--dim); letter-spacing: -0.005em }
       .c { top: 40px } .c.l { left: 48px } .c.r { right: 48px }`, `
       <img class="word" src="${wordmark}" alt="">
-      <p class="tag">A team of coding agents, on your own machines.</p>
-      <span class="label c l">Second generation</span>
+      <p class="tag">Your team has perfect memory now.</p>
+      <span class="label c l">Open source</span>
       <span class="label c r">Self-hosted</span>`),
   },
   {
