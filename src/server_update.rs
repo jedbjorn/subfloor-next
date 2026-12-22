@@ -163,12 +163,23 @@ fn parse_progress(text: &str) -> Option<Progress> {
 }
 
 /// The updater still runs: its PID is alive and is the launcher or the
-/// update script it becomes.
+/// update script it becomes. While it becomes that, its command line reads
+/// empty or cut off for a moment, so one look never says it is gone.
 fn alive(pid: u32) -> bool {
-    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| {
-        cmd.windows(14).any(|w| w == b"scripts/update")
+    for look in 0..6 {
+        if look > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+            return false;
+        };
+        if cmd.windows(14).any(|w| w == b"scripts/update")
             || cmd.windows(17).any(|w| w == b"scripts/subfloor\0")
-    })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The update in flight, if any. A finished or abandoned run is recorded
@@ -609,6 +620,38 @@ pub async fn attention(app: &App) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_updater_changing_programs_is_alive_and_an_ended_one_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join("scripts");
+        std::fs::create_dir(&scripts).unwrap();
+        // Becomes itself over and over, so most looks land between programs.
+        let script = scripts.join("subfloor");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n[ \"$1\" = 0 ] && exec sleep 0\nexec \"$0\" $(($1 - 1))\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut child = std::process::Command::new(&script)
+            .arg("100000")
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + Duration::from_millis(500);
+        let mut gone = 0;
+        while Instant::now() < until {
+            gone += usize::from(!alive(child.id()));
+        }
+        child.kill().unwrap();
+        // Ended but not reaped yet: no command line either, and not running.
+        let until = Instant::now() + Duration::from_secs(5);
+        while alive(child.id()) && Instant::now() < until {}
+        assert!(!alive(child.id()));
+        child.wait().unwrap();
+        assert_eq!(gone, 0);
+    }
 
     #[test]
     fn the_state_file_is_read_strictly() {
