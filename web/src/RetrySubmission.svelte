@@ -18,7 +18,7 @@
 <div class="alert small" role="alert">
   <p>Delivery unconfirmed. Retry uses original settings. Discard won’t cancel queued work.</p>
   {#if request.labels.length}<strong>Original request · {request.labels.join(' · ')}</strong>{/if}
-  <p>{request.setup ? 'Manage' : request.kind} · {request.role} · {@render lead(request.selection)}
+  <p>{request.kind} · {request.role} · {@render lead(request.selection)}
     {#if request.spec_review} · Spec review{/if}
     {#if request.stream_split} · Stream split{/if}
     {#if request.planner} · PLN planning and conclusion · {@render lead(request.planner)}{/if}

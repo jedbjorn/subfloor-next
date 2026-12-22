@@ -69,7 +69,8 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'lane',CASE WHEN r.status='running' AND team_size(p.mode,coalesce(st.seat,r.role))>1
                 THEN CASE WHEN st.seat IS NOT NULL THEN st.lane ELSE t.lane END END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t
-                WHERE t.id=r.id AND t.setup_grant IS NOT NULL) END,
+                WHERE t.id=r.id AND t.setup_grant IS NOT NULL
+                    AND (t.setup_taken OR coalesce((t.context_stats->>'receipt')::int,0)>0)) END,
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
             'question',coalesce(r.live_prompt,r.question),'updated_at',r.updated_at,'cancel_requested',r.cancel_requested,
             'escalation',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='escalated'

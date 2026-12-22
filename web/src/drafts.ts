@@ -32,7 +32,7 @@ export function setupDraft(prompt = setupPrompt) {
   if (ws.project?.role !== 'admin') return
   const key = draftKey('ADM')
   if (!hasDraft('ADM')) {
-    ws.drafts[key] = { ...createAskDraft('ADM', prompt, ws.drafts[key]?.selection), setup: true }
+    ws.drafts[key] = createAskDraft('ADM', prompt, ws.drafts[key]?.selection)
   }
   ws.newChat('ADM')
 }

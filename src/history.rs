@@ -120,9 +120,8 @@ pub async fn prepare(
     let previous = sqlx::query_as::<_, Prior>(
         "SELECT provider,model,session_id,session_decisions,
         array_remove(skills,'subfloor-docs') AS skills,native_compacted,
-        CASE WHEN setup_grant IS NOT NULL AND (setup_taken OR status='blocked') THEN answer END AS setup_receipt,
+        CASE WHEN setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0) THEN answer END AS setup_receipt,
         coalesce(split_part(session_scope,'/',1)=md5($3),false)
-        AND setup_grant IS NOT DISTINCT FROM (SELECT setup_grant FROM runs WHERE id=$2)
         AND NOT EXISTS(
           SELECT FROM decisions d WHERE d.id=ANY(runs.session_decisions) AND d.status<>'active'
         ) scope_matches,

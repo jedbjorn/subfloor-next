@@ -188,7 +188,8 @@ fn mentioned(prompt: &str, name: &str) -> bool {
 pub enum Purpose {
     Ordinary,
     SpecReview,
-    Manage,
+    /// An ADM chat of a project admin, which can run setup operations.
+    Setup,
 }
 
 pub async fn context(
@@ -207,7 +208,7 @@ pub async fn context(
         // The docs skill is always part of the role guidance. Its excerpts
         // are selected independently of the 32 KiB project procedure budget.
         if name == "subfloor-docs"
-            || (name == "configure-dev" && !matches!(purpose, Purpose::Manage))
+            || (name == "configure-dev" && !matches!(purpose, Purpose::Setup))
         {
             continue;
         }
@@ -216,7 +217,7 @@ pub async fn context(
             ("plan-feature", "PLN", _, _)
                 | ("deliver-sprint", _, "sprint", _)
                 | ("review-change", "REV", _, Purpose::Ordinary)
-                | ("configure-dev", "ADM", "ask", Purpose::Manage)
+                | ("configure-dev", "ADM", "ask", Purpose::Setup)
         ) || mentioned(prompt, name)
         {
             selected.push(name.to_string());
@@ -264,7 +265,7 @@ pub async fn context(
 }
 
 /// Built-ins an agent can load itself: not the always-present guides, and
-/// not the Manage-only setup procedure.
+/// not the setup procedure an admin's ADM already has.
 fn loadable(name: &str) -> bool {
     !matches!(name, "subfloor-docs" | "configure-dev")
 }

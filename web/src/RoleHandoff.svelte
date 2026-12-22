@@ -41,7 +41,7 @@
     <div class="field">
       <div class="row wrap">
         <h3 class="grow">{ws.project!.name}</h3>
-        <span class="dim small">New chat · Read-only Ask</span>
+        <span class="dim small">New chat · Ask</span>
       </div>
       <Segmented label="Ask role" fill class="roles">
         {#each choices as choice}

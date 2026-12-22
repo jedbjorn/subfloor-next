@@ -1,10 +1,11 @@
 //! How much command access the coding harnesses get. Exactly two modes:
-//! Approve for me (the shell is on for editing work; the harness's own
+//! Approve for me (the shell is on; the harness's own
 //! reviewer or sandbox stops risky commands and the host asks the person)
 //! and Full access (no command approvals, no harness sandbox). A project
 //! chooses one or follows the server default. In both, the credential mask
-//! (runner/confine.rs), the vault and the key proxy stay, and Ask turns and
-//! review steps stay read-only. The runners apply the mode per harness.
+//! (runner/confine.rs), the vault and the key proxy stay, an Ask
+//! cannot write project files (runner/confine.rs) and review steps stay
+//! read-only. The runners apply the mode per harness.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},
@@ -128,10 +129,10 @@ pub async fn record(db: &sqlx::PgPool, run: Uuid, access: Access) -> sqlx::Resul
 pub fn guidance(mode: Mode) -> &'static str {
     match mode {
         Mode::Approve => {
-            "Commands: Approve for me. When the task lets you edit, run the commands the work needs yourself instead of asking the person; risky ones may be stopped and the host then asks the person. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
+            "Commands: Approve for me. Run the commands the work needs yourself instead of asking the person; risky ones may be stopped and the host then asks the person. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
         }
         Mode::Full => {
-            "Commands: Full access. When the task lets you edit, run the commands the work needs yourself, with no approvals. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
+            "Commands: Full access. Run the commands the work needs yourself, with no approvals. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
         }
     }
 }

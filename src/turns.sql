@@ -16,7 +16,7 @@ WITH selected AS MATERIALIZED (
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
  SELECT r.id,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.worktree,
-        r.setup_grant IS NOT NULL AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
+        (r.setup_grant IS NOT NULL AND (r.setup_taken OR coalesce((r.context_stats->>'receipt')::int,0)>0)) AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
             run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)) END AS timing,
         CASE WHEN $4 IS NULL AND r.status='verified' AND r.delivery IS NOT NULL
              THEN git_handoff(r,$2) ELSE false END AS git_handoff,

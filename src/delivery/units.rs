@@ -370,7 +370,7 @@ impl Sprint<'_> {
             format!(
                 "Subfloor. Role DEV. Read-only report. Inspect candidate/ and changes.patch for the assigned investigation. Supply a concise private report of observations, relevant file locations, unresolved risks and useful implementation guidance in at most 8 KiB. No changes. {READ_ONLY}\n{yolo}{communication}{chat}{question}\nAgreed requirements: {scope}",
                 yolo = self.plan.yolo_guidance(),
-                communication = self.communication(),
+                communication = self.communication(&job.provider),
                 chat = jobs::CHAT,
                 question = self.plan.question(),
                 scope = self.scope().await?
@@ -579,6 +579,9 @@ impl Sprint<'_> {
                 .as_deref()
                 .context("Missing DEV work unit context")?;
             let mut prompt = fresh_startup(handoff, crate::research::tool::offered(job).is_some());
+            prompt = self
+                .guidance
+                .rewrite(prompt, &self.written_for, &job.provider);
             let before = previous.as_ref().map_or(&primary, |(lead, _)| lead);
             if before != &lead {
                 prompt.push_str(&format!("\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.",

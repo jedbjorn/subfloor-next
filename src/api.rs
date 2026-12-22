@@ -238,7 +238,7 @@ pub async fn state(
                  WHEN status IN ('queued','running','blocked','failed','cancelled') THEN left(progress,240)
                  WHEN length(answer)>480 THEN left(answer,240)||E'\n…\n'||right(answer,240)
                  ELSE answer END AS preview
-            FROM (SELECT id,job_parent,status,kind,setup_grant IS NOT NULL AS setup,
+            FROM (SELECT id,job_parent,status,kind,(setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0)) AS setup,
                          question_set_aside,question,input_open,live_message,progress,answer
                   FROM runs WHERE conversation_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) r
             LEFT JOIN LATERAL (
@@ -555,7 +555,8 @@ pub async fn edit_project(
 #[derive(Deserialize, serde::Serialize)]
 pub struct Turn {
     request_id: Option<Uuid>,
-    // Omit false to preserve existing request hashes for advisory turns.
+    // Older clients asked for setup operations with this. An admin's ADM
+    // Ask now always has them. Omit false to preserve request hashes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     setup: bool,
     // Only the authenticated maintenance admission path may set this.
@@ -739,7 +740,7 @@ impl Turn {
 
     /// Whether a launch request reads an on/off field of this name, so a
     /// role's proposal can carry a switch only if a launch would take it.
-    /// Manage is a kind of turn, not a switch on a Build or a Sprint.
+    /// Setup is not a switch on a Build or a Sprint.
     pub(crate) fn has_switch(key: &str) -> bool {
         key != "setup"
             && serde_json::from_value::<Self>(json!({"prompt":"","kind":"build",key:true}))
@@ -806,8 +807,8 @@ pub(crate) async fn enqueue(
         .bind(login)
         .fetch_one(&mut **tx)
         .await?;
-    let setup_grant = if t.setup {
-        let grant = admin_grant.ok_or_else(denied)?;
+    if t.setup {
+        admin_grant.ok_or_else(denied)?;
         if t.request_id.is_none_or(|key| key.is_nil())
             || t.kind != "ask"
             || t.role.as_deref().is_some_and(|role| role != "ADM")
@@ -816,12 +817,9 @@ pub(crate) async fn enqueue(
             || t.stream_split.is_some()
             || t.wake_on_jobs
         {
-            return Err(bad("Send Manage from ADM with a request ID."));
+            return Err(bad("Send a setup request from ADM with a request ID."));
         }
-        Some(grant)
-    } else {
-        None
-    };
+    }
     if let Some(receipt) = reserve_run(tx, id, login, &t, rid).await? {
         return Ok(receipt);
     }
@@ -1024,6 +1022,15 @@ pub(crate) async fn enqueue(
             "Select an independent reviewer to authorize this handoff.",
         ));
     }
+    // What an admin asks in their own ADM chat can end in one setup
+    // operation. It takes the person's own message with a retry key: never a
+    // follow-up the host queued, or a turn another role's message woke.
+    let setup_grant = admin_grant.filter(|_| {
+        role == "ADM"
+            && t.kind == "ask"
+            && t.request_id.is_some_and(|key| !key.is_nil())
+            && !t.wake_on_jobs
+    });
     let decisions = delivery
         .as_ref()
         .and_then(|plan| plan.decision_ids.as_deref())

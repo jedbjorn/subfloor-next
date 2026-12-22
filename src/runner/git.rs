@@ -192,6 +192,59 @@ async fn start(repo: &Path) -> Result<String> {
     Ok(if status.success() { fetched } else { head })
 }
 
+/// The revision a conversation's work is measured from: its worktree's
+/// recorded base, or where a new worktree would start.
+pub(super) async fn base_revision(repo: &Path, worktree: &Path) -> Result<String> {
+    if worktree.is_dir() {
+        return query(
+            worktree,
+            &["rev-parse", "--verify", &format!("{BASE}^{{commit}}")],
+        )
+        .await
+        .context("Missing original revision. Check the conversation worktree");
+    }
+    start(repo).await
+}
+
+/// A text file of a revision, following links that stay inside the
+/// repository. None when it is absent or a link leaves it.
+pub(super) async fn file_at(
+    repo: &Path,
+    revision: &str,
+    name: &str,
+    limit: usize,
+) -> Result<Option<String>> {
+    let mut cmd = git(repo);
+    cmd.args(["cat-file", "--batch", "--follow-symlinks"]);
+    let ask = format!("{revision}:{name}\n");
+    let (status, out, _) = process::execute(&mut cmd, ask.as_bytes(), |pipe| {
+        process::capture(pipe, limit + 256)
+    })
+    .await?;
+    // "<object> blob <size>", then the content and a newline.
+    let Some(line) = out.bytes.iter().position(|b| *b == b'\n') else {
+        return Ok(None);
+    };
+    let head = String::from_utf8_lossy(&out.bytes[..line]);
+    let parts: Vec<_> = head.split(' ').collect();
+    let [_, "blob", size] = parts[..] else {
+        return Ok(None);
+    };
+    let size: usize = size.parse()?;
+    if size > limit {
+        return Ok(Some(format!(
+            "{name} is {} KiB, too long to include. Read the file.",
+            size / 1024
+        )));
+    }
+    ensure!(
+        status.success() && out.bytes.len() > line + size,
+        "Cannot read {name} from the base revision"
+    );
+    let text = &out.bytes[line + 1..line + 1 + size];
+    Ok(Some(String::from_utf8_lossy(text).into_owned()))
+}
+
 impl Checkout {
     pub async fn prepare(job: &Job) -> Result<Self> {
         let repo = fs::canonicalize(&job.repo)
