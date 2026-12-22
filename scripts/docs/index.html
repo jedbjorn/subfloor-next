@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>Subfloor Next · A team of coding agents, on your own machines</title>
-  <meta name="description" content="Planners, developers and reviewers working in sprints on your own Linux server, reached over your tailnet. Runs Claude Code, Codex and OpenCode.">
+  <title>Subfloor Next · Your team has perfect memory now</title>
+  <meta name="description" content="The project keeps every decision you record, with its reason, and every teammate’s agents work from it. A self-hosted, open source app for building with Claude Code, Codex and OpenCode.">
   <link rel="canonical" href="{{base}}">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Subfloor Next · A team of coding agents, on your own machines.">
-  <meta property="og:description" content="Roles. Sprints. Verification. On hardware you own.">
+  <meta property="og:title" content="Subfloor Next · Your team has perfect memory now.">
+  <meta property="og:description" content="Every decision you record, and why, for every teammate’s agents. Self-hosted and open source.">
   <meta property="og:image" content="{{base}}share.png">
-  <meta property="og:image:alt" content="Subfloor Next: a team of coding agents, on your own machines.">
+  <meta property="og:image:alt" content="Subfloor Next: your team has perfect memory now. Every decision you record, and why, for every teammate’s agents.">
   <meta property="og:url" content="{{base}}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#131316">
@@ -29,10 +29,12 @@
 <header class="wrap top">
       <a class="brand" href="index.html" aria-label="Subfloor Next, home">{{lockup}}</a>
       <nav aria-label="Main">
-        <a class="wide" href="#layers">What it is</a>
-        <a class="wide" href="#how">How it works</a>
+        <a class="wide" href="#memory">Memory</a>
+        <a class="wide" href="#decisions">Decisions</a>
+        <a class="wide" href="#how">Review</a>
         <a class="mid" href="#install">Install</a>
         <a href="help/start.html">Docs</a>
+        <a class="wide" href="{{repo}}">GitHub</a>
         <button class="theme" id="theme" type="button" aria-label="Light theme" hidden>{{icon:theme}}</button>
       </nav>
 </header>
@@ -40,12 +42,12 @@
   <div class="wrap">
     <section class="hero">
       <div class="txt">
-        <p class="label eyebrow">Second generation</p>
-        <h1>A team of coding agents, on your own machines.</h1>
-        <p class="lede">Planners, developers and reviewers, each with a role. Work moves in sprints, and <b>you see what passed before anything merges.</b></p>
+        <p class="label eyebrow">Open source · Self-hosted · Linux alpha</p>
+        <h1>Your team has perfect memory now.</h1>
+        <p class="lede"><b>The project keeps every decision you record, and why</b>, and every teammate’s agents work from it. A self-hosted app for building with Claude Code, Codex and OpenCode.</p>
         <div class="cta">
           <a class="pill pill--primary" href="#install">Install</a>
-          <a class="pill" href="#how">How it works</a>
+          <a class="pill" href="#memory">See it remember</a>
         </div>
       </div>
       <div class="stagebox">
@@ -61,51 +63,239 @@
       <div>
         <h2 class="label" id="install-label">Install</h2>
         <div class="cmd"><span class="p" aria-hidden="true">$</span><code id="cmd">./scripts/subfloor setup</code><button class="pill pill--sm" id="copy" type="button">Copy</button></div>
-        <p>Run it from a clone on a Linux machine on your tailnet. It installs what is missing, builds, starts the server and pairs it with Tailscale. The last line is the address to open, or <code>Issue: …</code> with what to do next.</p>
+        <p>From a clone, on a Linux machine on your tailnet. It installs what is missing, builds, starts the server and pairs it with Tailscale. The last line is the address to open, or <code>Issue: …</code> with what to do next.</p>
         <p id="download">No clone? Get the <a href="{{archive}}">Linux archive</a> and its <a href="{{archive}}.sha256">checksum</a>, version {{version}}.</p>
         <div class="needs"><span class="label">Needs</span><span>Linux x86_64</span><span>Tailscale</span><span>Claude Code, Codex or OpenCode</span></div>
       </div>
       <div></div>
     </section>
-
-    <section class="layers" id="layers" aria-label="What it is">
-      <div class="grid">
-        <article class="layer">
-          {{mark:l1}}
-          <p class="label">The floor <span>what you see</span></p>
-          <h3>Roles, not a swarm.</h3>
-          <p>A planner plans. Developers build. Reviewers judge. Each chat has one job and a code: <span class="code">PLN</span> <span class="code">DEV</span> <span class="code">REV</span>, with <span class="code">ADM</span> and <span class="code">OPS</span> for setup.</p>
-        </article>
-        <article class="layer">
-          {{mark:l2}}
-          <p class="label">The subfloor <span>what carries it</span></p>
-          <h3>Sprints, with verification.</h3>
-          <p>Work is cut into units and moves through a sprint. A unit is done when its checks pass and the reviewer agrees, not when an agent says so.</p>
-        </article>
-        <article class="layer lit">
-          {{mark:l3}}
-          <p class="label">The structure <span>what it stands on</span></p>
-          <h3>Your machines, your keys.</h3>
-          <p>Subfloor runs on hardware you own. API keys sit in a sealed vault; the harness gets a stand-in, never the key. Every machine it touches is on your tailnet.</p>
-        </article>
-      </div>
-    </section>
   </div>
+
+  <section class="mem" id="memory" aria-labelledby="memory-title">
+    <div class="wrap">
+      <div class="claim">
+        <div class="lines" id="lines">
+          <p class="pre"><span>You know what you did last year.</span> <span>You know what that guy who left in 2025 did.</span></p>
+          <h2 id="memory-title"><span class="q">But do you know why?</span> <span class="a">You do now.</span></h2>
+          <p class="post">And you know why their agents did it too.</p>
+        </div>
+        <p class="share">Invite people into a project. Every teammate’s agents read the same roadmap, specs, docs, decisions and flags, and what was delivered. Chats, running sprints and accounts stay each person’s own.</p>
+      </div>
+      <div class="scene" id="scene">
+        <div class="col">
+          <p class="cap"><b>Tomas’s chat</b><span>March</span></p>
+          <div class="win chat" role="img" aria-label="Tomas’s chat with DEV, in March. Tomas writes: No more negative totals. Clients read them as money we owe, and two paid themselves back. Under the reply the agent has submitted Decision 12, Totals stop at zero, which replaces Decision 5. One tap accepts it.">
+            <div class="winbar"><span class="code">DEV</span><span class="sl">/</span><span class="ttl">Refund rules</span></div>
+            <div class="talk">
+              <p class="meta me"><span>10:02 AM</span><b>You</b></p>
+              <p class="prompt">No more negative totals. Clients read them as money we owe, and two paid themselves back.</p>
+              <p class="meta"><span class="role">{{st:layers:info}}DEV</span><span>10:04 AM</span>{{st:check}}</p>
+              <div class="swapbox">
+                <div class="reply is-off" id="scene-ask" data-at="0">
+                  <p>Totals now stop at zero. What is left of a refund goes on a credit note.</p>
+                  <div class="piece receipt">
+                    <p class="ph">{{st:records:info}}<b>Records changed</b></p>
+                    <div class="ask">
+                      <p><span class="you">{{sign:you}}Your call</span> <span class="lnk">Decision #12 · Totals stop at zero</span></p>
+                      <p class="files">You said: “No more negative totals.”</p>
+                      <p class="files">Replaces Decision #5 · Negative totals show credit</p>
+                      <p class="acts"><span class="btn accept">{{st:check}}Accept</span><span class="btn quiet">Revise</span><span class="btn quiet">Dismiss</span></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="reply" id="scene-took" data-at="1 2 3 4 5">
+                  <p>Totals now stop at zero. What is left of a refund goes on a credit note.</p>
+                  <div class="piece receipt">
+                    <p class="ph">{{st:records:info}}<b>Records changed</b></p>
+                    <p><span class="v">Accepted</span> <span class="lnk">Decision #12 · Totals stop at zero</span></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <p class="cap"><b>The project</b><span>the same for the whole team</span></p>
+          <div class="recs" role="img" aria-label="The project’s decisions. Decision 12, Totals stop at zero, is active: clients read a negative total as money we owe. It replaces Decision 5, Negative totals show credit, which is kept, marked superseded, no longer a rule, with its reason: accounting sees an overpayment at once.">
+            <div class="rec d12" id="scene-d12" data-at="1 2 3 4 5" data-swap>
+              <p class="rmeta">{{st:check}}Active</p>
+              <p class="rt">Decision #12 · Totals stop at zero</p>
+              <p class="files">Replaces Decision #5 · Negative totals show credit</p>
+              <p class="reason">Clients read a negative total as money we owe. Two paid themselves back.</p>
+            </div>
+            <div class="rec d5" id="scene-d5">
+              <p class="rmeta is-gone" data-at="0" data-swap>{{st:check}}Active</p>
+              <p class="rmeta" data-at="1 2 3 4 5" data-swap>Superseded · no longer a rule</p>
+              <p class="rt">Decision #5 · Negative totals show credit</p>
+              <div class="fold" data-at="5" data-fold><div><p class="files">Replaced by Decision #12 · Totals stop at zero</p></div></div>
+              <div class="fold" data-at="0 5" data-fold><div><p class="reason">Accounting sees an overpayment at once.</p></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <p class="cap"><b>Mira’s chat</b><span>November</span><span class="left" data-at="2 3 4 5">Tomas left in June</span></p>
+          <div class="win chat" role="img" aria-label="Mira’s chat with DEV, in November, after Tomas left. Mira asks for refunds in the PDF export. The agent answers: the spec does not say what a refund larger than the invoice shows. Decision 12 says totals stop at zero, so the export does too. Mira asks: why zero? The agent answers: Decision 12 replaced Decision 5. A negative total used to show an overpayment at once, but clients read it as money we owe, and two paid themselves back.">
+            <div class="winbar"><span class="code">DEV</span><span class="sl">/</span><span class="ttl">Refunds in the PDF export</span></div>
+            <div class="talk">
+              <p class="meta me" data-at="2 3 4 5"><span>2:14 PM</span><b>You</b></p>
+              <p class="prompt" data-at="2 3 4 5">Add refunds to the PDF export.</p>
+              <p class="meta" data-at="2 3 4 5" data-live="2"><span class="role">{{st:layers:info}}DEV</span><span class="busy">{{working}}DEV working</span><span class="when">2:15 PM{{st:check}}</span></p>
+              <div class="reply" data-at="3 4 5"><p>The spec does not say what a refund larger than the invoice shows. <span class="lnk">Decision #12</span> says totals stop at zero, so the export does too.</p></div>
+              <p class="meta me" data-at="4 5"><span>2:16 PM</span><b>You</b></p>
+              <p class="prompt" data-at="4 5">Why zero?</p>
+              <p class="meta" data-at="4 5" data-live="4"><span class="role">{{st:layers:info}}DEV</span><span class="busy">{{working}}DEV working</span><span class="when">2:16 PM{{st:check}}</span></p>
+              <div class="reply" data-at="5"><p><span class="lnk">Decision #12</span> replaced <span class="lnk">Decision #5</span>. A negative total used to show an overpayment at once, but clients read it as money we owe, and two paid themselves back.</p></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="under">
+        <p class="note"><b>Every turn starts with the decisions that matter to it.</b> <span>Every older one is still there when somebody asks how you got here.</span></p>
+        <button class="pill pill--sm" id="scene-play" type="button" hidden>Play again</button>
+      </div>
+    </div>
+  </section>
 </div>
 
-<section class="how" id="how" aria-labelledby="how-title">
+<section class="dec" id="decisions" aria-labelledby="decisions-title">
   <div class="wrap">
-    <div class="headrow"><h2 id="how-title">How work moves</h2><span class="label">One sprint, four steps</span></div>
-    <ol class="steps">
-      <li class="step"><span class="code">PLN</span><h3>Plan</h3><p>You describe the change. The planner writes the spec and cuts it into units.</p></li>
-      <li class="step"><span class="code">DEV</span><h3>Build</h3><p>A developer builds each unit in its own worktree. Your checkout is left alone.</p></li>
-      <li class="step"><span class="code">REV</span><h3>Review</h3><p>An independent reviewer reads the change and the evidence, and sends back what does not hold.</p></li>
-      <li class="step"><span class="code">Verify</span><h3>Verify</h3><p>Your checks run on a dev machine or test box on your tailnet. You decide what merges.</p></li>
-    </ol>
-    <div class="more">
-      <p>Runs Claude Code, Codex and OpenCode with your own accounts. Open it in the tray app, a browser or the CLI; the work keeps running when you close it.</p>
-      <a class="pill" href="help/start.html">Read the docs</a>
+    <div class="vs">
+      <div>
+        <h2 id="decisions-title">Decisions, not a memory file.</h2>
+        <table class="contrast">
+          <thead><tr><th scope="col">A memory file</th><th scope="col">A decision</th></tr></thead>
+          <tbody>
+            <tr><td>An agent wrote it down.</td><td>A person settled it, in one sentence with its reason. It is no rule until it is accepted.</td></tr>
+            <tr><td>Notes pile up and contradict each other.</td><td>A new one replaces the old. The old one is kept and marked no longer a rule.</td></tr>
+            <tr><td>Read whole, or not at all.</td><td>The ones for this feature come first. Any other can be looked up.</td></tr>
+            <tr><td>One checkout, one tool.</td><td>The project’s: the same for every teammate, whichever agent they use.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="dtree" role="img" aria-label="A decision tree. Feature 4, Refunds, has two decisions. Decision 12, Totals stop at zero, is active. It replaces Decision 5, Negative totals show credit, which replaced Decision 2, Totals follow the ledger. Both older ones are kept, marked superseded, no longer a rule. Decision 14, Credit notes go out by email, is for later: plan for it, do not build it now.">
+        <p class="node feat"><span class="code">Feature #4</span>Refunds</p>
+        <ul>
+          <li>
+            <div class="node"><p class="rmeta">{{st:check}}Active</p><p class="rt">Decision #12 · Totals stop at zero</p></div>
+            <ul>
+              <li><span class="edge">replaces</span>
+                <div class="node old"><p class="rmeta">Superseded · no longer a rule</p><p class="rt">Decision #5 · Negative totals show credit</p></div>
+                <ul>
+                  <li><span class="edge">replaces</span>
+                    <div class="node old"><p class="rmeta">Superseded · no longer a rule</p><p class="rt">Decision #2 · Totals follow the ledger</p></div>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li>
+            <div class="node"><p class="rmeta">{{st:hourglass}}Later · plan for it, do not build it now</p><p class="rt">Decision #14 · Credit notes go out by email</p></div>
+          </li>
+        </ul>
+      </div>
     </div>
+    <div class="jev" id="jev">
+      <div>
+        <h2>And it learns, with Jev.</h2>
+        <p>At first every decision waits for your tap. <a href="help/workspace.html#decisions-and-documents">Jev, a small decision model from TypeSafe</a>, learns from what you accept, dismiss, undo and reword when it can stop asking, and files each one for you. It is optional: TypeSafe runs it on your own key, and sees the chat around each decision.</p>
+      </div>
+      <div class="learn" id="learn" role="img" aria-label="Eight decisions accepted in a row, one tap each. The next one is noted at once, filed under its feature, with Undo.">
+        <p class="ticks"><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tick">{{st:check}}</span><span class="tally">accepted, one tap each</span></p>
+        <div class="piece receipt">
+          <p class="ph">{{st:records:info}}<b>Records changed</b></p>
+          <p><span class="v">Noted</span> <span class="lnk">Decision #13 · Refunds need a reason</span> <span class="lnk undo">Undo</span></p>
+          <p class="files">For Feature #4 · Refunds</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="below">
+  <section class="how" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 class="state" id="how-title">A sprint is done when a separate reviewer passes it, not when the builder says so.</h2>
+      <p class="label kicker">A sample sprint, on the app’s Review screen</p>
+      <div class="run" id="run">
+        <div class="side">
+          <ol class="beats">
+            <li><button class="beat" type="button" data-go="0"><span class="code">PLN</span><b>Plan</b><span class="t">Say what you want. The planner writes the spec and checks it can be proven on your dev machine.</span></button></li>
+            <li><button class="beat" type="button" data-go="1"><span class="code">DEV</span><b>Build</b><span class="t">A developer builds it in its own worktree. Your checkout is left alone.</span></button></li>
+            <li><button class="beat" type="button" data-go="3"><span class="code">REV</span><b>Review</b><span class="t">The server runs your check on the exact result. A separate reviewer, on another model if you like, judges it without hearing the developer’s side.</span></button></li>
+            <li><button class="beat" type="button" data-go="4"><span class="code">DEV</span><b>Repair</b><span class="t">What does not hold goes back, is fixed and reviewed again. After five rounds it asks you.</span></button></li>
+          </ol>
+          <p class="after"><button class="pill pill--sm" id="play" type="button" hidden>Play again</button><b>You decide what merges.</b></p>
+        </div>
+        <div class="win" id="win" role="img" aria-label="The Review screen for a sample sprint. Eight steps: the planner plans on Claude Code, a developer builds on Codex, the server runs the check, a reviewer on Claude Code asks for changes because the result goes against Decision 12, the developer repairs, the check runs again, the reviewer approves and the planner concludes.">
+          <div class="winbar">
+            <span class="code">DEV</span><span class="sl">/</span><span class="ttl">Run history</span>
+            <span class="seg"><span>Chat</span><span class="on">Review</span></span>
+          </div>
+          <div class="panes">
+            <p class="pick"><span>Sprint #7 · Refunds in the invoice total · 2:14 PM</span>{{st:chevron}}</p>
+            <div class="card tl">
+              <p class="sum"><b>Timeline</b><span id="run-phase"> · 8 of 8 steps</span></p>
+              <div class="labels"><span id="run-count">8 of 8 steps</span><span id="run-time">7m 02s execution</span></div>
+              <div class="bar" id="run-bar"><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span></div>
+              <ol class="steps" id="run-steps">
+                <li class="done"><span class="n"><b>PLN plan</b><small>Claude Code · opus</small></span><span class="d">41s</span></li>
+                <li class="done"><span class="n"><b>DEV build</b><small>Codex</small></span><span class="d">2m 04s</span></li>
+                <li class="done"><span class="n"><b>Check</b></span><span class="d">18s</span></li>
+                <li class="done"><span class="n"><b>REV review</b><small>Claude Code · sonnet</small></span><span class="d">52s</span></li>
+                <li class="done"><span class="n"><b>DEV repair 1</b><small>Codex</small></span><span class="d">1m 12s</span></li>
+                <li class="done"><span class="n"><b>Check · Round 2</b></span><span class="d">19s</span></li>
+                <li class="done"><span class="n"><b>REV review · Round 2</b><small>Claude Code · sonnet</small></span><span class="d">47s</span></li>
+                <li class="done"><span class="n"><b>PLN conclusion</b><small>Claude Code · opus</small></span><span class="d">49s</span></li>
+              </ol>
+            </div>
+            <div class="card rv">
+              <div class="rvhead"><b>Sprint review</b><span class="now" id="run-now">{{working}}{{st:check}}<span class="say">Sprint concluded</span></span></div>
+              <div class="round" id="run-r1">
+                <div class="rh"><b>Round 1 · Original</b><span class="fact" id="run-c1">{{st:check}}Check passed</span><span class="tree">4be19a02</span></div>
+                <code class="sh">$ python3 -m pytest -q</code>
+                <p class="who"><span><span class="code">DEV</span> Codex</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
+                <div class="verdict" id="run-v1">
+                  <p class="vh">{{st:return:info}}<b>REV evidence · Changes requested</b></p>
+                  <p><b>Medium</b> · A refund larger than the invoice takes the total below zero, against Decision #12. Add the case to <code>test_totals.py</code>.</p>
+                </div>
+              </div>
+              <div class="round" id="run-r2">
+                <div class="rh"><b>Round 2 · Repair 1</b><span class="fact" id="run-c2">{{st:check}}Check passed</span><span class="tree">9f3c07d1</span></div>
+                <p class="who"><span><span class="code">DEV</span> Codex</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
+                <div class="verdict" id="run-v2">
+                  <p class="vh">{{st:check}}<b>REV evidence · Approved</b></p>
+                  <p>Totals stop at zero and the new case is covered. The saved dev check passed for this tree.</p>
+                </div>
+              </div>
+              <div class="round" id="run-end">
+                <div class="rh"><b>PLN conclusion</b><span class="fact">{{st:check}}Docs written, spec frozen</span></div>
+                <p class="links"><span class="lnk">Open report</span><span class="lnk">Project docs</span><span class="lnk">Frozen spec</span></p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="why" id="why" aria-labelledby="why-title">
+  <div class="wrap">
+    <div class="whyhead">
+      <h2 class="label" id="why-title">Why it holds</h2>
+      <div class="more">
+        <a class="text" href="guide/index.html">Feature guide</a>
+        <a class="text" href="examples/sprint-sample.html">Example sprint report</a>
+        <a class="pill" href="help/start.html">Read the docs</a>
+        <a class="pill pill--primary" href="#install">Install</a>
+      </div>
+    </div>
+    <ul class="stance">
+      <li><h3>A sprint keeps its place.</h3><p>Work runs as saved steps. After a restart it continues where it stopped. At a usage limit it moves to your fallback model, or waits for the reset and resumes.</p></li>
+      <li><h3>Keys stay in your vault.</h3><p>OpenCode works with a stand-in for one run, not the real key. Agents have no SSH: they name a machine and a command, and the server runs it. Sign-ins stay yours to type.</p></li>
+      <li><h3>Sovereign</h3><p>One Linux machine you own, reached only over your tailnet, from the tray app, a browser or your phone. The official Claude Code, Codex and OpenCode CLIs, on your own accounts.</p></li>
+      <li><h3>Open</h3><p>The source is yours to read, run and change, under EUPL-1.2. It is an alpha, and the <a href="https://github.com/jedbjorn/subfloor-next/releases">release notes</a> say what is not proven yet.</p></li>
+    </ul>
   </div>
 </section>
 </main>

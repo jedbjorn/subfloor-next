@@ -134,6 +134,8 @@ for (const name of assets) {
   const text = built(name).toString()
   assert(!/\bshared\/design\b|\/home\/|file:\/\//.test(text), name + ' refers to a private or local path')
 }
+// The page leads with the team's memory; the old line about a team of agents is gone everywhere.
+assert(!/team of coding agents/i.test(built('index.html').toString()))
 const social = built('share.png')
 assert.equal(social.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
 assert.equal(social.readUInt32BE(16), 1200)
@@ -241,9 +243,112 @@ try {
 
     const nav = page.getByRole('navigation', { name: 'Main' })
     assert(await nav.getByRole('link', { name: 'Docs' }).isVisible())
+    // The first screen leads with the team's memory and still says what this is.
+    assert.equal(await page.locator('h1').textContent(), 'Your team has perfect memory now.')
+    assert.match(await page.title(), /Your team has perfect memory now/)
+    assert.match(await page.locator('.hero .lede').textContent(), /every decision you record, and why.* A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
     const cta = page.locator('.cta')
-    await cta.getByRole('link', { name: 'How it works' }).click()
-    assert.equal(page.url(), origin + '#how')
+    await cta.getByRole('link', { name: 'See it remember' }).click()
+    assert.equal(page.url(), origin + '#memory')
+
+    // The memory scene is written at rest: a decision accepted in one chat, kept by the project
+    // beside the one it replaced, then followed and traced by number in a teammate's chat.
+    const scene = page.locator('#scene'), asked = page.locator('#scene-ask'), took = page.locator('#scene-took')
+    const kept = page.locator('#scene-d12'), old = page.locator('#scene-d5'), teammate = scene.locator('.col').nth(2)
+    const request = teammate.getByText('Add refunds to the PDF export.'), followed = teammate.getByText('so the export does too.')
+    const why = teammate.getByText('Why zero?'), trail = teammate.getByText('Decision #12 replaced Decision #5.')
+    const superseded = old.getByText('Superseded · no longer a rule'), replacedBy = old.getByText('Replaced by Decision #12 · Totals stop at zero')
+    const oldReason = old.getByText('Accounting sees an overpayment at once.')
+    const atRest = async () => {
+      assert(!await asked.isVisible())
+      assert.match(await took.textContent(), /Accepted\s+Decision #12 · Totals stop at zero/)
+      assert.match(await kept.textContent(), /Active\s*Decision #12 · Totals stop at zero\s*Replaces Decision #5 · Negative totals show credit\s*Clients read a negative total as money we owe\./)
+      for (const part of [took, kept, superseded, replacedBy, oldReason, request, followed, why, trail]) assert(await part.isVisible())
+      assert(await followed.getByText('Decision #12').isVisible())
+    }
+    await atRest()
+    // A record does not say which teammate made it: the people are in the chats only.
+    assert(!/Tomas|Mira/.test(await scene.locator('.recs').evaluate(e => e.outerHTML)))
+    const stepping = page.locator('#scene-play')
+    if (width > 1040) {
+      const tall = await scene.evaluate(e => e.getBoundingClientRect().height)
+      const stepTo = async state => {
+        await stepping.click()
+        assert.equal(await scene.getAttribute('data-state'), String(state))
+        // The page below never moves while the scene is stepped or played.
+        assert.equal(await scene.evaluate(e => e.getBoundingClientRect().height), tall)
+      }
+      assert.equal(await stepping.textContent(), 'Step through')
+      // Asked: nothing is a rule before the person accepts it.
+      await stepTo(0)
+      for (const text of ['Your call', 'You said: “No more negative totals.”', 'Replaces Decision #5 · Negative totals show credit']) assert(await asked.getByText(text).isVisible())
+      assert(await asked.getByText('Accept', { exact: true }).isVisible())
+      assert(await old.getByText('Active', { exact: true }).isVisible())
+      assert(await oldReason.isVisible())
+      for (const part of [took, kept, superseded, request]) assert(!await part.isVisible())
+      assert.equal(await stepping.textContent(), 'Next step')
+      // Accepted: the project keeps it, and the one it replaced stays, marked.
+      await stepTo(1)
+      for (const part of [took, kept, superseded]) assert(await part.isVisible())
+      for (const part of [asked, oldReason, replacedBy, request]) assert(!await part.isVisible())
+      // A teammate asks. No answer is shown before it is given.
+      await stepTo(2)
+      assert(await request.isVisible())
+      assert(await teammate.getByText('DEV working').first().isVisible())
+      assert(!await followed.isVisible())
+      await stepTo(3)
+      assert(await followed.isVisible())
+      assert(!await why.isVisible())
+      await stepTo(4)
+      assert(await why.isVisible())
+      for (const part of [trail, replacedBy, oldReason]) assert(!await part.isVisible())
+      await stepTo(5)
+      await atRest()
+      assert.equal(await stepping.textContent(), 'Step through')
+    } else {
+      // Stacked, its three parts are read top to bottom, at rest.
+      assert(!await stepping.isVisible())
+    }
+    // The tree draws only links that exist: a feature, its decisions, and what each replaces.
+    assert.deepEqual(await page.locator('.dtree .edge').allTextContents(), ['replaces', 'replaces'])
+    assert.equal(await page.getByRole('link', { name: 'Jev, a small decision model from TypeSafe' }).getAttribute('href'), 'help/workspace.html#decisions-and-documents')
+    assert.equal(await page.locator('#how-title').textContent(), 'A sprint is done when a separate reviewer passes it, not when the builder says so.')
+
+    // The sample sprint is written finished. With reduced motion nothing plays by itself:
+    // a step on the left jumps to it, and the button walks through one state at a time.
+    const steps = page.locator('#run-count'), status = page.locator('#run-now .say'), hidden = page.locator('#win .is-off')
+    const stepper = page.locator('#play')
+    assert.equal(await page.locator('#run-steps li').count(), 8)
+    assert.equal(await page.locator('#run-steps li.done').count(), 8)
+    assert.equal(await steps.textContent(), '8 of 8 steps')
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await hidden.count(), 0)
+    assert.equal(await stepper.textContent(), 'Step through')
+    const review = page.locator('.beat[data-go="3"]')
+    await review.click()
+    assert.equal(await review.getAttribute('aria-current'), 'step')
+    assert.equal(await page.locator('.beat[aria-current]').count(), 1)
+    assert.equal(await steps.textContent(), '3 of 8 steps')
+    assert.equal(await status.textContent(), 'REV reviewing · round 1')
+    assert.match(await page.locator('#run-steps li.active').textContent(), /^\s*REV review/)
+    assert.equal(await page.locator('#run-steps li.pending').count(), 4)
+    // The check is in, the verdict is not: nothing is shown before it happened.
+    assert(await page.locator('#run-c1').isVisible())
+    assert(!await page.locator('#run-v1').isVisible())
+    assert(!await page.locator('#run-r2').isVisible())
+    assert.equal(await stepper.textContent(), 'Next step')
+    await stepper.click()
+    assert.equal(await status.textContent(), 'DEV repair 1')
+    assert(await page.locator('#run-v1').isVisible())
+    for (let n = 0; n < 4; n++) await stepper.click()
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await page.locator('#run-steps li.done').count(), 8)
+    assert.equal(await hidden.count(), 0)
+    assert.equal(await stepper.textContent(), 'Step through')
+    assert.equal(await page.locator('.beat[aria-current]').count(), 0)
+    assert.equal(await page.locator('.will-land').count(), 0)
+    assert.equal(await page.evaluate(() => document.getAnimations().length), 0)
+    await fits()
     await cta.getByRole('link', { name: 'Install' }).click()
     assert.equal(page.url(), origin + '#install')
     assert.equal(await page.locator('#cmd').textContent(), './scripts/subfloor setup')
@@ -276,6 +381,70 @@ try {
     await page.waitForURL(origin + 'index.html')
     await page.evaluate(() => sessionStorage.clear())
   }
+  // With motion allowed each piece plays once when it is scrolled to and can be paused, and what
+  // waited below the screen arrives. Stacked on a phone the memory scene stays at rest.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const settled = part => part.evaluate(async e => {
+    if (!e.classList.contains('landed')) await new Promise(done => new MutationObserver(done).observe(e, { attributes: true }))
+    await Promise.all(e.getAnimations({ subtree: true }).map(animation => animation.finished))
+  })
+  // Arrived means fully there and square: the correction ends where the part belongs.
+  const square = e => [getComputedStyle(e).opacity, new DOMMatrix(getComputedStyle(e).transform).isIdentity]
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await page.goto(origin)
+    const scene = page.locator('#scene'), replay = page.locator('#scene-play')
+    assert.equal(await scene.getAttribute('data-state'), null)
+    assert.equal(await page.locator('.will-land').count(), 2)
+    await scene.evaluate(e => scrollTo(0, scrollY + e.getBoundingClientRect().top - 120))
+    if (width > 1040) {
+      await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '0')
+      assert.equal(await replay.textContent(), 'Pause')
+      assert(await page.locator('#scene-ask').getByText('Your call').isVisible())
+      assert(!await page.locator('#scene-d12').isVisible())
+      await page.waitForFunction(() => document.querySelector('#scene').getAttribute('data-state') === '1')
+      await replay.click()
+      assert.equal(await replay.textContent(), 'Play')
+      // The decision lands a little off and corrects itself into its place in the project.
+      const kept = page.locator('#scene-d12')
+      await kept.evaluate(e => Promise.all(e.getAnimations().map(animation => animation.finished)))
+      assert.deepEqual(await kept.evaluate(square), ['1', true])
+      await page.waitForTimeout(3000)
+      assert.equal(await scene.getAttribute('data-state'), '1')
+    } else {
+      await page.waitForTimeout(1500)
+      assert.equal(await scene.getAttribute('data-state'), null)
+      assert(!await replay.isVisible())
+      assert(await page.locator('#scene-took').isVisible())
+    }
+    await fits()
+    // The lead's lines arrive in turn, and the eight taps before a decision is noted by itself.
+    const lines = page.locator('#lines'), learn = page.locator('#learn')
+    await lines.scrollIntoViewIfNeeded()
+    await settled(lines)
+    for (const line of await lines.locator('.pre, h2 span, .post').all()) assert.deepEqual(await line.evaluate(square), ['1', true])
+    await learn.scrollIntoViewIfNeeded()
+    await settled(learn)
+    assert.equal(await learn.locator('.tick').count(), 8)
+    for (const part of await learn.locator('.tick, .tally, .receipt').all()) assert.deepEqual(await part.evaluate(square), ['1', true])
+    assert.equal(await page.locator('.will-land:not(.landed)').count(), 0)
+
+    const status = page.locator('#run-now .say'), player = page.locator('#play')
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await player.textContent(), 'Play again')
+    await page.locator('#run-bar').scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'PLN planning')
+    assert.equal(await player.textContent(), 'Pause')
+    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'DEV working')
+    await player.click()
+    assert.equal(await player.textContent(), 'Play')
+    await page.waitForTimeout(2400)
+    assert.equal(await status.textContent(), 'DEV working')
+    await fits()
+    await page.evaluate(() => sessionStorage.clear())
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+
   await page.goto(origin + 'guide/index.html')
   const first = page.locator('#guide figure').first()
   await first.scrollIntoViewIfNeeded()
@@ -293,7 +462,7 @@ try {
   await page.waitForURL(origin + 'index.html')
   assert.deepEqual([...new Set(errors)], [])
   console.log('✓', pages.size, 'static pages,', count, 'links and assets,', publishedLinks.length, 'canonical Pages links')
-  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
+  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, the memory scene and the sample sprint stepped and played, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
 } finally {
   await browser.close()
 }
