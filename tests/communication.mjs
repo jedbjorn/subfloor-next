@@ -9,7 +9,9 @@ export async function communication(page, url, data, shot) {
     return route.abort()
   })
   context.on('request', request => {
-    if (request.method() !== 'GET' && request.method() !== 'HEAD') unexpected.push(request.url())
+    // Opening Markdown in MD Converter takes and releases a private read-only view.
+    if (request.method() !== 'GET' && request.method() !== 'HEAD'
+      && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
   })
   // Exercise explicit copy and its failure state without touching a real clipboard.
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
