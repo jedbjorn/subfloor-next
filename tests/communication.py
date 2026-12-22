@@ -55,7 +55,7 @@ def exercise(h, project, fresh):
             "their language", "spec's exact title", "linked feature number and title",
             "even if proof expires", "remains unverified",
         ))
-        assert text.count("Be proactive. Chase the task to its end") == posture
+        assert text.count("Be proactive. Investigate first") == posture
         assert "Message another role only when it must act or needs to know" in text
         assert "No thanks, acknowledgements or confirmations, no message on close" in text
         assert ("descriptive Markdown links" in text) == chat

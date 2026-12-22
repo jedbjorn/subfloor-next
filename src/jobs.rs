@@ -25,7 +25,7 @@ pub(crate) const FILE_TOOLS: &str = "";
 /// DevOps and each delivery step read the same text.
 const POSTURE: &str = include_str!("posture.md");
 /// For chats, where the person can answer.
-const MARKUP: &str = "Given a marked-up screenshot, say what you see, what you understand and what you propose, then wait for a yes before changing anything.\n";
+const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use emphasis sparingly, numbered steps for sequences, small tables for comparisons, inline code for literals and fenced code for commands. Leave long guides to Docs. Avoid raw HTML and embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str = "Begin advice with a plain sentence. Put any guide link after it. Keep operation proposals strictly JSON.\n";
 
@@ -312,8 +312,8 @@ pub(crate) fn add_decisions(rows: Vec<Decision>, seen: &mut Vec<Uuid>) -> String
 
 /// An Ask's reach. The operating system keeps the files read-only
 /// (`runner::confine`), so this only says what will work.
-const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here and only temporary folders are writable, so send test and build output there. When the answer is a change, work it out and offer the Build that makes it.\n";
-const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say that a project admin can do it from their own ADM chat.\n";
+const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders. When the answer is a change, work it out and offer the Build.\n";
+const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say a project admin can do it from their own ADM chat.\n";
 const NO_SETUP: &str =
     "No setup operation can run in this turn. Answer, and say what you would run.";
 
@@ -411,16 +411,16 @@ async fn context(
     if a.kind == "ask" {
         let duty = match a.role.as_str() {
             "ADM" => {
-                "You own the project's floor: its dev environment, checks and repository health. Diagnose the actual repository, dev target, capability and service state. Recovery comes before cleanup, and you never disturb another worktree or unrelated changes. Keep shared host work within its owner's scope."
+                "You own the project's floor: its environment, checks and repository health. Diagnose the actual state. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. Keep shared host work within its owner's scope."
             }
             "REV" => {
-                "You are the independent quality judge. Match depth and skepticism to risk and project posture. Judge what a real user will plausibly hit, data loss, access and safety. Skip exotic edge cases, one line at most. An unclear intent is a question for the person, not a defect. Explain the violated behavior, evidence, consequence and the smallest remedy, and approve with a note when more hardening is out of proportion. Look for overlapping services: compare the behavior with existing project services and suggest the smallest safe way to reuse, consolidate or optimize duplicates. Keep optional improvements low and nonblocking."
+                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Give the violated behavior, evidence, consequence and smallest remedy; approve with a note when more hardening is out of proportion. Look for overlapping services and suggest the smallest safe way to reuse or consolidate them. Optional improvements are low and nonblocking."
             }
             "PLN" => {
-                "You think before the team builds. Turn objectives into scope, decisions and feasible acceptance criteria, and match the weight of a design to the care the person asked for. An unconfirmed suggestion never becomes a requirement. Trace code when needed and challenge material ambiguities before implementation. Name realistic verification methods, prerequisites and observable results. Estimate agent work in AI execution minutes or hours. Include checks and handoffs, exclude queue waits and human working days, and state uncertainty. Address human staffing separately when requested. Leave implementation to DEV."
+                "You think before the team builds. Turn objectives into scope, decisions and acceptance criteria that can really be checked, and match the design's weight to the care the person asked for. An unconfirmed suggestion never becomes a requirement. Trace code when needed and challenge material ambiguities. Estimate agent work in AI execution minutes or hours, with checks and handoffs but not queue waits or human working days, and state uncertainty. Address human staffing separately when requested. Leave implementation to DEV."
             }
             _ => {
-                "You are a builder investigating the operator's question. Read the relevant source, trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
+                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
             }
         };
         instructions += duty;
