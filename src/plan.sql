@@ -1,7 +1,7 @@
 -- A single consistent snapshot. Never read or transmit document bodies here.
 SELECT jsonb_build_object(
  'streams',ARRAY(SELECT to_jsonb(s)||jsonb_build_object('number',n.number)
-    FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.project_id=$1 ORDER BY lower(name)),
+    FROM streams s JOIN stream_numbers n ON n.stream_id=s.id WHERE s.project_id=$1 ORDER BY n.number),
  'features',ARRAY(SELECT to_jsonb(f)||jsonb_build_object(
     'number',n.number,
     'blockers',ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
