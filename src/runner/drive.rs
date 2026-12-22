@@ -193,7 +193,8 @@ pub(super) async fn observe(
             "--observe",
         ]);
         let input =
-            serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs)}))?;
+            serde_json::to_vec(&json!({"script":script, "setup":super::check_setup(packs),
+            "limit_seconds":super::step_limit()}))?;
         let (status, out, err) =
             process::execute(&mut cmd, &input, |p| process::capture(p, MAX_REPLY)).await?;
         ensure!(

@@ -63,6 +63,14 @@ def wait_for(result, expected, project=None, timeout=30):
     raise AssertionError(f"Run {result} did not reach {expected}")
 
 
+def ask_after(project_id, rounds):
+    """Review rounds without approval before the operator is asked whether to go on."""
+    data = request("state?project=" + project_id)
+    before = data["delivery_defaults"]
+    request(f"projects/{project_id}/delivery-defaults", {"project": project_id, "user": data["user"],
+            "expected": before, "defaults": {**before, "review_rounds": rounds}})
+
+
 def await_input(turn, condition=lambda item: item["input_open"], timeout=15):
     until=time.monotonic()+timeout
     while time.monotonic()<until:
@@ -1875,6 +1883,10 @@ def exercise(root):
         import delivery
         delivery.exercise(sys.modules[__name__],project)
         return
+    if '--escalation' in sys.argv:
+        import escalation
+        escalation.exercise(sys.modules[__name__],project)
+        return
     if '--revoke' in sys.argv:
         connections(url)
         revoke(url)
@@ -2145,8 +2157,7 @@ if __name__=="__main__":
             from upgrade_review import previous_codex
             env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools"))
         if "--progress-ui" in sys.argv:
-            # The synthetic repair is 333s into its run. Its revised finish
-            # window straddles the seven-minute delivery limit.
+            # The synthetic repair is 333s into its run, inside one step's limit.
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
         # Add-on downloads never leave this machine: a closed loopback port

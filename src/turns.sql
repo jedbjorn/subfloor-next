@@ -24,6 +24,11 @@ WITH selected AS MATERIALIZED (
             SELECT FROM runs later WHERE later.conversation_id=r.conversation_id
               AND (later.created_at,later.id)>(r.created_at,r.id) AND later.worktree=r.worktree
               AND later.kind IN ('build','sprint'))) AS worktree_may_be_newer,
+        -- Unfinished reviewed work keeps its launch scope. Say when a spec of
+        -- its feature changed since, without ever changing what it works to.
+        (r.delivery IS NOT NULL AND r.feature_id IS NOT NULL AND r.status IN ('queued','running','blocked')
+            AND EXISTS (SELECT FROM documents d WHERE d.project_id=$2 AND d.feature_id=r.feature_id
+                AND d.kind='spec' AND NOT d.frozen AND d.updated_at>r.created_at)) AS spec_changed,
         CASE WHEN r.delivery IS NULL THEN NULL
              WHEN $4 IS NOT NULL THEN ((r.delivery - 'decisions' - 'decision_ids') #- '{plan,spec}' #- '{plan,reason}' #- '{conclusion,summary}')
                 || jsonb_build_object('units',coalesce((

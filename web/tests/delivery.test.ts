@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, turnLimit, workLabel } from '../src/delivery.ts'
+import { checkLabel, concluded, liveRound, matchesWork, outcome, prerequisites, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
 import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
@@ -71,9 +71,13 @@ test('PLN conclusion needs the saved spec, docs, review and requested drive on t
   ]) assert.equal(result('verified', delivery).status, 'blocked')
 })
 
-test('repair limits include rechecks, and each live DEV session is scoped to its exact candidate', () => {
-  assert.deepEqual([turnLimit(0, false), turnLimit(1, false), turnLimit(2, false)], [2, 4, 6])
-  assert.deepEqual([turnLimit(0, true), turnLimit(1, true), turnLimit(2, true)], [4, 6, 8])
+test('turn counts are exact without repair and typical with it, and each live DEV session is scoped to its exact candidate', () => {
+  assert.deepEqual([turnCount(0, false), turnCount(1, false), turnCount(0, true), turnCount(1, true)], [2, 8, 4, 10])
+  assert.equal(turnCount(1, true, 10), 19)
+  assert.equal(turnText(0, true, 3), 'Up to 6 model turns')
+  assert.equal(turnText(1, true, 3), 'About 12 model turns for a typical 4 review rounds')
+  assert.equal(stepLimit(7200), 'A step stops after 2 h without progress')
+  assert.equal(stepLimit(40), 'A step stops after 40 sec without progress')
   assert.equal(liveRound({ ...approved, stage: 'development', rounds: [] }), 1)
   assert.equal(liveRound({ ...approved, stage: 'repair' }), 2)
   assert.equal(liveRound({ ...approved, stage: 'repair', rounds: [...approved.rounds, ...approved.rounds] }), 3)

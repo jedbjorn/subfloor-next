@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Submission } from './workspace.svelte'
   import { describeLead, workloads, type LeadRequest } from './models.svelte'
-  import { turnLimit } from './delivery'
+  import { repairText, turnText } from './delivery'
   import { helperLabel, fallbackLabel } from './mixed'
 
   let { request, disabled, changed, retry, discard, original = request.prompt }: {
@@ -25,7 +25,7 @@
     {#if request.reviewer} · Independent review with REV · {@render lead(request.reviewer)}
       {#if request.live_drive} · Live drive{/if}
       {#if request.max_units} · Up to {request.max_units} DEV units{/if}
-      · Repair limit {request.repairs ?? 1} · Up to {turnLimit(request.repairs ?? 1, !!request.planner, request.max_units)} model turns
+      · {repairText(request.repairs ?? 1)} · {turnText(request.repairs ?? 1, !!request.planner, request.max_units)}
     {:else if request.kind === 'sprint'} · DEV only{/if}
     {#if request.wake_on_jobs} · Wake DEV when jobs finish{/if}
   </p>

@@ -57,6 +57,15 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   conversation_id: string
   progress: string
   cancel_requested: boolean
+  escalation?: Escalation
+}
+
+/** A pause after a stretch of review rounds without approval. */
+export interface Escalation {
+  round: number
+  objections: string
+  rewrite: boolean
+  choice?: 'go' | 'stop' | 'rewrite'
 }
 
 export type CheckItem = CheckTurn & (
@@ -142,8 +151,9 @@ export interface Job extends JobSummary, WorkRefs {
   follow_up_status: Status | null
 }
 
+/** Automatic repair: 1 on, 0 off. Records from before may hold 2 (on). */
 export type RepairLimit = 0 | 1 | 2
-export type UnitLimit = 1 | 2 | 3 | 4 | 5
+export type UnitLimit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
 
 export interface WorkUnit {
   id: number
@@ -208,8 +218,11 @@ export interface Delivery {
   bot_pr?: BotSource
   bot_receipt?: Receipt
   stage: 'planning' | 'development' | 'checking' | 'driving' | 'review' | 'repair' | 'concluding' |
-    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded'
+    'approved' | 'changes_requested' | 'blocked' | 'stalled' | 'failed' | 'concluded' | 'escalated' | 'resuming'
   repairs?: RepairLimit
+  review_rounds?: number
+  continued_after?: number
+  escalations?: Escalation[]
   max_units?: UnitLimit
   units?: WorkUnit[]
   active_unit?: number | null
@@ -313,6 +326,8 @@ export interface Run extends WorkRefs {
   packs: string[]
   worktree: string
   worktree_may_be_newer: boolean
+  /** A spec of the feature changed after launch. The work keeps its launch scope. */
+  spec_changed?: boolean
   outputs: Output[]
 }
 

@@ -173,7 +173,17 @@ def wait_for_check(child, timeout):
         require(not channel.poll(0))
         with contextlib.suppress(sp.TimeoutExpired):
             return child.wait(timeout=0.25)
-    raise TimeoutError("Dev check timed out")
+    raise TimeoutError(f"Stopped after {round(timeout)} seconds, the server's per-step limit.")
+
+
+# The server sends its per-step limit (SF_TIMEOUT). Older servers send none.
+STEP_LIMIT = 7200
+
+
+def step_limit(request):
+    value = request.get("limit_seconds", STEP_LIMIT)
+    require(type(value) is int and 1 <= value <= 31 * 86400)
+    return value
 
 
 def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
@@ -252,11 +262,11 @@ def private_connections():
             return int(rows[1][rows[0].index("PassiveOpens")])
 
 
-def observe(command, repo, env, root):
+def observe(command, repo, env, root, timeout):
     folder = root / "proof"
     folder.mkdir(mode=0o700)
     before = private_connections()
-    code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)))
+    code, log = execute(command, repo, dict(env, SF_PROOF_DIR=str(folder)), timeout=timeout)
     after = private_connections()
     files, omitted = capture(folder)
     return dict(code=code, log=log, files=files, omitted=omitted,
@@ -271,7 +281,8 @@ def sandbox_observation():
     start = "subfloor:scenario-start\n"
     command = ["/bin/sh", "-ec", request["setup"] + '\n' +
                'echo subfloor:scenario-start\n/bin/sh -ec "$1"', "drive", request["script"]]
-    result = observe(command, Path.cwd(), dict(os.environ, TMPDIR="/tmp"), Path("/tmp"))
+    result = observe(command, Path.cwd(), dict(os.environ, TMPDIR="/tmp"), Path("/tmp"),
+                     step_limit(request))
     setup, marker, log = result["log"].partition(start)
     if not marker:
         sys.exit("Live drive add-on setup failed. " + setup[:512])
@@ -308,9 +319,11 @@ def sandbox_drive(request, repo, root):
     command, env = linux_sandbox(root, repo, browser)
     command += ["/usr/bin/python3", "-I", "-c", Path(__file__).read_text(), "--observe"]
     with tempfile.TemporaryFile(dir=root) as data:
-        data.write(json.dumps(dict(script=request["script"], setup=request["setup"])).encode())
+        data.write(json.dumps(dict(script=request["script"], setup=request["setup"],
+                                   limit_seconds=step_limit(request))).encode())
         data.seek(0)
-        code, result = execute(command, root, env, stdin=data, limit=12*1024*1024)
+        code, result = execute(command, root, env, stdin=data, limit=12*1024*1024,
+                               timeout=step_limit(request) + 60)
     require(code == 0)
     return json.loads(result)
 
@@ -816,9 +829,9 @@ def verify(request, revit, root):
         else:
             command = [SHELL, "-e", "-c", request["script"]]
         if drive:
-            observation = observe(command, repo, env, root)
+            observation = observe(command, repo, env, root, step_limit(request))
         else:
-            code, log = execute(command, repo, env)
+            code, log = execute(command, repo, env, timeout=step_limit(request))
         git("add", "-A", "--", ".")
         unchanged = git("write-tree").strip().decode()==tree
         if drive:
@@ -922,7 +935,7 @@ def main():
                 require(request["operation"] == "verify" and str(uuid.UUID(request["check_id"])) == request["check_id"])
                 result.update(check_id=request["check_id"], project=request["project"])
             if request["operation"] == "drive":
-                require(live and 1 <= request["round"] <= 3)
+                require(live and type(request["round"]) is int and request["round"] >= 1)
                 result.update(round=request["round"], project=request["project"])
             if request["operation"] == "drive" or "check_id" in request:
                 if SYSTEM == "windows":
@@ -940,5 +953,7 @@ def main():
 if __name__=="__main__":
     try:
         main()
+    except TimeoutError as error:
+        sys.exit(str(error))
     except Exception:
         sys.exit("Dev runner failed. Check pairing, dependencies, storage and candidate size.")

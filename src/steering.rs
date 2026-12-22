@@ -34,7 +34,7 @@ pub async fn send(
     let mut tx = app.db.begin().await?;
     let (open, stage, round, multi, unit, titles) = sqlx::query_as::<_, (bool, Option<String>, Option<i32>, bool, Option<i32>, Option<Value>)>(
         "SELECT r.input_open AND r.status='running' AND NOT r.cancel_requested,r.delivery->>'stage',
-             jsonb_array_length(r.delivery->'rounds')+1, coalesce((r.delivery->>'repairs')::int=2,false), (r.delivery->>'active_unit')::int,
+             jsonb_array_length(r.delivery->'rounds')+1, coalesce((r.delivery->>'repairs')::int>0 AND jsonb_array_length(r.delivery->'rounds')>=2,false), (r.delivery->>'active_unit')::int,
              CASE WHEN $3 THEN (SELECT jsonb_object_agg(item->>'id',item->'title')
                 FROM jsonb_array_elements(r.delivery->'units') AS units(item) WHERE item->>'id' IS NOT NULL) END
         FROM runs r JOIN conversations c ON r.conversation_id=c.id

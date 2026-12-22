@@ -57,6 +57,24 @@ impl Assessment {
             .collect()
     }
 
+    /// What REV still objects to, in a line or two: the material finding
+    /// titles, or the stated gaps when there are none.
+    pub(super) fn objections(&self) -> String {
+        let titles: Vec<_> = self
+            .findings
+            .iter()
+            .filter(|item| item.severity != Severity::Low)
+            .map(|item| item.title.trim())
+            .filter(|title| !title.is_empty())
+            .collect();
+        let text = if titles.is_empty() {
+            self.gaps.trim().to_owned()
+        } else {
+            titles.join("; ")
+        };
+        text.chars().take(240).collect()
+    }
+
     pub(super) fn corrections(&self) -> Value {
         let findings: Vec<_> = self
             .findings
@@ -230,14 +248,14 @@ impl Sprint<'_> {
 Inspect the supplied changes from base {base} and consult candidate/ and changes.patch for additional context. Assess each agreed requirement against concrete observations in code and dev evidence. Identify any missing or unverified behavior. {proofs}
 {source}
 {instructions}
-The operator has authorized at most {remaining} more grouped repair(s). A limit can stop dispatch even if changes are needed. You can stall or fail immediately. A failing check or required interaction precludes approval. Diagnose its impact. Mark missing essential evidence inconclusive or explain why work should stall.
+{allowance} You can stall or fail immediately. A failing check or required interaction precludes approval. Diagnose its impact. Mark missing essential evidence inconclusive or explain why work should stall.
 {drive_guidance}{unit_guidance}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
 Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
 {{"tree":"{tree}","verdict":"…","evidence":"…","gaps":"…"{fields}}}"#,
             drive_guidance = if round.drive.as_ref().is_some_and(|drive| !drive.passed) {
-                "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings and concrete evidence. Within the remaining allowance DEV repairs automatically, then checks, Live drive and independent review repeat. Stall for a real blocker or lack of progress.\n"
+                "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings and concrete evidence. While automatic repair is on, DEV repairs, then checks, Live drive and independent review repeat. Stall for a real blocker or lack of progress.\n"
             } else {
                 ""
             },
@@ -252,7 +270,17 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
             base = candidate.base,
             proofs = round.proof_guide(job),
             tree = candidate.tree,
-            remaining = usize::from(self.plan.repairs) - previous.len(),
+            allowance = if self.plan.repairs == 0 {
+                String::from(
+                    "The operator turned off automatic repair, so a request for changes ends this delivery.",
+                )
+            } else {
+                format!(
+                    "This is review round {}. While you request changes, DEV repairs and you review again; the operator is asked whether to continue after every {} rounds without approval.",
+                    previous.len() + 1,
+                    self.plan.review_rounds
+                )
+            },
             evidence = self.evidence(job, candidate, round)
         ))
     }
@@ -277,7 +305,10 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
         job.prompt = self.review_prompt(job, candidate, inline.as_deref(), &scope)?;
         self.save(
             "review",
-            "Independent review against the agreed requirements",
+            &format!(
+                "Round {} of review · Independent review against the agreed requirements",
+                attempt + 1
+            ),
             None,
         )
         .await?;
@@ -294,7 +325,11 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
             };
         self.record(
             job,
-            ["review", "recheck", "recheck2"][attempt],
+            match attempt {
+                0 => "review",
+                1 => "recheck",
+                _ => "recheck2",
+            },
             &role,
             reason.as_deref(),
         )

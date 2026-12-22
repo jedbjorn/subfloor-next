@@ -1,4 +1,4 @@
-import type { Run, WorkRefs, WorkUnit } from './api'
+import type { WorkRefs, WorkUnit } from './api'
 import { unitLabel } from './delivery.ts'
 
 export interface Forecast {
@@ -122,25 +122,6 @@ export function remaining(forecast: Forecast, now: number, extra: number) {
 
 // Only reviewed deliveries share one timer across the whole run. The worker
 // starts it just after dispatch, so the clock time of the limit is approximate.
-export function runLimit(run: Pick<Run, 'delivery' | 'status' | 'timing' | 'cancel_requested' | 'job_parent'>, host: number) {
-  const { delivery, timing } = run
-  if (!delivery || run.status !== 'running' || run.cancel_requested || run.job_parent ||
-      !timing || timing.interrupted || timing.started_ms === null || timing.ended_ms !== null) return null
-  // Older deliveries may have no saved limit, or deserialize it as zero.
-  const seconds = Math.min(host, delivery.timeout_seconds || host)
-  const at_ms = timing.started_ms + seconds * 1000
-  return Number.isFinite(new Date(at_ms).getTime()) ? { seconds, at_ms } : null
-}
-
-export type RunLimit = ReturnType<typeof runLimit>
-
-export function beyondLimit(forecast: Forecast, limit: RunLimit, extra = 0) {
-  if (!limit) return null
-  const remaining = (limit.at_ms - shifted(forecast, extra)) / 1000
-  if (forecast.low_seconds > remaining) return 'all'
-  return forecast.high_seconds > remaining ? 'part' : null
-}
-
 const minute = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 const zoned = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset' })
 const second = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })

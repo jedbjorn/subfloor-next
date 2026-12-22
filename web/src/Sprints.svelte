@@ -11,7 +11,7 @@
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { sprintStatus, wakeLabel } from './jobs'
-  import { phase, runLimit } from './timing'
+  import { phase } from './timing'
   import StartSprint from './StartSprint.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
@@ -135,7 +135,7 @@
                 {/if}
                 {#if latest.timing}
                   <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
-                    stopping={latest.cancel_requested} limit={runLimit(item, ws.data!.timeout_seconds)}/>
+                    stopping={latest.cancel_requested}/>
                 {/if}
                 {#if unit}
                   <div class="unit">
@@ -166,6 +166,7 @@
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
+                {#if item.spec_changed}<small><Status state="warning" label="Spec changed since launch" size="dense" written/></small>{/if}
                 {#if item.worktree_may_be_newer}<small><Status state="warning" label="Later edits may have changed the worktree" size="dense" written/></small>{/if}
                 <small class="row">
                   {#if !delivery}<span>DEV only</span>{/if}
@@ -179,7 +180,7 @@
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}
                   <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>
-                {:else if item.question}
+                {:else if item.question && delivery?.stage !== 'escalated'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Reply in chat</button>
                 {:else if pending || item.job_wake === 'pending'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>View jobs</button>

@@ -12,11 +12,7 @@ fn account(kind: &'static str, id: &str) -> Account {
 }
 
 fn progress() -> Progress {
-    Progress {
-        channel: tokio::sync::mpsc::channel(64).0,
-        readings: Default::default(),
-        count: Default::default(),
-    }
+    Progress::new(tokio::sync::mpsc::channel(64).0, Default::default())
 }
 
 fn allowed(cfg: &Value) -> Vec<(String, String)> {

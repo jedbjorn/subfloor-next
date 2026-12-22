@@ -120,14 +120,13 @@ pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
             Ok(Some((id, reviewed, notify))) => {
                 app.changed();
                 let task = execute(&app, id, shutdown.clone());
-                // Reviewed work has one assignment budget including routing,
-                // all provider work, checks and the final freshness check.
-                let outcome = if let Some(seconds) = reviewed {
+                // No clock bounds reviewed work as a whole. Each step has its
+                // own guard; repair, review, budget and cancellation end it.
+                let outcome = if reviewed {
                     tokio::select! {
                         biased;
                         _ = shutdown.changed() => Err(anyhow::anyhow!("Host stopped during delivery. Inspect the worktree before retrying.")),
-                        result = tokio::time::timeout(Duration::from_secs(app.cfg.timeout.min(seconds as u64)), task) =>
-                            result.unwrap_or_else(|_| Err(anyhow::anyhow!("Delivery timed out. Inspect the worktree and saved evidence before retrying."))),
+                        result = task => result,
                     }
                 } else {
                     task.await
@@ -612,7 +611,8 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
             &a.owner_login,
             Some(a.project_id),
             a.model.as_deref(),
-            Duration::from_secs(app.cfg.timeout),
+            // A reviewed step may run up to the per-step ceiling.
+            runner::ceiling(Duration::from_secs(app.cfg.timeout)),
         )
         .await?;
         // Check before an independent planner can spend a turn. Ordinary
@@ -697,6 +697,11 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         plan: plan.0,
         sessions: Vec::new(),
     });
+    // The operator said keep going after an escalation: the sprint repairs
+    // its saved candidate with the routes it already chose. No new lead turn.
+    let resuming = delivery
+        .as_ref()
+        .is_some_and(|d| d.plan.resume_after().is_some());
     let planned = if let Some(sprint) = delivery.as_mut() {
         let initial = sprint
             .preflight(&mut job, &mut stop, a.post_plan.as_ref())
@@ -708,7 +713,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     } else {
         None
     };
-    if let Some(policy) = a.lead_policy.clone() {
+    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming) {
         ensure!(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
@@ -746,7 +751,13 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     };
     // This one-shot Ask has its own instructions and bounded input. Skip
     // unrelated project decisions, skills, history and live steering.
-    let ctx = if bot_pr {
+    let ctx = if resuming {
+        Context {
+            prompt: String::new(),
+            session: None,
+            handoff: None,
+        }
+    } else if bot_pr {
         // The maintenance lead starts an isolated assessment. No chat
         // history, editing tools or provider session belong to this step.
         Context {

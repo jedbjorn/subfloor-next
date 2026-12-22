@@ -99,7 +99,7 @@ pub(crate) async fn next(app: &App, mut shutdown: watch::Receiver<bool>) -> sqlx
             let _ = shutdown.changed().await;
         }
     };
-    let budget = Duration::from_secs(app.cfg.timeout.min(900));
+    let budget = Duration::from_secs(app.cfg.timeout);
     let result = tokio::select! {
         biased;
         _=interrupted=>Err(anyhow::anyhow!(INTERRUPTED)),

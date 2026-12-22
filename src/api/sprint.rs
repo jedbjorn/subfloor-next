@@ -72,7 +72,7 @@ impl Command {
                 };
                 if user != actor || timeout_seconds != app.cfg.timeout {
                     return Err(conflict(
-                        "Your account or sprint budget changed. Review the current settings.",
+                        "Your account or step limit changed. Review the current settings.",
                     ));
                 }
                 if let Some(run) = from_run {

@@ -111,15 +111,20 @@ def exercise(h, project):
         assert usage(invalid)=="plan" and not invalid["diff"] and not invalid["delivery"]["rounds"]
     infeasible=verify("PLN_IMPOSSIBLE UNITS_INVALID","blocked")
     assert usage(infeasible)=="plan" and "unavailable" in infeasible["delivery"]["plan"]["reason"]
-    for changes in ({"max_units":0},{"max_units":6},{"planner":None},{"kind":"build","planner":None}):
+    for changes in ({"max_units":0},{"max_units":11},{"planner":None},{"kind":"build","planner":None}):
         request(runs,{**body,"prompt":"Invalid permission",**changes},status=400)
+    wide=verify("UNITS_TEN",max_units=10)
+    assert wide["delivery"]["max_units"]==10 and len(wide["delivery"]["units"])==10
+    steps=usage(wide).split(",")
+    assert steps[0]=="plan" and steps[-2:]==["review","conclusion"] and sorted(steps[1:-2])==sorted(f"unit{n}" for n in range(1,11))
+    assert all(f"test_extra_{n}.py" in wide["diff"] for n in range(3,11))
     for marker in ("UNITS_ONE","UNITS_ZERO","Single development"):
         single=verify(marker)
         assert usage(single)=="plan,lead,review,conclusion" and not single["delivery"].get("units")
     ordinary=wait(h.cli("run",pid,"sprint","UNITS_INDEPENDENT","--plan","--max-units","3",
                         "--plan-provider","codex","--review-provider","codex","--provider","claude"),"verified")
     assert usage(ordinary)=="plan,unit1,unit2,review,conclusion" and ordered(ordinary)[1]["requires"]==[]
-    print("✓ Launch ceiling, malformed graphs, infeasibility, ordinary single DEV choice and independent units",flush=True)
+    print("✓ Launch ceiling of ten units, malformed graphs, infeasibility, ordinary single DEV choice and independent units",flush=True)
 
     # Live usage reported by DEV after its first unit governs the next
     # authorized unit, including an investigation preceding all edits.

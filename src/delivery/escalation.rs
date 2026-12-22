@@ -1,0 +1,300 @@
+//! No number of review rounds ends a delivery on its own. After a stretch of
+//! rounds without approval the host pauses the work, holding no model turn,
+//! and asks the operator. Only the operator's answer moves it on.
+use super::*;
+use crate::auth::Operator;
+use axum::extract::{Extension, Path, State};
+
+/// Rounds per stretch before the operator is asked, unless saved otherwise.
+pub(crate) const REVIEW_ROUNDS: u8 = 5;
+/// From here the question says the spec is the likely problem and offers to
+/// cancel and rewrite it.
+pub(crate) const SPEC_ROUNDS: usize = 8;
+const QUESTION_LIMIT: usize = 360;
+
+pub(crate) fn review_rounds() -> u8 {
+    REVIEW_ROUNDS
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct Escalation {
+    /// The review round that ended without approval.
+    pub(crate) round: usize,
+    /// REV's outstanding objections, in a line or two.
+    pub(crate) objections: String,
+    /// Whether "Cancel and rewrite the spec" was offered.
+    pub(crate) rewrite: bool,
+    /// go, stop or rewrite, once the operator answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) choice: Option<String>,
+}
+
+/// The Check in question. It changes with how far the work has gone.
+pub(crate) fn question(round: usize, objections: &str, rewrite: bool) -> String {
+    let opening = if round >= SPEC_ROUNDS {
+        format!(
+            "Round {round} of review ended without approval. This many rounds usually means the spec is the problem."
+        )
+    } else if round >= usize::from(REVIEW_ROUNDS) {
+        format!(
+            "Round {round} of review ended without approval. That is past the usual 3 or 4 rounds, so it may have stopped moving forward."
+        )
+    } else {
+        format!("Round {round} of review ended without approval, the point you set for a check-in.")
+    };
+    let close = if rewrite {
+        " Keep going, stop, or cancel and rewrite the spec?"
+    } else {
+        " Keep going or stop?"
+    };
+    let lead = " REV still objects: ";
+    let objections = objections.split_whitespace().collect::<Vec<_>>().join(" ");
+    let room =
+        QUESTION_LIMIT - opening.chars().count() - close.chars().count() - lead.chars().count() - 1;
+    let mut text = opening;
+    if !objections.is_empty() {
+        text.push_str(lead);
+        if objections.chars().count() > room {
+            text.extend(objections.chars().take(room - 1));
+            text.push('…');
+        } else {
+            text.push_str(&objections);
+        }
+        if !text.ends_with(['.', '…', '!', '?']) {
+            text.push('.');
+        }
+    }
+    text.push_str(close);
+    text
+}
+
+impl Plan {
+    /// The zero-based round to repair when the operator said keep going.
+    pub(crate) fn resume_after(&self) -> Option<usize> {
+        (self.stage == "resuming")
+            .then(|| self.escalations.last())
+            .flatten()
+            .filter(|e| e.choice.as_deref() == Some("go"))
+            .map(|e| e.round - 1)
+    }
+
+    /// Whether this request for changes ends a stretch of review rounds.
+    pub(super) fn escalation_due(&self, attempt: usize) -> bool {
+        attempt + 1 >= self.continued_after + usize::from(self.review_rounds.max(1))
+    }
+}
+
+impl Sprint<'_> {
+    /// The candidate REV last judged, rebuilt from the saved round.
+    pub(super) async fn saved_candidate(&self, attempt: usize) -> Result<Outcome> {
+        let round = self.plan.rounds.get(attempt).context(
+            "The saved review round is missing. Inspect the record and start a fresh sprint.",
+        )?;
+        let (answer, diff) =
+            sqlx::query_as::<_, (String, String)>("SELECT answer,diff FROM runs WHERE id=$1")
+                .bind(self.id)
+                .fetch_one(&self.app.db)
+                .await?;
+        Ok(Outcome {
+            base: round.base.clone(),
+            tree: round.tree.clone(),
+            answer,
+            diff,
+            verification: round.verification.clone(),
+            verified: round.check == "passed",
+            success: round.check == "passed",
+            readings_saved: true,
+            ..Outcome::default()
+        })
+    }
+
+    pub(super) async fn escalate(&mut self, attempt: usize) -> Result<()> {
+        let round = attempt + 1;
+        let objections = self.plan.rounds[attempt]
+            .assessment
+            .as_ref()
+            .map(Assessment::objections)
+            .unwrap_or_default();
+        // Rewriting a spec means cancelling this work and planning again on
+        // its feature. Offer it only where a planner can take the feature.
+        let rewrite = round >= SPEC_ROUNDS
+            && self.plan.maintenance_base.is_none()
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT r.feature_id IS NOT NULL AND p.mode='team' FROM runs r
+                 JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id
+                 WHERE r.id=$1",
+            )
+            .bind(self.id)
+            .fetch_one(&self.app.db)
+            .await?;
+        let text = question(round, &objections, rewrite);
+        self.plan.escalations.push(Escalation {
+            round,
+            objections,
+            rewrite,
+            choice: None,
+        });
+        self.plan.stage = "escalated".into();
+        let mut tx = self.app.db.begin().await?;
+        lock_current(self.app, &mut *tx, self.id).await?;
+        sqlx::query(
+            "UPDATE runs SET delivery=$2,progress=$3,question=$4,question_set_aside=false,
+                status='blocked',finished_at=clock_timestamp()
+             WHERE id=$1 AND status='running' AND NOT cancel_requested RETURNING id",
+        )
+        .bind(self.id)
+        .bind(Json(&self.plan))
+        .bind(format!("Waiting for you after round {round} of review."))
+        .bind(text)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.app.private_changed(self.login);
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Answer {
+    /// go, stop or rewrite
+    choice: String,
+    /// The round the operator saw, so a stale page cannot answer a later one.
+    round: usize,
+}
+
+pub(crate) async fn answer(
+    State(app): State<App>,
+    Extension(Operator(login)): Extension<Operator>,
+    Path(id): Path<Uuid>,
+    axum::Json(answer): axum::Json<Answer>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let row = sqlx::query_as::<_, (Json<Plan>, Uuid, Option<Uuid>, String)>(
+        "SELECT r.delivery,c.id,r.feature_id,r.kind FROM runs r
+         JOIN conversations c ON c.id=r.conversation_id
+         JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
+         WHERE r.id=$1 AND c.owner_login=$2 AND r.status='blocked' AND NOT r.cancel_requested
+           AND r.delivery->>'stage'='escalated'
+           AND NOT EXISTS (SELECT FROM runs newer WHERE newer.conversation_id=c.id
+               AND (newer.created_at,newer.id)>(r.created_at,r.id))
+         FOR UPDATE OF r FOR SHARE OF c,m",
+    )
+    .bind(id)
+    .bind(&login)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((Json(mut plan), conversation, feature, kind)) = row else {
+        return Err(crate::conflict(
+            "This question was already answered or the chat moved on. Check the latest turn.",
+        ));
+    };
+    let Some(open) = plan.escalations.last_mut().filter(|e| e.choice.is_none()) else {
+        return Err(crate::conflict("This question was already answered."));
+    };
+    if open.round != answer.round {
+        return Err(crate::conflict(
+            "The review moved on. Check the latest question.",
+        ));
+    }
+    let round = open.round;
+    let objections = open.objections.clone();
+    let reply = match answer.choice.as_str() {
+        "go" => {
+            if kind == "sprint"
+                && let Some(feature) = feature
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM runs WHERE feature_id=$1 AND kind='sprint'
+                       AND status IN ('queued','running') AND id<>$2)",
+                )
+                .bind(feature)
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?
+            {
+                return Err(crate::conflict(
+                    "Another sprint is active for this feature. Wait for it or stop this one.",
+                ));
+            }
+            open.choice = Some("go".into());
+            plan.continued_after = round;
+            plan.stage = "resuming".into();
+            sqlx::query(
+                "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,
+                    progress=$3 WHERE id=$1",
+            )
+            .bind(id)
+            .bind(Json(&plan))
+            .bind(format!("Queued to repair round {round} findings"))
+            .execute(&mut *tx)
+            .await?;
+            json!({"ok":true})
+        }
+        "stop" => {
+            open.choice = Some("stop".into());
+            plan.stage = "changes_requested".into();
+            sqlx::query("UPDATE runs SET delivery=$2,question=NULL,progress=$3 WHERE id=$1")
+                .bind(id)
+                .bind(Json(&plan))
+                .bind(format!(
+                    "You stopped after round {round} of review. REV still requests changes."
+                ))
+                .execute(&mut *tx)
+                .await?;
+            json!({"ok":true})
+        }
+        "rewrite" if open.rewrite => {
+            // A spec is never rewritten under a running sprint: cancel this
+            // one, keep its record, plan again, then start a new sprint.
+            open.choice = Some("rewrite".into());
+            sqlx::query(
+                "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
+                    progress='Cancelled to rewrite the spec' WHERE id=$1",
+            )
+            .bind(id)
+            .bind(Json(&plan))
+            .execute(&mut *tx)
+            .await?;
+            json!({"ok":true,"feature_id":feature,"conversation_id":conversation,
+                "round":round,"objections":objections})
+        }
+        _ => return Err(crate::bad("Choose keep going or stop.")),
+    };
+    tx.commit().await?;
+    app.changed();
+    Ok(axum::Json(reply))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wording_follows_how_far_it_has_gone() {
+        let five = question(5, "Cover negative inputs.", false);
+        assert!(five.contains("Round 5") && five.contains("usual 3 or 4 rounds"));
+        assert!(five.ends_with("Keep going or stop?") && !five.contains("spec"));
+        let eight = question(8, "Cover negative inputs", true);
+        assert!(eight.contains("spec is the problem") && eight.contains("inputs."));
+        assert!(eight.ends_with("Keep going, stop, or cancel and rewrite the spec?"));
+        let long = question(12, &"Objection ".repeat(100), true);
+        assert!(long.chars().count() <= QUESTION_LIMIT && long.contains('…'));
+        assert!(question(3, "", false).ends_with("check-in. Keep going or stop?"));
+    }
+
+    #[test]
+    fn a_stretch_counts_from_the_last_go() {
+        let mut plan: Plan = serde_json::from_value(json!({
+            "stage":"review","reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","fallback":null,"rounds":[],
+            "active_unit":null,"live_drive":null,"planner":null,"planner_workload":null,
+            "planner_fallback":null,"plan":null,"conclusion":null,"repairer":null,
+            "repair_route_reason":null
+        }))
+        .unwrap();
+        assert_eq!(plan.review_rounds, 5);
+        assert!(!plan.escalation_due(3) && plan.escalation_due(4));
+        plan.continued_after = 5;
+        assert!(!plan.escalation_due(8) && plan.escalation_due(9));
+    }
+}

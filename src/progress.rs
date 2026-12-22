@@ -179,21 +179,21 @@ fn timed(query: &str) -> String {
     )
 }
 
-pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, Option<i64>, bool)>> {
+pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, bool, bool)>> {
     let mut tx = app.db.begin().await?;
-    let next = sqlx::query_as::<_, (Uuid, Option<i64>, bool, bool)>(
-        "UPDATE runs SET status='running',progress='Preparing',started_at=statement_timestamp()
+    let next = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
+        "UPDATE runs SET status='running',progress='Preparing',
+            started_at=CASE WHEN delivery->>'stage'='resuming' AND started_at IS NOT NULL
+                THEN started_at ELSE statement_timestamp() END
         WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY created_at,id
                   LIMIT 1 FOR UPDATE SKIP LOCKED)
-        AND status='queued' RETURNING id, CASE WHEN delivery IS NOT NULL
-            THEN coalesce((delivery->>'timeout_seconds')::bigint,$1) END,
+        AND status='queued' RETURNING id, delivery IS NOT NULL,
             kind<>'ask' AND job_parent IS NULL,
             EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=runs.id AND a.notify_revision IS NOT NULL)",
     )
-    .bind(app.cfg.timeout as i64)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, timeout, estimate, notify)) = next else {
+    let Some((id, reviewed, estimate, notify)) = next else {
         return Ok(None);
     };
     if estimate {
@@ -241,7 +241,7 @@ pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, Option<i64>, 
             .await?;
     }
     tx.commit().await?;
-    Ok(Some((id, timeout, notify)))
+    Ok(Some((id, reviewed, notify)))
 }
 
 fn seconds(ms: i64) -> f64 {

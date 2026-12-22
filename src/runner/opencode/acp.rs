@@ -410,11 +410,7 @@ mod replay {
     #[test]
     fn retry_frames_become_fixed_progress_lines() {
         let (channel, mut events) = tokio::sync::mpsc::channel(32);
-        let progress = Progress {
-            channel,
-            readings: Default::default(),
-            count: Default::default(),
-        };
+        let progress = Progress::new(channel, Default::default());
         let mut answer = Answer::default();
         let mut feed = |frame: Value| {
             answer
@@ -706,11 +702,7 @@ pub(super) async fn prompt(
 #[test]
 fn only_top_level_final_message_is_returned() {
     let (channel, mut events) = tokio::sync::mpsc::channel(16);
-    let progress = Progress {
-        channel,
-        readings: Default::default(),
-        count: Default::default(),
-    };
+    let progress = Progress::new(channel, Default::default());
     let mut answer = Answer::default();
     let mut push = |session: &str, event: &str, id: &str, text: &str| {
         let frame = json!({"method":"session/update","params":{"sessionId":session,

@@ -272,7 +272,7 @@ Checks W21 W22 W06 W07 Q05
 1. An admin can enable **Settings → General → Project → Team → Save changes**. Team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
 3. You can also use **Sprints → Start sprint**. Confirm scope, acceptance criteria, **Linked scope** when present, dev target and role models. Review accepts up to eight linked active specs totaling 32 KiB.
-4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check the repair, turn and time limits. The default is one hour for the whole assignment. The examples use shorter limits for testing.
+4. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** start selected. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. Check automatic repair and the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
 
 Checks W04 W05 V01 V02 V12 V13
@@ -282,7 +282,7 @@ Checks W04 W05 V01 V02 V12 V13
 
 ## Follow dependent work
 
-1. For a larger feature, authorize up to five DEV units when you start a full Team sprint. PLN decides how many it needs. For example, an import feature could require an investigation of the file format, a parser and a screen to preview the results.
+1. For a larger feature, authorize up to ten DEV units when you start a full Team sprint. PLN decides how many it needs. For example, an import feature could require an investigation of the file format, a parser and a screen to preview the results.
 2. Open **Review run**. Each unit keeps its number in the plan. A prerequisite can run first even when it has a higher number. Select any unit to see its task, dependencies, actual model, time and result.
 3. A **Read-only report** gives later units findings from an isolated copy. A **Build** edits the shared candidate. Steer an active editing unit with a specific correction. A draft for an earlier assignment stays with you until you decide where to use it.
 4. The units run one at a time. After the last one, the host checks the combined change and runs any requested Live drive. REV judges the result once per round and the whole sprint shares one repair allowance. A blocking question stops further handoffs and appears in **Check in**.
@@ -297,7 +297,7 @@ Checks V03 V06 V10 W06 W18
 
 1. Open **Sprints → Review run → Requirements**. DEV implements the agreed change. REV independently inspects the exact tree, patch, spec, accepted corrections and dev evidence in a fresh read-only session. DEV’s answer and private tool history stay out of that review.
 2. REV can approve, request changes, reject or stall. A fix request groups high and medium findings into one DEV repair. High includes serious damage or a material spec failure. Medium covers concrete problems a user could encounter. Low findings become shared **Flags**.
-3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repairs. For other reviewed work you can choose zero, one or two grouped repairs. A reviewed Build allows up to two, four or six model turns. Full sprints add two PLN turns and one DEV turn per extra work unit.
+3. Each repair gets fresh checks and another REV decision. Live drive always includes automatic repair; for other reviewed work you can turn it off. There is no fixed number of rounds. Most work takes 3 or 4. After 5 without approval, **Check in** asks whether to keep going or stop. By round 8 the spec is the likely problem: a feature sprint can be cancelled and the spec rewritten with PLN.
 4. **REV stalled** records the reviewer’s judgment. **Changes requested** can remain at the spending limit. A missing provider, unavailable runner or timeout has a separate explanation. Inspect the evidence before deliberately starting new work.
 
 REV also looks for services doing the same work. A useful consolidation can go to **Flags** while the sprint closes. If two workers process the same job twice, REV can request a fix for the duplicate work.

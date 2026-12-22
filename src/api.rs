@@ -872,9 +872,11 @@ pub(crate) async fn enqueue(
         scope = Some(crate::planning::snapshot(tx, id, feature, source.is_none()).await?);
     }
     let max_units = t.max_units.unwrap_or(1);
-    if !(1..=5).contains(&max_units) || (max_units > 1 && t.planner.is_none()) {
+    if !(1..=crate::delivery::MAX_UNITS).contains(&max_units)
+        || (max_units > 1 && t.planner.is_none())
+    {
         return Err(bad(
-            "Choose one to five work units. Multiple units require a planned Team sprint.",
+            "Choose one to ten work units. Multiple units require a planned Team sprint.",
         ));
     }
     let mut delivery = None;

@@ -36,3 +36,16 @@ export function setupDraft(prompt = setupPrompt) {
   }
   ws.newChat('ADM')
 }
+
+// Rewriting a spec starts from a cancelled sprint. Carry the reviewer's
+// outstanding objections into a PLN chat on the feature, ready to send.
+export function rewriteDraft(feature: string, round: number, objections: string) {
+  const key = draftKey('PLN', undefined, feature)
+  if (!ws.drafts[key]?.prompt) {
+    const prompt = `Rewrite the spec for this feature. Its sprint was cancelled after ${round} review rounds without approval.` +
+      (objections ? `\n\nREV's outstanding objections: ${objections}` : '') +
+      '\n\nA new sprint starts on the rewritten spec.'
+    ws.drafts[key] = createAskDraft('PLN', prompt, ws.drafts[key]?.selection)
+  }
+  ws.newChat('PLN', feature)
+}

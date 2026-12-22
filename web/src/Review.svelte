@@ -14,6 +14,7 @@
   import { featureLabel } from './references'
   import { openFeature } from './planView'
   import RecordPicker from './RecordPicker.svelte'
+  import Escalation from './Escalation.svelte'
   import { Button, Card } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
@@ -68,7 +69,11 @@
     <Card class="details">
       <h3>Question for you</h3>
       <p>{run.question}</p>
-      <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Reply in chat</button></div>
+      {#if run.delivery?.stage === 'escalated' && run.delivery.escalations?.length}
+        <Escalation run={run.id} escalation={run.delivery.escalations.at(-1)!}/>
+      {:else}
+        <div><button class="link" onclick={() => ws.openThread(run.conversation_id)}>Reply in chat</button></div>
+      {/if}
     </Card>
   {/if}
   {#if run.mixed_helpers}

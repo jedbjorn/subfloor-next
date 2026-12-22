@@ -439,7 +439,6 @@ impl Report<'_> {
             html += "<p class='notice'>Later work in this conversation may have changed the worktree.</p>";
         }
         let count = rounds.len();
-        let limit = d["repairs"].as_u64().unwrap_or_default();
         let flags = r["flags"].as_object().map_or(0, |f| f.len());
         let duration = duration(&r["timing"]);
         let wait = if r["timing"]["wait_ms"].is_number() {
@@ -453,7 +452,7 @@ impl Report<'_> {
         html += &format!(
             r#"<dl>
 <div><dt>Reviews</dt><dd>{count}</dd></div>
-<div><dt>Repairs used</dt><dd>{} of {limit}</dd></div>
+<div><dt>Repairs</dt><dd>{}</dd></div>
 <div><dt>Flags raised</dt><dd>{flags}</dd></div>
 <div><dt>Active time</dt><dd>{duration}</dd></div></dl>{wait}</section>"#,
             count - 1
@@ -696,7 +695,7 @@ Tree <code>{}</code></div>"#,
         *html += &format!(
             r#"<div class="execution"><h3>Execution</h3><div class="note">
 PLN plan · {} &nbsp; PLN conclusion · {}<br>
-{} · Environment {} · {} accepted updates · {} s time limit<br>
+{} · Environment {} · {} accepted updates · {} s per-step limit<br>
 Starting tree <code>{}</code></div>{}</div></section>"#,
             agent(&d["plan"]["planner"]),
             agent(&d["conclusion"]["planner"]),

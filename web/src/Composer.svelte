@@ -9,7 +9,7 @@
   import { active, api, ApiError, message, type Run } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { draftKey, hasDraft, setupDraft, setupPrompt } from './drafts'
-  import { activeUnit, canSteer, liveRound, outcome, turnLimit, unitLabel } from './delivery'
+  import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
   import BuildReview from './BuildReview.svelte'
   import Deferred from './Deferred.svelte'
   import DevSetup from './DevSetup.svelte'
@@ -501,7 +501,7 @@
             disabled={busy || !!pending || (canWake && draft.wake)} onclick={() => reviewOptions = true}>
             <span id="delivery-choice">
               {#if review}
-                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · Up to {turnLimit(review.repairs, false)} turns
+                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
               {:else}
                 Direct · Review &amp; Live drive
               {/if}

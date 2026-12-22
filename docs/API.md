@@ -100,7 +100,7 @@ type Lead = {provider:'codex'|'claude'|'opencode', model:string|null, effort:str
 type Fallback = Lead & {allow_unknown:boolean}
 type BuildSlot = 'quick'|'medium'|'big'
 type DeliveryPolicy = {
-  review:boolean, repairs:0|1|2, live_drive:boolean, max_units:1|2|3|4|5, helpers:BuildSlot[]
+  review:boolean, repairs:0|1, live_drive:boolean, max_units:1..10, helpers:BuildSlot[]
 }
 type DeliveryDefaults = Record<BuildSlot,DeliveryPolicy> & {
   grant:string, sprint:DeliveryPolicy|null
@@ -120,14 +120,14 @@ type RunRequest = {
   sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
              {number:number, use_current:true},
   mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
-  live_drive?:boolean, repairs?:0|1|2, max_units?:1|2|3|4|5, wake_on_jobs?:boolean,
+  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean,
   expected_environment_revision?:number, expected_plan_revision?:number
 }
 ```
 
 An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
 
-A reviewer requires a saved check. Reviewed assignments default to one grouped repair. Without Live drive, `repairs` can be 0, 1 or 2. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
 `max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
@@ -141,7 +141,7 @@ Choose a lead by requesting role-specific workload, compatible overrides and opt
 
 ### Personal delivery settings
 
-`GET /api/state` includes `delivery_defaults` for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate `sprint` slot starts as null. A saved sprint uses PLN and REV and can authorize up to five DEV units. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with `live_drive:true` requires review and a positive repair allowance. The CLI's one-off `--live-drive` includes one repair if the saved non-drive sprint specified zero.
+`GET /api/state` includes `delivery_defaults` for the caller's membership in the selected project. The field is null without a selected project. Each of the three Build slots starts with direct DEV, zero repairs, no Live drive, one unit and an empty helper list. The separate `sprint` slot starts as null. A saved sprint uses PLN and REV and can authorize up to ten DEV units. `review_rounds` (1–20, default 5) sets how many review rounds without approval pass before you are asked. A saved Quick or Medium preference applies to its own workload, including when another client connects. A saved policy with `live_drive:true` requires review and a positive repair allowance. The CLI's one-off `--live-drive` includes one repair if the saved non-drive sprint specified zero.
 
 Use `POST /api/projects/{id}/delivery-defaults` with `{project,user,expected,defaults}`. Send the original and new complete `DeliveryDefaults` with the same membership identifier. Treat `grant` as an opaque value from state. A successful response is `{ok:true}`. An identical retry is safe. A concurrent change can return 409. Save only intentional defaults. Picking a model for this conversation, removing a review for one Build or answering a question leaves this endpoint untouched.
 
@@ -202,7 +202,9 @@ An identical retry may repeat the submission key and original request. The respo
 
 ## Live steering and reviewed delivery
 
-`POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. Repair requires a round when two repairs are authorized. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
+`POST /runs/{id}/steer` takes `{id,body,stage?,round?,unit?}` with a client-generated UUID. For integrated DEV updates, stage is `development` or `repair` and the one-based round identifies the candidate (first build is 1). During a split build, include the current `active_unit` ID as `unit` when an editing turn has input open. Report units are read-only. Omit the unit during repair. From the second repair on, a repair update requires its round. Supply stage and round from the currently open run to reject a stale intent. Exact message retries reuse the ID and body and return their existing status. Each run allows up to 64 updates, with up to 16 KiB per update and 64 KiB total. The initial result is `pending`. Inspect current receipts to verify acceptance. A run that has closed input cannot accept a new update. With `X-Subfloor-References: 1` a unit-specific receipt can include `unit_ref` with `number` and `title`, including on a retry. The CLI writes the unit label to stderr.
+
+`POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again after another stretch; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
 
 ```ts
 type LiveInput = {
@@ -231,7 +233,7 @@ type WorkUnit = {
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
         'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
-  repairs?:0|1|2, timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
+  repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,
   planner?:Lead|null, planner_fallback?:Fallback|null, rounds:Round[],

@@ -819,8 +819,10 @@ impl Remote {
         ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.db).await?
         };
         ensure!(valid, "Dev settings or project access changed.");
+        // Older runners ignore the limit and keep their own 15 minutes.
         let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
-            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len()});
+            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len(),
+            "limit_seconds":super::step_limit()});
         // The run and tree are identical across checks, so bind each reply
         // to the individual invocation without transmitting the label.
         let invocation = named.then(Uuid::new_v4);

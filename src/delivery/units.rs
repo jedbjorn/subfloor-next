@@ -575,6 +575,23 @@ mod tests {
     }
 
     #[test]
+    fn ten_units_fit_and_eleven_do_not() {
+        let tasks = |n: usize| {
+            json!(
+                (1..=n)
+                    .map(|i| json!({"title":format!("Unit {i}"),"task":format!("do {i}")}))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let plan = |input: Value| {
+            let p: Proposal = serde_json::from_value(input.clone()).unwrap();
+            p.schedule(&json!({"units":input}).to_string(), MAX_UNITS)
+        };
+        assert_eq!(plan(tasks(10)).unwrap().len(), 10);
+        assert!(plan(tasks(11)).is_err());
+    }
+
+    #[test]
     fn unit_titles_cannot_open_another_block_or_link() {
         assert_eq!(
             heading_title("資料\n[link](https://site.test)\u{202e}"),

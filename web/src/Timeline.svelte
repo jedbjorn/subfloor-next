@@ -4,9 +4,9 @@
   import { untrack } from 'svelte'
   import { active, type Run } from './api'
   import { now } from './clock.svelte'
-  import { prerequisites, timeLimit } from './delivery'
+  import { prerequisites } from './delivery'
   import { workspace as ws } from './workspace.svelte'
-  import { beyondLimit, clockRange, duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, runLimit, stepTime, type Timing } from './timing'
+  import { duration, estimate, exceeded, interval, liveWait, modelHistory, originalWindow, phase, stepTime, type Timing } from './timing'
   import Progress from './Progress.svelte'
 
   let { run, timing, inspect }: { run: Run; timing: Timing; inspect: (id: number) => void } = $props()
@@ -15,7 +15,6 @@
   let expanded = $state(untrack(() => activeRun))
   let current = $derived(activeRun && !ws.stale && expanded ? now() : null)
   let wait = $derived(liveWait(timing, current))
-  let limit = $derived(runLimit(run, ws.data!.timeout_seconds))
   let queueEnd = $derived(timing.started_ms ?? (run.status === 'queued' ? current : null))
   let done = $derived(timing.steps.filter(s => s.state === 'done').length)
   const names = { initial: 'History · From start', planner: 'PLN · After planning', refined: 'History · From this step' }
@@ -36,7 +35,7 @@
     </span>
   </summary>
   {#if expanded}
-    <Progress {timing} {limit} units={run.delivery?.units} status={run.status} followup={!!run.job_parent} stopping={run.cancel_requested}
+    <Progress {timing} units={run.delivery?.units} status={run.status} followup={!!run.job_parent} stopping={run.cancel_requested}
       waiting={ws.questionRun === run.id}/>
     <div class="history">
       <ol aria-label="Delivery timeline">
@@ -71,9 +70,6 @@
       </ol>
       <div class="forecasts">
         <h4>AI execution time</h4>
-        {#if limit && current}
-          <p>Run limit · {timeLimit(limit.seconds)} from start · Around {clockRange(current, limit.at_ms)}</p>
-        {/if}
         {#each sources as source}
           {const forecast = $derived(timing[source])}
           {#if forecast}
@@ -83,9 +79,7 @@
               {#if forecast.result && forecast.actual_seconds !== null}
                 <span>{duration(forecast.actual_seconds)} actual · <b><Status state={forecastStates[forecast.result]} label={labels[forecast.result]} size="dense" written/></b></span>
               {:else if run.status === 'running' && current && !run.cancel_requested && !timing.interrupted}
-                {const overlap = $derived(beyondLimit(forecast, limit, wait.extra))}
                 {#if exceeded(forecast, current, wait.extra)}<Status state="warning" label="Past estimate" size="dense" written/>{/if}
-                {#if overlap}<span><Status state="warning" label={(overlap === 'all' ? 'Entire window' : 'Part of window') + ' exceeds run limit'} size="dense" written/></span>{/if}
               {/if}
               {#if forecast.wait_ms || wait.paused || wait.extra}
                 <span>Original finish {originalWindow(forecast, current ?? forecast.at_ms)} · {duration(((forecast.wait_ms ?? 0) + wait.extra) / 1000)} wait</span>
