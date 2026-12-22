@@ -246,7 +246,7 @@ try {
     // The first screen leads with the team's memory and still says what this is.
     assert.equal(await page.locator('h1').textContent(), 'Your team has perfect memory now.')
     assert.match(await page.title(), /Your team has perfect memory now/)
-    assert.match(await page.locator('.hero .lede').textContent(), /every decision you record, and why.* A self-hosted app where your team builds with Claude Code, Codex and OpenCode\.$/)
+    assert.match(await page.locator('.hero .lede').textContent(), /every decision you record, and why.* A self-hosted app for building with Claude Code, Codex and OpenCode\.$/)
     const cta = page.locator('.cta')
     await cta.getByRole('link', { name: 'See it remember' }).click()
     assert.equal(page.url(), origin + '#memory')
