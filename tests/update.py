@@ -459,6 +459,41 @@ def browser(install, phase, project, version=PRE):
                                      "SF_TEST_PORT": str(install.port), "SF_TEST_TOKEN": str(install.state / "owner/token")})
 
 
+def cut_short(install, scratch, project, decision):
+    """Ctrl-C while the database is being copied, and again while that is
+    put right: the database stays whole, and so does the previous version."""
+    shims = scratch / "shims"
+    shims.mkdir()
+    shim = shims / "cp"
+    # The backup gets part of the database, then the terminal's signal
+    # reaches the whole group, as Ctrl-C does.
+    shim.write_text(f"""#!/bin/bash
+for last; do :; done
+if [[ $last != */update/database.* ]]; then exec {shutil.which('cp')} "$@"; fi
+mkdir -p "$last" && echo part > "$last/PG_VERSION" && touch {shims}/hit
+(trap '' INT; for _ in 1 2 3 4 5 6; do sleep 0.15; kill -INT 0; done) &
+kill -INT 0
+sleep 5
+""")
+    shim.chmod(0o755)
+    server = install.pid()
+    result = subprocess.run([str(install.tree / "scripts/subfloor"), "update", "--yes", "--to", PRE2],
+                            cwd=install.tree, env={**install.env, "PATH": f"{shims}:{install.env['PATH']}"},
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=200,
+                            start_new_session=True)
+    lines = (result.stdout + result.stderr).splitlines()
+    assert (shims / "hit").exists(), lines
+    assert (install.state / "postgres/base").is_dir(), "The database was lost: " + "\n".join(lines)
+    assert result.returncode == 1 and last(lines) == f"Issue: The update was interrupted, so nothing changed: {VERSION} is running.", lines
+    assert install.run("status")[0] == 0 and install.pid() != server
+    assert not list((install.state / "update").glob("database.*"))
+    assert install.sql("SELECT count(*)>0 FROM decisions") == "t" and migrations(install) == LAST
+    install.intact(project, decision)
+    outcome_once(install, "The update stopped. The previous version is running.")
+    shutil.rmtree(shims)
+    print("✓ Release: interrupted while it copies the database, the update leaves it whole and the old version running", flush=True)
+
+
 def archive_suite(scratch, port, upstream_port, new_server):
     upstream = Releases(upstream_port)
     upstream.start()
@@ -532,6 +567,7 @@ def archive_suite(scratch, port, upstream_port, new_server):
 
         # A new build that changes the database and does not start: everything is restored.
         upstream.publish(PRE2, release(scratch, PRE2, crash))
+        cut_short(install, scratch, project, decision)
         # Pre-releases order as SemVer does: the release outranks every pre-release before it.
         assert install.request("server-update", {"action": "check"})["available"] == {"version": FINAL}
         code, lines = install.run("update", "--yes", "--to", PRE2, timeout=300)
