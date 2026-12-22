@@ -158,3 +158,26 @@ fn web_failure_sentences_match_the_server() {
     }
     assert!(client.contains(&format!("'{CANCELLED}'")));
 }
+
+#[test]
+fn a_run_can_be_made_larger_or_smaller() {
+    let usual = super::Size::default();
+    assert_eq!((usual.searches, usual.pages, usual.minutes), (60, 120, 45));
+    let large = super::Size {
+        searches: 200,
+        pages: 480,
+        minutes: 180,
+    };
+    assert!(usual.ok() && large.ok());
+    let limits = large.limits();
+    assert_eq!((limits.searches, limits.fetches), (200, 480));
+    assert_eq!(limits.wall.as_secs(), 180 * 60);
+    assert_eq!(limits.text / usual.limits().text, 4);
+    assert!(
+        !super::Size {
+            minutes: 4,
+            ..usual
+        }
+        .ok()
+    );
+}

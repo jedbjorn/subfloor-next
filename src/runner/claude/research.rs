@@ -768,7 +768,10 @@ mod tests {
                 "{tool}"
             );
         }
-        let client = Child::client(web::Run::new(None).unwrap());
+        let client = Child::client(
+            web::Run::new(None, Default::default()).unwrap(),
+            Default::default(),
+        );
         let mcp = json!({"subtype":"can_use_tool","tool_name":"mcp__research__web_search",
             "mcp_server":{"name":"research","source":"sdk"},"input":{"query":"q"}});
         assert_eq!(decide(&client, false, &mcp).unwrap().0["behavior"], "allow");

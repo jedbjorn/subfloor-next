@@ -7,7 +7,7 @@
 //! (`Basic` with the token as user or password, or `Bearer`). Destinations
 //! go through `net::Policy` and the connection is made to exactly the
 //! address it returns. Per lease: at most 8 open tunnels, a byte cap
-//! (default 256 MiB, both directions), a 10 minute idle timeout, and every
+//! (default 1 GiB, both directions), a 10 minute idle timeout, and every
 //! tunnel ends when the lease is dropped or expires.
 //!
 //! It records host, port and bytes per lease for the audit. It never logs or
@@ -85,7 +85,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             connections: 8,
-            bytes: 256 * 1024 * 1024,
+            bytes: 1024 * 1024 * 1024,
             idle: Duration::from_secs(600),
             head: Duration::from_secs(10),
             connect: Duration::from_secs(5),

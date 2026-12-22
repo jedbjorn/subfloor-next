@@ -104,8 +104,8 @@ pub(crate) struct Child {
 }
 
 const MAX_TARGET: usize = 512;
-const MAX_SEEN: usize = 400;
-const MAX_CALLS: usize = 256;
+const MAX_SEEN: usize = 2000;
+const MAX_CALLS: usize = 2000;
 /// Budget refusals after which a harness that keeps asking is stopped.
 const MAX_OVER: u32 = 10;
 
@@ -120,13 +120,13 @@ fn clip(s: &str) -> String {
 
 impl Child {
     /// Native mode: the harness's own web tools, counted by the host.
-    pub(crate) fn native() -> Self {
-        Self::with(None, Limits::default())
+    pub(crate) fn native(limits: Limits) -> Self {
+        Self::with(None, limits)
     }
 
     /// Client mode: only the daemon's tools, through `run`.
-    pub(crate) fn client(run: web::Run) -> Self {
-        Self::with(Some(run), Limits::default())
+    pub(crate) fn client(run: web::Run, limits: Limits) -> Self {
+        Self::with(Some(run), limits)
     }
 
     fn with(web: Option<web::Run>, limits: Limits) -> Self {
@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn native_items_are_counted_and_audited() {
-        let child = Child::native();
+        let child = Child::native(Limits::default());
         let search = item(
             json!({"type":"search","query":"latest rust release","queries":null}),
             json!([{"type":"text_result","domain":"blog.rust-lang.org","ref_id":"turn0search0",
@@ -659,7 +659,7 @@ mod tests {
                 .is_err()
         );
         // A vault value elsewhere in the request is refused too.
-        let fresh = Child::native();
+        let fresh = Child::native(Limits::default());
         let verdict = fresh
             .permit_with(
                 "WebFetch",
@@ -725,7 +725,7 @@ mod tests {
             .unwrap_err();
         assert!(over.is::<Budget>());
         // A vault value stops it as a posture failure, withheld from the audit.
-        let fresh = Child::native();
+        let fresh = Child::native(Limits::default());
         let leak = fresh
             .unasked_with(
                 "WebFetch",
@@ -748,8 +748,8 @@ mod tests {
 
     #[test]
     fn client_tools_use_codex_shapes() {
-        let run = web::Run::new(None).unwrap();
-        let child = Child::client(run);
+        let run = web::Run::new(None, Limits::default()).unwrap();
+        let child = Child::client(run, Limits::default());
         let tools = child.dynamic_tools();
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["web_search", "web_fetch"]);

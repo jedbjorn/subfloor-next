@@ -343,7 +343,10 @@ fn permission_requests_are_counted_checked_and_refused() {
 #[test]
 fn client_mode_asks_nothing_and_offers_only_the_daemon_tools() {
     let p = progress();
-    let client = Child::client(web::Run::new(None).unwrap());
+    let client = Child::client(
+        web::Run::new(None, Default::default()).unwrap(),
+        Default::default(),
+    );
     let mut c = Session {
         child: &client,
         native: false,
