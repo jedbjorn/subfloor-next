@@ -151,7 +151,7 @@ def exercise(ctx, project, fresh):
     report = json.loads(body)
     verify(report)
     assert (report["bytes"], report["count"]) == (17, 6)
-    assert (report["limit"], report["kept_limit"]) == (1024**3, 256 * 1024**2)
+    assert (report["limit"], report["kept_limit"]) == (10 * 1024**3, 5 * 1024**3)
     assert (report["kept_bytes"], report["kept_count"]) == (7, 2)
     assert (report["due_bytes"], report["due_count"]) == (3, 1)
     assert (report["day_bytes"], report["day_count"]) == (3, 2)

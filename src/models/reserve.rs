@@ -192,7 +192,8 @@ enum Capacity {
     Unknown,
 }
 
-fn capacity(lead: &Lead, readings: &[Reading]) -> Capacity {
+/// `at` is the owner's reserve: the percent of a window that holds new work.
+fn capacity(lead: &Lead, readings: &[Reading], at: f64) -> Capacity {
     let model = lead
         .model
         .as_deref()
@@ -213,10 +214,10 @@ fn capacity(lead: &Lead, readings: &[Reading]) -> Capacity {
         }
         // Retain a known reserve to the end of its window. Do not spend on a
         // stale low reading, or infer any headroom from a missing window.
-        if window.used >= 90.0 && (window.known_reset || window.recent) {
+        if window.used >= at && (window.known_reset || window.recent) {
             return Capacity::Reserved;
         }
-        if window.recent && window.used < 90.0 {
+        if window.recent && window.used < at {
             result = Capacity::Below
         }
     }
@@ -237,13 +238,28 @@ async fn stored(app: &App, login: &str, lead: &Lead) -> sqlx::Result<Capacity> {
           reset_at IS NOT NULL AS known_reset FROM rate_windows
          WHERE login=$1 AND provider=$2 AND (reset_at IS NULL OR reset_at>extract(epoch FROM now()))")
         .bind(login).bind(&lead.provider).fetch_all(&app.db).await?;
-    Ok(capacity(lead, &readings))
+    let at = percent(app).await?;
+    Ok(capacity(lead, &readings, f64::from(at)))
 }
 
-/// Whether a stored, current reading puts `lead` at 90% or more. Never
+async fn percent(app: &App) -> sqlx::Result<i32> {
+    Ok(crate::limits::Limits::read(&app.db).await?.reserve)
+}
+
+/// Whether a stored, current reading puts `lead` at the reserve. Never
 /// probes: research reads only what earlier probes and turns recorded.
 pub(crate) async fn reserved(app: &App, login: &str, lead: &Lead) -> sqlx::Result<bool> {
     Ok(stored(app, login, lead).await? == Capacity::Reserved)
+}
+
+/// Work met the reserve with no other lead. True when a person approved
+/// going over; otherwise it is marked so a person can.
+async fn held(app: &App, run: Uuid) -> sqlx::Result<bool> {
+    if crate::limits::approved(app, run).await? {
+        return Ok(true);
+    }
+    crate::limits::held(app, run).await?;
+    Ok(false)
 }
 
 // The standing maintenance lead does not authorize a substitution. Keep
@@ -254,8 +270,9 @@ pub(crate) async fn maintenance_available(
     login: &str,
     home: Option<&Path>,
     lead: &Lead,
+    run: Uuid,
 ) -> sqlx::Result<bool> {
-    Ok(check(app, login, home, lead).await? != Capacity::Reserved)
+    Ok(check(app, login, home, lead).await? != Capacity::Reserved || held(app, run).await?)
 }
 
 pub async fn choose(
@@ -264,21 +281,34 @@ pub async fn choose(
     home: Option<&Path>,
     policy: Policy,
     needs_jobs: bool,
-) -> sqlx::Result<(Option<Lead>, &'static str)> {
+    run: Uuid,
+) -> sqlx::Result<(Option<Lead>, String)> {
     let primary = policy.primary;
     let fallback = policy.fallback;
-    Ok(match check(app, login, home, &primary).await? {
-        Capacity::Below => (Some(primary), ""),
+    let at = percent(app).await?;
+    let own = primary.clone();
+    let (lead, reason) = match check(app, login, home, &primary).await? {
+        Capacity::Below => (Some(primary), String::new()),
         Capacity::Unknown => (
             Some(primary),
-            "Primary usage unavailable. Kept the chosen lead.",
+            "Primary usage unavailable. Kept the chosen lead.".into(),
         ),
         Capacity::Reserved if needs_jobs => (
             None,
-            "Codex usage is at least 90%. The job follow-up requires Codex. Check usage and continue manually.",
+            format!("Codex usage is at {at}% or more. The job follow-up requires Codex."),
         ),
-        Capacity::Reserved => alternate(check(app, login, home, &fallback.lead).await?, fallback),
-    })
+        Capacity::Reserved => {
+            alternate(check(app, login, home, &fallback.lead).await?, fallback, at)
+        }
+    };
+    if lead.is_none() && held(app, run).await? {
+        return Ok((Some(own), over(at)));
+    }
+    Ok((lead, reason))
+}
+
+fn over(at: i32) -> String {
+    format!("Usage is past {at}%. You approved going over.")
 }
 
 // An in-flight lead can report a reserve before a probe catches up.
@@ -302,21 +332,29 @@ pub(crate) async fn helper(
     home: Option<&Path>,
     primary: Lead,
     fallback: Option<super::Fallback>,
-) -> sqlx::Result<(Option<Lead>, &'static str)> {
-    Ok(match helper_check(app, login, home, &primary).await? {
-        Capacity::Below => (Some(primary), ""),
+    run: Uuid,
+) -> sqlx::Result<(Option<Lead>, String)> {
+    let at = percent(app).await?;
+    let own = primary.clone();
+    let (lead, reason) = match helper_check(app, login, home, &primary).await? {
+        Capacity::Below => (Some(primary), String::new()),
         Capacity::Unknown => (
             Some(primary),
-            "Primary usage unavailable. Kept the chosen helper.",
+            "Primary usage unavailable. Kept the chosen helper.".into(),
         ),
         Capacity::Reserved => match fallback {
             Some(fallback) => alternate(
                 helper_check(app, login, home, &fallback.lead).await?,
                 fallback,
+                at,
             ),
-            None => (None, "The selected helper reached 90% usage."),
+            None => (None, format!("The selected helper reached {at}% usage.")),
         },
-    })
+    };
+    if lead.is_none() && crate::limits::approved(app, run).await? {
+        return Ok((Some(own), over(at)));
+    }
+    Ok((lead, reason))
 }
 
 // A login check can take several seconds. The selected fallback still
@@ -326,33 +364,44 @@ pub(crate) async fn helper_hold(
     login: &str,
     lead: &Lead,
     fallback: Option<&super::Fallback>,
-) -> sqlx::Result<Option<&'static str>> {
+    run: Uuid,
+) -> sqlx::Result<Option<String>> {
+    if crate::limits::approved(app, run).await? {
+        return Ok(None);
+    }
+    let at = percent(app).await?;
     Ok(match stored(app, login, lead).await? {
-        Capacity::Reserved => Some("The selected helper reached 90% usage."),
+        Capacity::Reserved => Some(format!("The selected helper reached {at}% usage.")),
         Capacity::Unknown if fallback.is_some_and(|f| f.lead == *lead && !f.allow_unknown) => {
-            Some("The fallback no longer has a current usage reading.")
+            Some("The fallback no longer has a current usage reading.".into())
         }
         _ => None,
     })
 }
 
-fn alternate(capacity: Capacity, fallback: super::Fallback) -> (Option<Lead>, &'static str) {
+fn alternate(capacity: Capacity, fallback: super::Fallback, at: i32) -> (Option<Lead>, String) {
     match capacity {
         Capacity::Reserved => (
             None,
-            "Both providers reached 90%. Wait for a reset or choose an explicit override.",
+            format!(
+                "Both providers reached {at}%. Go over, choose another lead or wait for a reset."
+            ),
         ),
         Capacity::Unknown if !fallback.allow_unknown => (
             None,
-            "Primary usage reached 90% and fallback usage is unknown. Refresh usage or choose a lead manually.",
+            format!(
+                "Primary usage reached {at}% and fallback usage is unknown. Go over, or choose another lead."
+            ),
         ),
         Capacity::Unknown => (
             Some(fallback.lead),
-            "Primary usage reached 90%. Using your fallback with unknown usage, as configured.",
+            format!(
+                "Primary usage reached {at}%. Using your fallback with unknown usage, as configured."
+            ),
         ),
         Capacity::Below => (
             Some(fallback.lead),
-            "Primary usage reached 90%. Using your fallback.",
+            format!("Primary usage reached {at}%. Using your fallback."),
         ),
     }
 }
@@ -365,17 +414,17 @@ pub async fn route(
     policy: Policy,
     needs_jobs: bool,
 ) -> sqlx::Result<Option<Lead>> {
-    let (choice, reason) = choose(app, login, home, policy, needs_jobs).await?;
+    let (choice, reason) = choose(app, login, home, policy, needs_jobs, run).await?;
     if reason.is_empty() {
         return Ok(choice);
     }
     if let Some(lead) = &choice {
         sqlx::query("UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1 AND NOT cancel_requested")
-            .bind(run).bind(&lead.provider).bind(&lead.model).bind(&lead.effort).bind(reason).execute(&app.db).await?;
+            .bind(run).bind(&lead.provider).bind(&lead.model).bind(&lead.effort).bind(&reason).execute(&app.db).await?;
     } else {
         sqlx::query("UPDATE runs SET route_reason=$2,progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
              status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,finished_at=now()
-             WHERE id=$1 AND status='running'").bind(run).bind(reason).execute(&app.db).await?;
+             WHERE id=$1 AND status='running'").bind(run).bind(&reason).execute(&app.db).await?;
     }
     app.private_changed(login);
     Ok(choice)
@@ -489,20 +538,38 @@ mod tests {
             known_reset,
         };
         assert_eq!(
-            capacity(&lead, &[row("seven_day_opus", 97., true, true)]),
+            capacity(&lead, &[row("seven_day_opus", 97., true, true)], 90.),
             Capacity::Unknown
         );
         assert_eq!(
-            capacity(&lead, &[row("five_hour", 89.9, true, true)]),
+            capacity(&lead, &[row("five_hour", 89.9, true, true)], 90.),
             Capacity::Below
         );
         assert_eq!(
-            capacity(&lead, &[row("seven_day", 90., false, true)]),
+            capacity(&lead, &[row("seven_day", 90., false, true)], 90.),
             Capacity::Reserved
         );
         assert_eq!(
-            capacity(&lead, &[row("seven_day", 80., false, true)]),
+            capacity(&lead, &[row("seven_day", 80., false, true)], 90.),
             Capacity::Unknown
         );
+    }
+
+    #[test]
+    fn the_owner_moves_the_reserve() {
+        let lead = Lead {
+            provider: "codex".into(),
+            model: None,
+            effort: None,
+        };
+        let used = [Reading {
+            bucket: "codex".into(),
+            used: 92.,
+            recent: true,
+            known_reset: true,
+        }];
+        assert_eq!(capacity(&lead, &used, 90.), Capacity::Reserved);
+        assert_eq!(capacity(&lead, &used, 95.), Capacity::Below);
+        assert_eq!(capacity(&lead, &used, 50.), Capacity::Reserved);
     }
 }

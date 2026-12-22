@@ -25,6 +25,7 @@
   import SaveToDocs from './SaveToDocs.svelte'
   import RoleHandoff from './RoleHandoff.svelte'
   import { sourceReference, turnId } from './roleHandoff'
+  import OverReserve from './OverReserve.svelte'
   import LaunchForm from './LaunchForm.svelte'
   import LaunchCard from './LaunchCard.svelte'
   import { openProposal } from './launchOptions'
@@ -344,6 +345,7 @@
           {/if}
           {#if run.records?.length}<RecordReceipts writes={run.records}/>{/if}
           {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
+          {#if run.reserve_held && !pending && run.id === ws.runs.at(-1)?.id}<OverReserve run={run.id}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}

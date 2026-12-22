@@ -295,6 +295,10 @@ export interface Liberty {
   what: string
   where?: string
   why?: string
+  /** The past decision it leaned on. */
+  decision?: string
+  /** How far it varies from the spec. */
+  variance?: string
   /** The step that declared it, or Host, or Found in the code. */
   by: string
   mark: 'confirmed' | 'not_found' | 'undeclared' | 'unchecked' | 'host'
@@ -311,7 +315,7 @@ export interface Delivery {
     'limited' | 'continuing' | 'liberties'
   /** YOLO: delivered without stopping to ask. */
   yolo?: boolean
-  /** The liberties YOLO work took, as the check marked them. */
+  /** What the team decided alone: YOLO liberties, or choices after a missed question. */
   liberties?: LibertyReport | null
   /** The step that stopped at a usage limit, or is about to continue after one. */
   paused?: LimitPause | null
@@ -393,6 +397,8 @@ export interface Run extends WorkRefs {
   commands?: RunCommands | null
   /** An Ask or unreviewed Build turn that stopped at a usage limit. */
   limited?: { provider: string; reset_at: number | null } | null
+  /** Stopped at the usage reserve; the person can let it go over. */
+  reserve_held?: boolean
   input_open: boolean
   live_message: string
   inputs: LiveInput[]
@@ -476,6 +482,8 @@ export interface State {
   decisions: Decision[]
   user: string
   is_owner: boolean
+  /** Percent of a plan's usage that holds new work. */
+  reserve: number
   can_maintain?: boolean
   model: string
   effort: string

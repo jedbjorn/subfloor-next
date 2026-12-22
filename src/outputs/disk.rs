@@ -1,6 +1,6 @@
 //! An explicit local-owner check. Nothing here runs during startup, ordinary
 //! quota checks, publishing, expiration or project refresh.
-use super::{MAX_KEPT, MAX_STORE};
+use crate::limits::Limits;
 use crate::{
     Api, App,
     auth::{LOCAL, LocalConnection, Operator},
@@ -64,6 +64,7 @@ pub(super) async fn report(
     sqlx::query("SET LOCAL statement_timeout = '1s'")
         .execute(&mut *tx)
         .await?;
+    let limits = Limits::read(&mut *tx).await?;
     let mut report = sqlx::query_scalar::<_, Value>(
         "WITH files AS (
            SELECT octet_length(bytes) AS size, expires_at,
@@ -88,8 +89,8 @@ pub(super) async fn report(
            'next_expiry',min(expires_at) FILTER (WHERE period IN ('day','later')))
          FROM files",
     )
-    .bind(MAX_STORE)
-    .bind(MAX_KEPT)
+    .bind(limits.files())
+    .bind(limits.kept())
     .fetch_one(&mut *tx)
     .await?;
     // Only UUIDs derived from conversation records become directory names.

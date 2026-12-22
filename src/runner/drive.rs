@@ -55,7 +55,7 @@ pub(crate) async fn confirm_proofs(
            WHERE r.id=$1 AND NOT EXISTS (
              SELECT FROM outputs o WHERE o.run_id=r.id AND o.drive_round=attempt.n
                AND o.id=(proof->>'id')::uuid AND o.name=proof->>'name' AND o.kind=proof->>'kind'
-               AND o.expires_at>clock_timestamp() AND encode(sha256(o.bytes),'hex')=proof->>'sha256'
+               AND (o.kept_at IS NOT NULL OR o.expires_at>clock_timestamp()) AND encode(sha256(o.bytes),'hex')=proof->>'sha256'
              FOR SHARE OF o
            )
          )",
@@ -84,7 +84,7 @@ pub(crate) async fn copy_proofs(
         );
         let bytes = sqlx::query_scalar::<_, Vec<u8>>(
             "SELECT bytes FROM outputs WHERE run_id=$1 AND id=$2 AND drive_round=$3 AND name=$4
-             AND kind=$5 AND expires_at>now() AND encode(sha256(bytes),'hex')=$6",
+             AND kind=$5 AND (kept_at IS NOT NULL OR expires_at>now()) AND encode(sha256(bytes),'hex')=$6",
         )
         .bind(run_id)
         .bind(proof.id)

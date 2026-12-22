@@ -138,7 +138,7 @@
             </small>
             {#if lead.issue}<small class="warn">{lead.issue}</small>{/if}
             {#if lead.alternate}
-              <small class="accent">At 90% → {providers[lead.alternate.provider]} · {lead.alternate.model ?? 'default'} · {lead.alternate.effort ?? 'default'} effort
+              <small class="accent">At {ws.data?.reserve ?? 90}% → {providers[lead.alternate.provider]} · {lead.alternate.model ?? 'default'} · {lead.alternate.effort ?? 'default'} effort
                 {#if preset?.follow_latest && lead.alternate.provider === 'codex'} · Following latest{/if}
               </small>
             {/if}
@@ -179,7 +179,7 @@
       {#if provider === 'codex'}{@render follow()}{/if}
       {#if provider !== 'opencode'}
         <div class="fallback fields">
-          <Checkbox bind:checked={useFallback}>Switch to {providers[alternate]} at 90% usage</Checkbox>
+          <Checkbox bind:checked={useFallback}>Switch to {providers[alternate]} at {ws.data?.reserve ?? 90}% usage</Checkbox>
           {#if useFallback}
             <p class="small dim">New turns can share chat history and project context with {providers[alternate]}.</p>
             <LeadFields role={editing.role} provider={alternate} bind:model={secondModel} bind:effort={secondEffort}

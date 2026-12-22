@@ -264,7 +264,7 @@ pub async fn state(
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,n.number LIMIT 500",
+         ORDER BY d.created_at DESC,n.number LIMIT 5000",
     )
     .bind(pid)
     .bind(&login)
@@ -296,7 +296,7 @@ pub async fn state(
     let opencode = crate::connections::opencode(&app, &login).await;
     Ok(Json(
         json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
-        "decisions":decisions,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"can_maintain":login==LOCAL && local,
+        "decisions":decisions,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"reserve":crate::limits::Limits::read(&app.db).await?.reserve,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
         "commands_default":crate::commands::server_default(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
@@ -1034,8 +1034,12 @@ pub(crate) async fn enqueue(
                CASE WHEN $3='ask' THEN '[]'::jsonb ELSE e.named_checks END,$12
         FROM projects p JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
         WHERE p.id=$8 RETURNING id")
-        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant)
+        .bind(cid).bind(prompt).bind(&t.kind).bind(dev).bind(verify).bind(feature_id).bind(&scope).bind(id).bind(&delivery).bind(rid).bind(decisions).bind(setup_grant)
         .fetch_one(&mut **tx).await?;
+    if let (Some(plan), Some(feature), Some(scope)) = (&delivery, feature_id, &scope) {
+        let shown = format!("{scope}{}", plan.decisions);
+        crate::planning::scope::save(tx, id, feature, rid, &shown).await?;
+    }
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
     }
@@ -1336,7 +1340,7 @@ pub struct Batch {
 }
 const BATCH_LIMIT: usize = 500;
 
-// The workspace lists at most 500 decisions, so one batch never needs more.
+// The page sends a larger choice in several batches.
 fn batch_ids(ids: Vec<Uuid>) -> Api<Vec<Uuid>> {
     if ids.is_empty() || ids.len() > BATCH_LIMIT {
         return Err(bad("Choose 1 to 500 decisions."));

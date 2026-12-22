@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { workspace as ws } from './workspace.svelte'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import Dialog from './Dialog.svelte'
   import LeadFields from './LeadFields.svelte'
@@ -57,7 +58,7 @@
       aria-expanded={editing}
       title={current.label + (override ? ' · Override for this ' + scope : pinned ? ' · Keeping the previous lead' : ' · Following preset')} onclick={edit}>
       <span>{current.label}</span>
-      {#if current.alternate}<b title={'Fallback · ' + providers[current.alternate.provider]}>90% → {providers[current.alternate.provider]}</b>{/if}
+      {#if current.alternate}<b title={'Fallback · ' + providers[current.alternate.provider]}>{ws.data?.reserve ?? 90}% → {providers[current.alternate.provider]}</b>{/if}
       {#if override}<b>Override</b>{:else if pinned}<b>Pinned</b>{/if}
       <ChevronDown size={13}/>
     </button>
@@ -86,7 +87,7 @@
         <strong class="grow">{role} · {selection.workload === 'question' && action ? 'Question preset' : workloads[selection.workload]}</strong>
       </div>
       <div class="dim">Preset · {preset.label}</div>
-      {#if preset.alternate}<div class="dim">90% → {describeLead(preset.alternate)}</div>{/if}
+      {#if preset.alternate}<div class="dim">{ws.data?.reserve ?? 90}% → {describeLead(preset.alternate)}</div>{/if}
       {#if pinned && current.alternate}<div class="dim">Pinned fallback · {describeLead(current.alternate)}</div>{/if}
     </div>
     <LeadFields {role} search workload={selection.workload} chat={!!previous} bind:provider bind:model bind:effort {inherited}

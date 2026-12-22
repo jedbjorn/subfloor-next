@@ -15,7 +15,7 @@ WITH selected AS MATERIALIZED (
                WHEN coalesce(f.status,r.status)='blocked' THEN 1 ELSE 2 END,
           r.created_at DESC,r.id DESC LIMIT 50
 ), page AS (
- SELECT r.id,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.worktree,
+ SELECT r.id,(r.reserve_held AND r.status='blocked') AS reserve_held,q.request_id,r.mixed_helpers,u.cached_input_tokens,r.skills,r.feature_id,w.work_ref,w.feature_ref,r.workload,r.provider,r.model_override,r.context_stats,r.model,r.effort,r.kind,r.conversation_id,r.created_at,r.finished_at,r.status,r.progress,r.worktree,
         r.setup_grant IS NOT NULL AS setup,r.cancel_requested,CASE WHEN r.kind<>'ask' THEN
             run_clock(r) || jsonb_build_object('waits',operator_waits(r.id,r.conversation_id)) END AS timing,
         CASE WHEN $4 IS NULL AND r.status='verified' AND r.delivery IS NOT NULL

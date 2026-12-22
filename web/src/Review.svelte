@@ -14,6 +14,7 @@
   import { featureLabel } from './references'
   import { openFeature } from './planView'
   import Escalation from './Escalation.svelte'
+  import OverReserve from './OverReserve.svelte'
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
   import PRChip from './PRChip.svelte'
@@ -85,6 +86,7 @@
       {/if}
     </Card>
   {/if}
+  {#if run.reserve_held}<Card class="details"><h3>Usage reserve</h3><p>{run.progress}</p><OverReserve run={run.id}/></Card>{/if}
   {#if run.delivery && !run.delivery.bot_pr && (active(run.status) || run.delivery.stage === 'limited')}
     {#key run.id}
       <Card class="details">

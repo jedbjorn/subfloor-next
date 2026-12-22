@@ -310,7 +310,7 @@ def exercise(h, project, fresh):
     bot.scenario(h, repo, [bot.alert(repo, 12, package="dep-12")], [])
     call("pickup")
     result = wait(item(12), "blocked")
-    assert "90%" in result["progress"] and not result["delivery"]["rounds"]
+    assert "usage reserve" in result["progress"] and not result["delivery"]["rounds"]
     assert item(12)["state"] == "blocked" and item(12)["can_prepare"]
     assert h.sql(f"SELECT count(*) FROM model_usage WHERE run_id='{result['id']}'") == "0"
     meter.write_text("89")
@@ -321,7 +321,7 @@ def exercise(h, project, fresh):
     bot.scenario(h, repo, [bot.alert(repo, 13, package="REV_REPAIR_REV_RESERVE")], [])
     call("pickup")
     result = wait(item(13), "blocked")
-    assert "90%" in result["progress"] and result["model"] == "maintenance"
+    assert "usage reserve" in result["progress"] and result["model"] == "maintenance"
     assert len(result["delivery"]["rounds"]) == 1
     assert result["delivery"]["rounds"][0]["verdict"] == "changes_requested"
     assert h.sql(f"SELECT step FROM model_usage WHERE run_id='{result['id']}' ORDER BY step") == "lead\nreview"

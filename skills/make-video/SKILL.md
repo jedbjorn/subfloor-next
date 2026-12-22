@@ -8,4 +8,4 @@ In a standard local Codex workspace run `sc media check`. Add `--plugins ROOT` o
 
 Review the cut including joins, captions, audio, screens, metadata and redactions. Play the final file and test seeking. Report checks and any missing playback or tool support. Create the assigned .subfloor-outputs directory for this turn. Use `sc media video CUT.mp4 --output OUT/demo.mp4` with that directory as OUT, or stage the reviewed file directly. The helper checks file type and size only. Keep the directory flat with at most 24 files, 32 MiB each and 64 MiB total.
 
-Return [Watch demo](demo.mp4) using the staged name. State where to revise the cut. Published videos expire after 24 hours, so mention Download when a lasting copy matters.
+Return [Watch demo](demo.mp4) using the staged name. State where to revise the cut. Published videos expire after 72 hours, so mention Download when a lasting copy matters.
