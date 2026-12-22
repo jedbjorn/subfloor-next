@@ -267,6 +267,10 @@ if params.get("model") == "spec-review-test":
     assert readonly and not resumed
     (Path(os.environ["CODEX_HOME"]) / "review-input").write_text(prompt)
 request = prompt.split("Current operator request:\n")[-1]
+if "PROBE_HARNESS" in request:
+    sys.dont_write_bytecode = True
+    import harness_probe
+    harness_probe.record("codex")
 def vault_echo():
     return (Path(os.environ["CODEX_HOME"]) / "vault-echo").read_text().split()
 if not isolated and "Choose a report layout" in request and "features.default_mode_request_user_input=true" in sys.argv:

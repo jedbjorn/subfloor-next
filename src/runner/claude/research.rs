@@ -479,7 +479,7 @@ pub(super) async fn invoke(
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
     let host = || {
-        let mut cmd = process::provider(
+        let mut cmd = process::harness(
             &job.claude,
             cwd,
             "CLAUDE_CONFIG_DIR",

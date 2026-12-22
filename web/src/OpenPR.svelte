@@ -1,0 +1,70 @@
+<script lang="ts">
+  import { Button, Status } from './lib/ui'
+  import ExternalLink from '@lucide/svelte/icons/external-link'
+  import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
+  import { api, message } from './api'
+  import { workspace as ws } from './workspace.svelte'
+
+  // The host pushes the approved tree to a new sf/ branch and opens a draft PR.
+  type Pull = { repository: string; number: number; branch: string; url: string; draft: boolean; state: string; head: string }
+  type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null }
+
+  let { runId }: { runId: string } = $props()
+  let path = $derived('/runs/' + runId + '/github/open')
+  let data = $state.raw<Opened>()
+  let busy = $state(false)
+  let error = $state('')
+  let pull = $derived(data?.pull_request)
+
+  $effect(() => {
+    ws.receivedAt
+    if (busy) return
+    const controller = new AbortController()
+    api<Opened>(path, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]))
+      .then(result => { if (!controller.signal.aborted) data = result })
+      .catch(e => { if (!controller.signal.aborted) error = message(e) })
+    return () => controller.abort()
+  })
+
+  async function open() {
+    if (busy) return
+    busy = true
+    error = ''
+    try {
+      data = await api<Opened>(path, {}, AbortSignal.timeout(240000))
+    } catch (e) {
+      error = message(e)
+    } finally {
+      busy = false
+    }
+  }
+</script>
+
+<section class="pull" aria-label="Pull request">
+  {#if pull}
+    <h3><Status state="done" size="heading" decorative/> Pull request open</h3>
+    <p class="row wrap">
+      <a href={pull.url} target="_blank" rel="noopener noreferrer">PR #{pull.number}<ExternalLink size={13}/></a>
+      <span class="dim">· {pull.draft ? 'Draft' : 'Ready for review'} · </span><code>{pull.branch}</code>
+    </p>
+  {:else if data?.blocked}
+    <p class="dim" role="status">{data.blocked}</p>
+  {:else if data}
+    <div class="row wrap">
+      <h3 class="grow">Pull request</h3>
+      <Button variant="primary" onclick={open} disabled={busy || ws.stale}>
+        <GitPullRequest size={15}/> {busy ? 'Opening…' : 'Open pull request'}
+      </Button>
+    </div>
+    <p>Pushes the approved tree to a new branch on {data.repository} and opens a draft PR.</p>
+  {/if}
+  {#if error}<p class="alert" role="alert">{error}</p>{/if}
+</section>
+
+<style>
+  .pull { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+  h3.grow { min-width: max-content }
+  a { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); font-weight: 600 }
+  p.row { gap: 6px; align-items: center }
+  code { color: var(--ink); font-size: 12px; user-select: all }
+</style>
