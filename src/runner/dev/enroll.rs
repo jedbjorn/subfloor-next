@@ -3,7 +3,7 @@
 mod config;
 pub(crate) use config::trusted_targets;
 
-use super::{Machine, process, program};
+use super::{ALIVE, Machine, process, program};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -168,6 +168,8 @@ impl Target {
             "-oClearAllForwardings=yes",
             "-oForwardAgent=no",
             "-oConnectTimeout=5",
+            ALIVE[0],
+            ALIVE[1],
             "-oStrictHostKeyChecking=yes",
             "-oUpdateHostKeys=no",
             "-oIdentitiesOnly=yes",

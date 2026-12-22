@@ -253,6 +253,10 @@ pub(super) fn program(var: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| default.into())
 }
 
+/// Ends a connection whose machine went silent for a minute, as when it lost
+/// its network: nothing else would tell the host.
+const ALIVE: [&str; 2] = ["-oServerAliveInterval=15", "-oServerAliveCountMax=4"];
+
 /// The one refusal for an address outside the tailnet.
 pub const NOT_TAILNET: &str = "Use the machine’s Tailscale name or tailnet IP.";
 
@@ -480,6 +484,8 @@ impl Machine {
             "-oClearAllForwardings=yes",
             "-oForwardAgent=no",
             "-oConnectTimeout=5",
+            ALIVE[0],
+            ALIVE[1],
             "-oStrictHostKeyChecking=yes",
             "--",
             &self.runner,

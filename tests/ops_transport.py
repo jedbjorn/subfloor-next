@@ -174,7 +174,8 @@ else:
     assert args[-3:-1] == ["--", "dev-builder"]
     assert args[:1] == ["-F"]
     assert {"-T", "-oStrictHostKeyChecking=yes", "-oForwardAgent=no", "-oBatchMode=yes",
-            "-oConnectTimeout=5", "-oClearAllForwardings=yes"}.issubset(args)
+            "-oConnectTimeout=5", "-oServerAliveInterval=15", "-oServerAliveCountMax=4",
+            "-oClearAllForwardings=yes"}.issubset(args)
     if args[1] == "none":
         assert {"-oUser=sfdev", "-oIdentitiesOnly=yes", "-oIdentityFile=~/.ssh/dev",
                 "-oUpdateHostKeys=no", "-oPort=22", "-oPreferredAuthentications=publickey"}.issubset(args)

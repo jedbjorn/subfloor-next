@@ -13,7 +13,8 @@ args = sys.argv[1:]
 at = args.index("--")
 options, alias, command = args[:at], args[at + 1], args[at + 2:]
 assert options[options.index("-F") + 1].endswith("/dev_ssh_config"), options
-assert "-oBatchMode=yes" in options and "-oStrictHostKeyChecking=yes" in options, options
+assert {"-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oServerAliveInterval=15",
+        "-oServerAliveCountMax=4"} <= set(options), options
 if "-G" in options:
     assert not command, args
     print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
