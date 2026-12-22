@@ -136,8 +136,8 @@ def exercise(h, project, fresh):
     snapshot = text.split("Stream snapshot with short summary excerpts\n")[1].splitlines()[0]
     assert len(snapshot.encode()) <= 32768 and "revision" not in snapshot
     assert json.loads(snapshot)["number"] == group["number"] and json.loads(snapshot)["name"] == group["name"]
-    labels = {f["id"]: f["title"] for f in json.loads(snapshot)["features"]}
-    assert labels == {uid: f"#{numbers[uid]} {title}" for uid in cards}
+    labels = {f["number"]: f["title"] for f in json.loads(snapshot)["features"]}
+    assert labels == {numbers[uid]: title for uid in cards} and cards[0] not in snapshot
     assert not split["skills"] and spec_link not in text and "Do not use tools" in text
     assert "subfloor-message" not in text
     print("✓ Private and detached specs, Markdown procedure and numbered read-only stream snapshot", flush=True)

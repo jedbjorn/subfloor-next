@@ -56,11 +56,6 @@ def exercise(h, project, fresh):
     api(runs, launch(outsider), status=400)
     api(runs, launch(manual), status=409)
     api(other + "/runs", launch(sid), status=404)
-    for count, content in [(81, "'small'"), (80, "repeat('界',180)")]:
-        big = stream(f"Too big {count}")
-        sql(f"""INSERT INTO features(project_id,stream_id,title,summary,status)
-                SELECT '{pid}','{big}',n,{content},'next' FROM generate_series(1,{count}) n""")
-        assert "32 KiB" in api(runs, launch(big), status=400)["error"]
     first = launch(sid)
     for override in ({"role": "DEV"}, {"kind": "build"}, {"prompt": "Fake"}, {"request_id": None},
                      {"expected_plan_revision": None}, {"feature_id": a}, {"conversation_id": key()},
@@ -104,6 +99,9 @@ def exercise(h, project, fresh):
     advice = "Quota and fallback belong together. Harness updates and dev checks can evolve separately."
 
     def answer(data):
+        # PLN names cards by number.
+        named = {f["id"]: f["number"] for f in api(plan)["features"]}
+        data = [{**child, "features": [named.get(i, i) for i in child["features"]]} for child in data]
         return advice + "\n\n```json\n" + json.dumps({"children": data}) + "\n```"
 
     reply.write_text(answer(children))
@@ -116,7 +114,8 @@ def exercise(h, project, fresh):
     assert not result["delivery"] and not result["worktree"] and not result["feature_id"]
     assert api(detail(turn))["children"] == children
     prompt = (home / "split-input").read_text()
-    assert all(term in prompt for term in (a, b, c, d, "Role PLN", "Core Platform", "Early work",
+    assert not any(card in prompt for card in (a, b, c, d))
+    assert all(term in prompt for term in ("Role PLN", "Core Platform", "Early work",
                "Watch quota", "Usage $deliver-sprint", "New harness releases", "Check dev target"))
     assert not any(term in prompt for term in (unknown, "UNRELATED", "PRIVATE_", "OUT_OF_SCOPE"))
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{rid}'") == "1"
@@ -216,6 +215,24 @@ def exercise(h, project, fresh):
     api(url + "/members", {"login": guest, "role": "user"})
     api(detail(failed), remote=guest, status=404)
     api(split, apply, remote=guest, status=404)
+    # A stream far past the old 80 cards: PLN reads every batch and one
+    # proposal, by feature number, places every card.
+    big = stream("Back catalog")
+    sql(f"""INSERT INTO features(project_id,stream_id,title,summary,status)
+            SELECT '{pid}','{big}','Card '||n,repeat('界',180),'shipped' FROM generate_series(1,130) n""")
+    rows = [f for f in api(plan)["features"] if f["stream_id"] == big]
+    numbers = [f["number"] for f in rows]
+    reply.write_text(answer([{"name": "Mail", "purpose": "Mail", "features": numbers[:70]},
+                             {"name": "Access", "purpose": "Access", "features": numbers[70:]}]))
+    whole = wait(api(runs, launch(big)), "complete")
+    prompt = (home / "split-input").read_text()
+    assert "Batch 3 of 3" in prompt and "130 features in 3 batches" in prompt
+    assert all(f'"title":"{f["title"]}"' in prompt for f in rows)
+    draft = api(detail(whole))["children"]
+    assert [len(c["features"]) for c in draft] == [70, 60]
+    assert {i for c in draft for i in c["features"]} == {f["id"] for f in rows}
+    api(split, {"id": big, "proposal_run_id": whole["id"], "children": draft})
+    print("✓ A 130-card stream is reviewed in batches and split whole", flush=True)
     print("✓ Alternate provider, stale queued scope, disconnected login and revoked access", flush=True)
 
 

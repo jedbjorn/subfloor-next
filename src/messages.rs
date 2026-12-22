@@ -1,7 +1,7 @@
 //! Role-to-role messages, so a question gets resolved between agents instead
 //! of being relayed by the person. The model decides whether something needs
 //! another role and what to say; the host decides who may address whom,
-//! wakes the receiver and stops loops.
+//! wakes the receiver.
 //!
 //! Who may write to whom (see [`may`]):
 //! - PLN, DEV and REV to their project's ADM;
@@ -17,11 +17,12 @@
 //! anyone: the receiver reads them at its next turn. A woken turn's answer
 //! goes back on the thread as done unless it wrote on the thread itself.
 //!
-//! The backstop for instructions that fail: done never wakes; an identical
-//! body on a thread, or one already open to the same role, is dropped; after
-//! [`MAX_HOPS`] wake hops on a thread with no turn a person started, waking
-//! stops and Check in shows one line; each sender may wake others at most
-//! [`PER_HOUR`] times an hour.
+//! Whether a message is worth sending is the model's judgment, and the
+//! guidance here says when it is. The backstop for guidance that fails: done
+//! never wakes; an identical body on a thread, or one already open to the
+//! same role, is dropped; each sender may wake others at most [`PER_HOUR`]
+//! times an hour. Past that a message waits for the receiver's next turn and
+//! Check in shows it until then.
 //!
 //! A woken turn is a read-only Ask: a message grants no authority the
 //! receiver's role and the operator did not already give.
@@ -43,16 +44,15 @@ use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-/// Wake hops on one thread without a person before waking stops.
-pub(crate) const MAX_HOPS: i32 = 6;
 /// Waking messages one sender may send in an hour.
-pub(crate) const PER_HOUR: i64 = 10;
+pub(crate) const PER_HOUR: i64 = 50;
 /// The longest body, in bytes.
-const BODY: usize = 4096;
+const BODY: usize = 16 * 1024;
+/// How much of its waiting messages one turn reads, in bytes. The rest stay
+/// for the turn after.
+const INBOX: i64 = 64 * 1024;
 /// How long the operator's ADM→DEV grant lasts, for one message.
 const GRANT_MINUTES: i32 = 30;
-/// Message blocks one turn may send.
-const PER_TURN: usize = 3;
 const FENCE: &str = "subfloor-message";
 /// The body the guidance shows as its example. A reply that only repeats the
 /// instructions must not send it.
@@ -201,6 +201,9 @@ pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
     (text.join("\n").trim().to_owned(), blocks)
 }
 
+/// When a message is worth its cost. Every role that can send reads this.
+pub(crate) const WHEN: &str = "Message a teammate only when the work needs it, to the point: the current state is in the records and they will find it there. \"Done\" is worth sending only to someone waiting on you to finish so they can start; never thank or acknowledge.\n";
+
 /// What a project role reads in its instructions when it can send.
 pub(crate) fn guidance(role: &str) -> String {
     let (to, example) = if role == "ADM" {
@@ -212,7 +215,7 @@ pub(crate) fn guidance(role: &str) -> String {
         ("ADM in this project", "ADM")
     };
     format!(
-        "Role messages. You can write to {to}. To send one, add this block to your final reply:\n```{FENCE}\n{{\"to\":\"{example}\",\"kind\":\"escalation\",\"body\":\"{EXAMPLE}\"}}\n```\nKinds: escalation or request wakes the receiver now; info waits for its next turn; done closes a task you were sent. To answer an open thread, put \"thread\":\"<id>\" in place of \"to\". The host checks who may receive it.\n"
+        "Role messages. You can write to {to}. To send one, add this block to your final reply:\n```{FENCE}\n{{\"to\":\"{example}\",\"kind\":\"escalation\",\"body\":\"{EXAMPLE}\"}}\n```\nKinds: escalation or request wakes the receiver now; info waits for its next turn; done closes a task you were sent. To answer an open thread, put \"thread\":\"<id>\" in place of \"to\". The host checks who may receive it.\n{WHEN}"
     )
 }
 
@@ -324,7 +327,7 @@ pub(crate) async fn send(
     }
     let body = m.body.trim();
     if body.is_empty() || body.len() > BODY || body.contains('\0') {
-        return Err("Not sent: write a body of at most 4 KiB.".into());
+        return Err("Not sent: write a body of at most 16 KiB.".into());
     }
     if body == EXAMPLE {
         return Err("Not sent: that is the example text. Write what you need.".into());
@@ -471,15 +474,13 @@ pub(crate) async fn send(
     if duplicate {
         return Err("Not sent again: the same message is already open.".into());
     }
-    // Hops count wakes since the last turn a person started.
+    // Hops count wakes since the last turn a person started, for the record.
     let hops = match (&s.woken_by, &woken) {
         (Some(_), Some(w)) if w.thread_id == thread => w.hops + 1,
         _ => 1,
     };
     let held = if !wake {
         None
-    } else if hops > MAX_HOPS {
-        Some("hops")
     } else {
         let sent: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM role_messages WHERE wake AND created_at>now()-interval '1 hour'
@@ -537,16 +538,12 @@ pub(crate) async fn send(
             .map_err(fail)?;
     }
     let to = name(&to_role).to_owned();
-    let line = match held {
-        Some("hops") => Some(format!(
-            "{to} was not woken: {MAX_HOPS} exchanges on this thread without you. It waits in Check in."
-        )),
-        Some(_) => Some(format!(
+    let line = held.map(|_| {
+        format!(
             "{to} reads it at its next turn: {} already woke others {PER_HOUR} times this hour.",
             name(&s.role)
-        )),
-        None => None,
-    };
+        )
+    });
     Ok(Sent {
         thread,
         to_role,
@@ -565,9 +562,8 @@ pub(crate) async fn after_turn(app: &App, run: Uuid, answer: &str, question: boo
     let mut lines = Vec::new();
     let mut threads = Vec::new();
     let mut receivers: Vec<String> = Vec::new();
-    for (i, block) in blocks.into_iter().enumerate() {
+    for block in blocks {
         let result = match block {
-            _ if i >= PER_TURN => Err(format!("Not sent: at most {PER_TURN} messages a turn.")),
             None => Err("Not sent: use one JSON object with to or thread, kind and body.".into()),
             Some(d) => {
                 let foreign = d
@@ -651,11 +647,9 @@ pub(crate) async fn reply_done(app: &App, sender: &Sender, answer: &str, written
     if written.contains(&thread) {
         return;
     }
-    let mut body: String = answer.trim().chars().take(4000).collect();
-    while body.len() > BODY {
-        body.pop();
-    }
-    if body.len() < answer.trim().len() {
+    let answer = answer.trim();
+    let mut body = answer[..answer.floor_char_boundary(BODY - '…'.len_utf8())].to_owned();
+    if body.len() < answer.len() {
         body.push('…');
     }
     let message = Message {
@@ -680,12 +674,12 @@ pub(crate) async fn inbox(app: &App, run: Uuid) -> Result<String> {
     let read = sqlx::query_as::<_, (String, Option<i32>, Option<String>, String, Uuid, String)>(
         "WITH taken AS (
             UPDATE role_messages SET delivered_run=$1,to_conversation=coalesce(to_conversation,$2)
-            WHERE id IN (SELECT id FROM role_messages
+            WHERE delivered_run IS NULL AND id IN (SELECT id FROM (
+                SELECT id,sum(octet_length(body)) OVER (ORDER BY created_at,id) AS size FROM role_messages
                 WHERE delivered_run IS NULL AND woke_run IS NULL AND (NOT wake OR held IS NOT NULL)
                   AND id IS DISTINCT FROM $6
                   AND (to_conversation=$2 OR (to_conversation IS NULL AND to_role=$3
-                       AND to_project IS NOT DISTINCT FROM $4 AND owner_login=$5))
-                ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED)
+                       AND to_project IS NOT DISTINCT FROM $4 AND owner_login=$5))) w WHERE size<=$7)
             RETURNING *)
          SELECT t.from_role,t.from_seat,p.name,t.kind,t.thread_id,t.body FROM taken t
          LEFT JOIN projects p ON p.id=t.from_project ORDER BY t.created_at",
@@ -696,6 +690,7 @@ pub(crate) async fn inbox(app: &App, run: Uuid) -> Result<String> {
     .bind(s.project)
     .bind(&s.owner)
     .bind(s.woken_by)
+    .bind(INBOX)
     .fetch_all(&app.db)
     .await?;
     let open = sqlx::query_as::<_, (Uuid, String, String)>(
@@ -1011,27 +1006,27 @@ pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
 
 // ---------- What the person sees ----------
 
-/// Threads where waking stopped at the hop limit, for Check in.
+/// Threads with a message that woke no one because its sender reached the
+/// hourly limit and that no turn has read yet, for Check in.
 pub(crate) async fn waiting_on(db: &sqlx::PgPool, login: &str) -> sqlx::Result<Value> {
     sqlx::query_scalar(
         "SELECT coalesce(jsonb_agg(item ORDER BY at DESC),'[]'::jsonb) FROM (
             SELECT DISTINCT ON (m.thread_id) m.created_at AS at,jsonb_strip_nulls(jsonb_build_object(
-                'thread_id',m.thread_id,'subject',m.subject,'hops',m.hops-1,
-                'roles',jsonb_build_array(f.from_role,f.to_role),
-                'project_id',coalesce(f.from_project,f.to_project),'project_name',p.name,
+                'thread_id',m.thread_id,'subject',m.subject,
+                'roles',jsonb_build_array(m.from_role,m.to_role),'limit',$2::bigint,
+                'project_id',coalesce(m.from_project,m.to_project),'project_name',p.name,
                 'conversation_id',CASE WHEN role_message_visible(m.id,$1) AND
                     (m.owner_login=$1 OR m.to_role='OPS') THEN m.to_conversation END,
                 'from_conversation',CASE WHEN (SELECT owner_login FROM conversations WHERE id=m.from_conversation)=$1
                     THEN m.from_conversation END,
                 'created_at',m.created_at)) AS item
             FROM role_messages m
-            JOIN LATERAL (SELECT * FROM role_messages x WHERE x.thread_id=m.thread_id
-                ORDER BY x.created_at LIMIT 1) f ON true
-            LEFT JOIN projects p ON p.id=coalesce(f.from_project,f.to_project)
-            WHERE m.held='hops' AND NOT m.set_aside AND role_message_visible(m.id,$1)
+            LEFT JOIN projects p ON p.id=coalesce(m.from_project,m.to_project)
+            WHERE m.held IN ('hops','hourly') AND m.delivered_run IS NULL AND NOT m.set_aside AND role_message_visible(m.id,$1)
             ORDER BY m.thread_id,m.created_at DESC LIMIT 50) t",
     )
     .bind(login)
+    .bind(PER_HOUR)
     .fetch_one(db)
     .await
 }
@@ -1066,7 +1061,7 @@ async fn set_aside(
     Path(thread): Path<Uuid>,
 ) -> Api {
     let changed = sqlx::query(
-        "UPDATE role_messages SET set_aside=true WHERE thread_id=$1 AND held='hops'
+        "UPDATE role_messages SET set_aside=true WHERE thread_id=$1 AND held IN ('hops','hourly')
            AND NOT set_aside AND role_message_visible(id,$2)",
     )
     .bind(thread)

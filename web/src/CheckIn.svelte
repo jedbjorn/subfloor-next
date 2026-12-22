@@ -62,7 +62,7 @@
     return () => controller.abort()
   })
 
-  // A stalled thread opens the chat of the role that started it, else the other.
+  // A thread that stopped waking opens the chat of the role that wrote, else the other.
   function openThread(wait: MessageWait) {
     const [first, second] = wait.roles
     const role = wait.from_conversation ? first : second

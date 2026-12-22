@@ -30,15 +30,9 @@ use uuid::Uuid;
 
 pub(crate) const READ: &str = "project_records";
 pub(crate) const WRITE: &str = "update_project_record";
-/// Calls of each tool a turn may make before it is told to stop.
-pub(crate) const READ_LIMIT: usize = 24;
-pub(crate) const WRITE_LIMIT: usize = 12;
-/// The most text one answer carries.
+/// The most text one answer carries. Longer ones come in pages (`read`).
 pub(crate) const MAX_TEXT: usize = 16 * 1024;
 
-const READ_LIMITED: &str = "Record lookup limit reached for this turn.";
-const WRITE_LIMITED: &str =
-    "Record change limit reached for this turn. Tell the person what is left.";
 const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
@@ -163,9 +157,9 @@ const STATUSES: [&str; 7] = [
 pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
-        description: format!(
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Paged. Up to {READ_LIMIT} calls per turn."
-        ),
+        description:
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Look up as much as the work needs; long answers come in pages."
+                .into(),
         schema: json!({"type":"object","properties":{
             "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","skill"]},
             "number":{"type":"integer","description":"Read this item in full."},
@@ -178,9 +172,9 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     if write {
         specs.push(Spec {
             name: WRITE,
-            description: format!(
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, supersedes). feature defaults to this chat's feature. The app's own checks apply; frozen specs cannot change; a member's decision is a proposal until an admin accepts it. Every change shows on this turn. Up to {WRITE_LIMIT} per turn."
-            ),
+            description:
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, supersedes). feature defaults to this chat's feature. The app's own checks apply; frozen specs cannot change; a member's decision is a proposal until an admin accepts it. Every change shows on this turn."
+                    .into(),
             schema: json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","save_document","record_decision"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
@@ -203,13 +197,11 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
 
 #[derive(Default)]
 struct State {
-    reads: usize,
-    writes: usize,
     /// Each call's first answer, by call id.
     answers: HashMap<String, Reply>,
 }
 
-/// The tools of one lead turn: limits and replay answers.
+/// The tools of one lead turn and its replay answers.
 pub(crate) struct Turn {
     grant: Grant,
     write: bool,
@@ -254,21 +246,6 @@ impl Turn {
                 text: DELIVERY_REFUSED.to_owned(),
             }));
         }
-        {
-            let mut state = self.state.lock().unwrap();
-            let (used, limit, refusal) = if writing {
-                (&mut state.writes, WRITE_LIMIT, WRITE_LIMITED)
-            } else {
-                (&mut state.reads, READ_LIMIT, READ_LIMITED)
-            };
-            *used += 1;
-            if *used > limit {
-                return Box::pin(std::future::ready(Reply {
-                    ok: false,
-                    text: refusal.to_owned(),
-                }));
-            }
-        }
         let grant = self.grant.clone();
         let state = self.state.clone();
         let call = call.to_owned();
@@ -311,6 +288,7 @@ impl Turn {
 }
 
 /// Vault values never leave in an answer, and no answer floods the context.
+/// The pages of `read` already fit; this holds what redaction may add.
 fn bounded(text: &str) -> String {
     let text = scrub::scrub(text);
     if text.len() <= MAX_TEXT {

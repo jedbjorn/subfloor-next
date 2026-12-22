@@ -132,7 +132,7 @@ export type Exposure = {
 }
 /** A thread where two roles went back and forth until waking stopped. */
 export type MessageWait = {
-  thread_id: string; subject: string; hops: number; roles: [string, string]
+  thread_id: string; subject: string; limit: number; roles: [string, string]
   project_id?: string; project_name?: string; conversation_id?: string; from_conversation?: string
   created_at: string
 }

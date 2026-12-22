@@ -389,7 +389,7 @@ Checks V07 V09 D14 D15 D16
 2. Under **Questions for you**, a countdown and **Answer in chat** mean the lead is still waiting. **Reply in chat** opens a stopped assignment. Check its partial changes before starting another request.
 3. Use **Set aside** for a stopped question. The original conversation stays available. Reading and setting aside questions use no model turns.
 4. Open **Active** to follow or steer ongoing work. **Recent issues** links to the latest blocked and failed turns from the last 24 hours. Background commands are in **Jobs**.
-5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. If two roles go back and forth six times without you, the thread stops and one line names both roles and the subject. **Open chat** shows the thread; **Set aside** hides the line.
+5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. A role that has already woken others 50 times in an hour wakes no one else until the hour has room, and one line names the receiver and the subject until the message is read. **Open chat** shows the thread; **Set aside** hides the line.
 
 Checks S01 S08 U04 U07 U08 W12 D19
 
@@ -699,7 +699,7 @@ Checks P01 P02 P06 P07 P08 M17 M18
 ## Split an oversized stream
 
 1. On **Roadmap → Add feature**, type a title. With **Unassigned** selected, look for a specific match or choose **Compare streams** to see purposes and examples. A card about provider fallback might belong in **Model routing**. You decide where it goes.
-2. Select an existing stream. Choose **Split stream** to make groups by hand in either mode. In Team, use **Ask PLN to suggest a split** for one private planning turn. Review the selected model and scope, then choose **Send**. This works for 2–80 cards within a 32 KiB snapshot.
+2. Select an existing stream. Choose **Split stream** to make groups by hand in either mode. In Team, use **Ask PLN to suggest a split** for one private planning turn. Review the selected model and scope, then choose **Send**. PLN reads the whole stream, a large one in batches, and proposes one split.
 3. Read the reply. PLN may recommend keeping the stream together. If you have a proposal, choose **Preview split** to edit child names, purposes and card assignments. A later card change can invalidate the draft.
 4. Choose **Split stream** to save. The parent stays as a summary. Each feature keeps its status, links and history. New features can use the more specific child streams.
 

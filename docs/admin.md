@@ -73,7 +73,7 @@ OPS shares the server's turns with project work. Close the client if needed. The
 
 PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
 
-An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn is read-only and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
+An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn is read-only and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. Roles write only when the work needs it: they look up the current state in the project's records instead of asking, and say done only to someone waiting to start. A role can wake others 50 times an hour. Past that its message waits for the receiver's next turn and shows in Check in until then.
 
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 

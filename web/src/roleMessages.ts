@@ -17,18 +17,17 @@ export const kindWord: Record<RoleMessage['kind'], string> = {
 export function messageState(m: RoleMessage): { state: StatusState; label: string } | undefined {
   if (m.place !== 'sent') return
   const to = roleName(m.to_role)
-  if (m.held === 'hops') return { state: 'you', label: 'Not woken · in Check in' }
-  if (m.held === 'hourly') return { state: 'waiting', label: 'Read at its next turn' }
+  if (m.held === 'hourly' || m.held === 'hops') return { state: 'waiting', label: 'Read at its next turn' }
   if (m.held === 'gone') return { state: 'stopped', label: to + ' unavailable' }
   if (m.reply) return { state: 'done', label: 'Answered' }
   if (m.pending) return { state: 'waiting', label: 'Waiting for ' + to }
   if (m.woke) return { state: 'waiting', label: to + ' is on it' }
 }
 
-/** The Check in line for a thread where waking stopped. */
+/** The Check in line for a message that woke no one: its sender reached the hourly limit. */
 export function stalledLine(w: MessageWait) {
-  const [a, b] = w.roles.map(roleName)
-  return `${a} and ${b} went back and forth ${w.hops} times on “${w.subject}”.`
+  const [from, to] = w.roles.map(roleName)
+  return `${from} already woke others ${w.limit} times this hour. ${to} reads “${w.subject}” at its next turn.`
 }
 
 /** `allow adm dev` typed in the ADM chat, exactly as the server parses it. */

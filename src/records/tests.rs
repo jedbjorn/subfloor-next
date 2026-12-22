@@ -502,7 +502,7 @@ async fn flags_features_and_documents_round_trip(c: Case) {
     assert_eq!(turn.replay("other").text, DUPLICATE);
 }
 
-/// Lists page and long texts page; no answer passes 16 KiB.
+/// Lists page and long texts page; no answer passes 16 KiB and none is cut.
 async fn bounded_and_paged(c: Case) {
     let p = c.project;
     c.exec(&format!(
@@ -533,17 +533,29 @@ async fn bounded_and_paged(c: Case) {
     assert!(r.ok && r.text.contains("update_project_record"), "{r:?}");
     let r = read(&g, json!({"kind": "skill", "name": "configure-dev"})).await;
     assert!(!r.ok, "{r:?}");
-    // The read limit.
-    let turn = Turn::new(&g, false);
-    for n in 0..READ_LIMIT {
-        assert!(
-            turn.call(READ, &n.to_string(), json!({"kind": "stream"}))
-                .await
-                .ok
-        );
+    // Nothing is cut: the pages of a long document hold all of it.
+    let mut lines = 0;
+    for page in 1..=4 {
+        let r = read(&g, json!({"kind": "document", "number": 1, "page": page})).await;
+        assert!(r.ok && r.text.contains("Doc #1 · Long"), "{r:?}");
+        lines += r.text.matches("line of text").count();
     }
-    let r = turn.call(READ, "over", json!({"kind": "stream"})).await;
-    assert_eq!(r.text, READ_LIMITED);
+    assert_eq!(lines, 3000);
+    // Long rows make shorter pages, and every row is on one.
+    c.exec(&format!(
+        "INSERT INTO features(project_id,title,status) SELECT '{p}',repeat('t',230)||i,'next' FROM generate_series(1,60) i"
+    ))
+    .await;
+    let r = read(&g, json!({"kind": "feature"})).await;
+    assert!(r.ok && r.text.contains("page 1 of 3 (60 in all)"), "{r:?}");
+    // No count of lookups in a turn.
+    let turn = Turn::new(&g, false);
+    for n in 0..60 {
+        let r = turn
+            .call(READ, &n.to_string(), json!({"kind": "stream"}))
+            .await;
+        assert!(r.ok, "{r:?}");
+    }
 }
 
 /// A delivery's DEV turn is offered the writing tool, like every turn of

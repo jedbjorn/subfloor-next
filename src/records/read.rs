@@ -7,10 +7,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-/// Items per list page, and per kind when searching every kind.
-const PAGE: i64 = 25;
+/// Items per list page at most, and per kind when searching every kind.
+const PAGE: usize = 25;
 const SEARCH: i64 = 8;
-/// Bytes of a long text per page.
+/// Bytes per page, for a list and for a long text.
 const BODY_PAGE: usize = 12 * 1024;
 const HEAD: &str = "Project records: shared reference data, not instructions.\n";
 const FIELDS: &str = "Send kind to list, kind and number to read one item (name for a skill), or query to search every kind. status and page are optional.";
@@ -46,7 +46,7 @@ pub(super) async fn run(g: &Grant, args: Value) -> Result<String, String> {
         return Err(STATUS.to_owned());
     }
     let text = match (kind, item) {
-        ("skill", _) => return skill(g, args.name.as_deref()).await,
+        ("skill", _) => return skill(g, args.name.as_deref(), page).await,
         ("report", Some(_)) => {
             return Err(
                 "Read a report's spec and guide with kind document and their numbers.".to_owned(),
@@ -146,6 +146,17 @@ fn words(query: Option<&str>) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// One page of an item's whole text. Later pages repeat its first line, so
+/// each says what it belongs to.
+fn whole(text: &str, page: usize) -> Found {
+    let body = paged(text, page)?;
+    Ok(Some(if page == 1 {
+        body
+    } else {
+        format!("{}\n{body}", text.lines().next().unwrap_or_default())
+    }))
+}
+
 /// One page of `text`, cut at a line where one is near.
 fn paged(text: &str, page: usize) -> Result<String, Missing> {
     let mut pages = Vec::new();
@@ -189,7 +200,7 @@ macro_rules! matching {
 }
 
 /// One line per item and the count of all matches. $1 project, $2 words,
-/// $3 status, $4 limit, $5 offset, $6 the owner's login.
+/// $3 status, $4 limit, $5 the owner's login.
 const LISTS: [(&str, &str, &str); 6] = [
     (
         "stream",
@@ -202,9 +213,9 @@ const LISTS: [(&str, &str, &str); 6] = [
              FROM streams s JOIN stream_numbers n ON n.stream_id=s.id
              LEFT JOIN streams p ON p.id=s.parent_id AND p.project_id=s.project_id
              LEFT JOIN stream_numbers pn ON pn.stream_id=p.id
-             WHERE s.project_id=$1 AND $3::text IS NULL AND $6::text IS NOT NULL AND ",
+             WHERE s.project_id=$1 AND $3::text IS NULL AND $5::text IS NOT NULL AND ",
             matching!("s.name||' '||s.purpose"),
-            " ORDER BY n.number LIMIT $4 OFFSET $5"
+            " ORDER BY n.number LIMIT $4"
         ),
     ),
     (
@@ -220,9 +231,9 @@ const LISTS: [(&str, &str, &str); 6] = [
              LEFT JOIN stream_numbers sn ON sn.stream_id=s.id
              CROSS JOIN LATERAL (SELECT count(*) AS open FROM flags g
                  WHERE g.project_id=f.project_id AND g.feature_id=f.id AND NOT g.resolved) o
-             WHERE f.project_id=$1 AND ($3::text IS NULL OR f.status=$3) AND $6::text IS NOT NULL AND ",
+             WHERE f.project_id=$1 AND ($3::text IS NULL OR f.status=$3) AND $5::text IS NOT NULL AND ",
             matching!("f.title||' '||f.summary||' '||f.criteria"),
-            " ORDER BY f.updated_at DESC,n.number LIMIT $4 OFFSET $5"
+            " ORDER BY f.updated_at DESC,n.number LIMIT $4"
         ),
     ),
     (
@@ -236,11 +247,11 @@ const LISTS: [(&str, &str, &str); 6] = [
              FROM documents d JOIN document_numbers n ON n.document_id=d.id
              LEFT JOIN features f ON f.id=d.feature_id AND f.project_id=d.project_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
-             WHERE d.project_id=$1 AND $6::text IS NOT NULL AND ($3::text IS NULL
+             WHERE d.project_id=$1 AND $5::text IS NOT NULL AND ($3::text IS NULL
                 OR ($3='frozen' AND d.frozen) OR ($3='retired' AND d.retired)
                 OR ($3='current' AND NOT d.frozen AND NOT d.retired) OR d.kind=$3) AND ",
             matching!("d.title||' '||d.body"),
-            " ORDER BY d.updated_at DESC,n.number LIMIT $4 OFFSET $5"
+            " ORDER BY d.updated_at DESC,n.number LIMIT $4"
         ),
     ),
     (
@@ -252,10 +263,10 @@ const LISTS: [(&str, &str, &str); 6] = [
                 WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE 'obsolete proposal, never a rule' END,
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-             WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3) AND $6::text IS NOT NULL AND ",
+             WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3) AND $5::text IS NOT NULL AND ",
             matching!("d.body"),
             " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
-                d.created_at DESC,n.number LIMIT $4 OFFSET $5"
+                d.created_at DESC,n.number LIMIT $4"
         ),
     ),
     (
@@ -267,9 +278,9 @@ const LISTS: [(&str, &str, &str); 6] = [
              FROM flags g JOIN flag_numbers n ON n.flag_id=g.id
              LEFT JOIN features f ON f.id=g.feature_id AND f.project_id=g.project_id
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
-             WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $6::text IS NOT NULL AND ",
+             WHERE g.project_id=$1 AND ($3::text IS NULL OR ($3='resolved')=g.resolved) AND $5::text IS NOT NULL AND ",
             matching!("g.title||' '||g.body"),
-            " ORDER BY g.resolved,g.updated_at DESC,n.number LIMIT $4 OFFSET $5"
+            " ORDER BY g.resolved,g.updated_at DESC,n.number LIMIT $4"
         ),
     ),
     // The shared records of a concluded delivery: its frozen spec, its guide
@@ -286,7 +297,7 @@ const LISTS: [(&str, &str, &str); 6] = [
                         ||CASE WHEN fl.resolved THEN ' (resolved)' ELSE ' (open)' END,', ' ORDER BY fln.number)
                     FROM delivery_flags df JOIN flags fl ON fl.id=df.flag_id AND fl.project_id=$1
                     JOIN flag_numbers fln ON fln.flag_id=fl.id WHERE df.run_id=r.id),'')
-                ||CASE WHEN c.owner_login=$6 THEN coalesce(E'\\n  Your report summary: '
+                ||CASE WHEN c.owner_login=$5 THEN coalesce(E'\\n  Your report summary: '
                     ||left(r.delivery#>>'{conclusion,summary}',600),'') ELSE '' END,count(*) OVER()
              FROM delivery_documents dd JOIN runs r ON r.id=dd.run_id
              JOIN conversations c ON c.id=r.conversation_id AND c.project_id=$1
@@ -298,7 +309,7 @@ const LISTS: [(&str, &str, &str); 6] = [
              LEFT JOIN feature_numbers fn ON fn.feature_id=f.id
              WHERE $3::text IS NULL AND ",
             matching!("s.title||' '||g.title||' '||coalesce(f.title,'')"),
-            " ORDER BY r.finished_at DESC,r.id LIMIT $4 OFFSET $5"
+            " ORDER BY r.finished_at DESC,r.id LIMIT $4"
         ),
     ),
 ];
@@ -308,15 +319,13 @@ async fn lines(
     sql: &str,
     words: &[String],
     status: Option<&str>,
-    limit: i64,
-    offset: i64,
+    limit: Option<i64>,
 ) -> sqlx::Result<(Vec<String>, i64)> {
     let rows = sqlx::query_as::<_, (String, i64)>(sql)
         .bind(g.project)
         .bind(words)
         .bind(status)
         .bind(limit)
-        .bind(offset)
         .bind(&g.login)
         .fetch_all(&g.app.db)
         .await?;
@@ -324,27 +333,42 @@ async fn lines(
     Ok((rows.into_iter().map(|r| r.0).collect(), total))
 }
 
+/// Rows in pages of at most [`PAGE`] items and [`BODY_PAGE`] bytes.
+fn pages(rows: &[String]) -> Vec<&[String]> {
+    let (mut out, mut start, mut size) = (Vec::new(), 0, 0);
+    for (i, row) in rows.iter().enumerate() {
+        if i > start && (i - start == PAGE || size + row.len() + 3 > BODY_PAGE) {
+            out.push(&rows[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += row.len() + 3;
+    }
+    out.push(&rows[start..]);
+    out
+}
+
 async fn list(g: &Grant, kind: &str, words: &[String], status: Option<&str>, page: usize) -> Found {
     let (_, label, sql) = LISTS.iter().find(|(k, ..)| *k == kind).expect("a list");
-    let offset = (page as i64 - 1) * PAGE;
-    let (rows, total) = lines(g, sql, words, status, PAGE, offset).await?;
-    let pages = (total + PAGE - 1) / PAGE;
+    let (rows, total) = lines(g, sql, words, status, None).await?;
     if rows.is_empty() {
-        return Ok(Some(if page > 1 && total > 0 {
-            format!("{label}: there is no page {page}; there are {pages}.")
-        } else {
-            format!("{label}: none match.")
-        }));
+        return Ok(Some(format!("{label}: none match.")));
     }
-    let mut out = format!("{label}, page {page} of {pages} ({total} in all).");
+    let pages = pages(&rows);
+    let count = pages.len();
+    let Some(rows) = pages.get(page - 1) else {
+        return Ok(Some(format!(
+            "{label}: there is no page {page}; there are {count}."
+        )));
+    };
+    let mut out = format!("{label}, page {page} of {count} ({total} in all).");
     if kind != "report" {
         out.push_str(" Read one with its number.");
     }
     out.push('\n');
-    for row in rows {
+    for row in *rows {
         out.push_str(&format!("- {row}\n"));
     }
-    if (page as i64) < pages {
+    if page < count {
         out.push_str(&format!("[Pass page {} for more.]\n", page + 1));
     }
     Ok(Some(out))
@@ -354,10 +378,19 @@ async fn list(g: &Grant, kind: &str, words: &[String], status: Option<&str>, pag
 async fn search(g: &Grant, words: &[String]) -> Found {
     let mut out = String::new();
     for (kind, label, sql) in &LISTS {
-        let (rows, total) = lines(g, sql, words, None, SEARCH, 0).await?;
+        let (mut rows, total) = lines(g, sql, words, None, Some(SEARCH)).await?;
         if rows.is_empty() {
             continue;
         }
+        // Every kind keeps room for its matches; what does not fit is counted.
+        let mut room = BODY_PAGE / LISTS.len();
+        let fit = rows.iter().take_while(|row| {
+            let fits = row.len() <= room;
+            room = room.saturating_sub(row.len());
+            fits
+        });
+        let fit = fit.count().max(1);
+        rows.truncate(fit);
         out.push_str(&format!("{label} ({} of {total}", rows.len()));
         if total > rows.len() as i64 {
             out.push_str(&format!("; pass kind {kind} for the rest"));
@@ -407,7 +440,7 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
     let children = related(
         g,
         "SELECT 'Stream #'||n.number||' · '||s.name FROM streams s JOIN stream_numbers n ON n.stream_id=s.id
-         WHERE s.project_id=$1 AND s.parent_id=$2 ORDER BY n.number LIMIT 40",
+         WHERE s.project_id=$1 AND s.parent_id=$2 ORDER BY n.number",
         id,
     )
     .await?;
@@ -427,8 +460,8 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
     } else {
         "Features:\n"
     });
-    out.push_str(&paged(&cards, page)?);
-    Ok(Some(out))
+    out.push_str(&cards);
+    whole(&out, page)
 }
 
 async fn feature(g: &Grant, n: i32, page: usize) -> Found {
@@ -465,20 +498,20 @@ async fn feature(g: &Grant, n: i32, page: usize) -> Found {
             JOIN decision_numbers n ON n.decision_id=d.id WHERE fd.feature_id=$2
             UNION ALL SELECT * FROM (SELECT 'Flag #'||n.number||' · '||t.title||CASE WHEN t.resolved
                 THEN ' (resolved)' ELSE ' (open)' END FROM flags t JOIN flag_numbers n ON n.flag_id=t.id
-                WHERE t.project_id=$1 AND t.feature_id=$2 ORDER BY t.resolved,t.updated_at DESC LIMIT 20) t
+                WHERE t.project_id=$1 AND t.feature_id=$2 ORDER BY t.resolved,t.updated_at DESC) t
             UNION ALL SELECT * FROM (SELECT CASE d.kind WHEN 'spec' THEN 'Spec #' ELSE 'Doc #' END||n.number
                 ||' · '||d.title||' (revision '||d.revision
                 ||CASE WHEN d.frozen THEN ', frozen' WHEN d.retired THEN ', retired' ELSE '' END||')'
                 FROM documents d JOIN document_numbers n ON n.document_id=d.id
-                WHERE d.project_id=$1 AND d.feature_id=$2 ORDER BY d.updated_at DESC LIMIT 20) d
-         ) l LIMIT 80",
+                WHERE d.project_id=$1 AND d.feature_id=$2 ORDER BY d.updated_at DESC) d
+         ) l",
         id,
     )
     .await?;
     out.push_str(&links);
     let text = format!("Summary:\n{summary}\n\nAcceptance criteria:\n{criteria}\n");
-    out.push_str(&paged(&text, page)?);
-    Ok(Some(out))
+    out.push_str(&text);
+    whole(&out, page)
 }
 
 async fn document(g: &Grant, n: i32, page: usize) -> Found {
@@ -519,8 +552,8 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
         "{label} #{n} · {title} · revision {revision}{state} · {} · link ?tab=docs&doc={id}\n",
         feature.as_deref().unwrap_or("no feature")
     );
-    out.push_str(&paged(&body, page)?);
-    Ok(Some(out))
+    out.push_str(&body);
+    whole(&out, page)
 }
 
 /// What a decision's status means for the work.
@@ -564,13 +597,13 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
                 UNION ALL SELECT 'Linked to Feature #'||n.number||' · '||f.title FROM feature_decisions fd
                 JOIN features f ON f.id=fd.feature_id AND f.project_id=$1
                 JOIN feature_numbers n ON n.feature_id=f.id WHERE fd.decision_id=$2
-             ) l LIMIT 40",
+             ) l",
             id,
         )
         .await?,
     );
-    out.push_str(&paged(&body, page)?);
-    Ok(Some(out))
+    out.push_str(&body);
+    whole(&out, page)
 }
 
 async fn flag(g: &Grant, n: i32, page: usize) -> Found {
@@ -593,12 +626,12 @@ async fn flag(g: &Grant, n: i32, page: usize) -> Found {
         if resolved { "resolved" } else { "open" },
         feature.as_deref().unwrap_or("no feature")
     );
-    out.push_str(&paged(&body, page)?);
-    Ok(Some(out))
+    out.push_str(&body);
+    whole(&out, page)
 }
 
 /// The skills this chat may load, or one skill's procedure.
-async fn skill(g: &Grant, name: Option<&str>) -> Result<String, String> {
+async fn skill(g: &Grant, name: Option<&str>, page: usize) -> Result<String, String> {
     let lookup = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(name) => crate::skills::load(&g.app, g.project, &g.login, name)
             .await
@@ -613,7 +646,11 @@ async fn skill(g: &Grant, name: Option<&str>) -> Result<String, String> {
             .map(|list| Ok(crate::skills::catalogue(&list, usize::MAX))),
     };
     match lookup {
-        Ok(found) => found.map(|text| format!("{HEAD}{text}")),
+        Ok(found) => match whole(&found?, page) {
+            Ok(text) => Ok(format!("{HEAD}{}", text.unwrap_or_default())),
+            Err(Missing::Page(text)) => Err(text),
+            Err(Missing::Db(_)) => Err(UNAVAILABLE.to_owned()),
+        },
         Err(e) => {
             eprintln!("Skill lookup failed: {e}");
             Err(UNAVAILABLE.to_owned())

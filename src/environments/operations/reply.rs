@@ -422,7 +422,10 @@ pub(super) fn instructions(project: bool, owner: bool, turn: &str) -> String {
         "{{\"version\":1,\"turn\":\"{turn}\",\"operation\":{{\"action\":\"check\",\"target\":\"<current handle>\"}}}}"
     );
     if !project {
-        return format!("{SERVER}\n{example}\n{SERVER_OPERATIONS}");
+        return format!(
+            "{SERVER}\n{example}\n{SERVER_OPERATIONS}\n{}",
+            crate::messages::WHEN.trim_end()
+        );
     }
     let operations = format!("setup(target, verify?, named_checks?[{{label,script}}], live_drive?, run_live? boolean, packs? string[], revit_year? string, activate? boolean), request(kind, platform, packs? string[], note?), cancel(){}.
 Setup tests a proposed configuration against committed HEAD, saves on success and defaults activate to true. Use established project tests. Omit settings to retain them. Blank assignments inherit active checks and compatible packs. Packs add to existing requirements. Named checks merge by label, up to four total. Supply live_drive only for an authorized dev scenario, or run_live=true to test the saved scenario. Scripts are self-contained dev checks of at most 8192 bytes.",if owner{", attach(target). Setup and attach can also enroll approved devices and fulfill this project’s pending request when the platform matches"}else{""});
@@ -449,7 +452,7 @@ Operations:
 - audit(parts?): access, keys, machines, updates, disk, work; all when omitted. Read-only.
 - cancel_work(work): cancel the owner's own queued or running work.
 - read_repo(project): branch, changes and recent commits.
-- message(to, kind, body): write to the ADM of project to. escalation or request wakes it now; info waits for its next turn; done closes a task you were sent. To answer, give thread in place of to. Only for what that admin must act on or know.
+- message(to, kind, body): write to the ADM of project to. escalation or request wakes it now; info waits for its next turn; done closes a task you were sent. To answer, give thread in place of to.
 - find_v1(folder): Git folders and v1 data in a folder under the home.
 - add_project(folder): add a Git repository root as a solo project.
 - export_v1(project): export v1 knowledge with the bundled exporter, then check it for secrets.
