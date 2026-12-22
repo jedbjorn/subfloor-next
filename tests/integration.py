@@ -9,11 +9,11 @@ import getpass
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 import datetime
 import context_integrity
+import scratch
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
@@ -2151,6 +2151,12 @@ if __name__=="__main__":
         import one_server
         one_server.exercise()
         sys.exit(0)
+    if "--cleanup" in sys.argv:
+        if len(sys.argv) != 2:
+            sys.exit("Run the cleanup fixture separately.")
+        import cleanup
+        cleanup.check()
+        sys.exit(0)
     if "--update" in sys.argv:
         if len(sys.argv) != 2:
             sys.exit("Run the update fixture separately.")
@@ -2246,7 +2252,7 @@ if __name__=="__main__":
         import native_opencode
         native_opencode.check()
         sys.exit(0)
-    with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
+    with scratch.folder("subfloor-") as tmp:
         fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
@@ -2456,7 +2462,9 @@ if __name__=="__main__":
             else:
                 (provider_check if live else exercise)(repo)
         finally:
-            stop()
-            if fake_notify:
-                notify.close()
-            subprocess.run(["scripts/subfloor","stop"],env=env,check=True)
+            try:
+                stop()
+                if fake_notify:
+                    notify.close()
+            finally:
+                subprocess.run(["scripts/subfloor","stop"],env=env,check=True)
