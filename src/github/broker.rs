@@ -4,6 +4,7 @@
 //! request bodies travel on standard input, never in a path or an argument.
 pub(super) mod json;
 
+use super::boundary::Checker;
 use crate::{login::program, runner::process};
 use anyhow::{Result, ensure};
 use serde_json::Value;
@@ -221,6 +222,27 @@ fn write_request(write: &Write<'_>) -> Result<(&'static str, Target, Option<Valu
     })
 }
 
+/// The words a write carries to GitHub, each with what it is. Everything
+/// else in a write is a number, a Git ID or an ID GitHub issued.
+fn texts<'a>(write: &Write<'a>) -> Vec<(&'static str, &'a str)> {
+    match *write {
+        Write::CreatePull {
+            title,
+            head,
+            base,
+            body,
+        } => vec![
+            ("pull request title", title),
+            ("branch name", head),
+            ("branch name", base),
+            ("pull request body", body),
+        ],
+        Write::UpdatePull { body, .. } => vec![("pull request body", body)],
+        Write::Merge { title, .. } => vec![("merge message", title)],
+        Write::MarkReady { .. } | Write::DeleteRef { .. } => Vec::new(),
+    }
+}
+
 /// A default branch name as GitHub reports it, safe to send back as `base`.
 pub(crate) fn valid_base(name: &str) -> bool {
     (1..=255).contains(&name.len())
@@ -325,8 +347,27 @@ impl Repository<'_> {
         parse(&raw, 200)
     }
 
+    /// The secret check on exactly the words about to be sent. The callers
+    /// take values out of what they compose, so a refusal here is rare.
+    async fn guard(&self, write: &Write<'_>) -> Result<()> {
+        let texts = texts(write);
+        if texts.is_empty() {
+            return Ok(());
+        }
+        let checker = Checker::load(self.db, self.name)
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let found: Vec<_> = texts
+            .iter()
+            .flat_map(|(place, text)| checker.text(place, text))
+            .collect();
+        ensure!(found.is_empty(), super::boundary::refused(&found));
+        Ok(())
+    }
+
     /// One write from the closed list, under the same binding recheck.
     pub(crate) async fn write(&self, write: Write<'_>) -> Result<Value> {
+        self.guard(&write).await?;
         let (method, target, body, expect) = write_request(&write)?;
         let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         let raw = self
@@ -343,6 +384,7 @@ impl Repository<'_> {
     /// and JSON body come back for the success status and for a refusal
     /// (404, 405, 409, 422). Anything else, or no answer, is an error.
     pub(crate) async fn send(&self, write: Write<'_>) -> Result<Reply> {
+        self.guard(&write).await?;
         let (method, target, body, expect) = write_request(&write)?;
         let input = body.as_ref().map(serde_json::to_vec).transpose()?;
         ensure!(self.bound(None).await?, "binding changed");

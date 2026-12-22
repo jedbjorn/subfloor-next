@@ -281,7 +281,7 @@ def exercise(h, project, fresh):
             SELECT gen_random_uuid(),'Earlier',1,'{pid}','PLN','{pln['conversation_id']}','{pid}','ADM','local',
               'request','Earlier '||n,true,'gone' FROM generate_series(1,{50 - woken_by("from_conversation='" + pln['conversation_id'] + "'")}) n""")
     capped = turn("PLN", "\n".join([send({"to": "ADM", "kind": "escalation", "body": "Is the plan feasible?"}),
-                                    *(send({"to": "ADM", "kind": "info", "body": f"Finding {n}: " + "x" * 9000})
+                                    *(send({"to": "ADM", "kind": "info", "body": f"Finding {n}: " + "x" * 5000})
                                       for n in range(1, 6))]), cid=pln["conversation_id"])
     assert "Not sent" not in capped["answer"], capped["answer"]
     assert capped["answer"].endswith("ADM reads it at its next turn: PLN already woke others 50 times this hour.")

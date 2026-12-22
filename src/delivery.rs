@@ -826,13 +826,58 @@ impl Sprint<'_> {
         Ok(())
     }
 
-    async fn develop(&self, job: &Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
+    async fn develop(
+        &mut self,
+        job: &mut Job,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<Outcome> {
         self.check_lead(job).await?;
         self.confirm_source().await?;
-        let mut outcome =
-            jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
+        let mut outcome = self.edit(job, stop).await?;
         self.keep_liberties(&mut outcome.answer).await?;
         Ok(outcome)
+    }
+
+    /// One editing turn. When its changes hold a value GitHub must not get,
+    /// the agent is told at once and takes it out in the same session, before
+    /// checks and review. Told once: an unknown key it then leaves waits for
+    /// a person when the pull request opens, and a vault value ends the step.
+    async fn edit(&mut self, job: &mut Job, stop: &mut watch::Receiver<bool>) -> Result<Outcome> {
+        let mut first =
+            jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?;
+        let blocked = || anyhow::anyhow!(crate::vault::scrub::BLOCKED);
+        let asks = first.question.is_some() || self.plan.bot_pr.is_some();
+        let found = if asks || first.session.is_none() {
+            Vec::new()
+        } else {
+            let patch = first.held.as_ref().unwrap_or(&first.diff);
+            crate::github::boundary::preflight(&self.app.db, self.id, patch).await
+        };
+        if found.is_empty() {
+            return match first.held {
+                Some(_) => Err(blocked()),
+                None => Ok(first),
+            };
+        }
+        let stage = self.plan.stage.clone();
+        self.save(&stage, "DEV is taking a secret out", None)
+            .await?;
+        let prompt = std::mem::replace(&mut job.prompt, crate::github::boundary::receipt(&found));
+        let session = std::mem::replace(&mut job.session, first.session);
+        let mixed = job.mixed.take();
+        let result = jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await;
+        job.prompt = prompt;
+        job.session = session;
+        job.mixed = mixed;
+        let mut last = result?;
+        if last.held.is_some() {
+            return Err(blocked());
+        }
+        last.telemetry.after(std::mem::take(&mut first.telemetry));
+        last.readings_saved &= first.readings_saved;
+        last.compacted |= first.compacted;
+        last.answer = format!("{}\n\n{}", first.answer, last.answer);
+        Ok(last)
     }
 
     async fn repair(

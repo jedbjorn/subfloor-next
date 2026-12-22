@@ -200,6 +200,30 @@ pub(crate) async fn install(vault: &super::Vault) {
     });
 }
 
+/// The current values, only when the set is complete: the vault is open (or
+/// was never set up) and the last rebuild succeeded. For the GitHub boundary,
+/// which must not take a locked vault for an empty one. The error is one line
+/// for the person.
+pub(crate) async fn complete() -> Result<Arc<Needles>, String> {
+    let Some(vault) = super::get() else {
+        return Err("The vault isn't ready.".into());
+    };
+    settle().await;
+    let state = shared();
+    if let Some(lock) = vault.lock().await {
+        return Err(lock.message().to_owned());
+    }
+    // Read after the lock check: a rebuild that failed or was overtaken by a
+    // change leaves `built` behind.
+    if state.built.load(Ordering::SeqCst) < state.wanted.load(Ordering::SeqCst) {
+        settle().await;
+        if state.built.load(Ordering::SeqCst) < state.wanted.load(Ordering::SeqCst) {
+            return Err("The vault couldn't be read.".into());
+        }
+    }
+    Ok(current())
+}
+
 /// Wait for a rebuild that a committed change has already requested. Runs call
 /// this before starting, so a value stored (or rotated) through the API before
 /// a run starts is always in the set. A change committed while a run is in

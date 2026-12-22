@@ -17,6 +17,8 @@
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
   import ExposureCard from './ExposureCard.svelte'
+  import RefusalDetail from './RefusalDetail.svelte'
+  import { refusalLine } from './refusal'
 
   let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
@@ -134,7 +136,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.messages?.length ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -152,6 +154,22 @@
             <div class="row actions">
               <a class="link open" href={pr.url} target="_blank" rel="noopener noreferrer">Open on GitHub <ArrowRight size={14}/></a>
               <button class="link" onclick={() => ws.openThread(pr.conversation_id, pr.run_id, pr.project_id)}>Review</button>
+            </div>
+          </Card>
+        {/each}
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.refusals ?? [] as refusal (refusal.id)}
+          <Card as="article" class="item question">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{refusal.project_name}</strong></span>
+              <span class="row"><span>Pull request</span>
+                <time datetime={new Date(refusal.since * 1000).toISOString()}>{timestamp(new Date(refusal.since * 1000).toISOString())}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Needs you" size="dense" decorative/> {refusalLine(refusal)}</h4>
+            <RefusalDetail {refusal} aside/>
+            <div class="row actions">
+              <button class="link" onclick={() => ws.openThread(refusal.conversation_id, refusal.run_id, refusal.project_id)}>Review <ArrowRight size={14}/></button>
             </div>
           </Card>
         {/each}
@@ -234,7 +252,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.messages?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

@@ -546,6 +546,14 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
+if not isolated and not readonly and ("GITHUB_BOUNDARY" in request or "GitHub check:" in request):
+    sys.dont_write_bytecode = True
+    import fixture_boundary
+    answer = fixture_boundary.turn(prompt, request, resumed)
+    emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
+    emit("turn/completed",turn={"id":turn,"status":"completed"})
+    sys.exit(0)
+
 if "$local-check" in request and "recipe 702" in prompt:
     assert Path.home().parent.name == "profiles"
     assert os.environ["CODEX_HOME"] == str(Path.home() / ".codex")

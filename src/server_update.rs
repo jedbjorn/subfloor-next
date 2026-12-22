@@ -166,9 +166,9 @@ fn parse_progress(text: &str) -> Option<Progress> {
 /// update script it becomes. While it becomes that, its command line reads
 /// empty or cut off for a moment, so one look never says it is gone.
 fn alive(pid: u32) -> bool {
-    for look in 0..6 {
+    for look in 0..20 {
         if look > 0 {
-            std::thread::sleep(Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(2));
         }
         let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
             return false;

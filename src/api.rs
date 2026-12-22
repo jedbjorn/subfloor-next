@@ -738,6 +738,12 @@ impl Turn {
         }
     }
 
+    /// The same turn as reviewed work.
+    pub(crate) fn reviewed(mut self, reviewer: crate::models::Selection) -> Self {
+        self.reviewer = Some(reviewer);
+        self
+    }
+
     /// Whether a launch request reads an on/off field of this name, so a
     /// role's proposal can carry a switch only if a launch would take it.
     /// Setup is not a switch on a Build or a Sprint.
