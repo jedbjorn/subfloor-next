@@ -39,7 +39,7 @@ pub async fn show(
     Ok(Json(json!({"url":url})))
 }
 
-fn browser_url(remote: &str) -> Option<String> {
+pub(crate) fn browser_url(remote: &str) -> Option<String> {
     // Whitespace, encoded path segments and backslashes have ambiguous
     // interpretations between Git, URL parsers and browsers.
     if remote.len() > 4096

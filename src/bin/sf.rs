@@ -145,8 +145,11 @@ enum Action {
     Pr {
         run: Uuid,
         /// Read this GitHub PR now and replace or refresh the receipt
-        #[arg(long)]
+        #[arg(long, conflicts_with = "open")]
         check: Option<i32>,
+        /// Push the approved tree to a new sf/ branch and open a draft PR
+        #[arg(long)]
+        open: bool,
     },
     /// Open an existing repository in Solo mode
     Add {
@@ -671,7 +674,14 @@ async fn main() -> Result<()> {
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
-        Action::Pr { run, check } => github::pull(&client, &base, run, check).await?,
+        Action::Pr { run, open: true, .. } => {
+            // The push itself may take up to three minutes.
+            client
+                .post(format!("{base}/runs/{run}/github/open"))
+                .timeout(Duration::from_secs(240))
+                .json(&json!({}))
+        }
+        Action::Pr { run, check, .. } => github::pull(&client, &base, run, check).await?,
         Action::Add {
             path,
             verify,

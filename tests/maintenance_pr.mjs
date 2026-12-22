@@ -152,7 +152,7 @@ async function openReview() {
 
 async function github() {
   await button('Git handoff').click()
-  await button('GitHub PR', dialog).click()
+  await button('Existing PR', dialog).click()
   await dialog.getByRole('region', {name:'Pull request'}).waitFor()
 }
 
@@ -281,7 +281,7 @@ async function repair() {
   assert(await start.isDisabled())
   await merged.fill('43')
   assert(await start.isEnabled())
-  await button('GitHub PR', dialog).click()
+  await button('Existing PR', dialog).click()
   await number.fill('43')
   await button('Check PR', dialog).click()
   await dialog.getByText(/Handoff ready/).waitFor()

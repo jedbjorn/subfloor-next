@@ -94,6 +94,19 @@ pub(crate) fn provider(
     Ok(cmd)
 }
 
+/// A model-driven harness CLI: `provider`, started inside the credential
+/// mask (`confine`). The caller appends the CLI's own arguments.
+pub(crate) fn harness(
+    executable: &Path,
+    cwd: &Path,
+    config_dir: &str,
+    profile: Option<&Path>,
+) -> Result<Command> {
+    let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
+    cmd.args(super::confine::wrap(cwd, profile)).arg(executable);
+    Ok(cmd)
+}
+
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {
     limited_command(executable, cwd, 256 * 1024 * 1024)
 }
@@ -151,6 +164,18 @@ pub(super) fn inspection_limits(cmd: &mut Command) {
         cmd.pre_exec(|| {
             limit(libc::RLIMIT_AS, 512 * 1024 * 1024)?;
             limit(libc::RLIMIT_CPU, 8)
+        });
+    }
+}
+
+/// The host push packs and sends objects, so it gets more room than an
+/// inspection, still bounded.
+pub(crate) fn push_limits(cmd: &mut Command) {
+    // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
+    unsafe {
+        cmd.pre_exec(|| {
+            limit(libc::RLIMIT_AS, 2048 * 1024 * 1024)?;
+            limit(libc::RLIMIT_CPU, 300)
         });
     }
 }

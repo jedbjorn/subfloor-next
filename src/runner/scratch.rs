@@ -20,16 +20,23 @@ struct Directory {
 }
 
 struct Roots {
+    state: PathBuf,
     runner: Directory,
     drive: Directory,
 }
 static ROOTS: OnceLock<Roots> = OnceLock::new();
+
+/// The daemon's canonical state directory, once the runner has recovered it.
+pub(crate) fn state() -> Option<&'static Path> {
+    ROOTS.get().map(|roots| roots.state.as_path())
+}
 
 // The daemon has one canonical state directory and holds the PostgreSQL
 // advisory lock when jobs::recover calls this, before serving any requests.
 pub(crate) fn recover(state: &Path) -> Result<()> {
     ensure!(ROOTS.get().is_none(), "Runner scratch already initialized");
     let roots = Roots {
+        state: state.to_owned(),
         runner: Directory::open(state, "runner-scratch", "work-")?,
         drive: Directory::open(state, "drive-workspaces", "candidate-")?,
     };

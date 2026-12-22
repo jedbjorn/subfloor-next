@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 
@@ -49,11 +50,27 @@ def fixture():
         print(args[-1], file=out)
     if args == ["auth", "status", "--hostname", "github.com"]:
         return
+    calls = root / "github-calls.log"
+    if args == ["auth", "token", "--hostname", "github.com"]:
+        with calls.open("a") as out:
+            print("auth token github.com", file=out)
+        if (root / "gh-signed-out").exists():
+            print("You are not logged into any GitHub hosts.", file=sys.stderr)
+            sys.exit(1)
+        print((root / "gh-login-token").read_text())
+        return
+    method = args[4] if len(args) > 4 else ""
+    write = method in ("POST", "PATCH")
     assert args[:-1] == [
-        "api", "--hostname", "github.com", "--method", "GET", "--include",
+        "api", "--hostname", "github.com", "--method", method, "--include",
+        *(["--input", "-"] if write else []),
         "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2026-03-10",
-    ]
+    ] and method in ("GET", "POST", "PATCH")
     assert os.environ["GH_PROMPT_DISABLED"] == os.environ["GH_NO_UPDATE_NOTIFIER"] == "1"
+    with calls.open("a") as out:
+        print(method, args[-1], file=out)
+    if host_pull(root, method, args[-1]):
+        return
     prefix = f"/repos/{REPO}/"
     assert args[-1].startswith(prefix)
     path = args[-1][len(prefix):]
@@ -125,6 +142,52 @@ def fixture():
         raise AssertionError(path)
     print()
     print(json.dumps(data))
+
+
+def host_pull(root, method, route):
+    """The repository and the host's own pull requests (git_push.py): the
+    file:// stand-in for GitHub holds the branches, pulls.json the PRs."""
+    pulls = root / "pulls.json"
+    remote = root / "remote" / f"{REPO}.git"
+    listed = json.loads(pulls.read_text()) if pulls.exists() else []
+    if route == f"/repos/{REPO}":
+        assert method == "GET"
+        data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
+                "default_branch": "main", "private": True}
+        print("HTTP/2.0 200 OK\r\n")
+        print(json.dumps(data))
+        return True
+    head = f"/repos/{REPO}/pulls?head=example:"
+    if route.startswith(head):
+        assert method == "GET"
+        branch, query = route[len(head):].split("&", 1)
+        assert query == "state=open&per_page=10" and branch.startswith("sf/")
+        print("HTTP/2.0 200 OK\r\n")
+        print(json.dumps([p for p in listed if p["head"]["ref"] == branch and p["state"] == "open"]))
+        return True
+    if route == f"/repos/{REPO}/pulls" and method == "POST":
+        body = json.loads(sys.stdin.read())
+        assert set(body) == {"title", "head", "base", "body", "draft", "maintainer_can_modify"}, body
+        assert body["draft"] is True and body["maintainer_can_modify"] is False and body["base"] == "main"
+        found = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "--verify", "-q",
+                                "refs/heads/" + body["head"]], capture_output=True, text=True)
+        if found.returncode or any(p["head"]["ref"] == body["head"] and p["state"] == "open" for p in listed):
+            print("HTTP/2.0 422 Unprocessable Entity\r\n")
+            print(json.dumps({"message": "Validation Failed"}))
+            sys.exit(1)
+        counter = root / "pull-counter"
+        number = int(counter.read_text()) + 1 if counter.exists() else 7
+        counter.write_text(str(number))
+        repo = {"full_name": REPO}
+        pull = {"number": number, "state": "open", "draft": True, "title": body["title"], "body": body["body"],
+                "head": {"ref": body["head"], "sha": found.stdout.strip(), "repo": repo},
+                "base": {"ref": "main", "repo": repo}}
+        pulls.write_text(json.dumps(listed + [pull]))
+        print("HTTP/2.0 201 Created\r\n")
+        print(json.dumps(pull))
+        return True
+    assert method == "GET", route
+    return False
 
 
 if __name__ == "__main__":

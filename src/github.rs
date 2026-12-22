@@ -4,8 +4,11 @@ pub(crate) mod bot_pr;
 pub(crate) mod broker;
 mod checks;
 mod compare;
+mod credential;
 pub(crate) mod dependabot;
 mod maintenance;
+mod open;
+mod push;
 pub(crate) use maintenance::{Boundary, bot_ready, observe};
 
 use crate::{
@@ -32,6 +35,10 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/projects/{id}/github", get(project).post(configure))
         .route("/api/runs/{id}/github", get(show).post(check))
+        .route(
+            "/api/runs/{id}/github/open",
+            get(open::show).post(open::open),
+        )
 }
 
 #[derive(sqlx::FromRow, Deserialize, Serialize)]

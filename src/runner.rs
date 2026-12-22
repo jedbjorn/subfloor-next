@@ -16,6 +16,7 @@ pub(crate) mod checks;
 mod claude;
 pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
 mod codex;
+mod confine;
 pub(crate) mod dev;
 mod documentation;
 pub(crate) mod drive;

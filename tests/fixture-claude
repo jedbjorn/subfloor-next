@@ -531,6 +531,10 @@ if advice:
     assert snapshot and option("--max-turns") == "1"
 
 request = prompt.split("Current operator request:\n")[-1]
+if "PROBE_HARNESS" in request:
+    sys.dont_write_bytecode = True
+    import harness_probe
+    harness_probe.record("claude")
 repairing = prompt.startswith("Subfloor. Role DEV. One authorized repair.")
 if reviewing or repairing:
     import fixture_delivery
