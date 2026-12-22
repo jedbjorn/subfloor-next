@@ -38,7 +38,7 @@ const edit = async (tab, body) => {
   await click(tab, 'Edit')
   await field(tab, 'Markdown').fill(body)
   await click(tab, 'Save changes')
-  await tab.locator('.read').getByText(body.split('\n')[0].replace(/^# /, ''), { exact: true }).waitFor()
+  await tab.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText(body.split('\n')[0].replace(/^# /, ''), { exact: true }).first().first().waitFor()
 }
 const restore = async (tab, revision) => {
   await key(tab, 'History')
@@ -142,7 +142,7 @@ try {
   await phone.reload()
   await restore(phone, 1)
   await click(phone, 'Save changes')
-  await page.locator('.read').getByText('Receipts', { exact:true }).waitFor()
+  await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Receipts', { exact:true }).first().waitFor()
   assert.equal(await button(page, 'Review spec').count(), 0)
   assert.equal((await document()).revision, 5)
   await restore(page, 4)
@@ -155,7 +155,7 @@ try {
   await modal(page).getByText(/This spec changed/).waitFor()
   assert(await button(page, 'Send').isDisabled())
   await page.keyboard.press('Escape')
-  await page.locator('.read').getByText('Total after credits').waitFor()
+  await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Total after credits').first().waitFor()
   assert.equal((await document()).revision, 7)
   console.log('✓ Second login restores a retired document, conflicting writes retain drafts and stale reviews cannot start')
 
@@ -245,7 +245,7 @@ try {
   await page.goto(chat)
   await click(page, 'View ' + reviewed)
   await click(page, 'Open Spec #1 · Invoice totals · revision 8 · Feature #1 · Invoice adjustments')
-  await page.locator('.read').getByText('Invoice adjustments', { exact:true }).waitFor()
+  await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Invoice adjustments', { exact:true }).first().waitFor()
   assert.equal(new URL(page.url()).searchParams.get('doc'), spec)
   assert.deepEqual(issues, [])
   console.log('✓ Ordinary follow-ups, private reports on a narrow phone, manual sharing and original chat and document links')

@@ -136,7 +136,8 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   // A document sits with its feature's stream. A feature's documents stay together, features by
   // number, then those of no feature. Each reads specs first, then docs, both by number.
   const side = page.getByRole('complementary', { name: 'Documents', exact: true })
-  const reader = page.locator('.read')
+  // The selected document reads in MD Converter.
+  const reader = page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body')
   const docs = scope => names(scope.locator('button h3'))
   const row = name => side.locator('.list button').filter({ hasText: name })
   const open = () => side.locator('[aria-current=page] h3').innerText()
@@ -153,23 +154,23 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   assert.equal(await side.getByText('Billing').count(), 1)
   // With none picked the first one on screen is open. The filter lists streams as the groups do.
   assert.equal(await open(), 'Spec #6 · Invoice export spec')
-  await reader.getByText('About invoice export spec.', { exact: true }).waitFor()
+  await reader.getByText('About invoice export spec.', { exact: true }).first().waitFor()
   assert.deepEqual(await filter.locator('option').allTextContents(), ['All streams', 'Unassigned', billing, search, reports])
   await shot(page, 'grouped-docs')
 
   // An edit is the plan's last change and leaves the row where it was.
   await row('Doc #4').click()
-  await reader.getByText('About invoice export notes.', { exact: true }).waitFor()
+  await reader.getByText('About invoice export notes.', { exact: true }).first().waitFor()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Markdown', { exact: true }).fill('Invoices export as CSV.')
   await page.locator('dialog[open]').getByRole('button', { name: 'Save changes', exact: true }).click()
-  await reader.getByText('Invoices export as CSV.', { exact: true }).waitFor()
+  await reader.getByText('Invoices export as CSV.', { exact: true }).first().waitFor()
   await row('Doc #4').getByText(/^Revision 2 /).waitFor()
   assert.deepEqual(await docs(group(side, billing)), ['Spec #6 · Invoice export spec', 'Doc #4 · Invoice export notes', 'Spec #2 · Refund spec'])
   assert.equal(await open(), 'Doc #4 · Invoice export notes')
   // Linked to a feature, a document moves to that feature's stream and stays open.
   await row('Doc #3').click()
-  await reader.getByText('About style guide.', { exact: true }).waitFor()
+  await reader.getByText('About style guide.', { exact: true }).first().waitFor()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   await page.getByLabel('Linked feature', { exact: true }).selectOption({ label: 'Feature #3 · Monthly summary' })
   await page.locator('dialog[open]').getByRole('button', { name: 'Save changes', exact: true }).click()
@@ -219,12 +220,12 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await page.getByLabel('Document title', { exact: true }).fill('Glossary')
   await page.getByLabel('Markdown', { exact: true }).fill('Words we use.')
   await page.locator('dialog[open]').getByRole('button', { name: 'Save document', exact: true }).click()
-  await reader.getByText('Words we use.', { exact: true }).waitFor()
+  await reader.getByText('Words we use.', { exact: true }).first().waitFor()
   assert.deepEqual(await docs(group(side, 'Unassigned')), ['Doc #5 · Theme ideas', 'Doc #7 · Release checklist', 'Doc #8 · Glossary'])
   assert.equal(await open(), 'Doc #8 · Glossary')
   await page.setViewportSize({ width: 1366, height: 420 })
   await page.reload()
-  await reader.getByText('Words we use.', { exact: true }).waitFor()
+  await reader.getByText('Words we use.', { exact: true }).first().waitFor()
   await page.waitForFunction(() => {
     const row = document.querySelector('aside [aria-current=page]').getBoundingClientRect()
     const list = document.querySelector('aside .list').getBoundingClientRect()
@@ -241,7 +242,7 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   assert.equal(await side.locator('[aria-current]').count(), 0)
   await shot(page, 'phone-grouped-docs')
   await row('Doc #1').click()
-  await reader.getByText('About search notes.', { exact: true }).waitFor()
+  await reader.getByText('About search notes.', { exact: true }).first().waitFor()
   assert(!await side.isVisible())
   await page.getByRole('button', { name: 'Back to documents', exact: true }).click()
   await group(side, search).waitFor()
