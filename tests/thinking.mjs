@@ -138,9 +138,10 @@ try {
   await chat(active)
   await phase('DEV working', true)
   await update('Keep the signature and finish now')
-  await phase('Checking candidate', false)
+  // Reviewed work names its review round (src/delivery.ts).
+  await phase('Checking · round 1', false)
   await phase('Live drive', false)
-  await phase('REV reviewing', true)
+  await phase('REV reviewing · round 1', true)
   assert(await steer.isDisabled())
   await phase('DEV repair 1', true)
   await message.fill('Test with a negative line')
