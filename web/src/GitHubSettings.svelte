@@ -5,6 +5,9 @@
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
   import { Button, Card, Field } from './lib/ui'
+  import { attention } from './attention.svelte'
+  import { githubNotice } from './attention'
+  import { clock } from './prWatch'
 
   let settings = $state.raw<GitHubSettings>()
   let repository = $state('')
@@ -14,6 +17,8 @@
   let error = $state('')
   let notice = $state('')
   const path = '/projects/' + ws.project!.id + '/github'
+  // Pull requests the server watches that GitHub won't answer for.
+  let unread = $derived(githubNotice(attention.items, ws.project!.id, clock))
 
   $effect(() => {
     ws.receivedAt
@@ -56,6 +61,7 @@
     </div>
     {#if settings}
       <p class="dim">{ws.project!.name} · {settings.repository ? 'Configured' : 'Off'}</p>
+      {#if unread}<p class="warn" role="status">{unread}</p>{/if}
       {#if settings.repository}
         <code>https://github.com/{settings.repository}</code>
       {:else if settings.can_bind}

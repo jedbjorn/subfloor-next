@@ -152,6 +152,13 @@ enum Action {
         /// Push the approved tree to a new sf/ branch and open a draft PR
         #[arg(long)]
         open: bool,
+        /// Show what the server last read of the PR it opened: checks,
+        /// draft or ready, merged or closed, and recent changes
+        #[arg(long, conflicts_with_all = ["check", "open", "check_now"])]
+        watch: bool,
+        /// Read the PR the server opened now, also after GitHub access was lost
+        #[arg(long, conflicts_with_all = ["check", "open"])]
+        check_now: bool,
     },
     /// Open an existing repository in Solo mode
     Add {
@@ -715,6 +722,15 @@ async fn main() -> Result<()> {
                 .timeout(Duration::from_secs(240))
                 .json(&json!({}))
         }
+        Action::Pr { run, watch: true, .. } => client.get(format!("{base}/runs/{run}/github/watch")),
+        Action::Pr {
+            run,
+            check_now: true,
+            ..
+        } => client
+            .post(format!("{base}/runs/{run}/github/watch"))
+            .timeout(Duration::from_secs(90))
+            .json(&json!({})),
         Action::Pr { run, check, .. } => github::pull(&client, &base, run, check).await?,
         Action::Add {
             path,

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { highest, levelLabels, projectLevel, rollup, serverLabel, type AttentionItem } from '../src/attention.ts'
+import { githubNotice, highest, levelLabels, projectLevel, projectSettingsLabel, rollup, serverLabel, type AttentionItem } from '../src/attention.ts'
 
 test('the highest level wins and nothing is neutral', () => {
   assert.equal(highest(), 'none')
@@ -23,7 +23,7 @@ test('project activity maps into the shared levels', () => {
 test('the drawer rolls up projects and settings', () => {
   const clear = rollup({ a: 'idle', b: 'idle' }, [])
   assert.deepEqual(clear, { drawer: 'none', settings: 'none', areas: { connections: 'none', vault: 'none', research: 'none', server: 'none' },
-    activity: { a: 'none', b: 'none' }, projectSettings: {}, server: 'none' })
+    activity: { a: 'none', b: 'none' }, projectSettings: {}, projectTokens: {}, projectGithub: {}, server: 'none' })
   assert.equal(rollup({ a: 'running', b: 'finished' }, []).drawer, 'blue')
   assert.equal(rollup({ a: 'finished' }, []).drawer, 'green')
 
@@ -61,7 +61,28 @@ test('project tokens stay with their project, out of Global settings', () => {
   assert.equal(result.settings, 'none')
   assert.deepEqual(result.areas, { connections: 'none', vault: 'none', research: 'none', server: 'none' })
   assert.deepEqual(result.projectSettings, { a: 'red' })
+  assert.deepEqual(result.projectTokens, { a: 'red' })
+  assert.deepEqual(result.projectGithub, {})
   assert.equal(result.drawer, 'red')
+})
+
+test('GitHub watch items stay with their project and name the cause and since when', () => {
+  const down: AttentionItem = { area: 'github', source: 'github-unreachable', level: 'amber', project: 'a', since: 1_800_000_000 }
+  const result = rollup({ a: 'running' }, [down])
+  assert.equal(result.settings, 'none')
+  assert.deepEqual(result.projectGithub, { a: 'amber' })
+  assert.deepEqual(result.projectTokens, {})
+  assert.deepEqual(result.projectSettings, { a: 'amber' })
+  assert.equal(result.drawer, 'amber')
+  assert.equal(projectSettingsLabel('a', result), 'GitHub unreachable')
+  const time = (ms: number) => ms === 1_800_000_000_000 ? '14:02' : '?'
+  assert.equal(githubNotice([down], 'a', time), 'GitHub unreachable since 14:02. Pull requests are read again automatically.')
+  assert.equal(githubNotice([down], 'b', time), undefined)
+  const lost: AttentionItem = { ...down, source: 'github-access-lost', level: 'red' }
+  assert.match(githubNotice([down, lost], 'a', time)!, /^GitHub access lost since 14:02\. /)
+  const token: AttentionItem = { area: 'tokens', source: 'vault-expiry', level: 'red', project: 'a' }
+  assert.equal(projectSettingsLabel('a', rollup({}, [down, token])), 'Token needs attention now')
+  assert.equal(projectSettingsLabel('a', rollup({}, [lost, token])), 'GitHub access lost')
 })
 
 test('the Server badge names what needs a look', () => {

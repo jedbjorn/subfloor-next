@@ -16,6 +16,7 @@
   import Escalation from './Escalation.svelte'
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
+  import PRChip from './PRChip.svelte'
   import { Button, Card, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
@@ -48,6 +49,7 @@
       <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>
     {/if}
     {#if approved}
+      <PRChip runId={run.id}/>
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>

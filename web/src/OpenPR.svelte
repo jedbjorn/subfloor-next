@@ -4,10 +4,12 @@
   import GitPullRequest from '@lucide/svelte/icons/git-pull-request'
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
+  import PRWatch from './PRWatch.svelte'
+  import { headline, type PullWatch } from './prWatch'
 
   // The host pushes the approved tree to a new sf/ branch and opens a draft PR.
   type Pull = { repository: string; number: number; branch: string; url: string; draft: boolean; state: string; head: string }
-  type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null }
+  type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null; watch: PullWatch | null }
 
   let { runId }: { runId: string } = $props()
   let path = $derived('/runs/' + runId + '/github/open')
@@ -15,6 +17,8 @@
   let busy = $state(false)
   let error = $state('')
   let pull = $derived(data?.pull_request)
+  let watch = $derived(data?.watch)
+  let head = $derived(watch ? headline(watch) : { state: 'done' as const, label: 'Pull request open' })
 
   $effect(() => {
     ws.receivedAt
@@ -42,11 +46,12 @@
 
 <section class="pull" aria-label="Pull request">
   {#if pull}
-    <h3><Status state="done" size="heading" decorative/> Pull request open</h3>
+    <h3><Status state={head.state ?? 'done'} size="heading" decorative/> {head.label}</h3>
     <p class="row wrap">
       <a href={pull.url} target="_blank" rel="noopener noreferrer">PR #{pull.number}<ExternalLink size={13}/></a>
-      <span class="dim">· {pull.draft ? 'Draft' : 'Ready for review'} · </span><code>{pull.branch}</code>
+      {#if (watch?.state ?? 'open') === 'open'}<span class="dim">· {(watch?.draft ?? pull.draft) ? 'Draft' : 'Ready for review'} · </span>{:else}<span class="dim">· </span>{/if}<code>{pull.branch}</code>
     </p>
+    {#if watch}<PRWatch {runId} {watch} onchange={next => { if (data) data = { ...data, watch: next } }}/>{/if}
   {:else if data?.blocked}
     <p class="dim" role="status">{data.blocked}</p>
   {:else if data}

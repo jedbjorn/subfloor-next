@@ -306,15 +306,46 @@ impl Repository<'_> {
         }
     }
 
-    async fn call(
-        &self,
-        args: Vec<String>,
-        input: Option<Vec<u8>>,
-        maintenance: Option<Option<Uuid>>,
-    ) -> Result<String> {
-        // Recheck the binding before each call, including after a slow read.
-        ensure!(valid_repository(self.name));
-        sqlx::query(
+    /// One of the PR watcher's reads, with the reason when it fails. Same
+    /// fixed paths, binding recheck and limits as `get`; nothing from the
+    /// response but its status, rate-limit headers and JSON body is used.
+    pub(crate) async fn watched(&self, read: Read<'_>) -> Result<Answer, Failure> {
+        ensure_watched(&read)?;
+        let path = read_path(&read, self.name).map_err(|_| Failure::Unreachable)?;
+        match self.bound(None).await {
+            Ok(true) => {}
+            Ok(false) => return Err(Failure::AccessLost),
+            Err(_) => return Err(Failure::Unreachable),
+        }
+        let mut cmd = self.command().await;
+        cmd.0.args(arguments("GET", false, &self.route(&path)));
+        let raw = timeout(
+            Duration::from_secs(8),
+            process::execute(&mut cmd.0, &[], |pipe| {
+                process::capture(pipe, 4 * 1024 * 1024)
+            }),
+        )
+        .await;
+        cmd.finish().await;
+        let Ok(Ok((_, out, err))) = raw else {
+            return Err(Failure::Unreachable);
+        };
+        if out.truncated {
+            return Err(Failure::Unreachable);
+        }
+        classify(
+            &String::from_utf8_lossy(&out.bytes),
+            &String::from_utf8_lossy(&err.bytes),
+            unix_now(),
+        )
+    }
+
+    /// Whether the binding this handle was made from still holds.
+    async fn bound(&self, maintenance: Option<Option<Uuid>>) -> sqlx::Result<bool> {
+        if !valid_repository(self.name) {
+            return Ok(false);
+        }
+        Ok(sqlx::query(
             "SELECT 1 FROM github_projects WHERE project_id=$1 AND revision=$2 AND repository=$3
                AND (NOT $4 OR EXISTS (SELECT FROM maintenance_projects s JOIN members m
                     ON m.project_id=s.project_id AND m.login=s.login
@@ -326,8 +357,19 @@ impl Repository<'_> {
         .bind(self.name)
         .bind(maintenance.is_some())
         .bind(maintenance.flatten())
-        .fetch_one(self.db)
-        .await?;
+        .fetch_optional(self.db)
+        .await?
+        .is_some())
+    }
+
+    async fn call(
+        &self,
+        args: Vec<String>,
+        input: Option<Vec<u8>>,
+        maintenance: Option<Option<Uuid>>,
+    ) -> Result<String> {
+        // Recheck the binding before each call, including after a slow read.
+        ensure!(self.bound(maintenance).await?, "binding changed");
         let mut cmd = self.command().await;
         cmd.0.args(args);
         let raw = timeout(Duration::from_secs(8), async {
@@ -427,6 +469,104 @@ async fn log_tail(
         tail.drain(..tail.len() - KEEP);
     }
     Ok((head, tail))
+}
+
+/// Why one of the watcher's reads failed, by what the watcher should do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// A server error, a timeout, no answer or an answer that does not
+    /// parse. Back off and try again.
+    Unreachable,
+    /// GitHub asked us to wait, until this Unix time when it said so.
+    RateLimited(Option<i64>),
+    /// 401, 403 or 404, or the project's binding changed: this sign-in can't
+    /// see the pull request. Stop until the connection changes.
+    AccessLost,
+}
+
+/// A watcher read: the JSON body, and whether GitHub said there is more.
+pub(crate) struct Answer {
+    pub value: Value,
+    pub partial: bool,
+}
+
+/// The watcher reads a pull request by number and its head's checks. It
+/// never lists pull requests.
+fn ensure_watched(read: &Read<'_>) -> Result<(), Failure> {
+    match read {
+        Read::Pull(_) | Read::Checks(_) | Read::Statuses(_) => Ok(()),
+        _ => Err(Failure::AccessLost),
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Sort a `gh api --include` answer by the watcher's error classes. `gh`
+/// prints the status line and headers for HTTP errors too; when it prints
+/// nothing (no network), its one-line error may still carry `(HTTP n)`.
+fn classify(raw: &str, stderr: &str, now: i64) -> Result<Answer, Failure> {
+    let split = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"));
+    let (status, headers, body) = match split {
+        Some((head, body)) => {
+            let mut lines = head.lines();
+            let status = lines
+                .next()
+                .filter(|l| l.starts_with("HTTP/"))
+                .and_then(|l| l.split_ascii_whitespace().nth(1))
+                .and_then(|s| s.parse::<u16>().ok());
+            let headers: Vec<(String, String)> = lines
+                .filter_map(|h| h.split_once(':'))
+                .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+                .collect();
+            (status, headers, body)
+        }
+        None => (None, Vec::new(), ""),
+    };
+    let status = status.or_else(|| {
+        let at = stderr.rfind("(HTTP ")?;
+        stderr[at + 6..]
+            .split(')')
+            .next()
+            .and_then(|s| s.parse().ok())
+    });
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+    let Some(status) = status else {
+        return Err(Failure::Unreachable);
+    };
+    let limited = status == 429
+        || (status == 403
+            && (header("x-ratelimit-remaining") == Some("0") || header("retry-after").is_some()));
+    if limited {
+        let after = header("retry-after")
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|s| (0..=86_400).contains(s))
+            .map(|s| now + s);
+        let reset = header("x-ratelimit-reset")
+            .and_then(|s| s.parse::<i64>().ok())
+            .filter(|t| (now..=now + 86_400).contains(t));
+        return Err(Failure::RateLimited(after.or(reset)));
+    }
+    match status {
+        200 => {}
+        401 | 403 | 404 => return Err(Failure::AccessLost),
+        _ => return Err(Failure::Unreachable),
+    }
+    let value = json::parse(body.as_bytes(), None).map_err(|_| Failure::Unreachable)?;
+    Ok(Answer {
+        value,
+        partial: header("link").is_some(),
+    })
 }
 
 pub(super) fn identifies(repo: &str, url: &Value, path: &str) -> bool {
@@ -586,6 +726,81 @@ mod tests {
         assert_eq!(parse(created, 201).unwrap()["number"], 3);
         assert!(parse(created, 200).is_err());
         assert!(parse("HTTP/2.0 200 OK\r\nLink: <x>\r\n\r\n{}", 200).is_err());
+    }
+
+    #[test]
+    fn watcher_reads_are_sorted_by_what_to_do() {
+        let now = 1_800_000_000;
+        let ok = classify("HTTP/2.0 200 OK\r\nX: y\r\n\r\n{\"number\":7}", "", now).unwrap();
+        assert_eq!(ok.value["number"], 7);
+        assert!(!ok.partial);
+        let more = classify("HTTP/2.0 200 OK\r\nLink: <x>\r\n\r\n[]", "", now).unwrap();
+        assert!(more.partial);
+        for status in [
+            "500 Internal",
+            "502 Bad Gateway",
+            "504 Gateway Timeout",
+            "422 Nope",
+            "301 Moved",
+        ] {
+            let raw = format!("HTTP/2.0 {status}\r\n\r\n{{}}");
+            assert_eq!(
+                classify(&raw, "", now).err(),
+                Some(Failure::Unreachable),
+                "{status}"
+            );
+        }
+        for status in ["401 Unauthorized", "403 Forbidden", "404 Not Found"] {
+            let raw = format!("HTTP/2.0 {status}\r\n\r\n{{}}");
+            assert_eq!(
+                classify(&raw, "", now).err(),
+                Some(Failure::AccessLost),
+                "{status}"
+            );
+        }
+        // No answer at all, a truncated body, or a body that isn't JSON.
+        assert_eq!(
+            classify("", "connection refused", now).err(),
+            Some(Failure::Unreachable)
+        );
+        assert_eq!(
+            classify("HTTP/2.0 200 OK\r\n\r\n{\"a\":", "", now).err(),
+            Some(Failure::Unreachable)
+        );
+        // gh's own one-line error when it printed no headers.
+        assert_eq!(
+            classify("", "gh: Not Found (HTTP 404)", now).err(),
+            Some(Failure::AccessLost)
+        );
+        assert_eq!(
+            classify("", "gh: Bad Gateway (HTTP 502)", now).err(),
+            Some(Failure::Unreachable)
+        );
+        // Rate limits: GitHub's stated wait, else its reset time.
+        let limited = |raw: &str| classify(raw, "", now).err();
+        assert_eq!(
+            limited("HTTP/2.0 429 Too Many\r\nRetry-After: 30\r\n\r\n{}"),
+            Some(Failure::RateLimited(Some(now + 30)))
+        );
+        let reset = format!(
+            "HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n\r\n{{}}",
+            now + 900
+        );
+        assert_eq!(limited(&reset), Some(Failure::RateLimited(Some(now + 900))));
+        assert_eq!(
+            limited("HTTP/2.0 403 Forbidden\r\nRetry-After: 60\r\n\r\n{}"),
+            Some(Failure::RateLimited(Some(now + 60)))
+        );
+        assert_eq!(
+            limited("HTTP/2.0 429 Too Many\r\nRetry-After: soon\r\n\r\n{}"),
+            Some(Failure::RateLimited(None))
+        );
+        // Only the three watched reads; never a listing.
+        assert!(ensure_watched(&Read::Pull(1)).is_ok());
+        assert!(ensure_watched(&Read::Checks("a")).is_ok());
+        assert!(ensure_watched(&Read::Statuses("a")).is_ok());
+        assert!(ensure_watched(&Read::OpenPulls(None)).is_err());
+        assert!(ensure_watched(&Read::PullByHead("sf/b1-x")).is_err());
     }
 
     #[tokio::test]
