@@ -8,7 +8,7 @@
   import { featureLabel } from './references'
   import { workLabel } from './delivery'
   import RunStatus from './RunStatus.svelte'
-  import StartSprint from './StartSprint.svelte'
+  import LaunchForm from './LaunchForm.svelte'
   import { Button } from './lib/ui'
   let { feature }: {feature:Feature} = $props()
   let sprint = $state(false)
@@ -46,7 +46,7 @@
   {/each}
 </section>
 {#if sprint}
-  <StartSprint featureId={feature.id} initialScope={featureScope(feature)}
+  <LaunchForm featureId={feature.id} initialScope={featureScope(feature)}
     initialCriteria={feature.criteria} close={() => sprint = false}/>
 {/if}
 

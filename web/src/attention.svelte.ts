@@ -1,6 +1,7 @@
 import { api, type ProjectBadge } from './api'
 import { rollup, type AttentionItem } from './attention'
 import { workspace as ws } from './workspace.svelte'
+import { exposures } from './exposure.svelte'
 
 // Closed-drawer reads are throttled; the open drawer reads on every state.
 const GAP = 15_000
@@ -33,6 +34,7 @@ class Attention {
     void Promise.allSettled([
       api<Record<string, ProjectBadge>>('/project-badges', undefined, request.signal),
       api<{ items: AttentionItem[] }>('/attention', undefined, request.signal),
+      exposures.read(request.signal),
     ]).then(([badges, items]) => {
       if (request.signal.aborted) return
       this.failed = badges.status === 'rejected'

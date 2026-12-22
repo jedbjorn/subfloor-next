@@ -4,15 +4,29 @@ import type { ReviewChoice } from './DeliveryFields.svelte'
 import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Selection } from './models.svelte'
 import type { Mode } from './maintenance'
+import type { LaunchKind, LaunchProposal } from './launchOptions'
+import type { RepairLimit, UnitLimit } from './api'
 
-export type SprintDraft = {
-  scope: string; criteria: string; selection: Selection; choice: ReviewChoice; wake: boolean
+/** Everything the launch form holds, so a setup detour can bring it back. */
+export type LaunchValues = {
+  kind: LaunchKind; scope: string; criteria: string
+  selection: Selection; reviewer: Selection; planner: Selection
+  /** Seats whose preset the person or a proposal chose: a change of kind keeps them. */
+  chosen: { DEV: boolean; REV: boolean; PLN: boolean }
+  review: boolean; plan: boolean; drive: boolean; repairs: RepairLimit; maxUnits: UnitLimit
+  wake: boolean; merge: boolean
+  /** Other switches, by key (`launchOptions.ts`). */
+  more: Record<string, boolean>
+}
+export type LaunchDraft = {
+  values: LaunchValues
   conversation?: string; featureId?: string | null; fromPlan: boolean; snapshot: string
   submitted?: () => void
+  proposal?: { run: string; value: LaunchProposal }
 }
 
 type Paused = {
-  sprint?: SprintDraft
+  launch?: LaunchDraft
   review?: ReviewChoice
   defaults?: { original: DeliveryDefaults; values: DeliveryDefaults }
   maintenance?: { project: string; mode: Mode }

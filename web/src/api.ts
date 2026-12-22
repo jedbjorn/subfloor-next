@@ -7,6 +7,7 @@ import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
 import type { RecordWrite } from './records'
 import type { Options } from './converter/options'
+import type { LaunchProposal } from './launchOptions'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 export type Kind = 'ask' | 'build' | 'sprint'
@@ -103,6 +104,23 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
+  exposures?: Exposure[]
+}
+/** How a secret reached the agent's context. */
+export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
+/** One place a secret was seen. Never the value. */
+export type ExposurePlace = {
+  at: number; surface: string; detail?: string; direction: ExposureDirection
+  chat?: string; run?: string; role?: string; chat_title?: string
+}
+/** A secret seen in an agent's context: a vault value (rotate it) or a token shape (information). */
+export type Exposure = {
+  id: string; kind: 'vault' | 'shape'; rule?: string
+  entry_id?: string; entry_name?: string; entry_exists?: boolean; entry_project?: string
+  project_id?: string; project_name?: string
+  count: number; first_seen: string; last_seen: string
+  status: 'open' | 'handled'; handled_by?: string; handled_at?: string
+  places: ExposurePlace[]
 }
 /** A thread where two roles went back and forth until waking stopped. */
 export type MessageWait = {
@@ -347,6 +365,8 @@ export interface Run extends WorkRefs {
   research?: ResearchReceipt[]
   records?: RecordWrite[]
   role_messages?: RoleMessage[]
+  /** What the role proposed to start in this turn: the launch form opens with it. */
+  launch?: LaunchProposal
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef

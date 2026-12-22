@@ -13,6 +13,7 @@ mod diagnostics;
 mod doc_context;
 pub mod docs;
 mod environments;
+mod exposure;
 mod github;
 mod harness_updates;
 mod helpers;
@@ -20,6 +21,7 @@ mod history;
 mod instance;
 mod jobs;
 mod labels;
+mod launch;
 mod legacy;
 mod login;
 mod maintenance;
@@ -282,6 +284,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(connections::routes())
         .merge(diagnostics::routes())
         .merge(environments::routes())
+        .merge(exposure::routes())
         .merge(github::routes())
         .merge(harness_updates::routes())
         .merge(legacy::routes())
@@ -480,6 +483,7 @@ async fn daemon() -> Result<()> {
     )
     .await?;
     vault::scrub::install(&vault).await;
+    vault::detect::install(&cfg.state);
     // Key proxy for OpenCode runs: a 0600 unix socket, no host TCP port.
     vault::proxy::start(&cfg.state, cfg.port).await?;
     // Research egress for sandboxed native web tools: also a 0600 socket.
@@ -498,6 +502,8 @@ async fn daemon() -> Result<()> {
         markdown: Arc::default(),
         harness: Arc::default(),
     };
+    // Exposure scanning: scan points hand text over without waiting.
+    vault::detect::start(app.clone());
     jobs::recover(&app).await?;
     research::recover(&app).await?;
     diagnostics::expire(&app).await?;

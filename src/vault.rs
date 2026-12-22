@@ -5,6 +5,7 @@ pub(crate) mod accounts;
 mod crypto;
 #[cfg(test)]
 mod db_tests;
+pub(crate) mod detect;
 pub(crate) mod import;
 mod probe;
 pub(crate) mod providers;
@@ -131,6 +132,14 @@ pub(crate) struct Resolved {
     pub alias: Option<String>,
     pub base_url: Option<String>,
     pub models: Vec<String>,
+    pub value: Secret,
+}
+
+/// A stored value and the entry it belongs to, for redaction and exposure
+/// findings. `previous` marks a value already rotated out (grace window).
+pub(crate) struct Tagged {
+    pub entry: Uuid,
+    pub previous: bool,
     pub value: Secret,
 }
 
@@ -342,8 +351,9 @@ impl Vault {
     }
 
     /// Every current value plus previous values still inside their grace
-    /// window, for exact-match redaction. Unopenable rows are skipped.
-    pub(crate) async fn scrub_values(&self) -> Result<Vec<Secret>, Error> {
+    /// window, for exact-match redaction, each with its entry. Unopenable
+    /// rows are skipped.
+    pub(crate) async fn scrub_values(&self) -> Result<Vec<Tagged>, Error> {
         let rows = sqlx::query_as::<_, store::Sealed>(
             "SELECT id, kind, version, project_id, alias, base_url, sealed,
                     CASE WHEN previous_until > now() THEN previous END AS previous
@@ -362,14 +372,22 @@ impl Vault {
                 .as_ref()
                 .and_then(|s| key.open(&row.binding(row.version), s))
             {
-                out.push(Secret(v));
+                out.push(Tagged {
+                    entry: row.id,
+                    previous: false,
+                    value: Secret(v),
+                });
             }
             if let Some(v) = row
                 .previous
                 .as_ref()
                 .and_then(|s| key.open(&row.binding(row.version - 1), s))
             {
-                out.push(Secret(v));
+                out.push(Tagged {
+                    entry: row.id,
+                    previous: true,
+                    value: Secret(v),
+                });
             }
         }
         Ok(out)

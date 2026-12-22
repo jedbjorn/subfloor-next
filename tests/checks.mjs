@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { collaborator } from './sharing.mjs'
+import { moreOptions } from './launch_options.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, phase, payload] = process.argv.slice(2)
@@ -131,6 +132,7 @@ async function configureChecks() {
   await dialog.getByText(sequence).waitFor()
   await button('Cancel', dialog).click()
   await button('Start sprint').click()
+  await moreOptions(dialog)
   await dialog.getByText(sequence).waitFor()
   await shot('checks-sprint')
   await page.goto(origin + '/?project=' + other + admin)

@@ -197,6 +197,21 @@ fn github_items(rows: &[(Uuid, String, i64)]) -> Vec<Item> {
         .collect()
 }
 
+/// A secret reached an agent: red until someone handles it. One item per
+/// finding, so the badge counts them.
+fn exposure_items(rows: &[(Option<Uuid>, i64)]) -> Vec<Item> {
+    rows.iter()
+        .map(|&(project, since)| Item {
+            area: "exposure",
+            source: "secret-exposed",
+            level: Level::Red,
+            until: None,
+            project,
+            since: Some(since),
+        })
+        .collect()
+}
+
 /// Amber: the installed version keeps working while an add-on component
 /// waits for the owner's Use, cannot be downloaded or was not installed, or
 /// while a newer version of the server itself is available.
@@ -254,6 +269,14 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     // Pull requests GitHub won't answer for, to project admins and openers.
     if let Ok(rows) = crate::github::watch::attention(&app.db, login).await {
         items.extend(github_items(&rows));
+    }
+    // Secrets seen in an agent's context, to whoever may see the finding.
+    match crate::exposure::attention(&app.db, login).await {
+        Ok(rows) => items.extend(exposure_items(&rows)),
+        Err(e) => eprintln!(
+            "Exposure findings unavailable: {}",
+            crate::exposure::short(&e)
+        ),
     }
     // A newer version of this server, once per version, for the owner only.
     if owner && let Some(source) = crate::server_update::attention(app).await {
@@ -470,6 +493,21 @@ mod tests {
                 NOW - HOUR
             )
         );
+    }
+
+    #[test]
+    fn exposure_findings_are_red_one_each() {
+        let project = Uuid::nil();
+        let items = exposure_items(&[(Some(project), NOW), (None, NOW - HOUR)]);
+        assert_eq!(
+            levels(&items),
+            vec![
+                ("exposure", "secret-exposed", Level::Red),
+                ("exposure", "secret-exposed", Level::Red)
+            ]
+        );
+        assert_eq!((items[0].project, items[1].project), (Some(project), None));
+        assert_eq!(items[1].since, Some(NOW - HOUR));
     }
 
     #[test]

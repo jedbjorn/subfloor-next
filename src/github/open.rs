@@ -285,6 +285,10 @@ fn title(approved: &Approved) -> String {
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
         });
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
+        source,
+    );
     let line: String = scrub::scrub(source)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -303,6 +307,10 @@ fn title(approved: &Approved) -> String {
 
 /// The developer's summary, scrubbed and bounded for a commit and a PR body.
 fn summary(answer: &str) -> String {
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("GitHub post", crate::vault::detect::Direction::Model),
+        answer,
+    );
     let text = scrub::scrub(answer.trim()).replace('\0', "");
     let mut out = text[..text.floor_char_boundary(16 * 1024)].to_owned();
     if text.len() > out.len() {

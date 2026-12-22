@@ -94,6 +94,12 @@ impl Assignment {
             && self.spec_review.is_none()
     }
 
+    /// An Ask the person started may open the launch form (src/launch.rs):
+    /// not a woken turn or a follow-up, which nobody is watching.
+    fn proposing(&self) -> bool {
+        self.kind == "ask" && self.interactive() && self.messaging(false)
+    }
+
     /// An ordinary chat turn may write to another role (src/messages.rs):
     /// not setup, reviewed delivery, maintenance or snapshots. A job
     /// follow-up resumes its parent's session, so it keeps the same rules.
@@ -182,10 +188,18 @@ pub(crate) async fn turn(
     let msg = match outcome {
         Ok(()) => None,
         Err(e) => Some(
-            crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
-                .chars()
-                .take(2048)
-                .collect::<String>(),
+            crate::vault::scrub::scrub_owned({
+                let text = format!("{e:#}").replace('\0', "");
+                crate::vault::detect::seen(
+                    crate::vault::detect::At::new("error", crate::vault::detect::Direction::Host)
+                        .scope(crate::vault::detect::Scope::run(id)),
+                    &text,
+                );
+                text
+            })
+            .chars()
+            .take(2048)
+            .collect::<String>(),
         ),
     };
     if let Some(msg) = msg {
@@ -492,6 +506,10 @@ async fn context(
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
+        // The launch form: how to open it is read once, like the message
+        // format. What this turn can open follows below, once the session
+        // it resumes is known.
+        instructions += &crate::launch::guidance();
     }
     if let Some(feature) = &a.feature_context {
         for text in [&mut instructions, &mut fingerprint] {
@@ -515,6 +533,9 @@ async fn context(
         &skills,
     )
     .await?;
+    if a.proposing() && a.messaging(plan.is_some()) {
+        dynamic += &crate::launch::now(app, a.id, history.session).await?;
+    }
     if history.session.is_none()
         && matches!(a.role.as_str(), "REV" | "PLN")
         && !history.text.is_empty()
@@ -1075,6 +1096,17 @@ async fn execute(
     // Message blocks leave the reply and go to their receivers; a woken
     // turn answers its thread.
     if a.messaging(false) && split.is_none() {
+        // The launch block leaves the reply first, so it never travels in a
+        // message. A turn that stops on a question opens no form.
+        result.answer = crate::launch::after_turn(
+            app,
+            id,
+            &result.answer,
+            a.proposing(),
+            result.question.is_some(),
+            crate::api::Turn::has_switch,
+        )
+        .await;
         result.answer =
             crate::messages::after_turn(app, id, &result.answer, result.question.is_some()).await;
         if result.question.is_none() {
@@ -1297,7 +1329,11 @@ async fn dispatch_inner(
     let cancelled = crate::scheduler::cancelled(id);
     let interrupted = std::sync::atomic::AtomicBool::new(false);
     let execute = async {
-        let execution = runner::run(job, phase, progress, readings.clone(), rx);
+        // Every scan point inside the turn knows its run.
+        let execution = crate::vault::detect::within(
+            crate::vault::detect::Scope::run(id),
+            runner::run(job, phase, progress, readings.clone(), rx),
+        );
         tokio::pin!(execution);
         let requested = async {
             if let Some(mut signal) = cancelled
