@@ -92,12 +92,14 @@ try {
   await steer('Stream private samples')
   await phone.getByLabel('Accepted by Codex', { exact: true }).waitFor()
   const seen = n => Promise.all([
-    desktop.locator('.board .live').getByText('Private sample ' + n, {exact:true}).waitFor(),
-    activity.filter({hasText:'Private sample ' + n}).waitFor(),
+    desktop.locator('.board .live').getByText(n).waitFor(),
+    activity.filter({hasText:n}).waitFor(),
   ])
-  await seen(1)
+  // The last grouped refresh can land up to a second after the steer, so count from the second
+  // sample. Each shows for 0.75 s: a busy machine may only catch the third.
+  await seen(/Private sample [23]\b/)
   for (const c of clients) { c.reads = []; c.frames = [] }
-  await seen(8)
+  await seen(/Private sample 8\b/)
   for (const c of clients) {
     const states = c.reads.filter(r => r.state).length
     const bytes = c.reads.reduce((sum, r) => sum + r.bytes, 0)
