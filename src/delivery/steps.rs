@@ -1,0 +1,971 @@
+//! Reviewed work as steps. What comes next is read from the recorded state
+//! alone (`Plan::next`), so a step that ended, or was cut off by a restart,
+//! is followed by the right one. Each step writes its results with the
+//! record in one transaction; a step whose results are recorded is never
+//! run twice. The conductor (`crate::conductor`) queues the steps.
+use super::*;
+use units::State;
+
+/// The step that comes next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// PLN checks the scope and writes the spec.
+    Plan,
+    /// DEV assesses a dependency PR read-only (maintenance).
+    Assess,
+    /// DEV builds a single-unit delivery.
+    Develop,
+    /// DEV builds (or reports on) one planned unit, by its id.
+    Unit(usize),
+    /// The host checks round n's candidate (and runs Live drive).
+    Check(usize),
+    /// REV reviews round n.
+    Review(usize),
+    /// DEV repairs round n's findings, making round n + 1.
+    Repair(usize),
+    /// PLN concludes the approved work.
+    Conclude,
+    /// The host records an ending the last step decided.
+    Settle,
+}
+
+impl Next {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Assess => "assess",
+            Self::Develop => "develop",
+            Self::Unit(_) => "unit",
+            Self::Check(_) => "check",
+            Self::Review(_) => "review",
+            Self::Repair(_) => "repair",
+            Self::Conclude => "conclude",
+            Self::Settle => "settle",
+        }
+    }
+
+    pub(crate) fn round(&self) -> Option<usize> {
+        match self {
+            Self::Check(n) | Self::Review(n) | Self::Repair(n) => Some(*n),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unit(&self) -> Option<usize> {
+        match self {
+            Self::Unit(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// The seat the step takes. A host check takes the DEV seat its
+    /// candidate came from, as it did inside the DEV turn; settling takes none.
+    pub(crate) fn seat(&self) -> Option<&'static str> {
+        match self {
+            Self::Plan | Self::Conclude => Some("PLN"),
+            Self::Review(_) => Some("REV"),
+            Self::Settle => None,
+            _ => Some("DEV"),
+        }
+    }
+
+    /// A short label for the step's row.
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Plan => "PLN planning".into(),
+            Self::Assess => "DEV assessment".into(),
+            Self::Develop => "DEV development".into(),
+            Self::Unit(id) => format!("DEV unit {id}"),
+            Self::Check(n) => format!("Round {} check", n + 1),
+            Self::Review(n) => format!("Round {} review", n + 1),
+            Self::Repair(n) => format!("Round {} repair", n + 1),
+            Self::Conclude => "PLN conclusion".into(),
+            Self::Settle => "Recording the outcome".into(),
+        }
+    }
+
+    pub(crate) fn from_row(step: &str, round: Option<i32>, unit: Option<i32>) -> Option<Self> {
+        let round = || round.and_then(|r| usize::try_from(r).ok());
+        Some(match step {
+            "plan" => Self::Plan,
+            "assess" => Self::Assess,
+            "develop" => Self::Develop,
+            "unit" => Self::Unit(usize::try_from(unit?).ok()?),
+            "check" => Self::Check(round()?),
+            "review" => Self::Review(round()?),
+            "repair" => Self::Repair(round()?),
+            "conclude" => Self::Conclude,
+            "settle" => Self::Settle,
+            _ => return None,
+        })
+    }
+}
+
+/// An ending a step decided, recorded before it is written so a restart in
+/// between still writes it.
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct Ending {
+    stage: String,
+    status: String,
+    message: String,
+}
+
+/// What a REV verdict leads to.
+enum After {
+    Conclude,
+    Repair,
+    Escalate,
+    End(&'static str, &'static str, &'static str),
+}
+
+impl Plan {
+    /// The step that comes next, from the recorded state alone. None once
+    /// nothing more can run without the operator.
+    pub(crate) fn next(&self) -> Option<Next> {
+        // A step stopped by a limit or a switch resumes where it stopped.
+        if let Some(pause) = self.continuing() {
+            return match pause.at.step.as_str() {
+                "plan" => Some(Next::Plan),
+                "unit" => pause.at.unit.map(Next::Unit),
+                "develop" => Some(Next::Develop),
+                "repair" => Some(Next::Repair(pause.at.round)),
+                "review" => Some(Next::Review(pause.at.round)),
+                "conclude" => Some(Next::Conclude),
+                _ => None,
+            };
+        }
+        // The operator said keep going after a review check-in.
+        if let Some(round) = self.resume_after() {
+            return Some(Next::Repair(round));
+        }
+        if self.ending.is_some() {
+            return Some(Next::Settle);
+        }
+        if self.planner.is_some() && self.plan.is_none() {
+            return Some(Next::Plan);
+        }
+        if self.plan.as_ref().is_some_and(|s| !s.feasible()) {
+            return Some(Next::Settle);
+        }
+        let Some((attempt, round)) = self.rounds.iter().enumerate().next_back() else {
+            if self.bot_pr.is_some() {
+                return Some(Next::Assess);
+            }
+            if self.multi() {
+                return self.ready_unit().map(Next::Unit);
+            }
+            return Some(Next::Develop);
+        };
+        let driving = self.live_drive.is_some()
+            && round.drive.is_none()
+            && matches!(round.check.as_str(), "passed" | "failed");
+        if round.check == "pending" || driving {
+            return Some(Next::Check(attempt));
+        }
+        let Some(assessment) = &round.assessment else {
+            return Some(Next::Review(attempt));
+        };
+        match self.after(assessment.verdict, attempt, &round.tree) {
+            After::Conclude if self.conclusion.is_none() => Some(Next::Conclude),
+            After::Repair => Some(Next::Repair(attempt)),
+            _ => Some(Next::Settle),
+        }
+    }
+
+    /// The next unit to build. Units still run one at a time, in their
+    /// planned order.
+    ///
+    /// HOOK (parallel units, a later slice): every unit whose prerequisites
+    /// are done is ready here. Starting them together means returning them
+    /// all, queueing one step per work item, and replacing the migration's
+    /// `one_active_step` index with one active step per item.
+    fn ready_unit(&self) -> Option<usize> {
+        let mut units: Vec<_> = self.units.iter().collect();
+        units.sort_by_key(|u| u.order);
+        units
+            .into_iter()
+            .find(|u| u.state != State::Done)
+            .map(|u| u.id)
+    }
+
+    fn after(&self, verdict: Verdict, attempt: usize, tree: &str) -> After {
+        match verdict {
+            Verdict::Approved if self.planner.is_some() => After::Conclude,
+            Verdict::Approved => After::End(
+                "approved",
+                "verified",
+                "Dev verification passed and REV approved this candidate.",
+            ),
+            Verdict::Stalled => After::End(
+                "stalled",
+                "blocked",
+                "REV called a stall. Check the evidence and what would unblock progress.",
+            ),
+            Verdict::Failed => After::End(
+                "failed",
+                "failed",
+                "REV rejected this delivery. Inspect the findings and saved candidate.",
+            ),
+            Verdict::Inconclusive => After::End(
+                "blocked",
+                "blocked",
+                "Independent review needs more evidence.",
+            ),
+            Verdict::ChangesRequested if self.repairs == 0 => After::End(
+                "changes_requested",
+                "blocked",
+                if self.bot_pr.is_some() && self.rounds[0].tree == tree {
+                    "REV still requests changes. The PR tree is unchanged. Check the findings and the lead's editing support."
+                } else {
+                    "REV requests changes. Automatic repair is off."
+                },
+            ),
+            Verdict::ChangesRequested if self.escalation_due(attempt) => After::Escalate,
+            Verdict::ChangesRequested => After::Repair,
+        }
+    }
+
+    /// The preset lead of a seat, for a step not yet started.
+    pub(crate) fn seat_lead(&self, seat: Option<&str>) -> Option<Lead> {
+        match seat? {
+            "PLN" => self.planner.clone(),
+            "REV" => Some(self.reviewer.clone()),
+            _ => None,
+        }
+    }
+
+    /// Units read back from their rows.
+    pub(crate) fn set_units(&mut self, units: Vec<units::Unit>) {
+        self.units = units;
+    }
+}
+
+/// What a DEV step starts from: the chat's context, built for this turn.
+pub(crate) struct Start {
+    pub prompt: String,
+    pub session: Option<Uuid>,
+    pub handoff: Option<String>,
+    /// The route reason of the run's first DEV choice.
+    pub initial_reason: Option<String>,
+    pub post_plan: Option<Value>,
+}
+
+impl Sprint<'_> {
+    /// Read what earlier steps recorded: units from their rows, sessions
+    /// earlier steps used, whether usage readings were all saved, and the
+    /// step a limit or a switch stopped.
+    pub(crate) async fn enter(&mut self, step: &crate::conductor::Step) -> Result<()> {
+        if let Some(units) = crate::conductor::items::load(&self.app.db, self.id).await? {
+            self.plan.units = units;
+        }
+        self.sessions = sqlx::query_scalar(
+            "SELECT session_id FROM runs WHERE parent_run=$1 AND id<>$2 AND session_id IS NOT NULL",
+        )
+        .bind(self.id)
+        .bind(step.id)
+        .fetch_all(&self.app.db)
+        .await?;
+        self.readings_saved = !self.plan.readings_lost;
+        self.step = Some(step.id);
+        self.restarted = step.restarts > 0;
+        self.opening = step.opening;
+        Ok(())
+    }
+
+    /// Whether this step's turn takes the run's own routing policy: the
+    /// first DEV turn of work that has not started building.
+    pub(crate) fn first_dev(&self, next: &Next) -> bool {
+        if self.plan.continuing().is_some() || self.restarted {
+            return false;
+        }
+        match next {
+            Next::Develop => true,
+            Next::Unit(id) => self
+                .plan
+                .units
+                .iter()
+                .filter(|u| u.started_ms.is_some())
+                .all(|u| u.id == *id),
+            _ => false,
+        }
+    }
+
+    /// The dev target and source checks a turn of reviewed work made before
+    /// it began, now made by the first step after the work starts or resumes.
+    pub(crate) async fn opening(&mut self, job: &mut Job, next: &Next) -> Result<()> {
+        ensure!(
+            self.plan.decision_ids.is_some(),
+            "This assignment has no saved decisions. Check the current plan and launch again."
+        );
+        current(self.app, self.id).await?;
+        let checks = self.plan.planner.is_some()
+            || self.plan.live_drive.is_some()
+            || self.plan.maintenance_base.is_some();
+        if checks && (self.opening || *next == Next::Plan) {
+            self.probe = Some(self.inspect(job).await?);
+        }
+        Ok(())
+    }
+
+    /// Run this step, then hand a limit or a switch to `settle`.
+    pub(crate) async fn run_step(
+        mut self,
+        mut job: Job,
+        next: Next,
+        context: Start,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        let result = self.step(&mut job, &next, context, stop).await;
+        self.settle(&job, result).await
+    }
+
+    async fn step(
+        &mut self,
+        job: &mut Job,
+        next: &Next,
+        context: Start,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        // A step stopped by a limit or a switch resumes where it stopped,
+        // without a review round of its own.
+        self.carry = self.plan.continuing().cloned();
+        if self.carry.is_some() {
+            self.plan.paused = None;
+        }
+        let kind = job.kind.clone();
+        match next {
+            Next::Plan => {
+                job.inbox = None;
+                job.background = None;
+                job.session = None;
+                job.lead_research = None;
+                job.mixed = None;
+                self.plan_step(job, context.post_plan.as_ref(), stop).await
+            }
+            Next::Assess => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                let initial = self.prepared_pr(job).await?;
+                let reason = context.initial_reason;
+                let candidate = self.assess_pr(job, initial, stop).await?;
+                self.candidate_ready(job, candidate, reason, 0).await
+            }
+            Next::Develop => {
+                self.base_unchanged(job).await?;
+                let (candidate, reason) = self
+                    .develop_initial(
+                        job,
+                        context.handoff.as_deref(),
+                        context.initial_reason,
+                        stop,
+                    )
+                    .await?;
+                self.candidate_ready(job, candidate, reason, 0).await
+            }
+            Next::Unit(id) => {
+                job.background = None;
+                let Some(done) = self.develop_unit(job, *id, context, stop).await? else {
+                    return Ok(());
+                };
+                let (candidate, reason) = done;
+                self.candidate_ready(job, candidate, reason, 0).await
+            }
+            Next::Check(attempt) => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                self.check_step(job, *attempt, stop).await
+            }
+            Next::Review(attempt) => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                self.review_step(job, *attempt, stop).await
+            }
+            Next::Repair(attempt) => {
+                job.background = None;
+                job.session = None;
+                let saved = self.saved_candidate(*attempt).await?;
+                let repaired = self.repair(job, &kind, &saved, *attempt, stop).await?;
+                let reason = self.plan.repair_route_reason.clone();
+                self.candidate_ready(job, repaired, reason, attempt + 1)
+                    .await
+            }
+            Next::Conclude => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                let last = self.plan.rounds.len().saturating_sub(1);
+                let saved = self.saved_candidate(last).await?;
+                runner::confirm_delivery(job, &saved).await?;
+                self.conclude(job, &saved, stop).await
+            }
+            Next::Settle => {
+                job.background = None;
+                job.session = None;
+                job.inbox = None;
+                self.settle_step(job).await
+            }
+        }
+    }
+
+    /// The dev target, as a turn of reviewed work used to inspect it first.
+    async fn inspect(&self, job: &Job) -> Result<Value> {
+        let machine = sqlx::query_as::<_, runner::dev::Machine>(
+            "SELECT m.* FROM dev_machines m JOIN runs r ON r.machine_id=m.id WHERE r.id=$1",
+        )
+        .bind(self.id)
+        .fetch_one(&self.app.db)
+        .await?;
+        let probe = machine.inspect(&self.app.cfg.state).await;
+        ensure!(
+            probe["runner"] == true && probe["available"] == true,
+            "Dev target unavailable. {}",
+            probe["detail"]
+        );
+        ensure!(
+            job.packs.iter().all(|p| probe["tools"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|v| v == p))),
+            "Install the selected verification add-ons on the dev target."
+        );
+        ensure!(
+            job.named_checks.is_none() || job.remote.is_none() || probe["named_checks"] == true,
+            "Update the paired runner to enable named checks."
+        );
+        ensure!(
+            self.plan.live_drive.is_none() || probe["live_drive"] == true,
+            "This target cannot run Live drive. Update the paired runner or install Python 3 on Linux."
+        );
+        Ok(probe)
+    }
+
+    /// Maintenance starts from an unchanged local base, and a planned
+    /// delivery from the checkout PLN inspected.
+    async fn base_unchanged(&self, job: &Job) -> Result<()> {
+        if self.carry.is_some() || self.restarted {
+            return Ok(());
+        }
+        if let Some(base) = &self.plan.maintenance_base
+            && self.plan.bot_pr.is_none()
+            && self.opening
+        {
+            current(self.app, self.id).await?;
+            let checkout = runner::planned_checkout(job).await?;
+            ensure!(
+                &checkout.base == base && checkout.diff.is_empty(),
+                "The local base changed while queued. Review HEAD and prepare the fix again."
+            );
+            ensure!(
+                crate::maintenance::recheck(self.app, self.id)
+                    .await?
+                    .is_none(),
+                "The maintenance source changed."
+            );
+        }
+        if let Some(spec) = &self.plan.plan {
+            let checkout = runner::planned_checkout(job).await?;
+            ensure!(
+                checkout.tree == spec.tree(),
+                "The checkout changed after planning. Inspect the worktree before launching again."
+            );
+        }
+        Ok(())
+    }
+
+    /// The exact PR tree a maintenance assessment starts from.
+    async fn prepared_pr(&self, job: &mut Job) -> Result<Outcome> {
+        let base = self
+            .plan
+            .maintenance_base
+            .as_ref()
+            .context("Missing the maintenance base.")?;
+        let source = self.plan.bot_pr.as_ref().context("Missing PR source.")?;
+        current(self.app, self.id).await?;
+        let verified = crate::maintenance::recheck(self.app, self.id)
+            .await?
+            .context("The PR could not be confirmed.")?;
+        ensure!(
+            &verified.source == source && &source.base == base && job.remote.is_none(),
+            "The PR or local base changed. Sync GitHub and review the current source."
+        );
+        current(self.app, self.id).await?;
+        let initial = verified.prepare(job).await?;
+        runner::confirm_delivery(job, &initial).await?;
+        Ok(initial)
+    }
+
+    /// The candidate a DEV step made: record its round and save it for the
+    /// check, or stop for the operator's question.
+    async fn candidate_ready(
+        &mut self,
+        job: &Job,
+        candidate: Outcome,
+        dev_route_reason: Option<String>,
+        attempt: usize,
+    ) -> Result<()> {
+        self.plan.rounds.push(Round {
+            developer: Lead {
+                provider: job.provider.clone(),
+                model: job.model.clone(),
+                effort: job.effort.clone(),
+            },
+            dev_route_reason,
+            drive: None,
+            flags: Vec::new(),
+            base: candidate.base.clone(),
+            tree: candidate.tree.clone(),
+            has_patch: !candidate.diff.is_empty(),
+            binary_omitted: candidate
+                .diff
+                .lines()
+                .any(|line| line == "GIT binary patch"),
+            check: "pending".into(),
+            checks: Vec::new(),
+            verification: String::new(),
+            reviewer: None,
+            route_reason: None,
+            assessment: None,
+        });
+        if candidate.question.is_some() {
+            let round = &mut self.plan.rounds[attempt];
+            round.check = "blocked".into();
+            round.verification = candidate.verification.clone();
+            return self
+                .save("blocked", crate::checkin::WAITING, Some(&candidate))
+                .await;
+        }
+        if (self.plan.multi() || self.plan.bot_pr.is_some()) && candidate.diff.is_empty() {
+            let reason = if self.plan.bot_pr.is_some() {
+                "The local repair left no patch. Inspect the checkout and confirm the maintenance lead supports editing."
+            } else {
+                "No integrated patch is available. Inspect the work unit results and checkout before requesting a fresh sprint."
+            };
+            let round = &mut self.plan.rounds[attempt];
+            round.check = "blocked".into();
+            round.assessment = Some(Assessment::missing(reason));
+            return self
+                .end(job, &candidate, "blocked", "blocked", reason)
+                .await;
+        }
+        self.save(
+            "checking",
+            "Saving the candidate for verification",
+            Some(&candidate),
+        )
+        .await
+    }
+
+    /// Record an ending, then write it. A restart in between writes it on
+    /// the next start.
+    async fn end(
+        &mut self,
+        job: &Job,
+        candidate: &Outcome,
+        stage: &str,
+        status: &str,
+        message: &str,
+    ) -> Result<()> {
+        self.plan.ending = Some(Ending {
+            stage: stage.into(),
+            status: status.into(),
+            message: message.into(),
+        });
+        let mut tx = self.app.db.begin().await?;
+        self.checkpoint(&mut *tx, message, Some(candidate)).await?;
+        tx.commit().await?;
+        self.plan.ending = None;
+        self.finish(job, candidate, stage, status, message, None)
+            .await
+    }
+
+    /// The candidate of round n as the DEV step left it, for its check.
+    async fn unchecked(&self, attempt: usize) -> Result<Outcome> {
+        let round = &self.plan.rounds[attempt];
+        let (answer, diff, verification) = sqlx::query_as::<_, (String, String, String)>(
+            "SELECT answer,diff,verification FROM runs WHERE id=$1",
+        )
+        .bind(self.id)
+        .fetch_one(&self.app.db)
+        .await?;
+        Ok(Outcome {
+            base: round.base.clone(),
+            tree: round.tree.clone(),
+            answer,
+            diff,
+            verification,
+            readings_saved: true,
+            ..Outcome::default()
+        })
+    }
+
+    /// The host checks round n's candidate for REV, then runs Live drive.
+    /// Run again after a restart, it repeats only what is not recorded.
+    async fn check_step(
+        &mut self,
+        job: &mut Job,
+        attempt: usize,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        if self.plan.rounds[attempt].check == "pending" {
+            let candidate = self.unchecked(attempt).await?;
+            // Confirm availability before running checks on behalf of REV.
+            // Legacy review-only sprints check first, as before.
+            if !self.plan.legacy {
+                self.select_reviewer(job, attempt).await?;
+                self.save(
+                    "checking",
+                    &format!("Round {} · Running the saved check for REV", attempt + 1),
+                    None,
+                )
+                .await?;
+            }
+            let mut candidate = jobs::dispatch(
+                self.app,
+                self.id,
+                self.login,
+                job,
+                Phase::Check(Box::new(candidate)),
+                stop,
+            )
+            .await?;
+            let round = &mut self.plan.rounds[attempt];
+            // A preflight choice is not a review receipt. A later reserve
+            // or login failure must leave the evidence without a reviewer.
+            round.reviewer = None;
+            round.route_reason = None;
+            round.checks = std::mem::take(&mut candidate.checks);
+            round.verification = candidate.verification.replace('\0', "");
+            round.check = if candidate.verified {
+                "passed"
+            } else if candidate.blocked {
+                "blocked"
+            } else {
+                "failed"
+            }
+            .into();
+            self.save("checking", "Recording dev evidence", Some(&candidate))
+                .await?;
+            if candidate.blocked {
+                return self
+                    .end(
+                        job,
+                        &candidate,
+                        "blocked",
+                        "blocked",
+                        "The dev runner could not verify this candidate. Inspect the check log.",
+                    )
+                    .await;
+            }
+            if self.plan.legacy && !candidate.verified {
+                return self
+                    .end(
+                        job,
+                        &candidate,
+                        "blocked",
+                        "failed",
+                        "Dev check failed. Inspect the saved patch and check log.",
+                    )
+                    .await;
+            }
+            if attempt > 0
+                && (self.plan.rounds[0].base != candidate.base
+                    || (self.plan.legacy && self.plan.rounds[attempt - 1].tree == candidate.tree))
+            {
+                return self.end(job,&candidate,"changes_requested","blocked",
+                    "The repair did not produce a new candidate on the original base. Review the outstanding findings.").await;
+            }
+            let binary = self.plan.rounds[attempt].binary_omitted;
+            if self.plan.legacy && (binary || candidate.diff.is_empty()) {
+                let reason = if binary {
+                    "This patch includes binary data. Inspect the download and verify the binary changes separately."
+                } else {
+                    "No source change was available for independent code review. Inspect the base and candidate."
+                };
+                self.plan.rounds[attempt].assessment = Some(Assessment::missing(reason));
+                return self
+                    .end(job, &candidate, "blocked", "blocked", reason)
+                    .await;
+            }
+        }
+        if self.plan.live_drive.is_some() && self.plan.rounds[attempt].drive.is_none() {
+            // Proofs a drive cut off by a restart saved without its receipt
+            // belong to no record: the drive runs again from the start.
+            sqlx::query(
+                "DELETE FROM outputs WHERE run_id=$1 AND drive_round=$2 AND acceptance_id IS NULL",
+            )
+            .bind(self.id)
+            .bind(attempt as i32 + 1)
+            .execute(&self.app.db)
+            .await?;
+            let candidate = self.saved_candidate(attempt).await?;
+            self.drive(job, &candidate, attempt).await?;
+            self.save("driving", "Recording Live drive evidence", None)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// REV reviews round n, and its verdict decides what comes next.
+    async fn review_step(
+        &mut self,
+        job: &mut Job,
+        attempt: usize,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        let mut candidate = self.saved_candidate(attempt).await?;
+        if self.restarted || self.carry.is_some() {
+            runner::confirm_delivery(job, &candidate).await?;
+        }
+        if !self.plan.legacy && self.plan.rounds[attempt].binary_omitted {
+            // runs.diff already holds the full Git export. Restrict model
+            // input (both inline and on disk) to paths and text changes.
+            candidate.diff = runner::review_diff(job, &candidate.base, &candidate.tree).await?;
+        }
+        let assessment = self.review(job, &candidate, attempt, stop).await?;
+        let verdict = assessment.verdict;
+        self.assess(job, &candidate, attempt, assessment).await?;
+        self.verdict(job, &candidate, attempt, verdict).await
+    }
+
+    async fn verdict(
+        &mut self,
+        job: &Job,
+        candidate: &Outcome,
+        attempt: usize,
+        verdict: Verdict,
+    ) -> Result<()> {
+        match self.plan.after(verdict, attempt, &candidate.tree) {
+            After::Conclude => {
+                self.save("concluding", "REV approved. Preparing PLN closeout.", None)
+                    .await
+            }
+            After::Repair => Ok(()),
+            After::Escalate => self.escalate(attempt).await,
+            After::End(stage, status, message) => {
+                self.finish(job, candidate, stage, status, message, None)
+                    .await
+            }
+        }
+    }
+
+    /// Write the ending the last step decided but did not get to write.
+    async fn settle_step(&mut self, job: &Job) -> Result<()> {
+        let last = self.plan.rounds.len().checked_sub(1);
+        let candidate = match last {
+            Some(attempt) => self.saved_candidate(attempt).await?,
+            None => runner::planned_checkout(job).await?,
+        };
+        if let Some(ending) = self.plan.ending.take() {
+            return self
+                .finish(
+                    job,
+                    &candidate,
+                    &ending.stage,
+                    &ending.status,
+                    &ending.message,
+                    None,
+                )
+                .await;
+        }
+        if self.plan.plan.as_ref().is_some_and(|s| !s.feasible()) {
+            return self
+                .finish(
+                    job,
+                    &candidate,
+                    "blocked",
+                    "blocked",
+                    "PLN found a feasibility blocker. Review the plan before starting DEV.",
+                    None,
+                )
+                .await;
+        }
+        let attempt = last.context("Nothing to record.")?;
+        let verdict = self.plan.rounds[attempt]
+            .assessment
+            .as_ref()
+            .context("Nothing to record.")?
+            .verdict;
+        self.verdict(job, &candidate, attempt, verdict).await
+    }
+
+    /// The first DEV turn of a single-unit delivery, on the routed model.
+    async fn develop_initial(
+        &mut self,
+        job: &mut Job,
+        handoff: Option<&str>,
+        initial_reason: Option<String>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<(Outcome, Option<String>)> {
+        let current = Lead {
+            provider: job.provider.clone(),
+            model: job.model.clone(),
+            effort: job.effort.clone(),
+        };
+        let primary = self
+            .dev_policy
+            .as_ref()
+            .map_or(current.clone(), |p| p.primary.clone());
+        let (lead, reason) = self
+            .route(job, "DEV", None, &primary, self.dev_policy.clone())
+            .await?;
+        let reason = if lead == current && self.carry.is_none() {
+            initial_reason
+        } else {
+            reason
+        };
+        if lead != current {
+            let kind = job.kind.clone();
+            select(self, job, &kind, lead.clone()).await?;
+            // Another provider cannot resume this session: start it fresh
+            // from the conversation, as a work unit would.
+            let research = crate::research::tool::offered(job).is_some();
+            if job.session.take().is_some() {
+                let handoff = handoff.context("Missing DEV handoff for a model switch")?;
+                job.prompt = units::fresh_startup(handoff, research);
+            } else if !research {
+                // The prompt was written for the first lead. Promise research
+                // only where this one has the tools.
+                job.prompt = job.prompt.replacen(crate::research::GUIDANCE, "", 1);
+            }
+            sqlx::query(
+                "UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1",
+            )
+            .bind(self.id)
+            .bind(&lead.provider)
+            .bind(&lead.model)
+            .bind(&lead.effort)
+            .bind(&reason)
+            .execute(&self.app.db)
+            .await?;
+        }
+        if lead != current && self.carry.is_none() {
+            job.prompt += &format!(
+                "\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.\n",
+                current.provider,
+                current.model.as_deref().unwrap_or("default"),
+                lead.provider,
+                lead.model.as_deref().unwrap_or("default")
+            );
+        }
+        if self.carry.is_some() {
+            let note = self.carry_note(&lead, true);
+            job.prompt += &note;
+        }
+        job.prompt += self.restart_note();
+        self.begin(job, "DEV", None, "develop", 0, reason.as_deref())
+            .await?;
+        let candidate = self.develop(job, stop).await?;
+        self.record(job, "lead", &candidate, reason.as_deref())
+            .await?;
+        Ok((candidate, reason))
+    }
+
+    /// The note an editing step starts with after the server restarted
+    /// during its previous turn.
+    pub(super) fn restart_note(&self) -> &'static str {
+        if self.restarted {
+            "\nThe server restarted during the previous turn on this step. Its edits are in this checkout: inspect the worktree and continue the same task.\n"
+        } else {
+            ""
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(extra: Value) -> Plan {
+        let mut base = json!({
+            "stage":"development","reviewer":{"provider":"codex","model":null,"effort":null},
+            "decisions":"","workload":"big","fallback":null,"rounds":[],
+            "active_unit":null,"live_drive":null,"planner":null,"planner_workload":null,
+            "planner_fallback":null,"plan":null,"conclusion":null,"repairer":null,
+            "repair_route_reason":null,"repairs":2
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    }
+
+    fn round(check: &str, verdict: Option<&str>) -> Value {
+        let mut round = json!({
+            "developer":{"provider":"codex","model":null,"effort":null},"dev_route_reason":null,
+            "drive":null,"base":"b","tree":"t","has_patch":true,"binary_omitted":false,
+            "check":check,"verification":"","reviewer":null,"route_reason":null
+        });
+        if let Some(verdict) = verdict {
+            round.as_object_mut().unwrap().extend(
+                json!({"verdict":verdict,"evidence":"e","gaps":"","findings":[]})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            );
+        }
+        round
+    }
+
+    #[test]
+    fn steps_round_trip_through_their_rows() {
+        for next in [
+            Next::Plan,
+            Next::Assess,
+            Next::Develop,
+            Next::Unit(3),
+            Next::Check(0),
+            Next::Review(4),
+            Next::Repair(2),
+            Next::Conclude,
+            Next::Settle,
+        ] {
+            let round = next.round().map(|r| r as i32);
+            let unit = next.unit().map(|u| u as i32);
+            assert_eq!(Next::from_row(next.kind(), round, unit), Some(next.clone()));
+        }
+        assert_eq!(Next::Review(0).seat(), Some("REV"));
+        assert_eq!(Next::Conclude.seat(), Some("PLN"));
+        assert_eq!(Next::Check(0).seat(), Some("DEV"));
+        assert_eq!(Next::Settle.seat(), None);
+        assert_eq!(Next::from_row("review", None, None), None);
+    }
+
+    #[test]
+    fn the_next_step_follows_the_record() {
+        // A single delivery: develop, check, review, then repair or end.
+        assert_eq!(plan(json!({})).next(), Some(Next::Develop));
+        let checking = plan(json!({"rounds":[round("pending", None)]}));
+        assert_eq!(checking.next(), Some(Next::Check(0)));
+        let reviewing = plan(json!({"rounds":[round("passed", None)]}));
+        assert_eq!(reviewing.next(), Some(Next::Review(0)));
+        let repair = plan(json!({"rounds":[round("passed", Some("changes_requested"))]}));
+        assert_eq!(repair.next(), Some(Next::Repair(0)));
+        let approved = plan(json!({"rounds":[round("passed", Some("approved"))]}));
+        assert_eq!(approved.next(), Some(Next::Settle));
+        // Live drive runs after the check, in the same step.
+        let driving = plan(json!({"rounds":[round("passed", None)],"live_drive":"script"}));
+        assert_eq!(driving.next(), Some(Next::Check(0)));
+        // A planned sprint plans first.
+        let planner = json!({"provider":"claude","model":null,"effort":null});
+        assert_eq!(plan(json!({"planner":planner})).next(), Some(Next::Plan));
+        // The operator's go after a check-in repairs the round REV judged.
+        let resumed = plan(json!({"stage":"resuming",
+            "rounds":[round("passed", Some("changes_requested"))],
+            "escalations":[{"round":1,"objections":"x","rewrite":false,"choice":"go"}]}));
+        assert_eq!(resumed.next(), Some(Next::Repair(0)));
+        // A step stopped by a limit resumes as the same step.
+        let paused = plan(
+            json!({"stage":"continuing","rounds":[round("passed", None)],
+            "paused":{"seat":"REV","unit":null,"step":"review","round":0,
+                "lead":{"provider":"codex","model":null,"effort":null},
+                "provider":"codex","reset_at":null,"choice":null}}),
+        );
+        assert_eq!(paused.next(), Some(Next::Review(0)));
+        // Without automatic repair a request for changes ends the work.
+        let no_repair =
+            plan(json!({"repairs":0,"rounds":[round("passed", Some("changes_requested"))]}));
+        assert_eq!(no_repair.next(), Some(Next::Settle));
+    }
+}

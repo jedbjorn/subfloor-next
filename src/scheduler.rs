@@ -187,6 +187,8 @@ pub(crate) enum Wait {
     Memory,
     Turn,
     Provider(String),
+    /// A server update waiting for idle goes before the next step.
+    Server,
 }
 
 fn cli_name(provider: &str) -> &str {
@@ -209,6 +211,7 @@ impl Wait {
             Self::Memory => "Waiting for memory".into(),
             Self::Turn => "Waiting for a free turn".into(),
             Self::Provider(cli) => format!("Waiting for a free {} turn", cli_name(cli)),
+            Self::Server => "Waiting for the server update".into(),
         }
     }
 }
@@ -386,17 +389,32 @@ struct Row {
     lane: Option<i32>,
     provider: String,
     class: i32,
+    step: bool,
     seated: bool,
 }
 
-const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(r.created_at) AS created,c.project_id,
-        coalesce(p.mode,'') AS mode,r.conversation_id,c.role,c.lane AS previous,r.lane,r.provider,
-        CASE WHEN r.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=r.id) THEN 2
-             WHEN r.delivery IS NOT NULL OR r.kind='sprint' OR r.role_message IS NOT NULL THEN 1 ELSE 0 END AS class,
-        coalesce(team_size(p.mode,c.role)>0,false) AS seated
-    FROM runs r JOIN conversations c ON c.id=r.conversation_id LEFT JOIN projects p ON p.id=c.project_id
-    WHERE r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)
-    ORDER BY r.created_at,r.id";
+// A conducted envelope is never a turn: its steps are (src/conductor). A
+// step takes a seat of its own role, preferring the seat its work last had,
+// and keeps its work's place in the queue, so work already running goes on
+// before work launched after it, as when it held one turn throughout. Its
+// class is its envelope's: a step of a job follow-up or a maintenance turn
+// is background work, any other step is delivery, as is a role-woken turn.
+const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(e.created_at) AS created,c.project_id,
+        coalesce(p.mode,'') AS mode,c.id AS conversation_id,coalesce(r.seat,c.role) AS role,
+        CASE WHEN r.parent_run IS NULL THEN c.lane ELSE coalesce(
+            (SELECT s.lane FROM runs s WHERE s.parent_run=r.parent_run AND s.seat=r.seat
+               AND s.lane IS NOT NULL AND s.id<>r.id ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
+            CASE WHEN r.seat=c.role THEN c.lane END) END AS previous,
+        r.lane,r.provider,
+        CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
+             WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL THEN 1
+             ELSE 0 END AS class,
+        r.parent_run IS NOT NULL AS step,
+        coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated
+    FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id
+    LEFT JOIN projects p ON p.id=c.project_id
+    WHERE (r.status='running' OR (r.status='queued' AND NOT r.cancel_requested)) AND NOT r.conducted
+    ORDER BY e.created_at,e.id,r.created_at,r.id";
 
 async fn owner_turns(app: &App) -> sqlx::Result<Option<i32>> {
     sqlx::query_scalar("SELECT max_turns FROM scheduler_settings")
@@ -410,6 +428,11 @@ async fn pass(
     tasks: &mut JoinSet<()>,
     shutdown: &watch::Receiver<bool>,
 ) -> sqlx::Result<()> {
+    // Conducted work moves on first: a finished step's successor, a resumed
+    // or newly launched envelope, a step the server restarted during.
+    if let Err(error) = crate::conductor::advance(app).await {
+        eprintln!("Could not advance conducted work: {error:#}");
+    }
     let rows = sqlx::query_as::<_, Row>(SNAPSHOT)
         .fetch_all(&app.db)
         .await?;
@@ -431,6 +454,12 @@ async fn pass(
         sqlx::query_scalar("SELECT provider FROM harness_updates WHERE state='running'")
             .fetch_all(&app.db)
             .await?;
+    // A step of a CLI whose update is waiting does not start: the update
+    // goes at the boundary between two steps.
+    let updating_requested: Vec<String> =
+        sqlx::query_scalar("SELECT provider FROM harness_updates WHERE state='requested'")
+            .fetch_all(&app.db)
+            .await?;
     let settings = settings();
     let limits = Limits {
         turns: settings.turns(owner_turns(app).await?).0,
@@ -448,8 +477,22 @@ async fn pass(
         .keys()
         .copied()
         .collect();
+    // An update waiting for idle gets its gap between steps: no new step
+    // starts until it has gone ahead (or was cancelled).
+    let server_update = crate::server_update::waiting(app);
+    let mut paused = Vec::new();
     let (mut running, mut queued) = (Vec::new(), Vec::new());
     for row in rows {
+        if row.step && row.status == "queued" && !winding.contains(&row.id) {
+            if server_update {
+                paused.push((row.id, Wait::Server));
+                continue;
+            }
+            if updating_requested.contains(&row.provider) {
+                paused.push((row.id, Wait::Update(row.provider.clone())));
+                continue;
+            }
+        }
         let class = Class::from(row.class);
         if row.status == "running" || winding.contains(&row.id) {
             running.push(Running {
@@ -480,23 +523,42 @@ async fn pass(
             });
         }
     }
-    let decision = admit(&limits, &running, &queued);
+    let mut decision = admit(&limits, &running, &queued);
+    decision.held.extend(paused);
     let mut changed = false;
     for (id, lane) in decision.admit {
         if *shutdown.borrow() {
             break;
         }
-        let Some((id, reviewed, notify)) = crate::progress::claim(app, id, lane).await? else {
+        let Some(claimed) = crate::progress::claim(app, id, lane).await? else {
             continue;
         };
         changed = true;
         let (cancel, _) = watch::channel(false);
-        RUNNING.lock().expect("running turns").insert(id, cancel);
+        {
+            let mut running = RUNNING.lock().expect("running turns");
+            // A step answers to its envelope's id too: a cancel or a model
+            // switch is sent to the sprint the operator sees.
+            if let Some(parent) = claimed.parent {
+                running.insert(parent, cancel.clone());
+            }
+            running.insert(id, cancel);
+        }
         let app = app.clone();
         let stop = shutdown.clone();
         tasks.spawn(async move {
-            crate::jobs::turn(&app, id, reviewed, notify, stop).await;
-            RUNNING.lock().expect("running turns").remove(&id);
+            if let Some(parent) = claimed.parent {
+                crate::conductor::turn(&app, id, parent, stop).await;
+            } else {
+                crate::jobs::turn(&app, id, claimed.reviewed, claimed.notify, stop).await;
+            }
+            {
+                let mut running = RUNNING.lock().expect("running turns");
+                running.remove(&id);
+                if let Some(parent) = claimed.parent {
+                    running.remove(&parent);
+                }
+            }
             app.changed();
             wake();
         });
@@ -516,7 +578,21 @@ async fn pass(
     .bind(&reasons)
     .execute(&app.db)
     .await?;
-    if changed || held.rows_affected() > 0 {
+    // The work shows why its next step waits: a launched or resumed
+    // envelope is queued until its first step starts, like any turn.
+    let shown = sqlx::query(
+        "UPDATE runs e SET held=CASE WHEN e.status='queued' THEN s.held ELSE e.held END,
+            progress=CASE WHEN e.status='running' OR e.progress='Queued' OR e.held IS NOT NULL
+                THEN s.held ELSE e.progress END
+         FROM runs s
+         WHERE s.id=ANY($1) AND s.parent_run=e.id AND s.status='queued' AND s.held IS NOT NULL
+           AND e.status IN ('queued','running') AND NOT e.cancel_requested
+           AND (e.progress IS DISTINCT FROM s.held OR (e.status='queued' AND e.held IS DISTINCT FROM s.held))",
+    )
+    .bind(&ids)
+    .execute(&app.db)
+    .await?;
+    if changed || held.rows_affected() > 0 || shown.rows_affected() > 0 {
         app.changed();
     }
     Ok(())
@@ -631,7 +707,7 @@ async fn snapshot(app: &App) -> Api {
     let (running, queued, held): (i64, i64, i64) = sqlx::query_as(
         "SELECT count(*) FILTER (WHERE status='running'),count(*) FILTER (WHERE status='queued'),
             count(*) FILTER (WHERE status='queued' AND held IS NOT NULL)
-         FROM runs WHERE status IN ('queued','running')",
+         FROM runs WHERE status IN ('queued','running') AND NOT conducted",
     )
     .fetch_one(&app.db)
     .await?;

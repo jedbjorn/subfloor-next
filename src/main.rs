@@ -6,6 +6,7 @@ mod auth;
 mod background;
 mod checkin;
 mod components;
+mod conductor;
 mod connections;
 mod delivery;
 mod diagnostics;

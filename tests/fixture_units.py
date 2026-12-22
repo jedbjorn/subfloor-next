@@ -60,7 +60,8 @@ def plan(request, result):
 
 def assignment(prompt):
     if "\nAssigned unit: " in prompt:
-        return json.loads(prompt.split("\nAssigned unit: ")[-1])
+        # A note may follow the unit, as after a restart or a limit.
+        return json.loads(prompt.split("\nAssigned unit: ")[-1].splitlines()[0])
     return None
 
 

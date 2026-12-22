@@ -1,5 +1,6 @@
-//! PLN uses two independent read-only sessions. Publishing the second response
-//! is part of the final guarded transaction, never a separate retryable step.
+//! PLN uses two independent read-only sessions, each a step of its own.
+//! Publishing the second response is part of the final guarded transaction,
+//! never a separate retryable step: a conclusion cut off before it runs again.
 use super::*;
 
 #[derive(Serialize, Deserialize)]
@@ -100,6 +101,17 @@ impl Plan {
     }
 }
 
+impl Specification {
+    pub(super) fn feasible(&self) -> bool {
+        self.decision.feasible
+    }
+
+    /// The checkout PLN inspected.
+    pub(super) fn tree(&self) -> &str {
+        &self.decision.tree
+    }
+}
+
 impl Sprint<'_> {
     async fn planner(&self, job: &mut Job) -> Result<(Lead, Option<String>)> {
         let primary = self
@@ -116,97 +128,17 @@ impl Sprint<'_> {
         Ok((lead, reason))
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        self.plan
-            .plan
-            .as_ref()
-            .is_some_and(|s| !s.decision.feasible)
-    }
-
-    pub(crate) async fn preflight(
+    /// PLN checks the scope and the test environment and writes the spec.
+    pub(super) async fn plan_step(
         &mut self,
         job: &mut Job,
-        stop: &mut watch::Receiver<bool>,
         post_plan: Option<&Value>,
-    ) -> Result<Option<Outcome>> {
-        ensure!(
-            self.plan.decision_ids.is_some(),
-            "This assignment has no saved decisions. Check the current plan and launch again."
-        );
-        current(self.app, self.id).await?;
-        if self.plan.planner.is_none()
-            && self.plan.live_drive.is_none()
-            && self.plan.maintenance_base.is_none()
-        {
-            return Ok(None);
-        }
-        let machine = sqlx::query_as::<_, runner::dev::Machine>(
-            "SELECT m.* FROM dev_machines m JOIN runs r ON r.machine_id=m.id WHERE r.id=$1",
-        )
-        .bind(self.id)
-        .fetch_one(&self.app.db)
-        .await?;
-        let probe = machine.inspect(&self.app.cfg.state).await;
-        ensure!(
-            probe["runner"] == true && probe["available"] == true,
-            "Dev target unavailable. {}",
-            probe["detail"]
-        );
-        ensure!(
-            job.packs.iter().all(|p| probe["tools"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|v| v == p))),
-            "Install the selected verification add-ons on the dev target."
-        );
-        ensure!(
-            job.named_checks.is_none() || job.remote.is_none() || probe["named_checks"] == true,
-            "Update the paired runner to enable named checks."
-        );
-        ensure!(
-            self.plan.live_drive.is_none() || probe["live_drive"] == true,
-            "This target cannot run Live drive. Update the paired runner or install Python 3 on Linux."
-        );
-        // A delivery resumed after an escalation keeps its plan and candidate.
-        if self.plan.resume_after().is_some() {
-            return Ok(None);
-        }
-        // So does one resuming a step after a limit, unless it stopped while
-        // planning. Units continue from the checkout as it is now.
-        if let Some(pause) = self.plan.continuing().filter(|p| p.at.step != "plan") {
-            return Ok(if pause.at.step == "unit" {
-                Some(runner::planned_checkout(job).await?)
-            } else {
-                None
-            });
-        }
-        if let Some(base) = &self.plan.maintenance_base {
-            current(self.app, self.id).await?;
-            if let Some(source) = &self.plan.bot_pr {
-                let verified = crate::maintenance::recheck(self.app, self.id)
-                    .await?
-                    .context("The PR could not be confirmed.")?;
-                ensure!(
-                    &verified.source == source && &source.base == base && job.remote.is_none(),
-                    "The PR or local base changed. Sync GitHub and review the current source."
-                );
-                current(self.app, self.id).await?;
-                return Ok(Some(verified.prepare(job).await?));
-            }
-            let checkout = runner::planned_checkout(job).await?;
-            ensure!(
-                &checkout.base == base && checkout.diff.is_empty(),
-                "The local base changed while queued. Review HEAD and prepare the fix again."
-            );
-            ensure!(
-                crate::maintenance::recheck(self.app, self.id)
-                    .await?
-                    .is_none(),
-                "The maintenance source changed."
-            );
-        }
-        if self.plan.planner.is_none() {
-            return Ok(None);
-        }
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        let probe = self
+            .probe
+            .take()
+            .context("The dev target was not inspected.")?;
         current(self.app, self.id).await?;
         let initial = runner::planned_checkout(job).await?;
         let (planner, route_reason) = self.planner(job).await?;
@@ -256,7 +188,8 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             repair: None,
             proofs: None,
         };
-        self.begin(job, "PLN", None, "plan", 0).await?;
+        self.begin(job, "PLN", None, "plan", 0, route_reason.as_deref())
+            .await?;
         let result = jobs::dispatch(self.app, self.id, self.login, job, role, stop).await?;
         self.record(job, "plan", &result, route_reason.as_deref())
             .await?;
@@ -273,7 +206,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             route_reason,
             decision,
         });
-        if self.stopped() {
+        if self.plan.plan.as_ref().is_some_and(|s| !s.feasible()) {
             self.finish(
                 job,
                 &initial,
@@ -282,12 +215,11 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 "PLN found a feasibility blocker. Review the plan before starting DEV.",
                 None,
             )
-            .await?;
+            .await
         } else {
             self.save("development", "PLN prepared the spec. Preparing DEV.", None)
-                .await?;
+                .await
         }
-        Ok(Some(initial))
     }
 
     pub(super) async fn conclude(
@@ -338,7 +270,8 @@ Return one JSON object within 32 KiB for the exact tree.
             evidence = self.evidence(job, candidate, round)
         );
         let last = self.plan.rounds.len() - 1;
-        self.begin(job, "PLN", None, "conclude", last).await?;
+        self.begin(job, "PLN", None, "conclude", last, route_reason.as_deref())
+            .await?;
         let round = &self.plan.rounds[last];
         let phase = self.independent(candidate, None, round);
         let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
