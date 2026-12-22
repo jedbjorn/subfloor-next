@@ -304,6 +304,29 @@ def check(h, project, fresh):
     assert paused["delivery"]["stage"] == "limited", paused["delivery"]
     assert paused["question"].startswith("DEV paused: OpenCode hit its usage limit and did not say when it resets."), paused
     print("✓ An OpenCode rate limit ends a Build in one line and pauses reviewed work", flush=True)
+
+    # Claude Code's DEV paused at its limit continues on OpenCode, picked from
+    # the vault's list, in the same checkout. OpenCode takes DEV only.
+    held = wait(launch("Fix addition. LIMIT_DEV_CLAUDE_MID", kind="build", reviewer=CODEX,
+                       selection={"workload": "quick", "provider": "claude", "model": "sonnet"}), "blocked")
+    assert held["delivery"]["stage"] == "limited" and held["delivery"]["paused"]["seat"] == "DEV", held["delivery"]
+    assert request("models/available")["opencode"] == configured
+    for pick, error in (({"provider": "opencode", "model": MODEL, "effort": "low"},
+                         "OpenCode has no effort setting. Pick it without one."),
+                        ({"provider": "opencode", "model": "demo/unknown"},
+                         "That model is not in the current list. Refresh the list and pick again.")):
+        assert request(f"runs/{held['id']}/limit", {"choice": "continue", "pick": pick}, status=400)["error"] == error
+    error = request(f"runs/{held['id']}/route", {"role": "REV", "provider": "opencode", "model": MODEL}, status=400)
+    assert error["error"].startswith("OpenCode can take DEV steps only: planning, review"), error
+    assert h.cli("limit", held["id"], "continue", "--provider", "opencode", "--model", MODEL) == {"ok": True}
+    moved = wait(held, "verified", timeout=120)
+    r = moved["delivery"]["rounds"][0]
+    assert (r["developer"]["provider"], r["developer"]["model"]) == ("opencode", MODEL), r
+    assert r["dev_route_reason"] == "switched by you" and r["reviewer"]["provider"] == "codex", r
+    assert "partial.txt" in moved["diff"] and "continued on opencode" in moved["diff"]
+    sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
+    print("✓ Claude Code's DEV paused at its limit continues on OpenCode from the vault's list; REV and effort refused",
+          flush=True)
     import drive
     target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
     request(url + "/environments", {"action": "configure", "id": target["id"],

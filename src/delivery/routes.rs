@@ -111,10 +111,26 @@ pub(crate) async fn offer(
             );
         }
     }
+    // OpenCode: the vault's providers for this project, DEV seats only.
+    if login == crate::auth::LOCAL
+        && let Ok((_, models)) =
+            crate::runner::opencode::models(&app.cfg, login, Some(project)).await
+        && !models.is_empty()
+    {
+        lists.insert(
+            "opencode".into(),
+            json!(
+                models
+                    .iter()
+                    .map(|m| json!({"model":m,"efforts":[],"seats":["DEV"]}))
+                    .collect::<Vec<_>>()
+            ),
+        );
+    }
     let example = json!({"version":1,"turn":turn,"route":{"sprint":active[0]["sprint"],"role":"DEV",
         "unit":null,"provider":"codex","model":"<a listed model>","effort":null}});
     let guidance = format!(
-        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists. Otherwise answer normally and never emit this object.\nActive sprints: {}\nListed models: {}\n",
+        "\nSprint seats. You manage these active sprints. Only when the operator's current message asks you to change which model runs a seat (PLN, DEV or REV, or one DEV unit), reply with exactly this one JSON object and nothing else:\n{example}\nIt applies from that seat's next step for the rest of the sprint. The operator's own picks come first. Use only a model and effort from the lists; an OpenCode model takes only a DEV seat, with effort null. Otherwise answer normally and never emit this object.\nActive sprints: {}\nListed models: {}\n",
         json!(active),
         Value::Object(lists)
     );
@@ -163,8 +179,6 @@ impl Offer {
             model: Some(route.model),
             effort: route.effort.filter(|e| !e.is_empty() && e != "default"),
         };
-        // The live list, as the operator's own pickers use it.
-        listed(app, &self.login, &lead).await.map_err(|e| e.1)?;
         let mut tx = app.db.begin().await.map_err(|_| UNAVAILABLE.to_owned())?;
         // The sprint must be this operator's, in this planner's project,
         // still active, and have that seat.
@@ -201,6 +215,10 @@ impl Offer {
         {
             return Err(format!("Sprint #{} has no unit {unit}.", route.sprint));
         }
+        // The live list, as the operator's own pickers use it.
+        listed(app, &self.login, id, &route.role, &lead)
+            .await
+            .map_err(|e| e.1)?;
         sqlx::query(
             "INSERT INTO route_overrides(run_id,role,unit,provider,model,effort,set_by,set_by_run)
              VALUES($1,$2,$3,$4,$5,$6,'planner',$7)",

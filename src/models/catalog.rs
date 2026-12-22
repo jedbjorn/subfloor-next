@@ -542,11 +542,15 @@ pub(super) async fn read(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
 ) -> Api {
-    let (claude, codex) = tokio::join!(
+    let (claude, codex, opencode) = tokio::join!(
         listing(&app, &login, "claude", false),
-        listing(&app, &login, "codex", false)
+        listing(&app, &login, "codex", false),
+        crate::connections::opencode(&app, &login)
     );
-    Ok(Json(json!({"now":now(),"claude":claude,"codex":codex})))
+    // OpenCode's list is the vault's, as Settings → Connections shows it.
+    Ok(Json(
+        json!({"now":now(),"claude":claude,"codex":codex,"opencode":opencode}),
+    ))
 }
 
 #[derive(Deserialize)]

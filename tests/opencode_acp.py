@@ -800,6 +800,10 @@ while True:
                                           "from calculator import add\nassert add(1,2)==3\n")
             answer = "Added a regression test."
         else:
+            if "stopped at a usage limit" in prompt and "LIMIT_DEV_" in prompt:
+                # Took over a step another lead began: its edits are on disk.
+                assert Path("partial.txt").read_text() == "before the limit\n"
+                Path("continued.txt").write_text("continued on opencode\n")
             Path("calculator.py").write_text("def add(a, b):\n    return a + b\n")
             answer = "Changed calculator.py."
     elif "probe the sandbox network" in request:

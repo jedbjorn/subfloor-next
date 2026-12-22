@@ -565,7 +565,7 @@ impl Sprint<'_> {
             fallback,
         });
         let (lead, reason) = self.route(job, "REV", None, primary, policy).await?;
-        select(self.app, job, "review", lead.clone()).await?;
+        select(self, job, "review", lead.clone()).await?;
         self.plan.rounds[attempt].reviewer = Some(lead);
         self.plan.rounds[attempt].route_reason = reason;
         Ok(())
@@ -722,7 +722,7 @@ Host dev evidence: {evidence}
             None,
         )
         .await?;
-        select(self.app, job, kind, lead.clone()).await?;
+        select(self, job, kind, lead.clone()).await?;
         // A repair resumed after a limit or a switch keeps its edits on disk.
         let carried = self.carry.as_ref().is_some_and(|p| p.at.step == "repair");
         if !carried {
@@ -799,7 +799,7 @@ Host dev evidence: {evidence}
         };
         if lead != current {
             let kind = job.kind.clone();
-            select(self.app, job, &kind, lead.clone()).await?;
+            select(self, job, &kind, lead.clone()).await?;
             // Another provider cannot resume this session: start it fresh
             // from the conversation, as a work unit would.
             let research = crate::research::tool::offered(job).is_some();
@@ -1132,19 +1132,43 @@ Host dev evidence: {evidence}
     }
 }
 
-async fn select(app: &App, job: &mut Job, kind: &str, lead: Lead) -> Result<()> {
+async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> Result<()> {
+    let (app, run, login) = (sprint.app, sprint.id, sprint.login);
     if lead.provider == "opencode" {
-        // Only the original DEV can return for a repair. OpenCode has no
-        // authentication probe, so recheck the selected profile and model.
+        // OpenCode runs read-only here only for Ask, so it takes editing
+        // steps alone. It has no authentication probe: recheck the profile
+        // and model against the vault.
         ensure!(
-            job.opencode.is_some() && matches!(kind, "build" | "sprint"),
-            "OpenCode cannot perform independent review or planning."
+            matches!(kind, "build" | "sprint") && lead.effort.is_none(),
+            limits::OPENCODE_READ_ONLY
         );
+        if job.opencode.is_none() {
+            // A switch to OpenCode mid-run: open its launch now, as a run
+            // that started on it would have, for the server owner only.
+            let project = sqlx::query_scalar::<_, Uuid>(
+                "SELECT c.project_id FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
+            )
+            .bind(run)
+            .fetch_one(&app.db)
+            .await?;
+            job.opencode = Some(
+                crate::runner::opencode::Launch::new(
+                    &app.cfg,
+                    login,
+                    Some(project),
+                    lead.model.as_deref(),
+                    crate::runner::ceiling(job.timeout),
+                )
+                .await?,
+            );
+        }
         job.opencode
             .as_ref()
-            .context("OpenCode cannot perform independent review or planning.")?
+            .context(limits::OPENCODE_READ_ONLY)?
             .check_model(lead.model.as_deref())
             .await?;
+        // Codex's background job tools never go to another lead.
+        job.background = None;
     } else {
         ensure!(
             connections::provider_status(app, &lead.provider, job.profile.as_deref()).await

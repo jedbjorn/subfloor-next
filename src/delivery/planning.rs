@@ -112,7 +112,7 @@ impl Sprint<'_> {
             fallback,
         });
         let (lead, reason) = self.route(job, "PLN", None, primary, policy).await?;
-        select(self.app, job, "review", lead.clone()).await?;
+        select(self, job, "review", lead.clone()).await?;
         Ok((lead, reason))
     }
 
