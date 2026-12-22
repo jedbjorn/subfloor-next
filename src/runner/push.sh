@@ -2,9 +2,11 @@
 # child. The binary patch arrives on stdin and the token on descriptor 3. The
 # host supplies two full Git IDs, UTC seconds, a checked sf/ branch, the
 # remote URL, its protocol, the commit message, what to do, the parent of the
-# new commit (the base, or an ancestor GitHub already has) and the commit the
-# secret check read. The project's own Git config, hooks and includes are
-# never read: only its objects, read-only.
+# new commit (the base, an ancestor GitHub already has or this branch's last
+# commit), the commit the secret check read, and then this branch's earlier
+# commits whole, oldest first: they exist only here and on GitHub. The
+# project's own Git config, hooks and includes are never read: only its
+# objects, read-only.
 #
 # `check` and `tips` send nothing: they print every commit the push would
 # send, whole, for the host's secret check (src/github/boundary.rs). `push`
@@ -19,6 +21,7 @@ message=$7
 mode=$8
 parent=$9
 expect=${10}
+shift 10
 case ${#base} in
     40) format=sha1 ;;
     64) format=sha256 ;;
@@ -57,6 +60,11 @@ rebuild() {
         test "$(GIT_INDEX_FILE=/work/index git write-tree)" = "$tree"
 }
 rebuild || exit 10
+# Made again from the same bytes, so with the same IDs. One that came out
+# otherwise is not the parent the next commit names, and that one fails.
+for earlier in "$@"; do
+    printf '%s\n' "$earlier" | git hash-object -t commit -w --stdin >/dev/null || exit 10
+done
 commit=$(printf '%s\n' "$message" | git commit-tree "$tree" -p "$parent" --no-gpg-sign -F -) || exit 10
 test "$mode" != push || test "$commit" = "$expect" || exit 10
 printf '%s\n' "$commit"

@@ -37,6 +37,11 @@ const FOLLOW_TRIES: i32 = 8;
 const TICK: f64 = 30.0;
 
 static WAKE: Notify = Notify::const_new();
+/// A pull request's approval was recorded: look at its grants now.
+pub(super) fn wake() {
+    WAKE.notify_one();
+}
+
 static PASSES: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 
@@ -76,6 +81,8 @@ pub(crate) enum Wait {
     Authority,
     ApprovalChanged,
     Refused,
+    /// REV has not approved what is at the head.
+    Review,
 }
 
 impl Wait {
@@ -95,6 +102,7 @@ impl Wait {
             Wait::Authority => "authority",
             Wait::ApprovalChanged => "approval_changed",
             Wait::Refused => "refused",
+            Wait::Review => "review",
         }
     }
 
@@ -560,17 +568,19 @@ pub(crate) async fn launch_grant(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
-    follow_checkout: bool,
+    follow_checkout: Option<bool>,
+    draft_prs: Option<bool>,
 }
 
-/// Whether a merge fast-forwards a clean checkout on the default branch.
+/// Whether a merge fast-forwards a clean checkout on the default branch, and
+/// whether a candidate's draft PR opens before review.
 pub(crate) async fn settings(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
 ) -> Api {
     Ok(Json(sqlx::query_scalar(
-        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'can_edit',m.role='admin',
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'can_edit',m.role='admin',
             'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''))
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
     )
@@ -587,12 +597,14 @@ pub(crate) async fn configure(
     Json(input): Json<Settings>,
 ) -> Api {
     let done = sqlx::query(
-        "UPDATE projects p SET follow_checkout=$3 FROM members m
+        "UPDATE projects p SET follow_checkout=coalesce($3,p.follow_checkout),
+            draft_prs=coalesce($4,p.draft_prs) FROM members m
          WHERE p.id=$1 AND m.project_id=p.id AND m.login=$2 AND m.role='admin'",
     )
     .bind(project)
     .bind(&login)
     .bind(input.follow_checkout)
+    .bind(input.draft_prs)
     .execute(&app.db)
     .await?;
     if done.rows_affected() == 0 {
@@ -620,6 +632,7 @@ struct Row {
     ci: String,
     owner: String,
     approved: bool,
+    in_review: bool,
     merge_state: Option<String>,
     merge_grant: Option<Uuid>,
 }
@@ -632,6 +645,7 @@ async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
             coalesce(git_handoff(r,p.project_id,true) AND r.delivery#>>'{rounds,-1,tree}'=p.approved_tree
                 AND EXISTS(SELECT FROM members o WHERE o.project_id=p.project_id AND o.login=c.owner_login),
                 false) AS approved,
+            p.approved_tree IS NULL OR r.status IN ('queued','running') AS in_review,
             m.state AS merge_state,m.grant_id AS merge_grant
          FROM pull_requests p JOIN runs r ON r.id=p.run_id
          JOIN conversations c ON c.id=r.conversation_id
@@ -880,7 +894,12 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     }
     let Some(approved) = row.approved_tree.as_deref().filter(|_| row.approved) else {
         forget(&app.db, &row).await?;
-        return Ok(wait(app, &row, Some(Wait::ApprovalChanged), None).await?);
+        let why = if row.in_review {
+            Wait::Review
+        } else {
+            Wait::ApprovalChanged
+        };
+        return Ok(wait(app, &row, Some(why), None).await?);
     };
     // Exactly the reviewed commit: the head the host pushed, whose tree is
     // the approved tree, as GitHub reports it.

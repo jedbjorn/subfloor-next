@@ -3,6 +3,7 @@
 //! (`steps`, driven by `crate::conductor`): a step cut off by a restart runs
 //! again from the worktree, and a step whose results are recorded never does.
 mod bot_pr;
+pub(crate) mod ci;
 pub(crate) mod escalation;
 pub(crate) mod limits;
 mod planning;
@@ -114,6 +115,9 @@ struct Round {
     verification: String,
     reviewer: Option<Lead>,
     route_reason: Option<String>,
+    /// The checks that failed on GitHub for this tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ci: Option<ci::Ci>,
     #[serde(flatten)]
     assessment: Option<Assessment>,
 }
@@ -323,6 +327,8 @@ pub(crate) struct Sprint<'a> {
     pub opening: bool,
     /// The dev target as the opening step found it.
     pub probe: Option<Value>,
+    /// The failing GitHub checks this step's model is shown.
+    pub failing: Option<crate::github::draft::Failing>,
 }
 
 // Lock the relevant grants and target through final publication. On polling,
@@ -553,6 +559,10 @@ impl Sprint<'_> {
             )
             .await?;
         }
+        if status == "verified" {
+            // The draft pull request is marked reviewed next.
+            crate::github::draft::again(&mut *tx, self.id).await?;
+        }
         if status == "verified" && candidate.verified {
             // A binary patch may be abbreviated in the model's copy. Bind
             // the complete cumulative patch and receipts in the same commit.
@@ -568,6 +578,7 @@ impl Sprint<'_> {
             }
         }
         tx.commit().await?;
+        crate::github::draft::wake();
         Ok(())
     }
 
@@ -899,11 +910,16 @@ impl Sprint<'_> {
         let (lead, reason) = self
             .route(job, "DEV", None, &dev, self.dev_policy.clone())
             .await?;
+        let checks = self.checks_for_repair(attempt).await;
         self.plan.repairer = Some(lead.clone());
         self.plan.repair_route_reason = reason.clone();
         self.save(
             "repair",
-            &format!("DEV is addressing the round {} findings", attempt + 1),
+            &if self.plan.red(attempt) {
+                "DEV is repairing the checks that failed on GitHub".to_owned()
+            } else {
+                format!("DEV is addressing the round {} findings", attempt + 1)
+            },
             None,
         )
         .await?;
@@ -916,7 +932,7 @@ impl Sprint<'_> {
 {chat}{interactive}{question}
 Agreed requirements: {scope}
 Major findings: {findings}
-Host dev evidence: {evidence}
+{checks}Host dev evidence: {evidence}
 "#,
             scope = self.scope().await?,
             guidance = include_str!("delivery/developer.md"),

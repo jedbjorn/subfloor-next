@@ -1,4 +1,4 @@
-//! Push one approved tree to a new `sf/` branch from a sandboxed child, like
+//! Push one tree to an `sf/` branch from a sandboxed child, like
 //! the bundle export: a scratch bare repository borrows the project's objects
 //! read-only, so the project's config, hooks and includes are never read.
 //! The child alone has the network, pushes one commit to `refs/heads/sf/*`
@@ -95,12 +95,24 @@ pub(crate) enum Failure {
 impl Failure {
     pub(crate) fn message(&self, branch: &str) -> String {
         match self {
-            Failure::Rebuild => "Couldn't rebuild the approved tree from the project's own Git objects. Use the bundle or patch below.".into(),
+            Failure::Rebuild => "Couldn't rebuild the change from the project's own Git objects. Use the bundle or patch below.".into(),
             Failure::Exists => format!("{branch} already exists on GitHub with other commits. Delete that branch on GitHub, then try again."),
             Failure::Refused => "GitHub refused the branch. Check the repository's rules for sf/ branches.".into(),
             Failure::Push => "Couldn't push to GitHub. Check the server's GitHub sign-in or the project's GitHub token, and its network.".into(),
             Failure::Unchecked => "Couldn't check all of this push for secrets. Nothing was sent. Try again shortly.".into(),
             Failure::Large(name) => format!("{name} is over 100 MB. GitHub doesn't take files that large. Nothing was sent."),
+        }
+    }
+
+    /// The same in the few words a run shows while its work goes on.
+    pub(crate) fn note(&self) -> &'static str {
+        match self {
+            Failure::Rebuild => "couldn't rebuild the change",
+            Failure::Exists => "its branch has other commits",
+            Failure::Refused => "GitHub refused the branch",
+            Failure::Push => "the push failed",
+            Failure::Unchecked => "the secret check didn't finish",
+            Failure::Large(_) => "a file is over 100 MB",
         }
     }
 }
@@ -261,14 +273,23 @@ pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
     cmd
 }
 
-/// One commit to send: the approved tree on `parent`, which is the approved
-/// base or an earlier commit GitHub already has.
+/// A commit as Git stores it. Every commit the host makes is this function of
+/// its tree, parent, time and message, so it can be made again anywhere.
+pub(crate) fn raw_commit(tree: &str, parent: &str, when: i64, message: &str) -> String {
+    let who = format!("Subfloor Next <noreply@subfloor.invalid> {when} +0000");
+    format!("tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\n{message}")
+}
+
+/// One commit to send: the tree on `parent`, which is the base, an earlier
+/// commit GitHub already has, or the last commit in `earlier`.
 pub(crate) struct Send<'a> {
     pub approved: Approved<'a>,
     pub repository: &'a str,
     pub branch: &'a str,
     pub message: &'a str,
     pub parent: &'a str,
+    /// This branch's earlier commits (`raw_commit`), oldest first.
+    pub earlier: &'a [String],
 }
 
 /// What the check read.
@@ -339,7 +360,8 @@ impl Send<'_> {
             mode,
             self.parent,
             expect,
-        ]);
+        ])
+        .args(self.earlier);
         Ok(cmd)
     }
 

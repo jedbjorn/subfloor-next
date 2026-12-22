@@ -129,6 +129,8 @@ def exercise(h, project, fresh):
     git_push.git("-C", str(h.repo), "remote", "add", "origin", "https://github.com/example/calculator.git")
     git_push.expect(h, (root / "gh-login-token").read_text())
     policy("off")
+    # This suite opens its PRs by hand and scripts what CI says; draft_pr.py has the rest.
+    request(path + "/merge-settings", {"draft_prs": False})
     counter = root / "pull-counter"
     number = int(counter.read_text()) + 1 if counter.exists() else 7
 

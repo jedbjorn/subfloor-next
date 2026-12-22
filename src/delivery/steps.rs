@@ -176,9 +176,7 @@ impl Plan {
             return Some(Next::Review(attempt));
         };
         match self.after(assessment.verdict, attempt, &round.tree) {
-            After::Conclude if self.conclusion.is_none() && self.liberty_due() => {
-                Some(Next::Liberties)
-            }
+            After::Conclude if self.liberty_due() => Some(Next::Liberties),
             After::Conclude if self.conclusion.is_none() => Some(Next::Conclude),
             After::Repair => Some(Next::Repair(attempt)),
             _ => Some(Next::Settle),
@@ -203,6 +201,14 @@ impl Plan {
 
     fn after(&self, verdict: Verdict, attempt: usize, tree: &str) -> After {
         match verdict {
+            // Approved, but a check on GitHub failed that REV has not judged.
+            Verdict::Approved if self.red(attempt) => {
+                if self.escalation_due(attempt) {
+                    After::Escalate
+                } else {
+                    After::Repair
+                }
+            }
             Verdict::Approved if self.planner.is_some() => After::Conclude,
             Verdict::Approved => After::End(
                 "approved",
@@ -412,6 +418,9 @@ impl Sprint<'_> {
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 runner::confirm_delivery(job, &saved).await?;
+                if self.checks_first().await? {
+                    return Ok(());
+                }
                 self.conclude(job, &saved, stop).await
             }
             Next::Liberties => {
@@ -545,6 +554,7 @@ impl Sprint<'_> {
             verification: String::new(),
             reviewer: None,
             route_reason: None,
+            ci: None,
             assessment: None,
         });
         if candidate.question.is_some() {
@@ -733,6 +743,11 @@ impl Sprint<'_> {
         attempt: usize,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<()> {
+        // Checked and going to REV: CI starts on it at the same time. Nothing
+        // here waits for GitHub or fails with it.
+        if let Err(e) = crate::github::draft::again(&self.app.db, self.id).await {
+            eprintln!("Draft pull request of {} not queued: {e}", self.id);
+        }
         let mut candidate = self.saved_candidate(attempt).await?;
         if self.restarted || self.carry.is_some() {
             runner::confirm_delivery(job, &candidate).await?;
@@ -744,6 +759,7 @@ impl Sprint<'_> {
         }
         let assessment = self.review(job, &candidate, attempt, stop).await?;
         let verdict = assessment.verdict;
+        self.weigh_checks(attempt, verdict).await;
         self.assess(job, &candidate, attempt, assessment).await?;
         self.verdict(job, &candidate, attempt, verdict).await
     }
@@ -756,6 +772,21 @@ impl Sprint<'_> {
         verdict: Verdict,
     ) -> Result<()> {
         match self.plan.after(verdict, attempt, &candidate.tree) {
+            // A repair after the conclusion: what PLN published stays.
+            After::Conclude if self.plan.conclusion.is_some() && self.plan.liberty_due() => {
+                self.save("review", "REV approved the repair.", None).await
+            }
+            After::Conclude if self.plan.conclusion.is_some() => {
+                self.finish(
+                    job,
+                    candidate,
+                    "concluded",
+                    "verified",
+                    "REV approved the repair. The sprint's conclusion stands.",
+                    None,
+                )
+                .await
+            }
             After::Conclude => {
                 self.save("concluding", "REV approved. Preparing PLN closeout.", None)
                     .await
@@ -1015,5 +1046,53 @@ mod tests {
             "rounds":[round("passed", Some("changes_requested"))],
             "escalations":[{"round":1,"objections":"x","rewrite":false,"choice":"go","auto":true}]}));
         assert_eq!(auto.next(), Some(Next::Repair(0)));
+    }
+    #[test]
+    fn a_red_check_repairs_an_approved_round_until_someone_judges_it() {
+        let red = |judged: bool| {
+            let mut round = round("passed", Some("approved"));
+            round["ci"] = json!({"failing":["test"],"judged":judged});
+            round
+        };
+        // Approved, but red: DEV repairs it as it would a finding.
+        assert_eq!(
+            plan(json!({"rounds":[red(false)]})).next(),
+            Some(Next::Repair(0))
+        );
+        // REV approved knowing it: final.
+        assert_eq!(
+            plan(json!({"rounds":[red(true)]})).next(),
+            Some(Next::Settle)
+        );
+        // Without automatic repair the approval ends the work.
+        assert_eq!(
+            plan(json!({"repairs":0,"rounds":[red(false)]})).next(),
+            Some(Next::Settle)
+        );
+        // The same rounds count: at the check-in the person is asked.
+        let due = plan(json!({"review_rounds":1,"rounds":[red(false)]}));
+        assert_eq!(due.next(), Some(Next::Settle));
+        assert!(matches!(
+            due.after(Verdict::Approved, 0, "t"),
+            After::Escalate
+        ));
+        assert_eq!(due.open_points(0), "failing on GitHub: test");
+        // A go from an earlier round does not answer for this one.
+        let reopened = plan(json!({"stage":"resuming",
+            "rounds":[round("passed", Some("changes_requested")),red(false)],
+            "escalations":[{"round":1,"objections":"x","rewrite":false,"choice":"go"}]}));
+        assert_eq!(reopened.next(), Some(Next::Repair(1)));
+        // "Stop" keeps an approved result.
+        let mut kept = plan(json!({"stage":"resuming","rounds":[red(false)]}));
+        assert!(kept.accept_checks());
+        assert_eq!(kept.next(), Some(Next::Settle));
+        // A concluded sprint repairs, then settles without concluding again.
+        let planner = json!({"provider":"claude","model":null,"effort":null});
+        let spec = json!({"planner":planner,"route_reason":null,
+            "tree":"t","feasible":true,"spec":"s","reason":"r"});
+        let sprint = plan(json!({"planner":planner,"plan":spec,"rounds":[red(false)]}));
+        assert_eq!(sprint.next(), Some(Next::Repair(0)));
+        let sprint = plan(json!({"planner":planner,"plan":spec,"rounds":[red(true)]}));
+        assert_eq!(sprint.next(), Some(Next::Conclude));
     }
 }

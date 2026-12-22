@@ -173,7 +173,8 @@
                     </small>
                   {/if}
                 {/if}
-                {#if item.git_handoff}<PRChip runId={item.id}/><MergeChip runId={item.id}/>{/if}
+                {#if delivery}<PRChip runId={item.id}/>{/if}
+                {#if item.git_handoff}<MergeChip runId={item.id}/>{/if}
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}

@@ -31,7 +31,7 @@
 <div class="merge" aria-label="Merge">
   <p class="row wrap facts">
     <a href={url} target="_blank" rel="noopener noreferrer">PR #{watch.number}<ExternalLink size={13}/></a>
-    {#if watch.state === 'open'}<span class="dim">· {watch.draft ? 'Draft' : 'Ready for review'} · </span>{:else}<span class="dim">· </span>{/if}<code>{branch}</code>
+    {#if watch.state === 'open'}<span class="dim">· {watch.draft ? 'Draft' : 'Ready for review'}{watch.reviewed ? '' : ' · Not reviewed'} · </span>{:else}<span class="dim">· </span>{/if}<code>{branch}</code>
     {#if dev}<span class="sep">·</span>{@render part(dev)}{/if}
     <span class="sep">·</span>{@render part(ci)}
     {#if rounds}<span class="sep">·</span><span>REV round {rounds}</span>{/if}

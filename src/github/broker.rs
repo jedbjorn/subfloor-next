@@ -52,10 +52,8 @@ pub(crate) enum Read<'a> {
     /// itself. Never a listing of other PRs.
     PullByHead(&'a str),
     /// One check run's output (title, summary, text). For CI repairs.
-    #[cfg_attr(not(test), allow(dead_code))]
     CheckRun(i64),
     /// One check run's annotations, first page only. For CI repairs.
-    #[cfg_attr(not(test), allow(dead_code))]
     Annotations(i64),
 }
 
@@ -70,7 +68,6 @@ pub(crate) enum Write<'a> {
         body: &'a str,
     },
     /// Replace the body of a PR the host opened.
-    #[cfg_attr(not(test), allow(dead_code))]
     UpdatePull { number: i32, body: &'a str },
     /// Mark a draft PR ready for review: one fixed GraphQL mutation on the
     /// node ID GitHub gave for that PR. Nothing else goes to GraphQL.
@@ -413,7 +410,6 @@ impl Repository<'_> {
 
     /// The last 32 KiB of one Actions job log as text, read whole and cut
     /// on the host. For CI repairs; the caller scrubs and labels it.
-    #[allow(dead_code)] // Attached by the CI repair slice.
     pub(crate) async fn job_log_tail(&self, job: i64) -> Result<String> {
         ensure!(job > 0);
         let route = self.route(&format!("actions/jobs/{job}/logs"));

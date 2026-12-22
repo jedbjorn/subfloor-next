@@ -151,7 +151,16 @@ def host_pull(root, method, route):
     file:// stand-in for GitHub holds the branches, pulls.json the PRs."""
     pulls = root / "pulls.json"
     remote = root / "remote" / f"{REPO}.git"
+    if (root / "github-down").exists():
+        print("error connecting to api.github.com", file=sys.stderr)
+        sys.exit(1)
     listed = json.loads(pulls.read_text()) if pulls.exists() else []
+    for pull in listed:
+        # A PR's head is its branch: a later push moves it.
+        tip = subprocess.run(["git", "--git-dir", str(remote), "rev-parse", "--verify", "-q",
+                              "refs/heads/" + pull["head"]["ref"]], capture_output=True, text=True)
+        if pull["state"] == "open" and tip.returncode == 0:
+            pull["head"]["sha"] = tip.stdout.strip()
     if route == f"/repos/{REPO}":
         assert method == "GET"
         data = {"id": 1, "full_name": REPO, "url": f"https://api.github.com/repos/{REPO}",
@@ -159,6 +168,14 @@ def host_pull(root, method, route):
         print("HTTP/2.0 200 OK\r\n")
         print(json.dumps(data))
         return True
+
+    def hold(when):
+        # Never answers, for a server that stops around opening the PR.
+        if (root / ("pull-hold-" + when)).exists():
+            (root / "pull-held").touch()
+            while True:
+                time.sleep(.02)
+
     head = f"/repos/{REPO}/pulls?head=example:"
     if route.startswith(head):
         assert method == "GET"
@@ -177,6 +194,7 @@ def host_pull(root, method, route):
             print("HTTP/2.0 422 Unprocessable Entity\r\n")
             print(json.dumps({"message": "Validation Failed"}))
             sys.exit(1)
+        hold("before")
         counter = root / "pull-counter"
         number = int(counter.read_text()) + 1 if counter.exists() else 7
         counter.write_text(str(number))
@@ -189,10 +207,25 @@ def host_pull(root, method, route):
                 "head": {"ref": body["head"], "sha": found.stdout.strip(), "repo": repo},
                 "base": {"ref": "main", "sha": main, "repo": repo}}
         pulls.write_text(json.dumps(listed + [pull]))
+        hold("after")
         print("HTTP/2.0 201 Created\r\n")
         print(json.dumps(pull))
         return True
+    if method == "PATCH":
+        found = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
+        body = json.loads(sys.stdin.read())
+        assert found and set(body) == {"body"}, (route, body)
+        with (root / "watch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            stored = json.loads(pulls.read_text())
+            pull = next(p for p in stored if str(p["number"]) == found.group(1))
+            pull["body"] = body["body"]
+            pulls.write_text(json.dumps(stored))
+        answer(200, {}, pull)
+        return True
     if merging(root, method, route, listed, pulls, remote):
+        return True
+    if (root / "ci.json").exists() and scripted_ci(root, method, route, listed, remote):
         return True
     number = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
     commit = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?"
@@ -251,7 +284,9 @@ def merging(root, method, route, listed, pulls, remote):
             pull = next(p for p in listed if str(p["number"]) == found.group(1))
             script = root / "watch.json"
             plan = json.loads(script.read_text()) if script.exists() else {}
-            head = plan.get(found.group(1), {}).get("head") or pull["head"]["sha"]
+            tip = git("rev-parse", "--verify", "-q", "refs/heads/" + pull["head"]["ref"]).stdout.strip()
+            head = plan.get(found.group(1), {}).get("head") or tip or pull["head"]["sha"]
+            pull["head"]["sha"] = head
             with (root / "merge-calls.log").open("a") as out:
                 print(json.dumps({"number": pull["number"], "sha": body["sha"], "title": body["commit_title"]}),
                       file=out)
@@ -306,6 +341,52 @@ def merging(root, method, route, listed, pulls, remote):
         url = f"https://api.github.com/repos/{REPO}/commits/{found.group(1)}"
         answer(200, {}, {"sha": found.group(1), "url": url, "commit": {"tree": {"sha": tree}, "message": "x"},
                          "parents": [{"sha": p} for p in parents]})
+        return True
+    return False
+
+
+def scripted_ci(root, method, route, listed, remote):
+    """CI by commit (draft_pr.py). ci.json gives check runs per commit, or by
+    how many of the host's commits are on the base ("rounds", "0" the base
+    itself), and the job logs by check name. No checks are listed for a
+    commit it does not name."""
+    assert method == "GET", route
+    config = json.loads((root / "ci.json").read_text())
+
+    def checks(sha):
+        if sha in config.get("commits", {}):
+            return config["commits"][sha]
+        names = subprocess.run(["git", "--git-dir", str(remote), "log", "--first-parent", "--format=%an", sha],
+                               capture_output=True, text=True).stdout.splitlines()
+        own = next((i for i, name in enumerate(names) if name != "Subfloor Next"), len(names))
+        return config.get("rounds", {}).get(str(own), [])
+
+    url = f"https://api.github.com/repos/{REPO}/"
+    found = re.fullmatch(rf"/repos/{REPO}/pulls/(\d+)", route)
+    if found:
+        pull = next(p for p in listed if str(p["number"]) == found.group(1))
+        answer(200, {}, {"merged": False, "mergeable_state": "clean", **pull})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/commits/([0-9a-f]{{40}})/(check-runs|statuses)\?.*", route)
+    if found:
+        sha = found.group(1)
+        if found.group(2) == "statuses":
+            answer(200, {}, [])
+            return True
+        runs = [{"id": 500 + i, "name": c["name"], "head_sha": sha,
+                 "app": {"id": TESTS["issuer"], "slug": c.get("app", "github-actions")},
+                 "url": url + f"check-runs/{500 + i}", "status": c["status"], "conclusion": c["conclusion"]}
+                for i, c in enumerate(checks(sha))]
+        answer(200, {}, {"total_count": len(runs), "check_runs": runs})
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/actions/jobs/(\d+)/logs", route)
+    if found:
+        sys.stdout.write("HTTP/2.0 200 OK\r\nContent-Type: text/plain\r\n\r\n" + config["log"])
+        return True
+    found = re.fullmatch(rf"/repos/{REPO}/check-runs/(\d+)(/annotations\?per_page=100)?", route)
+    if found:
+        answer(200, {}, [{"path": "src/add.ts", "start_line": 4, "message": "unused name"}] if found.group(2) else
+               {"id": int(found.group(1)), "output": {"title": "1 problem", "summary": config["log"], "text": None}})
         return True
     return False
 
@@ -377,7 +458,7 @@ def respond(listed, number, commit, step, pull):
                 "merged_at": "2026-12-22T10:00:00Z" if merged else None,
                 "draft": False if merged else step.get("draft", pull["draft"]), "mergeable_state": step.get("mergeable", "unknown"),
                 "head": {**pull["head"], "sha": head}, "title": step.get("title", "PRIVATE_TITLE"),
-                "body": "PRIVATE_BODY"}
+                "body": pull["body"]}
         answer(200, {}, data)
         return
     head, kind = commit.group(1), commit.group(2)

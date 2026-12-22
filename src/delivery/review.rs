@@ -252,7 +252,7 @@ Assess each agreed requirement against the changes from base {base}, the code in
 {drive_guidance}{unit_guidance}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
-Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
+{checks}Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
 {{"tree":"{tree}","verdict":"…","evidence":"…","gaps":"…"{fields}}}"#,
             drive_guidance = if round.drive.as_ref().is_some_and(|drive| !drive.passed) {
                 "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings.\n"
@@ -287,7 +287,8 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
                     super::escalation::AGAIN_AFTER
                 )
             },
-            evidence = self.evidence(job, candidate, round)
+            evidence = self.evidence(job, candidate, round),
+            checks = self.checks_for_review()
         ))
     }
 
@@ -308,6 +309,7 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
         // Capacity and login status may change during verification. Apply
         // the captured policy again for every actual review, including fixes.
         self.select_reviewer(job, attempt).await?;
+        self.show_checks(attempt).await;
         job.prompt = self.review_prompt(job, candidate, inline.as_deref(), &scope)?;
         self.save(
             "review",

@@ -9,6 +9,8 @@ const GAP = 5_000
 
 class PullRequests {
   byRun = $state.raw<Record<string, PullWatch>>({})
+  /** Why a run's draft PR is not on GitHub yet, in one short line. */
+  notes = $state.raw<Record<string, string>>({})
   private project?: string
   private last = 0
   private request?: AbortController
@@ -20,6 +22,7 @@ class PullRequests {
     if (project !== this.project) {
       this.project = project
       this.byRun = {}
+      this.notes = {}
       this.last = 0
     }
     const wait = this.last + GAP - Date.now()
@@ -30,8 +33,12 @@ class PullRequests {
     this.last = Date.now()
     this.request?.abort()
     const request = this.request = new AbortController()
-    api<{ pull_requests: Record<string, PullWatch> }>('/projects/' + project + '/pull-requests', undefined, request.signal)
-      .then(result => { if (!request.signal.aborted && this.project === project) this.byRun = result.pull_requests })
+    api<{ pull_requests: Record<string, PullWatch>; notes: Record<string, string> }>('/projects/' + project + '/pull-requests', undefined, request.signal)
+      .then(result => {
+        if (request.signal.aborted || this.project !== project) return
+        this.byRun = result.pull_requests
+        this.notes = result.notes
+      })
       .catch(() => {})
   }
 

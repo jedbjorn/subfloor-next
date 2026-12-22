@@ -51,8 +51,8 @@
     {#if run.diff}
       <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>
     {/if}
+    {#if run.delivery}<PRChip runId={run.id}/>{/if}
     {#if approved}
-      <PRChip runId={run.id}/>
       <MergeChip runId={run.id}/>
       <MergeAction runId={run.id} compact/>
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>

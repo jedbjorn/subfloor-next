@@ -7,6 +7,7 @@ mod checks;
 mod compare;
 mod credential;
 pub(crate) mod dependabot;
+pub(crate) mod draft;
 mod maintenance;
 pub(crate) mod merge;
 mod open;

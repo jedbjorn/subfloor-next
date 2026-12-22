@@ -131,6 +131,8 @@ def exercise(h, project, other):
         return request(settings, {**request(settings), "repository": REPO, "ci": mode, "required": required})
 
     policy("required", TESTS, LINT)
+    # The PR here is the person's own; draft_pr.py has the server's.
+    request(f"projects/{project['id']}/merge-settings", {"draft_prs": False})
     run = dev.approve(h, project)
     commit = dev.integrate(h, project, run)
     api = dev.endpoint(run)

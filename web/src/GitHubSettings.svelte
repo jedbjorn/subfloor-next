@@ -4,7 +4,8 @@
   import { workspace as ws } from './workspace.svelte'
   import type { GitHubSettings } from './github'
   import GitHubCI from './GitHubCI.svelte'
-  import { Button, Card, Field } from './lib/ui'
+  import { Button, Card, Checkbox, Field } from './lib/ui'
+  import { mergeSettings } from './mergeSettings.svelte'
   import { attention } from './attention.svelte'
   import { githubNotice } from './attention'
   import { clock } from './prWatch'
@@ -38,6 +39,22 @@
     return () => controller.abort()
   })
 
+  // The one switch for work REV has not approved yet.
+  $effect(() => {
+    settings?.revision
+    mergeSettings.load(ws.project!.id, true)
+  })
+  async function setDrafts(on: boolean) {
+    busy = true
+    error = notice = ''
+    try { Object.assign(mergeSettings, await api('/projects/' + ws.project!.id + '/merge-settings', { draft_prs: on })) }
+    catch (e) {
+      error = message(e)
+      mergeSettings.draft_prs = !on
+    }
+    finally { busy = false }
+  }
+
   async function bind(repo: string) {
     if (!settings?.can_bind || busy) return
     busy = true
@@ -64,6 +81,11 @@
       {#if unread}<p class="warn" role="status">{unread}</p>{/if}
       {#if settings.repository}
         <code>https://github.com/{settings.repository}</code>
+        {#if mergeSettings.github}
+          <Checkbox bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
+            onchange={e => setDrafts(e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
+          <p class="dim small">CI starts right away. The PR says “Not reviewed” until REV approves.</p>
+        {/if}
       {:else if settings.can_bind}
         <Field label="GitHub.com repository">
           <input bind:value={repository} placeholder="owner/repository"

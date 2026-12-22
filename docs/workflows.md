@@ -371,7 +371,7 @@ Example sprint-sample
 
 ## Take the reviewed change into Git
 
-1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. With GitHub connected, choose **Open pull request**: the server pushes one commit to a new `sf/` branch and opens a draft PR. Otherwise select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
+1. In **Review**, choose **Git handoff** for a reviewed Build or concluded sprint with an approved final change. With GitHub connected, the draft PR is usually there already: it opens when the work goes to review. If not, choose **Open pull request**. Otherwise select **Download bundle**. The private file contains one unsigned commit based on the original project commit. Later edits stay separate.
 2. In a trusted local copy of the repository, use the commands in the panel. Set the path to your actual download. Git verifies that this repository has the required base and creates a new local branch. It leaves your checked-out files in place. If the branch name already exists, choose another.
 3. Compare the tree and parent with the two recorded IDs. If your destination has moved on, verify the integrated result again on dev. Your usual process handles PRs, CI, merge and release.
 4. For a PR Subfloor opened, choose **Merge when ready** or type `merge #12` in the project's chat. It merges once REV's tree is the PR head, the checks allow it and GitHub agrees. The line under the PR says what it waits on. Afterwards a clean checkout on the default branch moves forward and the integration check runs by itself.
@@ -421,7 +421,7 @@ Checks U04 U07 U08 U11 W07
 ## Check a pull request and CI
 
 1. **Optional.** CI starts **Off**. A server owner can open **Settings → GitHub** locally and enter `owner/repo`. Review the access this gives every member before choosing **Connect repository**. GitHub reads use the server owner’s CLI account.
-2. Open **Review → Git handoff → Existing PR** for an approved change. Enter the number of the PR you, your tools or **Open pull request** created. Choose **Check PR**. Subfloor compares the PR head’s tree and parent with the reviewed tree and base, then checks that the PR stayed still.
+2. Open **Review → Git handoff → Existing PR** for an approved change. Enter the number of the PR you, your tools or Subfloor created. Choose **Check PR**. Subfloor compares the PR head’s tree and its place on the base with the reviewed tree and base, then checks that the PR stayed still.
 3. For CI, a project admin can switch to **Advisory** first and choose **Save project CI**. Check a PR. Under **Edit project CI → Required**, choose **Require** beside each needed result. Check the source and issuing app or creator. Save the settings and choose **Refresh PR**.
 4. Read the timestamp and any blockers. Required checks can prevent a ready handoff. Advisory checks remain visible. Refresh after changes. A matching snapshot grants no merge authority. Verify the merged result on dev.
 

@@ -116,12 +116,17 @@ pub(crate) async fn since(
     .await
 }
 
-/// The host pushed a new head to this pull request's branch (a repair or a
-/// base sync): read it soon, on the after-push schedule.
-#[allow(dead_code)] // Attached by the CI repair slice.
-pub(crate) async fn pushed(db: &PgPool, pull_request: Uuid, head: &str) -> sqlx::Result<()> {
+/// The host pushed a repair round to this pull request's branch: nothing is
+/// approved at the new head yet, and it is read on the after-push schedule.
+pub(crate) async fn pushed(
+    db: &PgPool,
+    pull_request: Uuid,
+    head: &str,
+    tree: &str,
+) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE pull_requests SET head_sha=$2,updated_at=now(),
+        "UPDATE pull_requests SET head_sha=$2,pushed_tree=$4,approved_tree=NULL,
+            observed_head=$2,head_seen_at=now(),updated_at=now(),
             next_poll_at=CASE WHEN state='open' AND failure_class IS DISTINCT FROM 'access_lost'
                 THEN now()+$3*interval '1 second' ELSE next_poll_at END
          WHERE id=$1",
@@ -129,6 +134,7 @@ pub(crate) async fn pushed(db: &PgPool, pull_request: Uuid, head: &str) -> sqlx:
     .bind(pull_request)
     .bind(head)
     .bind(secs(FIRST))
+    .bind(tree)
     .execute(db)
     .await?;
     WAKE.notify_one();
@@ -512,6 +518,20 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
         recorded.push(t);
     }
     let verdict = reading.checks.as_ref();
+    let red = verdict.filter(|v| v.state == "red");
+    if let Some(v) = red {
+        // News for the work itself: DEV repairs it (`delivery::ci`).
+        sqlx::query(
+            "UPDATE draft_pulls d SET next_at=now(),turn=d.turn+1 FROM pull_requests p
+             WHERE p.id=$1 AND d.run_id=p.run_id
+               AND (p.ci_state<>'red' OR p.ci_head IS DISTINCT FROM $2 OR p.ci_checks->'failing'<>$3)",
+        )
+        .bind(row.id)
+        .bind(&reading.head)
+        .bind(json!(v.failing))
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "UPDATE pull_requests SET state=$2,draft=$3,observed_head=$4,
             head_seen_at=CASE WHEN $5 THEN now() ELSE coalesce(head_seen_at,created_at) END,
@@ -535,6 +555,9 @@ async fn record(app: &App, row: &Row, reading: Reading) -> sqlx::Result<()> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    if red.is_some() {
+        super::draft::wake();
+    }
     if now.failure_class.is_some() {
         eprintln!(
             "GitHub watch: {}#{} reads again",
@@ -646,6 +669,7 @@ pub(crate) async fn hint(
 /// The watch state of one pull request as the API, CLI and panels show it.
 const VIEW: &str = "jsonb_build_object(
     'number',p.number,'state',p.state,'draft',p.draft,
+    'reviewed',p.approved_tree IS NOT NULL AND p.approved_tree=p.pushed_tree,
     'head',coalesce(p.observed_head,p.head_sha),
     'head_moved',coalesce(p.observed_head,p.head_sha)<>p.head_sha,
     'checks',p.ci_checks||jsonb_build_object('state',CASE
@@ -752,7 +776,8 @@ pub(crate) async fn project(
         .into_iter()
         .map(|(run, v)| (run.to_string(), v))
         .collect();
-    Ok(Json(json!({ "pull_requests": map })))
+    let notes = super::draft::notes(&app.db, project, &login).await?;
+    Ok(Json(json!({ "pull_requests": map, "notes": notes })))
 }
 
 /// Projects where the caller should hear that GitHub can't be read: access

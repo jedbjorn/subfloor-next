@@ -73,13 +73,22 @@ pub(crate) fn question(round: usize, objections: &str, rewrite: bool) -> String 
     text
 }
 
+/// The same check-in when REV approved and only checks on GitHub still fail.
+fn checks_question(round: usize, failing: &str) -> String {
+    let failing: String = failing.chars().take(200).collect();
+    format!(
+        "Round {round} was approved, but checks are still {failing}. Keep repairing, or stop and keep the approved result?"
+    )
+}
+
 impl Plan {
     /// The zero-based round to repair when the operator said keep going.
     pub(crate) fn resume_after(&self) -> Option<usize> {
         (self.stage == "resuming")
             .then(|| self.escalations.last())
             .flatten()
-            .filter(|e| e.choice.as_deref() == Some("go"))
+            // An older go is not about this round (`ci::reopen`).
+            .filter(|e| e.choice.as_deref() == Some("go") && e.round == self.rounds.len())
             .map(|e| e.round - 1)
     }
 
@@ -122,11 +131,7 @@ impl Sprint<'_> {
 
     pub(super) async fn escalate(&mut self, attempt: usize) -> Result<()> {
         let round = attempt + 1;
-        let objections = self.plan.rounds[attempt]
-            .assessment
-            .as_ref()
-            .map(Assessment::objections)
-            .unwrap_or_default();
+        let objections = self.plan.open_points(attempt);
         // Rewriting a spec means cancelling this work and planning again on
         // its feature. Offer it only where a planner can take the feature.
         let rewrite = round >= SPEC_ROUNDS
@@ -159,7 +164,11 @@ impl Sprint<'_> {
                 )
                 .await;
         }
-        let text = question(round, &objections, rewrite);
+        let text = if self.plan.red(attempt) {
+            checks_question(round, &objections)
+        } else {
+            question(round, &objections, rewrite)
+        };
         self.plan.escalations.push(Escalation {
             round,
             objections,
@@ -232,6 +241,7 @@ pub(crate) async fn answer(
     }
     let round = open.round;
     let objections = open.objections.clone();
+    let rewrite = open.rewrite;
     let reply = match answer.choice.as_str() {
         "go" => {
             if kind == "sprint"
@@ -249,7 +259,9 @@ pub(crate) async fn answer(
                     "Another sprint is active for this feature. Wait for it or stop this one.",
                 ));
             }
-            open.choice = Some("go".into());
+            if let Some(open) = plan.escalations.last_mut() {
+                open.choice = Some("go".into());
+            }
             plan.continued_after = round;
             plan.stage = "resuming".into();
             sqlx::query(
@@ -263,8 +275,26 @@ pub(crate) async fn answer(
             .await?;
             json!({"ok":true})
         }
+        // REV approved it; only checks on GitHub fail. The result stands.
+        "stop" if plan.accept_checks() => {
+            if let Some(open) = plan.escalations.last_mut() {
+                open.choice = Some("stop".into());
+            }
+            plan.stage = "resuming".into();
+            sqlx::query(
+                "UPDATE runs SET delivery=$2,question=NULL,status='queued',finished_at=NULL,
+                    progress='Keeping the approved result' WHERE id=$1",
+            )
+            .bind(id)
+            .bind(Json(&plan))
+            .execute(&mut *tx)
+            .await?;
+            json!({"ok":true})
+        }
         "stop" => {
-            open.choice = Some("stop".into());
+            if let Some(open) = plan.escalations.last_mut() {
+                open.choice = Some("stop".into());
+            }
             plan.stage = "changes_requested".into();
             if plan.yolo && plan.liberties.is_none() {
                 plan.liberties = Some(
@@ -289,10 +319,12 @@ pub(crate) async fn answer(
                 .await?;
             json!({"ok":true})
         }
-        "rewrite" if open.rewrite => {
+        "rewrite" if rewrite => {
             // A spec is never rewritten under a running sprint: cancel this
             // one, keep its record, plan again, then start a new sprint.
-            open.choice = Some("rewrite".into());
+            if let Some(open) = plan.escalations.last_mut() {
+                open.choice = Some("rewrite".into());
+            }
             sqlx::query(
                 "UPDATE runs SET delivery=$2,question=NULL,status='cancelled',cancel_requested=true,
                     progress='Cancelled to rewrite the spec' WHERE id=$1",

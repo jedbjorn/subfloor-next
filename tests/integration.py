@@ -27,6 +27,7 @@ git_push_test = False
 boundary_test = False
 pr_watch_test = False
 merge_test = False
+draft_pr_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
@@ -192,7 +193,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test:
+    if diagnostics_test or vault_test or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test:
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
@@ -1767,6 +1768,10 @@ def exercise(root):
         import merge
         merge.exercise(sys.modules[__name__], project, fresh)
         return
+    if draft_pr_test:
+        import draft_pr
+        draft_pr.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--git-handoff" in sys.argv:
         import git_handoff
         git_handoff.exercise(sys.modules[__name__], project)
@@ -2229,6 +2234,9 @@ if __name__=="__main__":
     merge_test = "--merge" in sys.argv
     if merge_test and len(sys.argv) != 2:
         sys.exit("Run the disposable merge fixture separately.")
+    draft_pr_test = "--draft-pr" in sys.argv
+    if draft_pr_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable draft pull request fixture separately.")
     acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
     if acceptance_test and len(sys.argv) != 2:
         sys.exit("Run the disposable acceptance fixture separately.")
@@ -2255,7 +2263,7 @@ if __name__=="__main__":
     with scratch.folder("subfloor-") as tmp:
         fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv or "--posture" in sys.argv or "--ssh-broker" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
         isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
         if isolated:
@@ -2359,7 +2367,7 @@ if __name__=="__main__":
             import github_pr
             env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             github_pr.install(sys.modules[__name__])
-            if git_push_test or boundary_test or pr_watch_test or merge_test:
+            if git_push_test or boundary_test or pr_watch_test or merge_test or draft_pr_test:
                 import git_push
                 git_push.install(sys.modules[__name__])
             if pr_watch_test:
@@ -2368,6 +2376,9 @@ if __name__=="__main__":
             if merge_test:
                 import merge
                 merge.install(sys.modules[__name__])
+            if draft_pr_test:
+                import draft_pr
+                draft_pr.install(sys.modules[__name__])
         env.update(SF_TERMINAL=str(state/"fake-terminal"))
         if os.environ.get("SF_TEST_WEB"):
             env["SF_WEB"]=os.environ["SF_TEST_WEB"]

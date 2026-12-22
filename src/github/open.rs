@@ -1,11 +1,14 @@
-//! Open pull request: on an approved run, the host pushes the approved tree
-//! as one commit on a new `sf/` branch and opens a draft PR. The agent that
+//! A run's pull request: the host pushes the candidate tree to an `sf/`
+//! branch and opens a draft PR. The first round is one commit on the approved
+//! base; a repair round is one more commit on top, on the same branch and PR,
+//! never a force push. `draft` calls this when a round goes to review, and
+//! "Open pull request" when an approved run has none yet. The agent that
 //! wrote the change never sees a credential, and nothing here can reach the
-//! default branch. Calling it again returns the stored PR without a call.
+//! default branch. Calling it again changes nothing that is already there.
 use super::{
-    boundary::{self, Checker},
+    boundary::{self, Checker, Finding},
     broker::{Read, Repository, Write},
-    credential, push,
+    credential, push, watch,
 };
 use crate::{Api, App, auth::Operator, conflict, missing};
 use axum::{
@@ -17,6 +20,7 @@ use std::{
     collections::HashSet,
     path::Path as FsPath,
     sync::{LazyLock, Mutex},
+    time::Duration,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -27,34 +31,49 @@ pub(crate) const NOT_GITHUB: &str = "This repository isn't on GitHub. Use the bu
 const UNREACHABLE: &str = "Couldn't reach the GitHub repository. Check Settings → GitHub and the server's GitHub sign-in.";
 const NOT_OPENED: &str =
     "The branch is on GitHub, but GitHub didn't open the pull request. Try again shortly.";
+const NOT_DESCRIBED: &str =
+    "The branch is on GitHub, but the pull request's text wasn't updated. Try again shortly.";
+const NOT_SAVED: &str = "Couldn't save the pull request here. Try again shortly.";
 
 static OPENING: Semaphore = Semaphore::const_new(2);
 static RUNS: LazyLock<Mutex<HashSet<Uuid>>> = LazyLock::new(Mutex::default);
 
-#[derive(sqlx::FromRow, PartialEq)]
-struct Approved {
-    project: Uuid,
-    path: String,
-    kind: String,
-    base: String,
-    tree: String,
-    diff: String,
-    completed: i64,
-    fingerprint: Vec<u8>,
-    revision: Option<i64>,
-    repository: Option<String>,
-    title: Option<String>,
-    prompt: String,
-    answer: String,
+/// The latest round of a reviewed run, as it would go to GitHub.
+#[derive(sqlx::FromRow)]
+pub(super) struct Work {
+    pub run: Uuid,
+    pub project: Uuid,
+    pub owner: String,
+    pub path: String,
+    pub kind: String,
+    pub base: String,
+    pub tree: String,
+    pub diff: String,
+    /// The review round the tree belongs to, from 1.
+    pub round: i32,
+    /// REV approved exactly this tree and the run ended with it.
+    pub approved: bool,
+    /// The work goes on, and this round is with REV or was.
+    pub in_review: bool,
+    /// The project opens pull requests before review.
+    pub early: bool,
+    pub revision: Option<i64>,
+    pub repository: Option<String>,
+    pub title: Option<String>,
+    pub prompt: String,
+    pub answer: String,
 }
 
-// The same approval the bundle exports, for the run's own operator.
-async fn approved(app: &App, login: &str, run: Uuid) -> Api<Approved> {
-    Ok(sqlx::query_as(
-        "SELECT p.id AS project,p.path,r.kind,r.delivery#>>'{rounds,-1,base}' AS base,
-                r.delivery#>>'{rounds,-1,tree}' AS tree,r.diff,
-                floor(extract(epoch FROM r.finished_at))::bigint AS completed,
-                r.review_fingerprint AS fingerprint,g.revision,g.repository,
+pub(super) async fn load(app: &App, run: Uuid) -> sqlx::Result<Option<Work>> {
+    sqlx::query_as(
+        "SELECT r.id AS run,p.id AS project,c.owner_login AS owner,p.path,r.kind,
+                r.delivery#>>'{rounds,-1,base}' AS base,r.delivery#>>'{rounds,-1,tree}' AS tree,
+                r.diff,jsonb_array_length(r.delivery->'rounds') AS round,
+                git_handoff(r,p.id,true) AS approved,
+                r.status IN ('queued','running') AND NOT r.cancel_requested
+                  AND r.delivery#>>'{rounds,-1,check}' IN ('passed','failed') AS in_review,
+                p.draft_prs AND r.delivery->>'maintenance_base' IS NULL AS early,
+                g.revision,g.repository,
                 (SELECT w.work_ref->>'title' FROM work_references w
                   WHERE w.run_id=o.id AND w.conversation_id=c.id LIMIT 1) AS title,
                 o.prompt,CASE WHEN o.id=r.id THEN r.answer
@@ -65,16 +84,24 @@ async fn approved(app: &App, login: &str, run: Uuid) -> Api<Approved> {
          LEFT JOIN github_projects g ON g.project_id=p.id AND g.repository<>''
          -- What the work was: a secret repair speaks for what it repairs.
          JOIN LATERAL (SELECT x.id,x.prompt,x.answer FROM runs x
-             WHERE x.conversation_id=c.id AND (x.id=r.id OR (starts_with(r.prompt,$3)
-                 AND x.kind=r.kind AND x.created_at<r.created_at AND NOT starts_with(x.prompt,$3)))
-             ORDER BY starts_with(x.prompt,$3),x.created_at DESC LIMIT 1) o ON true
-         WHERE r.id=$1 AND c.owner_login=$2 AND git_handoff(r,p.id,true)",
+             WHERE x.conversation_id=c.id AND (x.id=r.id OR (starts_with(r.prompt,$2)
+                 AND x.kind=r.kind AND x.created_at<r.created_at AND NOT starts_with(x.prompt,$2)))
+             ORDER BY starts_with(x.prompt,$2),x.created_at DESC LIMIT 1) o ON true
+         WHERE r.id=$1 AND jsonb_array_length(r.delivery->'rounds')>0
+           AND octet_length(r.diff) BETWEEN 1 AND 2097152",
     )
     .bind(run)
-    .bind(login)
     .bind(boundary::RECEIPT)
-    .fetch_one(&app.db)
-    .await?)
+    .fetch_optional(&app.db)
+    .await
+}
+
+// The same approval the bundle exports, for the run's own operator.
+async fn approved(app: &App, login: &str, run: Uuid) -> Api<Work> {
+    load(app, run)
+        .await?
+        .filter(|w| w.approved && w.owner == login)
+        .ok_or_else(missing)
 }
 
 async fn stored(app: &App, run: Uuid) -> Api<Option<Value>> {
@@ -92,11 +119,11 @@ async fn stored(app: &App, run: Uuid) -> Api<Option<Value>> {
 }
 
 /// Why this run can't open a PR from here, in one line, or nothing.
-async fn blocked(approved: &Approved) -> Option<&'static str> {
-    if approved.repository.is_some() {
+async fn blocked(work: &Work) -> Option<&'static str> {
+    if work.repository.is_some() {
         return None;
     }
-    let origin = crate::runner::origin(FsPath::new(&approved.path)).await;
+    let origin = crate::runner::origin(FsPath::new(&work.path)).await;
     let on_github = origin
         .as_deref()
         .and_then(crate::api::repository::browser_url)
@@ -109,18 +136,18 @@ pub(crate) async fn show(
     Extension(Operator(login)): Extension<Operator>,
     Path(run): Path<Uuid>,
 ) -> Api {
-    let approved = approved(&app, &login, run).await?;
+    let work = approved(&app, &login, run).await?;
     let pull = stored(&app, run).await?;
     let blocked = if pull.is_some() {
         None
     } else {
-        blocked(&approved).await
+        blocked(&work).await
     };
     let mut view = json!({
         "pull_request": pull,
-        "repository": approved.repository,
+        "repository": work.repository,
         "blocked": blocked,
-        "watch": super::watch::view(&app.db, run).await?,
+        "watch": watch::view(&app.db, run).await?,
     });
     // Named only when the secret check refused, so the usual answer keeps
     // its shape.
@@ -131,7 +158,27 @@ pub(crate) async fn show(
     Ok(Json(view))
 }
 
-struct Claim(Uuid);
+/// One publication of a run at a time, whoever asks.
+pub(super) struct Claim(Uuid);
+impl Claim {
+    pub(super) fn take(run: Uuid) -> Option<Self> {
+        RUNS.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(run)
+            .then(|| Self(run))
+    }
+
+    /// The host may be publishing this round right now: wait for it.
+    async fn soon(run: Uuid) -> Option<Self> {
+        for _ in 0..240 {
+            if let Some(claim) = Self::take(run) {
+                return Some(claim);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        None
+    }
+}
 impl Drop for Claim {
     fn drop(&mut self) {
         RUNS.lock()
@@ -147,159 +194,495 @@ pub(crate) async fn open(
 ) -> Api {
     let access = app.permissions.subscribe();
     let start = approved(&app, &login, run).await?;
-    if let Some(pull) = stored(&app, run).await? {
-        let watch = super::watch::view(&app.db, run).await?;
-        return Ok(Json(
-            json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch}),
-        ));
-    }
-    if let Some(reason) = blocked(&start).await {
-        return Err(conflict(reason));
-    }
-    let (Some(repository), Some(revision)) = (start.repository.as_deref(), start.revision) else {
-        return Err(conflict(NOT_CONNECTED));
-    };
-    let _slot = OPENING
-        .try_acquire()
-        .map_err(|_| conflict("GitHub is busy with another pull request. Try again shortly."))?;
-    if !RUNS.lock().unwrap_or_else(|e| e.into_inner()).insert(run) {
-        return Err(conflict("This pull request is already being opened."));
-    }
-    let _claim = Claim(run);
-    let token = credential::token(start.project).await.map_err(conflict)?;
-    let repo = Repository {
-        db: &app.db,
-        project: start.project,
-        revision,
-        name: repository,
-    };
-    let default = repo.describe().await.map_err(|_| conflict(UNREACHABLE))?;
-    let default = default["default_branch"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-
-    let checker = Checker::load(&app.db, repository)
-        .await
-        .map_err(|reason| conflict(&reason))?;
-    let title = title(&start, &checker);
-    let summary = summary(&start.answer, &checker);
-    let branch = push::branch(&start.kind, run, &title);
-    let message = format!("{title}\n\n{summary}");
-    let mut send = push::Send {
-        approved: push::Approved {
-            path: FsPath::new(&start.path),
-            base: &start.base,
-            tree: &start.tree,
-            diff: &start.diff,
-            when: start.completed,
-        },
-        repository,
-        branch: &branch,
-        message: &message,
-        parent: &start.base,
-    };
-    let failed = |failure: push::Failure| conflict(&failure.message(&branch));
-    let mut checked = send.check(&token.value, &checker).await.map_err(failed)?;
-    // A value in an earlier unsent commit: leave those commits out and send
-    // the approved tree as one commit on what GitHub has. The pull request
-    // merges as one commit anyway, and the person's own branch stays as it is.
-    let known = checked.known.take();
-    let earlier = checked.findings.iter().any(|f| f.commit.is_some());
-    if let Some(known) = known.as_deref().filter(|id| earlier && *id != start.base) {
-        send.parent = known;
-        checked = send.check(&token.value, &checker).await.map_err(failed)?;
-    }
-    if !checked.findings.is_empty() {
-        token.used().await;
-        boundary::name(&app.db, &mut checked.findings).await?;
-        boundary::store(&app.db, run, start.project, repository, &checked.findings).await?;
-        app.changed();
-        app.private_changed(&login);
-        return Ok(Json(json!({
-            "pull_request": null, "repository": repository, "blocked": null, "watch": null,
-            "refused": boundary::view(&app.db, &login, run).await?,
-        })));
-    }
-    let pushed = send.push(&checked.commit, &token.value).await;
-    token.used().await;
-    pushed.map_err(failed)?;
-    boundary::clear(&app.db, run).await?;
-    let squashed = send.parent != start.base;
-    let head = checked.commit;
-
-    // A retry or restart finds the PR GitHub already has for this head.
-    let found = repo
-        .get(Read::PullByHead(&branch))
-        .await
-        .map_err(|_| conflict(NOT_OPENED))?;
-    let mine = |pr: &Value| own_pull(pr, repository, &branch, &head);
-    let pull = match found
-        .as_array()
-        .and_then(|list| list.iter().find(|pr| mine(pr)))
-    {
-        Some(pr) => pr.clone(),
-        None => {
-            let body = format!(
-                "{summary}\n\n---\nApproved tree `{}` on base `{}`. Opened by Subfloor Next.",
-                &start.tree[..12],
-                &start.base[..12]
-            );
-            let created = repo
-                .write(Write::CreatePull {
-                    title: &title,
-                    head: &branch,
-                    base: &default,
-                    body: &body,
-                })
-                .await
-                .map_err(|_| conflict(NOT_OPENED))?;
-            if !mine(&created) {
-                return Err(conflict(NOT_OPENED));
-            }
-            created
+    if stored(&app, run).await?.is_none() {
+        if let Some(reason) = blocked(&start).await {
+            return Err(conflict(reason));
         }
-    };
-    let number = pull["number"].as_i64().and_then(|n| i32::try_from(n).ok());
-    let Some(number) = number.filter(|n| *n > 0) else {
-        return Err(conflict(NOT_OPENED));
-    };
-
-    // The approval must be the one that was pushed. The PR exists either
-    // way, so record it whenever that holds; a retry then changes nothing.
-    let finish = approved(&app, &login, run).await;
-    if finish
-        .as_ref()
-        .is_ok_and(|f| f.fingerprint == start.fingerprint && f.tree == start.tree)
-    {
-        sqlx::query(
-            "INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,
-                pushed_tree,approved_tree,draft,opened_by,squashed)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11) ON CONFLICT (run_id) DO NOTHING",
-        )
-        .bind(start.project)
-        .bind(run)
-        .bind(repository)
-        .bind(number)
-        .bind(&branch)
-        .bind(&start.base)
-        .bind(&head)
-        .bind(&start.tree)
-        .bind(pull["draft"].as_bool().unwrap_or(true))
-        .bind(&login)
-        .bind(squashed)
-        .execute(&app.db)
-        .await?;
+        let _claim = Claim::soon(run)
+            .await
+            .ok_or_else(|| conflict("This pull request is already being opened."))?;
+        let _slot = OPENING.try_acquire().map_err(|_| {
+            conflict("GitHub is busy with another pull request. Try again shortly.")
+        })?;
+        match publish(&app, &start).await {
+            Ok(()) => super::draft::settled(&app.db, run).await?,
+            Err(Stop::Failed { message, .. }) => return Err(conflict(&message)),
+            Err(Stop::Refused(findings)) => {
+                refuse(&app, &start, findings).await?;
+                return Ok(Json(json!({
+                    "pull_request": null, "repository": start.repository, "blocked": null,
+                    "watch": null, "refused": boundary::view(&app.db, &login, run).await?,
+                })));
+            }
+        }
         app.private_changed(&login);
+    } else {
+        // It is there already. If it does not have this tree or its approval
+        // yet, the host was about to bring it up to date: do that now.
+        super::draft::again(&app.db, run).await?;
     }
-    if finish.is_err() || access.has_changed().unwrap_or(true) {
+    let still = approved(&app, &login, run)
+        .await
+        .is_ok_and(|w| w.tree == start.tree);
+    if !still || access.has_changed().unwrap_or(true) {
         return Err(missing());
     }
     let pull = stored(&app, run).await?.ok_or_else(missing)?;
-    let watch = super::watch::view(&app.db, run).await?;
+    let watch = watch::view(&app.db, run).await?;
     Ok(Json(
-        json!({"pull_request": pull, "repository": repository, "blocked": null, "watch": watch}),
+        json!({"pull_request": pull, "repository": start.repository, "blocked": null, "watch": watch}),
     ))
+}
+
+/// Keep what the secret check found for a person to decide.
+pub(super) async fn refuse(app: &App, work: &Work, mut findings: Vec<Finding>) -> sqlx::Result<()> {
+    let repository = work.repository.as_deref().unwrap_or_default();
+    boundary::name(&app.db, &mut findings).await?;
+    boundary::store(&app.db, work.run, work.project, repository, &findings).await?;
+    app.changed();
+    app.private_changed(&work.owner);
+    Ok(())
+}
+
+/// Why GitHub does not have this round. The work itself goes on.
+pub(super) enum Stop {
+    /// The secret check found something: nothing was sent.
+    Refused(Vec<Finding>),
+    /// What to tell the person who asked, and the few words the run shows.
+    Failed { message: String, note: &'static str },
+}
+
+impl Stop {
+    fn failed(message: &str, note: &'static str) -> Self {
+        Self::Failed {
+            message: message.to_owned(),
+            note,
+        }
+    }
+
+    fn unreachable(message: &str) -> Self {
+        Self::failed(message, "GitHub didn't answer")
+    }
+}
+
+impl From<sqlx::Error> for Stop {
+    fn from(e: sqlx::Error) -> Self {
+        eprintln!("Pull request: {e}");
+        Self::failed(NOT_SAVED, "couldn't save it here")
+    }
+}
+
+/// A commit the host made for this run's branch (`branch_commits`).
+#[derive(sqlx::FromRow)]
+struct Commit {
+    repository: String,
+    branch: String,
+    parent_sha: String,
+    tree: String,
+    head_sha: String,
+    made_at: i64,
+    message: String,
+    pushed: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Pull {
+    id: Uuid,
+    number: i32,
+    repository: String,
+    state: String,
+    head_sha: String,
+    pushed_tree: String,
+    approved_tree: Option<String>,
+    described: Option<String>,
+}
+
+async fn pull(app: &App, run: Uuid) -> sqlx::Result<Option<Pull>> {
+    sqlx::query_as(
+        "SELECT id,number,repository,state,head_sha,pushed_tree,approved_tree,described
+         FROM pull_requests WHERE run_id=$1",
+    )
+    .bind(run)
+    .fetch_optional(&app.db)
+    .await
+}
+
+/// Record REV's approval on the pull request when the run's approval stands
+/// for exactly the tree at its head. Only this lets a merge go ahead.
+async fn mark(app: &App, run: Uuid) -> sqlx::Result<()> {
+    let marked = sqlx::query(
+        "UPDATE pull_requests p SET approved_tree=p.pushed_tree,merge_next_at=now(),updated_at=now()
+         FROM runs r WHERE p.run_id=$1 AND r.id=p.run_id
+           AND p.approved_tree IS DISTINCT FROM p.pushed_tree
+           AND r.delivery#>>'{rounds,-1,tree}'=p.pushed_tree AND git_handoff(r,p.project_id,true)",
+    )
+    .bind(run)
+    .execute(&app.db)
+    .await?
+    .rows_affected()
+        > 0;
+    if marked {
+        super::merge::wake();
+    }
+    Ok(())
+}
+
+/// Bring GitHub to this round: its commit on the branch, a draft PR, and
+/// text that says whether REV approved it. Each step is recorded, and only
+/// what is missing is done. The caller holds the run's `Claim`.
+pub(super) async fn publish(app: &App, work: &Work) -> Result<(), Stop> {
+    let (Some(repository), Some(revision)) = (work.repository.as_deref(), work.revision) else {
+        return Err(Stop::failed(NOT_CONNECTED, "GitHub isn't connected"));
+    };
+    let current = pull(app, work.run).await?;
+    let commits: Vec<Commit> = sqlx::query_as(
+        "SELECT repository,branch,parent_sha,tree,head_sha,made_at,message,pushed_at IS NOT NULL AS pushed
+         FROM branch_commits WHERE run_id=$1 ORDER BY position",
+    )
+    .bind(work.run)
+    .fetch_all(&app.db)
+    .await?;
+    let same = |name: &str| name.eq_ignore_ascii_case(repository);
+    if let Some(pull) = &current
+        && (pull.state != "open" || !same(&pull.repository) || commits.is_empty())
+    {
+        // Closed, merged, of an earlier connection, or from before branches
+        // of several commits: it stays as it is.
+        return Ok(mark(app, work.run).await?);
+    }
+    let last = commits.last().filter(|c| same(&c.repository));
+    // Without a PR here the push is made again: it changes nothing when
+    // GitHub still has the branch, and restores one that is gone.
+    let sent = last.filter(|c| current.is_some() && c.pushed && c.tree == work.tree);
+    let pushed_now = current
+        .as_ref()
+        .is_some_and(|p| sent.is_some_and(|c| c.head_sha == p.head_sha));
+    let reviewed = work.approved
+        || current.as_ref().is_some_and(|p| {
+            p.pushed_tree == work.tree && p.approved_tree.as_deref() == Some(&work.tree)
+        });
+    let describes = format!(
+        "{} {}",
+        if reviewed { "reviewed" } else { "draft" },
+        work.tree
+    );
+    if pushed_now
+        && current
+            .as_ref()
+            .is_some_and(|p| p.described.as_deref() == Some(&describes))
+    {
+        return Ok(mark(app, work.run).await?);
+    }
+
+    let repo = Repository {
+        db: &app.db,
+        project: work.project,
+        revision,
+        name: repository,
+    };
+    let checker = Checker::load(&app.db, repository)
+        .await
+        .map_err(|reason| Stop::Failed {
+            message: reason,
+            note: "the secret check can't run",
+        })?;
+    let title = title(work, &checker);
+    let summary = summary(&work.answer, &checker);
+    let sent = match sent {
+        Some(c) => Sent {
+            branch: c.branch.clone(),
+            head: c.head_sha.clone(),
+            squashed: false,
+            default: String::new(),
+        },
+        None => send(app, work, &repo, &checker, &commits, last, &title, &summary).await?,
+    };
+    let text = section(&summary, work, reviewed);
+    let (number, described) = match current {
+        Some(p) => {
+            if p.head_sha != sent.head {
+                watch::pushed(&app.db, p.id, &sent.head, &work.tree).await?;
+                app.private_changed(&work.owner);
+            }
+            (p.number, p.described)
+        }
+        None => create(app, work, &repo, &sent, &title, &text, &describes).await?,
+    };
+    let told = if described.as_deref() == Some(&describes) {
+        Ok(())
+    } else {
+        describe(app, work, &repo, &checker, number, &sent, &text, &describes).await
+    };
+    // The approval holds whatever the text on GitHub says by now.
+    mark(app, work.run).await?;
+    app.private_changed(&work.owner);
+    told
+}
+
+struct Sent {
+    branch: String,
+    head: String,
+    squashed: bool,
+    /// The repository's default branch, for a new PR.
+    default: String,
+}
+
+/// Make this round's commit, check everything the push would send for
+/// secrets, record it, and push it.
+#[allow(clippy::too_many_arguments)]
+async fn send(
+    app: &App,
+    work: &Work,
+    repo: &Repository<'_>,
+    checker: &Checker,
+    commits: &[Commit],
+    last: Option<&Commit>,
+    title: &str,
+    summary: &str,
+) -> Result<Sent, Stop> {
+    let token = credential::token(work.project)
+        .await
+        .map_err(|e| Stop::failed(e, "GitHub isn't signed in on the server"))?;
+    // The repository answers and is the bound one before anything is pushed.
+    let described = repo
+        .describe()
+        .await
+        .map_err(|_| Stop::unreachable(UNREACHABLE))?;
+    let default = described["default_branch"].as_str().unwrap_or_default();
+    let earlier: Vec<String> = commits
+        .iter()
+        .map(|c| push::raw_commit(&c.tree, &c.parent_sha, c.made_at, &c.message))
+        .collect();
+    let now = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| d.as_secs() as i64);
+    let branch = last.map_or_else(
+        || push::branch(&work.kind, work.run, title),
+        |c| c.branch.clone(),
+    );
+    let (parent, when, message) = match last {
+        // The same commit again: a push that failed, or a restart after it.
+        Some(c) if c.tree == work.tree => (c.parent_sha.clone(), c.made_at, c.message.clone()),
+        Some(c) => (
+            c.head_sha.clone(),
+            now,
+            format!("{title}\n\nReview round {}.", work.round),
+        ),
+        None => (work.base.clone(), now, format!("{title}\n\n{summary}")),
+    };
+    let mut send = push::Send {
+        approved: push::Approved {
+            path: FsPath::new(&work.path),
+            base: &work.base,
+            tree: &work.tree,
+            diff: &work.diff,
+            when,
+        },
+        repository: repo.name,
+        branch: &branch,
+        message: &message,
+        parent: &parent,
+        earlier: &earlier,
+    };
+    let failed = |failure: push::Failure| Stop::Failed {
+        message: failure.message(&branch),
+        note: failure.note(),
+    };
+    let mut checked = send.check(&token.value, checker).await.map_err(failed)?;
+    // A value in an earlier unsent commit: leave those commits out and send
+    // the tree as one commit on what GitHub has. The pull request merges as
+    // one commit anyway, and the person's own branch stays as it is.
+    let known = checked.known.take();
+    let held = checked.findings.iter().any(|f| f.commit.is_some());
+    if let Some(known) = known.as_deref().filter(|id| held && *id != parent) {
+        send.parent = known;
+        checked = send.check(&token.value, checker).await.map_err(failed)?;
+    }
+    if !checked.findings.is_empty() {
+        token.used().await;
+        return Err(Stop::Refused(checked.findings));
+    }
+    // Recorded before it is sent: a restart in between sends this same
+    // commit again, and GitHub then says it has it.
+    let head = checked.commit;
+    sqlx::query(
+        "INSERT INTO branch_commits(run_id,position,project_id,repository,branch,base_sha,parent_sha,
+            tree,head_sha,made_at,message)
+         SELECT $1,(SELECT coalesce(max(position),0)+1 FROM branch_commits WHERE run_id=$1),
+            $2,$3,$4,$5,$6,$7,$8,$9,$10
+         WHERE NOT EXISTS(SELECT FROM branch_commits WHERE run_id=$1 AND head_sha=$8)",
+    )
+    .bind(work.run)
+    .bind(work.project)
+    .bind(repo.name)
+    .bind(&branch)
+    .bind(&work.base)
+    .bind(send.parent)
+    .bind(&work.tree)
+    .bind(&head)
+    .bind(when)
+    .bind(&message)
+    .execute(&app.db)
+    .await?;
+    let pushed = send.push(&head, &token.value).await;
+    let squashed = send.parent != parent;
+    token.used().await;
+    pushed.map_err(failed)?;
+    sqlx::query("UPDATE branch_commits SET pushed_at=now() WHERE run_id=$1 AND head_sha=$2")
+        .bind(work.run)
+        .bind(&head)
+        .execute(&app.db)
+        .await?;
+    boundary::clear(&app.db, work.run).await?;
+    Ok(Sent {
+        branch,
+        head,
+        squashed,
+        default: default.to_owned(),
+    })
+}
+
+/// The PR for a branch that has none here yet: the one GitHub already has
+/// for this head, after a restart, or a new draft.
+async fn create(
+    app: &App,
+    work: &Work,
+    repo: &Repository<'_>,
+    sent: &Sent,
+    title: &str,
+    text: &str,
+    describes: &str,
+) -> Result<(i32, Option<String>), Stop> {
+    let (branch, head) = (sent.branch.as_str(), sent.head.as_str());
+    let not_opened = || Stop::failed(NOT_OPENED, "GitHub didn't open the PR");
+    let found = repo
+        .get(Read::PullByHead(branch))
+        .await
+        .map_err(|_| not_opened())?;
+    let mine = |pr: &Value| own_pull(pr, repo.name, branch, head);
+    let (pull, described) = match found
+        .as_array()
+        .and_then(|list| list.iter().find(|pr| mine(pr)))
+    {
+        // Its text may be from an earlier round: then it is said again.
+        Some(pr) => {
+            let current = pr["body"].as_str().is_some_and(|b| b.contains(text));
+            let described = if current { describes } else { "" };
+            (pr.clone(), described.to_owned())
+        }
+        None => {
+            let created = repo
+                .write(Write::CreatePull {
+                    title,
+                    head: branch,
+                    base: &sent.default,
+                    body: text,
+                })
+                .await
+                .map_err(|_| not_opened())?;
+            if !mine(&created) {
+                return Err(not_opened());
+            }
+            (created, describes.to_owned())
+        }
+    };
+    let number = pull["number"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .ok_or_else(not_opened)?;
+    sqlx::query(
+        "INSERT INTO pull_requests(project_id,run_id,repository,number,branch,base_sha,head_sha,
+            pushed_tree,draft,opened_by,squashed,described)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT (run_id) DO NOTHING",
+    )
+    .bind(work.project)
+    .bind(work.run)
+    .bind(repo.name)
+    .bind(number)
+    .bind(branch)
+    .bind(&work.base)
+    .bind(head)
+    .bind(&work.tree)
+    .bind(pull["draft"].as_bool().unwrap_or(true))
+    .bind(&work.owner)
+    .bind(sent.squashed)
+    .bind(&described)
+    .execute(&app.db)
+    .await?;
+    watch::wake();
+    Ok((number, Some(described)))
+}
+
+const OPENS: &str = "<!-- subfloor -->";
+const CLOSES: &str = "<!-- /subfloor -->";
+
+/// The host's part of a PR's text. What people write around it stays.
+fn section(summary: &str, work: &Work, reviewed: bool) -> String {
+    let summary = summary.replace(OPENS, "").replace(CLOSES, "");
+    let (tree, base) = (&work.tree[..12], &work.base[..12]);
+    let (note, what) = if reviewed {
+        ("", "Approved tree")
+    } else {
+        (
+            "> **Not reviewed yet.** Checks and review run at the same time. Don't merge this yet.\n\n",
+            "Unreviewed tree",
+        )
+    };
+    format!(
+        "{OPENS}\n{note}{summary}\n\n---\n{what} `{tree}` on base `{base}`. Opened by Subfloor Next.\n{CLOSES}"
+    )
+}
+
+/// The PR's text with the host's part replaced. None when a person took that
+/// part out and there is nothing to warn about.
+fn spliced(body: &str, text: &str, reviewed: bool) -> Option<String> {
+    let found = body.find(OPENS).and_then(|start| {
+        let end = body[start..].find(CLOSES)? + start + CLOSES.len();
+        Some((start, end))
+    });
+    match found {
+        Some((start, end)) => Some(format!("{}{text}{}", &body[..start], &body[end..])),
+        None if reviewed => None,
+        None if body.trim().is_empty() => Some(text.to_owned()),
+        None => Some(format!("{text}\n\n{body}")),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn describe(
+    app: &App,
+    work: &Work,
+    repo: &Repository<'_>,
+    checker: &Checker,
+    number: i32,
+    sent: &Sent,
+    text: &str,
+    describes: &str,
+) -> Result<(), Stop> {
+    let not_described = || Stop::failed(NOT_DESCRIBED, "GitHub didn't update the PR text");
+    let pr = repo
+        .get(Read::Pull(number))
+        .await
+        .map_err(|_| not_described())?;
+    if pr["number"] != number || pr["head"]["ref"] != sent.branch.as_str() {
+        return Err(not_described());
+    }
+    let reviewed = describes.starts_with("reviewed ");
+    if let Some(body) = spliced(pr["body"].as_str().unwrap_or_default(), text, reviewed) {
+        repo.write(Write::UpdatePull {
+            number,
+            body: &checker.redact(&body),
+        })
+        .await
+        .map_err(|_| not_described())?;
+    }
+    sqlx::query("UPDATE pull_requests SET described=$2,updated_at=now() WHERE run_id=$1")
+        .bind(work.run)
+        .bind(describes)
+        .execute(&app.db)
+        .await?;
+    Ok(())
 }
 
 /// An open PR in the bound repository whose head is exactly the pushed branch
@@ -318,14 +701,13 @@ fn own_pull(pr: &Value, repository: &str, branch: &str, head: &str) -> bool {
 }
 
 /// The work's title, else the first line of the request. Scrubbed, one line.
-fn title(approved: &Approved, checker: &Checker) -> String {
-    let source = approved
+fn title(work: &Work, checker: &Checker) -> String {
+    let source = work
         .title
         .as_deref()
         .filter(|t| !t.trim().is_empty())
         .unwrap_or_else(|| {
-            approved
-                .prompt
+            work.prompt
                 .lines()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("")
@@ -345,7 +727,7 @@ fn title(approved: &Approved, checker: &Checker) -> String {
         title.push('…');
     }
     if title.is_empty() {
-        "Approved changes".into()
+        "Changes".into()
     } else {
         title
     }
@@ -373,16 +755,20 @@ fn summary(answer: &str, checker: &Checker) -> String {
 mod tests {
     use super::*;
 
-    fn approved(title: Option<&str>, prompt: &str) -> Approved {
-        Approved {
+    fn work(title: Option<&str>, prompt: &str) -> Work {
+        Work {
+            run: Uuid::nil(),
             project: Uuid::nil(),
+            owner: String::new(),
             path: String::new(),
             kind: "build".into(),
             base: "a".repeat(40),
             tree: "b".repeat(40),
             diff: String::new(),
-            completed: 0,
-            fingerprint: Vec::new(),
+            round: 1,
+            approved: false,
+            in_review: true,
+            early: true,
             revision: None,
             repository: None,
             title: title.map(str::to_owned),
@@ -394,14 +780,14 @@ mod tests {
     #[test]
     fn titles_are_one_bounded_line() {
         let checker = Checker::sample(&[]);
-        let title = |a: &Approved| title(a, &checker);
-        assert_eq!(title(&approved(Some("Fix\tadd\n"), "x")), "Fix add");
+        let title = |a: &Work| title(a, &checker);
+        assert_eq!(title(&work(Some("Fix\tadd\n"), "x")), "Fix add");
         assert_eq!(
-            title(&approved(None, "\n  Correct addition\nmore")),
+            title(&work(None, "\n  Correct addition\nmore")),
             "Correct addition"
         );
-        assert_eq!(title(&approved(Some(" "), "")), "Approved changes");
-        let long = title(&approved(Some(&"é".repeat(100)), ""));
+        assert_eq!(title(&work(Some(" "), "")), "Changes");
+        let long = title(&work(Some(&"é".repeat(100)), ""));
         assert!(long.ends_with('…') && long.len() <= 75);
     }
 
@@ -425,5 +811,32 @@ mod tests {
         let mut closed = pr;
         closed["state"] = json!("closed");
         assert!(!own_pull(&closed, "example/calculator", "sf/b1-x", &head));
+    }
+
+    #[test]
+    fn the_text_says_not_reviewed_until_it_is_and_keeps_what_people_wrote() {
+        let work = work(None, "x");
+        let draft = section("Adds two numbers.", &work, false);
+        assert!(draft.contains("Not reviewed yet") && draft.contains("Unreviewed tree `bbbb"));
+        let done = section("Adds two numbers.", &work, true);
+        assert!(!done.contains("Not reviewed") && done.contains("Approved tree `bbbb"));
+        let edited = format!("Fixes #3\n{draft}\ncc the team");
+        let after = spliced(&edited, &done, true).unwrap();
+        assert_eq!(after, format!("Fixes #3\n{done}\ncc the team"));
+        assert_eq!(
+            spliced(&after, &draft, false).unwrap(),
+            format!("Fixes #3\n{draft}\ncc the team")
+        );
+        // Someone replaced the text: nothing to add, unless it needs the warning.
+        assert!(spliced("Mine", &done, true).is_none());
+        assert!(
+            spliced("Mine", &draft, false)
+                .unwrap()
+                .ends_with("\n\nMine")
+        );
+        // An agent's summary cannot end the host's part early.
+        let sly = section(&format!("a {CLOSES} b {OPENS}"), &work, false);
+        assert_eq!(sly.matches(CLOSES).count(), 1);
+        assert_eq!(sly.matches(OPENS).count(), 1);
     }
 }

@@ -169,6 +169,8 @@ def exercise(h, project, fresh):
     print("✓ A key the agent leaves is refused and waits in Check in; an agent and a member cannot allow it, the owner can, once", flush=True)
 
     # ---- A value the vault learned after the approval: no Allow, one repair
+    # Such work is not on GitHub yet only where drafts wait for the approval.
+    api(path + "/merge-settings", {"draft_prs": False})
     late = secret()
     run, _ = work({"write": {"late.txt": f"{late}\n"}, "answer": "Added late.txt."})
     api("vault/entries", {"name": "Late key", "kind": "custom", "value": late})
