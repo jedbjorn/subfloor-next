@@ -110,8 +110,8 @@ async fn stored_reset(app: &App, login: &str, provider: &str) -> Option<i64> {
 }
 
 impl Sprint<'_> {
-    /// Mark the model step about to run. A stale "switch now" for an
-    /// earlier step is dropped here.
+    /// Mark the model step about to run, on its own row with the model that
+    /// runs it and why. A stale "switch now" for an earlier step is dropped here.
     pub(super) async fn begin(
         &mut self,
         job: &Job,
@@ -119,7 +119,20 @@ impl Sprint<'_> {
         unit: Option<usize>,
         step: &str,
         round: usize,
+        reason: Option<&str>,
     ) -> Result<()> {
+        if let Some(id) = self.step {
+            sqlx::query(
+                "UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1",
+            )
+            .bind(id)
+            .bind(&job.provider)
+            .bind(&job.model)
+            .bind(&job.effort)
+            .bind(reason)
+            .execute(&self.app.db)
+            .await?;
+        }
         self.at = Some(Step {
             seat: seat.into(),
             unit,

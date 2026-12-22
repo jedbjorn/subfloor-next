@@ -199,6 +199,14 @@ async fn ingest(app: &App) -> Option<&'static str> {
     None
 }
 
+/// An update is waiting for idle (or getting ready after it): the
+/// scheduler starts no further step of conducted work until it has gone
+/// ahead, so a long sprint gives it a gap between two steps.
+pub(crate) fn waiting(app: &App) -> bool {
+    read_progress(&folder(app).join("status.json"))
+        .is_some_and(|p| matches!(p.state.as_str(), "waiting" | "preparing") && alive(p.pid))
+}
+
 // ---------- Checks ----------
 
 static CHECKING: Mutex<()> = Mutex::const_new(());
@@ -283,7 +291,9 @@ pub async fn recover(app: &App) {
 
 // ---------- Idle ----------
 
-/// No run, check, sprint turn, research run, test-box lease or CLI update is active.
+/// No run, check, running step of a sprint or reviewed Build, research run,
+/// test-box lease or CLI update is active. A sprint between steps, or one
+/// waiting on a person, is idle here (`harness_work`, migration 0070).
 pub async fn idle(app: &App) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT NOT ((SELECT busy FROM harness_work)

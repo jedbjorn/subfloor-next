@@ -1,6 +1,7 @@
 //! One turn of a run, from admission (src/scheduler.rs) to its recorded end.
 //! Several run at once. Queue and cancellation state survive dropped clients.
-//! Never replay a possibly non-idempotent interrupted turn on restart.
+//! Never replay a possibly non-idempotent interrupted chat turn on restart.
+//! A step of reviewed work (src/conductor) is resumable and is resumed.
 use crate::{
     App,
     environments::{advice, operations},
@@ -93,12 +94,15 @@ impl Assignment {
 
 pub async fn recover(app: &App) -> Result<()> {
     runner::recover(&app.cfg.state)?;
+    crate::conductor::recover::recover(app).await?;
+    // Conducted work was put back in the queue above; every other turn
+    // that was running ends here.
     sqlx::query("UPDATE runs SET status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
         interrupted=true,progress=CASE WHEN setup_grant IS NOT NULL OR setup_taken
             OR EXISTS(SELECT FROM ops_requests WHERE run_id=runs.id) THEN
             'The host stopped during setup. Check the last result and current environment before continuing.'
             ELSE 'The host stopped during this turn. Inspect the worktree before retrying.' END,finished_at=now()
-        WHERE status='running'").execute(&app.db).await?;
+        WHERE status='running' AND NOT conducted AND parent_run IS NULL").execute(&app.db).await?;
     crate::acceptance::recover(app).await?;
     outputs::expire(app).await?;
     Ok(())
@@ -137,7 +141,7 @@ pub(crate) async fn turn(
     mut shutdown: watch::Receiver<bool>,
 ) {
     app.changed();
-    let task = execute(app, id, shutdown.clone());
+    let task = execute(app, id, None, shutdown.clone());
     // No clock bounds reviewed work as a whole. Each step has its
     // own guard; repair, review, budget and cancellation end it.
     let outcome = if reviewed {
@@ -171,9 +175,25 @@ pub(crate) async fn turn(
     };
     if let Some(msg) = msg {
         let stopping = *shutdown.borrow();
-        // Even if the provider fails to conclude after a live
-        // timeout, the decision remains findable in Check in.
-        let result=sqlx::query("WITH expired AS (
+        if let Err(e) = fail(&app.db, id, &msg, stopping).await {
+            eprintln!("Could not finish turn {id}: {e}")
+        }
+    }
+    if notify && !*shutdown.borrow() {
+        crate::maintenance::notify::finished(app, id, None);
+    }
+    app.changed();
+}
+
+/// End a run with an error. Even if the provider fails to conclude after a
+/// live timeout, the decision remains findable in Check in.
+pub(crate) async fn fail<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    id: Uuid,
+    msg: &str,
+    stopping: bool,
+) -> sqlx::Result<()> {
+    sqlx::query("WITH expired AS (
             SELECT left(q.fields#>>'{0,question}',360) AS prompt FROM run_questions q
             JOIN runs r ON r.id=q.run_id AND r.input_invocation=q.invocation
             JOIN conversations c ON c.id=r.conversation_id AND c.role=q.role
@@ -186,15 +206,18 @@ pub(crate) async fn turn(
             progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $2 END,
             status=CASE WHEN cancel_requested THEN 'cancelled' WHEN $3 OR delivery IS NOT NULL OR EXISTS(SELECT FROM expired) THEN 'blocked' ELSE 'failed' END
             WHERE id=$1 AND status='running'")
-            .bind(id).bind(msg).bind(stopping).execute(&app.db).await;
-        if let Err(e) = result {
-            eprintln!("Could not finish turn {id}: {e}")
-        }
-    }
-    if notify && !*shutdown.borrow() {
-        crate::maintenance::notify::finished(app, id, None);
-    }
-    app.changed();
+        .bind(id).bind(msg).bind(stopping).execute(db).await?;
+    Ok(())
+}
+
+/// Execute one admitted step of conducted work with its envelope's
+/// assignment. The conductor records how it ended.
+pub(crate) async fn execute_step(
+    app: &App,
+    step: &crate::conductor::Step,
+    stop: watch::Receiver<bool>,
+) -> Result<()> {
+    execute(app, step.id, Some(step), stop).await
 }
 
 // Reviewed work binds the same bounded context at submission. Ordinary
@@ -518,7 +541,22 @@ async fn context(
     })
 }
 
-async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
+async fn execute(
+    app: &App,
+    id: Uuid,
+    step: Option<&crate::conductor::Step>,
+    mut stop: watch::Receiver<bool>,
+) -> Result<()> {
+    // A step runs under its envelope: the operator's run, record and chat.
+    if let Some(step) = step
+        && sqlx::query_scalar::<_, bool>("SELECT cancel_requested FROM runs WHERE id=$1")
+            .bind(step.id)
+            .fetch_one(&app.db)
+            .await?
+    {
+        bail!("Turn stopped before launch")
+    }
+    let id = step.map_or(id, |s| s.parent);
     let Some(mut a)=sqlx::query_as::<_,Assignment>("SELECT r.id,r.conversation_id,c.project_id,c.role,c.owner_login,r.feature_id,r.feature_context,r.provider,r.model,r.effort,r.kind,p.path,r.prompt,r.dev,r.verify,r.named_checks,r.machine_id,r.packs,r.pack_versions,r.revit_year,r.wake_on_jobs,r.job_parent,r.lead_policy,r.delivery,
         initcap(r.kind)||' #'||w.number||' · '||w.title AS work_label,
         CASE WHEN r.job_parent IS NOT NULL THEN (
@@ -553,7 +591,11 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     } else {
         None
     };
-    if a.kind != "ask" && (!a.settings_current || !runner::dev::current(&a.packs, &a.pack_versions))
+    // Reviewed work checks its settings when it starts or resumes, as it
+    // did before its steps were separate turns.
+    if a.kind != "ask"
+        && step.is_none_or(|s| s.opening)
+        && (!a.settings_current || !runner::dev::current(&a.packs, &a.pack_versions))
     {
         bail!("Dev settings changed while queued. Review settings and retry.")
     }
@@ -714,37 +756,41 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         sessions: Vec::new(),
         at: None,
         carry: None,
+        step: None,
+        restarted: false,
+        opening: false,
+        probe: None,
     });
-    // The operator said keep going after an escalation: the sprint repairs
-    // its saved candidate with the routes it already chose. No new lead turn.
-    // So does a step resumed after a usage limit or a switch, when the step
-    // builds its own instructions; a DEV turn resumes from the conversation.
-    let resuming = delivery.as_ref().is_some_and(|d| {
-        d.plan.resume_after().is_some()
-            || d.plan
-                .continuing()
-                .is_some_and(|p| matches!(p.at.step.as_str(), "review" | "repair" | "conclude"))
-    });
-    let continuing = delivery
-        .as_ref()
-        .is_some_and(|d| d.plan.continuing().is_some());
-    let planned = if let Some(sprint) = delivery.as_mut() {
-        let initial = match sprint
-            .preflight(&mut job, &mut stop, a.post_plan.as_ref())
-            .await
-        {
-            Ok(initial) => initial,
-            Err(error) => return sprint.settle(&job, Err(error)).await,
-        };
-        if sprint.stopped() {
+    // Reviewed work runs one step per turn. A step whose results are
+    // already recorded (the server stopped just after) has nothing to do.
+    let next = if let Some(sprint) = delivery.as_mut() {
+        let step = anyhow::Context::context(step, "Reviewed work runs as steps. Launch it again.")?;
+        if let Err(error) = sprint.enter(step).await {
+            return sprint.settle(&job, Err(error)).await;
+        }
+        if sprint.plan.next().as_ref() != Some(&step.next) {
             return Ok(());
         }
-        initial
+        if let Err(error) = sprint.opening(&mut job, &step.next).await {
+            return sprint.settle(&job, Err(error)).await;
+        }
+        Some(step.next.clone())
     } else {
         None
     };
-    // Each reviewed step routes itself while continuing.
-    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming && !continuing) {
+    // Only DEV turns start from the chat; every other step builds its own
+    // instructions. The first DEV turn of fresh work takes the run's routing
+    // policy; each later step routes itself.
+    let dev_turn = matches!(
+        next,
+        Some(crate::delivery::Next::Develop | crate::delivery::Next::Unit(_))
+    );
+    let resuming = next.is_some() && !dev_turn;
+    let first_dev = match (&delivery, &next) {
+        (Some(sprint), Some(next)) => sprint.first_dev(next),
+        _ => true,
+    };
+    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming && first_dev) {
         ensure!(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
@@ -880,13 +926,26 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         project: a.project_id,
         login: a.owner_login.clone(),
     });
-    if let Some(sprint) = delivery {
-        if let Some(initial) = &planned
-            && !sprint.plan.multi()
-        {
-            runner::confirm_delivery(&job, initial).await?;
+    if let (Some(sprint), Some(next)) = (delivery, next) {
+        let initial_reason = sqlx::query_scalar("SELECT route_reason FROM runs WHERE id=$1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+        let context = crate::delivery::Start {
+            prompt: std::mem::take(&mut job.prompt),
+            session: job.session,
+            handoff: ctx.handoff,
+            initial_reason,
+            post_plan: a.post_plan.clone(),
+        };
+        // The first DEV turn of a single-unit delivery runs on the chat's
+        // own prompt and native session.
+        if matches!(next, crate::delivery::Next::Develop) {
+            job.prompt = context.prompt.clone();
+        } else {
+            job.session = None;
         }
-        return sprint.execute(job, planned, ctx.handoff, &mut stop).await;
+        return sprint.run_step(job, next, context, &mut stop).await;
     }
     let mut result = if setup.is_some() {
         dispatch_operations(app, id, &a.owner_login, &job, &mut stop).await?

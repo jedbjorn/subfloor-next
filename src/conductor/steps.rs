@@ -1,0 +1,71 @@
+//! One step's turn: run it with its envelope's assignment, record how it
+//! ended on its own row, and let the conductor queue what comes next.
+use super::Step;
+use crate::App;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+/// The scheduler spawns this for each admitted step.
+pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch::Receiver<bool>) {
+    app.changed();
+    let step = match Step::load(app, id).await {
+        Ok(Some(step)) => step,
+        Ok(None) => return,
+        Err(error) => {
+            ended(app, id, parent, Err(error), false).await;
+            return;
+        }
+    };
+    // Boxed: a step's future is large, and helper turns nest inside it.
+    let task = Box::pin(crate::jobs::execute_step(app, &step, shutdown.clone()));
+    // No clock bounds conducted work as a whole: each step has its own
+    // guard. A host shutdown leaves the step running in its row, so the
+    // next start queues it again to resume (`recover`).
+    let outcome = tokio::select! {
+        biased;
+        _ = shutdown.changed() => None,
+        result = task => Some(result),
+    };
+    let Some(result) = outcome else {
+        return;
+    };
+    let stopping = *shutdown.borrow();
+    if stopping && result.is_err() {
+        return;
+    }
+    ended(app, id, parent, result, stopping).await;
+}
+
+/// Record the step's end, close the envelope on a failure or a cancel, and
+/// queue the next step, together.
+async fn ended(app: &App, id: Uuid, parent: Uuid, result: anyhow::Result<()>, stopping: bool) {
+    let message = result.err().map(|e| {
+        crate::vault::scrub::scrub_owned(format!("{e:#}").replace('\0', ""))
+            .chars()
+            .take(2048)
+            .collect::<String>()
+    });
+    let ending = super::Ended {
+        step: id,
+        error: message.as_deref(),
+        stopping,
+    };
+    if let Err(e) = super::advance_after(app, parent, Some(ending)).await {
+        eprintln!("Could not finish step {id} of {parent}: {e:#}");
+    }
+    // Maintenance hears once, when its work has ended.
+    if !stopping
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT r.status NOT IN ('queued','running') AND EXISTS(SELECT FROM maintenance_attempts a
+                 WHERE a.run_id=r.id AND a.notify_revision IS NOT NULL)
+             FROM runs r WHERE r.id=$1",
+        )
+        .bind(parent)
+        .fetch_one(&app.db)
+        .await
+        .unwrap_or(false)
+    {
+        crate::maintenance::notify::finished(app, parent, None);
+    }
+    app.changed();
+}

@@ -1,4 +1,5 @@
-//! One planned sprint can have several bounded DEV turns in the same checkout.
+//! One planned sprint can have several bounded DEV turns in the same checkout,
+//! each a step of its own with its unit in a row (`crate::conductor::items`).
 //! IDs come from PLN array positions. Only actual prerequisites constrain order.
 use super::*;
 
@@ -35,7 +36,7 @@ pub(super) enum Proposal {
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
-enum State {
+pub(super) enum State {
     Pending,
     Active,
     Done,
@@ -43,20 +44,99 @@ enum State {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct Unit {
-    id: usize,
-    order: usize,
+pub(crate) struct Unit {
+    pub(super) id: usize,
+    pub(super) order: usize,
     #[serde(flatten)]
     task: Task,
-    state: State,
+    pub(super) state: State,
     developer: Option<Lead>,
     route_reason: Option<String>,
     before: Option<String>,
     after: Option<String>,
     summary: Option<String>,
     resumed: bool,
-    started_ms: Option<i64>,
+    pub(super) started_ms: Option<i64>,
     ended_ms: Option<i64>,
+    // Kept in the unit's row only, never in the shared record.
+    /// The DEV session this unit ended with.
+    #[serde(skip)]
+    session: Option<Uuid>,
+    /// It started from a fresh handoff rather than the chat's thread.
+    #[serde(skip)]
+    fresh: bool,
+    #[serde(skip)]
+    base: Option<String>,
+}
+
+impl Unit {
+    pub(crate) fn from_row(row: crate::conductor::items::Row) -> Self {
+        let state = match row.state.as_str() {
+            "active" => State::Active,
+            "done" => State::Done,
+            "stopped" => State::Stopped,
+            _ => State::Pending,
+        };
+        Unit {
+            id: row.unit as usize,
+            order: row.position as usize,
+            task: Task {
+                title: row.title,
+                task: row.task,
+                kind: if row.kind == "report" {
+                    Kind::Report
+                } else {
+                    Kind::Build
+                },
+                requires: row.requires.into_iter().map(|r| r as usize).collect(),
+            },
+            state,
+            developer: row.developer.map(|d| d.0),
+            route_reason: row.route_reason,
+            before: row.before_tree,
+            after: row.after_tree,
+            summary: row.summary,
+            resumed: row.resumed,
+            started_ms: row.started_ms,
+            ended_ms: row.ended_ms,
+            session: row.session_id,
+            fresh: row.fresh,
+            base: row.base,
+        }
+    }
+
+    pub(crate) fn row(&self) -> crate::conductor::items::Row {
+        crate::conductor::items::Row {
+            unit: self.id as i32,
+            position: self.order as i32,
+            title: self.task.title.clone(),
+            task: self.task.task.clone(),
+            kind: match self.task.kind {
+                Kind::Build => "build",
+                Kind::Report => "report",
+            }
+            .into(),
+            requires: self.task.requires.iter().map(|r| *r as i32).collect(),
+            state: match self.state {
+                State::Pending => "pending",
+                State::Active => "active",
+                State::Done => "done",
+                State::Stopped => "stopped",
+            }
+            .into(),
+            base: self.base.clone(),
+            before_tree: self.before.clone(),
+            after_tree: self.after.clone(),
+            summary: self.summary.clone(),
+            developer: self.developer.clone().map(sqlx::types::Json),
+            route_reason: self.route_reason.clone(),
+            session_id: self.session,
+            resumed: self.resumed,
+            fresh: self.fresh,
+            started_ms: self.started_ms,
+            ended_ms: self.ended_ms,
+        }
+    }
 }
 
 const INVALID: &str = "PLN supplied an invalid work unit plan. Check the tasks, prerequisites and authorized limit. No DEV turn started.";
@@ -121,6 +201,9 @@ impl Proposal {
                 resumed: false,
                 started_ms: None,
                 ended_ms: None,
+                session: None,
+                fresh: false,
+                base: None,
             });
         }
         // Stable topological order, with the original array as the tie-break.
@@ -143,6 +226,17 @@ impl Proposal {
 impl Plan {
     pub(crate) fn multi(&self) -> bool {
         !self.units.is_empty()
+    }
+
+    /// Whether the last unit's session holds the whole conversation: it
+    /// builds, and no unit that builds started from a fresh handoff.
+    pub(super) fn whole_thread(&self) -> bool {
+        let last = self.units.iter().max_by_key(|u| u.order);
+        last.is_some_and(|u| u.task.kind == Kind::Build && u.session.is_some())
+            && self
+                .units
+                .iter()
+                .all(|u| u.task.kind != Kind::Build || !u.fresh)
     }
 
     pub(super) fn planning_units(&self) -> String {
@@ -233,16 +327,6 @@ impl Plan {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
-}
-
-// A different provider or role never receives a native thread from another
-// seat. Keep only the adjacent compatible editing session and whether it can
-// stand in for the owning conversation after the sprint.
-struct Editor {
-    initial: Option<(String, Option<Uuid>)>,
-    last: Option<(Lead, Option<String>)>,
-    session: Option<Uuid>,
-    complete: bool,
 }
 
 fn bounded_answer(raw: &str, question: Option<&str>) -> String {
@@ -366,20 +450,22 @@ impl Sprint<'_> {
         )
         .await?;
         self.checkpoint(&mut *tx, message, Some(candidate)).await?;
+        self.sync_units(&mut tx).await?;
         tx.commit().await?;
         self.app.private_changed(self.login);
         Ok(())
     }
 
-    // One claim, one checkout and one start per ready unit. The persisted
-    // order is planned once. Completion, usage and the current cumulative
-    // patch commit together before any subsequent model dispatch.
-    pub(super) async fn develop_units(
+    /// One planned unit as a step of its own: one claim, one checkout and
+    /// one start. Completion, usage and the current cumulative patch commit
+    /// together, with the unit's row, before any later step. The editing
+    /// thread earlier units left is read back from their rows. After the
+    /// last unit the integrated candidate goes on to its check.
+    pub(super) async fn develop_unit(
         &mut self,
         job: &mut Job,
-        mut candidate: Outcome,
-        initial_reason: Option<String>,
-        handoff: String,
+        id: usize,
+        context: Start,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<Option<(Outcome, Option<String>)>> {
         let primary = Lead {
@@ -387,228 +473,278 @@ impl Sprint<'_> {
             model: job.model.clone(),
             effort: job.effort.clone(),
         };
-        let mut editor = Editor {
-            initial: Some((std::mem::take(&mut job.prompt), job.session.take())),
-            last: None,
-            session: None,
-            complete: true,
+        let idx = self
+            .plan
+            .units
+            .iter()
+            .position(|u| u.id == id)
+            .context(INVALID)?;
+        let order = self.plan.units[idx].order;
+        let mut earlier: Vec<usize> = (0..self.plan.units.len())
+            .filter(|&i| self.plan.units[i].order < order)
+            .collect();
+        earlier.sort_by_key(|&i| self.plan.units[i].order);
+        let unit = &self.plan.units[idx];
+        ensure!(
+            unit.state != State::Done
+                && earlier
+                    .iter()
+                    .all(|&i| self.plan.units[i].state == State::Done)
+                && unit
+                    .task
+                    .requires
+                    .iter()
+                    .all(|id| self.plan.units[id - 1].state == State::Done),
+            INVALID
+        );
+        let report = unit.task.kind == Kind::Report;
+        let builds: Vec<usize> = earlier
+            .iter()
+            .copied()
+            .filter(|&i| self.plan.units[i].task.kind == Kind::Build)
+            .collect();
+        // A different provider or role never receives a native thread from
+        // another seat. Keep only the adjacent compatible editing session, and
+        // whether it can stand in for the owning conversation after the sprint.
+        let last_build = builds.last().map(|&i| &self.plan.units[i]);
+        let (previous, editor_session) = match &self.carry {
+            // After a limit or a switch, finished units stand and the stopped
+            // one starts again on the routed model with its edits on disk.
+            Some(pause) => (Some((pause.at.lead.clone(), None)), None),
+            None => (
+                last_build.and_then(|u| u.developer.clone().map(|d| (d, u.route_reason.clone()))),
+                earlier
+                    .last()
+                    .map(|&i| &self.plan.units[i])
+                    .filter(|u| u.task.kind == Kind::Build)
+                    .and_then(|u| u.session),
+            ),
         };
-        let mut inbox = job.inbox.take();
-        job.background = None;
-        let base = candidate.base.clone();
-        let count = self.plan.units.len();
-        // After a limit or a switch, finished units stand and the stopped
-        // one starts again on the routed model with its edits on disk.
-        if let Some(pause) = &self.carry {
-            for unit in &mut self.plan.units {
-                if unit.state == State::Active {
-                    unit.state = State::Pending;
-                }
-            }
-            if self.plan.units.iter().any(|u| u.state == State::Done) {
-                editor.initial = None;
-            }
-            editor.last = Some((pause.at.lead.clone(), None));
-        }
-        for order in 1..=count {
-            let idx = self
-                .plan
-                .units
-                .iter()
-                .position(|u| u.order == order)
-                .context(INVALID)?;
-            let unit = &self.plan.units[idx];
-            if self.carry.is_some() && unit.state == State::Done {
-                continue;
-            }
-            ensure!(
-                unit.state == State::Pending
-                    && unit
-                        .task
-                        .requires
-                        .iter()
-                        .all(|id| self.plan.units[id - 1].state == State::Done),
-                INVALID
-            );
-            let report = unit.task.kind == Kind::Report;
-            let preset = self
-                .dev_policy
-                .as_ref()
-                .map_or(primary.clone(), |p| p.primary.clone());
-            let (lead, reason) = self
-                .route(job, "DEV", Some(unit.id), &preset, self.dev_policy.clone())
-                .await?;
-            // A read-only report needs inspection tools OpenCode lacks: an
-            // OpenCode pick for this seat builds, and the preset reports.
-            let (lead, reason) = if report && lead.provider == "opencode" {
-                self.choose(job, &preset, self.dev_policy.clone()).await?
-            } else {
-                (lead, reason)
-            };
-            // Initial DEV routing, including the latest PLN meter, was
-            // applied to the run before preparing its conversation.
-            let reason = if order == 1 && lead == primary && self.carry.is_none() {
-                initial_reason.clone()
-            } else {
-                reason
-            };
-            let unit = &self.plan.units[idx];
-            select(
-                self,
-                job,
-                if report { "review" } else { "sprint" },
-                lead.clone(),
-            )
+        let initial = builds.is_empty() && !(self.carry.is_some() && !earlier.is_empty());
+        let complete = builds.iter().all(|&i| !self.plan.units[i].fresh);
+        let preset = self
+            .dev_policy
+            .as_ref()
+            .map_or(primary.clone(), |p| p.primary.clone());
+        let (lead, reason) = self
+            .route(job, "DEV", Some(id), &preset, self.dev_policy.clone())
             .await?;
-            let first = if report {
-                None
-            } else {
-                editor.initial.take().filter(|_| lead == primary)
-            };
-            job.session = if report {
-                None
-            } else if let Some((_, session)) = &first {
-                *session
-            } else if editor
-                .last
-                .as_ref()
-                .is_some_and(|(previous, _)| previous == &lead)
-            {
-                editor.session
-            } else {
-                None
-            };
-            let startup = if report {
-                None
-            } else if let Some((prompt, _)) = first {
-                Some(prompt)
-            } else if job.session.is_some() {
-                None
-            } else {
-                editor.complete = false;
-                let mut prompt =
-                    fresh_startup(&handoff, crate::research::tool::offered(job).is_some());
-                let previous = editor.last.as_ref().map_or(&primary, |(lead, _)| lead);
-                if previous != &lead {
-                    prompt.push_str(&format!("\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.",
-                        previous.provider,previous.model.as_deref().unwrap_or("default"),lead.provider,lead.model.as_deref().unwrap_or("default")));
-                }
-                Some(prompt)
-            };
-            job.prompt = self.unit_prompt(unit, startup, job).await?;
-            if self
-                .carry
-                .as_ref()
-                .is_some_and(|p| p.at.unit == Some(unit.id))
-            {
-                job.prompt += &self.carry_note(&lead, false);
+        // A read-only report needs inspection tools OpenCode lacks: an
+        // OpenCode pick for this seat builds, and the preset reports.
+        let (lead, reason) = if report && lead.provider == "opencode" {
+            self.choose(job, &preset, self.dev_policy.clone()).await?
+        } else {
+            (lead, reason)
+        };
+        // Initial DEV routing, including the latest PLN meter, was
+        // applied to the run before preparing its conversation.
+        let reason = if order == 1 && lead == primary && self.carry.is_none() {
+            context.initial_reason.clone()
+        } else {
+            reason
+        };
+        select(
+            self,
+            job,
+            if report { "review" } else { "sprint" },
+            lead.clone(),
+        )
+        .await?;
+        let first = if report || !initial || lead != primary {
+            None
+        } else {
+            Some((context.prompt, context.session))
+        };
+        job.session = if report {
+            None
+        } else if let Some((_, session)) = &first {
+            *session
+        } else if previous.as_ref().is_some_and(|(before, _)| before == &lead) {
+            editor_session
+        } else {
+            None
+        };
+        let mut fresh = false;
+        let startup = if report {
+            None
+        } else if let Some((prompt, _)) = first {
+            Some(prompt)
+        } else if job.session.is_some() {
+            None
+        } else {
+            fresh = true;
+            let handoff = context
+                .handoff
+                .as_deref()
+                .context("Missing DEV work unit context")?;
+            let mut prompt = fresh_startup(handoff, crate::research::tool::offered(job).is_some());
+            let before = previous.as_ref().map_or(&primary, |(lead, _)| lead);
+            if before != &lead {
+                prompt.push_str(&format!("\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.",
+                    before.provider,before.model.as_deref().unwrap_or("default"),lead.provider,lead.model.as_deref().unwrap_or("default")));
             }
+            Some(prompt)
+        };
+        let unit = &self.plan.units[idx];
+        job.prompt = self.unit_prompt(unit, startup, job).await?;
+        if self.carry.as_ref().is_some_and(|p| p.at.unit == Some(id)) {
+            job.prompt += &self.carry_note(&lead, false);
+        }
+        if !report {
+            job.prompt += self.restart_note();
+        }
+        // Edits of a turn cut off by a restart, a limit or a switch stay on
+        // disk: continue from the checkout as it is now.
+        let (verification,) =
+            sqlx::query_as::<_, (String,)>("SELECT verification FROM runs WHERE id=$1")
+                .bind(self.id)
+                .fetch_one(&self.app.db)
+                .await?;
+        let mut candidate = if self.restarted || self.carry.is_some() {
+            runner::planned_checkout(job).await?
+        } else if let Some(before) = last_build {
+            let candidate = Outcome {
+                base: before.base.clone().context(INVALID)?,
+                tree: before.after.clone().context(INVALID)?,
+                diff: sqlx::query_scalar("SELECT diff FROM runs WHERE id=$1")
+                    .bind(self.id)
+                    .fetch_one(&self.app.db)
+                    .await?,
+                ..Outcome::default()
+            };
             runner::confirm_delivery(job, &candidate).await?;
-            self.plan.active_unit = Some(idx + 1);
-            let unit = &mut self.plan.units[idx];
-            unit.developer = Some(lead.clone());
-            unit.route_reason = reason.clone();
-            unit.before = Some(candidate.tree.clone());
-            unit.resumed = job.session.is_some();
-            unit.started_ms = Some(millis(self.app).await?);
-            unit.state = State::Active;
-            let message = format!("DEV unit #{} · {}", unit.id, unit.task.title);
-            let id = unit.id;
-            self.save("development", &message, None).await?;
-            self.begin(job, "DEV", Some(id), "unit", 0).await?;
+            candidate
+        } else {
+            let candidate = runner::planned_checkout(job).await?;
+            if let Some(spec) = &self.plan.plan {
+                ensure!(
+                    candidate.tree == spec.tree(),
+                    "The checkout changed after planning. Inspect the worktree before launching again."
+                );
+            }
+            candidate
+        };
+        candidate.verification = verification;
+        candidate.readings_saved = true;
+        let base = candidate.base.clone();
+        self.plan.active_unit = Some(idx + 1);
+        let started = millis(self.app).await?;
+        let unit = &mut self.plan.units[idx];
+        unit.developer = Some(lead.clone());
+        unit.route_reason = reason.clone();
+        unit.before = Some(candidate.tree.clone());
+        unit.resumed = job.session.is_some();
+        unit.base = Some(base.clone());
+        unit.fresh = fresh;
+        // A turn cut off by a restart keeps its unit's start.
+        if !self.restarted || unit.started_ms.is_none() {
+            unit.started_ms = Some(started);
+        }
+        unit.state = State::Active;
+        let message = format!("DEV unit #{} · {}", unit.id, unit.task.title);
+        self.save("development", &message, None).await?;
+        self.begin(job, "DEV", Some(id), "unit", 0, reason.as_deref())
+            .await?;
 
-            let mut reply = if report {
-                let snapshot = Outcome {
-                    base: base.clone(),
-                    tree: candidate.tree.clone(),
-                    diff: runner::review_diff(job, &base, &candidate.tree).await?,
-                    ..Outcome::default()
-                };
-                let phase = Phase::Review {
-                    candidate: &snapshot,
-                    repair: None,
-                    proofs: None,
-                };
-                jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?
-            } else {
-                job.inbox = inbox.take();
-                let result =
-                    jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop)
-                        .await?;
-                inbox = job.inbox.take();
-                result
+        let mut reply = if report {
+            let snapshot = Outcome {
+                base: base.clone(),
+                tree: candidate.tree.clone(),
+                diff: runner::review_diff(job, &base, &candidate.tree).await?,
+                ..Outcome::default()
             };
-            self.readings_saved &= reply.readings_saved;
-            let session = reply.session.context("Missing DEV unit session.")?;
-            if !self.sessions.contains(&session) {
-                self.sessions.push(session);
-            } else {
-                ensure!(
-                    !report && job.session == Some(session),
-                    "The DEV unit reused an unrelated provider session."
-                );
-            }
-            let telemetry = std::mem::take(&mut reply.telemetry);
-            if report {
-                reply.question = crate::checkin::question(&reply.answer);
-            }
-            let summary = bounded_answer(&reply.answer, reply.question.as_deref());
-            if report {
-                ensure!(
-                    valid(&summary),
-                    "The investigation returned no usable report. Inspect the remaining work before retrying."
-                );
-                candidate.question = reply.question;
-                editor.session = None;
+            let phase = Phase::Review {
+                candidate: &snapshot,
+                repair: None,
+                proofs: None,
+            };
+            let inbox = job.inbox.take();
+            let result = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await;
+            job.inbox = inbox;
+            result?
+        } else {
+            jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?
+        };
+        self.readings_saved &= reply.readings_saved;
+        self.plan.readings_lost |= !reply.readings_saved;
+        let session = reply.session.context("Missing DEV unit session.")?;
+        if !self.sessions.contains(&session) {
+            self.sessions.push(session);
+        } else {
+            ensure!(
+                !report && job.session == Some(session),
+                "The DEV unit reused an unrelated provider session."
+            );
+        }
+        self.step_session(session, reply.compacted).await?;
+        let telemetry = std::mem::take(&mut reply.telemetry);
+        if report {
+            reply.question = crate::checkin::question(&reply.answer);
+        }
+        let summary = bounded_answer(&reply.answer, reply.question.as_deref());
+        let mut ended_session = None;
+        if report {
+            ensure!(
+                valid(&summary),
+                "The investigation returned no usable report. Inspect the remaining work before retrying."
+            );
+            candidate.question = reply.question;
+            candidate.session = None;
+        } else {
+            ensure!(
+                reply.base == base,
+                "The candidate base changed between DEV units."
+            );
+            ended_session = Some(session);
+            candidate = reply;
+            if !complete || fresh {
                 candidate.session = None;
-            } else {
-                ensure!(
-                    reply.base == base,
-                    "The candidate base changed between DEV units."
-                );
-                editor.session = Some(session);
-                editor.last = Some((lead, reason));
-                candidate = reply;
-                if !editor.complete {
-                    candidate.session = None;
-                }
-            }
-            // A question must survive even a failed snapshot of the partial
-            // edits. No subsequent unit or verification can run in that case.
-            let question = candidate.question.is_some();
-            let confirmation = if question {
-                Ok(())
-            } else {
-                runner::confirm_delivery(job, &candidate).await
-            };
-            let unit = &mut self.plan.units[idx];
-            unit.ended_ms = Some(millis(self.app).await?);
-            unit.summary = Some(summary);
-            unit.after = (!candidate.tree.is_empty()).then(|| candidate.tree.clone());
-            unit.state = if question || confirmation.is_err() {
-                State::Stopped
-            } else {
-                State::Done
-            };
-            candidate.answer = self.plan.result_text();
-            self.checkpoint_unit(idx, &candidate, &telemetry).await?;
-            // A completed provider turn still has a private usage receipt
-            // when the checkout subsequently drifts from its captured tree.
-            confirmation?;
-            if question {
-                return Ok(None);
             }
         }
-
+        // A question must survive even a failed snapshot of the partial
+        // edits. No subsequent unit or verification can run in that case.
+        let question = candidate.question.is_some();
+        let confirmation = if question {
+            Ok(())
+        } else {
+            runner::confirm_delivery(job, &candidate).await
+        };
+        let ended = millis(self.app).await?;
+        let unit = &mut self.plan.units[idx];
+        unit.ended_ms = Some(ended);
+        unit.summary = Some(summary);
+        unit.session = ended_session;
+        unit.after = (!candidate.tree.is_empty()).then(|| candidate.tree.clone());
+        unit.state = if question || confirmation.is_err() {
+            State::Stopped
+        } else {
+            State::Done
+        };
+        candidate.answer = self.plan.result_text();
+        self.checkpoint_unit(idx, &candidate, &telemetry).await?;
+        // A completed provider turn still has a private usage receipt
+        // when the checkout subsequently drifts from its captured tree.
+        confirmation?;
+        if question || self.plan.units.iter().any(|u| u.state != State::Done) {
+            return Ok(None);
+        }
         // A trailing investigation cannot become the developer of record.
-        let (developer, reason) = editor
-            .last
+        let mut builds: Vec<&Unit> = self
+            .plan
+            .units
+            .iter()
+            .filter(|u| u.task.kind == Kind::Build)
+            .collect();
+        builds.sort_by_key(|u| u.order);
+        let last = builds
+            .last()
             .context("The sprint contained no editing work.")?;
+        let developer = last.developer.clone().context("Missing DEV unit route")?;
+        let reason = last.route_reason.clone();
         job.kind = "sprint".into();
         job.provider = developer.provider;
         job.model = developer.model;
         job.effort = developer.effort;
-        job.inbox = inbox;
         job.session = None;
         Ok(Some((candidate, reason)))
     }

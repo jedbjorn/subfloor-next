@@ -179,20 +179,27 @@ fn timed(query: &str) -> String {
     )
 }
 
+/// A run the scheduler started.
+pub(crate) struct Claimed {
+    /// Reviewed work in one turn (no step of a conductor).
+    pub reviewed: bool,
+    pub notify: bool,
+    /// The envelope, when this run is a step of conducted work.
+    pub parent: Option<Uuid>,
+}
+
 /// Start the run the scheduler admitted, on the seat it chose. A seat that
-/// began draining since, or a run cancelled since, stays put.
-pub(crate) async fn claim(
-    app: &App,
-    id: Uuid,
-    lane: Option<i32>,
-) -> sqlx::Result<Option<(Uuid, bool, bool)>> {
+/// began draining since, or a run cancelled since, stays put. A step takes a
+/// seat of its own role; only a step of the chat's role moves the chat's label.
+pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Result<Option<Claimed>> {
     let mut tx = app.db.begin().await?;
     if let Some(lane) = lane {
         // A team change waits for this share lock, so it never drains a
         // seat a turn is taking.
         let open = sqlx::query_scalar::<_, i32>(
-            "SELECT s.lane FROM runs r JOIN conversations c ON c.id=r.conversation_id
-             JOIN project_seats s ON s.project_id=c.project_id AND s.role=c.role
+            "SELECT s.lane FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
+             JOIN conversations c ON c.id=e.conversation_id
+             JOIN project_seats s ON s.project_id=c.project_id AND s.role=coalesce(r.seat,c.role)
              WHERE r.id=$1 AND s.lane=$2 AND s.state='open' FOR SHARE OF s",
         )
         .bind(id)
@@ -203,25 +210,27 @@ pub(crate) async fn claim(
             return Ok(None);
         }
     }
-    let next = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
+    let next = sqlx::query_as::<_, (Uuid, bool, bool, bool, Option<Uuid>)>(
         "UPDATE runs SET status='running',progress='Preparing',lane=$2,held=NULL,
             started_at=CASE WHEN delivery->>'stage' IN ('resuming','continuing') AND started_at IS NOT NULL
                 THEN started_at ELSE statement_timestamp() END
-        WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING id, delivery IS NOT NULL,
-            kind<>'ask' AND job_parent IS NULL,
-            EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=runs.id AND a.notify_revision IS NOT NULL)",
+        WHERE id=$1 AND status='queued' AND NOT cancel_requested AND NOT conducted RETURNING id, delivery IS NOT NULL,
+            kind NOT IN ('ask','step') AND job_parent IS NULL,
+            EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=runs.id AND a.notify_revision IS NOT NULL),
+            parent_run",
     )
     .bind(id)
     .bind(lane)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((id, reviewed, estimate, notify)) = next else {
+    let Some((id, reviewed, estimate, notify, parent)) = next else {
         return Ok(None);
     };
     // The chat's seat label follows the seat it now runs on.
     if lane.is_some() {
         sqlx::query(
-            "UPDATE conversations c SET lane=$2 FROM runs r WHERE r.id=$1 AND c.id=r.conversation_id",
+            "UPDATE conversations c SET lane=$2 FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id)
+             WHERE r.id=$1 AND c.id=e.conversation_id AND coalesce(r.seat,c.role)=c.role",
         )
         .bind(id)
         .bind(lane)
@@ -229,9 +238,41 @@ pub(crate) async fn claim(
         .await?;
     }
     if estimate {
-        // Match the route known before dispatch. Later reserve changes cannot
-        // change an already issued forecast. No cross-project fallbacks.
-        let history = sqlx::query_as::<_, Sample>(&timed(
+        forecast_in(&mut tx, id).await?;
+    }
+    // The first step of work that was launched or resumed starts its
+    // envelope, which then runs between steps until it ends or waits.
+    if let Some(parent) = parent
+        && sqlx::query(
+            "UPDATE runs SET status='running',progress='Preparing',held=NULL,
+                started_at=CASE WHEN delivery->>'stage' IN ('resuming','continuing') AND started_at IS NOT NULL
+                    THEN started_at ELSE statement_timestamp() END
+             WHERE id=$1 AND status='queued' AND NOT cancel_requested",
+        )
+        .bind(parent)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1
+    {
+        forecast_in(&mut tx, parent).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(Claimed {
+        reviewed,
+        notify,
+        parent,
+    }))
+}
+
+/// Issue a run's forecast as it starts, from comparable earlier successes.
+pub(crate) async fn forecast_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> sqlx::Result<()> {
+    // Match the route known before dispatch. Later reserve changes cannot
+    // change an already issued forecast. No cross-project fallbacks.
+    let history = sqlx::query_as::<_, Sample>(&timed(
             "SELECT run_ms(h.started_at),run_ms(h.finished_at),
                     h.milestones || jsonb_build_object('waits',operator_waits(h.id,h.conversation_id),'units',(
                         SELECT jsonb_agg(jsonb_build_object('order',item->'order',
@@ -264,16 +305,14 @@ pub(crate) async fn claim(
              ORDER BY exact DESC,h.finished_at DESC,h.id DESC LIMIT 30",
         ))
         .bind(id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
-        sqlx::query("UPDATE runs SET forecast=$2 WHERE id=$1")
-            .bind(id)
-            .bind(learn(history))
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(Some((id, reviewed, notify)))
+    sqlx::query("UPDATE runs SET forecast=$2 WHERE id=$1")
+        .bind(id)
+        .bind(learn(history))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 fn seconds(ms: i64) -> f64 {
