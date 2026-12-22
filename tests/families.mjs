@@ -99,6 +99,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     await button('Status').click()
     await refresh.click()
     await dialog.getByText('16 updated · 16 followed').waitFor()
+    await rows.first().waitFor()
     assert.equal(await rows.count(), 1)
     assert.match(await dialog.innerText(), /fresh · ADM · Something big.*gpt-6.1-sol → gpt-6.2-sol/s)
     assert.equal(calls('/models/refresh').length, 1)

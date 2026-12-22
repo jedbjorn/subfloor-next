@@ -59,7 +59,6 @@ pub(crate) struct Proposal {
     pub project: Uuid,
     pub path: String,
     pub head: Head,
-    pub plan_revision: i64,
     pub environment_revision: i64,
     pub active: Uuid,
     pub machine: Uuid,
@@ -164,14 +163,14 @@ impl Lease<'_> {
              AND r.setup_taken AND r.setup_grant=$3 AND m.grant_id=$3 AND m.role='admin'
              AND r.status='running' AND NOT r.cancel_requested AND NOT r.interrupted
              AND r.job_parent IS NULL AND NOT r.wake_on_jobs
-             AND p.id=$4 AND p.path=$5 AND p.plan_revision=$6
-             AND p.environment_revision=$7 AND p.machine_id=$8 AND d.id=$9
-             AND d.revision=$10 AND NOT s.paused AND s.pause_revision=$11
-             AND e.assignment_id=$12 AND e.revision=$13 AND d.observation=$14
-             AND ($15 OR (s.setup_id=$16 AND s.setup_project=p.id AND s.setup_until>clock_timestamp()))
+             AND p.id=$4 AND p.path=$5
+             AND p.environment_revision=$6 AND p.machine_id=$7 AND d.id=$8
+             AND d.revision=$9 AND NOT s.paused AND s.pause_revision=$10
+             AND e.assignment_id=$11 AND e.revision=$12 AND d.observation=$13
+             AND ($14 OR (s.setup_id=$15 AND s.setup_project=p.id AND s.setup_until>clock_timestamp()))
              FOR SHARE OF r,c,m,p,e,d FOR UPDATE OF s"
         ).bind(p.run).bind(&p.login).bind(p.grant).bind(p.project).bind(&p.path)
-            .bind(p.plan_revision).bind(self.environment_revision).bind(p.active).bind(p.machine)
+            .bind(self.environment_revision).bind(p.active).bind(p.machine)
             .bind(p.machine_revision).bind(p.pause_revision).bind(p.assignment_id)
             .bind(p.settings_revision).bind(&p.probe).bind(reserve).bind(self.token)
             .fetch_optional(&mut **tx).await.context(BUSY)?.context(CHANGED)?;

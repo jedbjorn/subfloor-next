@@ -63,7 +63,7 @@ pub struct Pack {
     pub version: u32,
     pub test: &'static str,
     name: &'static str,
-    summary: &'static str,
+    pub summary: &'static str,
     pub platforms: &'static [&'static str],
     pub requires: Option<&'static str>,
     pub setup: &'static str,

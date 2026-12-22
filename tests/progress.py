@@ -221,7 +221,6 @@ def check(request, sql, wait, during, root, user, cli):
     request(url, {**project, "mode":"small"})
     advice = wait(launch("repeat context", kind="ask", role="PLN"), "complete")
     assert "AI execution minutes or hours" in advice["answer"] and "human working days" in advice["answer"]
-    assert "human staffing separately when requested" in advice["answer"]
     assert "\nAfter planning: " not in advice["answer"]
     def sprint(prompt, **extra):
         return launch(prompt, kind="sprint", selection=claude, reviewer=codex, planner=claude, **extra)

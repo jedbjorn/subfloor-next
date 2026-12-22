@@ -200,7 +200,8 @@ try {
   await click(page, 'View ' + reviewed)
   await modal(page).getByText('Total after credits', { exact:true }).waitFor()
   await click(page, 'REV reply')
-  await modal(page).getByText('Waiting for REV…').waitFor()
+  // REV can be done before the view opens.
+  await modal(page).getByText(/^(Waiting for REV…|Investigated in read-only mode\.)$/).waitFor()
   assert((await page.request.post(origin + '/api/runs/' + holder.id + '/cancel', { data:{} })).ok())
   const answer = 'Investigated in read-only mode.'
   await modal(page).getByText(answer, {exact:true}).waitFor()

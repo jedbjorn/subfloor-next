@@ -209,17 +209,17 @@ impl Sprint<'_> {
             "tree":r.tree,"assessment":r.assessment,"check":r.check,"drive_passed":r.drive.as_ref().map(|d|d.passed)
         })).collect();
         let instructions = if previous.is_empty() {
-            String::from("This is the first review.")
+            String::new()
         } else {
             format!(
-                "Inspect repair.patch against the previous findings. The repair_updates_in_order field identifies accepted operator corrections during repair. These are binding requirements. Focus on the original issues, corrections and fix regressions. Do not introduce unrelated scope. Previous judgments: {}",
+                "Inspect repair.patch against the previous findings. The repair_updates_in_order field identifies accepted operator corrections during repair. These are binding requirements. Stay with the original issues, corrections and fix regressions. Previous judgments: {}",
                 json!(history)
             )
         };
         let source = if candidate.diff.is_empty() {
-            "The candidate has no source difference from the base. Inspect relevant existing files in candidate/ using a read tool. Confirm an already satisfied requirement only from real code and verification evidence. Do not claim a change or request edits merely to produce a patch."
+            "The candidate has no source difference from the base. Read the relevant files in candidate/ with a tool: a requirement can already be met. Do not request edits merely to produce a patch."
         } else if round.binary_omitted {
-            "Binary payloads are omitted from this text diff. Inspect the listed paths, relevant code in candidate/ and any proof. State this limitation and judge its relevance to the user. Stall if essential proof is unavailable."
+            "Binary payloads are omitted from this text diff. Inspect the listed paths, the code in candidate/ and any proof, and state this limitation. Stall if essential proof is unavailable."
         } else {
             ""
         };
@@ -236,7 +236,7 @@ impl Sprint<'_> {
             )
         } else {
             (
-                r#"For changes_requested group all actionable high and medium corrections in findings. Use {"severity":"high","title":"…","body":"…"} per finding with severity high, medium or low. Low findings automatically open shared project flags. Only put a concise, public issue in a low title (up to 240 bytes) and body. Use a distinct specific title per issue and reuse that title for the same low issue across rounds. Never share private requests, identities, paths to operator files, chat, logs, proofs or secrets. No findings is [] except when asking for fixes."#,
+                r#"For changes_requested group all actionable high and medium corrections in findings. Use {"severity":"high","title":"…","body":"…"} per finding with severity high, medium or low. Low findings automatically open shared project flags. Put only a concise, public issue in a low title (up to 240 bytes) and body, and keep the same title for the same issue across rounds. Never share private requests, identities, paths to operator files, chat, logs, proofs or secrets. No findings is [] except when asking for fixes."#,
                 r#","findings":[]"#,
             )
         };
@@ -245,22 +245,22 @@ impl Sprint<'_> {
 {guidance}
 {yolo}{communication}
 {bounds}
-Inspect the supplied changes from base {base} and consult candidate/ and changes.patch for additional context. Assess each agreed requirement against concrete observations in code and dev evidence. Identify any missing or unverified behavior. {proofs}
+Assess each agreed requirement against the changes from base {base}, the code in candidate/ (whole patch in changes.patch) and the dev evidence. Name what is missing or unverified. {proofs}
 {source}
 {instructions}
-{allowance} You can stall or fail immediately. A failing check or required interaction precludes approval. Diagnose its impact. Mark missing essential evidence inconclusive or explain why work should stall.
+{allowance} A failing check or required interaction precludes approval. Missing essential evidence is inconclusive, or stalled with the reason.
 {drive_guidance}{unit_guidance}Agreed requirements: {scope}
 Candidate patches: {changes}
 Host dev evidence: {evidence}
 Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approved, changes_requested, stalled, failed or inconclusive), give evidence and reasons, and state blocking gaps (empty for approval). {guide}
 {{"tree":"{tree}","verdict":"…","evidence":"…","gaps":"…"{fields}}}"#,
             drive_guidance = if round.drive.as_ref().is_some_and(|drive| !drive.passed) {
-                "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings and concrete evidence. While automatic repair is on, DEV repairs, then checks, Live drive and independent review repeat. Stall for a real blocker or lack of progress.\n"
+                "Live drive failed on this candidate. For a fixable behavior failure, return changes_requested with grouped high or medium findings.\n"
             } else {
                 ""
             },
             unit_guidance = if self.plan.multi() {
-                "Judge the integrated work against the whole assignment. Treat any investigation report as a private observation to verify against the checkout. Never copy private reports into shared project material.\n"
+                "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
             } else {
                 ""
             },
@@ -281,7 +281,7 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
                 )
             } else {
                 format!(
-                    "This is review round {}. While you request changes, DEV repairs and you review again; the operator is asked whether to continue after {} rounds without approval, then every {} more.",
+                    "This is review round {}. While you request changes, DEV repairs and you review again. After {} rounds without approval, and every {} after that, the operator decides whether to go on.",
                     previous.len() + 1,
                     self.plan.review_rounds,
                     super::escalation::AGAIN_AFTER

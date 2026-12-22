@@ -206,9 +206,9 @@ impl Session<'_> {
         if let Some(p) = &self.project {
             sqlx::query("SELECT p.id FROM projects p JOIN members m ON m.project_id=p.id
                 WHERE p.id=$1 AND m.login=$2 AND m.role='admin' AND m.grant_id=$3 AND p.machine_id=$4
-                AND p.environment_revision=$5 AND p.plan_revision=$6 AND p.path=$7 FOR UPDATE OF p,m")
+                AND p.environment_revision=$5 AND p.path=$6 FOR UPDATE OF p,m")
                 .bind(p.id).bind(&self.login).bind(p.grant).bind(p.active).bind(p.environment_revision)
-                .bind(p.plan_revision).bind(&p.path).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
+                .bind(&p.path).fetch_optional(&mut *tx).await?.ok_or_else(stale)?;
         }
         if let Some(q) = &self.request {
             if self.project.is_none() {
@@ -506,7 +506,6 @@ impl Session<'_> {
             project: p.id,
             path: p.path.clone(),
             head: p.head.clone().ok_or_else(stale)?,
-            plan_revision: p.plan_revision,
             environment_revision: p.environment_revision,
             active: p.active,
             machine: r.machine.id,

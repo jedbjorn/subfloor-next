@@ -14,10 +14,11 @@ import socket
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import urllib.request
 import uuid
+
+import scratch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -588,6 +589,6 @@ if __name__ == "__main__":
     # PR_SET_CHILD_SUBREAPER also handles minimal containers with no reaping init.
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
         sys.exit("Could not register the test as a child subreaper")
-    with tempfile.TemporaryDirectory(prefix="sf-launch-") as directory:
+    with scratch.folder("sf-launch-") as directory:
         home = Path(directory)
         check(unpack(sys.argv[1], home / "previous"), candidate_tree(home / "candidate build"), home)

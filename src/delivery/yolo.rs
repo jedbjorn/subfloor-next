@@ -21,14 +21,14 @@
 use super::*;
 
 /// Every model step of YOLO work starts with this.
-pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Deliver the goal. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before and continue instead of asking. Note each such choice as a liberty: what you assumed or changed beyond the request, where, why, the decision you leaned on if any, and how far it varies from the spec (none, small or large, and how). These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are. End your reply with a fenced block tagged liberties holding a JSON array, before any question line, for example:\n```liberties\n[{\"what\":\"Rounded totals to cents\",\"where\":\"calculator.py\",\"why\":\"The request did not say\",\"decision\":\"\",\"variance\":\"small: rounding is open in the spec\"}]\n```\nUse [] when you took none.\n";
+pub(crate) const GUIDANCE: &str = "YOLO is on for this work: the person asked the team to deliver without stopping to discuss. Commands are not held for approval. When something is unclear, blocked or missing, decide the way the person has decided before and continue. Note each such choice as a liberty: what you assumed or changed beyond the request, where, why, the decision you leaned on if any, and how far it varies from the spec (none, small or large, and how). These limits do not move: never ask for, read or handle a credential, key or token; frozen specs, published decisions and merge approval stay as they are. End your reply with a fenced block tagged liberties holding a JSON array, before any question line, for example:\n```liberties\n[{\"what\":\"Rounded totals to cents\",\"where\":\"calculator.py\",\"why\":\"The request did not say\",\"decision\":\"\",\"variance\":\"small: rounding is open in the spec\"}]\n```\nUse [] when you took none.\n";
 
 /// The question convention of YOLO work: only a credential the person must
 /// enter stops it.
 pub(crate) const QUESTION: &str = "Do not stop to ask the person. Only if the work truly needs a sign-in, key or other credential that only the person can enter, finish everything else first, then end the final reply with one standalone line starting \"Question for you:\" that asks them to enter it. Never ask them to paste it to you.\n";
 
 /// REV's note: YOLO removes the stopping, not the bar.
-pub(crate) const REVIEW: &str = "YOLO is on for this work: the team decides open points itself and lists the liberties it took. That does not lower your bar. Judge the work as always.\n";
+pub(crate) const REVIEW: &str = "YOLO is on for this work: the team decides open points itself and lists the liberties it took. That does not lower your bar.\n";
 
 /// HOOK (launch by agent): a role that launches a sprint or mini-sprint for
 /// the person from chat adds this to its launch guidance. Today no role
@@ -439,7 +439,7 @@ impl Sprint<'_> {
         job.prompt = format!(
             r#"Subfloor. Role REV. Liberty check.
 {bounds}
-{records}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. For each declared liberty, look at the final change and say whether the code confirms it (confirmed) or you cannot find it (not_found), with a short note. Then list anything material in the change that goes beyond the request and was not declared, with where it is. Ignore routine implementation detail, tests and formatting. Be brief; one pass is enough.
+{records}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one confirmed when the final change shows it, or not_found, with a short note. Then list anything material in the change that goes beyond the request and was not declared, with where it is. Routine implementation detail, tests and formatting do not count. One pass is enough.
 Request: {request}
 Declared liberties: {claimed}
 Final change from base {base} (complete in changes.patch, code in candidate/):

@@ -28,9 +28,10 @@ import socket
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 import time
+
+from scratch import folder
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "admin@example.test"
@@ -659,21 +660,17 @@ def check():
     parent = os.environ.get("SF_UPDATE_SCRATCH") or str(
         Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "sf-update-test")
     Path(parent).mkdir(parents=True, exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix="sf-update-", dir=parent)).resolve()
-    try:
-        new_server = clone_suite(scratch, server)
-        archive_suite(scratch, server, releases, new_server)
-    finally:
-        for pid in ours(scratch):
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        time.sleep(1)
-        for pid in ours(scratch):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        shutil.rmtree(scratch, ignore_errors=True)
+    with folder("sf-update-", parent) as name:
+        scratch = Path(name)
+        try:
+            new_server = clone_suite(scratch, server)
+            archive_suite(scratch, server, releases, new_server)
+        finally:
+            for sign in (signal.SIGTERM, signal.SIGKILL):
+                for pid in ours(scratch):
+                    try:
+                        os.kill(pid, sign)
+                    except ProcessLookupError:
+                        pass
+                time.sleep(1)
     print("✓ In-app updates of clone and release installs, end to end", flush=True)
