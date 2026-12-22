@@ -73,6 +73,7 @@ impl Fixture {
             research: None,
             lead_research: None,
             records: None,
+            commands: Default::default(),
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Duration::from_secs(10),

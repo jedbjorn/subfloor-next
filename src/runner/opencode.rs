@@ -1,6 +1,7 @@
 //! OpenCode 2.6.3, one ACP process per assignment. Native session IDs
 //! are opaque. The database holds only random, private profile handles.
 mod acp;
+mod approve;
 mod forms;
 pub(crate) mod forward;
 mod lead;

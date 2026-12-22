@@ -1,6 +1,6 @@
 //! A single outstanding ACP request. Never dispatch client tools, expose
 //! arbitrary provider errors or accept a result on behalf of another ID.
-use super::{forms::Forms, lead::Daemon};
+use super::{approve::Approvals, forms::Forms, lead::Daemon};
 use crate::{
     runner::{Job, Progress, process::Interactive},
     steering,
@@ -592,12 +592,15 @@ pub(super) async fn prompt(
     let mut id = 4;
     let mut current: Option<steering::Input> = None;
     let mut forms = Forms::default();
+    let mut approvals = Approvals::default();
+    let mut follow: Option<String> = None;
     let mut usage = Value::Null;
     loop {
         // Never expose typed input as an ACP slash command.
-        let prompt = match &current {
-            Some(input) => format!("Operator update:\n{}", input.body),
-            None => job.prompt.clone(),
+        let prompt = match (&current, follow.take()) {
+            (Some(input), _) => format!("Operator update:\n{}", input.body),
+            (None, Some(text)) => text,
+            (None, None) => job.prompt.clone(),
         };
         send(
             cli,
@@ -628,7 +631,11 @@ pub(super) async fn prompt(
                     forms.send(cli, job, reply?).await?;
                     continue;
                 }
-                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && forms.steerable()=>{
+                reply=approvals.reply(), if approvals.waiting()=>{
+                    approvals.send(cli, job, reply?).await?;
+                    continue;
+                }
+                _=async { if !queued { steering::notified(inbox).await } },if interrupt.is_none() && forms.steerable() && !approvals.waiting()=>{
                     queued=false;
                     if let Some(input)=inbox.unwrap().take().await? {
                         cli.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":sid}})).await?;
@@ -637,6 +644,14 @@ pub(super) async fn prompt(
                     continue;
                 }
             };
+            // Editing work only: elsewhere a permission request stops the turn.
+            if frame["method"] == "session/request_permission"
+                && frame.get("id").is_some()
+                && job.shell()
+            {
+                approvals.request(cli, job, &frame, sid).await?;
+                continue;
+            }
             if frame["method"] == "elicitation/create" {
                 forms
                     .request(
@@ -661,6 +676,7 @@ pub(super) async fn prompt(
                 ),
             )? {
                 forms.withdraw(job).await?;
+                approvals.withdraw(job).await?;
                 spend(&mut usage, &r["usage"]);
                 break r;
             }
@@ -680,8 +696,13 @@ pub(super) async fn prompt(
             response["sessionId"].is_null() || response["sessionId"] == sid,
             "OpenCode changed sessions during a turn"
         );
+        // A refused call ends the prompt: say what was refused and go on.
+        let refused = response["stopReason"] == "cancelled"
+            && interrupt.is_none()
+            && stopped.is_none()
+            && approvals.refused.is_some();
         ensure!(
-            response["stopReason"] == "end_turn" || cancelled || stopped.is_some(),
+            response["stopReason"] == "end_turn" || cancelled || stopped.is_some() || refused,
             "OpenCode stopped before completing the request"
         );
         // Notifications are untagged. Only this prompt's matching terminal
@@ -695,6 +716,12 @@ pub(super) async fn prompt(
             id += 1;
             continue;
         }
+        if refused {
+            follow = approvals.follow_up();
+            id += 1;
+            continue;
+        }
+        approvals.refused = None;
         if let Some(question) = stopped {
             answer.text = format!(
                 "OpenCode stopped at an unanswered question.\n\nQuestion for you: {question}"

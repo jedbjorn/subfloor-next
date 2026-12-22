@@ -1,8 +1,12 @@
 //! One Claude Code invocation per assignment. Restricted mode confines
-//! file tools to the working directory. No shell, browser or delegation tools.
+//! file tools to the working directory and ignores settings files. Editing
+//! work gets the shell (commands.rs): Approve for me runs in auto mode, where
+//! Claude Code's own reviewer stops risky commands and the host asks the
+//! person; Full access runs with no approvals. Ask, review and snapshots keep
+//! read-only file tools. No browser or delegation tools.
 
-use super::{Job, Progress, Reply, process, session_id};
-use crate::{models::Telemetry, questions, steering};
+use super::{Job, Progress, Reply, approval, process, session_id};
+use crate::{commands::Mode, models::Telemetry, questions, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path};
@@ -61,6 +65,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "Update Claude Code to a version with {option} support"
         );
     }
+    ensure!(
+        !(job.shell() && job.commands == Mode::Approve) || help.contains("\"auto\""),
+        "Update Claude Code to a version with auto mode for Approve for me"
+    );
 
     // dontAsk refuses even AskUserQuestion before the host can respond.
     // Only interactive leads get the SDK callback. Their file tools stay
@@ -76,7 +84,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         } else {
             ("Read,Glob,Grep", "dontAsk")
         }
-    } else {
+    } else if !job.shell() {
         progress.note("Claude Code is working with file tools in the conversation checkout");
         let tools = if interactive {
             "Read,Glob,Grep,Edit,Write,AskUserQuestion"
@@ -84,6 +92,30 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "Read,Glob,Grep,Edit,Write"
         };
         (tools, "acceptEdits")
+    } else {
+        let tools = if interactive {
+            "Read,Glob,Grep,Edit,Write,Bash,AskUserQuestion"
+        } else {
+            "Read,Glob,Grep,Edit,Write,Bash"
+        };
+        // Restricted mode refuses bypassPermissions. dontAsk with allow
+        // rules for the shell and edits is the same: nothing asks.
+        match job.commands {
+            Mode::Approve => {
+                progress
+                    .note("Claude Code is working with a shell; its reviewer stops risky commands");
+                (tools, "auto")
+            }
+            Mode::Full => {
+                progress.note("Claude Code is working with a shell and no command approvals");
+                (tools, "dontAsk")
+            }
+        }
+    };
+    let allow: &[&str] = if job.shell() && job.commands == Mode::Full {
+        &["Bash", "Edit", "Write"]
+    } else {
+        &[]
     };
     // The daemon's own tools, exactly as this job is entitled to them.
     let mut daemon = lead::Daemon::new(job);
@@ -96,7 +128,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "--strict-mcp-config",
             "--no-chrome",
         ])
-        .args(["--settings", &daemon.settings()])
+        .args(["--settings", &daemon.settings(allow)])
         .args(["--tools", tools, "--permission-mode", mode]);
     if daemon.offered() {
         ensure!(
@@ -293,12 +325,26 @@ async fn stream(
     let interactive = tools.ends_with(",AskUserQuestion");
     let mut requests = Requests::default();
     let mut question: Option<Waiting<'_>> = None;
+    // Approve for me: commands Claude Code's reviewer stopped, put to the
+    // person one at a time. A held permission prompt waits for the answer;
+    // a reviewer's denial is answered after the result, in this session.
+    let mut stopped = Stopped::default();
+    let mut held: Option<Held<'_>> = None;
     user(server, initial, &job.prompt).await?;
     loop {
         let event = tokio::select! {
             frame=server.recv()=>frame?,
             reply=async { (&mut question.as_mut().unwrap().reply).await }, if question.is_some()=>{
                 question.take().unwrap().send(job, server, reply?).await?;
+                continue;
+            }
+            reply=async { (&mut held.as_mut().unwrap().reply).await }, if held.is_some()=>{
+                held.take().unwrap().send(job, server, reply?).await?;
+                continue;
+            }
+            reply=async { (&mut stopped.pending.as_mut().unwrap().1).await }, if stopped.pending.is_some()=>{
+                let (what, _) = stopped.pending.take().unwrap();
+                stopped.decided = Some((what, reply?));
                 continue;
             }
             answer=daemon.finished(), if daemon.busy()=>{
@@ -323,7 +369,9 @@ async fn stream(
         if event["type"] == "control_request" {
             let id = &event["request_id"];
             ensure!(
-                question.as_ref().is_none_or(|q| q.id != *id) && daemon.open_id() != Some(id),
+                question.as_ref().is_none_or(|q| q.id != *id)
+                    && held.as_ref().is_none_or(|h| h.id != *id)
+                    && daemon.open_id() != Some(id),
                 "Claude reused a pending request ID"
             );
             if daemon.control(server, &event, open, progress).await? {
@@ -337,6 +385,14 @@ async fn stream(
                 && let Some(waiting) = Waiting::open(job, session, &event).await?
             {
                 question = Some(waiting);
+            } else if question.is_none()
+                && held.is_none()
+                && interrupt.is_none()
+                && awaiting.is_none()
+                && let Some(session) = seen
+                && let Some(waiting) = Held::open(job, session, &event, &mut stopped.asked).await?
+            {
+                held = Some(waiting);
             } else {
                 let response = if event["request"]["subtype"] == "can_use_tool" {
                     deny(id)
@@ -355,6 +411,10 @@ async fn stream(
                 .is_some_and(|q| q.id == event["request_id"])
             {
                 drop(question.take());
+                questions::withdraw(job).await?;
+            }
+            if held.as_ref().is_some_and(|h| h.id == event["request_id"]) {
+                drop(held.take());
                 questions::withdraw(job).await?;
             }
             continue;
@@ -410,7 +470,7 @@ async fn stream(
             Some("rate_limit_event") => progress.limits(crate::models::reserve::claude(&event)),
             Some("system") if event["subtype"] == "init" => {
                 ensure!(seen.is_some(), "Claude did not identify this session");
-                if job.isolated() || interactive {
+                if job.isolated() || interactive || job.shell() {
                     let mut allowed: Vec<_> = tools.split_terminator(',').collect();
                     allowed.extend(daemon.names().iter().map(String::as_str));
                     ensure!(
@@ -436,6 +496,15 @@ async fn stream(
                 open = true;
             }
             Some("system") if event["subtype"] == "compact_boundary" => compacted = true,
+            Some("system")
+                if event["subtype"] == "permission_denied"
+                    && event["decision_reason_type"] == "classifier" =>
+            {
+                progress.note("Claude Code's reviewer stopped a command");
+                if let Some(session) = seen {
+                    stopped.open(job, session, &event).await?;
+                }
+            }
             Some("user") if job.kind == "review" && open => {
                 review_read |= read_patch(&event, cwd);
             }
@@ -455,6 +524,7 @@ async fn stream(
                                 progress.message(part["text"].as_str().unwrap_or_default())
                             }
                             Some("tool_use") => {
+                                stopped.observe(part);
                                 if part["name"] == "AskUserQuestion" {
                                     if lead {
                                         requests.record(part)?;
@@ -517,6 +587,14 @@ async fn stream(
                     awaiting.is_none(),
                     "Claude did not acknowledge the live update. Inspect the conversation before retrying."
                 );
+                // The run keeps its place until the person answers a
+                // stopped command, then continues in this same session.
+                if let Some(id) = stopped.settle(job, server).await? {
+                    fault = Value::Null;
+                    requests.active_message = false;
+                    current = id.to_string();
+                    continue;
+                }
                 return Ok((event, compacted, review_read, fault));
             }
             _ => {}
@@ -708,6 +786,152 @@ impl<'a> Waiting<'a> {
             self.input["answers"] = Value::Object(answers);
             json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
                   "response":{"behavior":"allow","updatedInput":self.input}}})
+        } else {
+            deny(&self.id)
+        };
+        server.send(&response).await?;
+        reply.sent(job).await
+    }
+}
+
+/// What a stopped tool use wanted, as the person sees it: the shell
+/// command, or the file an edit would change.
+fn wanted(tool: Option<&str>, input: &Value) -> Option<String> {
+    match tool? {
+        "Bash" => input["command"].as_str().map(str::to_owned),
+        "Edit" | "Write" => input["file_path"].as_str().map(|f| format!("edit {f}")),
+        _ => None,
+    }
+    .filter(|s| !s.trim().is_empty())
+}
+
+/// The reviewer's short label, such as "Untrusted content", never its text.
+fn label(reason: Option<&str>) -> Option<&str> {
+    let rest = reason?.strip_prefix('[')?;
+    rest.split_once(']').map(|(label, _)| label.trim())
+}
+
+/// Most stopped commands put to the person in one turn.
+const MOST_ASKED: usize = 8;
+
+/// Commands Claude Code's auto-mode reviewer stopped (Approve for me). In
+/// print mode its denial goes to the model, not to a permission prompt, so
+/// the host asks the person and gives Claude the answer after the result in
+/// the same session: the reviewer lets a command the person allowed run.
+#[derive(Default)]
+struct Stopped<'a> {
+    wanted: std::collections::HashMap<String, String>,
+    pending: Option<(String, questions::Pending<'a>)>,
+    decided: Option<(String, questions::Reply)>,
+    asked: usize,
+}
+
+impl<'a> Stopped<'a> {
+    fn observe(&mut self, part: &Value) {
+        if self.wanted.len() < 256
+            && let Some(id) = part["id"].as_str()
+            && let Some(what) = wanted(part["name"].as_str(), &part["input"])
+        {
+            self.wanted.insert(id.to_owned(), what);
+        }
+    }
+
+    async fn open(&mut self, job: &'a Job, session: Uuid, event: &Value) -> Result<()> {
+        if self.pending.is_some() || self.decided.is_some() || self.asked >= MOST_ASKED {
+            return Ok(());
+        }
+        let Some(tool) = event["tool_use_id"].as_str() else {
+            return Ok(());
+        };
+        let Some(what) = self.wanted.get(tool).cloned() else {
+            return Ok(());
+        };
+        let why = label(event["decision_reason"].as_str());
+        let session = session.to_string();
+        if let Some(reply) = approval::ask(job, &session, tool, "Claude Code", &what, why).await? {
+            self.asked += 1;
+            self.pending = Some((what, reply));
+        }
+        Ok(())
+    }
+
+    /// After a result: wait for an open question, then give Claude the
+    /// person's answer as the next message. Returns that message's ID.
+    async fn settle(
+        &mut self,
+        job: &Job,
+        server: &mut process::Interactive,
+    ) -> Result<Option<Uuid>> {
+        if let Some((what, reply)) = self.pending.take() {
+            self.decided = Some((what, reply.await?));
+        }
+        let Some((what, reply)) = self.decided.take() else {
+            return Ok(None);
+        };
+        let body = if approval::allowed(&reply) {
+            format!(
+                "The person allowed this command in Check in: {what}\nRun it now and continue the task."
+            )
+        } else {
+            format!(
+                "The person did not allow this command in Check in: {what}\nDo not run it or work around it. Finish what you can without it and say what is left."
+            )
+        };
+        let id = Uuid::new_v4();
+        user(server, id, &body).await?;
+        reply.sent(job).await?;
+        Ok(Some(id))
+    }
+}
+
+/// A permission prompt Claude Code sent the host for the shell or an edit
+/// (restricted mode asks before writes to settings, Git and tool files).
+/// The CLI waits for the answer.
+struct Held<'a> {
+    id: Value,
+    input: Value,
+    reply: questions::Pending<'a>,
+}
+
+impl<'a> Held<'a> {
+    async fn open(
+        job: &'a Job,
+        session: Uuid,
+        event: &Value,
+        asked: &mut usize,
+    ) -> Result<Option<Self>> {
+        let request = &event["request"];
+        let Some(id) = event["request_id"].as_str() else {
+            return Ok(None);
+        };
+        if request["subtype"] != "can_use_tool" || *asked >= MOST_ASKED {
+            return Ok(None);
+        }
+        let Some(what) = wanted(request["tool_name"].as_str(), &request["input"]) else {
+            return Ok(None);
+        };
+        let session = session.to_string();
+        let Some(reply) = approval::ask(job, &session, id, "Claude Code", &what, None).await?
+        else {
+            return Ok(None);
+        };
+        *asked += 1;
+        Ok(Some(Held {
+            id: event["request_id"].clone(),
+            input: request["input"].clone(),
+            reply,
+        }))
+    }
+
+    async fn send(
+        self,
+        job: &Job,
+        server: &mut process::Interactive,
+        reply: questions::Reply,
+    ) -> Result<()> {
+        let response = if approval::allowed(&reply) {
+            json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
+                "response":{"behavior":"allow","updatedInput":self.input}}})
         } else {
             deny(&self.id)
         };

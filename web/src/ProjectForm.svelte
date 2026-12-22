@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Field, Segmented, Status } from './lib/ui'
+  import { Button, Checkbox, Field, Segmented, Status } from './lib/ui'
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
@@ -7,7 +7,8 @@
   import Users from '@lucide/svelte/icons/users'
   import UserRound from '@lucide/svelte/icons/user-round'
   import Building2 from '@lucide/svelte/icons/building-2'
-  import { api, message, type Mode, type Project } from './api'
+  import { api, message, type CommandMode, type Mode, type Project } from './api'
+  import { commandHints, commandModes, commandNames } from './commands'
   import { drainNotice, modeNames, modeSeats } from './team'
   import { workspace as ws } from './workspace.svelte'
   import MachineFields from './MachineFields.svelte'
@@ -38,6 +39,10 @@
     return () => controller.abort()
   })
   let verify = $state(initial?.verify ?? '')
+  // Command access: the project's own choice, or the server default.
+  let commands = $state<CommandMode | null>(initial?.commands ?? null)
+  let serverCommands = $derived(ws.data?.commands_default ?? 'approve')
+  let shownCommands = $derived(commands ?? serverCommands)
   let mode = $state<Mode>(initial?.mode ?? 'solo')
   const icons = { solo: UserRound, small: Users, large: Building2 }
   // Each choice's seats in words stand under it, so the counts read beside the choice.
@@ -50,7 +55,7 @@
   let error = $state('')
   let saved = $state(false)
   let changed = $derived(!project || name !== project.name || dev !== project.dev ||
-    verify !== project.verify || mode !== project.mode)
+    verify !== project.verify || mode !== project.mode || commands !== (project.commands ?? null))
   let readonly = $derived(project && project.role !== 'admin')
   let needsCommand = $derived(!!project?.check_labels?.length && !verify.trim())
 
@@ -66,6 +71,7 @@
     try {
       const result = await api<Project>(project ? '/projects/' + project.id : '/projects', {
         name: name.trim(), verify: verify.trim(), mode, environment_revision: revision,
+        ...(project && { commands }),
         ...(registering ? { registration: { ...machine, kind: target } } : { target_id: target || undefined }),
         ...(!project && { path: path.trim() }),
         ...(!project && create && { create: true }),
@@ -76,6 +82,7 @@
         target = result.machine_id
         revision = result.environment_revision
         verify = result.verify
+        commands = result.commands ?? null
         await ws.refresh()
         saved = true
       } else {
@@ -123,6 +130,16 @@
     {/if}
   </div>
   {#if project}
+    <div class="field">
+      <span class="mode">Commands</span>
+      <Segmented label="Commands" fill class="commands" disabled={readonly || commands === null}
+        value={shownCommands} onchange={value => commands = value} options={commandModes}/>
+      <small>{commandHints[shownCommands]}</small>
+      <Checkbox checked={commands === null} disabled={readonly}
+        onchange={(e: Event) => commands = (e.currentTarget as HTMLInputElement).checked ? null : serverCommands}>
+        Use the server default ({commandNames[serverCommands]})
+      </Checkbox>
+    </div>
     <div class="field">
       <div class="row wrap">
         <h3 class="grow">Dev target · {dev}</h3>
@@ -175,7 +192,7 @@
 <style>
   .fields :global(.source button) { padding: 6px 3px; min-height: 24px }
   .mode { font-size: 13px; font-weight: 500 }
-  .fields :global(.team button) { flex: 1 1 0; justify-content: center }
+  .fields :global(.team button), .fields :global(.commands button) { flex: 1 1 0; justify-content: center }
   .seats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 0 3px; text-align: center }
   .seats small { font-size: 11px; color: var(--faint); line-height: 1.3 }
   .seats small.on { color: var(--dim) }

@@ -1806,6 +1806,10 @@ def exercise(root):
         import research_runs
         research_runs.check(sys.modules[__name__], project, fresh)
         return
+    if "--permissions" in sys.argv:
+        import permissions
+        permissions.check(sys.modules[__name__], project, fresh)
+        return
     if "--records" in sys.argv:
         import records
         records.check(sys.modules[__name__], project, fresh)
@@ -2156,7 +2160,7 @@ if __name__=="__main__":
         native_opencode.check()
         sys.exit(0)
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv or "--permissions" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
@@ -2205,6 +2209,9 @@ if __name__=="__main__":
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
+        if "--permissions" in sys.argv:
+            # The YOLO test seam (src/commands.rs): projects listed here run with Full access.
+            env["SF_TEST_YOLO"]=str(Path(tmp)/"test-yolo")
         if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")

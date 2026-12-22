@@ -4,9 +4,13 @@
 //! except: no other process (a private PID namespace and /proc), and none of
 //! the server owner's credentials. Hidden are the `gh` configuration
 //! directories, the session runtime directory (keyring and session bus), the
-//! vault key file and its kept copies, the database socket directory, and
-//! every other member's provider profile. OpenCode and research sandboxes
-//! start from an empty root instead and never see these paths.
+//! vault key file and its kept copies, the database socket directory, every
+//! other member's provider profile, and the owner's usual credential stores
+//! (SSH and GPG keys, cloud and container sign-ins, OpenCode's own keys,
+//! netrc and Git credential files). Both command modes keep this mask: Full
+//! access means no harness approvals or sandbox, never these paths. OpenCode
+//! and research sandboxes start from an empty root instead and never see
+//! these paths.
 use anyhow::{Result, ensure};
 use std::{
     ffi::OsString,
@@ -50,10 +54,34 @@ fn masks(profile: Option<&Path>) -> Masks {
     ];
     let state = super::scratch::state();
     let key = crate::vault::get().map(|v| v.key_path().to_owned());
+    let home = env("HOME");
+    let config = env("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
+    let data = env("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+    let mut stores = Vec::new();
+    if let Some(home) = &home {
+        for dir in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".azure",
+            ".kube",
+            ".docker",
+            ".password-store",
+        ] {
+            stores.push(home.join(dir));
+        }
+    }
+    stores.extend(
+        config
+            .iter()
+            .flat_map(|c| [c.join("opencode"), c.join("gcloud")]),
+    );
+    stores.extend(data.iter().map(|d| d.join("opencode")));
     let mut masks = Masks::default();
     for dir in gh
         .iter()
         .chain(runtime.iter().flatten())
+        .chain(&stores)
         .cloned()
         .chain(state.map(|s| s.join("pg")))
     {
@@ -79,6 +107,15 @@ fn masks(profile: Option<&Path>) -> Masks {
             }
         }
         masks.files.sort();
+    }
+    for file in home.iter().flat_map(|h| {
+        [".netrc", ".git-credentials", ".pgpass", ".npmrc", ".pypirc"].map(|f| h.join(f))
+    }) {
+        if let Some(file) = existing(&file).filter(|f| f.is_file())
+            && !masks.files.contains(&file)
+        {
+            masks.files.push(file);
+        }
     }
     if let Some(profiles) = state.and_then(|s| existing(&s.join("profiles")))
         && profiles.is_dir()

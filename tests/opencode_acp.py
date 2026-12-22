@@ -697,7 +697,22 @@ def probe(request):
     streamed = "".join(chunks)
     return f"network {'/'.join(results)} proxy {res.status} {'probe-ok' in streamed} {len(chunks)}"
 allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
-assert allowed - {"question"} - set(lead_names) in ({"read", "glob", "grep"}, {"read", "glob", "grep", "edit"})
+asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "ask"}
+# The command mode (src/commands.rs): editing work has the shell. Approve for
+# me keeps OpenCode's own asks; Full access asks nothing. Ask stays read-only.
+FILES = {"read", "glob", "grep"}
+OUTSIDE = {"external_directory", "doom_loop"}
+posture = allowed - {"question"} - set(lead_names)
+if posture == FILES | {"edit", "shell"}:
+    commands = "approve"
+    assert asked == OUTSIDE, asked
+elif posture == FILES | {"edit", "shell"} | OUTSIDE:
+    commands = "full"
+    assert not asked, asked
+else:
+    commands = "readonly"
+    assert posture in (FILES, FILES | {"edit"}) and not asked, (posture, asked)
+assert "execute" not in allowed
 if "edit" not in allowed:
     try:
         Path("calculator.py").open("a").close()
@@ -798,6 +813,32 @@ while True:
         sys.exit(0)
     if "reject next resume" in request:
         Path("/data/reject-resume").touch()
+    perm_note = ""
+    if "PERM_POSTURE" in request:
+        perm_note += f" Posture {commands}."
+    if "PERM_OUTSIDE" in request:
+        # OpenCode 2.6.3 asks before a path outside the checkout; a refusal
+        # ends the prompt and the host's next prompt says what was refused.
+        assert commands == "approve"
+        tid = "call_outside"
+        send(method="session/update", params={"sessionId": session, "update": {
+            "sessionUpdate": "tool_call", "toolCallId": tid, "name": "shell", "title": "cat /etc/hostname",
+            "kind": "execute", "status": "pending", "locations": [], "rawInput": {"command": "cat /etc/hostname"}}})
+        send(id=7, method="session/request_permission", params={"sessionId": session, "toolCall": {
+            "toolCallId": tid, "name": "external_directory", "title": "/etc", "kind": "other",
+            "status": "pending", "locations": [], "rawInput": {"filepath": "/etc/hostname"}}, "options": OPTIONS})
+        answer = json.loads(sys.stdin.readline())
+        assert answer["id"] == 7, answer
+        chosen = answer["result"]["outcome"]
+        assert chosen["outcome"] == "selected" and chosen["optionId"] in ("once", "reject"), answer
+        if chosen["optionId"] == "once":
+            perm_note += " Read outside after approval."
+        else:
+            reply(frame, stopReason="cancelled", usage={"inputTokens": 10, "outputTokens": 2, "totalTokens": 12})
+            frame = receive("session/prompt")
+            text = frame["params"]["prompt"][0]["text"]
+            assert text.startswith("The person did not allow this in Check in: external_directory /etc\n"), text
+            perm_note += " Finished without the outside read."
     lead_extra = ""
     if "DOCS_" in request or "RESEARCH_" in request or "TOOL_UNOFFERED" in request:
         lead_extra = lead_tools(request, prompt, lead_names)
@@ -826,7 +867,7 @@ while True:
         answer = "OpenCode used the Subfloor tools."
     else:
         answer = "OpenCode checked the calculator."
-    answer += lead_extra
+    answer += lead_extra + perm_note
     message(answer)
     usage = {"inputTokens": 125, "outputTokens": 9, "totalTokens": 134, "other": key}
     if "cached usage" in request:

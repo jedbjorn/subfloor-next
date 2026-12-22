@@ -161,7 +161,8 @@ impl Launch {
         let ask = job.kind == "ask";
         let token = self.token(account)?;
         let config = scratch.join("opencode.json");
-        let base = settings(account, model, ask, questions::enabled(job))?;
+        let shell = job.shell().then_some(job.commands);
+        let base = settings(account, model, ask, questions::enabled(job), shell)?;
         let mut generated = base.clone();
         daemon.configure(&mut generated);
         fs::write(&config, serde_json::to_vec(&generated)?)?;
@@ -245,11 +246,17 @@ impl Launch {
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
+/// `shell` turns the shell on for editing work in a command mode. OpenCode
+/// has no reviewer of its own: Approve for me keeps its built-in asks (a
+/// path outside the checkout, a repeated failing call), which the host puts
+/// to the person; Full access asks nothing. Either way the shell runs inside
+/// this offline sandbox, with the key proxy as the only way out.
 pub(super) fn settings(
     account: &Account,
     model: &str,
     ask: bool,
     interactive: bool,
+    shell: Option<crate::commands::Mode>,
 ) -> Result<Value> {
     let (provider, name) = model
         .split_once('/')
@@ -261,6 +268,17 @@ pub(super) fn settings(
     }
     if interactive {
         permissions.push(json!({"action":"question","resource":"*","effect":"allow"}));
+    }
+    if let Some(mode) = shell.filter(|_| !ask) {
+        let asks = if mode == crate::commands::Mode::Approve {
+            "ask"
+        } else {
+            "allow"
+        };
+        permissions.push(json!({"action":"shell","resource":"*","effect":"allow"}));
+        for action in ["external_directory", "doom_loop"] {
+            permissions.push(json!({"action":action,"resource":"*","effect":asks}));
+        }
     }
     if !ask {
         permissions.push(json!({"action":"edit","resource":"*","effect":"allow"}));
@@ -319,7 +337,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         ("ollama-cloud", "ollama-cloud"),
         ("openai-compatible", "demo"),
     ] {
-        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true)?;
+        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true, None)?;
         let block = &cfg["providers"][id];
         assert_eq!(block["settings"]["apiKey"], "{env:SF_PROXY_TOKEN}");
         assert_eq!(
@@ -337,7 +355,51 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         let text = cfg.to_string();
         assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
     }
-    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false).is_err());
+    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false, None).is_err());
+    // The shell per mode, and never on an Ask.
+    use crate::commands::Mode;
+    let rules = |ask, shell| {
+        let cfg = settings(
+            &account("openai", "openai"),
+            "openai/m-1",
+            ask,
+            false,
+            shell,
+        )
+        .unwrap();
+        cfg["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| format!("{}:{}:{}", r["action"], r["resource"], r["effect"]).replace('"', ""))
+            .collect::<Vec<_>>()
+    };
+    assert!(rules(false, None).iter().all(|r| !r.starts_with("shell")));
+    assert!(
+        rules(true, Some(Mode::Full))
+            .iter()
+            .all(|r| !r.starts_with("shell"))
+    );
+    let approve = rules(false, Some(Mode::Approve));
+    for rule in [
+        "shell:*:allow",
+        "external_directory:*:ask",
+        "doom_loop:*:ask",
+    ] {
+        assert!(approve.contains(&rule.to_owned()), "{rule}");
+    }
+    let full = rules(false, Some(Mode::Full));
+    for rule in [
+        "shell:*:allow",
+        "external_directory:*:allow",
+        "doom_loop:*:allow",
+    ] {
+        assert!(full.contains(&rule.to_owned()), "{rule}");
+    }
+    assert!(
+        full.iter()
+            .all(|r| !r.ends_with(":ask") && !r.starts_with("execute"))
+    );
     Ok(())
 }
 

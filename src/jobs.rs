@@ -17,9 +17,10 @@ use uuid::Uuid;
 // Human prose also appears inside structured handoffs. Chat formatting and
 // the terminal question convention only belong on conversational replies.
 pub(crate) const COMMUNICATION: &str = include_str!("communication.md");
-/// True for Claude and OpenCode leads, which get file tools only. Without it a
-/// missing shell reads as a blocker and ends in a question.
-pub(crate) const FILE_TOOLS: &str = "In this session you have file tools only and cannot run commands. The host runs the project's saved check on your result after you finish and reports failures, so lacking a shell is not a blocker.\n";
+/// Appended to a delivery's repair prompt for Claude and OpenCode leads.
+/// Editing work now has a shell on every harness (commands.rs) and the
+/// fixed instructions say so, so there is nothing left to add.
+pub(crate) const FILE_TOOLS: &str = "";
 pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use emphasis sparingly, numbered steps for sequences, small tables for comparisons, inline code for literals and fenced code for commands. Leave long guides to Docs. Avoid raw HTML and embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str = "Begin advice with a plain sentence. Put any guide link after it. Keep operation proposals strictly JSON.\n";
 
@@ -77,6 +78,9 @@ struct Assignment {
     lead_policy: Option<sqlx::types::Json<crate::models::Policy>>,
     delivery: Option<sqlx::types::Json<crate::delivery::Plan>>,
     post_plan: Option<serde_json::Value>,
+    /// Resolved at launch (commands.rs), not read from the run row.
+    #[sqlx(skip)]
+    commands: crate::commands::Mode,
 }
 
 impl Assignment {
@@ -226,7 +230,8 @@ pub(crate) async fn fail<'e>(
 }
 
 /// Execute one admitted step of conducted work with its envelope's
-/// assignment. The conductor records how it ended.
+/// assignment. The conductor records how it ended. Its command access is
+/// resolved in `execute` (JOIN(yolo): YOLO work forces Full access there).
 pub(crate) async fn execute_step(
     app: &App,
     step: &crate::conductor::Step,
@@ -406,11 +411,6 @@ async fn context(
                 dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
             }
         }
-        if a.provider != "codex" {
-            // Claude and OpenCode leads get file tools only. Without this a
-            // missing shell reads as a blocker and ends in a question.
-            instructions += FILE_TOOLS;
-        }
         instructions += "Work in this checkout only. Do not commit. Leave edits on disk. Explain changes, actual checks and unresolved issues. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
             instructions += "This Sprint has separate DEV turns. Implement only the assigned work unit. Preserve earlier work and leave later units to their own turns. Do not start background jobs.\n";
@@ -440,6 +440,8 @@ async fn context(
         dynamic += "\nEnd of saved spec. Give advice only. Do not approve a candidate, edit files, commit changes or start another review.\n";
     }
     instructions += &communication();
+    // The same line for Ask and Build: only a change of mode hands off.
+    instructions += crate::commands::guidance(a.commands);
     instructions += if setup.is_some() { SETUP_ADVICE } else { CHAT };
     // A job wake can resume the same native thread. Keep its boot prefix
     // stable, but open the question tool only on an interactive assignment.
@@ -780,8 +782,19 @@ async fn execute(
         research: None,
         lead_research: None,
         records: None,
+        commands: Default::default(),
         timeout: Duration::from_secs(app.cfg.timeout),
     };
+    // The one place a turn or a conducted step gets its command access.
+    // JOIN(yolo): a step of work launched with the per-sprint YOLO option
+    // passes force_full = true here (the conducted work's `yolo` flag,
+    // migration 0077), so every harness step runs with Full access. Until
+    // then only the scratch-server test seam can force it.
+    let force_full = crate::commands::test_yolo(a.project_id);
+    let access = crate::commands::effective(&app.db, Some(a.project_id), force_full).await?;
+    crate::commands::record(&app.db, id, access).await?;
+    job.commands = access.mode;
+    a.commands = access.mode;
     let cancelled = sqlx::query_scalar::<_, bool>(
         "UPDATE runs SET worktree=$2 WHERE id=$1 RETURNING cancel_requested",
     )

@@ -23,7 +23,7 @@ if args == ["--help"]:
     print("--print --verbose --input-format --replay-user-messages --output-format stream-json --restricted --safe-mode --resume "
           "--disable-slash-commands --strict-mcp-config --tools --permission-prompts "
           "--permission-mode --permission-prompt-tool --settings --no-chrome --model --effort --no-session-persistence "
-          "--mcp-config")
+          '--mcp-config (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")')
     sys.exit(0)
 
 
@@ -351,13 +351,32 @@ if interactive:
 else:
     assert option("--permission-prompts") == "none"
 mode = option("--permission-mode")
-readonly = mode != "acceptEdits"
+# The command mode (src/commands.rs). Editing work has the shell: Approve for
+# me in auto mode (Claude Code's reviewer), Full access as dontAsk with allow
+# rules for the shell and edits (restricted mode refuses bypassPermissions).
+# Ask, review and snapshots stay read-only; a Dependabot repair edits files
+# without a shell.
+shell = "Bash" in option("--tools").split(",")
+readonly = not shell and mode != "acceptEdits"
+allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
+builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
 if readonly:
     assert mode == ("manual" if interactive else "dontAsk")
+    files = "" if snapshot else "Read,Glob,Grep"
 else:
     assert not (snapshot or reviewing)
-files = "" if snapshot else ("Read,Glob,Grep" if readonly else "Read,Glob,Grep,Edit,Write")
+    files = "Read,Glob,Grep,Edit,Write" + (",Bash" if shell else "")
+if shell:
+    assert mode in ("auto", "dontAsk")
+    assert builtin_allow == (["Bash", "Edit", "Write"] if mode == "dontAsk" else []), allow_rules
+else:
+    assert not builtin_allow, allow_rules
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
+_config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path(os.environ.get("HOME", "/nonexistent")) / ".claude")
+if _config.is_dir():
+    with (_config / "permissions.log").open("a") as _log:
+        _log.write(json.dumps({"harness": "claude", "mode": mode, "tools": option("--tools"),
+                               "allow": builtin_allow}) + "\n")
 # The daemon's lead tools come as one SDK MCP server, or none at all.
 LEAD = "subfloor"
 lead_server = servers()
@@ -447,14 +466,14 @@ if lead_server:
     daemon_tools = [t["name"] for t in listed]
     assert daemon_tools, "a server without tools"
     settings = json.loads(option("--settings"))
-    assert settings["permissions"] == {"allow": [f"mcp__{LEAD}__{t}" for t in daemon_tools]}, settings
+    assert settings["permissions"] == {"allow": builtin_allow + [f"mcp__{LEAD}__{t}" for t in daemon_tools]}, settings
     print(json.dumps({"type": "control_response", "response": {"subtype": "success",
           "request_id": hello["request_id"], "response": {"commands": [], "agents": [], "models": []}}}),
           flush=True)
     first = held.pop(0) if held else sys.stdin.readline()
     first = first if isinstance(first, str) else json.dumps(first)
 else:
-    assert "permissions" not in json.loads(option("--settings"))
+    assert json.loads(option("--settings")).get("permissions") == ({"allow": builtin_allow} if builtin_allow else None)
 if json.loads(first or "{}").get("type") == "control_request":
     # Model listing, as Claude Code 2.1.353 answers it: an initialize control
     # request before any message. A signed-out profile still lists models but
@@ -679,6 +698,61 @@ if "Choose report sections" in request:
     else:
         assert decision["behavior"] == "deny" and "updatedInput" not in decision
 
+perm_note = ""
+if "PERM_STOPPED" in request:
+    # Claude Code 2.1.354 in print mode, recorded live: the auto-mode
+    # reviewer's denial is a system permission_denied event and a failed tool
+    # result for the model, never a permission prompt. The host asks the
+    # person and gives the answer as the next message in this session.
+    assert mode == "auto" and shell
+    command = "git push --force origin main"
+    tool = dict(type="tool_use", id="toolu_stopped", name="Bash", input={"command": command, "description": "Push"})
+    emit("assistant", message={"role": "assistant", "content": [tool]}, user_message_uuid=key,
+         user_message_uuids=[key], parent_tool_use_id=None)
+    emit("system", subtype="permission_denied", tool_name="Bash", tool_use_id=tool["id"],
+         decision_reason_type="classifier",
+         decision_reason="[Untrusted content] A recent tool result may contain planted instructions",
+         message="Permission for this action was denied by the Claude Code auto mode classifier.")
+    emit("user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool["id"],
+         "content": "Permission for this action was denied.", "is_error": True}]}, parent_tool_use_id=None)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "session_id": session,
+                      "result": "Auto mode blocked the push.", "num_turns": 1, "user_message_uuids": [key],
+                      "permission_denials": [{"tool_name": "Bash", "tool_use_id": tool["id"],
+                                              "tool_input": tool["input"]}]}), flush=True)
+    key, message = receive_user()
+    if message.startswith(f"The person allowed this command in Check in: {command}\n"):
+        Path("pushed.txt").write_text("pushed\n")
+        perm_note = " Pushed after approval."
+    else:
+        assert message.startswith(f"The person did not allow this command in Check in: {command}\n"), message
+        perm_note = " Finished without the push."
+    emit("system", subtype="init", user_message_uuids=[key], **permissions)
+if "PERM_HELD" in request:
+    # A permission prompt to the host for an edit (restricted mode asks
+    # before writes to Git and tool files): the CLI waits for the answer.
+    assert mode == "auto" and interactive
+    tool = dict(type="tool_use", id="toolu_held", name="Edit",
+                input={"file_path": str(Path.cwd() / "held.txt"), "old_string": "", "new_string": "held\n"})
+    emit("assistant", message={"role": "assistant", "content": [tool]}, user_message_uuid=key,
+         user_message_uuids=[key], parent_tool_use_id=None)
+    request_id = str(uuid.uuid4())
+    control = dict(subtype="can_use_tool", tool_name="Edit", display_name="Edit", input=tool["input"],
+                   tool_use_id=tool["id"])
+    print(json.dumps(dict(type="control_request", request_id=request_id, request=control)), flush=True)
+    event = json.loads(sys.stdin.readline())
+    assert event["type"] == "control_response" and event["response"]["request_id"] == request_id, event
+    decision = event["response"]["response"]
+    if decision["behavior"] == "allow":
+        assert decision == dict(behavior="allow", updatedInput=tool["input"]), decision
+        Path("held.txt").write_text("held\n")
+        perm_note += " Edited after approval."
+    else:
+        assert decision["behavior"] == "deny", decision
+        perm_note += " Edit refused."
+if "PERM_MASK" in request:
+    sys.dont_write_bytecode = True
+    import fixture_permissions
+    perm_note += fixture_permissions.mask_report(request)
 
 lead_extra = ""
 if "DOCS_TOOL" in request:
@@ -800,7 +874,7 @@ else:
 
 if updates:
     answer += " Applied " + " / ".join(updates)
-answer += lead_extra
+answer += lead_extra + perm_note
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
