@@ -175,9 +175,17 @@ fn alive(pid: u32) -> bool {
 /// as the outcome to show once, and its state file is removed.
 async fn ingest(app: &App) -> Option<&'static str> {
     let path = folder(app).join("status.json");
-    let progress = read_progress(&path)?;
-    if progress.state != "finished" && alive(progress.pid) {
-        return STATES.iter().copied().find(|s| *s == progress.state);
+    let mut progress = read_progress(&path)?;
+    if progress.state != "finished" {
+        if alive(progress.pid) {
+            return STATES.iter().copied().find(|s| *s == progress.state);
+        }
+        // It may have recorded its result and exited since that read. It
+        // always writes the result first, so this second read is final.
+        progress = read_progress(&path)?;
+        if progress.state != "finished" && alive(progress.pid) {
+            return STATES.iter().copied().find(|s| *s == progress.state);
+        }
     }
     let code = match (&progress.state[..], progress.code.as_deref()) {
         ("finished", Some(code)) => outcome_code(code),

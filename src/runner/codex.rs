@@ -56,8 +56,11 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
 /// What a turn asks of Codex's sandbox and approvals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Policy {
-    /// Ask, review and every restricted turn.
+    /// Ask, review and snapshots.
     ReadOnly,
+    /// A Dependabot repair: its own permission profile (inspection.rs) edits
+    /// the private checkout only, with no shell, network or approvals.
+    Repair,
     /// Editing work, Approve for me.
     Approve,
     /// Editing work, Full access.
@@ -66,8 +69,10 @@ enum Policy {
 
 impl Policy {
     fn of(job: &Job) -> Self {
-        if job.kind == "ask" || job.isolated() || job.bot_pr {
+        if job.kind == "ask" || job.isolated() {
             Self::ReadOnly
+        } else if job.bot_pr {
+            Self::Repair
         } else if job.commands == Mode::Full {
             Self::Full
         } else {
@@ -305,17 +310,18 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
     let sandbox = &response["sandbox"];
     let valid = match policy {
         Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
-        Policy::Approve => {
+        Policy::Repair | Policy::Approve => {
             sandbox["type"] == "workspaceWrite"
                 && sandbox["excludeSlashTmp"] == true
                 && sandbox["writableRoots"]
                     .as_array()
                     .is_some_and(Vec::is_empty)
                 && sandbox["networkAccess"] == false
-                && matches!(
-                    response["approvalsReviewer"].as_str(),
-                    Some("auto_review" | "guardian_subagent" | "user")
-                )
+                && (policy == Policy::Repair
+                    || matches!(
+                        response["approvalsReviewer"].as_str(),
+                        Some("auto_review" | "guardian_subagent" | "user")
+                    ))
         }
         Policy::Full => sandbox["type"] == "dangerFullAccess",
     };
@@ -392,7 +398,7 @@ async fn run(
     } else {
         params["sandbox"] = json!(match policy {
             Policy::ReadOnly => "read-only",
-            Policy::Approve => "workspace-write",
+            Policy::Repair | Policy::Approve => "workspace-write",
             Policy::Full => "danger-full-access",
         });
         if policy == Policy::Approve {
@@ -997,7 +1003,17 @@ mod tests {
         sandbox(&approve, cwd, Policy::Approve).unwrap();
         sandbox(&full, cwd, Policy::Full).unwrap();
         sandbox(&read, cwd, Policy::ReadOnly).unwrap();
+        // A repair edits its checkout and never asks.
+        let mut repair = approve.clone();
+        repair["approvalPolicy"] = json!("never");
+        repair["approvalsReviewer"] = Value::Null;
+        sandbox(&repair, cwd, Policy::Repair).unwrap();
         for (response, policy) in [
+            (&repair, Policy::Approve),
+            (&repair, Policy::ReadOnly),
+            (&approve, Policy::Repair),
+            (&full, Policy::Repair),
+            (&read, Policy::Repair),
             (&approve, Policy::Full),
             (&approve, Policy::ReadOnly),
             (&full, Policy::Approve),

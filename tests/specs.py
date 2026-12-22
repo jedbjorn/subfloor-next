@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
+import re
 import time
 import uuid
 from fixture_delivery import assert_service_guidance
@@ -210,8 +211,9 @@ def check(h, project, fresh):
     assert_service_guidance(guidance)
     assert f"Linked spec: #{saved['number']} · Current pricing (revision 3)" in text and "UPDATED_REQUIREMENTS" in text
     labels = json.loads(text.split("any current linked scope.\n")[1].splitlines()[0])
+    # The fixture folds long filler in what it echoes.
     assert labels == {"feature": reference["feature_ref"],
-                      "spec": {"number": saved["number"], "title": title, "revision": 1}}
+                      "spec": {"number": saved["number"], "title": re.sub("é{2,}", "é…", title), "revision": 1}}
     assert "CHANGED_AFTER_QUEUING" not in text and body not in text and "spec_review" not in after_edit
     again = wait(request(runs, follow), "complete")
     assert again["context_stats"]["resumed"] and "Earlier consultation" not in again["answer"]

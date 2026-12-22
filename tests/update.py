@@ -216,7 +216,10 @@ def clone_install(scratch, port):
     for entry in real.iterdir():
         (modules / entry.name).symlink_to(entry)
     (modules / ".subfloor-lock").write_text(sha((tree / "web/package-lock.json").read_bytes()) + "\n")
-    toolchain = {k: os.environ[k] for k in ("CARGO_HOME", "RUSTUP_HOME") if k in os.environ}
+    # The disposable install has its own HOME; its offline build still needs
+    # this account's crate cache.
+    toolchain = {k: os.environ.get(k, str(Path.home() / d)) for k, d in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))
+                 if k in os.environ or (Path.home() / d).is_dir()}
     install = Install(tree, scratch / "clone-run", port, "http://127.0.0.1:9",
                       {"CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "2"), **toolchain})
     code, lines = install.run("setup", "--build-only", "--yes", "--host-only")
