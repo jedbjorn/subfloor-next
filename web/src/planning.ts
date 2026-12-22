@@ -86,6 +86,7 @@ export const emptyPlan: Plan = { streams: [], features: [], docs: [], flags: [],
 export function rulingText({ title, body }: Pick<Decision, 'title' | 'body'>) {
   if (!/^[\p{L}\p{N} ,.!?'’…-]+$/u.test(title)) return body
   if (body === title) return ''
+  if (body.startsWith(title + '\n\n')) return body.slice(title.length).trimStart()
   const heading = /^#{1,6} +([^\r\n]+)\r?\n/.exec(body)
   return heading?.[1] === title ? body.slice(heading[0].length) : body
 }

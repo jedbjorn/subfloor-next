@@ -110,7 +110,7 @@ impl Judged {
             .and_then(|(key, _)| key.strip_prefix(prefix))
     }
 
-    pub(super) fn new(&self) -> f64 {
+    pub(super) fn novel(&self) -> f64 {
         Self::of(&self.relation, NEW)
     }
 
@@ -524,7 +524,7 @@ mod tests {
             "repeat": {"probabilities":{"hint_1":0.7,"none":0.3}}}});
         let j = parse(&sent, &good).unwrap();
         assert_eq!((j.replaced(), j.same(), j.stream()), (Some(4), None, None));
-        assert_eq!((j.replaces(4), j.new(), j.repeats()), (0.8, 0.2, Some(0)));
+        assert_eq!((j.replaces(4), j.novel(), j.repeats()), (0.8, 0.2, Some(0)));
         for (path, value) in [
             ("/answers/lasting/noul", json!(1.2)),
             ("/answers/lasting/noul", json!("high")),

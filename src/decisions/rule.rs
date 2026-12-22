@@ -134,7 +134,7 @@ mod tests {
             replaces: true,
             ..past(0.9, End::Kept)
         };
-        assert_eq!(replace(&vec![one; ADD]), Outcome::Ask);
+        assert_eq!(replace(&[one; ADD]), Outcome::Ask);
         assert_eq!(replace(&vec![one; REPLACE]), Outcome::Note);
         const { assert!(REPLACE > ADD) }
     }

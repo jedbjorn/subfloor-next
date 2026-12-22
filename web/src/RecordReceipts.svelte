@@ -58,6 +58,7 @@
   .head :global(svg) { flex: none }
   strong { color: var(--soft); font-size: 12.5px }
   ul { margin: 3px 0 0 22px; padding: 0; list-style: none; display: grid; gap: 2px }
-  li .link { min-height: 24px }
-  li.waiting { display: grid; justify-items: start; gap: 5px; padding: 4px 0 6px }
+  li .link { min-height: 24px; white-space: normal; text-align: left; overflow-wrap: anywhere }
+  li :global(.undo) { margin-left: 8px; min-height: 24px; text-decoration: underline; text-underline-offset: 3px }
+  li.waiting { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 5px; padding: 4px 0 6px }
 </style>

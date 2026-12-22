@@ -240,9 +240,8 @@ pub(crate) async fn prepare(app: &App, s: &Submission<'_>) -> Result<Prepared, S
     let (mut replaces, mut rewords) = (None, None);
     if let Some(number) = s.supersedes {
         let (id, status, parent, theirs) = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, bool)>(
-            "SELECT d.id,d.status,d.supersedes,d.author=$3 OR m.role='admin'
+            "SELECT d.id,d.status,d.supersedes,d.author=$3
                  FROM decision_numbers n JOIN decisions d ON d.id=n.decision_id
-                 JOIN members m ON m.project_id=d.project_id AND m.login=$3
                  WHERE d.project_id=$1 AND n.number=$2",
         )
         .bind(s.project)
@@ -482,7 +481,7 @@ pub(crate) async fn settle(
         }
         // Sure of all of it: a lasting decision, in their sense, related to
         // the record as filed.
-        let sure = j.lasting * j.faithful * related.unwrap_or_else(|| j.new());
+        let sure = j.lasting * j.faithful * related.unwrap_or_else(|| j.novel());
         score = Some(sure);
         stream = j
             .stream()

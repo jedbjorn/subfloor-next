@@ -35,7 +35,7 @@
     <Button size="sm" variant="quiet" disabled={busy || ws.stale} aria-label={'Dismiss ' + name} onclick={() => act('dismiss')}>Dismiss</Button>
   </div>
 {:else if decision.can_undo}
-  <button class="link" disabled={busy || ws.stale} aria-label={'Undo ' + name} onclick={() => act('undo')}>Undo</button>
+  <button class="link undo" disabled={busy || ws.stale} aria-label={'Undo ' + name} onclick={() => act('undo')}>Undo</button>
 {/if}
 {#if error}<p class="alert small" role="alert">{error}</p>{/if}
 
