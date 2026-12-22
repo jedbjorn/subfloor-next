@@ -26,7 +26,11 @@ export async function reference(page, url, { project, other }, shot) {
     const overflow = await page.locator('body, main, .shell > header, .pane-bar, .frame, aside, .scroll, .composer, .box, dialog, dialog .body')
       .evaluateAll(list => list.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className || el.tagName, el.scrollWidth, el.clientWidth]))
     assert.deepEqual(overflow, [], 'overflow at ' + width)
-    if (name) await shot(name)
+    if (!name) return
+    // A picture shows the screen at rest: nothing under the pointer, each panel from its top.
+    await page.mouse.move(0, 0)
+    await page.locator('aside, dialog .body').evaluateAll(list => list.forEach(el => { el.scrollTop = 0 }))
+    await shot(name)
   }
   const sends = []
   page.on('request', request => {
@@ -151,6 +155,7 @@ export async function reference(page, url, { project, other }, shot) {
   assert.equal(await history.locator('[aria-current=true]').getAttribute('data-chat'), asking.id)
   await theme('Light')
   await size(1440, 'devops-several-light')
+  await size(1366, 'devops-screen', 850)
   await size(1920, 'devops-several-wide-light', 1080)
   await theme('Dark')
   await size(1920, 'devops-several-wide-dark', 1080)
@@ -214,6 +219,7 @@ export async function reference(page, url, { project, other }, shot) {
   await size(320)
   await control.click()
   await size(320)
+  await size(390, 'devops-chats-phone')
   await page.keyboard.press('Escape')
   await theme('Dark')
   console.log('✓ On a phone the chat list and the reference open and close from their controls')

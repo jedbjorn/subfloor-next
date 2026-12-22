@@ -96,10 +96,14 @@
     ws.receivedAt
     untrack(() => { if ((ops.running || ops.last?.question) && !ops.loading) void ops.read() })
   })
-  // The reference follows the workspace. A DevOps turn that Check in reports
-  // in another chat moves the chat list too.
+  // The reference follows the workspace: it reads again when the server reports a change, not
+  // for the report that was already there when the screen opened. A DevOps turn that Check in
+  // reports in another chat moves the chat list too.
+  let followed = untrack(() => ws.receivedAt)
   $effect(() => {
-    ws.receivedAt
+    const at = ws.receivedAt
+    if (at === followed) return
+    followed = at
     untrack(() => reference.refresh())
   })
   let reported: string | undefined
