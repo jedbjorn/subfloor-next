@@ -21,6 +21,7 @@
   let children = $derived(stream ? childStreams(stream.id) : [])
   let scope = $derived(scopeIds(ws.route.stream))
   let features = $derived(ws.plan.features.filter(f => !scope || scope.has(f.stream_id)))
+  let count = $derived(features.length + (features.length === 1 ? ' feature' : ' features'))
   let editor = $state<'new' | 'split' | 'document'>()
   let asking = $state.raw<Stream>()
   let query = $state('')
@@ -74,19 +75,17 @@
   {#if stream}
     <div class={['scope row wrap', { reading: tab === 'Docs' && !!ws.route.doc }]}>
       <div class="grow">
-        <h3>{streamLabel(stream)} <span class="dim small">· {features.length} {features.length === 1 ? 'feature' : 'features'}</span></h3>
+        <!-- Away from the Roadmap the count is the way to the stream's features: all of them, not a sample. -->
+        <h3>{streamLabel(stream)} <span class="dim small">·
+          {#if tab !== 'Roadmap' && features.length}
+            <button class="link" title="Open on Roadmap" onclick={() => ws.navigate({ tab: 'Roadmap' })}>{count}</button>
+          {:else}{count}{/if}</span></h3>
         {#if stream.purpose}<p class="small dim">{stream.purpose}</p>{/if}
         {#if children.length}
           <div class="row wrap descendants">
             <small class="dim">Summary</small>
             {#each children as child}
               <button class="link" onclick={() => filter(child.id)}>{streamLabel(child)}</button>
-            {/each}
-          </div>
-        {:else if tab !== 'Roadmap' && features.length}
-          <div class="row wrap descendants">
-            {#each features.slice(0,2) as f}
-              <button class="link" onclick={() => ws.navigate({ tab: 'Roadmap', feature: f.id })}>{featureLabel(f)}</button>
             {/each}
           </div>
         {/if}
