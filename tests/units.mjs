@@ -1,6 +1,7 @@
 // Run through integration.py --units-ui. Both browser contexts use the disposable host.
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue } from './model_field.mjs'
+import { moreOptions } from './launch_options.mjs'
 
 export async function units(page, browser, url, { project, title, question }, shot) {
   const board = url + '/?tab=sprints&project=' + project
@@ -55,6 +56,7 @@ export async function units(page, browser, url, { project, title, question }, sh
   console.log('✓ A high limit can yield one build. A question stops later units and preserves the partial result.')
 
   await button('Start sprint').click()
+  await moreOptions(dialog)
   const units = dialog.getByLabel('DEV work units')
   const repairs = dialog.getByRole('checkbox', { name: 'Automatic repair' })
   const planner = dialog.getByRole('checkbox', { name: /Plan and conclude/ })

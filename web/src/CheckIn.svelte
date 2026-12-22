@@ -16,11 +16,14 @@
   import { featureLabel } from './references'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
+  import ExposureCard from './ExposureCard.svelte'
 
-  let { visit, research }: {
+  let { visit, research, leave }: {
     visit: (item: CheckItem, review?: boolean) => void
     /** Opens a research run's report on the Research page. */
     research: (number: number) => void
+    /** Closes Check in (Rotate opens the vault). */
+    leave?: () => void
   } = $props()
   const groups: { key: CheckGroup; title: string; empty: string }[] = [
     { key: 'questions', title: 'Questions for you', empty: 'No questions waiting.' },
@@ -115,6 +118,16 @@
   <p class="small warn" role="status">Reconnecting…</p>
 {:else if items}
   {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
+  {#if items.exposures?.length}
+    {const open = $derived(items.exposures.filter(f => f.status === 'open').length)}
+    <section aria-label="Exposed secrets">
+      <h3 class="row">{#if open}<Status state="blocked" size="heading" decorative written label=""/>{/if}
+        Exposed secrets <span class="mono dim">{open}</span></h3>
+      {#each items.exposures as finding (finding.id)}
+        <ExposureCard {finding} onrotate={leave}/>
+      {/each}
+    </section>
+  {/if}
   {#each groups as group (group.key)}
     {const rows = $derived(items[group.key])}
     {const total = $derived(items.totals[group.key])}

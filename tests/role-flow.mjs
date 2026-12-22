@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue } from './model_field.mjs'
+import { moreOptions } from './launch_options.mjs'
 
 // Runs against the real candidate, saved HTTP interaction and optional browser
 // captures in sprint_report.py. The operator stays in the same authenticated tab.
@@ -213,6 +214,7 @@ export async function roleFlow(page, browser, shot) {
       await button('Start sprint').click()
       await dialog.getByLabel('Scope', { exact: true }).fill(name + '\n' + marker)
       await dialog.getByLabel('Acceptance criteria').fill('Two plus three returns five.')
+      await moreOptions(dialog)
       if (!plan) await planning.uncheck()
       assert(await independent.isChecked())
       assert(await repairs.isChecked())

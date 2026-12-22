@@ -115,6 +115,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if messages.as_array().is_some_and(|m| !m.is_empty()) {
         result["messages"] = messages;
     }
+    // Secrets seen in an agent's context: open ones, and those handled today.
+    let exposures = crate::exposure::recent(&app.db, &login).await?;
+    if !exposures.is_empty() {
+        result["exposures"] = json!(exposures);
+    }
     Ok(Json(result))
 }
 

@@ -114,9 +114,8 @@ try {
   await page.locator('aside .list button').filter({ hasText:current.title }).click()
   await exact(details, spec(current))
   await capture('document-dark')
-  await click('Open in MD Converter')
-  await exact(dialog, spec(current) + ' · ' + feature(second))
-  await press('Close')
+  // The selected spec reads in MD Converter in the pane under its label.
+  await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('.tab-panel.active, .slide.active').first().waitFor()
   await click('History')
   const archived = dialog.getByRole('button', {name:/^v1 /})
   await exact(archived, 'Spec #1 · Filter defaults')

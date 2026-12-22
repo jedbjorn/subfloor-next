@@ -78,7 +78,7 @@ async fn values(v: &Vault) -> Vec<String> {
         .ok()
         .unwrap()
         .iter()
-        .map(|s| s.expose().to_owned())
+        .map(|s| s.value.expose().to_owned())
         .collect();
     out.sort();
     out

@@ -63,7 +63,8 @@ async function workspace() {
     await artifact(name).click()
     await page.getByRole('dialog').waitFor()
     if (name==='notes.md') {
-      await page.getByRole('heading',{name:'Calculation results'}).waitFor()
+      // Markdown always opens in MD Converter.
+      await page.frameLocator('dialog iframe[title="MD Converter"]').getByText('Two plus three',{exact:true}).waitFor()
       await shot('markdown')
     } else if (name==='proof.png') {
       await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===1)
@@ -154,6 +155,7 @@ try {
   else if (path === '--progress-ui') await progress(page, url, JSON.parse(verification), shot)
   else if (path === '--sprint-go-ui') await (await import('./sprint_go.mjs')).sprintGo(page, url, JSON.parse(verification), shot)
   else if (path === '--defaults-ui') await (await import('./defaults.mjs')).defaults(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--launch-form-ui') await (await import('./launch_form.mjs')).launchForm(page, url, JSON.parse(verification), shot)
   else if (path === '--communication-ui') await (await import('./communication.mjs')).communication(page, url, JSON.parse(verification), shot)
   else if (path === '--questions-ui') await (await import('./questions.mjs')).questions(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--select-model') await (await import('./select_model.mjs')).selectModel(page, browser, url, JSON.parse(verification), shot)

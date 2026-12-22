@@ -9,7 +9,7 @@
   import Users from '@lucide/svelte/icons/users'
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
-  import Markdown from './Markdown.svelte'
+  import InstructionText from './InstructionText.svelte'
   import Dialog from './Dialog.svelte'
 
   let { sections }: { sections: Snippet } = $props()
@@ -157,7 +157,7 @@
               {#if admin && !skill.builtin}
                 <p class="row small dim"><Users size={14}/>{skill.everyone ? 'Everyone in the project' : skill.users.map(person).join(', ') || 'No current members assigned'}</p>
               {/if}
-              <Markdown text={skill.body}/>
+              <InstructionText text={skill.body} label={'Instructions for ' + skill.name}/>
             </div>
           </details>
           {#if admin && !skill.builtin}
@@ -244,7 +244,7 @@
   summary code { font-size: 13px; font-weight: 550 }
   .description { font-size: 12px; color: var(--soft); margin-top: 3px }
   .instructions { margin: 12px 0 4px 24px; padding: 12px; border-radius: 7px; background: var(--bg); font-size: 13px }
-  .instructions p { margin-bottom: 12px }
+  .instructions p { margin-bottom: 10px }
   .controls { gap: 4px; margin-top: 5px }
   .fields :global(.enabled) { margin: 26px 0 0 12px }
   .members { max-height: 150px; overflow: auto; padding: 6px 12px; background: var(--bg); border-radius: 7px }

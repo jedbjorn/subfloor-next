@@ -34,4 +34,6 @@ export interface IR {
 	frontmatter: Frontmatter;
 	title: string;
 	tabs: Tab[];
+	/** Where the source does not convert as its author meant (Subfloor). */
+	problems: string[];
 }

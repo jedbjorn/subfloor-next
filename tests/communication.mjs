@@ -9,7 +9,9 @@ export async function communication(page, url, data, shot) {
     return route.abort()
   })
   context.on('request', request => {
-    if (request.method() !== 'GET' && request.method() !== 'HEAD') unexpected.push(request.url())
+    // Opening Markdown in MD Converter takes and releases a private read-only view.
+    if (request.method() !== 'GET' && request.method() !== 'HEAD'
+      && !new URL(request.url()).pathname.startsWith('/api/markdown/views')) unexpected.push(request.url())
   })
   // Exercise explicit copy and its failure state without touching a real clipboard.
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
@@ -76,7 +78,10 @@ export async function communication(page, url, data, shot) {
     const record = link(label)
     assert.equal(await record.getAttribute('href'), '/?tab=' + target + '&project=' + data.project)
     const [opened] = await Promise.all([context.waitForEvent('page', { timeout: 7500 }), record.click()])
-    await opened.getByRole('heading', { name: heading, exact: true }).waitFor({ timeout: 7500 })
+    // A document reads in MD Converter, where its H1 is the document title.
+    await (target.startsWith('docs') ? opened.locator('.read iframe[title="MD Converter"]').contentFrame()
+      .getByText(heading, { exact: true }).first() : opened.getByRole('heading', { name: heading, exact: true }))
+      .waitFor({ timeout: 7500 })
     assert(await opened.evaluate(() => window.opener === null && !document.referrer))
     assert.equal(new URL(opened.url()).searchParams.get('project'), data.project)
     await opened.close()
@@ -87,7 +92,7 @@ export async function communication(page, url, data, shot) {
   assert.equal(page.url(), original)
   assert.equal(await composer.inputValue(), draft)
   await link('Calculation results').click()
-  await page.getByRole('dialog').getByRole('heading', { name: 'Calculation results' }).waitFor()
+  await page.frameLocator('dialog iframe[title="MD Converter"]').getByText(/Both orders return/).waitFor()
   const proof = page.url()
   assert.equal(new URL(proof).searchParams.get('conversation'), data.build)
   await button('Close').click()
@@ -103,7 +108,7 @@ export async function communication(page, url, data, shot) {
   await button('Docs').click()
   await page.getByLabel('Filter by stream').selectOption('unassigned')
   await page.getByRole('button', { name: /Spec #1 · Invoice totals/ }).click()
-  await page.getByRole('heading', { name: 'Sum the amounts' }).waitFor()
+  await page.locator('.read iframe[title="MD Converter"]').contentFrame().getByText('Sum the amounts', { exact: true }).first().waitFor()
   const spec = page.url()
   assert.equal(new URL(spec).searchParams.get('conversation'), data.build)
   assert.equal(new URL(spec).searchParams.get('stream'), 'unassigned')
@@ -121,7 +126,7 @@ export async function communication(page, url, data, shot) {
   await button('Back to documents').click()
   await button('My outputs').click()
   await page.getByRole('link', { name: 'totals.md', exact: true }).click()
-  await page.getByRole('dialog').getByRole('heading', { name: 'Calculation results' }).waitFor()
+  await page.frameLocator('dialog iframe[title="MD Converter"]').getByText(/Both orders return/).waitFor()
   const library = page.url()
   assert.equal(new URL(library).searchParams.get('context'), data.feature)
   const snapshot = await (await page.request.get(url + '/api/state?conversation=' + data.build)).json()
@@ -147,10 +152,10 @@ export async function communication(page, url, data, shot) {
   assert.equal(await record.getAttribute('href'), docHref)
   assert.equal(await link('Calculation results').getAttribute('href'), outputHref)
   const [copiedDoc] = await Promise.all([context.waitForEvent('page', { timeout: 7500 }), record.click()])
-  await copiedDoc.getByRole('heading', { name: 'Sum the amounts' }).waitFor({ timeout: 7500 })
+  await copiedDoc.locator('.read iframe[title="MD Converter"]').contentFrame().getByText('Sum the amounts', { exact: true }).first().waitFor({ timeout: 7500 })
   await copiedDoc.close()
   await link('Calculation results').click()
-  await page.getByRole('dialog').getByRole('heading', { name: 'Calculation results' }).waitFor()
+  await page.frameLocator('dialog iframe[title="MD Converter"]').getByText(/Both orders return/).waitFor()
   await button('Close').click()
   await page.unroute('**/api/state?*')
   console.log('✓ Copied Doc, Roadmap and proof links resolve without chat, draft or stream context')

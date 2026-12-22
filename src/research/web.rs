@@ -311,6 +311,10 @@ impl Run {
     }
 
     fn clean(&self, s: String) -> String {
+        crate::vault::detect::seen(
+            crate::vault::detect::At::new("research", crate::vault::detect::Direction::Host),
+            &s,
+        );
         #[cfg(test)]
         if let Some(n) = &self.needles {
             return n.scrub(&s).into_owned();

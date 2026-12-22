@@ -104,6 +104,8 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
           'number',w.number,'title',w.title,'detail',w.detail,'role',w.role) ORDER BY w.id)
  FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
+ -- What the role proposed to start in this turn (`launch`).
+ ,'launch',CASE WHEN $4 IS NULL THEN launch_proposal_item(page.id) END
 ))||CASE WHEN $4 IS NULL AND page.delivery IS NOT NULL THEN jsonb_build_object(
  'delivery_documents',(
     SELECT jsonb_build_object(

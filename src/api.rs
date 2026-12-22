@@ -205,8 +205,8 @@ pub async fn state(
     };
     let prefs = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('profile',profile,'style',style,'theme',theme,'history_kib',history_kib,
-           'converter_profile',converter_profile,'converter_style',converter_style,
-           'converter_direct',converter_direct) FROM operators WHERE login=$1",
+           'converter_profile',converter_profile,'converter_style',converter_style)
+         FROM operators WHERE login=$1",
     )
     .bind(&login)
     .fetch_one(db)
@@ -588,6 +588,9 @@ pub struct Turn {
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
     feature_id: Option<Uuid>,
+    /// The turn whose launch proposal the person confirmed (src/launch.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proposal: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_review: Option<crate::planning::specs::Request>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -668,6 +671,7 @@ pub async fn submit(
         return Err(denied());
     }
     let mut tx = app.db.begin().await?;
+    let sent = t.prompt.clone();
     let mut receipt = enqueue(&app, &mut tx, id, &login, t, Uuid::new_v4()).await?;
     // Keep the original two-field receipt by default. A caller can request
     // the same private labels on the first submit and any exact retry.
@@ -686,6 +690,17 @@ pub async fn submit(
         .await?;
     }
     tx.commit().await?;
+    // A key pasted into a chat is an exposure too. The message is unchanged.
+    let uuid = |key: &str| receipt.0[key].as_str().and_then(|s| s.parse().ok());
+    crate::vault::detect::seen(
+        crate::vault::detect::At::new("chat message", crate::vault::detect::Direction::Person)
+            .scope(crate::vault::detect::Scope {
+                project: Some(id),
+                chat: uuid("conversation_id"),
+                run: uuid("id"),
+            }),
+        &sent,
+    );
     // Queue membership affects the visible position of other operators' turns.
     app.changed();
     Ok(receipt)
@@ -722,6 +737,17 @@ impl Turn {
         }
     }
 
+    /// Whether a launch request reads an on/off field of this name, so a
+    /// role's proposal can carry a switch only if a launch would take it.
+    /// Manage is a kind of turn, not a switch on a Build or a Sprint.
+    pub(crate) fn has_switch(key: &str) -> bool {
+        key != "setup"
+            && serde_json::from_value::<Self>(json!({"prompt":"","kind":"build",key:true}))
+                .ok()
+                .and_then(|turn| serde_json::to_value(turn).ok())
+                .is_some_and(|turn| turn[key] == true)
+    }
+
     pub(crate) fn maintenance(
         prompt: String,
         lead: crate::models::Lead,
@@ -750,6 +776,7 @@ impl Turn {
             expected_environment_revision: None,
             expected_plan_revision: None,
             feature_id: None,
+            proposal: None,
             spec_review: None,
             stream_split: None,
             sprint_go: None,
@@ -1011,6 +1038,12 @@ pub(crate) async fn enqueue(
         .fetch_one(&mut **tx).await?;
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if let Some(proposal) = t.proposal {
+        if t.kind == "ask" || t.request_id.is_none_or(|key| key.is_nil()) {
+            return Err(bad("Start a Build or a Sprint from the launch form."));
+        }
+        crate::launch::launched(tx, id, login, proposal, rid).await?;
     }
     if t.merge_approved == Some(true) {
         if t.kind != "sprint" || delivery.is_none() {
@@ -1363,7 +1396,9 @@ pub struct Prefs {
     history_kib: Option<i32>,
     converter_profile: Option<String>,
     converter_style: Option<String>,
-    converter_direct: Option<bool>,
+    // `converter_direct` is gone: Markdown always opens in MD Converter. An
+    // older client still sends it; serde ignores it with any unknown field,
+    // and the stored column is no longer read.
 }
 pub async fn preferences(
     State(app): State<App>,
@@ -1412,8 +1447,8 @@ pub async fn preferences(
     }
     sqlx::query("UPDATE operators SET profile=coalesce($2,profile),style=coalesce($3,style),
         theme=coalesce($4,theme),history_kib=coalesce($5,history_kib),
-        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style),
-        converter_direct=coalesce($8,converter_direct) WHERE login=$1")
+        converter_profile=coalesce($6,converter_profile),converter_style=coalesce($7,converter_style)
+        WHERE login=$1")
         .bind(&login)
         .bind(p.profile)
         .bind(p.style)
@@ -1421,7 +1456,6 @@ pub async fn preferences(
         .bind(p.history_kib)
         .bind(p.converter_profile)
         .bind(p.converter_style)
-        .bind(p.converter_direct)
         .execute(&app.db)
         .await?;
     app.private_changed(&login);
@@ -1463,6 +1497,26 @@ pub async fn older(
 #[cfg(test)]
 mod batch_tests {
     use super::*;
+
+    /// A proposal may carry a switch the launch form does not list only when
+    /// the launch request has an on/off field by that name.
+    #[test]
+    fn a_launch_switch_is_a_boolean_field_of_the_request() {
+        for key in ["live_drive", "merge_approved", "wake_on_jobs", "yolo"] {
+            assert!(Turn::has_switch(key), "{key}");
+        }
+        for key in [
+            "setup",
+            "prompt",
+            "max_units",
+            "repairs",
+            "proposal",
+            "turbo",
+            "",
+        ] {
+            assert!(!Turn::has_switch(key), "{key}");
+        }
+    }
 
     #[test]
     fn batch_size_is_one_to_five_hundred() {
