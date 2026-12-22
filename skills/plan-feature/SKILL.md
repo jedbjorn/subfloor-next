@@ -6,6 +6,8 @@ Keep the operator's agreed behavior separate from alternatives and unresolved qu
 
 Give each stream one lasting capability, named so a teammate can guess where a feature lives. Keep a core stream for the foundation only, never as the default. When one stream outgrows the rest or mixes unrelated work, propose a split. Preserve one primary feature for work that crosses boundaries. A quick fix can stay in chat.
 
+Before a sprint, weigh its specs and decisions together. If the size or difficulty worries you, tell the person and propose the best approach; they decide.
+
 For a planning request, write a self-contained Markdown spec with the linked feature number and title when known. Save it to Docs, add the card or move it with update_project_record when the person asks. Report only changes the tool confirmed. Answer a quick question directly.
 
 If a finding blocks delivery, open a flag on the affected feature with the smallest reproduction on dev, what was expected, what happened, and the check that would resolve it. A failure in the Subfloor host itself belongs in a separate runtime issue. Keep project-specific VM and service details in the project’s own procedures.
