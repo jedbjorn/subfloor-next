@@ -4,6 +4,7 @@
 //! address, account, key or the transport.
 pub(crate) mod exclusion;
 pub(crate) mod lease;
+pub(crate) mod manage;
 mod rules;
 mod snapshot;
 
@@ -228,112 +229,22 @@ async fn register(
     if login != LOCAL {
         return Err(denied());
     }
-    let (kind, address) = sqlx::query_as::<_, (String, String)>(
-        "SELECT kind,address FROM dev_machines WHERE id=$1 AND revision=$2",
-    )
-    .bind(id)
-    .bind(reg.revision)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(|| conflict("The machine changed. Refresh the server inventory."))?;
     if reg.remove {
-        let _claim = lease::Claim::take(id)
-            .ok_or_else(|| conflict("The host is already checking this box."))?;
-        let removed = sqlx::query(
-            "DELETE FROM test_boxes b WHERE machine_id=$1 AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id)
-                AND NOT EXISTS(SELECT FROM box_queue q WHERE q.machine_id=b.machine_id)",
+        manage::retire(&app, id, reg.revision).await?;
+    } else {
+        manage::register(
+            &app,
+            id,
+            reg.revision,
+            manage::Registration {
+                reset: reg.reset,
+                account: reg.account,
+                vm: reg.vm,
+                snapshot: reg.snapshot,
+            },
         )
-        .bind(id)
-        .execute(&app.db)
         .await?;
-        if removed.rows_affected() == 0 {
-            return Err(conflict("Release the box and clear its queue first."));
-        }
-        // Only the records go. The VM and every snapshot on it stay as they are.
-        app.changed();
-        return Ok(Json(json!({"ok":true})));
     }
-    if kind != "tailscale" {
-        return Err(bad("Only tagged Tailscale devices can be test boxes."));
-    }
-    if !transport::valid_account(&reg.account) {
-        return Err(bad("Use a Linux account name such as sf-test."));
-    }
-    let registered =
-        sqlx::query_scalar::<_, String>("SELECT reset FROM test_boxes WHERE machine_id=$1")
-            .bind(id)
-            .fetch_optional(&app.db)
-            .await?;
-    // A snapshot box keeps its images until the owner stops using it.
-    if registered.as_deref() == Some("snapshots") {
-        return Err(conflict(snapshot::REREGISTER));
-    }
-    match reg.reset.as_str() {
-        "rolling" if reg.vm.is_none() && reg.snapshot.is_none() => {}
-        "snapshots" => {
-            let (Some(vm), Some(picked)) = (reg.vm.as_deref(), reg.snapshot.as_deref()) else {
-                return Err(bad(snapshot::PICK_SNAPSHOT));
-            };
-            snapshot::adopt(
-                &app,
-                snapshot::Adoption {
-                    machine: id,
-                    address,
-                    account: reg.account,
-                    domain: vm,
-                    snapshot: picked,
-                },
-            )
-            .await?;
-            return Ok(Json(json!({"ok":true})));
-        }
-        _ => return Err(bad("Choose snapshots or rolling.")),
-    }
-    let status = transport::status()
-        .await
-        .map_err(|_| bad("Check Tailscale on the server."))?;
-    transport::device(&status, &address).map_err(bad)?;
-    let _claim =
-        lease::Claim::take(id).ok_or_else(|| conflict("The host is already checking this box."))?;
-    // The first census proves the SSH rule and account work, and that the
-    // box holds no saved credentials, before any agent can take it.
-    let target = Target {
-        address,
-        account: reg.account.clone(),
-    };
-    let fingerprint = transport::fingerprint(&target).await.map_err(|_| {
-        bad("The test box did not answer. Check its Tailscale SSH rule and account.")
-    })?;
-    if !transport::credentials(&fingerprint).is_empty() {
-        return Err(conflict("Remove the saved credentials first."));
-    }
-    let saved = sqlx::query(
-        "INSERT INTO test_boxes(machine_id,reset,account,reference,os,checked_at) VALUES($1,$2,$3,$4,$5,now())
-         ON CONFLICT (machine_id) DO UPDATE SET reset=$2,account=$3,reference=$4,os=$5,checked_at=now(),
-            revision=test_boxes.revision+1
-         WHERE NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=$1) AND test_boxes.state='idle'",
-    )
-    .bind(id)
-    .bind(&reg.reset)
-    .bind(&reg.account)
-    .bind(json!(fingerprint))
-    .bind(json!(fingerprint.get("os")))
-    .execute(&app.db)
-    .await?;
-    if saved.rows_affected() == 0 {
-        return Err(conflict("Release the box and clear its queue first."));
-    }
-    lease::event(
-        &app,
-        id,
-        "registered",
-        None,
-        None,
-        json!({"reset":reg.reset}),
-    )
-    .await;
-    app.changed();
-    lease::poke();
     Ok(Json(json!({"ok":true})))
 }
 
@@ -345,9 +256,7 @@ async fn force_release(
     if login != LOCAL {
         return Err(denied());
     }
-    if !lease::end(&app, id, rules::Ending::Owner).await? {
-        return Err(conflict("Nothing to release on this box right now."));
-    }
+    manage::release(&app, id).await?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -366,40 +275,7 @@ async fn accept(
     if login != LOCAL {
         return Err(denied());
     }
-    let (account, address, reset) = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT b.account,m.address,b.reset FROM test_boxes b JOIN dev_machines m ON m.id=b.machine_id
-         WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'",
-    )
-    .bind(id)
-    .bind(edit.revision)
-    .fetch_optional(&app.db)
-    .await?
-    .ok_or_else(|| conflict("The test box changed. Refresh the server inventory."))?;
-    if reset == "snapshots" {
-        return Err(conflict("Use Reset now for a snapshot box."));
-    }
-    let _claim =
-        lease::Claim::take(id).ok_or_else(|| conflict("The host is already checking this box."))?;
-    let fingerprint = transport::fingerprint(&Target { address, account })
-        .await
-        .map_err(|_| conflict(lease::NO_ANSWER))?;
-    if !transport::credentials(&fingerprint).is_empty() {
-        return Err(conflict("Remove the saved credentials first."));
-    }
-    sqlx::query(
-        "UPDATE test_boxes SET state='idle',look=NULL,reference=$3,os=$4,checked_at=now(),revision=revision+1,
-            cleanup=jsonb_build_object('result','accepted','at',extract(epoch FROM now())::bigint)
-         WHERE machine_id=$1 AND revision=$2 AND state='needs_look'",
-    )
-    .bind(id)
-    .bind(edit.revision)
-    .bind(json!(fingerprint))
-    .bind(json!(fingerprint.get("os")))
-    .execute(&app.db)
-    .await?;
-    lease::event(&app, id, "accepted", None, None, json!({})).await;
-    app.changed();
-    lease::poke();
+    manage::accept(&app, id, edit.revision).await?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -414,56 +290,8 @@ async fn reset(
     if login != LOCAL {
         return Err(denied());
     }
-    let found = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM test_boxes b WHERE b.machine_id=$1 AND b.revision=$2 AND b.state='needs_look'
-            AND b.reset='snapshots' AND NOT EXISTS(SELECT FROM box_leases l WHERE l.machine_id=b.machine_id))",
-    )
-    .bind(id)
-    .bind(edit.revision)
-    .fetch_one(&app.db)
-    .await?;
-    if !found {
-        return Err(conflict(
-            "The test box changed. Refresh the server inventory.",
-        ));
-    }
-    let _claim =
-        lease::Claim::take(id).ok_or_else(|| conflict("The host is already checking this box."))?;
-    {
-        let _gate = exclusion::gate().await;
-        if exclusion::checking(id) {
-            return Err(conflict(snapshot::CHECKING));
-        }
-    }
-    let (Some(vm), Some(image)) = (
-        snapshot::Vm::load(&app, id).await?,
-        snapshot::image(&app, id, "fresh").await?,
-    ) else {
-        return Err(conflict(snapshot::NO_IMAGE));
-    };
-    lease::event(&app, id, "owner_reset", None, None, json!({})).await;
-    match snapshot::reset(&app, &vm, &image, None).await? {
-        Ok(()) => {
-            sqlx::query(
-                "UPDATE test_boxes SET state='idle',look=NULL,revision=revision+1,
-                    cleanup=jsonb_build_object('result','reset','at',extract(epoch FROM now())::bigint)
-                 WHERE machine_id=$1",
-            )
-            .bind(id)
-            .execute(&app.db)
-            .await?;
-            app.changed();
-            lease::poke();
-            Ok(Json(json!({"ok":true})))
-        }
-        Err(stop) => {
-            snapshot::blocked(&app, id, &stop).await?;
-            Err(conflict(match stop {
-                snapshot::Stop::Unknown(_) => snapshot::RESET_UNKNOWN,
-                _ => snapshot::RESET_REFUSED,
-            }))
-        }
-    }
+    manage::reset(&app, id, edit.revision, &["needs_look"]).await?;
+    Ok(Json(json!({"ok":true})))
 }
 
 /// The VMs on this server, for the owner's registration form.

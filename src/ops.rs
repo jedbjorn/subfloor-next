@@ -2,7 +2,7 @@
 //! fresh, tool-free snapshot. Never bind a server turn to a borrowed project.
 use crate::{
     Api, App, api,
-    auth::{LOCAL, Operator},
+    auth::{LOCAL, LocalConnection, Operator},
     bad, checkin, conflict, connections, denied,
     environments::operations,
     history, jobs, missing, models, research,
@@ -142,6 +142,7 @@ struct Turn {
 async fn submit(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
+    Extension(LocalConnection(loopback)): Extension<LocalConnection>,
     Json(turn): Json<Turn>,
 ) -> Api {
     if login != LOCAL {
@@ -247,11 +248,12 @@ async fn submit(
     .bind(cid).bind(prompt).bind(choice.provider).bind(choice.model).bind(choice.effort).bind(custom)
     .fetch_one(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO ops_requests(request_id,payload_hash,run_id) VALUES($1,sha256($2),$3)",
+        "INSERT INTO ops_requests(request_id,payload_hash,run_id,loopback) VALUES($1,sha256($2),$3,$4)",
     )
     .bind(turn.request_id)
     .bind(payload)
     .bind(id)
+    .bind(loopback)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -314,6 +316,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     // The existing timeout bounds the whole request, not each step.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(app.cfg.timeout);
     let mut ledger = operations::Ledger::default();
+    ledger.deadline = Some(deadline);
     for step in 1..=MAX_STEPS {
         if step > 1 && !still_running(app, id).await? {
             break;

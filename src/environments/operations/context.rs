@@ -17,6 +17,7 @@ struct Inventory {
 pub(super) struct Registered {
     #[sqlx(flatten)]
     pub machine: Machine,
+    pub name: String,
     pub pause_revision: i64,
     pub paused: bool,
 }
@@ -64,6 +65,12 @@ impl Choice {
             data["automatic_pairing"] = json!(self.trust.as_ref().is_some_and(|t| t.install));
         }
         if let Some(m) = &self.registered {
+            // Server DevOps matches the owner's words to a tailnet machine
+            // by the name the app shows. A trusted SSH machine keeps its
+            // label instead: its registered name may be a connection alias.
+            if owner && active.is_none() && self.trust.is_none() && self.handle != "local" {
+                data["name"] = json!(m.name.chars().take(64).collect::<String>());
+            }
             data["paused"] = json!(m.paused);
             if active.is_some() {
                 data["active"] = json!(Some(m.machine.id) == active);
@@ -112,7 +119,9 @@ pub(crate) struct Context {
     pub(super) turn: String,
     pub(super) inventory: Vec<Choice>,
     pub(super) requests: Vec<(String, Request)>,
-    pub(super) projects: Vec<(String, super::Known)>,
+    pub(super) handles: super::server::Handles,
+    /// The owner sent this request from the server itself.
+    pub(super) loopback: bool,
     prompt: String,
 }
 impl Context {
@@ -263,14 +272,48 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     }
     // The server picture: what the owner sees across projects, never
     // another person's chat, a secret value or a connection detail.
-    let (mut picture, projects) = if owner && pid.is_none() {
-        super::server::projects(&mut tx).await?
-    } else {
-        (Value::Null, Vec::new())
-    };
+    let server = owner && pid.is_none();
+    let loopback = server
+        && sqlx::query_scalar::<_, bool>("SELECT loopback FROM ops_requests WHERE run_id=$1")
+            .bind(run)
+            .fetch_optional(&mut *tx)
+            .await?
+            .unwrap_or(false);
+    let mut handles = super::server::Handles::default();
+    let mut picture = Value::Null;
+    let mut addresses = Vec::new();
+    if server {
+        let (list, projects) = super::server::projects(&mut tx).await?;
+        let (work, work_handles) = super::server::work(&mut tx, run, &projects).await?;
+        let machines: Vec<_> = inventory
+            .iter()
+            .filter_map(|c| {
+                c.registered
+                    .as_ref()
+                    .map(|m| (m.machine.id, c.handle.clone()))
+            })
+            .collect();
+        addresses = inventory
+            .iter()
+            .filter_map(|c| {
+                c.registered
+                    .as_ref()
+                    .map(|m| m.machine.address().to_owned())
+            })
+            .collect();
+        let (boxes, revisions) = super::server::boxes(&mut tx, &machines, &projects).await?;
+        picture = list;
+        picture["work"] = work;
+        picture["queue"] =
+            json!("One turn runs at a time, oldest first. This DevOps request is running now.");
+        picture["test_boxes"] = boxes;
+        handles.projects = projects;
+        handles.work = work_handles;
+        handles.boxes = revisions;
+    }
     tx.commit().await?;
-    if !picture.is_null() {
-        super::server::outside(app, &mut picture, &projects).await;
+    if server {
+        super::server::outside(app, &mut picture, &mut handles, &addresses, loopback).await;
     }
     if owner {
         for target in trusted.into_iter().take(24) {
@@ -318,7 +361,8 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         turn,
         inventory,
         requests: pending,
-        projects,
+        handles,
+        loopback,
         prompt,
     })
 }

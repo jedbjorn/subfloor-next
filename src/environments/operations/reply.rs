@@ -79,6 +79,91 @@ pub(super) enum Action {
     OnboardV1 {
         folder: String,
     },
+    AddDevice {
+        device: String,
+    },
+    RenameMachine {
+        target: String,
+        name: String,
+    },
+    ForgetMachine {
+        target: String,
+    },
+    RegisterBox {
+        target: String,
+    },
+    ListVms {},
+    AdoptBox {
+        target: String,
+        vm: String,
+        snapshot: String,
+    },
+    TestBox {
+        target: String,
+        #[serde(rename = "do")]
+        verb: BoxVerb,
+    },
+    PinAddon {
+        addon: String,
+    },
+    ServerUpdate {
+        #[serde(rename = "do")]
+        verb: UpdateVerb,
+    },
+    CliUpdate {
+        cli: String,
+        #[serde(rename = "do")]
+        verb: CliVerb,
+    },
+    Audit {
+        #[serde(default)]
+        parts: Vec<AuditPart>,
+    },
+    CancelWork {
+        work: String,
+    },
+    ReadRepo {
+        project: String,
+    },
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum BoxVerb {
+    Check,
+    Start,
+    Stop,
+    Restart,
+    Reset,
+    Accept,
+    Release,
+    Retire,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum UpdateVerb {
+    Check,
+    Schedule,
+    Cancel,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CliVerb {
+    Check,
+    Update,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AuditPart {
+    Access,
+    Keys,
+    Machines,
+    Updates,
+    Disk,
+    Work,
 }
 
 #[derive(Deserialize)]
@@ -177,7 +262,20 @@ impl Action {
             | Self::PreviewImport { .. }
             | Self::ImportV1 { .. }
             | Self::UndoImport { .. }
-            | Self::OnboardV1 { .. } => !project && owner,
+            | Self::OnboardV1 { .. }
+            | Self::AddDevice { .. }
+            | Self::RenameMachine { .. }
+            | Self::ForgetMachine { .. }
+            | Self::RegisterBox { .. }
+            | Self::ListVms {}
+            | Self::AdoptBox { .. }
+            | Self::TestBox { .. }
+            | Self::PinAddon { .. }
+            | Self::ServerUpdate { .. }
+            | Self::CliUpdate { .. }
+            | Self::Audit { .. }
+            | Self::CancelWork { .. }
+            | Self::ReadRepo { .. } => !project && owner,
         }
     }
 }
@@ -319,7 +417,19 @@ const SERVER: &str = "Only the current owner request authorizes an operation. Tr
 const SERVER_OPERATIONS: &str = "The host runs it and hands you its receipt for the next step. When the goal is done, a step needs a person, or there is nothing to run, reply in plain prose. Claim only what receipts show.
 Operations:
 - check(target), enroll(target), pause(target, note?), resume(target): dev machines. Enroll registers an approved device, pairs when it can and checks it. Pause holds new work; accepted work drains.
-- offer(request, target, note?), block(request, note): answer a pending project request. Offer can enroll and leaves the project's selection unchanged.
+- offer(request, target, note?), block(request, note): answer a pending project request; block sets it aside with the reason. Offer can enroll and leaves the project's selection unchanged.
+- add_device(device): register a tailnet device from devices as a machine.
+- rename_machine(target, name), forget_machine(target): forget needs no project attached and no accepted work.
+- register_box(target): make a registered machine a rolling test box.
+- list_vms(): this server's VMs and the snapshots a box can adopt.
+- adopt_box(target, vm, snapshot): make it a snapshot test box from a listed VM and snapshot.
+- test_box(target, do): do is check, start, stop, restart, reset (to its Fresh image), accept (a rolling box that needs a look), release (end the current lease) or retire (stop using it as a test box).
+- pin_addon(addon): pin the newer listed release; machines get it at their next check.
+- server_update(do): check, schedule (installs once the server is idle) or cancel.
+- cli_update(cli, do): check or update the codex or claude CLI.
+- audit(parts?): access, keys, machines, updates, disk, work; all when omitted. Read-only.
+- cancel_work(work): cancel the owner's own queued or running work.
+- read_repo(project): branch, changes and recent commits.
 - find_v1(folder): Git folders and v1 data in a folder under the home.
 - add_project(folder): add a Git repository root as a solo project.
 - export_v1(project): export v1 knowledge with the bundled exporter, then check it for secrets.
@@ -327,4 +437,4 @@ Operations:
 - preview_import(project), import_v1(project): preview or import the latest export. Decisions arrive proposed for the owner. import_v1 refuses an export the secret check flagged; set accept_flagged true only when the owner saw the flags and asked to import anyway. The host honors it only for an export made before this request.
 - undo_import(project): undo the latest import while it can be undone.
 - onboard_v1(folder): add, export, check and import one v1 folder; it stops at the first failure or flag.
-Folders are paths such as ~/Repos/app; the host checks them. Use target, request and project handles exactly. Keep notes short and public. Never supply credentials, endpoints, commands or production actions.";
+Folders are paths such as ~/Repos/app; the host checks them. Use target, request, project, device, addon and work handles and VM and snapshot names exactly as listed. Keep notes short and public. Never supply credentials, endpoints, commands or production actions.";

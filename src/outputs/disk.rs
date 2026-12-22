@@ -161,6 +161,74 @@ pub(super) async fn report(
     Ok(Json(report))
 }
 
+/// Disk use by project for the owner's audit: stored outputs from the
+/// database, and with `walk` the same bounded worktree walk as the check
+/// above. Sizes only; no names, titles or paths.
+pub(crate) async fn by_project(app: &App, walk: bool) -> Api<Value> {
+    let _permit = CHECK
+        .try_acquire()
+        .map_err(|_| conflict("A disk check is already running. Try again shortly."))?;
+    let outputs = sqlx::query_as::<_, (Uuid, i64)>(
+        "SELECT c.project_id,coalesce(sum(octet_length(o.bytes)),0)::bigint FROM outputs o
+         JOIN runs r ON r.id=o.run_id JOIN conversations c ON c.id=r.conversation_id
+         WHERE o.bytes IS NOT NULL AND c.project_id IS NOT NULL GROUP BY c.project_id",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let database = sqlx::query_scalar::<_, i64>("SELECT pg_database_size(current_database())")
+        .fetch_one(&app.db)
+        .await
+        .ok();
+    let trees = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT c.id,c.project_id FROM conversations c
+         WHERE c.project_id IS NOT NULL AND EXISTS (SELECT FROM runs r WHERE r.conversation_id=c.id
+                       AND r.kind IN ('build','sprint') AND r.worktree<>'')
+         ORDER BY c.updated_at DESC,c.id LIMIT $1",
+    )
+    .bind(TREES)
+    .fetch_all(&app.db)
+    .await?;
+    let owners: std::collections::HashMap<Uuid, Uuid> = trees.iter().copied().collect();
+    let state = app.cfg.state.clone();
+    let until = Instant::now() + SCAN_TIME;
+    let ids: Vec<Uuid> = if walk {
+        trees.iter().map(|t| t.0).collect()
+    } else {
+        Vec::new()
+    };
+    let (available, measured) = tokio::time::timeout(
+        Duration::from_secs(1),
+        tokio::task::spawn_blocking(move || measure(&state, ids.into_iter(), until)),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+    let mut projects = serde_json::Map::new();
+    for (project, bytes) in outputs {
+        projects.insert(project.to_string(), json!({"outputs_bytes": bytes}));
+    }
+    for tree in &measured {
+        let Some(project) = owners.get(&tree.id) else {
+            continue;
+        };
+        let entry = projects
+            .entry(project.to_string())
+            .or_insert_with(|| json!({"outputs_bytes": 0}));
+        let total = entry["worktree_bytes"].as_u64().unwrap_or(0) + tree.bytes;
+        entry["worktree_bytes"] = json!(total);
+        entry["worktrees"] = json!(entry["worktrees"].as_u64().unwrap_or(0) + 1);
+        if tree.partial {
+            entry["partial"] = json!(true);
+        }
+    }
+    Ok(
+        json!({"database_bytes": database, "state_available_bytes": available,
+        "worktrees_measured": walk, "partial": walk && measured.len() < trees.len(),
+        "projects": projects}),
+    )
+}
+
 struct Tree {
     id: Uuid,
     bytes: u64,

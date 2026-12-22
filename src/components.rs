@@ -354,12 +354,25 @@ async fn adopt(
     if login != LOCAL {
         return Err(denied());
     }
-    let c = catalog::find(&id).ok_or_else(|| bad("Unknown add-on component."))?;
-    let version = Version::parse(&body.version).ok_or_else(|| bad("Choose a listed release."))?;
-    match upkeep::adopt(&app, c, version, body.revision, &login).await {
+    let pinned = pin_listed(&app, &id, &body.version, body.revision, &login).await?;
+    Ok(Json(json!({"pinned": pinned})))
+}
+
+/// Fetch, verify and pin a listed newer release. The owner's Use and
+/// DevOps both come here. Returns the pinned version.
+pub(crate) async fn pin_listed(
+    app: &App,
+    id: &str,
+    version: &str,
+    revision: i64,
+    by: &str,
+) -> Api<String> {
+    let c = catalog::find(id).ok_or_else(|| bad("Unknown add-on component."))?;
+    let version = Version::parse(version).ok_or_else(|| bad("Choose a listed release."))?;
+    match upkeep::adopt(app, c, version, revision, by).await {
         Ok(()) => {
             app.changed();
-            Ok(Json(json!({"pinned": version.to_string()})))
+            Ok(version.to_string())
         }
         Err(upkeep::AdoptError::Stale) => Err(conflict(
             "The pinned version changed. Refresh and try again.",
@@ -371,6 +384,27 @@ async fn adopt(
         }
         Err(upkeep::AdoptError::Db(e)) => Err(e.into()),
     }
+}
+
+/// Each add-on component with its pin and any newer listed release, as the
+/// owner's Add-ons screen shows them. For DevOps.
+pub(crate) async fn pins(app: &App) -> sqlx::Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for c in catalog::all() {
+        let pin = upkeep::current(&app.db, c).await?;
+        let (newer, problem) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT newer,problem FROM component_listings WHERE component=$1 AND platform=$2",
+        )
+        .bind(&c.id)
+        .bind(&c.platform)
+        .fetch_optional(&app.db)
+        .await?
+        .unwrap_or_default();
+        out.push(json!({"id": c.id, "name": c.name, "platform": c.platform,
+            "pinned": pin.version.to_string(), "revision": pin.revision, "newer": newer,
+            "problem": problem.as_deref().map(problem_code_message)}));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
