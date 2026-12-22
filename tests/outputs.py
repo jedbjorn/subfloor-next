@@ -222,7 +222,7 @@ def run(h, url):
     def compete(item):
         conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
         conn.request("POST", "/api/" + raw(item) + "/keep", '{"keep":true}',
-                     {"content-type": "application/json"})
+                     {"content-type": "application/json", **h.owner_headers()})
         response = conn.getresponse()
         payload = json.loads(response.read())
         conn.close()

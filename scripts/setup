@@ -496,6 +496,8 @@ local_address="http://127.0.0.1:$SF_PORT"
 if ! "$tailnet"; then
     if "$dry"; then say "Dry run: nothing changed."; exit 0; fi
     printf '%s\n' "${notes[@]}"
+    # Straight to the terminal or the caller, never into setup.log: agents can read logs.
+    if link=$(owner_link); then local_address=$link; fi
     say "Open $local_address on this machine."
     exit 0
 fi

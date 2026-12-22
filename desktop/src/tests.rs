@@ -243,3 +243,20 @@ fn server_changes_only_from_the_bundled_picker() {
         assert!(parsed(&bad).is_none());
     }
 }
+
+#[test]
+fn the_owner_token_goes_only_to_this_computer_s_own_server() {
+    let own = |s: &str| owner::own(&Url::parse(s).unwrap(), 39170);
+    assert!(own("http://127.0.0.1:39170/") && own("http://localhost:39170/"));
+    for other in [
+        "http://127.0.0.1:39172/",
+        "http://127.0.0.1:5173/",
+        "http://127.0.0.2:39170/",
+        "https://127.0.0.1:39170/",
+        "https://subfloor.example.ts.net/",
+        "https://subfloor.example.ts.net:39170/",
+        "http://[::1]:39170/",
+    ] {
+        assert!(!own(other), "{other}");
+    }
+}

@@ -287,7 +287,7 @@ def exercise(h, project, fresh):
         import http.client
         conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
         conn.request("POST", f"/api/projects/{project_id}/maintenance",
-                     json.dumps(form("pickup", project_id)), {"Content-Type":"application/json"})
+                     json.dumps(form("pickup", project_id)), {"Content-Type":"application/json", **h.owner_headers()})
         result = conn.getresponse()
         data = json.loads(result.read())
         conn.close()

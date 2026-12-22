@@ -383,6 +383,10 @@ if "PERM_APPROVAL" in request and not readonly:
     if choice == "accept":
         Path("pushed.txt").write_text("pushed\n")
     perm_note += " Approval " + choice + "."
+if "LOCAL_ACCESS" in request:
+    sys.dont_write_bytecode = True
+    import fixture_local_access
+    perm_note += fixture_local_access.report(request)
 if "PERM_MASK" in request:
     sys.dont_write_bytecode = True
     import fixture_permissions

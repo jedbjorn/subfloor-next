@@ -465,7 +465,11 @@ env -0 > "$HOME/client-env"''')
     def verify(tree, env, pid):
         assert Path(env["SF_STATE"], "subfloord.pid").read_text() == pid
         assert Path("/proc", pid.strip(), "exe").samefile(tree / "bin/subfloord")
-        with opener.open(f"http://127.0.0.1:{env['SF_PORT']}/api/status", timeout=2) as res:
+        # The previous release has no token and counts any local caller as the owner.
+        token = Path(env["SF_STATE"], "owner/token")
+        headers = {"Authorization": "Bearer " + token.read_text().strip()} if token.exists() else {}
+        url = f"http://127.0.0.1:{env['SF_PORT']}/api/status"
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=2) as res:
             assert json.load(res)["running"] == 0
 
     with socket.socket() as foreign:

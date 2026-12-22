@@ -464,7 +464,7 @@ async fn context(
         && a.owner_login == crate::auth::LOCAL
         && crate::runner::confine::ssh_agent().is_none()
     {
-        dynamic += "SSH: no SSH agent is running for the server account, so SSH with keys cannot sign in; Tailscale SSH still works. If the task needs it, tell the person to start an agent and add the key.\n";
+        dynamic += "SSH: no SSH agent is running for the server account, so SSH with keys cannot sign in; Tailscale SSH still works with plain ssh. If the task needs it, tell the person to start an agent and add the key.\n";
     }
     instructions += &communication();
     // The same line for Ask and Build: only a change of mode hands off.

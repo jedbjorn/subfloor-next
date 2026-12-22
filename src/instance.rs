@@ -22,8 +22,16 @@ const SCRATCH: &str = "SF_SCRATCH_SERVER";
 pub(crate) struct Claim(#[allow(dead_code)] UnixListener);
 
 pub(crate) fn claim(state: &Path) -> Result<Claim> {
-    let scratch = std::env::var_os(SCRATCH).is_some_and(|v| v == "1");
-    bind(&name(state, scratch, default_state().as_deref()))
+    bind(&name(state, asked(), default_state().as_deref()))
+}
+
+fn asked() -> bool {
+    std::env::var_os(SCRATCH).is_some_and(|v| v == "1")
+}
+
+/// A test or trial server beside the real one, never the default state.
+pub(crate) fn is_scratch(state: &Path) -> bool {
+    asked() && default_state().is_some_and(|d| d != state)
 }
 
 fn bind(name: &str) -> Result<Claim> {

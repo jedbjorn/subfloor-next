@@ -9,7 +9,14 @@
 //! stores: GPG keys, the password store, cloud CLI sign-ins (AWS, Azure,
 //! gcloud, Kubernetes), OpenCode's own keys, and the files that hold
 //! passwords or publish rights (`.netrc`, `.git-credentials`, `.pypirc`,
-//! `.pgpass`). `~/.npmrc` and `~/.docker` stay visible on purpose: builds
+//! `.pgpass`). Hidden too is what would let a run act as the owner in the app
+//! (`auth::local`): the owner token's folder, the desktop client's data and
+//! the usual browser profiles, whose cookies are the owner's sign-in, those
+//! folders and the database socket of every other Subfloor server of this
+//! account (a trial), and tailscaled's control socket, through which a run
+//! could have tailscaled connect to the Serve proxy port for it. Browsers
+//! see an empty, writable profile folder, so a run can still start its own.
+//! `~/.npmrc` and `~/.docker` stay visible on purpose: builds
 //! need them and they usually hold a read-only registry token, which a
 //! model can then read.
 //!
@@ -20,8 +27,8 @@
 //! back in, so SSH can sign with keys the agent holds but no process in
 //! the mask can read. A key file added to `~/.ssh` while a turn runs is
 //! visible to that turn only; the next launch hides it. Collaborators' runs
-//! get no agent socket. Tailscale SSH needs no key files and its daemon
-//! socket is outside the mask.
+//! get no agent socket. Plain `ssh` to a tailnet machine works, Tailscale
+//! SSH included; the `tailscale` command does not reach its daemon.
 //!
 //! Both command modes keep this mask: Full access means no harness
 //! approvals or sandbox, never these paths. OpenCode and research sandboxes
@@ -42,6 +49,8 @@ pub(crate) const UNAVAILABLE: &str =
 #[derive(Debug, Default, PartialEq)]
 struct Masks {
     dirs: Vec<PathBuf>,
+    /// Hidden the same way but writable: browser profile folders.
+    empty: Vec<PathBuf>,
     files: Vec<PathBuf>,
     /// A member's own profile, bound back over the hidden profiles directory.
     own: Option<PathBuf>,
@@ -119,6 +128,98 @@ fn existing(path: &Path) -> Option<PathBuf> {
         .filter(|p| p.components().count() > 2)
 }
 
+/// Where browsers keep their profiles, cookies included: Chromium and
+/// Firefox families as packages, snaps and flatpaks.
+fn browsers(home: &Path, config: &Path, data: &Path) -> Vec<PathBuf> {
+    const CONFIG: [&str; 18] = [
+        "BraveSoftware",
+        "chromium",
+        "google-chrome",
+        "google-chrome-beta",
+        "google-chrome-for-testing",
+        "google-chrome-unstable",
+        "helium",
+        "librewolf",
+        "microsoft-edge",
+        "microsoft-edge-beta",
+        "microsoft-edge-dev",
+        "mozilla",
+        "net.imput.helium",
+        "opera",
+        "thorium",
+        "vivaldi",
+        "vivaldi-snapshot",
+        "zen",
+    ];
+    const HOME: [&str; 5] = [".floorp", ".librewolf", ".mozilla", ".waterfox", ".zen"];
+    const DATA: [&str; 4] = ["dev.subfloor.desktop", "epiphany", "falkon", "qutebrowser"];
+    const SNAP: [&str; 6] = [
+        "brave",
+        "chromium",
+        "firefox",
+        "microsoft-edge",
+        "opera",
+        "vivaldi",
+    ];
+    const FLATPAK: [&str; 13] = [
+        "app.zen_browser.zen",
+        "com.brave.Browser",
+        "com.google.Chrome",
+        "com.microsoft.Edge",
+        "com.opera.Opera",
+        "com.vivaldi.Vivaldi",
+        "io.github.ungoogled_software.ungoogled_chromium",
+        "io.gitlab.librewolf-community",
+        "one.ablaze.floorp",
+        "org.chromium.Chromium",
+        "org.gnome.Epiphany",
+        "org.kde.falkon",
+        "org.mozilla.firefox",
+    ];
+    let under = |base: PathBuf, names: &[&str]| -> Vec<PathBuf> {
+        names.iter().map(|n| base.join(n)).collect()
+    };
+    [
+        under(config.to_owned(), &CONFIG),
+        under(home.to_owned(), &HOME),
+        under(data.to_owned(), &DATA),
+        under(home.join("snap"), &SNAP),
+        under(home.join(".var/app"), &FLATPAK),
+    ]
+    .concat()
+}
+
+/// The state folders of this account's other servers: the usual two, and
+/// those of every server running now, such as a trial kept elsewhere.
+fn servers(home: Option<&Path>, state_home: Option<&Path>) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut found: Vec<PathBuf> = state_home
+        .map(Path::to_owned)
+        .into_iter()
+        .chain(home.map(|h| h.join(".local/state")))
+        .flat_map(|base| ["subfloor-next", "subfloor-next-trial"].map(|n| base.join(n)))
+        .collect();
+    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let path = process.path();
+        if !std::fs::read_link(path.join("exe")).is_ok_and(|exe| {
+            exe.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("subfloord"))
+        }) {
+            continue;
+        }
+        let Ok(environment) = std::fs::read(path.join("environ")) else {
+            continue;
+        };
+        found.extend(
+            environment
+                .split(|b| *b == 0)
+                .filter_map(|pair| pair.strip_prefix(b"SF_STATE="))
+                .map(|value| PathBuf::from(OsString::from_vec(value.to_vec()))),
+        );
+    }
+    found
+}
+
 fn masks(profile: Option<&Path>) -> Masks {
     let env = |key: &str| std::env::var_os(key).map(PathBuf::from);
     let mut gh = Vec::new();
@@ -149,16 +250,30 @@ fn masks(profile: Option<&Path>) -> Masks {
             .flat_map(|c| [c.join("opencode"), c.join("gcloud")]),
     );
     stores.extend(data.iter().map(|d| d.join("opencode")));
-    let mut masks = Masks::default();
-    for dir in gh
-        .iter()
-        .chain(runtime.iter().flatten())
-        .chain(&stores)
-        .cloned()
-        .chain(state.map(|s| s.join("pg")))
+    stores.push(crate::auth::peer::TAILSCALED.into());
+    let state_home = env("XDG_STATE_HOME");
+    for server in state
+        .map(Path::to_owned)
+        .into_iter()
+        .chain(servers(home.as_deref(), state_home.as_deref()))
     {
+        // The desktop folder is a trial client's own browser data.
+        stores.extend([crate::auth::local::FOLDER, "desktop", "pg"].map(|d| server.join(d)));
+    }
+    let mut masks = Masks::default();
+    if let (Some(home), Some(config), Some(data)) = (&home, &config, &data) {
+        for dir in browsers(home, config, data) {
+            if let Some(dir) = existing(&dir).filter(|d| d.is_dir())
+                && !masks.empty.contains(&dir)
+                && !state.is_some_and(|s| s.starts_with(&dir))
+            {
+                masks.empty.push(dir);
+            }
+        }
+    }
+    for dir in gh.iter().chain(runtime.iter().flatten()).chain(&stores) {
         // Never hide the state directory itself, wherever it lives.
-        if let Some(dir) = existing(&dir).filter(|d| d.is_dir())
+        if let Some(dir) = existing(dir).filter(|d| d.is_dir())
             && !masks.dirs.contains(&dir)
             && !state.is_some_and(|s| s.starts_with(&dir))
         {
@@ -252,7 +367,7 @@ fn arguments(cwd: &Path, masks: &Masks) -> Vec<OsString> {
     for dir in &masks.read_only {
         args.extend([OsString::from("--ro-bind"), dir.into(), dir.into()]);
     }
-    for dir in &masks.dirs {
+    for dir in masks.dirs.iter().chain(&masks.empty) {
         args.extend([OsString::from("--tmpfs"), dir.into()]);
     }
     // The own profile's mount point is made before the empty layers turn
@@ -280,6 +395,7 @@ pub(crate) fn wrap(cwd: &Path, profile: Option<&Path>, agent: Option<PathBuf>) -
     let mut masks = masks(profile);
     masks.sockets.extend(agent);
     masks.dirs.retain(|dir| !cwd.starts_with(dir));
+    masks.empty.retain(|dir| !cwd.starts_with(dir));
     arguments(cwd, &masks)
 }
 
@@ -309,6 +425,7 @@ mod tests {
             dirs: vec!["/home/someone/.config/gh".into(), "/state/profiles".into()],
             files: vec!["/state/vault.key".into()],
             own: Some("/state/profiles/member".into()),
+            empty: vec!["/home/someone/.mozilla".into()],
             ..Masks::default()
         };
         let args: Vec<String> = arguments(Path::new("/state/worktrees/x"), &masks)
@@ -321,7 +438,7 @@ mod tests {
         ));
         assert!(joined.contains(
             "--tmpfs /home/someone/.config/gh --tmpfs /state/profiles \
-             --bind /state/profiles/member /state/profiles/member \
+             --tmpfs /home/someone/.mozilla --bind /state/profiles/member /state/profiles/member \
              --remount-ro /home/someone/.config/gh --remount-ro /state/profiles"
         ));
         assert!(joined.contains("--ro-bind /dev/null /state/vault.key"));

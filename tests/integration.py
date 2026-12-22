@@ -36,11 +36,19 @@ def proxy_port():
     return int((state / "proxy-port").read_text())
 
 
+def owner_headers():
+    """The local owner's proof, read like sf and the scripts do."""
+    return {"authorization": "Bearer " + (state / "owner/token").read_text().strip()}
+
+
 def request(path, data=None, *, status=200, remote=None, headers=None, raw=False, method=None):
     conn = http.client.HTTPConnection("127.0.0.1", proxy_port() if remote else port, timeout=5)
     hdr = {"content-type": "application/json"}
     if remote:
-        hdr.update({"host": HOST, "tailscale-user-login": remote})
+        # Serve always names the visiting device.
+        hdr.update({"host": HOST, "tailscale-user-login": remote, "x-forwarded-for": "100.64.0.50"})
+    elif (state / "owner/token").is_file():
+        hdr.update(owner_headers())
     hdr.update(headers or {})
     conn.request(method or ("GET" if data is None else "POST"), "/api/" + path,
                  json.dumps(data) if data is not None else None, hdr)
@@ -642,7 +650,7 @@ def revoke(url):
     request("runs/"+active["id"]+"/steer",update("hold acknowledgement"),remote=USER)
     queued=submit("Waiting for another agent")
     with socket.create_connection(("127.0.0.1",proxy_port()),timeout=4) as ws:
-        ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {HOST}\r\nOrigin: https://{HOST}\r\nTailscale-User-Login: {USER}\r\n"
+        ws.sendall((f"GET /api/events HTTP/1.1\r\nHost: {HOST}\r\nOrigin: https://{HOST}\r\nTailscale-User-Login: {USER}\r\nX-Forwarded-For: 100.64.0.50\r\n"
             "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").encode())
         assert b"101 Switching" in ws.recv(4096)
         request(url+"/members",{"login":USER,"role":"remove"})
@@ -1243,8 +1251,7 @@ def watching(ip=None,login=None):
     lines=["GET /api/events HTTP/1.1",f"Host: {HOST}",f"X-Forwarded-Host: {HOST}","X-Forwarded-Proto: https",
            "Connection: Upgrade","Upgrade: websocket","Sec-WebSocket-Version: 13",
            "Sec-WebSocket-Key: "+base64.b64encode(os.urandom(16)).decode()]
-    if ip:
-        lines.append(f"X-Forwarded-For: {ip}")
+    lines.append(f"X-Forwarded-For: {ip or '100.64.0.50'}")
     if login:
         lines.append(f"Tailscale-User-Login: {login}")
     sock.sendall(("\r\n".join(lines)+"\r\n\r\n").encode())
@@ -1827,6 +1834,10 @@ def exercise(root):
         import research_runs
         research_runs.check(sys.modules[__name__], project, fresh)
         return
+    if "--local-access" in sys.argv:
+        import local_access
+        local_access.check(sys.modules[__name__], project, fresh)
+        return
     if "--permissions" in sys.argv:
         import permissions
         permissions.check(sys.modules[__name__], project, fresh)
@@ -2216,7 +2227,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv or "--local-access" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -2256,6 +2267,12 @@ if __name__=="__main__":
                    SF_TAILNET_HOST=HOST,SF_OWNER=OWNER,SF_TIMEOUT="40",SF_CLAUDE=str(ROOT/"tests/fixture-claude"))
         # A scratch server beside the operator's own: it claims its state, not the computer.
         env["SF_SCRATCH_SERVER"]="1"
+        # The suites play Tailscale Serve from this account. --local-access takes
+        # this away to prove what every real server refuses.
+        env["SF_TEST_SERVE_PEER"]="1"
+        # Page suites sign in on the loopback address.
+        os.environ.update(NODE_OPTIONS="--import="+(ROOT/"tests/local_access.mjs").as_uri(),
+                          SF_TEST_PORT=str(port),SF_TEST_TOKEN=str(state/"owner/token"))
         # Never the operator's own OpenCode: fixtures that need one configure it.
         env["SF_OPENCODE"]="off"
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine

@@ -588,6 +588,31 @@ fn show_references(receipt: &mut Value, kind: &str) {
     }
 }
 
+/// The owner's token from this server's state folder. Without one, as in an
+/// agent's shell, the server answers only that it is up.
+fn owner() -> reqwest::header::HeaderMap {
+    use std::path::PathBuf;
+    let dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let state = dir("SF_STATE").or_else(|| {
+        dir("XDG_STATE_HOME")
+            .or_else(|| dir("HOME").map(|h| h.join(".local/state")))
+            .map(|d| d.join("subfloor-next"))
+    });
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(token) = state.and_then(|s| std::fs::read_to_string(s.join("owner/token")).ok())
+        && let Ok(mut value) =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {}", token.trim()))
+    {
+        value.set_sensitive(true);
+        headers.insert(reqwest::header::AUTHORIZATION, value);
+    }
+    headers
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -613,6 +638,7 @@ async fn main() -> Result<()> {
     let client = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
+        .default_headers(owner())
         .timeout(Duration::from_secs(30))
         .build()?;
     let list = matches!(&args.command, Action::Projects);

@@ -47,8 +47,8 @@ if [[ $action == trial ]]; then
     if [[ $action == cli ]]; then
         if [[ -z ${3:-} ]]; then echo 'Usage: scripts/subfloor trial cli COMMAND ...' >&2; exit 2; fi
     elif [[ $action == status && ${3:-} == --json && $# == 3 ]]; then :
-    elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|status|stop)$ ]]; then
-        echo 'Usage: scripts/subfloor trial [start|desktop|status|stop] or trial cli COMMAND ...' >&2
+    elif (( $# > 2 )) || [[ ! $action =~ ^(start|desktop|link|status|stop)$ ]]; then
+        echo 'Usage: scripts/subfloor trial [start|desktop|link|status|stop] or trial cli COMMAND ...' >&2
         exit 2
     fi
     if [[ $action == desktop && ! -x $SF_CLIENT ]]; then refuse "Build the desktop client first."; fi
@@ -78,7 +78,7 @@ if [[ $action == trial ]]; then
         fi
     done
     SF_STATE=$directory
-    if [[ ( $action == stop || $action == status || $action == cli ) && ! -e $SF_STATE ]]; then
+    if [[ ( $action == stop || $action == status || $action == link || $action == cli ) && ! -e $SF_STATE ]]; then
         if [[ $action == stop ]]; then echo "No trial in $SF_STATE."; exit 0; fi
         refuse "No trial in $SF_STATE."
     fi
@@ -215,8 +215,13 @@ except OSError:
 sys.exit(1)
 PY
     fi
-    curl -q --noproxy '*' -sf --max-time "${1:-2}" "http://127.0.0.1:$SF_PORT/api/status"
+    curl -q --noproxy '*' -sf --max-time "${1:-2}" -H @<(owner_header) "http://127.0.0.1:$SF_PORT/api/status"
 }
+# A person at a terminal gets a link to open. Elsewhere the output may be a
+# log, which agents can read, so it has the address alone: the page there
+# names the command that prints a link.
+terminal=false
+if [[ -t 1 ]]; then terminal=true; fi
 stop_daemon() {
     if check_daemon; then
         kill -TERM "$pid"
@@ -283,7 +288,7 @@ exec 9<"$SF_STATE"
 python3 -ISc 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 if "$trial"; then
     check_trial_state
-    if [[ $action != stop && $action != status && ( $SF_PORT == 39170 || $SF_PORT == "$ordinary_port" ) ]]; then
+    if [[ $action != stop && $action != status && $action != link && ( $SF_PORT == 39170 || $SF_PORT == "$ordinary_port" ) ]]; then
         refuse "Choose a free SF_TRIAL_PORT different from the ordinary server's port."
     fi
     if [[ $action == cli ]]; then
@@ -316,11 +321,14 @@ case "$action" in
     start|desktop)
         boot
         if "$trial"; then
-            echo "Open the trial at http://127.0.0.1:$SF_PORT"
+            link=
+            if "$terminal"; then link=$(owner_link) || link=; fi
+            echo "Open the trial at ${link:-http://127.0.0.1:$SF_PORT}"
             echo "Private app state in $SF_STATE. Work uses your local files and provider accounts."
             echo "When idle, stop with $stop_command"
         else
             echo "Subfloor is running at http://127.0.0.1:$SF_PORT"
+            if "$terminal" && [[ $action == start ]] && link=$(owner_link); then echo "Open $link"; fi
         fi
         if [[ $action == desktop ]]; then
             export SUBFLOOR_URL="http://127.0.0.1:$SF_PORT/"
@@ -359,6 +367,10 @@ case "$action" in
         echo "Subfloor uses local port $SF_PORT on this server." ;;
     serve) start_db; exec "$SF_HOST" 9<&- ;;
     db) start_db ;;
+    link)
+        # Another link for the browser on this computer.
+        if "$trial" || [[ -s "$pidfile" ]]; then check_daemon || refuse "Start $app_name first."; fi
+        owner_link || refuse "Daemon unavailable on port $SF_PORT." ;;
     status)
         what="Subfloor"
         if "$trial"; then what="The trial"; fi
@@ -369,7 +381,8 @@ case "$action" in
         python3 -IS - "$counts" "http://127.0.0.1:$SF_PORT" "$what" <<'PY'
 import json, sys
 counts = json.loads(sys.argv[1])
-print(f"{sys.argv[3]} is running at {sys.argv[2]}: {counts['running']} running, {counts['action_needed']} need action.")
+detail = f": {counts['running']} running, {counts['action_needed']} need action" if "running" in counts else ""
+print(f"{sys.argv[3]} is running at {sys.argv[2]}{detail}.")
 PY
         ;;
     stop)
@@ -386,5 +399,5 @@ PY
             database) echo "Stopped $what's database." ;;
             *) echo "${what^} was not running." ;;
         esac ;;
-    *) echo 'Usage: scripts/subfloor [setup|update|uninstall|start|install|desktop|cli|serve|status|stop|port [N]|db|trial [start|desktop|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
+    *) echo 'Usage: scripts/subfloor [setup|update|uninstall|start|install|desktop|cli|serve|link|status|stop|port [N]|db|trial [start|desktop|link|status|stop|cli COMMAND ...]]' >&2; exit 2 ;;
 esac

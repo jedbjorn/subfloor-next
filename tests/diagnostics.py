@@ -40,7 +40,7 @@ def command(h, pid, data, revision=None, ok=True):
 
 def post(h, path, body):
     conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
-    conn.request("POST", "/api/" + path, body, {"Content-Type": "application/json"})
+    conn.request("POST", "/api/" + path, body, {"Content-Type": "application/json", **h.owner_headers()})
     response = conn.getresponse()
     data = response.read()
     conn.close()

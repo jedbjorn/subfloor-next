@@ -17,7 +17,7 @@ export async function collaborator(browser, path, login = invited) {
     const original = route.request()
     const url = new URL(original.url())
     if (url.hostname !== host) return route.abort()
-    const headers = { ...original.headers(), host, 'tailscale-user-login': login }
+    const headers = { ...original.headers(), host, 'tailscale-user-login': login, 'x-forwarded-for': '100.64.0.50' }
     delete headers['content-length']
     delete headers['accept-encoding']
     const response = await new Promise((resolve,reject) => {

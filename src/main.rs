@@ -308,6 +308,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))
+        .route("/api/local/link", post(auth::local::link))
         .route("/api/check-in", get(checkin::list))
         .route("/api/questions", get(questions::list))
         .route("/api/runs/{id}/questions/{batch}", post(questions::submit))
@@ -351,6 +352,12 @@ fn router(app: App, proxy: bool) -> Router {
             auth::identify,
         ))
         .with_state(app)
+}
+
+fn local_listener(address: &str, port: u16) -> std::io::Result<std::net::TcpListener> {
+    let listener = std::net::TcpListener::bind((address, port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
 }
 
 /// The loopback port Tailscale Serve proxies to. Chosen once, counting up
@@ -466,7 +473,23 @@ async fn daemon() -> Result<()> {
             .await?,
         "another Subfloor daemon controls this database"
     );
-    let localhost = TcpListener::bind(("127.0.0.1", cfg.port)).await?;
+    auth::local::install(&cfg.state, cfg.port)?;
+    auth::peer::configure(&cfg.state);
+    // Held until the process ends: while running turns wind down, no agent
+    // can take a port the owner's browser and commands still try.
+    let _held = [
+        Some(local_listener("127.0.0.1", cfg.port)?),
+        // Browsers try ::1 for the local name as well.
+        match local_listener("::1", cfg.port) {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                return Err(e).context(format!("Another program uses [::1]:{}", cfg.port));
+            }
+            found => found.ok(),
+        },
+    ];
+    let listen = |held: &std::net::TcpListener| TcpListener::from_std(held.try_clone()?);
+    let localhost = listen(_held[0].as_ref().context("local port")?)?;
+    let localhost6 = _held[1].as_ref().map(listen).transpose()?;
     let serve = proxy_listener(&cfg).await?;
     connections::set_proxy_port(serve.local_addr()?.port());
     sqlx::migrate!().run(&db).await?;
@@ -524,6 +547,7 @@ async fn daemon() -> Result<()> {
         let port = serve.local_addr()?.port();
         let routes = router(app.clone(), true);
         tokio::spawn(async move {
+            let routes = routes.into_make_service_with_connect_info::<auth::peer::Serve>();
             if let Err(e) = axum::serve(serve, routes).await {
                 eprintln!("Serve proxy port stopped: {e}")
             }
@@ -554,6 +578,21 @@ async fn daemon() -> Result<()> {
         #[allow(unreachable_code)]
         Ok::<(), sqlx::Error>(())
     };
+    if let Some(listener) = localhost6 {
+        let routes = router(app.clone(), false);
+        let mut stop = stop.clone();
+        tokio::spawn(async move {
+            let ended = async move {
+                let _ = stop.changed().await;
+            };
+            if let Err(e) = axum::serve(listener, routes)
+                .with_graceful_shutdown(ended)
+                .await
+            {
+                eprintln!("Local port on ::1 stopped: {e}")
+            }
+        });
+    }
     println!("Subfloor • http://127.0.0.1:{}", app.cfg.port);
     let server =
         axum::serve(localhost, router(app.clone(), false)).with_graceful_shutdown(async move {
