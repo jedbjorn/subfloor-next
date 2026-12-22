@@ -48,7 +48,7 @@ Every role works from one shared text (`src/posture.md`), in ordinary chats, in 
 - Check the real thing, not a report about it.
 - Do what was asked and nothing more.
 
-Each role adds a little. DEV asks the question that could delete the work and says which trade-off it picked. PLN never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
+Each role adds a little. DEV asks the question that could delete the work and says which trade-off it picked. PLN never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. Two people saving at once is not a finding: last writer wins, people are accountable for what they do, and what is recorded is recorded. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
 
 Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.
 
