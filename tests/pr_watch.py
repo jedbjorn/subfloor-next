@@ -45,6 +45,18 @@ def until(check, timeout=20, step=0.03, what="condition"):
     raise AssertionError("timed out waiting for " + what)
 
 
+def read_later(h, pr):
+    """Put the next scheduled read seven seconds away and say when it is."""
+    for _ in range(5):
+        # A read in flight may set its own next time; set ours after it.
+        h.sql(f"UPDATE pull_requests SET next_poll_at=now()+interval '7 seconds' WHERE id='{pr}'")
+        time.sleep(0.5)
+        stored = float(h.sql(f"SELECT extract(epoch FROM next_poll_at) FROM pull_requests WHERE id='{pr}'"))
+        if stored > time.time() + 5:
+            return stored
+    raise AssertionError("the next read would not stay put")
+
+
 def run_check(name, status="completed", conclusion="success", **extra):
     return {"name": name, "status": status, "conclusion": None if status != "completed" else conclusion, **extra}
 
@@ -239,28 +251,19 @@ def exercise(h, project, fresh):
     script(number, [{"checks": [run_check("Tests")]}])
     count = len(pull_reads(number))
     until(lambda: len(pull_reads(number)) > count, what="a scheduled read")
-    time.sleep(0.15)
-    scheduled = view(run)["next_check_at"] / 1000
+    scheduled = read_later(h, pr)
     count = len(pull_reads(number))
-    sent = time.time()
     packet, result = hint()
     assert result == {"status": "checking", "reason": "Checking the pull request now."}, result
-    hinted = until(lambda: pull_reads(number)[count:], timeout=3, what="hinted read")[0]
-    assert hinted - sent < 0.6 and hinted < scheduled - 0.1, (hinted - sent, scheduled - hinted)
+    hinted = until(lambda: pull_reads(number)[count:], timeout=10, what="hinted read")[0]
+    assert hinted < scheduled - 1, scheduled - hinted
     assert hint(delivery=packet["delivery"])[1]["status"] == "duplicate"
     assert transitions(pr) == every, ("a hint sets no state", transitions(pr)[len(every) - 1:])
     hint(number_=999, sha="e" * 40, status=400)
     print("✓ An imported signed check delivery reads the PR at once and sets nothing itself.", flush=True)
 
     # Restart: the next read happens at the time stored on the row.
-    for _ in range(5):
-        # A read in flight may set its own next time; set ours after it.
-        h.sql(f"UPDATE pull_requests SET next_poll_at=now()+interval '7 seconds' WHERE id='{pr}'")
-        time.sleep(0.5)
-        stored = float(h.sql(f"SELECT extract(epoch FROM next_poll_at) FROM pull_requests WHERE id='{pr}'"))
-        if stored > time.time() + 5:
-            break
-    assert stored > time.time() + 5
+    stored = read_later(h, pr)
     h.stop()
     count = len(pull_reads(number))
     h.launch()

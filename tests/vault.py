@@ -565,7 +565,10 @@ def proxy_call(h, method, path, headers):
     conn.sock = socket.socket(socket.AF_UNIX)
     conn.sock.settimeout(5)
     conn.sock.connect(str(h.state / "vault-proxy.sock"))
-    conn.request(method, path, "{}", {"content-type": "application/json", **headers})
+    try:
+        conn.request(method, path, "{}", {"content-type": "application/json", **headers})
+    except BrokenPipeError:
+        pass  # Refused on its headers, before the body was sent. The answer is there.
     res = conn.getresponse()
     body = json.loads(res.read())
     conn.close()
