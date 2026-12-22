@@ -33,6 +33,7 @@ export function chatAssignment(draft: Draft) {
     feature_id: !ws.thread ? ws.route.context : undefined, setup: draft.setup || undefined,
     selection, wake_on_jobs: build && !review && !mixed && selection.expected.provider === 'codex' && draft.wake,
     mixed_helpers: mixed?.choices, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
+    yolo: review && 'yolo' in review && review.yolo ? true : undefined,
     expected_environment_revision: build ? project.environment_revision : undefined,
     expected_plan_revision: build && linked ? project.plan_revision : undefined,
     launch: draft.setup ? undefined : ws.launch(expected, custom, ws.thread ? latest?.id : undefined),

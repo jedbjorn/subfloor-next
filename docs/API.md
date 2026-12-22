@@ -124,14 +124,14 @@ type RunRequest = {
   sprint_go?:{number:number, user:string, timeout_seconds:number, from_run?:string} |
              {number:number, use_current:true},
   mixed_helpers?:{workload:'quick'|'medium'|'big',expected:Lead,expected_fallback:Fallback|null}[],
-  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean,
+  live_drive?:boolean, repairs?:0|1, max_units?:1..10, wake_on_jobs?:boolean, yolo?:boolean,
   expected_environment_revision?:number, expected_plan_revision?:number
 }
 ```
 
 An optional `request_id` binds an assignment's full submitted options within the project and login. Exact retries return the original receipt. Conflicting content under the same ID returns 409. Retry the original request with its preserved selections. The browser keeps an in-memory retry action for lost responses. A new request intentionally authorizes new work. Prompts are capped at 32 KiB.
 
-A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
+A reviewer requires a saved check. Reviewed assignments default to automatic repair (`repairs:1`); `0` stops at the first request for changes. Repairs repeat until REV approves, stalls or fails; after the delivery default `review_rounds` (5) without approval the run blocks with a question until `POST /runs/{id}/escalation`. `planner` requires Sprint and reviewer. Live drive includes automatic repairs. It requires a reviewer, a saved scenario and at least one repair. Omit `repairs` for the default. An explicit zero with `live_drive:true` is rejected before queueing. `wake_on_jobs` requires an unreviewed Codex Build/Sprint. `yolo` requires a reviewed Build or Sprint: steps decide instead of asking, the round-5 check-in continues automatically (recorded in `escalations` with `auto:true`), and before settling a `liberties` step checks the declared liberties into `delivery.liberties`. Earlier submissions without reviewer retain direct-DEV behavior. Legacy review-only Sprint calls without the new options preserve their check-first review behavior. See [delivery options](delivery.md).
 
 `max_units` defaults to 1. A higher limit requires a full Team sprint with PLN and REV. The planner can choose one build or a dependency-ordered set of build and report units within the allowance. Each unit takes one DEV turn in the same isolated candidate. One review cycle covers the combined result. The sprint authorizes at most `max_units + 3 + 2 * repairs` role turns.
 
@@ -241,8 +241,11 @@ type WorkUnit = {
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
         'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
-        'limited'|'continuing',
+        'limited'|'continuing'|'liberties',
   paused?:LimitPause|null,
+  yolo?:boolean, liberties?:{checked:boolean, skipped?:string, checker?:Lead,
+    items:{what:string, where?:string, why?:string, by:string, note?:string,
+           mark:'confirmed'|'not_found'|'undeclared'|'unchecked'|'host'}[]}|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,

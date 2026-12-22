@@ -243,7 +243,7 @@ impl Sprint<'_> {
         Ok(format!(
             r#"Subfloor. Role REV. Fresh independent read-only review.
 {guidance}
-{communication}
+{yolo}{communication}
 {bounds}
 Inspect the supplied changes from base {base} and consult candidate/ and changes.patch for additional context. Assess each agreed requirement against concrete observations in code and dev evidence. Identify any missing or unverified behavior. {proofs}
 {source}
@@ -265,6 +265,11 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
                 ""
             },
             guidance = include_str!("reviewer.md"),
+            yolo = if self.plan.yolo {
+                super::yolo::REVIEW
+            } else {
+                ""
+            },
             communication = self.communication(),
             bounds = READ_ONLY,
             base = candidate.base,

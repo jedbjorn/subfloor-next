@@ -109,6 +109,16 @@ REV can approve, request grouped changes, reject the delivery or call a stall on
 
 Automatic repair is on by default for reviewed work; turn it off to stop at the first request for changes. With Live drive it is always on. Repairs have no fixed count: DEV repairs and REV reviews again until REV approves, stalls or fails the work. Most work takes 3 or 4 review rounds. After 5 rounds without approval (a delivery default), and every 3 rounds after you keep going, the run waits in **Check in**: keep going or stop. By round 8, a sprint linked to a feature also offers **Cancel and rewrite the spec**, which cancels it, keeps its record and opens PLN on the feature. Previews count turns for a typical 4 rounds. A reviewed mini-sprint takes about eight turns; without repair, two. A full sprint adds PLN planning and conclusion, and one DEV turn per extra unit.
 
+### YOLO: deliver without stopping to ask
+
+Turn on **YOLO** in **Start sprint** or a Build's review options when you want the work done rather than discussed. It needs independent review and is off by default. Cards and the run show a **YOLO** mark.
+
+Under YOLO each step decides open points itself, picks the most reasonable option within the project's rules and keeps going, and notes each choice as a liberty: what it assumed or changed, where and why. Steps run with Full access whatever the project's command setting. Some things do not move: no step asks for, reads or handles a credential, so a sign-in or key only you can enter still waits in **Check in** while the rest is finished. Merge approval, frozen specs, published decisions and REV's bar stay as they are. YOLO removes the stopping, not the review.
+
+YOLO counts as your **Keep going** at the round-5 check-in, and each automatic go is listed as a liberty. From round 8, where the spec is the likely problem, the run still stops and asks.
+
+Before the work settles, one cheap read-only step on your Quick fix REV preset (the sprint's reviewer if you have none) reads the final change and marks each liberty **Confirmed in code** or **Not found in code**, and adds anything material it finds that nobody declared. It sees the liberties and the first 48 KiB of the diff inline, with the full patch on disk. The run's Review and the sprint report show one **Liberties taken** section. If the check fails or hits a limit, the work still finishes and the section says the check did not run.
+
 ### Usage limits and switching models
 
 Reviewed work runs as steps: planning, each unit, each check, each review, each repair and the conclusion. Each step takes a seat of its own role while it runs: DEV for development, repair and checks, REV for review, PLN for planning and the conclusion. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. **Update when idle** can go ahead between two steps; the next step waits for it.
