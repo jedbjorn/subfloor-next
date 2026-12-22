@@ -34,7 +34,7 @@ use axum::{
     extract::{Extension, Path, Query, State},
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -51,7 +51,7 @@ const PER_LOGIN: usize = 2;
 /// Runs the server runs at once.
 const PER_SERVER: usize = 4;
 /// Runs one login may have waiting.
-const MAX_QUEUED: i64 = 8;
+const MAX_QUEUED: i64 = 20;
 pub(crate) const MAX_QUESTION: usize = 1024;
 pub(crate) const MAX_CONTEXT: usize = 4096;
 
@@ -63,7 +63,7 @@ pub(crate) const GUIDANCE: &str = "Use research when the user asks for it or the
 const SECRET: &str = "That brief contains a vault value. Remove it.";
 const QUESTION: &str = "Ask a research question of at most 1 KiB.";
 const CONTEXT: &str = "Keep the research context under 4 KiB.";
-const FIELDS: &str = "Send question, and optionally context, project and follow_up.";
+const FIELDS: &str = "Send question, and optionally context, project, follow_up and size.";
 const QUEUE_FULL: &str = "Too many research runs are waiting; try again later.";
 const NO_PARENT: &str = "That earlier research was not found.";
 const PARENT_OPEN: &str = "Follow up only on a finished research report.";
@@ -169,6 +169,50 @@ pub fn routes() -> Router<App> {
 pub(crate) struct Brief {
     pub question: String,
     pub context: String,
+    /// The person's choice for this run; None keeps the usual size.
+    pub size: Option<Size>,
+}
+
+/// How far one run may go.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct Size {
+    pub searches: u32,
+    pub pages: u32,
+    pub minutes: u64,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        let usual = web::Limits::default();
+        Self {
+            searches: usual.searches,
+            pages: usual.fetches,
+            minutes: usual.wall.as_secs() / 60,
+        }
+    }
+}
+
+impl Size {
+    fn ok(&self) -> bool {
+        (1..=500).contains(&self.searches)
+            && (1..=1000).contains(&self.pages)
+            && (5..=240).contains(&self.minutes)
+    }
+
+    /// Room for text grows with the pages.
+    pub(crate) fn limits(self) -> web::Limits {
+        let usual = web::Limits::default();
+        web::Limits {
+            searches: self.searches,
+            fetches: self.pages,
+            text: usual
+                .text
+                .max(usual.text * self.pages as usize / usual.fetches as usize),
+            wall: Duration::from_secs(self.minutes * 60),
+            ..usual
+        }
+    }
 }
 
 impl Brief {
@@ -196,6 +240,7 @@ impl Brief {
         Ok(Self {
             question: question.to_owned(),
             context: context.to_owned(),
+            size: None,
         })
     }
 }
@@ -313,8 +358,8 @@ pub(crate) async fn start(
     }
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO research_runs(login,seq,project_id,conversation_id,parent_run_id,parent_id,
-            request_key,question,context,mode,backend)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            request_key,question,context,mode,backend,size)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(request_key) DO NOTHING RETURNING id",
     )
     .bind(login)
@@ -328,6 +373,7 @@ pub(crate) async fn start(
     .bind(&brief.context)
     .bind(mode)
     .bind(backend.id())
+    .bind(brief.size.map(sqlx::types::Json))
     .fetch_optional(&mut *tx)
     .await?;
     let Some(id) = id else {
@@ -630,6 +676,7 @@ struct Create {
     context: Option<String>,
     project: Option<Uuid>,
     follow_up: Option<Value>,
+    size: Option<Size>,
     /// Repeat the same UUID only to recover this start's receipt.
     request_id: Option<Uuid>,
 }
@@ -640,7 +687,13 @@ async fn create(
     body: Bytes,
 ) -> Api {
     let req: Create = serde_json::from_slice(&body).map_err(|_| bad(FIELDS))?;
-    let brief = Brief::new(&req.question, req.context.as_deref()).map_err(bad)?;
+    let mut brief = Brief::new(&req.question, req.context.as_deref()).map_err(bad)?;
+    if req.size.is_some_and(|s| !s.ok()) {
+        return Err(bad(
+            "Choose 1 to 500 searches, 1 to 1000 pages and 5 to 240 minutes.",
+        ));
+    }
+    brief.size = req.size;
     let follow_up = match &req.follow_up {
         None | Some(Value::Null) => None,
         Some(v) => Some(RunRef::from_json(v).ok_or_else(|| bad(NO_PARENT))?),

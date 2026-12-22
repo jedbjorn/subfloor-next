@@ -175,7 +175,7 @@ def run():
     emit("turn/completed", turn={"id": turn, "status": "completed"})
 
 
-LIMIT = "This turn already started 3 research runs. Use research_result to read them."
+LIMIT = "This turn already started 10 research runs. Use research_result to read them."
 
 
 def lead(session, turn, request, prompt):
@@ -231,18 +231,18 @@ def lead(session, turn, request, prompt):
         return f" Research #{started['number']} read."
     if "RESEARCH_LIMIT" in request:
         bodies = []
-        for n in range(3):
+        for n in range(10):
             call(80 + n, "research", {"question": f"Limit question {n}"}, f"limit-{n}")
             bodies.append(text(answer(80 + n)))
             finished(bodies[-1])
-        call(83, "research", {"question": "A fourth question"}, "limit-3")
-        assert text(answer(83), False) == LIMIT
+        call(93, "research", {"question": "One more question"}, "limit-10")
+        assert text(answer(93), False) == LIMIT
         # A replayed call id gets the first answer and starts nothing.
-        call(84, "research", {"question": "Replayed with other words"}, "limit-0")
-        assert text(answer(84)) == bodies[0]
-        call(85, "research", {"question": "A fourth question"}, "limit-3")
-        assert text(answer(85), False) == LIMIT
-        return " Three researched."
+        call(94, "research", {"question": "Replayed with other words"}, "limit-0")
+        assert text(answer(94)) == bodies[0]
+        call(95, "research", {"question": "One more question"}, "limit-10")
+        assert text(answer(95), False) == LIMIT
+        return " Ten researched."
     if "RESEARCH_DETACH" in request:
         # The turn ends while research runs; the run keeps going.
         call(86, "research", {"question": "HOLD detached research"})
@@ -290,16 +290,16 @@ def claude_lead(request, prompt, call, start):
         return f" Research #{started['number']} read."
     if "RESEARCH_LIMIT" in request:
         bodies = []
-        for n in range(3):
+        for n in range(10):
             ok, body = call("research", {"question": f"Limit question {n}"}, f"toolu_limit_{n}")
             assert ok, body
             finished(body)
             bodies.append(body)
-        assert call("research", {"question": "A fourth question"}, "toolu_limit_3") == (False, LIMIT)
+        assert call("research", {"question": "One more question"}, "toolu_limit_10") == (False, LIMIT)
         # A replayed tool use gets the first answer and starts nothing.
         assert call("research", {"question": "Replayed with other words"}, "toolu_limit_0") == (True, bodies[0])
-        assert call("research", {"question": "A fourth question"}, "toolu_limit_3") == (False, LIMIT)
-        return " Three researched."
+        assert call("research", {"question": "One more question"}, "toolu_limit_10") == (False, LIMIT)
+        return " Ten researched."
     if "RESEARCH_DETACH" in request:
         # The turn ends while research runs; the run keeps going.
         start("research", {"question": "HOLD detached research"})

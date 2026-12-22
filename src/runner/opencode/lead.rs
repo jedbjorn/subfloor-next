@@ -24,7 +24,6 @@ use super::super::{
 };
 use crate::{
     auth::LOCAL,
-    environments::broker,
     research::{
         mcp::{self, Call, Message},
         tool::{Pending, Reply},
@@ -45,7 +44,8 @@ pub(super) const TOKEN_ENV: &str = "SF_TOOLS_TOKEN";
 const TIMEOUT_MS: u64 = 300_000;
 /// Lease lifetime beyond the turn timeout.
 const MARGIN: Duration = Duration::from_secs(60);
-const MAX_MESSAGES: usize = 256;
+/// Only a broken harness gets here.
+const MAX_MESSAGES: usize = 10_000;
 /// A Subfloor tool call this run was not offered.
 pub(super) const UNOFFERED: &str = "OpenCode called a Subfloor tool this chat does not offer.";
 /// OpenCode did not read the server's tool list before the prompt.
@@ -305,8 +305,7 @@ impl Daemon {
                 }
             }
             Event::Request(Some(Request::Call(call, reply))) => {
-                // A machine takes as many commands as the work needs.
-                self.messages += usize::from(!broker::named(&call.name));
+                self.messages += 1;
                 ensure!(
                     self.messages <= MAX_MESSAGES,
                     "Too many OpenCode tool requests"

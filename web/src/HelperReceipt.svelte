@@ -23,7 +23,7 @@
   <summary class="row wrap">
     <ChevronRight size={14}/>
     <strong>Mixed helpers</strong>
-    <span>{calls.length} of 5 requests</span>
+    <span>{calls.length === 1 ? "1 request" : `${calls.length} requests`}</span>
     {#if last?.status === 'running'}<Status state="working" label={workloads[last.workload] + ' running'} size="dense" live={false} written/>{/if}
     {#if warnings}<Status state="warning" label={warnings} size="dense" written/>{/if}
   </summary>

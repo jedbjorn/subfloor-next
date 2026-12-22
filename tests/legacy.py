@@ -63,7 +63,7 @@ def invalid(host, base, content):
         {"blockers": source["blockers"] + [{"feature_id": 1, "blocker_id": 3}]},
         {"blockers": [{"feature_id": 3, "blocker_id": 999}]},
         {"blockers": [{"feature_id": 3, "blocker_id": 1}] * 10001},
-        {"decisions": [{**source["decisions"][2], "id": n} for n in range(1, 502)]},
+        {"decisions": [{**source["decisions"][2], "id": n} for n in range(1, 5002)]},
         {k: [] for k in ("streams", "features", "documents", "decisions", "flags", "tasks", "blockers")},
     ):
         host.request(path, {**source, **patch}, status=400)

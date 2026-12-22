@@ -165,7 +165,9 @@ def exercise(h, project):
     assert "original-spec-508" in scope and "edited-spec-733" not in scope and "Use exact decimals" in scope
     assert [i["status"] for i in report["inputs"]]==["missed","accepted","accepted"]
     request(url+"/docs",{**spec,"id":doc,"revision":2,"body":"x"*32769})
-    request(runs,{**body,"feature_id":feature},status=400)
+    # A spec too long for the prompts is named there and given to REV as a file.
+    long = wait(request(runs,{**body,"feature_id":feature}),"verified")
+    assert "Read it before relying on this scope: scope/spec-" in long["delivery"]["scope"] and "xxxx" not in long["delivery"]["scope"]
     request(url+"/docs",{**spec,"id":doc,"revision":3,"body":"edited-spec-733"})
     fresh = wait(h.cli("run",pid,"sprint","Check the calculator","--feature",feature,"--review",
                        "--provider","claude","--review-provider","codex"),"verified")

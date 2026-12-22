@@ -250,10 +250,10 @@ def exercise(h, root):
 
     # The step ceiling bounds one request.
     bounded = ask("Keep looking in plain", "blocked")
-    assert bounded["answer"].endswith("Stopped after 40 operations, the most one request runs. Ask DevOps to carry on.")
-    assert bounded["answer"].count("Looked in ~/Repos/plain") == 40
-    assert len(calls("Keep looking in plain")) == 40
-    print("✓ One request stops at the 40-step ceiling", flush=True)
+    assert bounded["answer"].endswith("Stopped after 200 operations, the most one request runs. Ask DevOps to carry on.")
+    assert bounded["answer"].count("Looked in ~/Repos/plain") == 200
+    assert len(calls("Keep looking in plain")) == 200
+    print("✓ One request stops at the 200-step ceiling", flush=True)
 
     # Cancel mid-goal: the first receipt is visible while the next step runs,
     # and nothing runs after the cancel.

@@ -125,8 +125,8 @@ def exercise(h, project, fresh):
     assert current("features", feature)["decision_refs"] == [summary(accepted)]
     assert "Unexpected proposal" not in turn(**link)["answer"]
 
-    # Sixteen KiB of actual decision text is still admissible. Do not
-    # partially approve an assignment when another linked ruling is added.
+    # Sixteen KiB of decision text fits the prompt. Another linked ruling is
+    # named there and handed over as a file.
     full = [api(decisions, {"body": str(i) + "x" * 4095}) for i in range(4)]
     def bind(rows):
         api(path + "/features", {**current("features", feature), "decisions": [v["id"] for v in rows]})
@@ -138,5 +138,7 @@ def exercise(h, project, fresh):
     assert all(f"Decision #{v['number']} · {v['title']}" in scope for v in full)
     assert scope.count("x" * 4095) == 4 and "Unexpected proposal" not in scope
     bind([*full, accepted])
-    assert "16 KiB" in api(path + "/runs", review, status=400)["error"]
-    print("✓ Bounded Unicode decision names, full 16 KiB review and exact links outside the recent list", flush=True)
+    scope = h.wait_for(api(path + "/runs", review), "verified")["delivery"]["scope"]
+    assert scope.count("x" * 4095) == 4 and scope.count("Linked decision not shown here: ") == 1
+    assert f"scope/decision-{accepted['number']}.md" in scope
+    print("✓ Bounded Unicode decision names, a review past 16 KiB and exact links outside the recent list", flush=True)

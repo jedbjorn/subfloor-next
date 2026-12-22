@@ -322,6 +322,7 @@ fn job(root: &Path) -> Job {
         records: None,
         machines: None,
         commands: Default::default(),
+        scope: Vec::new(),
         provider: String::new(),
         session: None,
         codex: PathBuf::new(),

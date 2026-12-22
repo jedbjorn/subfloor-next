@@ -40,7 +40,7 @@ const CLAUDE_OFF: &str = "Sign in to Claude Code under Connections.";
 const NO_SONNET: &str = "Claude Code lists no Sonnet model.";
 const MODEL_GONE: &str = "The chosen model is no longer listed.";
 const EFFORT_GONE: &str = "The chosen model does not offer that effort.";
-const RESERVED: &str = "Usage is at 90% or more.";
+const RESERVED: &str = "Usage is at the reserve.";
 const NO_SANDBOX: &str = super::sandbox::UNAVAILABLE;
 const FIELDS: &str = "Choose flash, sol or sonnet, with an optional listed model and effort.";
 
@@ -335,7 +335,7 @@ pub(crate) struct Status {
 }
 
 /// Every default in Automatic order, with runnability and usage applied.
-/// `reserved` names the picks whose usage is at 90% or more.
+/// `reserved` names the picks whose usage is at the reserve.
 pub(crate) fn statuses(facts: &Facts, choice: Option<&Choice>, reserved: &[Pick]) -> Vec<Status> {
     Pick::ORDER
         .into_iter()
@@ -499,7 +499,7 @@ pub(crate) async fn facts(app: &App, login: &str, picks: &[Pick]) -> sqlx::Resul
     })
 }
 
-/// Picks whose stored usage reading is at 90% or more.
+/// Picks whose stored usage reading is at the reserve.
 async fn reserved(app: &App, login: &str, statuses: &[Status]) -> sqlx::Result<Vec<Pick>> {
     let mut out = Vec::new();
     for s in statuses {

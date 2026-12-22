@@ -902,6 +902,15 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         Ok(ci) => ci,
         Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
     };
+    // "No checks" is settled early. A check that appeared since still counts.
+    if ci == "none" {
+        let now = watch::confirm(app, row.id, &pr.head).await?;
+        match ci_gate(&row.ci, now.as_deref()) {
+            Ok("none") => {}
+            Ok(_) => return Ok(wait(app, &row, Some(Wait::ChecksRunning), None).await?),
+            Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
+        }
+    }
     if let Err(w) = mergeable_gate(pr.mergeable.as_deref()) {
         return Ok(wait(app, &row, Some(w), None).await?);
     }

@@ -53,6 +53,9 @@ fn local_file(root: &Path, dir: &Path, target: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.nlink() == 1)
 }
 
+/// The project's own OpenCode settings (`opencode.json`, `.opencode`) may be
+/// there: `OPENCODE_DISABLE_PROJECT_CONFIG` keeps OpenCode from loading them,
+/// which `tests/native_opencode.py` proves on the installed version.
 fn inspect(root: PathBuf) -> Result<()> {
     let mut pending = vec![root.clone()];
     while let Some(dir) = pending.pop() {
@@ -67,19 +70,12 @@ fn inspect(root: PathBuf) -> Result<()> {
                 );
                 continue;
             }
+            // The mount hides only the checkout's own Git metadata. A nested
+            // repository's would stay readable and writable: its remotes can
+            // hold a sign-in, its hooks run on the host.
             ensure!(
-                !matches!(
-                    name.to_ascii_lowercase().to_str(),
-                    Some(
-                        "opencode.json"
-                            | "opencode.jsonc"
-                            | ".opencode.json"
-                            | ".opencode.jsonc"
-                            | ".opencode"
-                            | ".git"
-                    )
-                ),
-                "OpenCode requires a checkout without project OpenCode settings, .opencode or nested Git repositories"
+                !name.eq_ignore_ascii_case(".git"),
+                "OpenCode requires a checkout without nested Git repositories"
             );
             if meta.is_dir() {
                 pending.push(entry.path());
@@ -565,7 +561,13 @@ fn checkout_links_stay_inside_and_do_not_expose_metadata() -> Result<()> {
     fs::write(root.join(".git/config"), "private")?;
     fs::write(tmp.path().join("sibling"), "private")?;
     symlink("../app", root.join("bin/shim"))?;
+    // Project settings are left in place and never loaded.
+    fs::write(root.join("opencode.json"), "{}")?;
+    fs::create_dir_all(root.join(".opencode/plugins"))?;
     inspect(root.clone())?;
+    fs::create_dir_all(root.join("vendor/.git"))?;
+    assert!(inspect(root.clone()).is_err());
+    fs::remove_dir_all(root.join("vendor"))?;
     for target in [
         "../sibling",
         "/data/account.json",

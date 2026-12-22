@@ -65,6 +65,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         records: None,
         machines: None,
         commands: Default::default(),
+        scope: Vec::new(),
     }
 }
 

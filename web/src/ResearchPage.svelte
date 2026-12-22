@@ -15,6 +15,7 @@
   let error = $state('')
   let question = $state('')
   let context = $state('')
+  let size = $state({ searches: 60, pages: 120, minutes: 45 })
   let busy = $state('')
   let failure = $state('')
   let request = crypto.randomUUID()
@@ -41,7 +42,7 @@
     if (!question.trim()) return
     void act('start', async () => {
       const run = await api<ResearchRun>('/research', {
-        question: question.trim(), context: context.trim() || undefined, request_id: request,
+        question: question.trim(), context: context.trim() || undefined, size, request_id: request,
       })
       question = ''
       context = ''
@@ -76,6 +77,11 @@
       <textarea class="control" rows="2" maxlength="4096" bind:value={context}
         placeholder="Optional. Only what you would put in a public search."></textarea>
     </Field>
+    <div class="row wrap size" role="group" aria-label="Limits for this run">
+      <Field label="Searches"><input class="control" type="number" required min="1" max="500" bind:value={size.searches}/></Field>
+      <Field label="Pages"><input class="control" type="number" required min="1" max="1000" bind:value={size.pages}/></Field>
+      <Field label="Minutes"><input class="control" type="number" required min="5" max="240" bind:value={size.minutes}/></Field>
+    </div>
     <div class="row submit">
       {#if failure}<p class="alert grow" role="alert">{failure}</p>{/if}
       <Button type="submit" variant="primary" disabled={!!busy || !question.trim()}>
@@ -129,6 +135,8 @@
 <style>
   :global(.surface.ask) { display: grid; gap: 12px; padding: var(--panel-padding); max-width: 760px; margin-bottom: var(--section-gap) }
   textarea { resize: vertical; min-height: 0; padding: 8px 10px; line-height: 1.45; font: inherit }
+  .size { gap: 12px }
+  .size input { width: 104px }
   .submit { gap: 12px; justify-content: flex-end }
   section { display: grid; gap: 8px; max-width: 760px }
   :global(.surface.run) { padding: 10px 14px; overflow-wrap: anywhere }

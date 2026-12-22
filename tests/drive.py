@@ -284,7 +284,7 @@ def exercise(h, project):
             images.append(data)
             assert sql(f"""SELECT count(*) FROM outputs WHERE run_id='{row['id']}'
                 AND id='{image['id']}' AND drive_round={number}
-                AND expires_at BETWEEN now()+interval '23 hours' AND now()+interval '24 hours'""") == "1"
+                AND expires_at BETWEEN now()+interval '71 hours' AND now()+interval '72 hours'""") == "1"
         if images:
             assert images[0] != images[1]
             proof = original["drive"]["proofs"][0]["id"]

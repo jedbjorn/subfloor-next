@@ -158,7 +158,7 @@ export function checkLabel(check: DeliveryRound['check'], active: boolean) {
 export function routeWhy(reason?: string | null) {
   if (!reason) return ''
   if (reason === 'fallback after limit' || reason === 'switched by you' || reason === 'switched by planner') return reason
-  return reason.includes('Using your fallback') ? 'fallback at 90%' : ''
+  return reason.includes('Using your fallback') ? 'fallback at the reserve' : ''
 }
 
 /** The model that ran a timeline step, and why when it was not the preset's first. */

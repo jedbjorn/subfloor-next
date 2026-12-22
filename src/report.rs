@@ -61,9 +61,9 @@ pub async fn open(
     // Only the files attested for this exact round are eligible. No developer
     // attachments, no reliance on filenames alone and no second durable copy.
     let media = sqlx::query_as::<_, Media>(
-        "SELECT o.id,o.drive_round AS round,o.mime,o.expires_at<=now() AS expired,
+        "SELECT o.id,o.drive_round AS round,o.mime,o.kept_at IS NULL AND o.expires_at<=now() AS expired,
             to_char(o.expires_at AT TIME ZONE 'UTC','DD Mon YYYY HH24:MI \"UTC\"') AS expires,
-            CASE WHEN $3 AND o.expires_at>now() THEN o.bytes END AS bytes
+            CASE WHEN $3 AND (o.kept_at IS NOT NULL OR o.expires_at>now()) THEN o.bytes END AS bytes
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
          JOIN outputs o ON o.run_id=r.id,
@@ -71,7 +71,7 @@ pub async fn open(
          jsonb_array_elements(attempt.item#>'{drive,proofs}') AS proof
          WHERE r.id=$1 AND c.owner_login=$2 AND o.drive_round=attempt.n
             AND o.id::text=proof->>'id' AND o.name=proof->>'name' AND o.kind=proof->>'kind'
-            AND (o.expires_at<=now() OR encode(sha256(o.bytes),'hex')=proof->>'sha256')",
+            AND ((o.kept_at IS NULL AND o.expires_at<=now()) OR encode(sha256(o.bytes),'hex')=proof->>'sha256')",
     )
     .bind(id)
     .bind(&login)
@@ -295,7 +295,8 @@ fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
 // measured interval. Never substitute total elapsed time for the PLN interval.
 /// The liberties YOLO work took, as the check marked them.
 fn liberties(html: &mut String, delivery: &Value) {
-    if delivery["yolo"] != true {
+    // Without YOLO, only choices made after a missed question are listed.
+    if delivery["yolo"] != true && delivery["liberties"].is_null() {
         return;
     }
     let report = &delivery["liberties"];
@@ -320,8 +321,18 @@ fn liberties(html: &mut String, delivery: &Value) {
         } else {
             String::new()
         };
+        let more: String = [("Variance", "variance"), ("Leaned on", "decision")]
+            .iter()
+            .filter(|(_, key)| item[key].is_string())
+            .map(|(label, key)| {
+                format!(
+                    "<br><span class=\"note\">{label}: {}</span>",
+                    escape(&item[key])
+                )
+            })
+            .collect();
         *html += &format!(
-            "<p><strong>{mark}</strong> · {}{place}<br><span class=\"note\">{} · {}</span></p>",
+            "<p><strong>{mark}</strong> · {}{place}<br><span class=\"note\">{} · {}</span>{more}</p>",
             escape(&item["what"]),
             escape(&item["by"]),
             escape(if item["note"].is_string() {

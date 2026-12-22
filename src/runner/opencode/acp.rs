@@ -687,8 +687,13 @@ pub(super) async fn prompt(
         // OpenCode waits for no tool answer once its prompt has ended.
         daemon.abandon();
         let cancelled = response["stopReason"] == "cancelled" && interrupt.is_some();
-        // OpenCode 2.6.3 stops the prompt on decline. Checkpoint the
-        // validated decision without issuing another session/prompt.
+        // OpenCode 2.6.3 stops the prompt on decline. A question the person
+        // skipped is a checkpoint. One they did not get to is the agent's to
+        // decide: the next prompt says so in the host's words.
+        let missed = forms
+            .missed
+            .take()
+            .filter(|_| response["stopReason"] == "cancelled" && interrupt.is_none());
         let stopped = forms
             .stop()
             .filter(|_| response["stopReason"] == "cancelled");
@@ -700,9 +705,14 @@ pub(super) async fn prompt(
         let refused = response["stopReason"] == "cancelled"
             && interrupt.is_none()
             && stopped.is_none()
+            && missed.is_none()
             && approvals.refused.is_some();
         ensure!(
-            response["stopReason"] == "end_turn" || cancelled || stopped.is_some() || refused,
+            response["stopReason"] == "end_turn"
+                || cancelled
+                || stopped.is_some()
+                || missed.is_some()
+                || refused,
             "OpenCode stopped before completing the request"
         );
         // Notifications are untagged. Only this prompt's matching terminal
@@ -713,6 +723,11 @@ pub(super) async fn prompt(
         }
         if cancelled {
             current = interrupt;
+            id += 1;
+            continue;
+        }
+        if missed.is_some() {
+            follow = missed;
             id += 1;
             continue;
         }

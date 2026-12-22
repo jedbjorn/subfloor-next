@@ -6,12 +6,12 @@
   // Settings → Server: how much work runs at once, and the owner's cap on turns.
   type Snapshot = {
     turns: number
-    source: 'owner' | 'memory' | 'test'
+    source: 'owner' | 'host' | 'test'
     auto: number
     choice: number | null
     choices: number[]
     checks: number
-    per_provider: number
+    jobs: number
     memory: { total_mb: number | null; available_mb: number | null; floor_mb: number; low: boolean }
     running: number
     queued: number
@@ -51,7 +51,7 @@
   let caps = $derived(data ? [
     `Up to ${data.turns} ${data.turns === 1 ? 'turn' : 'turns'} at once`,
     `${data.checks} ${data.checks === 1 ? 'check' : 'checks'}`,
-    `${data.per_provider} per CLI`,
+    `${data.jobs} ${data.jobs === 1 ? 'background job' : 'background jobs'}`,
   ].join(' · ') : '')
   let work = $derived(data ? `${data.running} running` + (data.queued ? ` · ${data.queued} waiting` : '') : '')
 </script>
@@ -72,10 +72,10 @@
         {/if}
       </p>
     {/if}
-    <Field label="Turn cap" hint="Each turn is one agent working. Checks run one at a time per machine.">
+    <Field label="Turn cap" hint="Each turn is one agent working. New work also waits while memory or the processor is short.">
       <select value={data.choice === null ? 'auto' : String(data.choice)} disabled={saving}
         onchange={event => choose(event.currentTarget.value)}>
-        <option value="auto">Auto ({data.auto}, from memory)</option>
+        <option value="auto">Auto ({data.auto} on this computer)</option>
         {#each data.choices as n (n)}<option value={String(n)}>{n}</option>{/each}
       </select>
     </Field>

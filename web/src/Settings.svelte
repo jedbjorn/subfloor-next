@@ -12,6 +12,7 @@
   import Research from './Research.svelte'
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ServerUpdate from './ServerUpdate.svelte'
+  import ServerLimits from './ServerLimits.svelte'
   import ServerTurns from './ServerTurns.svelte'
   import CommandsDefault from './CommandsDefault.svelte'
   import ProjectForm from './ProjectForm.svelte'
@@ -150,6 +151,7 @@
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
       <ServerTurns/>
+      <ServerLimits/>
     {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}

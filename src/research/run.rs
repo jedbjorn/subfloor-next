@@ -36,6 +36,7 @@ struct Assignment {
     question: String,
     context: String,
     parent_id: Option<Uuid>,
+    size: Option<DbJson<super::Size>>,
 }
 
 /// End a running run with `failure` (a cancel request wins).
@@ -194,7 +195,7 @@ async fn prompt(app: &App, a: &Assignment, child: &Child) -> Result<String> {
 }
 
 /// Open the chosen client's global key, at the point of use.
-async fn client(backend: Backend) -> Result<Child, Failure> {
+async fn client(backend: Backend, limits: web::Limits) -> Result<Child, Failure> {
     let kind = backend.vault_kind().ok_or(Failure::KeyMissing)?;
     let vault = crate::vault::get().ok_or(Failure::VaultLocked)?;
     let resolved = match vault.resolve(kind, None, None).await {
@@ -212,13 +213,13 @@ async fn client(backend: Backend) -> Result<Child, Failure> {
         Backend::Tavily => web::Search::Tavily(resolved.value),
         Backend::Native => return Err(Failure::KeyMissing),
     };
-    let run = web::Run::new(Some(search)).map_err(|_| Failure::Harness)?;
-    Ok(Child::client(run))
+    let run = web::Run::new(Some(search), limits.clone()).map_err(|_| Failure::Harness)?;
+    Ok(Child::client(run, limits))
 }
 
 pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
-        "SELECT login, question, context, parent_id FROM research_runs
+        "SELECT login, question, context, parent_id, size FROM research_runs
          WHERE id=$1 AND status='running'",
     )
     .bind(id)
@@ -258,10 +259,11 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .execute(&app.db)
         .await?;
     app.private_changed(&a.login);
+    let limits = a.size.as_ref().map(|s| s.0).unwrap_or_default().limits();
     let mut child = if native {
-        Child::native()
+        Child::native(limits)
     } else {
-        match client(status.backend).await {
+        match client(status.backend, limits).await {
             Ok(child) => child,
             Err(failure) => return Ok(fail(app, id, failure).await?),
         }
@@ -319,6 +321,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         records: None,
         machines: None,
         commands: Default::default(),
+        scope: Vec::new(),
     };
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();

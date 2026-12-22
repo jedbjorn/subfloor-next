@@ -467,7 +467,7 @@ impl Caller {
         }
         let why = line(&why, 80, "Use a single-line reason of up to 80 characters.")?;
         if !(5..=rules::MAX_MINUTES).contains(&minutes) {
-            return Err(bad("Lease length must be 5–240 minutes."));
+            return Err(bad("Lease length must be 5–1440 minutes."));
         }
         let app = &self.app;
         // A lease this run already has, in any phase.
@@ -910,7 +910,7 @@ impl Caller {
 
     async fn extend(&self, minutes: i64) -> Api<Value> {
         if !(5..=rules::MAX_MINUTES).contains(&minutes) {
-            return Err(bad("Lease length must be 5–240 minutes."));
+            return Err(bad("Lease length must be 5–1440 minutes."));
         }
         let left = sqlx::query_scalar::<_, i64>(
             "UPDATE box_leases SET until=least(greatest(until,now())+make_interval(mins=>$2),

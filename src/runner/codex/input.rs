@@ -98,6 +98,9 @@ pub(super) async fn open<'a>(
     }))
 }
 
+/// Names no question: what the host says, never the operator.
+const RECEIPT: &str = "host_receipt";
+
 impl Waiting<'_> {
     pub async fn send(
         self,
@@ -106,7 +109,9 @@ impl Waiting<'_> {
         reply: questions::Reply,
     ) -> Result<()> {
         // An empty map means no answer. Never manufacture a default choice
-        // or put a skip or timeout message in the operator's words.
+        // or put a skip or timeout message in the operator's words. A missed
+        // question carries the host's receipt under a key of its own, which
+        // names no question.
         let mut answers = serde_json::Map::new();
         if let Some(values) = &reply.answers {
             ensure!(
@@ -123,6 +128,9 @@ impl Waiting<'_> {
                 };
                 answers.insert(key, json!({"answers":[text]}));
             }
+        }
+        if let Some(receipt) = reply.missed() {
+            answers.insert(RECEIPT.into(), json!({"answers":[receipt]}));
         }
         server
             .send(&json!({"id":self.id,"result":{"answers":answers}}))

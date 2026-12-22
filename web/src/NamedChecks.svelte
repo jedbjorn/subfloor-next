@@ -44,11 +44,11 @@
 
 <details>
   <summary>
-    Additional checks <span class="dim">· Advanced{checks.length ? ' · ' + checks.length + ' of 4' : ''}</span>
+    Additional checks <span class="dim">· Advanced{checks.length ? ' · ' + checks.length + ' of 12' : ''}</span>
     <CheckSequence labels={checks.map((c, i) => c.label.trim() || 'Check ' + (i + 1))}/>
   </summary>
   <div class="rows" bind:this={rows}>
-    <p class="dim small">Up to four {windows ? 'PowerShell' : 'shell'} checks on the same candidate. Keep secrets out.</p>
+    <p class="dim small">Up to 12 {windows ? 'PowerShell' : 'shell'} checks on the same candidate. Keep secrets out.</p>
     {#if needsUpdate}<p class="warn small">Update the paired runner to add checks.</p>{/if}
     {#each checks as check, i (check)}
       {const issue = $derived(checkIssue(check, i, checks))}
@@ -69,7 +69,7 @@
         {#if issue}<small class="warn">{issue}</small>{/if}
       </div>
     {/each}
-    <Button type="button" class="add" bind:element={add} disabled={checks.length >= 4}
+    <Button type="button" class="add" bind:element={add} disabled={checks.length >= 12}
       onclick={() => { checks.push({ label: '', script: '' }); void focusName(checks.length - 1) }}>
       <Plus size={14}/> Add check
     </Button>

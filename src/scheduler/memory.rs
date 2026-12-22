@@ -1,8 +1,8 @@
-//! What the host says about memory: the total, what is available now, the
-//! pressure, and the peak resident memory of one turn's processes. Only a
+//! What the host says about memory and its processors: the total, what is
+//! available now, the pressure, the processor load, and the peak resident memory of one turn's processes. Only a
 //! scratch server takes the test overrides `SF_MEMORY_TOTAL` and
 //! `SF_MEMORY_AVAILABLE` (MiB; the second may name a file holding the number,
-//! read again on every pass).
+//! read again on every pass) and `SF_CPU_LOAD`.
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -62,6 +62,25 @@ pub(crate) fn pressure() -> Option<f64> {
         .find_map(|field| field.strip_prefix("avg10="))?
         .parse()
         .ok()
+}
+
+/// Processors this server may use.
+pub(crate) fn cores() -> usize {
+    std::thread::available_parallelism().map_or(2, usize::from)
+}
+
+/// Runnable tasks per processor over the last minute: 1.0 is fully busy.
+/// None when a test fixes the readings.
+pub(crate) fn load() -> Option<f64> {
+    if let Some(value) = test_override("SF_CPU_LOAD") {
+        return value.trim().parse().ok();
+    }
+    if test_override("SF_MEMORY_AVAILABLE").is_some() {
+        return None;
+    }
+    let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+    let load: f64 = text.split_whitespace().next()?.parse().ok()?;
+    Some(load / cores() as f64)
 }
 
 /// One process as /proc/PID/stat shows it.

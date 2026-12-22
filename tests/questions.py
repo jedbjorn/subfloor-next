@@ -112,7 +112,7 @@ def check(h, project, fresh, root):
     assert history.index("Financial year 2025") < history.index("Keep totals and finish now")
     print("✓ Private batch, answer bounds, exact retry, ordered steering and clean handoff", flush=True)
 
-    for suffix, result, status in (("", "complete", "skipped"), (" and a date range for a moment", "blocked", "expired"),
+    for suffix, result, status in (("", "complete", "skipped"), (" and a date range for a moment, then ask again", "complete", "expired"),
                                    (" then withdraw", "complete", "interrupted"),
                                    (" then disconnect", "failed", "interrupted")):
         turn = start(ASK + suffix)
@@ -120,8 +120,12 @@ def check(h, project, fresh, root):
         if status == "skipped":
             skip = response()
             api(path(batch), skip)
+        if status == "expired":
+            # A missed question never blocks the next one.
+            h.await_input(turn, lambda r: len(r["questions"]) == 2)
+            api(path(current(turn)), response(choice(1), choice(0)))
         done = wait(turn, result)
-        q, = done["questions"]
+        q, *later = done["questions"]
         assert q["status"] == status and q["answers"] is None
         api(path(q), response(*(choice(1) for f in q["fields"])), status=409)
         if status == "skipped":
@@ -129,21 +133,20 @@ def check(h, project, fresh, root):
             history = wait(start("repeat context", conversation_id=turn["conversation_id"], selection=claude), "complete")
             assert PROMPT not in history["answer"]
         if status == "expired":
-            assert done["question"] == PROMPT and not q["submitted_ms"]
+            # The agent decided it, so nothing waits in Check in.
+            assert "question" not in done and not q["submitted_ms"]
+            assert [q["status"] for q in later] == ["sent"]
             assert [f["question"] for f in q["fields"]] == [PROMPT, "Which period should it cover?"]
-            fallback, = api("check-in")["questions"]
-            assert fallback["id"] == turn["id"] and "live_question_id" not in fallback
-            api(f"runs/{turn['id']}/set-aside", {})
+            assert not api("check-in")["questions"]
     # A provider can fail even after the host has returned no answer on
-    # timeout. Retain the live decision without fabricating a final reply.
+    # timeout. That is a failure like any other, without a fabricated reply.
     turn = start(ASK + " for a moment. hold for steering")
     current(turn)
     h.await_input(turn, lambda r: r["questions"][0]["status"] == "expired" and r["questions"][0]["sent_ms"])
     api(f"runs/{turn['id']}/steer", h.update("lose connection"))
-    done = wait(turn, "blocked")
-    assert done["question"] == PROMPT and not done["answer"] and not usage(turn)
-    api(f"runs/{turn['id']}/set-aside", {})
-    print("✓ Skip, expiry with terminal Check in, withdrawal and lost provider", flush=True)
+    done = wait(turn, "failed")
+    assert "question" not in done and not done["answer"] and not usage(turn)
+    print("✓ Skip, a missed question then an answered one, withdrawal and lost provider", flush=True)
 
     for cancel in (True, False):
         turn = start()

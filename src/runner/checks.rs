@@ -64,8 +64,8 @@ impl std::error::Error for Stopped {}
 
 fn parse(verify: &str, value: &Value) -> Result<Vec<Check>, &'static str> {
     let list = value.as_array().ok_or(INVALID)?;
-    if list.len() > 4 {
-        return Err("Add up to four checks after Verification.");
+    if list.len() > 12 {
+        return Err("Add up to 12 checks after Verification.");
     }
     if !list.is_empty()
         && (verify.trim().is_empty() || verify.len() > 8192 || verify.contains('\0'))

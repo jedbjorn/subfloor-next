@@ -32,7 +32,8 @@ def run(h, url):
     h.sql(f"""UPDATE outputs SET bytes=convert_to($notes${NOTES}$notes$,'UTF8') WHERE id='{files["markdown"]}';
         INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,drive_round)
         SELECT run_id,'drive-1-receipt.png',kind,mime,bytes,now()+interval '18 hours',1 FROM outputs
-        WHERE id='{files["image"]}'""")
+        WHERE id='{files["image"]}';
+        UPDATE outputs SET expires_at=now()+interval '20 hours' WHERE id='{files["image"]}'""")
     # A separate project exercises the sparse last page of a filtered list.
     h.sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
               VALUES ('{other}','local','Receipt study','DEV') RETURNING id),

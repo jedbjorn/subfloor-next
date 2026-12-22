@@ -247,7 +247,7 @@ async fn listen(
             && let Some(id) = request_id(&frame).cloned()
         {
             requests += 1;
-            ensure!(requests <= 256, "Too many research tool requests");
+            ensure!(requests <= 2000, "Too many research tool requests");
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
             let (ok, text) = if fresh {
                 progress.note(if tool == "web_search" {

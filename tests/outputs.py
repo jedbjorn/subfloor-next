@@ -21,7 +21,14 @@ def run(h, url):
     for query in ("limit=0", "limit=51", "kind=text", "status=expired", "sort=name"):
         api(library + "?" + query, status=400)
     host = api("outputs/usage")
-    assert host == {"bytes": 0, "limit": 1024**3, "kept_bytes": 0, "kept_limit": 256 * 1024**2}
+    assert host == {"bytes": 0, "limit": 10 * 1024**3, "kept_bytes": 0, "kept_limit": 5 * 1024**3}
+    # The owner sets both. Smaller ones let this test meet them.
+    for bad in ({"files_gb": 0}, {"kept_gb": 11}, {"files_gb": 4}):
+        api("server/limits", bad, status=400)
+    api("server/limits", {"files_gb": 1}, remote=h.USER, status=403)
+    assert api("server/limits", {"files_gb": 2, "kept_gb": 1})["files_gb"] == 2
+    host = api("outputs/usage")
+    assert (host["limit"], host["kept_limit"]) == (2 * 1024**3, 1024**3)
     api("outputs/usage", remote=h.USER, status=403)
 
     def build():
@@ -48,7 +55,7 @@ def run(h, url):
         assert len(bodies[kind]) == item["size"] and item["can_keep"]
         assert not item["expired"] and not item["deadline_passed"] and item["kept_at"] is None
         dt = datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(run["finished_at"])
-        ttl = 24 * 3600 if kind in ("image", "video") else 7 * 24 * 3600
+        ttl = 72 * 3600 if kind in ("image", "video") else 7 * 24 * 3600
         assert ttl - 30 < dt.total_seconds() <= ttl
     size = sum(map(len, bodies.values()))
     first = api(library + "?sort=size&limit=2")
@@ -59,7 +66,7 @@ def run(h, url):
                and i["work_ref"] == run["work_ref"] and i["feature_ref"] is None
                for i in first["items"] + rest["items"])
     assert first["usage"] == {"count": 4, "bytes": size, "kept_count": 0, "kept_bytes": 0,
-                               "day_count": 2, "day_bytes": len(bodies["video"]) + len(bodies["image"]),
+                               "day_count": 0, "day_bytes": 0,
                                "next_expiry": min(i["expires_at"] for i in files.values())}
     assert api(library + "?limit=1&offset=4") == {**first, "items": []}
     assert api(library + "?status=kept") == {**first, "items": [], "total": 0}
@@ -88,15 +95,15 @@ def run(h, url):
     assert api("outputs/usage") == {**host, "bytes": size, "kept_bytes": size}
     print("✓ Private bounded pages, byte totals, original deadlines and concurrent retries", flush=True)
 
-    # Live drive remains a separate, downloadable, 24-hour proof.
+    # Live drive remains a separate, downloadable proof that can be kept like any file.
     drive_id = sql(f"""WITH proof AS (
        INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,drive_round)
        SELECT run_id,'drive-1-proof.png',kind,mime,bytes,now()+interval '24 hours',1 FROM outputs
        WHERE id='{files["image"]["id"]}' RETURNING id) SELECT id FROM proof""")
     drive = api(library + "?status=day")["items"][0]
-    assert drive["id"] == drive_id and drive["drive_round"] == 1 and not drive["can_keep"]
+    assert drive["id"] == drive_id and drive["drive_round"] == 1 and drive["can_keep"]
     assert api(raw(drive), raw=True)[1] == bodies["image"]
-    keep(drive, status=409)
+    release(keep(drive))
 
     # Both omitted and explicit owner identities must stay out of another member's files.
     member_id = sql(f"""WITH c AS (INSERT INTO conversations(project_id,owner_login,title,role)
@@ -210,14 +217,14 @@ def run(h, url):
         chunk = 32 * 1024**2
         assert (count - 1) * chunk < total <= count * chunk
         sql(f"""INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,kept_at)
-            SELECT '{rid}','fixture-{count}-'||n||'.webm','video','video/webm',
+            SELECT '{rid}','fixture-{count}-{kept}-'||n||'.webm','video','video/webm',
                 convert_to(repeat('x',least({chunk},{total}-(n-1)*{chunk})),'utf8'),
                 now()+interval '24 hours',{'now()' if kept else 'NULL'}
             FROM generate_series(1,{count}) n""")
 
     choices = (insert("last-a", "2 hours"), insert("last-b", "2 hours"))
     before = api("outputs/usage")
-    fill(8, host["kept_limit"] - before["kept_bytes"] - 8, True)
+    fill(32, host["kept_limit"] - before["kept_bytes"] - 8, True)
 
     def compete(item):
         conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
@@ -227,7 +234,7 @@ def run(h, url):
         payload = json.loads(response.read())
         conn.close()
         if response.status == 409:
-            assert "256 MiB" in payload["error"]
+            assert "limit for kept files" in payload["error"]
         return response.status
 
     with ThreadPoolExecutor(2) as pool:
@@ -237,11 +244,11 @@ def run(h, url):
         WHERE id IN ('{choices[0]["id"]}','{choices[1]["id"]}')""") == "1|16"
     # Keeping up to the ceiling still leaves room for routine publishing.
     assert len(build()["outputs"]) == 4
-    fill(24, host["limit"] - api("outputs/usage")["bytes"], False)
+    fill(32, host["limit"] - api("outputs/usage")["bytes"], False)
     assert api("outputs/usage")["bytes"] == host["limit"]
     full = build()
     assert not full["outputs"] and "Output warning" in full["progress"]
     staging = Path(full["worktree"]) / ".subfloor-outputs" / full["id"]
     assert (staging / "notes.md").read_bytes() == bodies["markdown"]
     assert api("outputs/usage")["bytes"] == host["limit"]
-    print("✓ Contended deadline and Keep quota, room for routine proof, and safe refusal at 1 GiB", flush=True)
+    print("✓ Contended deadline and Keep quota, room for routine proof, and safe refusal at the owner's limit", flush=True)

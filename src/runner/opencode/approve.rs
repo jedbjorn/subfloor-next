@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-const MOST_ASKED: usize = 8;
+const MOST_ASKED: usize = 1000;
 
 #[derive(Default)]
 pub(super) struct Approvals<'a> {

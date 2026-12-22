@@ -65,6 +65,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         records: None,
         machines: None,
         commands: Default::default(),
+        scope: Vec::new(),
     }
 }
 

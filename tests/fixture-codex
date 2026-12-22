@@ -97,6 +97,9 @@ def ask(request, start):
     response = json.loads(sys.stdin.readline())
     assert response["id"] == key, response
     answers = response["result"]["answers"]
+    missed = answers.pop("host_receipt", None)
+    if missed:
+        assert not answers and "past decisions" not in str(missed) and "active decisions" in missed["answers"][0], missed
     if answers:
         assert set(answers) == {f["id"] for f in fields}
         for value in answers.values():
@@ -105,6 +108,11 @@ def ask(request, start):
     refused(key)
     send(108, itemId=f"item-{key}")
     refused(108)
+    if "then ask again" in request:
+        assert missed
+        send(109, itemId="second", autoResolutionMs=None)
+        response = json.loads(sys.stdin.readline())
+        assert response["id"] == 109 and set(response["result"]["answers"]) == {f["id"] for f in fields}, response
 
 
 unit = Path(__file__).name == "mock codex"
@@ -459,7 +467,7 @@ if snapshot and prompt.startswith("Subfloor. DEV helper."):
     sys.dont_write_bytecode = True
     import helpers
     answer = helpers.advice(prompt)
-    tokens = 64000 if "huge-usage" in prompt else 61
+    tokens = 500000 if "huge-usage" in prompt else 61
     emit("thread/tokenUsage/updated", tokenUsage={"total":{"totalTokens":tokens+21},
         "last":{"inputTokens":tokens,"outputTokens":21}})
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})

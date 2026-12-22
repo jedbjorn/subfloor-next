@@ -269,19 +269,17 @@ export async function questions(page, browser, url, { project, other, turn, batc
     const expired = await start(ask + ' and a date range for a moment.')
     await phone.goto(chat(expired))
     await receipt(phone).getByText('Expired').waitFor()
-    await phone.getByText(/Sending starts a new paid Ask turn/).waitFor()
     assert(await answer.isHidden())
     for (const text of [first, second, 'Summary first', 'Full details', 'Last week', 'Last month']) {
       assert((await receipt(phone).innerText()).includes(text))
     }
     await check.tap()
-    await panel.getByText(first).waitFor()
-    await button(panel,'Set aside').waitFor()
+    // The agent decided a missed question itself: nothing waits here.
+    assert.equal(await panel.getByText(first).count(),0)
     assert.equal(await panel.getByRole('timer').count(),0)
-    await button(panel,'Reply in chat').tap()
-    assert.equal(await message(phone).inputValue(),'')
+    await phone.keyboard.press('Escape')
     assert.equal(posts.length,beforeExpiry)
-    console.log('✓ Skip, cancel and terminal fallback retain the complete expired batch without another assignment')
+    console.log('✓ Skip, cancel and a missed question keep the complete batch in the chat without another assignment')
 
     const feature = await api('projects/' + project + '/features', {
       title:'Reconcile quarterly invoice totals across all business units, tax rates, currencies and regional reporting groups',

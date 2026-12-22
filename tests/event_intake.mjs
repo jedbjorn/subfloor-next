@@ -138,7 +138,7 @@ async function prepare() {
   assert.equal(await id.inputValue(), '')
   await id.fill(repoId)
   await action.selectOption('prepare')
-  await events.getByText(/Up to one automatic start per project per UTC day/).waitFor()
+  await events.getByText(/Runs one at a time per project/).waitFor()
   await events.getByText(/Model fees may apply/).waitFor()
   await events.getByText(/Codex · maintenance · medium effort/).waitFor()
   await events.getByText(/PR events only sync/).waitFor()
@@ -148,7 +148,7 @@ async function prepare() {
   await shot('enable-phone-dark')
   await enable.click()
   await label('Reviewed fixes')
-  await summary.getByText(/Automatic starts today .*0 of 1/).waitFor()
+  await summary.getByText(/Automatic starts today .*0/).waitFor()
   assert.deepEqual(posts, [{action:'prepare', revision:current.events.revision, installation_id:installation, repository_id:repoId}])
   await button('Change lead').click()
   await dialog.getByText(/turns off GitHub events across projects/).waitFor()
@@ -158,7 +158,7 @@ async function prepare() {
 
 async function review() {
   await label('Reviewed fixes')
-  await summary.getByText(/Automatic starts today .*1 of 1/).waitFor()
+  await summary.getByText(/Automatic starts today .*1/).waitFor()
   await receipt.getByText('Queued').waitFor()
   await calc.getByText('Ready for integration').waitFor()
   const link = await receipt.getByRole('link', {
@@ -206,12 +206,11 @@ async function review() {
 async function held() {
   await page.locator('[data-theme=Light]').first().waitFor()
   await label('Reviewed fixes')
-  await summary.getByText(/Automatic starts today .*1 of 1/).waitFor()
+  await summary.getByText(/Automatic starts today .*1/).waitFor()
   await receipt.getByText('Held').waitFor()
-  await receipt.getByText(/already used/).waitFor()
-  await receipt.getByRole('link', { name:'Alert #18' }).waitFor()
+  await receipt.getByText(/Already attempted/).waitFor()
+  await receipt.getByRole('link', { name:'Alert #17' }).waitFor()
   assert.equal(await receipt.getByRole('link', { name:'Open review' }).count(), 0)
-  assert(await button('Prepare fix', calc).isEnabled())
   await summary.click()
   await disable.waitFor()
   await shot('held-light')
@@ -219,7 +218,7 @@ async function held() {
   await calc.evaluate(el => el.scrollIntoView({block:'start'}))
   await shot('held-phone-light')
   assert.equal(posts.length, 0)
-  console.log('✓ Daily limit held reason with source link, explicit manual action remains available')
+  console.log('✓ A repeated alert is held with its reason and source link')
 }
 
 async function paused() {

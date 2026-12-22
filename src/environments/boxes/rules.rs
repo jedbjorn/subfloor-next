@@ -7,7 +7,7 @@ use uuid::Uuid;
 /// How long the host keeps a lease alive without hearing from its run.
 pub const HEARTBEAT_SECONDS: i64 = 60;
 /// A lease never runs past this many minutes from now.
-pub const MAX_MINUTES: i64 = 240;
+pub const MAX_MINUTES: i64 = 1440;
 /// The agent's one cleanup round always gets at least this long.
 pub const CLEANUP_MINUTES: i64 = 15;
 

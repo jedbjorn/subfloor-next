@@ -13,7 +13,7 @@ if prompt.startswith("Subfloor. Role OPS."):
     import re
     # DevOps has the manual and research as daemon tools, and turns to use them.
     assert daemon_tools == ["subfloor_docs", "research", "research_result"], daemon_tools
-    assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "40"
+    assert snapshot and "--no-session-persistence" in args and option("--max-turns") == "200"
     assert "--resume" not in args and "--model=sonnet" in args and "--effort=high" in args
     handle, = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)
     session = str(uuid.uuid4())

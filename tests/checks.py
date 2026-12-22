@@ -56,7 +56,7 @@ def exercise(h, project, fresh):
     api(env, {**old, "named_checks": [step("Tests")]}, remote=h.USER, status=403)
     for invalid in [None, {}, [["Hidden", "exit 1"]], [dict(step("Tests"), secret="secret")],
                     [dict(label="Tests", command="true")], [step("Tests"), step(" tEsTS ")],
-                    [step(str(i)) for i in range(5)], [step("Tests", "é"*4097)],
+                    [step(str(i)) for i in range(13)], [step("Tests", "é"*4097)],
                     [step("Tests", "  \t")], [step("Tests", "echo x\x1b[31m")],
                     [step("Tests", "echo \u202e")], [step("Tests", "true\0")], *[[step(name)] for name in
                      ("", "a"*41, "Live drive", "VERIFICATION", "A\n", "A\u202eB", "A<", "#Start")]]:

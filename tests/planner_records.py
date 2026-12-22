@@ -106,8 +106,9 @@ def exercise(h, project):
     assert SPEC not in scope and DOCS not in scope and "context budget" not in scope
     assert scope.count("Linked spec: ") == 8 and "New acceptance" in scope and "New working copy" in scope
     request(docs, {**successor, "body":"New acceptance+"})
-    request(runs, review, status=400)
-    print("✓ Frozen spec rejects changes, new draft stays editable, active scope keeps 8 slots and 32 KiB", flush=True)
+    over = wait(request(runs, review), "verified")["delivery"]["scope"]
+    assert over.count("Linked spec: ") == 7 and over.count("Linked spec not shown here: ") == 1, over[-600:]
+    print("✓ Frozen spec rejects changes, new draft stays editable, a scope past 32 KiB names what it does not show and still launches", flush=True)
 
     # The guide and spec must roll back together even if the private link
     # cannot be stored after both document inserts.

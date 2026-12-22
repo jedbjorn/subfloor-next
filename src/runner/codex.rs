@@ -602,7 +602,7 @@ async fn listen(
             && let Some(id) = rpc_id
         {
             approvals += 1;
-            ensure!(approvals <= 32, "Too many Codex approval requests");
+            ensure!(approvals <= 1000, "Too many Codex approval requests");
             let what = if method == COMMAND_APPROVAL {
                 params["command"].as_str().map(str::to_owned)
             } else {
@@ -648,7 +648,10 @@ async fn listen(
         }
         if frame["method"] == input::METHOD && questions::enabled(job) {
             question_requests += 1;
-            ensure!(question_requests <= 32, "Too many Codex question requests");
+            ensure!(
+                question_requests <= 1000,
+                "Too many Codex question requests"
+            );
             if params["threadId"] == thread
                 && params["turnId"] == turn
                 && let Some(key) = params["itemId"].as_str().filter(|s| valid_id(s, 256))
@@ -700,7 +703,7 @@ async fn listen(
                 continue;
             }
             helper_requests += 1;
-            ensure!(helper_requests <= 32, "Too many helper tool requests");
+            ensure!(helper_requests <= 1000, "Too many helper tool requests");
             if !fresh || pending.is_some() {
                 server
                     .send(&json!({"id":id,"result":tool_reply(false, super::lead_tools::REFUSED)}))

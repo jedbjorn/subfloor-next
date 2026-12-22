@@ -323,7 +323,7 @@ try {
     await button('Check in').click()
     const panel = page.getByRole('dialog', { name: 'Check in' })
     const line = panel.locator('.item.thread')
-    await line.getByText('ADM and DevOps went back and forth 6 times on “Thanks for the image (1)”.').waitFor()
+    await line.getByText('ADM already woke others 50 times this hour. DevOps reads “Thanks for the image (1)” at its next turn.').waitFor()
     assert.equal(await line.locator('[data-status=you]').count(), 1)
     await shot('role-message-check-in-' + theme.toLowerCase())
     await page.keyboard.press('Escape')
@@ -336,7 +336,7 @@ try {
   await page.keyboard.press('Escape')
   assert.deepEqual(posts.splice(3).map(p => p.path).filter(p => !p.endsWith('/preferences')),
     ['/api/messages/' + messages.stalled + '/set-aside'])
-  console.log('✓ Role messages show in both chats and the stalled thread in Check in, light and dark')
+  console.log('✓ Role messages show in both chats and the held message in Check in, light and dark')
 
   const remote = await serve(socket, host, login, servers)
   const member = await setup(360,780)

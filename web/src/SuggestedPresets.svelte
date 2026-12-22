@@ -10,7 +10,7 @@
     snapshot: () => { project: string; user: string; presets: Preset[] }
     close: (summary?: string) => void
   } = $props()
-  const choices = { codex: providers.codex, claude: providers.claude, both: 'Both · 90% reserve' }
+  const choices = { codex: providers.codex, claude: providers.claude, both: 'Both · usage reserve' }
   const list = $props.id()
   // Freeze both the cached list and the saved choices the operator reviewed.
   const cache = models.data?.cache
@@ -136,7 +136,7 @@
 
   {#if choice === 'both'}
     <p class="small dim">
-      <strong>At 90% usage</strong>, the fallback provider may receive chat history and project context.
+      <strong>At {ws.data?.reserve ?? 90}% usage</strong>, the fallback provider may receive chat history and project context.
     </p>
   {/if}
   {#if error}<p role="alert" class="alert">{error}</p>{/if}

@@ -52,8 +52,8 @@ const OPTIONS: &[&str] = &[
     "--no-session-persistence",
     "--mcp-config",
 ];
-/// Model turns per research run: room for the whole budget and the report.
-const MAX_TURNS: &str = "60";
+/// Model turns beyond one for each search and page: thinking and the report.
+const SPARE_TURNS: u64 = 20;
 const SETTINGS: &str = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
 /// Native: an `ask` rule for both web tools, so pre-approved hosts still
 /// raise a permission request.
@@ -62,10 +62,15 @@ const NATIVE_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
 const CLIENT_TOOLS: [&str; 2] = ["mcp__research__web_search", "mcp__research__web_fetch"];
 /// The daemon's tools as an SDK MCP server (`sdk`).
 const SDK_SERVER: &str = "research";
-const MAX_PENDING: usize = 256;
+const MAX_PENDING: usize = 2000;
 
 /// The CLI arguments of a research run, after the executable.
-pub(super) fn arguments(native: bool, model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+pub(super) fn arguments(
+    native: bool,
+    turns: u64,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Vec<String> {
     let mut args: Vec<String> = [
         "--print",
         "--verbose",
@@ -104,10 +109,10 @@ pub(super) fn arguments(native: bool, model: Option<&str>, effort: Option<&str>)
             "stdio",
             "--no-session-persistence",
             "--max-turns",
-            MAX_TURNS,
         ]
         .map(String::from),
     );
+    args.push(turns.to_string());
     if let Some(model) = model {
         args.push(format!("--model={model}"));
     }
@@ -500,7 +505,12 @@ pub(super) async fn invoke(
             "Update Claude Code to a version with {option} support"
         );
     }
-    let args = arguments(native, job.model.as_deref(), job.effort.as_deref());
+    let args = arguments(
+        native,
+        child.turns() + SPARE_TURNS,
+        job.model.as_deref(),
+        job.effort.as_deref(),
+    );
     let (mut cmd, expected) = if native {
         // Never without the sandbox: unsandboxed WebFetch reaches loopback.
         ensure!(sandbox::available().await, Posture);
@@ -653,7 +663,7 @@ mod tests {
     #[test]
     fn flags_close_everything_but_the_web_posture() {
         for native in [true, false] {
-            let args = arguments(native, Some("sonnet"), Some("low"));
+            let args = arguments(native, 200, Some("sonnet"), Some("low"));
             let tools = &args[args.iter().position(|a| a == "--tools").unwrap() + 1];
             for flag in [
                 "--restricted",
@@ -670,7 +680,7 @@ mod tests {
             let after = |flag: &str| &args[args.iter().position(|a| a == flag).unwrap() + 1];
             assert_eq!(after("--permission-mode"), "manual");
             assert_eq!(after("--permission-prompt-tool"), "stdio");
-            assert_eq!(after("--max-turns"), MAX_TURNS);
+            assert_eq!(after("--max-turns"), "200");
             assert!(!args.iter().any(|a| matches!(
                 a.as_str(),
                 "--resume" | "--continue" | "--dangerously-skip-permissions" | "--allowedTools"
@@ -768,7 +778,10 @@ mod tests {
                 "{tool}"
             );
         }
-        let client = Child::client(web::Run::new(None).unwrap());
+        let client = Child::client(
+            web::Run::new(None, Default::default()).unwrap(),
+            Default::default(),
+        );
         let mcp = json!({"subtype":"can_use_tool","tool_name":"mcp__research__web_search",
             "mcp_server":{"name":"research","source":"sdk"},"input":{"query":"q"}});
         assert_eq!(decide(&client, false, &mcp).unwrap().0["behavior"], "allow");
@@ -786,7 +799,7 @@ mod tests {
     #[test]
     fn native_settings_ask_for_every_web_call() {
         let settings = |native| {
-            let args = arguments(native, None, None);
+            let args = arguments(native, 200, None, None);
             let at = args.iter().position(|a| a == "--settings").unwrap();
             serde_json::from_str::<Value>(&args[at + 1]).unwrap()
         };

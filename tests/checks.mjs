@@ -65,7 +65,10 @@ async function configureChecks() {
   await button('Move check 2 up').click()
   await button('Move check 2 up').click()
   await add.click()
+  for (let i = 5; i <= 12; i++) await add.click()
   assert(await add.isDisabled())
+  for (let i = 12; i >= 5; i--) await button('Remove check ' + i).click()
+  assert(await add.isEnabled())
   await script(4).fill('exit 0')
   for (const bad of ['Verification', 'Live drive', 'syntax ', '<button>', 'x'.repeat(41)]) {
     await label(4).fill(bad)

@@ -1,6 +1,7 @@
 //! Shared planning records. Owner-only run links are resolved independently.
 //! Serialize graph edits for one project so two simultaneous moves cannot
 //! bypass a split or create a cycle together.
+pub(crate) mod scope;
 pub(crate) mod specs;
 pub(crate) mod splits;
 
@@ -572,22 +573,22 @@ pub async fn snapshot(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, include_specs: bool)
         "SELECT d.id,n.number,d.title,d.revision,left(d.body,32769)
          FROM documents d JOIN document_numbers n ON n.document_id=d.id
          WHERE d.feature_id=$1 AND d.project_id=$2 AND NOT retired AND NOT frozen AND kind='spec'
-         ORDER BY updated_at DESC,d.id LIMIT 9",
+         ORDER BY updated_at DESC,d.id",
     )
     .bind(id)
     .bind(pid)
     .fetch_all(&mut **tx)
     .await?;
-    // Keep the advertised 32 KiB of Markdown. The eight labels are separately
-    // bounded by the title limit (240 bytes), two integers and a UUID link.
+    // Show 32 KiB of Markdown and name every other spec, so the list is
+    // complete whatever its size.
     let mut remaining = 32768;
-    for (i, (document, document_number, title, revision, body)) in specs.into_iter().enumerate() {
-        if i >= 8 || body.len() > remaining {
-            result.push_str("Some linked specs exceed the context budget. State this limitation and identify missing requirements before relying on them.\n");
-            break;
+    for (document, document_number, title, revision, body) in specs {
+        links.push_str(&format!(" ?tab=docs&doc={document}"));
+        if body.len() > remaining {
+            result.push_str(&scope::pointer("spec", document_number, &title));
+            continue;
         }
         remaining -= body.len();
-        links.push_str(&format!(" ?tab=docs&doc={document}"));
         result.push_str(&format!(
             "Linked spec: #{document_number} · {title} (revision {revision})\n{body}\n"
         ));

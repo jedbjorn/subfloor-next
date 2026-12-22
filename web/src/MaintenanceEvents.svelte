@@ -43,7 +43,7 @@
     GitHub events ·
     {#if enabled && !ready}<Status state="warning" label="Paused" size="dense" written/>{:else}<span>{actions[events.action]}</span>{/if}
     {#if automatic}
-      <span class="usage">Automatic starts today (UTC) · {events.today} of 1</span>
+      <span class="usage">Automatic starts today (UTC) · {events.today}</span>
     {/if}
   </summary>
   <div class="fields">
@@ -82,10 +82,10 @@
       {#if repository && !valid}<p class="warn" role="alert">Enter the positive numeric ID without spaces or leading zeros.</p>{/if}
       {#if action !== 'sync' && allowed && lead}
         <p>{scope[action]}
-          {#if action !== 'prepare'}<strong>Up to one paid Build per project per UTC day.</strong>{/if}</p>
+          {#if action !== 'prepare'}<strong>Paid Builds, one at a time per project.</strong>{/if}</p>
         <div class="scope">
           {#if action === 'prepare'}
-            <p><strong>Up to one automatic start per project per UTC day.</strong> Model fees may apply.</p>
+            <p><strong>Runs one at a time per project.</strong> Model fees may apply.</p>
           {/if}
           <p>DEV · {describeLead(lead)} · REV · Medium feature · Up to one repair</p>
           {#if action !== 'prepare'}<p>PR checks · CI {ciModes[project.ci]}</p>{/if}

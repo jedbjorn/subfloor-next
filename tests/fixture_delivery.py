@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import time
 
 
@@ -126,6 +127,8 @@ def review(prompt):
     scope = json.loads(prompt.split("\nAgreed requirements: ")[1].splitlines()[0])
     schema = json.loads(prompt.splitlines()[-1])
     tree = schema["tree"]
+    for name in set(re.findall(r"scope/((?:spec|decision)-\d+\.md)", json.dumps(scope))):
+        assert Path("scope", name).read_text().strip(), name
     if scope["assignment"].startswith("Dependabot PR #"):
         return bot_pr(prompt, tree)
     if scope["assignment"].startswith("Show the correct total on two-line estimates."):

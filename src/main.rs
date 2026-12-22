@@ -25,6 +25,7 @@ mod jobs;
 mod labels;
 mod launch;
 mod legacy;
+mod limits;
 mod login;
 mod maintenance;
 mod markdown;
@@ -299,6 +300,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(models::routes())
         .merge(ops::routes())
         .merge(outputs::routes())
+        .merge(limits::routes())
         .merge(planning::routes())
         .merge(research::routes())
         .merge(scheduler::routes())
@@ -461,7 +463,7 @@ async fn daemon() -> Result<()> {
         max.parse::<i64>().unwrap_or(16) - reserved.parse::<i64>().unwrap_or(3) - 4
     };
     let db = PgPoolOptions::new()
-        .max_connections(allowed.clamp(6, 24) as u32)
+        .max_connections(allowed.clamp(6, 40) as u32)
         .acquire_timeout(Duration::from_secs(5))
         .connect(&url)
         .await

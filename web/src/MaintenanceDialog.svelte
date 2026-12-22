@@ -81,7 +81,7 @@
     {#if stale}
       <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
     {:else if choice.kind === 'lead'}
-      <p>{warning ? 'DEV stops at 90% usage.' : 'DEV handles fixes across projects and stops at 90% reported usage.'}</p>
+      <p>{warning ? 'DEV stops at the usage reserve.' : 'DEV handles fixes across projects and stops at the usage reserve.'}</p>
       <LeadFields role="DEV" reviewed bind:provider bind:model bind:effort/>
       {#if model && !valid}
         <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
@@ -134,7 +134,7 @@
     {#if !stale && warning}<p class="warn">{warning}</p>{/if}
     {#if !stale && project && preparing(mode) && lead}
       <div class="facts">
-        <p>DEV · {describeLead(lead)} · Stops at 90% reported usage</p>
+        <p>DEV · {describeLead(lead)} · Stops at the usage reserve</p>
         <p>REV · Your Medium feature preset · Up to one repair</p>
         <p>Dev check · {project.dev} · <code>{project.verify}</code></p>
         <CheckSequence labels={project.check_labels}/>

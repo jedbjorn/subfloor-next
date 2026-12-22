@@ -207,6 +207,8 @@ def exercise(h, project, fresh):
                          (SELECT jsonb_agg(c ORDER BY id) FROM conversations c),
                          (SELECT count(*) FROM background_jobs), (SELECT count(*) FROM model_usage)""")
 
+    # The long turn has said its first words: nothing else moves in it.
+    until(lambda: sql("SELECT live_message FROM runs WHERE prompt='Long running private-work'"), bool)
     preserved = unchanged()
     answer = "Configure the project check and test it before switching."
     cli("machine", "offer", pid, vm, "--request-revision", "11", "--revision", "2",

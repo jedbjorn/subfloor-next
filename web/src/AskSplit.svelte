@@ -26,7 +26,6 @@
     if (pending) return
     if (ws.project!.plan_revision !== revision || ws.route.stream !== stream.id)
       return 'The plan changed. Reopen this stream.'
-    if (cards.length > 80) return 'PLN can review up to 80 features. Split this stream manually.'
     if (editing) return 'Apply or cancel the model edit before sending.'
     return models.resolve('PLN', selection).issue
   })
@@ -58,10 +57,10 @@
     {#if pending}
       <RetrySubmission request={pending} disabled={busy || !!issue} changed={false} retry={send}
         discard={() => { delete ws.pending[key]; error = '' }}/>
-    {:else if cards.length <= 80}
+    {:else}
       <div>
         <h3>Private, read-only chat · One turn</h3>
-        <p class="dim small">PLN sees this stream and all {cards.length} feature IDs, titles and summaries. Charges may apply.</p>
+        <p class="dim small">PLN sees this stream and all {cards.length} feature numbers, titles and summaries. Charges may apply.</p>
       </div>
       <ModelPicker role="PLN" inlineChat bind:selection bind:editing/>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -70,7 +69,7 @@
     <div class="actions">
       <div class="grow"></div>
       <Button onclick={close}>Cancel</Button>
-      {#if !pending && cards.length <= 80}
+      {#if !pending}
         <Button variant="primary" disabled={busy || !!issue} onclick={send}>
           <Send size={14}/>{busy ? 'Sending…' : 'Send'}
         </Button>

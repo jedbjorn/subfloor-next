@@ -17,8 +17,9 @@ use serde_json::Value;
 
 /// The answer to a call that is still open, or to one that never was.
 pub(crate) const REFUSED: &str = "Duplicate or simultaneous tool request refused.";
-/// Calls of one kind a turn may make, refused ones included.
-const MAX_REQUESTS: usize = 32;
+/// No limit on the work: a harness calling this often in one turn is broken.
+/// Refused and replayed calls count.
+const MAX_REQUESTS: usize = 2000;
 
 /// One tool as every transport describes it.
 pub(crate) struct Spec {
@@ -161,7 +162,7 @@ impl LeadTools {
         if let Some(records) = self.records.as_ref().filter(|r| r.handles(name)) {
             self.records_requests += 1;
             ensure!(
-                self.records_requests <= MAX_REQUESTS * 2,
+                self.records_requests <= MAX_REQUESTS,
                 "Too many project record requests"
             );
             // A replayed call gets its first answer; one tool call at a time.

@@ -100,7 +100,7 @@
 </div>
 <div class="limits row wrap">
   <strong>{turns}</strong>
-  {#if mixed}<strong>Plus up to 5 helper requests across DEV and repairs</strong>{/if}
+  {#if mixed}<strong>Plus helpers across DEV and repairs</strong>{/if}
   {#if ws.data?.timeout_seconds}<span>{choice.review ? stepLimit(ws.data.timeout_seconds) : timeLimit(ws.data.timeout_seconds) + ' limit'}</span>{/if}
   <span>No merge or deployment</span>
 </div>

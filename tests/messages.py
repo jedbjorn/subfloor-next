@@ -244,42 +244,56 @@ def exercise(h, project, fresh):
     assert len(rows("body='The cache lives in /tmp/calc.'")) == 1
     print("✓ The same message sent again is dropped", flush=True)
 
-    # ---- Two roles that thank each other forever stop at the hop limit.
+    # ---- A long exchange goes on without a person. Only the hourly limit ends
+    # one that never should have started.
+    def woken_by(where):
+        return int(sql(f"SELECT count(*) FROM role_messages WHERE wake AND created_at>now()-interval '1 hour' AND {where}"))
+    room = 50 - woken_by(f"from_conversation='{adm_cid}'") - 5
+    sql(f"""INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
+              to_role,owner_login,kind,body,wake,held)
+            SELECT gen_random_uuid(),'Earlier',1,'{pid}','ADM','{adm_cid}','OPS','local',
+              'request','Earlier ADM '||n,true,'gone' FROM generate_series(1,{room}) n""")
     loop = turn("ADM", send({"to": "DevOps", "kind": "request", "body": "Thanks for the image (1)\nROLE_MSG pong 1"}),
                 cid=adm_cid)
     settle(120)
     thread = rows(f"from_run='{loop['id']}'")[0]["thread_id"]
     chain = rows(f"thread_id='{thread}'")
-    assert [m["hops"] for m in chain] == list(range(1, 8)), (chain, sql(f"""SELECT string_agg(status||' '||coalesce(progress,'')||' '||coalesce(answer,''),' | ' ORDER BY created_at)
+    assert [m["hops"] for m in chain] == list(range(1, 12)), (chain, sql(f"""SELECT string_agg(status||' '||coalesce(progress,'')||' '||coalesce(answer,''),' | ' ORDER BY created_at)
         FROM runs WHERE role_message IN (SELECT id FROM role_messages WHERE thread_id='{thread}')"""))
-    assert sum(1 for m in chain if m["woke_run"]) == 6 and chain[-1]["held"] == "hops" and not chain[-1]["woke_run"]
-    assert [m["from_role"] for m in chain] == ["ADM", "OPS"] * 3 + ["ADM"]
+    assert sum(1 for m in chain if m["woke_run"]) == 10 and chain[-1]["held"] == "hourly" and not chain[-1]["woke_run"]
+    assert [m["from_role"] for m in chain] == ["ADM", "OPS"] * 5 + ["ADM"]
     last = next(r for r in chat(adm_cid) if r["id"] == chain[-1]["from_run"])
-    assert last["answer"].endswith("DevOps was not woken: 6 exchanges on this thread without you. It waits in Check in.")
+    assert last["answer"].endswith("DevOps reads it at its next turn: ADM already woke others 50 times this hour.")
     waits = api("check-in")["messages"]
     assert len(waits) == 1, waits
     wait, = waits
-    assert (wait["thread_id"], wait["roles"], wait["hops"], wait["subject"]) == (thread, ["ADM", "OPS"], 6,
-                                                                                "Thanks for the image (1)")
-    print("✓ A thank-you loop stops after 6 wake hops and Check in shows one line", flush=True)
+    assert (wait["thread_id"], wait["roles"], wait["limit"], wait["subject"]) == (thread, ["ADM", "OPS"], 50,
+                                                                                 "Thanks for the image (1)")
+    print("✓ Ten exchanges run without a person; the 50th wake in the hour is the last and Check in shows one line", flush=True)
     api(f"messages/{thread}/set-aside", {})
     assert "messages" not in api("check-in")
     api(f"messages/{thread}/set-aside", {}, status=404)
 
-    # ---- The hourly ceiling on waking messages.
+    # ---- The hourly ceiling on waking messages is per sender, and one turn may
+    # send as many messages as it needs.
     sql(f"""INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
               to_project,to_role,owner_login,kind,body,wake,held)
             SELECT gen_random_uuid(),'Earlier',1,'{pid}','PLN','{pln['conversation_id']}','{pid}','ADM','local',
-              'request','Earlier '||n,true,'gone' FROM generate_series(1,10) n""")
-    capped = turn("PLN", send({"to": "ADM", "kind": "escalation", "body": "Is the plan feasible?"}),
-                  cid=pln["conversation_id"])
-    assert capped["answer"].endswith("ADM reads it at its next turn: PLN already woke others 10 times this hour.")
-    held, = rows(f"from_run='{capped['id']}'")
-    assert held["held"] == "hourly" and not held["woke_run"]
+              'request','Earlier '||n,true,'gone' FROM generate_series(1,{50 - woken_by("from_conversation='" + pln['conversation_id'] + "'")}) n""")
+    capped = turn("PLN", "\n".join([send({"to": "ADM", "kind": "escalation", "body": "Is the plan feasible?"}),
+                                    *(send({"to": "ADM", "kind": "info", "body": f"Finding {n}: " + "x" * 5000})
+                                      for n in range(1, 6))]), cid=pln["conversation_id"])
+    assert "Not sent" not in capped["answer"], capped["answer"]
+    assert capped["answer"].endswith("ADM reads it at its next turn: PLN already woke others 50 times this hour.")
+    held, *infos = rows(f"from_run='{capped['id']}'")
+    assert held["held"] == "hourly" and not held["woke_run"] and len(infos) == 5
+    assert [w["subject"] for w in api("check-in")["messages"]] == ["Is the plan feasible?"]
     settle()
     turn("ADM", "ROLE_MSG check", cid=adm_cid)
-    assert "Is the plan feasible?" in prompts()[-1]
-    print("✓ Past 10 waking messages an hour a sender's message waits for the receiver's next turn", flush=True)
+    text = prompts()[-1]
+    assert "Is the plan feasible?" in text and all(f"Finding {n}:" in text for n in range(1, 6))
+    assert "messages" not in api("check-in")
+    print("✓ The 51st waking message in an hour waits for the receiver's next turn; six messages in one turn all arrive", flush=True)
 
     # ---- A woken turn that needs the person asks in Check in, and sends no done.
     asked = turn("DEV", send({"to": "ADM", "kind": "escalation",

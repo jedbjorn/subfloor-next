@@ -2,6 +2,7 @@
 //! independent of worktree lifetime. No arbitrary path or HTML gets app authority.
 pub(crate) mod disk;
 
+use crate::limits::Limits;
 use crate::runner::drive::Proof;
 use crate::vault::scrub;
 use crate::{
@@ -30,8 +31,6 @@ use uuid::Uuid;
 const MIB: u64 = 1024 * 1024;
 const MAX_TURN: u64 = 64 * MIB;
 const MAX_FILE: u64 = 32 * MIB;
-const MAX_STORE: i64 = 1024 * 1024 * 1024;
-const MAX_KEPT: i64 = 256 * 1024 * 1024;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -64,7 +63,8 @@ async fn budget(tx: &mut PgConnection) -> sqlx::Result<(i64, i64)> {
         .execute(&mut *tx)
         .await?;
     let (used, kept) = totals(tx).await?;
-    Ok((MAX_STORE - used, MAX_KEPT - kept))
+    let limits = Limits::read(tx).await?;
+    Ok((limits.files() - used, limits.kept() - kept))
 }
 
 async fn usage(State(app): State<App>, Extension(Operator(login)): Extension<Operator>) -> Api {
@@ -73,8 +73,9 @@ async fn usage(State(app): State<App>, Extension(Operator(login)): Extension<Ope
     }
     let mut db = app.db.acquire().await?;
     let (bytes, kept_bytes) = totals(&mut db).await?;
+    let limits = Limits::read(&mut *db).await?;
     Ok(Json(json!({
-        "bytes":bytes, "limit":MAX_STORE, "kept_bytes":kept_bytes, "kept_limit":MAX_KEPT
+        "bytes":bytes, "limit":limits.files(), "kept_bytes":kept_bytes, "kept_limit":limits.kept()
     })))
 }
 
@@ -159,11 +160,6 @@ async fn keep(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    if !current["drive_round"].is_null() {
-        return Err(conflict(
-            "Live drive proof expires after 24 hours. Download it to keep a copy.",
-        ));
-    }
     let held = current["kept_at"].as_str();
     if held.is_some() == request.keep {
         // A retry can observe its own successful write, even after expiry.
@@ -191,12 +187,12 @@ async fn keep(
         let (space, allowance) = budget(&mut tx).await?;
         if space < 0 {
             return Err(conflict(
-                "The server is over its 1 GiB output limit. Download this file or try again after routine proof expires.",
+                "The server is over its file limit. Download this file, or raise the limit in Global settings → Server.",
             ));
         }
         if current["size"].as_i64().unwrap() > allowance {
             return Err(conflict(
-                "Keeping this file would exceed the 256 MiB server limit for kept outputs. Download it or release another kept file.",
+                "Keeping this file would exceed the limit for kept files. Release another one, or raise the limit in Global settings → Server.",
             ));
         }
     } else if held != request.kept_at.as_deref() {
@@ -310,7 +306,7 @@ pub(crate) async fn proofs(
         };
         let (id, sha256) = sqlx::query_as::<_, (Uuid, String)>(
             "INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at,drive_round,acceptance_id)
-            VALUES($1,$2,$3,$4,$5,statement_timestamp()+interval '24 hours',$6,$7) RETURNING id,encode(sha256(bytes),'hex')",
+            VALUES($1,$2,$3,$4,$5,statement_timestamp()+interval '72 hours',$6,$7) RETURNING id,encode(sha256(bytes),'hex')",
         )
         .bind(run)
         .bind(&name)
@@ -424,7 +420,7 @@ pub async fn publish(app: &App, tree: &FsPath, rid: Uuid) -> anyhow::Result<()> 
             continue;
         }
         sqlx::query("INSERT INTO outputs(run_id,name,kind,mime,bytes,expires_at)
-            VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '24 hours' ELSE interval '7 days' END)")
+            VALUES($1,$2,$3,$4,$5,statement_timestamp()+ CASE WHEN $3 IN ('image','video') THEN interval '72 hours' ELSE interval '7 days' END)")
             .bind(rid).bind(&name).bind(kind).bind(mime).bind(bytes).execute(&mut *tx).await?;
         tx.commit().await?;
         left -= meta.len();

@@ -287,7 +287,7 @@ fn specs(boxes: bool) -> Vec<Spec> {
             schema: json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["list","take","send","extend","release"]},
                 "machine":{"type":"string","description":"For take: the box's name. Default: the first one free."},
-                "minutes":{"type":"integer","description":"For take and extend, 5 to 240. Default 45."},
+                "minutes":{"type":"integer","description":"For take and extend, 5 to 1440. Default 45."},
                 "why":{"type":"string","description":"For take: one line others in the queue see."},
                 "note":{"type":"string","description":"For release: one line on changes you did not make."}
             },"required":["action"],"additionalProperties":false}),
@@ -387,7 +387,7 @@ struct BoxArgs {
 }
 
 /// Whether `tool` is one of these tools.
-pub(crate) fn named(tool: &str) -> bool {
+fn named(tool: &str) -> bool {
     matches!(tool, RUN | OUTPUT | BOX)
 }
 

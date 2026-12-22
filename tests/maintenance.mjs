@@ -202,7 +202,7 @@ async function prepare() {
   await shot('conflict-light')
   await button('Prepare fix', alert).click()
   await dialog.getByText(/one paid, reviewed Build on committed HEAD/).waitFor()
-  await dialog.getByText(/90% reported usage/).waitFor()
+  await dialog.getByText(/stops at the usage reserve/i).waitFor()
   await shot('confirm-light')
   const dashboard = await act(confirm, 'prepare')
   const item = dashboard.projects.find(p => p.id === project).items.find(i => i.number === 17)

@@ -180,7 +180,7 @@ Checks W23 V22 V16 W17 Q06
 
 1. Save DEV choices in **Settings → Model presets**. Start a Codex **Build**. The usual mode lets Codex run up to five native helpers at once. For advice from other models, open **Mixed helpers**. If the lead has a fallback, use **Choose lead model → Apply to chat** to pin Codex first.
 2. Select the saved workloads DEV can choose from. Check their providers, efforts and fallback rules. Choose **Allow for this Build**. This option starts a fresh lead session with the clean chat history. Review your request and send it.
-3. DEV can make up to five consultations in sequence across development and repairs. Each uses only the brief and excerpt DEV supplies. Held and failed calls count. DEV integrates the result and the usual verification still applies.
+3. DEV can consult helpers one at a time across development and repairs. A request waits while the computer is short of memory or busy. Each uses only the brief and excerpt DEV supplies. DEV integrates the result and the usual verification still applies.
 4. Open **Mixed helpers** in chat or Review to see the calls, status and reported input and output tokens. **Status** shows the selected result in Review or the latest turn in chat. An unknown count can still represent paid usage.
 
 Checks W03 M16 M05 M06 W07
@@ -210,7 +210,7 @@ Checks W16 W13 W01 U09
 ## See which dev checks ran
 
 1. A single verification command works on its own. For separate results, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a command, then **Save changes**. Update older paired runners first.
-2. **Verification** always runs first. Add up to four checks. Move them into the order you want. Each starts from its own copy of the same candidate. A failed or blocked step skips those after it.
+2. **Verification** always runs first. Add up to 12 checks. Move them into the order you want. Each starts from its own copy of the same candidate. A failed or blocked step skips those after it.
 3. In **Review → Verification results**, compare individual checks on the original and the repaired candidates. Each shows its time and outcome. Open **Verification log** for the combined output.
 4. The sprint report keeps the results for each round. After integration, **Git handoff → Integration** checks the actual commit and keeps a separate record.
 
@@ -286,7 +286,7 @@ Checks W21 W22 W06 W07 Q05
 
 1. An admin can choose **Settings → General → Project mode → Small team** or **Large team**, then **Save changes**. A team adds PLN and REV chats and full sprints. It keeps existing conversations and memberships. Switching to a smaller team lets running work finish on the seats it drops.
 2. Choose **Roadmap → Add feature**. Record acceptance criteria and link decisions and blockers. On the card, use **New document → Spec** or **Link document**, then **Plan with PLN**. Use **Start sprint from plan** under one reply to adopt its editable text. The rest of the planning chat stays private.
-3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Review accepts up to eight linked active specs totaling 32 KiB.
+3. You can also use **Sprints → Start sprint**, or [ask a role](#let-a-role-open-the-launch-form) and get the same form filled in. Confirm scope, acceptance criteria, **Linked scope** when present and the model for each role. Any number of linked specs and decisions can go to review; what does not fit the prompt reaches the agents as files.
 4. With a saved check, a sprint plans with PLN and reviews with REV. For one DEV assignment keep **Single unit**. For several, choose a ceiling under **DEV work units**. **More options** holds **Plan and conclude with PLN**, **Independent review with REV**, automatic repair and the dev check. The bottom line shows the typical turn count. Nothing limits the whole sprint; a step that makes no progress for 2 hours stops. The examples use shorter limits for testing.
 5. Choose **Start sprint** to authorize the work. PLN writes the spec and assesses feasibility. An infeasible plan stops before DEV.
 
@@ -358,7 +358,7 @@ Checks W19 W20
 
 1. **Check passed** means the saved command succeeded. **Review approved** adds REV’s judgment. **Sprint concluded** requires approval and successful PLN closeout. Only a concluded full sprint has the private report.
 2. In **Review run**, choose **Open report**. Compare the candidate IDs, check logs and proof for each round. In this replay of Subfloor v1 Sprint #38, two projects share a session ID. The first dashboard drops a session. The repair restores all 4 sessions and 48,000 tokens. The role replies and data are simulated. The saved checks and Firefox captures are real.
-3. Choose **Save offline** while proof is available. Media expires after 24 hours. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
+3. Choose **Save offline** while proof is available. Media expires after 72 hours unless you keep it. The server keeps the findings and receipts. Keep your downloaded copy private. **Project docs** and **Frozen spec** open the records PLN published to members.
 4. Use **Download patch** and run `git apply --check change.patch` at its base with the downloaded filename. Request fresh checks if the target or tree has changed. You decide what to apply, merge and release.
 
 Checks V06 V18 V19 V20 D16 U14
@@ -389,7 +389,7 @@ Checks V07 V09 D14 D15 D16
 2. Under **Questions for you**, a countdown and **Answer in chat** mean the lead is still waiting. **Reply in chat** opens a stopped assignment. Check its partial changes before starting another request.
 3. Use **Set aside** for a stopped question. The original conversation stays available. Reading and setting aside questions use no model turns.
 4. Open **Active** to follow or steer ongoing work. **Recent issues** links to the latest blocked and failed turns from the last 24 hours. Background commands are in **Jobs**.
-5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. If two roles go back and forth six times without you, the thread stops and one line names both roles and the subject. **Open chat** shows the thread; **Set aside** hides the line.
+5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. A role that has already woken others 50 times in an hour wakes no one else until the hour has room, and one line names the receiver and the subject until the message is read. **Open chat** shows the thread; **Set aside** hides the line.
 
 Checks S01 S08 U04 U07 U08 W12 D19
 
@@ -452,7 +452,7 @@ Checks D15 D16 V09 R03 R04 R05
 ## Handle dependency updates
 
 1. On the server, connect a repository under **Settings → GitHub**. Open **Admin → Maintenance** and change the project's mode from **Off** to **Track only**. Choose **Sync GitHub**. Review coverage for alerts and PRs. Incomplete results can miss open items.
-2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At 90% reported usage, the pinned DEV waits for a manual retry. Unknown usage still allows work.
+2. To authorize fixes, use **Set lead** once for all participating projects. Save a dev check. Choose **Reviewed fixes** on this project or **Fixes + Live drive** for a saved scenario. Independent REV uses your Medium feature preset. At the usage reserve, the pinned DEV stops and you can let it go over. Unknown usage still allows work.
 3. Choose **Pick up one** for a new eligible alert or **Prepare fix** for a specific item. If the bot already opened a PR, [check the proposed update](#verify-a-dependabot-pr). Pickup skips projects with an open Dependabot PR. Confirm one Build with up to one repair. Ordinary sync and opening this screen never start the model.
 4. Use **Open run** to steer or **View evidence** to inspect the result. **Ready for integration** means the local candidate passed. After merging, [verify the integrated commit](#verify-the-integrated-commit). You handle any production rollout.
 
@@ -485,7 +485,7 @@ Checks R01 R02 R03 R04 R05 V09 D12 D13
 
 1. This optional setup uses a GitHub App receiver you already operate. The server owner sets **SF_GITHUB_EVENTS_CONFIG** to the protected profile path on the host. Keep the delivery secret outside the project. Use **Sync GitHub** for manual checks.
 2. In **Admin → Maintenance**, open **GitHub events · Off** for an enabled project. Check the installation, enter the numeric **Repository ID**, and use **Sync only** to update tracking from signed deliveries.
-3. For automatic work, use **On import**. Choose **Reviewed fixes** for eligible alerts, **Verify supported PRs** for direct npm updates, or **Fixes + PR verification** for both. Confirm the lead, dev checks and costs. Choose **Turn on events**. Both sources share one automatic start per project per UTC day. An open bot PR holds a new alert fix for inspection.
+3. For automatic work, use **On import**. Choose **Reviewed fixes** for eligible alerts, **Verify supported PRs** for direct npm updates, or **Fixes + PR verification** for both. Confirm the lead, dev checks and costs. Choose **Turn on events**. Automatic work runs one at a time per project. An open bot PR holds a new alert fix for inspection.
 4. The receiver supplies the original signed delivery on standard input to **sf maintenance import**. Check **Last import** and **Automatic starts today**. Select **Open review** when a run is available. Use **Turn off events** to prevent future starts.
 
 Checks R01 R02 R03 R05 D16
@@ -527,9 +527,9 @@ Checks U07 W07 W08 W09 W10 Q05
 
 ## Manage models and usage
 
-1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh Codex**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · 90% reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
+1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh Codex**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · usage reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
 2. To change one role, pick a workload in **Model presets** and choose **Edit** beside DEV, ADM, REV or PLN. Set the provider, model and effort, then **Save preset**. These choices belong to your login on this project.
-3. An optional fallback can switch a new turn when reported usage reaches 90%. Check the age below each reading. **Unknown** keeps the primary and requires explicit permission for a fallback. The host can pause if neither provider is eligible.
+3. An optional fallback can switch a new turn when reported usage reaches the reserve, 90% unless the owner moves it. Past it, **Go over** lets one turn or launch continue. Check the age below each reading. **Unknown** keeps the primary and requires explicit permission for a fallback. The host can pause if neither provider is eligible.
 4. Open **Settings → General → Chat history** to inspect the last dispatch. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges, and long chats [compact](models.md#compact-a-long-chat) on their own. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
 5. To try another lead in the current conversation, use the model name below the composer.
 
@@ -618,7 +618,7 @@ Checks W11 W12 W14
 
 1. Choose **Docs → document**. It opens in MD Converter; the eye button switches to Quick preview and **Open in MD Converter** switches back. Switch between **Document** and **Deck**. Use the contents or slide controls to navigate. The local, read-only viewer removes its temporary file on close and keeps the original in the database.
 2. In **Settings → General → Appearance → MD Converter**, choose a profile and one of 14 styles. Choose **Save preferences**. Chat Markdown always opens in MD Converter. The settings follow your account across projects. Quick preview has separate reading preferences.
-3. Open a chat attachment to zoom an image, seek a video or view a standalone HTML deck. By default, images and videos expire after 24 hours. Markdown and decks last seven days.
+3. Open a chat attachment to zoom an image, seek a video or view a standalone HTML deck. By default, images and videos expire after 72 hours. Markdown and decks last seven days.
 4. For a reply or Markdown file, choose **Save to Docs → Save document**. This publishes a durable copy to members. Chats, run outputs and usage remain personal in the app.
 
 Checks O01 O02 O03 O04 O06 P05
@@ -644,9 +644,9 @@ Checks O01 O05 O06
 ## Save a finished file
 
 1. Open **Docs → My outputs**. These are your private files from the selected project. See how much is kept and how much expires in the next 24 hours. Filter by type, switch to **Kept** or sort **Largest first**. Open a filename to preview or use its run link to see how it was made.
-2. Select **Keep** on a finished file you want to retain at the same link. Keep any separate files referenced by Markdown individually. Live drive proofs always expire after 24 hours. Download the file or save an offline sprint report before then.
+2. Select **Keep** on a finished file you want to retain at the same link. Keep any separate files referenced by Markdown individually. Live drive proof can be kept the same way.
 3. **Release** restores the original deadline. If it has passed, you’ll need to confirm permanent removal. Your messages and reports remain.
-4. The owner can check totals in **Admin → Server**. Kept files share a 256 MiB allowance inside the 1 GiB server limit. Both measure stored data. Neither reserves disk space.
+4. The owner can check totals in **Admin → Server**. Kept files share a 5 GB allowance inside the 10 GB server limit. Change both in **Global settings → Server**. Both measure stored data. Neither reserves disk space.
 
 Checks O01 O02 O06 O07 O08
 
@@ -699,7 +699,7 @@ Checks P01 P02 P06 P07 P08 M17 M18
 ## Split an oversized stream
 
 1. On **Roadmap → Add feature**, type a title. With **Unassigned** selected, look for a specific match or choose **Compare streams** to see purposes and examples. A card about provider fallback might belong in **Model routing**. You decide where it goes.
-2. Select an existing stream. Choose **Split stream** to make groups by hand in either mode. In Team, use **Ask PLN to suggest a split** for one private planning turn. Review the selected model and scope, then choose **Send**. This works for 2–80 cards within a 32 KiB snapshot.
+2. Select an existing stream. Choose **Split stream** to make groups by hand in either mode. In Team, use **Ask PLN to suggest a split** for one private planning turn. Review the selected model and scope, then choose **Send**. PLN reads the whole stream, a large one in batches, and proposes one split.
 3. Read the reply. PLN may recommend keeping the stream together. If you have a proposal, choose **Preview split** to edit child names, purposes and card assignments. A later card change can invalidate the draft.
 4. Choose **Split stream** to save. The parent stays as a summary. Each feature keeps its status, links and history. New features can use the more specific child streams.
 

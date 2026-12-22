@@ -64,7 +64,6 @@ export function sprintScope(command: SprintCommand, plan: Plan, project: Project
     if (!feature.criteria.trim()) return 'Save acceptance criteria on this feature first.'
     const prompt = featureScope(feature).trim() + '\n\nAcceptance criteria\n' + feature.criteria.trim()
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the saved scope and criteria to 32 KiB combined.'
-    if (specs.length > 8) return 'Review supports up to 8 active specs. Check the linked specs.'
     if (project.dev_paused) return project.dev + ' is paused. Wait for maintenance to finish.'
     if (!project.verify.trim()) return 'Save a verification command on ' + project.dev + ' for independent review.'
     if (command.drive && !project.live_drive?.trim()) return 'Save a Live drive scenario on ' + project.dev + ' first.'

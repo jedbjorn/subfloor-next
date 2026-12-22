@@ -71,7 +71,7 @@
         {#if options.length || policy.helpers.length}
           <details>
             <summary>Mixed helpers · {policy.helpers.length ? policy.helpers.length + ' allowed' : 'Off'}</summary>
-            <p class="dim">Up to 5 paid calls. DEV shares text with the latest presets and fallbacks.</p>
+            <p class="dim">Paid calls, one at a time. DEV shares text with the latest presets and fallbacks.</p>
             {#each options as option}
               <Checkbox value={option.workload} bind:group={values[slot].helpers}>
                 <span>{workloads[option.workload]} · {helperLabel(option.expected)}

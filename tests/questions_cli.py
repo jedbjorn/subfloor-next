@@ -97,12 +97,11 @@ def check(h, project):
 
     turn = h.cli("run", pid, "ask", ASK + " for a moment")
     command = pending(turn)
-    done(turn, "expired", None, "blocked")
+    done(turn, "expired", None)
     cli(*command, "1", ok=False)
     cli(*command, "--skip", ok=False)
     assert not json.loads(cli("questions", "--json").stdout)
-    terminal, = h.request("check-in")["questions"]
-    assert terminal["id"] == turn["id"] and "live_question_id" not in terminal
+    assert not h.request("check-in")["questions"]
     print("✓ Multi-select and typed text, whole-batch skip and expiry without a new assignment", flush=True)
 
     # A browser can answer a CLI-launched question. The CLI must lose that

@@ -1,5 +1,6 @@
 """Codex app-server questions over the network-isolated native steering harness."""
 import json
+import os
 from pathlib import Path
 import runpy
 import time
@@ -88,6 +89,8 @@ def respond(handler, body, home, command, api):
         if not any(i.get("type") == "agent_message" for i in body["input"]) and "wait" not in results:
             return call("wait_agent","wait",timeout_ms=10000)
         return finish("Consultation ended.")
+    if model == "local-missed":
+        return call(TOOL, "missed", questions=[LAYOUT]) if not results else finish("Chose the summary myself.")
     if model == "local-cancel":
         if not results:
             return call(TOOL, "cancel", questions=[LAYOUT])
@@ -233,3 +236,14 @@ def exercise(h, root):
         assert "unsupported call" in outputs(call)["forbidden"], outputs(call)["forbidden"]
         assert "request_user_input" not in json.dumps(call["tools"])
     print("✓ Installed Codex completed DEV and repair in one reviewed Build. The text-only helper and isolated reviews could not ask", flush=True)
+
+    h.stop()
+    long = "SF_TEST_LONG_CALL" in os.environ
+    h.env["SF_TIMEOUT"] = "7200" if long else "6"
+    h.launch()
+    turn = api(url+"/runs", {"kind":"ask","prompt":"Prepare the monthly report.",
+                            "selection":{"workload":"question",**lead("local-missed")}})
+    done = h.wait_for(turn, "complete", timeout=700 if long else 30)
+    assert [q["status"] for q in done["questions"]] == ["expired"] and "question" not in done
+    assert "active decisions" in outputs(calls("local-missed")[-1])["missed"], outputs(calls("local-missed")[-1])
+    print("✓ A missed question returned the host's receipt to the same session, which decided and finished", flush=True)

@@ -21,6 +21,7 @@
   let connection = $derived(ws.connected ? 'Connected to Subfloor' : 'Reconnecting to Subfloor')
   let refreshed = $state.raw<RefreshReceipt>()
   let now = $derived(serverNow())
+  let reserve = $derived(ws.data?.reserve ?? 90)
   let cache = $derived(models.data?.cache)
   let recent = $derived(models.data?.recent ?? [])
   let last = $derived(ws.runs.at(-1))
@@ -119,7 +120,7 @@
               <thead><tr><th>Limit</th><th>Resets</th><th>Used</th></tr></thead>
               <tbody>
                 {#each rows as row}
-                  {const value = $derived(currentUsage(row, now))}
+                  {const value = $derived(currentUsage(row, now, reserve))}
                   <tr>
                     <td>
                       <small class="dim">
@@ -130,7 +131,7 @@
                     <td title={row.reset ? new Date(row.reset * 1000).toLocaleString() : ''}>
                       {row.reset && row.reset * 1000 > now ? duration(row.reset * 1000 - now) : 'Unknown'}
                     </td>
-                    <td class={{ warn: value != null && value >= 75 && value < 90, bad: value != null && value >= 90 }}>
+                    <td class={{ warn: value != null && value >= 75 && value < reserve, bad: value != null && value >= reserve }}>
                       {#if value != null}
                         <span>{value.toLocaleString()}%</span>
                         <div class="meter"><div style:width={value + '%'}></div></div>
@@ -148,8 +149,8 @@
                 {/each}
               </tbody>
             </table>
-            {#if rows.some(r => (currentUsage(r, now) ?? 0) >= 90)}
-              <p class="small bad">90% reached. New turns may use your fallback.</p>
+            {#if rows.some(r => (currentUsage(r, now, reserve) ?? 0) >= reserve)}
+              <p class="small bad">{reserve}% reached. New turns may use your fallback.</p>
             {/if}
             {#if !rows.some(row => row.provider === 'claude')}
               <p class="small dim">Claude Code limits · Unknown</p>
