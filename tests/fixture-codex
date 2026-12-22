@@ -433,6 +433,10 @@ if "RECORDS_" in request:
     sys.dont_write_bytecode = True
     import fixture_records
     lead_research += fixture_records.lead(session, turn, request, prompt)
+if "DECIDE_SUBMIT" in request:
+    sys.dont_write_bytecode = True
+    import fixture_decisions
+    lead_research += fixture_decisions.lead(session, turn, prompt, resumed)
 if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import helpers

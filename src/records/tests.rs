@@ -146,7 +146,7 @@ fn database_scoping() {
         removed_access_ends_the_tools(case().await).await;
         private_chats_stay_private(case().await).await;
         frozen_documents_cannot_change(case().await).await;
-        members_propose_and_admins_publish(case().await).await;
+        decisions_wait_for_a_person(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
         bounded_and_paged(case().await).await;
         reviewed_work_only_reads(case().await).await;
@@ -339,9 +339,9 @@ async fn frozen_documents_cannot_change(c: Case) {
     assert_eq!(current, (2, "second body".to_owned()));
 }
 
-/// The app's rule applied to the run's owner: a member's decision is a
-/// proposal, an admin's is published, and the read labels each.
-async fn members_propose_and_admins_publish(c: Case) {
+/// The app's rule applied to the run's owner: a member's decision waits for
+/// an admin, an admin's for their own tap, and the read labels each.
+async fn decisions_wait_for_a_person(c: Case) {
     let member = c.grant(MEMBER, c.project, "PLN").await;
     let r = write(
         &member,
@@ -368,16 +368,59 @@ async fn members_propose_and_admins_publish(c: Case) {
         json!({"action": "record_decision", "body": "Use two queues", "supersedes": 1}),
     )
     .await;
-    // Only an active decision can be superseded.
-    assert!(!r.ok && r.text.contains("no longer active"), "{r:?}");
+    // Another person's proposal is not this shell's to change.
+    assert!(!r.ok && r.text.contains("someone else's proposal"), "{r:?}");
+    // Words nobody wrote in this chat record nothing.
+    let r = write(
+        &admin,
+        json!({"action": "record_decision", "body": "Use two queues", "words": "two queues it is"}),
+    )
+    .await;
+    assert!(
+        !r.ok && r.text.contains("not in the person's messages"),
+        "{r:?}"
+    );
     let r = write(
         &admin,
         json!({"action": "record_decision", "body": "Use two queues"}),
     )
     .await;
     assert!(
-        r.ok && r.text.contains("Published Decision #2 · Use two queues"),
+        r.ok && r.text.contains("Asked about Decision #2 · Use two queues")
+            && r.text.contains("waits for the person's tap"),
         "{r:?}"
+    );
+    // The same text again adds nothing.
+    let r = write(
+        &admin,
+        json!({"action": "record_decision", "body": "use two queues "}),
+    )
+    .await;
+    assert!(
+        r.ok && r.text.contains("Already on record as Decision #2"),
+        "{r:?}"
+    );
+    // A shell has no action that accepts, undoes or scores one.
+    for action in ["accept_decision", "undo_decision", "dismiss_decision"] {
+        let r = write(&admin, json!({"action": action, "number": 2})).await;
+        assert!(!r.ok, "{r:?}");
+    }
+    let r = write(
+        &admin,
+        json!({"action": "record_decision", "body": "Score me", "score": 1}),
+    )
+    .await;
+    assert!(!r.ok, "{r:?}");
+    let outcomes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT outcome,coalesce(unjudged,'') FROM decision_submissions ORDER BY created_at",
+    )
+    .fetch_all(&c.app.db)
+    .await
+    .unwrap();
+    let asked = ("asked".to_owned(), "unquoted".to_owned());
+    assert_eq!(
+        outcomes,
+        [asked.clone(), asked, ("same".to_owned(), String::new())]
     );
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT d.author,d.status,w.action,w.role FROM decisions d
@@ -397,10 +440,11 @@ async fn members_propose_and_admins_publish(c: Case) {
             ),
             (
                 ADMIN.into(),
-                "active".into(),
-                "published".into(),
+                "proposed".into(),
+                "asked".into(),
                 "PLN".into()
             ),
+            (ADMIN.into(), "proposed".into(), "same".into(), "PLN".into()),
         ]
     );
 }

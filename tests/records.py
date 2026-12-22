@@ -1,6 +1,6 @@
 """The project records tools on the Codex fixture: an admin's lead reads a
 frozen spec and a doc, opens and resolves a flag, moves its feature, revises
-a doc and publishes a decision; a member's lead proposes one. The records,
+a doc and submits a decision; a member's lead proposes one. The records,
 their revision history and the receipts on each turn are checked here, the
 tool answers in tests/fixture_records.py."""
 
@@ -55,7 +55,7 @@ def exercise(h, api, url, feature, doc, numbers):
     history = api(f"{url}/docs/{doc['id']}/history")
     assert history["revision"] == 2 and [r["revision"] for r in history["history"]] == [1], history
     assert api(f"{url}/docs/{doc['id']}")["body"] == "RUNBOOK_BODY second"
-    assert h.sql("SELECT status||' '||author FROM decisions WHERE body LIKE 'Admin records rule%'") == "active local"
+    assert h.sql("SELECT status||' '||author FROM decisions WHERE body LIKE 'Admin records rule%'") == "proposed local"
     assert h.sql("SELECT count(*) FROM decisions WHERE body='Another rule'") == "0"
     plan = api(url + "/plan")
     assert any(f["id"] == flag_id and f["resolved"] for f in plan["flags"])
@@ -63,10 +63,10 @@ def exercise(h, api, url, feature, doc, numbers):
     got = [(r["kind"], r["action"], r["title"], r["role"]) for r in row["records"]]
     assert got == [("flag", "opened", "Records flag", "PLN"), ("flag", "resolved", "Records flag", "PLN"),
                    ("feature", "moved", "Records login", "PLN"), ("document", "revised", "Runbook", "PLN"),
-                   ("decision", "published", "Admin records rule", "PLN")], got
+                   ("decision", "asked", "Admin records rule", "PLN")], got
     assert row["records"][2]["detail"] == "from next to in_progress" and row["records"][2]["number"] == feature["number"]
     print("✓ A lead reads a frozen spec and a doc, opens and resolves a flag, moves its feature, revises a doc "
-          "and publishes a decision as admin; a frozen spec refuses, a replay writes once, receipts on the turn",
+          "and submits a decision that waits for the admin's tap; a frozen spec refuses, a replay writes once, receipts on the turn",
           flush=True)
 
     # The member's own Codex profile, connected as the fixture reads it.
@@ -77,5 +77,5 @@ def exercise(h, api, url, feature, doc, numbers):
     assert h.sql("SELECT status||' '||author FROM decisions WHERE body LIKE 'Member records rule%'") \
         == f"proposed {h.USER}"
     assert [(r["kind"], r["action"]) for r in row["records"]] == [("decision", "proposed")]
-    print("✓ A member's lead proposes a decision (not published), reads the same records, other projects stay out",
+    print("✓ A member's lead proposes a decision, reads the same records, other projects stay out",
           flush=True)

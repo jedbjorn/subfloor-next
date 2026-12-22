@@ -366,7 +366,7 @@ async fn words(db: &sqlx::PgPool, conversation: Uuid) -> sqlx::Result<Vec<String
 }
 
 /// A prompt without the lines it quotes and the context a handoff appended.
-fn own_text(prompt: &str) -> String {
+pub(crate) fn own_text(prompt: &str) -> String {
     let own = prompt
         .split("\n\nUnverified context from ")
         .next()
@@ -382,22 +382,27 @@ fn fold(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"")
 }
 
 /// Whether `quote` is something the person wrote: whole words of one of
-/// their messages, case and spacing aside.
+/// their messages, case, spacing and the style of quotation marks aside.
 fn said(words: &[String], quote: &str) -> bool {
+    (3..=QUOTE * 4).contains(&quote.len()) && words.iter().any(|text| holds(text, quote, 3))
+}
+
+/// Whether `text` holds `quote` as whole words of at least `min` characters.
+pub(crate) fn holds(text: &str, quote: &str, min: usize) -> bool {
     let quote = fold(quote.trim_matches(|c: char| !c.is_alphanumeric()));
-    if quote.chars().count() < 3 || quote.len() > QUOTE * 4 {
+    if quote.chars().count() < min.max(1) {
         return false;
     }
-    words.iter().any(|text| {
-        let text = fold(text);
-        text.match_indices(&quote).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
-            let after = text[at + quote.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-        })
+    let text = fold(text);
+    text.match_indices(&quote).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + quote.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
     })
 }
 
@@ -891,6 +896,7 @@ mod tests {
             p["grants"],
             json!({"merge":"merge them  when the checks pass"})
         );
+        assert!(holds("don\u{2019}t  ship it", "Don't ship", 3));
         assert!(
             with(json!({"merge":{"said":"erge them"}}))
                 .get("grants")

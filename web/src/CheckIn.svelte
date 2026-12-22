@@ -13,7 +13,9 @@
   import LimitPause from './LimitPause.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
-  import { featureLabel } from './references'
+  import { featureLabel, reference } from './references'
+  import DecisionActions from './DecisionActions.svelte'
+  import DecisionText from './DecisionText.svelte'
   import Telescope from '@lucide/svelte/icons/telescope'
   import { counts, researchTitle, statusLabels, type ResearchRun } from './research'
   import ExposureCard from './ExposureCard.svelte'
@@ -71,6 +73,11 @@
     const conversation = wait.from_conversation ?? wait.conversation_id
     if (!conversation) return
     visit({ role, conversation_id: conversation, project_id: wait.project_id, id: '' } as CheckItem)
+  }
+
+  function openAsked(conversation: string, project: string) {
+    leave?.()
+    ws.openThread(conversation, undefined, project)
   }
 
   async function setThreadAside(thread: string) {
@@ -136,7 +143,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -170,6 +177,25 @@
             <RefusalDetail {refusal} aside/>
             <div class="row actions">
               <button class="link" onclick={() => ws.openThread(refusal.conversation_id, refusal.run_id, refusal.project_id)}>Review <ArrowRight size={14}/></button>
+            </div>
+          </Card>
+        {/each}
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.decisions ?? [] as asked (asked.id)}
+          <Card as="article" class="item question decision">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{asked.project_name}</strong></span>
+              <span class="row"><span>Decision</span>
+                <time datetime={asked.created_at} title={timestamp(asked.created_at, true)}>{timestamp(asked.created_at)}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {reference(asked, 'Decision')}</h4>
+            <DecisionText title={asked.title} decision={asked.decision}/>
+            <div class="row wrap actions">
+              <DecisionActions id={asked.id} name={'Decision #' + asked.number} decision={asked.decision}/>
+              {#if asked.conversation_id}
+                <button class="link" onclick={() => openAsked(asked.conversation_id!, asked.project_id)}>Open chat <ArrowRight size={14}/></button>
+              {/if}
             </div>
           </Card>
         {/each}
@@ -252,7 +278,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}
@@ -297,6 +323,7 @@
   section :global(.item.question) { border-color: var(--blue-edge) }
   section :global(.item.question:hover) { border-color: var(--accent) }
   :global(.item.question) h4 { color: var(--dim); font-size: 12px; font-weight: 450 }
+  :global(.item.decision) h4 { color: var(--soft); font-size: 13px; gap: 7px; align-items: flex-start }
   :global(.item.thread) h4 { color: var(--soft); font-size: 13px }
   :global(.item.question) p { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
