@@ -447,6 +447,20 @@ impl Telemetry {
         self.peak_rss_kb = kb;
     }
 
+    /// Count an earlier turn of the same step in with this one.
+    pub(crate) fn after(&mut self, earlier: Telemetry) {
+        for (total, more) in [
+            (&mut self.input, earlier.input),
+            (&mut self.cached, earlier.cached),
+            (&mut self.output, earlier.output),
+            (&mut self.reasoning, earlier.reasoning),
+            (&mut self.cache_write, earlier.cache_write),
+        ] {
+            *total = total.map_or(more, |n| Some(n + more.unwrap_or(0)));
+        }
+        self.peak_rss_kb = self.peak_rss_kb.max(earlier.peak_rss_kb);
+    }
+
     /// The model the harness reported for the turn.
     pub(crate) fn model(&self) -> Option<&str> {
         self.model.as_deref()

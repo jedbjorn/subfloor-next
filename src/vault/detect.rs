@@ -44,52 +44,11 @@ pub(crate) struct Hit {
 }
 
 // ---------------------------------------------------------------------------
-// Token shapes (moved from the v1 import's secret check, unchanged rules).
+// Token shapes. The issuer formats are in `issuers`, the one list.
 
-fn token_kind(word: &str) -> Option<&'static str> {
-    let rest = |prefix: &str| word.strip_prefix(prefix).map(str::len).unwrap_or(0);
-    let alnum = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric());
-    let url_safe = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    if (word.starts_with("AKIA") || word.starts_with("ASIA"))
-        && word.len() == 20
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-    {
-        return Some("AWS access key");
-    }
-    for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
-        if rest(prefix) >= 36 && alnum(&word[prefix.len()..]) {
-            return Some("GitHub token");
-        }
-    }
-    if rest("github_pat_") >= 22 && url_safe(&word[11..]) {
-        return Some("GitHub token");
-    }
-    if rest("sk-") >= 20 && url_safe(&word[3..]) && word[3..].bytes().any(|b| b.is_ascii_digit()) {
-        return Some("API key");
-    }
-    if ["xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-", "xoxo-"]
-        .iter()
-        .any(|p| rest(p) >= 10)
-    {
-        return Some("Slack token");
-    }
-    if rest("AIza") == 35 && url_safe(&word[4..]) {
-        return Some("Google API key");
-    }
-    let parts: Vec<_> = word.split('.').collect();
-    if word.starts_with("eyJ")
-        && parts.len() == 3
-        && parts.iter().all(|p| p.len() >= 10 && url_safe(p))
-    {
-        return Some("JSON web token");
-    }
-    None
-}
+mod issuers;
+#[cfg(test)]
+pub(crate) use issuers::tests::samples;
 
 pub(crate) const PRIVATE_KEY: &str = "private key";
 pub(crate) const ASSIGNMENT: &str = "password or token assignment";
@@ -139,7 +98,7 @@ pub(crate) fn shapes(text: &str) -> Vec<(&'static str, Range<usize>)> {
         .map(|w| w.trim_matches(|c: char| ".!?".contains(c)))
         .filter(|w| w.len() >= 16)
     {
-        if let Some(kind) = token_kind(word) {
+        if let Some(kind) = issuers::word(word) {
             let start = offset(text, word);
             found.push((kind, start..start + word.len()));
         }
@@ -311,6 +270,45 @@ pub(crate) fn detect_with(needles: &Needles, salt: &[u8], text: &str) -> Vec<Hit
         hit.fingerprint = fingerprint_with(salt, text[hit.range.clone()].trim());
     }
     hits
+}
+
+/// What must not go to GitHub: every vault value, and every real key by its
+/// issuer's exact format (`issuers`). `path` is the file `text` comes from,
+/// or empty. A `password=` style value counts only when the vault holds it.
+pub(crate) fn boundary(needles: &Needles, text: &str, path: &str) -> Vec<(Kind, Range<usize>)> {
+    let mut found: Vec<(Kind, Range<usize>)> = needles
+        .hits(text)
+        .into_iter()
+        .filter_map(|(range, tag)| {
+            let Tag { entry, previous } = tag?;
+            Some((Kind::Vault { entry, previous }, range))
+        })
+        .collect();
+    let vault = found.len();
+    for (shape, range) in issuers::real(text, path) {
+        let overlaps = |(_, r): &(Kind, Range<usize>)| r.start < range.end && range.start < r.end;
+        if !found[..vault].iter().any(overlaps) {
+            found.push((Kind::Shape(shape), range));
+        }
+    }
+    found.sort_by_key(|(_, r)| r.start);
+    found
+}
+
+/// The keyed digest of a value allowed on GitHub, for one repository. Keyed
+/// with this install's salt, which is kept outside the database.
+pub(crate) fn allow_digest(repository: &str, value: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<Sha256>::new_from_slice(salt()).expect("any key length");
+    mac.update(b"github\0");
+    mac.update(repository.to_ascii_lowercase().as_bytes());
+    mac.update(b"\0");
+    mac.update(value.trim().as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// `text` with every finding replaced by `…`, whitespace folded, at most

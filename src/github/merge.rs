@@ -927,6 +927,15 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         // ready PR: a draft's mergeable state hides a required review.
         return Ok(wait(app, &row, Some(Wait::Github), None).await?);
     }
+    // The subject is the title on GitHub, which someone may have edited:
+    // take out what the secret check would refuse, so it cannot stop here.
+    let title = match super::boundary::Checker::load(&app.db, name).await {
+        Ok(checker) => checker.redact(&subject(&pr.title, row.number)),
+        Err(reason) => {
+            eprintln!("Merge: {}#{} waits: {reason}", row.repository, row.number);
+            return Ok(wait(app, &row, Some(Wait::Github), None).await?);
+        }
+    };
     // Decide: the grant must still be live while the merge is recorded as
     // started. A revocation either lands first or sees this row.
     let mut tx = app.db.begin().await?;
@@ -959,7 +968,7 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
         .send(Write::Merge {
             number: row.number,
             sha: &pr.head,
-            title: &subject(&pr.title, row.number),
+            title: &title,
         })
         .await;
     match reply {

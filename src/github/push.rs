@@ -3,6 +3,10 @@
 //! read-only, so the project's config, hooks and includes are never read.
 //! The child alone has the network, pushes one commit to `refs/heads/sf/*`
 //! of the bound repository without force, and gets the token on a pipe.
+//! A push is two children: the first sends nothing and prints every commit
+//! the push would send, which `boundary` checks for secrets; the second
+//! sends exactly the commit that was checked.
+use super::boundary::{Checker, Finding, Scan};
 use crate::{runner::process, vault::Secret};
 use std::{
     ffi::OsString,
@@ -11,7 +15,10 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::time::timeout;
+use tokio::{
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader},
+    time::timeout,
+};
 use uuid::Uuid;
 
 /// The descriptor the push child reads its one credential from.
@@ -65,6 +72,7 @@ pub(crate) fn refspec(commit: &str, branch: &str) -> Option<String> {
     .then(|| format!("{commit}:refs/heads/{branch}"))
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Approved<'a> {
     pub path: &'a Path,
     pub base: &'a str,
@@ -78,6 +86,10 @@ pub(crate) enum Failure {
     Exists,
     Refused,
     Push,
+    /// The secret check could not read all of it.
+    Unchecked,
+    /// A file GitHub would refuse for its size, by name.
+    Large(String),
 }
 
 impl Failure {
@@ -87,6 +99,8 @@ impl Failure {
             Failure::Exists => format!("{branch} already exists on GitHub with other commits. Delete that branch on GitHub, then try again."),
             Failure::Refused => "GitHub refused the branch. Check the repository's rules for sf/ branches.".into(),
             Failure::Push => "Couldn't push to GitHub. Check the server's GitHub sign-in or the project's GitHub token, and its network.".into(),
+            Failure::Unchecked => "Couldn't check all of this push for secrets. Nothing was sent. Try again shortly.".into(),
+            Failure::Large(name) => format!("{name} is over 100 MB. GitHub doesn't take files that large. Nothing was sent."),
         }
     }
 }
@@ -247,42 +261,66 @@ pub(super) fn child(pipe: &OwnedFd) -> tokio::process::Command {
     cmd
 }
 
-/// Push the approved tree as one commit on `branch`. Returns the commit ID.
-pub(crate) async fn push(
-    approved: &Approved<'_>,
-    repository: &str,
-    branch: &str,
-    message: &str,
-    token: &Secret,
-) -> Result<String, Failure> {
-    let Approved {
-        path,
-        base,
-        tree,
-        diff,
-        when,
-    } = *approved;
-    if !(matches!(base.len(), 40 | 64)
-        && base.len() == tree.len()
-        && base
-            .bytes()
-            .chain(tree.bytes())
-            .all(|b| b.is_ascii_hexdigit())
-        && valid_branch(branch)
-        && message.len() <= 64 * 1024)
-    {
-        return Err(Failure::Rebuild);
-    }
-    let remote = remote(repository).ok_or(Failure::Push)?;
-    let objects = path.join(".git/objects");
-    let info = objects.join("info");
-    if tokio::fs::canonicalize(&info).await.ok().as_ref() != Some(&info) {
-        return Err(Failure::Rebuild);
-    }
-    let pipe = token_pipe(token).map_err(|_| Failure::Push)?;
-    let mut cmd = child(&pipe);
-    cmd.args(sandbox(&objects, remote.bind.as_deref()))
-        .args([
+/// One commit to send: the approved tree on `parent`, which is the approved
+/// base or an earlier commit GitHub already has.
+pub(crate) struct Send<'a> {
+    pub approved: Approved<'a>,
+    pub repository: &'a str,
+    pub branch: &'a str,
+    pub message: &'a str,
+    pub parent: &'a str,
+}
+
+/// What the check read.
+pub(crate) struct Checked {
+    pub commit: String,
+    /// The newest commit GitHub already has under this one.
+    pub known: Option<String>,
+    pub findings: Vec<Finding>,
+}
+
+fn full_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Send<'_> {
+    /// The child for one mode of the script, or why there is none.
+    async fn command(
+        &self,
+        mode: &str,
+        expect: &str,
+        pipe: &OwnedFd,
+    ) -> Result<tokio::process::Command, Failure> {
+        let Approved {
+            path,
+            base,
+            tree,
+            when,
+            ..
+        } = self.approved;
+        if !([base, tree, self.parent]
+            .iter()
+            .all(|id| full_id(id) && id.len() == base.len())
+            && valid_branch(self.branch)
+            && self.message.len() <= 64 * 1024)
+        {
+            return Err(Failure::Rebuild);
+        }
+        let remote = remote(self.repository).ok_or(Failure::Push)?;
+        let objects = path.join(".git/objects");
+        let info = objects.join("info");
+        if tokio::fs::canonicalize(&info).await.ok().as_ref() != Some(&info) {
+            return Err(Failure::Rebuild);
+        }
+        let mut cmd = child(pipe);
+        cmd.args(sandbox(&objects, remote.bind.as_deref()));
+        if mode != "push" {
+            // Reading history stops where a shallow clone does.
+            cmd.arg("--ro-bind-try")
+                .arg(path.join(".git/shallow"))
+                .arg("/work/shallow");
+        }
+        cmd.args([
             "--",
             "/bin/sh",
             "-eu",
@@ -294,31 +332,121 @@ pub(crate) async fn push(
             base,
             tree,
             &when.to_string(),
-            branch,
+            self.branch,
             &remote.url,
             remote.protocol,
-            message,
+            self.message,
+            mode,
+            self.parent,
+            expect,
         ]);
-    let run = process::execute(&mut cmd, diff.as_bytes(), |pipe| {
-        process::capture(pipe, 64 * 1024)
-    });
-    let result = timeout(Duration::from_secs(180), run).await;
-    drop(cmd);
-    drop(pipe);
-    let Ok(Ok((status, out, _))) = result else {
-        return Err(Failure::Push);
-    };
-    match status.code() {
-        Some(0) => {}
-        Some(10) => return Err(Failure::Rebuild),
-        Some(20) => return Err(Failure::Exists),
-        Some(23) => return Err(Failure::Refused),
-        _ => return Err(Failure::Push),
+        Ok(cmd)
     }
-    let text = String::from_utf8_lossy(&out.bytes);
-    let commit = text.lines().next().unwrap_or_default();
-    refspec(commit, branch).ok_or(Failure::Push)?;
-    Ok(commit.to_owned())
+
+    /// Every commit this push would send, read for secrets. Sends nothing.
+    pub(crate) async fn check(
+        &self,
+        token: &Secret,
+        checker: &Checker,
+    ) -> Result<Checked, Failure> {
+        match self.checked("check", token, checker).await? {
+            Some(checked) => Ok(checked),
+            // No negotiation on its own: go by the branches GitHub lists.
+            None => self
+                .checked("tips", token, checker)
+                .await?
+                .ok_or(Failure::Push),
+        }
+    }
+
+    async fn checked(
+        &self,
+        mode: &str,
+        token: &Secret,
+        checker: &Checker,
+    ) -> Result<Option<Checked>, Failure> {
+        let pipe = token_pipe(token).map_err(|_| Failure::Push)?;
+        let mut cmd = self.command(mode, "", &pipe).await?;
+        let run = process::execute(&mut cmd, self.approved.diff.as_bytes(), |pipe| async {
+            let mut out = BufReader::new(pipe);
+            let commit = first_line(&mut out).await?;
+            let known = first_line(&mut out).await?;
+            let mut scan = Scan::new(checker);
+            // An early exit leaves half a record: the exit code explains it.
+            let next = out.fill_buf().await?;
+            let large = String::from_utf8_lossy(&next[..next.len().min(300)])
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let whole = scan.read(&mut out).await;
+            // Drain what is left so the child can end and say why.
+            tokio::io::copy(&mut out, &mut tokio::io::sink()).await?;
+            Ok((commit, known, large, whole, scan.findings))
+        });
+        let result = timeout(Duration::from_secs(180), run).await;
+        drop(cmd);
+        drop(pipe);
+        let Ok(Ok((status, (commit, known, large, whole, mut findings), _))) = result else {
+            return Err(Failure::Unchecked);
+        };
+        match status.code() {
+            Some(0) => {}
+            Some(10) => return Err(Failure::Rebuild),
+            Some(21) => return Err(Failure::Push),
+            Some(24) => return Err(Failure::Large(checker.redact(&large))),
+            Some(25) => return Ok(None),
+            _ => return Err(Failure::Unchecked),
+        }
+        if whole.is_err() || !full_id(&commit) {
+            return Err(Failure::Unchecked);
+        }
+        findings.extend(checker.text("branch name", self.branch));
+        for finding in &mut findings {
+            // The new commit is the change itself; only an earlier one is
+            // worth naming.
+            finding.commit = finding
+                .commit
+                .take()
+                .filter(|id| *id != commit)
+                .map(|id| id[..12].to_owned());
+        }
+        Ok(Some(Checked {
+            commit,
+            known: Some(known).filter(|id| full_id(id)),
+            findings,
+        }))
+    }
+
+    /// Send exactly the commit `check` read.
+    pub(crate) async fn push(&self, commit: &str, token: &Secret) -> Result<(), Failure> {
+        refspec(commit, self.branch).ok_or(Failure::Push)?;
+        let pipe = token_pipe(token).map_err(|_| Failure::Push)?;
+        let mut cmd = self.command("push", commit, &pipe).await?;
+        let run = process::execute(&mut cmd, self.approved.diff.as_bytes(), |pipe| {
+            process::capture(pipe, 64 * 1024)
+        });
+        let result = timeout(Duration::from_secs(180), run).await;
+        drop(cmd);
+        drop(pipe);
+        let Ok(Ok((status, ..))) = result else {
+            return Err(Failure::Push);
+        };
+        match status.code() {
+            Some(0) => Ok(()),
+            Some(10) => Err(Failure::Rebuild),
+            Some(20) => Err(Failure::Exists),
+            Some(23) => Err(Failure::Refused),
+            _ => Err(Failure::Push),
+        }
+    }
+}
+
+/// One short line of the script's own, before the commits.
+async fn first_line(out: &mut (impl AsyncBufRead + Unpin)) -> std::io::Result<String> {
+    let mut line = Vec::new();
+    out.take(256).read_until(b'\n', &mut line).await?;
+    Ok(String::from_utf8_lossy(&line).trim_end().to_owned())
 }
 
 #[cfg(test)]

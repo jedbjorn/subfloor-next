@@ -127,6 +127,9 @@ pub struct Outcome {
     pub session: Option<Uuid>,
     pub compacted: bool,
     pub diff: String,
+    /// The patch instead of `diff` when a develop step's holds a vault value:
+    /// never stored, only read for where the value is.
+    pub held: Option<String>,
     pub verification: String,
     pub checks: Vec<checks::Receipt>,
     pub verified: bool,
@@ -466,6 +469,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         session: (!job.snapshot()).then_some(reply.session),
         compacted: reply.compacted,
         diff: String::new(),
+        held: None,
         verification: String::new(),
         checks: Vec::new(),
         verified: false,
@@ -632,6 +636,12 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         }
         // Even a patch too large to export must not swallow a question.
         out.verification = format!("{error}. Inspect the conversation worktree.");
+        return Ok(out);
+    }
+    // Reviewed work tells the agent once and goes on (delivery's `edit`).
+    if matches!(phase, Phase::Develop) && scrub::contains_secret(&out.diff) {
+        detect::seen(At::new("diff", Direction::Model), &out.diff);
+        out.held = Some(std::mem::take(&mut out.diff));
         return Ok(out);
     }
     // Even with a question pending, a candidate holding a vault value stops here.

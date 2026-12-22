@@ -664,7 +664,7 @@ impl Sprint<'_> {
             job.inbox = inbox;
             result?
         } else {
-            jobs::dispatch(self.app, self.id, self.login, job, Phase::Develop, stop).await?
+            self.edit(job, stop).await?
         };
         self.readings_saved &= reply.readings_saved;
         self.plan.readings_lost |= !reply.readings_saved;

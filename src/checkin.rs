@@ -110,6 +110,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if merges.as_array().is_some_and(|rows| !rows.is_empty()) {
         result["merges"] = merges;
     }
+    // Work the secret check kept from GitHub.
+    let refusals = crate::github::boundary::waiting_on(&app.db, &login).await?;
+    if !refusals.is_empty() {
+        result["refusals"] = json!(refusals);
+    }
     // Threads where roles went back and forth until waking stopped.
     let messages = crate::messages::waiting_on(&app.db, &login).await?;
     if messages.as_array().is_some_and(|m| !m.is_empty()) {
