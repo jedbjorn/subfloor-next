@@ -6,6 +6,7 @@ writes (SF_MEMORY_AVAILABLE), total memory is 16 GiB (cap 4, one check) and
 two turns of one CLI may run at once.
 """
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -72,6 +73,18 @@ def exercise(h, calculator, fresh):
                 sql("SELECT string_agg(concat_ws(' ',p.name,s.role,s.lane,s.state),', ') FROM project_seats s JOIN projects p ON p.id=s.project_id"),
                 sql("SELECT string_agg(concat_ws(' ',p.name,r.status,c.role,c.lane,r.lane,r.kind,left(r.prompt,30)),', ') FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN projects p ON p.id=c.project_id WHERE r.status IN ('queued','running')")))
         assert found["progress"] == reason, found
+        return found
+
+    def alive(label):
+        """Host processes, in any namespace, still holding the turn's .alive file."""
+        paths = {str(d / (label + ".alive")) for d in holds}
+        found = []
+        for fd in Path("/proc").glob("[0-9]*/fd/*"):
+            try:
+                if os.readlink(fd) in paths:
+                    found.append(fd.parts[2])
+            except OSError:
+                pass
         return found
 
     def release(*labels):
@@ -231,9 +244,12 @@ def exercise(h, calculator, fresh):
     pair = [turn(alpha, "ask", "Cancel me HOLD:" + name("x1")), turn(bravo, "ask", "Keep me HOLD:" + name("x2"), "claude")]
     for t, label in zip(pair, ("x1", "x2")):
         running(t, label)
+    assert alive("x1") and alive("x2")
     request(f"runs/{pair[0]['id']}/cancel", {})
     assert done(pair[0], "cancelled")["status"] == "cancelled"
-    assert row(pair[1])["status"] == "running"
+    # The whole confined process tree of the cancelled turn is gone; the other runs on.
+    until(lambda: not alive("x1"), "the cancelled turn's harness still runs", timeout=10)
+    assert row(pair[1])["status"] == "running" and alive("x2")
     release("x1", "x2")
     done(pair[1])
     print("✓ Cancel stopped the right one of two running turns", flush=True)

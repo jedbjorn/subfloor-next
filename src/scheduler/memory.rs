@@ -88,12 +88,14 @@ fn page_kb() -> u64 {
     if size > 0 { size as u64 / 1024 } else { 4 }
 }
 
-/// Resident memory in KiB of the server's children started in `cwd` and
+/// Resident memory in KiB of the server's descendants started in `cwd`, and
 /// everything below them. A turn's harness runs in its own checkout or
-/// scratch directory, so the directory tells two turns apart.
+/// scratch directory, so the directory tells two turns apart. The harness
+/// may sit below a sandbox launcher in its own PID namespace; from here its
+/// processes are still in /proc with their host IDs.
 fn resident_kb(cwd: &Path) -> Option<u64> {
     let me = std::process::id();
-    let mut table = HashMap::new();
+    let mut children: HashMap<u32, Vec<(u32, u64)>> = HashMap::new();
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = entry
             .file_name()
@@ -103,33 +105,28 @@ fn resident_kb(cwd: &Path) -> Option<u64> {
             continue;
         };
         if let Some(process) = stat(pid) {
-            table.insert(pid, process);
+            children
+                .entry(process.parent)
+                .or_default()
+                .push((pid, process.rss_pages));
         }
     }
-    let mut roots: Vec<u32> = table
-        .iter()
-        .filter(|(pid, p)| {
-            p.parent == me
-                && std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|dir| dir == cwd)
-        })
-        .map(|(pid, _)| *pid)
-        .collect();
-    if roots.is_empty() {
-        return None;
-    }
-    let mut total = 0;
-    while let Some(pid) = roots.pop() {
-        if let Some(process) = table.remove(&pid) {
-            total += process.rss_pages;
-            roots.extend(
-                table
-                    .iter()
-                    .filter(|(_, p)| p.parent == pid)
-                    .map(|(child, _)| *child),
-            );
+    // Walk down from the server. The first process found in `cwd` on a
+    // branch counts with its whole subtree.
+    let (mut total, mut found) = (0, false);
+    let mut stack = vec![(me, false)];
+    while let Some((pid, counted)) = stack.pop() {
+        for &(child, rss) in children.get(&pid).into_iter().flatten() {
+            let inside = counted
+                || std::fs::read_link(format!("/proc/{child}/cwd")).is_ok_and(|dir| dir == cwd);
+            if inside {
+                total += rss;
+                found = true;
+            }
+            stack.push((child, inside));
         }
     }
-    Some(total * page_kb())
+    found.then(|| total * page_kb())
 }
 
 /// Samples a turn's processes every second until dropped, keeping the peak.
@@ -179,5 +176,28 @@ mod tests {
         assert!(available_mb().is_some());
         let me = stat(std::process::id()).unwrap();
         assert!(me.rss_pages > 0 && me.parent > 0);
+    }
+
+    #[test]
+    fn finds_a_turn_below_a_launcher_in_another_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        // Like the sandbox launcher: started elsewhere, the harness in `cwd`.
+        let mut launcher = std::process::Command::new("/bin/sh")
+            .args(["-c", "(cd \"$0\" && exec sleep 5)"])
+            .arg(&cwd)
+            .current_dir("/")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        let mut seen = None;
+        while seen.is_none() && std::time::Instant::now() < deadline {
+            seen = resident_kb(&cwd);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        launcher.kill().unwrap();
+        launcher.wait().unwrap();
+        assert!(seen.is_some_and(|kb| kb > 0), "{seen:?}");
+        assert!(resident_kb(Path::new("/nonexistent-turn")).is_none());
     }
 }

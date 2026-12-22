@@ -280,8 +280,12 @@ def hold_turn(prompt, home):
     for name in names:
         with open(holds / (name + ".started"), "a") as log:
             log.write(f"{os.getpid()}\n")
+        # Held open while waiting, so a test sees from the host, by this
+        # path in /proc/*/fd, whether the turn's process still exists.
+        alive = open(holds / (name + ".alive"), "a")
         while not (holds / name).exists():
             time.sleep(.1)
+        alive.close()
     del ballast
 
 
