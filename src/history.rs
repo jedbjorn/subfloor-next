@@ -123,7 +123,8 @@ pub async fn prepare(
         CASE WHEN setup_grant IS NOT NULL AND (setup_taken OR coalesce((context_stats->>'receipt')::int,0)>0) THEN answer END AS setup_receipt,
         coalesce(split_part(session_scope,'/',1)=md5($3),false)
         AND NOT EXISTS(
-          SELECT FROM decisions d WHERE d.id=ANY(runs.session_decisions) AND d.status<>'active'
+          SELECT FROM decisions d WHERE d.id=ANY(runs.session_decisions)
+            AND (d.status<>'active' OR d.later_changed>runs.created_at)
         ) scope_matches,
         (answer<>'' AND status IN ('complete','verified','blocked','failed')) answered
         FROM runs WHERE conversation_id=$1 AND id<>$2 ORDER BY created_at DESC,id DESC LIMIT 1",

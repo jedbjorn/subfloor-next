@@ -7,6 +7,7 @@ SELECT jsonb_build_object(
     'blockers',ARRAY(SELECT blocker_id FROM feature_blockers WHERE feature_id=f.id),
     'decisions',ARRAY(SELECT decision_id FROM feature_decisions WHERE feature_id=f.id),
     'decision_refs',ARRAY(SELECT jsonb_build_object('id',d.id,'number',dn.number,'title',decision_title(d.body))
+            ||CASE WHEN d.later THEN '{"later":true}' ELSE '{}' END::jsonb
         FROM feature_decisions fd JOIN decisions d ON d.id=fd.decision_id
         JOIN decision_numbers dn ON dn.decision_id=d.id
         WHERE fd.feature_id=f.id AND d.project_id=f.project_id AND d.status='active'))

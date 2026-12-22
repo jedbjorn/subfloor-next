@@ -24,12 +24,13 @@ class Jev:
                     fake.problems.append(repr(e))
                     return self.reply(422, {"error": "invalid"})
                 fake.seen.append({"at": time.monotonic(), "text": body.decode(), **sent})
+                # Before the pause: what it says may be set anew meanwhile.
+                answer, status = fake.answer(sent), fake.status
                 time.sleep(fake.delay)
-                status = fake.status
                 if fake.failures:
                     fake.failures -= 1
                     status = 529
-                self.reply(status, fake.answer(sent) if status == 200 else {"error": "fake"})
+                self.reply(status, answer if status == 200 else {"error": "fake"})
 
             def reply(self, status, data):
                 body = json.dumps(data).encode()
@@ -49,9 +50,18 @@ class Jev:
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def sure(self, lasting=.96, faithful=.97, relation="new", p=.96, stream="none", repeat="none"):
-        """What the next answers say."""
-        self.says = dict(lasting=lasting, faithful=faithful, relation=relation, p=p, stream=stream, repeat=repeat)
+    def sure(self, lasting=.96, faithful=.97, p=.96, later=.04, stream="none", repeat="none", same=None, replaces=(),
+             features=()):
+        """What the next answers say: `same` and `replaces` name decisions by number, `features` features."""
+        self.cases = {}
+        self.says = dict(lasting=lasting, faithful=faithful, p=p, later=later, stream=stream, repeat=repeat, same=same,
+                         replaces=set(replaces), features=set(features))
+
+    def case(self, title, **says):
+        """What the answer says about the decision with this title, when one turn submits several."""
+        usual, cases = self.says, self.cases
+        self.sure(**says)
+        self.says, self.cases = usual, {**cases, title: self.says}
 
     def checked(self, handler, body):
         assert handler.path == "/v1/systemone", handler.path
@@ -63,18 +73,31 @@ class Jev:
         for name, q in sent["questions"].items():
             assert q["type"] in ("noul", "choice") and q["instructions"], name
             assert set(q) <= {"type", "instructions", "criteria"}, q
-            assert q["type"] == "noul" or len(q["criteria"]) >= 2 or name in ("relation", "stream"), q
+            assert q["type"] == "noul" or len(q["criteria"]) >= 2 or name == "stream", q
+        state = sent["state"]
+        listed = [e["id"] for e in state["decisions_on_record"] + state["features"]]
+        assert {n for n in sent["questions"] if re.search(r"_\d+$", n)} == set(listed), listed
+        assert len(listed) == len(set(listed)) and len(state["features"]) <= 12, listed
         return sent
 
     def answer(self, sent):
-        says, answers = self.says, {}
+        says, answers = self.cases.get(sent["state"]["submission"]["decision"].split("\n")[0], self.says), {}
+        missing = {f"decision_{n}" for n in says["replaces"]} | {f"feature_{n}" for n in says["features"]}
+        missing -= set(sent["questions"])
+        if missing:
+            self.problems.append(f"not asked about {missing}")
         for name, q in sent["questions"].items():
+            kind, _, number = name.partition("_")
             if q["type"] == "noul":
-                answers[name] = {"noul": says[name]}
+                answers[name] = {"noul": says[name] if not number else .93 if int(number) in says["features"] else .03}
                 continue
-            pick, options = says[name], list(q["criteria"])
+            options = list(q["criteria"])
+            if kind == "decision":
+                pick = "same" if int(number) == says["same"] else "replaces" if int(number) in says["replaces"] else "stands"
+            else:
+                pick = says[name]
             assert pick in options, (pick, options)
-            p = says["p"] if name == "relation" else .9
+            p = says["p"] if kind == "decision" else .9
             rest = (1 - p) / max(1, len(options) - 1)
             probabilities = {o: p if o == pick else rest for o in options}
             answers[name] = {"choice": pick, "confidence": p, "probabilities": probabilities}

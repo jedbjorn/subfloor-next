@@ -172,10 +172,12 @@ async fn fingerprint(
     digest.update(stamp);
     serde_json::to_writer(&mut digest, &(&rows.summary, &rows.items)).unwrap();
     for t in rows.tables() {
-        // An import files no decision under a stream. Read without the empty
-        // column, rows match, and imports from before it can still be undone.
+        // An import files no decision under a stream or for later. Read
+        // without the empty columns, rows match, and imports from before
+        // them can still be undone.
         let row = if t.name == "decisions" {
-            "CASE WHEN stream_id IS NULL THEN to_jsonb(t)-'stream_id' ELSE to_jsonb(t) END"
+            "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL
+                THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed'] ELSE to_jsonb(t) END"
         } else {
             "to_jsonb(t)"
         };

@@ -109,7 +109,7 @@ pub(super) async fn member(g: &Grant) -> Result<(), String> {
 fn applies(kind: &str, status: &str) -> bool {
     let allowed: &[&str] = match kind {
         "feature" => &super::STATUSES,
-        "decision" => &["active", "proposed", "superseded", "obsolete"],
+        "decision" => &["active", "later", "proposed", "superseded", "obsolete"],
         "flag" => &["open", "resolved"],
         "document" => &["current", "frozen", "retired", "spec", "doc"],
         _ => &[],
@@ -259,13 +259,14 @@ const LISTS: [(&str, &str, &str); 6] = [
         "Decisions",
         concat!(
             "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' · '||CASE d.status
-                WHEN 'active' THEN 'active rule' WHEN 'proposed' THEN 'proposed, not a rule yet'
+                WHEN 'active' THEN CASE WHEN d.later THEN 'for later, not to build now' ELSE 'active rule' END WHEN 'proposed' THEN 'proposed, not a rule yet'
                 WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE coalesce((SELECT CASE s.ended
                     WHEN 'undone' THEN 'undone by the person, not a rule' WHEN 'refused' THEN 'turned down by the person, not a rule' END
                     FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END,
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
-             WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3) AND $5::text IS NOT NULL AND ",
+             WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3 OR ($3='later' AND d.later AND d.status='active'))
+                AND $5::text IS NOT NULL AND ",
             matching!("d.body"),
             " ORDER BY array_position(ARRAY['active','proposed','superseded','obsolete'],d.status),
                 d.created_at DESC,n.number LIMIT $4"
@@ -463,6 +464,17 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
         "Features:\n"
     });
     out.push_str(&cards);
+    let decisions = related(
+        g,
+        "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' ('||CASE WHEN d.status='active' AND d.later
+            THEN 'for later' ELSE d.status END||')' FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+         WHERE d.project_id=$1 AND d.stream_id=$2 AND d.status IN ('active','proposed') ORDER BY n.number",
+        id,
+    )
+    .await?;
+    if !decisions.is_empty() {
+        out.push_str(&format!("Decisions:\n{decisions}"));
+    }
     whole(&out, page)
 }
 
@@ -495,7 +507,8 @@ async fn feature(g: &Grant, n: i32, page: usize) -> Found {
             UNION ALL SELECT 'Blocks Feature #'||n.number||' · '||f.title||' ('||f.status||')' FROM feature_blockers b
             JOIN features f ON f.id=b.feature_id AND f.project_id=$1 JOIN feature_numbers n ON n.feature_id=f.id
             WHERE b.blocker_id=$2
-            UNION ALL SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' ('||d.status||')'
+            UNION ALL SELECT 'Decision #'||n.number||' · '||decision_title(d.body)
+                ||' ('||CASE WHEN d.later THEN 'for later' ELSE d.status END||')'
             FROM feature_decisions fd JOIN decisions d ON d.id=fd.decision_id AND d.project_id=$1
             JOIN decision_numbers n ON n.decision_id=d.id WHERE fd.feature_id=$2
             UNION ALL SELECT * FROM (SELECT 'Flag #'||n.number||' · '||t.title||CASE WHEN t.resolved
@@ -559,8 +572,9 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 /// What a decision's status means for the work.
-fn ruling(status: &str, ended: Option<&str>) -> &'static str {
+fn ruling(status: &str, ended: Option<&str>, later: bool) -> &'static str {
     match status {
+        "active" if later => "for later: plan for it, do not build it now",
         "obsolete" if ended == Some("undone") => "undone by the person: not a rule",
         "obsolete" if ended == Some("refused") => "turned down by the person: not a rule",
         "active" => "active: a project rule",
@@ -571,13 +585,10 @@ fn ruling(status: &str, ended: Option<&str>) -> &'static str {
 }
 
 async fn decision(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (Uuid, String, Option<String>, String, String, Option<String>);
-    let Some((id, status, ended, title, body, replaces)) = sqlx::query_as::<_, Row>(
+    type Row = (Uuid, String, Option<String>, String, String, bool);
+    let Some((id, status, ended, title, body, later)) = sqlx::query_as::<_, Row>(
         "SELECT d.id,d.status,(SELECT s.ended FROM decision_submissions s WHERE s.decision_id=d.id),
-            decision_title(d.body),d.body,
-            (SELECT 'Decision #'||pn.number||' · '||decision_title(p.body)||' ('||p.status||')'
-             FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
-             WHERE p.id=d.supersedes AND p.project_id=d.project_id)
+            decision_title(d.body),d.body,d.later
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          WHERE d.project_id=$1 AND n.number=$2",
     )
@@ -590,18 +601,18 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
     };
     let mut out = format!(
         "Decision #{n} · {title} · {}\n",
-        ruling(&status, ended.as_deref())
+        ruling(&status, ended.as_deref(), later)
     );
-    if let Some(replaces) = replaces {
-        out.push_str(&format!("Replaces {replaces}\n"));
-    }
     out.push_str(
         &related(
             g,
             "SELECT * FROM (
-                SELECT 'Replaced by Decision #'||n.number||' · '||decision_title(q.body)||' ('||q.status||')'
-                FROM decisions q JOIN decision_numbers n ON n.decision_id=q.id
-                WHERE q.project_id=$1 AND q.supersedes=$2
+                SELECT 'Replaces Decision #'||n.number||' · '||decision_title(p.body)||' ('||p.status||')'
+                FROM decision_replaces r JOIN decisions p ON p.id=r.replaces AND p.project_id=$1
+                JOIN decision_numbers n ON n.decision_id=p.id WHERE r.decision_id=$2
+                UNION ALL SELECT 'Replaced by Decision #'||n.number||' · '||decision_title(q.body)||' ('||q.status||')'
+                FROM decision_replaces r JOIN decisions q ON q.id=r.decision_id AND q.project_id=$1
+                JOIN decision_numbers n ON n.decision_id=q.id WHERE r.replaces=$2
                 UNION ALL SELECT 'Linked to Feature #'||n.number||' · '||f.title FROM feature_decisions fd
                 JOIN features f ON f.id=fd.feature_id AND f.project_id=$1
                 JOIN feature_numbers n ON n.feature_id=f.id WHERE fd.decision_id=$2

@@ -1,5 +1,5 @@
 """A lead that submits decisions, for tests/fixture-codex: DECIDE_SUBMIT. The
-test writes the tool arguments to CODEX_HOME/submit.json, outside the chat, so
+test writes the tool arguments (with `kind`, those of a lookup) to CODEX_HOME/submit.json, outside the chat, so
 a quote is only ever the person's when the test put it in the message. The
 tool's answers are the final answer, one JSON line."""
 import json
@@ -22,7 +22,8 @@ def lead(session, turn, prompt, resumed):
     for n, args in enumerate(json.loads((Path(os.environ["CODEX_HOME"]) / "submit.json").read_text())):
         print(json.dumps({"id": 200 + n, "method": "item/tool/call", "params": {
             "threadId": session, "turnId": turn, "callId": f"decide-{n}", "namespace": None,
-            "tool": "update_project_record", "arguments": {"action": "record_decision", **args}}}), flush=True)
+            **({"tool": "project_records", "arguments": args} if "kind" in args else
+               {"tool": "update_project_record", "arguments": {"action": "record_decision", **args}})}}), flush=True)
         frame = json.loads(sys.stdin.readline())
         assert frame["id"] == 200 + n, frame
         assert "error" not in frame, frame

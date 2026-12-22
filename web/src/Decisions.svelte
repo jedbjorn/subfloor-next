@@ -8,12 +8,13 @@
   import { api, message, timestamp, type Decision } from './api'
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
-  import { matchesItem, reference, streamLabel } from './references'
+  import { matchesItem, reference, streamLabel, type ItemRef } from './references'
   import { groupByStream, groupLabel, labelled, several } from './streamGroups'
   import { clicked } from './selection'
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
   import DecisionActions from './DecisionActions.svelte'
+  import DecisionFiling from './DecisionFiling.svelte'
   import { decisionDetails } from './records'
   import Markdown from './Markdown.svelte'
 
@@ -22,8 +23,9 @@
   let status = $state(untrack(() => ws.route.filter ?? ''))
   let hasImported = $derived(ws.data!.decisions.some(d => d.imported))
   let items = $derived(ws.data!.decisions.filter(item =>
-    (!status || (status === 'imported' ? item.imported : item.status === status)) && matchesItem(query, item,
-      reference(item, 'Decision'), item.body, item.author, item.status, item.previous?.title)))
+    (!status || (status === 'imported' ? item.imported : status === 'later' ? item.later : item.status === status)) && matchesItem(query, item,
+      reference(item, 'Decision'), item.body, item.author, item.status, item.later ? 'later' : '',
+      ...item.replaces.map(d => d.title), ...item.features.map(f => reference(f, 'Feature')))))
   // A decision sits with the stream it was filed under, else with those of the features that
   // link it: one stream, several, or none.
   // Inside a group the newest is first, as the server lists them.
@@ -93,19 +95,27 @@
     return () => controller.abort()
   })
   let undone = $derived((tally?.undone_decisions ?? []).filter(d => matchesItem(query, d, reference(d, 'Decision'), d.body)))
-  let filing = $state<Decision>()
+  let filing = $state.raw<Decision>()
   let stream = $state('')
-  function move(item: Decision) {
+  let later = $state(false)
+  let links = $state<string[]>([])
+  // Those it is linked to first, as they were when the dialog opened.
+  let choices = $state.raw<ItemRef[]>([])
+  function file(item: Decision) {
     filing = item
     stream = item.stream_id ?? ''
+    later = item.later
+    links = item.features.map(f => f.id)
+    const linked = new Set(links)
+    choices = [...item.features, ...ws.plan.features.filter(f => !linked.has(f.id) && f.status !== 'retired')]
     error = ''
   }
-  async function saveStream(e: SubmitEvent) {
+  async function saveFiling(e: SubmitEvent) {
     e.preventDefault()
     if (busy || !filing) return
     busy = true
     try {
-      await api('/decisions/' + filing.id + '/stream', { stream_id: stream || null })
+      await api('/decisions/' + filing.id + '/filing', { stream_id: stream || null, features: links, later })
       filing = undefined
       void ws.refresh()
     } catch (e) {
@@ -115,7 +125,7 @@
   let modal = $state(false)
   let prior = $state<Decision>()
   let accepting = $state<Decision>()
-  let predecessor = $derived(prior ?? accepting?.previous)
+  let replaced = $derived(accepting?.replaces ?? (prior ? [prior] : []))
   let outdated = $derived(accepting && !ws.data?.decisions.some(d => d.id === accepting?.id && d.status === 'proposed'))
   let body = $state('')
   let busy = $state(false)
@@ -150,6 +160,7 @@
       <option value="">All decisions</option>
       <option value="active">Active</option>
       <option value="proposed">Proposed</option>
+      {#if status === 'later' || ws.data!.decisions.some(d => d.later)}<option value="later">Later</option>{/if}
       {#if hasImported || status === 'imported'}<option value="imported">Imported from v1</option>{/if}
       {#if tally?.undone || status === 'undone'}<option value="undone">Undone</option>{/if}
     </select>
@@ -199,12 +210,14 @@
             {#if admin && item.status === 'proposed' && pickable.length > 1}
               <Checkbox aria-label={'Select ' + reference(item, 'Decision')} checked={picked.has(item.id)} onclick={e => pick(item.id, e)}/>
             {/if}
-            <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
+            {#if item.status === 'proposed'}<Status state="waiting" label="Proposed" size="dense" written/>
+            {:else if !item.later}<Status state="done" label="Active" size="dense" written/>{/if}
+            {#if item.later}<Status state="waiting" label="Later" size="dense" written/>{/if}
             <span class="truncate">{item.author}</span>
             <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
             {#if item.submission?.can_undo}<span>Noted for you</span>{/if}
             <span class="grow"></span>
-            {#if admin && ws.plan.streams.length}<button class="link" aria-label={'Move Decision #' + item.number} onclick={() => move(item)}>Move</button>{/if}
+            {#if admin}<button class="link" aria-label={'Filing of Decision #' + item.number} onclick={() => file(item)}>Filing</button>{/if}
             {#if admin && item.submission && (item.submission.can_undo || item.submission.waiting)}
               <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}/>
             {/if}
@@ -216,9 +229,7 @@
           </div>
           <h3>{reference(item, 'Decision')}</h3>
           {#if group.key === several}<p class="dim small">{touched(item.id)}</p>{/if}
-          {#if item.previous}
-            <p class="dim small">Replaces {reference(item.previous, 'Decision')}</p>
-          {/if}
+          <DecisionFiling filing={item} later={false}/>
           {const text = $derived(rulingText(item))}
           {#if text}<Markdown {text}/>{/if}
           {#if item.submission}
@@ -257,18 +268,32 @@
 {/if}
 
 {#if filing}
-  <Dialog title={'Move Decision #' + filing.number} close={() => filing = undefined}>
-    <form class="fields" onsubmit={saveStream}>
+  <Dialog title={'Filing of Decision #' + filing.number} close={() => filing = undefined}>
+    <form class="fields" onsubmit={saveFiling}>
+      <h3>{filing.title}</h3>
+      <div>
+        <Checkbox bind:checked={later}>Later</Checkbox>
+        <small class="dim">Agents plan for it and do not build it now.</small>
+      </div>
       <Field label="Stream">
         <select data-focus bind:value={stream}>
           <option value="">None</option>
           {#each [...ws.plan.streams].sort((a, b) => a.number - b.number) as s (s.id)}<option value={s.id}>{streamLabel(s)}</option>{/each}
         </select>
       </Field>
+      <Field label={'Features · ' + links.length} for="filing-features">
+        <div class="choices" id="filing-features" role="group" aria-label="Features">
+          {#each choices as f (f.id)}
+            <Checkbox value={f.id} bind:group={links}>{reference(f, 'Feature')}</Checkbox>
+          {:else}
+            <small class="dim">No features yet.</small>
+          {/each}
+        </div>
+      </Field>
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         <Button type="button" onclick={() => filing = undefined}>Cancel</Button>
-        <Button variant="primary" type="submit" disabled={busy || stream === (filing.stream_id ?? '')}>Move</Button>
+        <Button variant="primary" type="submit" disabled={busy}>Save</Button>
       </div>
     </form>
   </Dialog>
@@ -277,13 +302,13 @@
 {#if modal}
   <Dialog title={accepting ? 'Accept decision' : prior ? 'Replace decision' : admin ? 'New decision' : 'Propose decision'} close={() => modal = false}>
     <form class="fields" onsubmit={submit}>
-      {#if predecessor}
+      {#if replaced.length}
         <div>
-          <h3>Replaces {reference(predecessor, 'Decision')}</h3>
+          {#each replaced as old (old.id)}<h3>Replaces {reference(old, 'Decision')}</h3>{/each}
           {#if prior && prior.body !== prior.title}<p class="original">{prior.body}</p>{/if}
         </div>
       {/if}
-      {#if prior || accepting?.supersedes}
+      {#if replaced.length}
         <p class="small dim">Publishing updates linked features and archives competing proposals.</p>
       {/if}
       {#if accepting}

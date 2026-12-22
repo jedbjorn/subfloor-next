@@ -555,29 +555,28 @@ async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
     let settled = decisions::settle(&mut tx, &submission, prepared)
         .await
         .map_err(failed)?;
-    let (item, action, detail) = match settled {
-        decisions::Settled::Noted(id, replaced) => (
-            id,
-            "noted",
-            replaced.map_or_else(String::new, |n| format!("replaces #{n}")),
-        ),
-        decisions::Settled::Asked(id) => (id, "asked", String::new()),
-        decisions::Settled::Proposed(id) => (id, "proposed", String::new()),
-        decisions::Settled::Same(id) => (id, "same", String::new()),
-        decisions::Settled::Hint => {
-            tx.commit().await.map_err(|e| failed(e.into()))?;
-            return Ok(HINT.to_owned());
-        }
+    let Some(settled) = settled else {
+        tx.commit().await.map_err(|e| failed(e.into()))?;
+        return Ok(HINT.to_owned());
     };
+    let replaced: Vec<String> = settled.replaced.iter().map(|n| format!("#{n}")).collect();
+    let item = settled.decision;
     let receipt = Receipt {
         kind: "decision",
         item,
-        action,
-        detail,
+        action: settled.action,
+        detail: match settled.action {
+            "noted" if !replaced.is_empty() => format!("replaces {}", replaced.join(", ")),
+            _ => String::new(),
+        },
     };
     let (number, title, label) = record(g, &mut tx, &receipt).await.map_err(failed)?;
     let _ = api::decision_receipt(&g.app, tx, item)
         .await
         .map_err(failed)?;
-    Ok(said(&receipt, &label, number, &title))
+    let mut text = said(&receipt, &label, number, &title);
+    if settled.later {
+        text.push_str(" It is for later: do not build it now.");
+    }
+    Ok(text)
 }

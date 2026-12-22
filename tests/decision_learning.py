@@ -42,12 +42,12 @@ def exercise(h, project, fake, key):
     home = Path(h.env["CODEX_HOME"])
     chat = []
 
-    def submit(message, *args, remote=None, folder=home, new=False):
+    def submit(message, *args, remote=None, folder=home, new=False, **request):
         """One turn in the same chat: the person's message, and what the lead submits."""
         (folder / "submit.json").write_text(json.dumps(args))
         begun = time.monotonic()
         started = api(url + "/runs", {"kind": "ask", "prompt": message + "\n\nDECIDE_SUBMIT", "request_id": str(uuid.uuid4()),
-                                      **({"conversation_id": chat[-1]} if chat and not new and not remote else {})},
+                                      **({"conversation_id": chat[-1]} if chat and not new and not remote else {}), **request},
                       remote=remote)
         until = time.monotonic() + 60
         while time.monotonic() < until:
@@ -152,7 +152,7 @@ def exercise(h, project, fake, key):
     print("✓ After eight kept ones it notes the next by itself; one Jev is less sure of still asks", flush=True)
 
     # A replacement asks where an addition would not.
-    fake.sure(relation=f"replaces_{first}")
+    fake.sure(replaces=[first])
     _, text = one("Actually, invoices in dollars.", "Invoices are in dollars", "invoices in dollars", supersedes=first)
     dollars = number(text)
     assert text.startswith("Asked about"), text
@@ -176,7 +176,7 @@ def exercise(h, project, fake, key):
     feature = api(url + "/features", {"title": "Billing", "status": "next", "summary": "", "criteria": "", "decisions": [ident(pounds)]})
     links = f"SELECT decision_id FROM feature_decisions WHERE feature_id='{feature['id']}'"
     assert sql(links) == ident(pounds)
-    fake.sure(relation=f"replaces_{pounds}")
+    fake.sure(replaces=[pounds])
     _, text = one("Go back to invoices in euros, for good.", "Invoices are in euros again", "invoices in euros")
     euros = number(text)
     assert text == (f"Noted Decision #{euros} · Invoices are in euros again (replaces #{pounds}). "
@@ -262,10 +262,10 @@ def exercise(h, project, fake, key):
     assert text.startswith("Asked about") and status(weekly) == "obsolete"
     assert sql(f"SELECT ended FROM decision_submissions WHERE decision_id='{ident(weekly)}'") == "reworded"
     stream = api(url + "/streams", {"name": "Reminders", "purpose": "Mail to customers", "parent_id": None})
-    act(fortnight, "stream", {"stream_id": stream["id"]})
+    act(fortnight, "filing", {"stream_id": stream["id"]})
     act(fortnight, "accept")
     assert sql(f"SELECT ended FROM decision_submissions WHERE decision_id='{ident(fortnight)}'") == "moved"
-    fake.sure(relation=f"same_as_{fortnight}")
+    fake.sure(same=fortnight)
     _, text = one("Yes, reminders every two weeks.", "Remind customers every two weeks", "reminders every two weeks")
     assert text == (f"Already on record as Decision #{fortnight} · Reminders go out every two weeks. Nothing was added. "
                     "If the person changed it, submit the change with supersedes and this number."), text
@@ -275,6 +275,8 @@ def exercise(h, project, fake, key):
     assert sql(f"SELECT stream_id FROM decisions WHERE id='{ident(plain)}'") == stream["id"]
     act(plain, "accept")
     print("✓ New wording replaces the waiting one, Jev files by stream, a repeat adds nothing", flush=True)
+    fake.sure()
+    filing(h, pid, fake, submit, one, act, ident, last, number, home)
 
     # Unlikely: asks until five were turned down, then a hint; said again, it counts.
     fake.sure(lasting=.12)
@@ -300,7 +302,7 @@ def exercise(h, project, fake, key):
                  {"action": "undo_decision", "number": noted}):
         row = submit("Go on.", args)
         assert row["answers"][0][0] is False, row["answers"]
-    for n, what in ((waits, "accept"), (waits, "dismiss"), (noted, "undo"), (noted, "stream")):
+    for n, what in ((waits, "accept"), (waits, "dismiss"), (noted, "undo"), (noted, "filing")):
         conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)
         conn.request("POST", f"/api/decisions/{ident(n)}/{what}", "{}", {"content-type": "application/json"})
         code = conn.getresponse().status
@@ -318,16 +320,27 @@ def exercise(h, project, fake, key):
     sql(f"""INSERT INTO decision_submissions(project_id,login,run_id,body,words,said_in,relation,model,lasting,score,answers,outcome,ended,ended_at,ended_by)
         SELECT project_id,'{h.USER}',run_id,'Member rule '||n,words,said_in,relation,model,lasting,score,answers,outcome,'accepted',now(),'{h.USER}'
         FROM decision_submissions, generate_series(1,20) n WHERE decision_id='{ident(plain)}'""")
+    # It is filed all the same, and none of that happens before an admin accepts it.
+    api(url + "/features", {"title": "Customer list", "status": "next", "summary": "", "criteria": ""})
+    clients = max(f["number"] for f in api(url + "/plan")["features"])
+    fake.sure(features=[clients], replaces=[plain], later=.9)
     _, text = one("Call them clients.", "Customers are called clients", remote=h.USER, folder=profile / ".codex")
     theirs = number(text)
     assert text == (f"Proposed Decision #{theirs} · Customers are called clients. It shows on this turn. "
-                    "It is not a project rule until an admin accepts it."), text
+                    "It is not a project rule until an admin accepts it. It is for later: do not build it now."), text
     assert status(theirs) == "proposed" and not api("check-in", remote=h.USER).get("decisions")
-    for n, what in ((theirs, "accept"), (theirs, "dismiss"), (noted, "undo"), (noted, "stream")):
+    for n, what in ((theirs, "accept"), (theirs, "dismiss"), (noted, "undo"), (noted, "filing"), (theirs, "filing")):
         act(n, what, remote=h.USER, status=404 if what == "accept" else 403)
     # The quote is from a private chat: the admin sees the proposal, not the words.
     seen = next(d for d in api("state?project=" + pid)["decisions"] if d["id"] == ident(theirs))
     assert "words" not in seen["submission"], seen
+    assert [d["number"] for d in seen["replaces"]] == [plain], seen
+    assert [f["number"] for f in seen["features"]] == [clients] and seen["later"], seen
+    member = f"SELECT count(*) FROM feature_decisions WHERE decision_id='{ident(theirs)}'"
+    assert status(plain) == "active" and sql(member) == "0"
+    act(theirs, "accept")
+    assert status(plain) == "superseded" and sql(member) == "1"
+    fake.sure()
     print("✓ No shell can accept, undo or score; a member only proposes, and their words stay theirs", flush=True)
 
     dump = sql("SELECT row_to_json(s)::text FROM decision_submissions s")
@@ -336,23 +349,246 @@ def exercise(h, project, fake, key):
     ui(h, project, fake, submit, number, ident)
 
 
+def filing(h, pid, fake, submit, one, act, ident, last, number, home):
+    """Jev files a submission: features, every decision it replaces, and later."""
+    api, sql = h.request, h.sql
+    url = f"projects/{pid}"
+
+    def rule(body):
+        return api(url + "/decisions", {"body": body})["number"]
+
+    def feature(title, summary="", status="next", decisions=()):
+        return api(url + "/features", {"title": title, "status": status, "summary": summary, "criteria": "",
+                                       "decisions": [ident(n) for n in decisions]})
+
+    def card(n):
+        return next(d for d in api("state?project=" + pid)["decisions"] if d["number"] == n)
+
+    def linked():
+        """Every link on the plan: decision number to feature numbers."""
+        rows = sql(f"""SELECT dn.number||' '||fn.number FROM feature_decisions l JOIN decision_numbers dn ON dn.decision_id=l.decision_id
+                       JOIN feature_numbers fn ON fn.feature_id=l.feature_id WHERE dn.project_id='{pid}' ORDER BY 1""")
+        found = {}
+        for row in rows.splitlines():
+            d, f = map(int, row.split())
+            found.setdefault(d, set()).add(f)
+        return found
+
+    def revisions():
+        return {f["number"]: f["revision"] for f in api(url + "/plan")["features"]}
+
+    def plan():
+        return int(sql(f"SELECT plan_revision FROM projects WHERE id='{pid}'"))
+
+    def status(*numbers):
+        return [sql(f"SELECT status FROM decisions WHERE id='{ident(n)}'") for n in numbers]
+
+    def numbers(refs):
+        return [r["number"] for r in refs]
+
+    def ended(n):
+        return sql(f"SELECT coalesce(ended,'')||'|'||refiled FROM decision_submissions WHERE decision_id='{ident(n)}'")
+
+    def earn(score_of):
+        """Twelve kept replacements as sure as this one."""
+        sql(f"""INSERT INTO decision_submissions(project_id,login,run_id,body,words,said_in,relation,model,lasting,score,answers,outcome,ended,ended_at,ended_by)
+            SELECT project_id,login,run_id,'Kept replacement '||n,words,said_in,'replaces',model,lasting,score,answers,outcome,'accepted',clock_timestamp(),login
+            FROM decision_submissions, generate_series(1,12) n WHERE decision_id='{ident(score_of)}'""")
+
+    csv, zipped, cloud = rule("Backups are CSV files"), rule("Backups are zipped"), rule("Backups go to the cloud")
+    backup = feature("Backup files", "Write a backup every night", decisions=[csv])
+    restore = feature("Restore", "Bring a backup back", decisions=[zipped, cloud])
+    feature("Old backups", "Backups of the past", status="retired")
+    for n in range(12):
+        feature(f"Filler {n}")
+    mail, other = feature("Mail"), feature("Unrelated chart")
+    b, r, m, o = (f["number"] for f in (backup, restore, mail, other))
+
+    # Several features and several replaced. It waits, and the plan is untouched.
+    links, before, seen = linked(), revisions(), plan()
+    fake.sure(replaces=[csv, zipped], features=[b, m])
+    row = submit("From now on backups are plain JSON.", {"body": "Backups are plain JSON", "words": "backups are plain JSON"},
+                 new=True, feature_id=other["id"])
+    json_ = number(row["answers"][0][1])
+    offered = fake.seen[-1]["state"]["features"]
+    # The chat's own feature first, then the closest by text; a retired one is not offered.
+    assert offered[0]["id"] == f"feature_{o}" and offered[0]["this_chat_works_on_it"], offered
+    assert {offered[1]["id"], offered[2]["id"]} == {f"feature_{b}", f"feature_{r}"} and len(offered) == 12, offered
+    assert not any(f["title"] == "Old backups" or f.get("this_chat_works_on_it") for f in offered[1:]), offered
+    item = row["records"][0]["decision"]
+    assert item["waiting"] and numbers(item["replaces"]) == [csv, zipped] and numbers(item["features"]) == [b, r, m], item
+    assert (linked(), revisions(), plan()) == (links, before, seen)
+    asked = api("check-in")["decisions"][0]["decision"]
+    assert numbers(asked["replaces"]) == [csv, zipped] and numbers(asked["features"]) == [b, r, m] and "later" not in asked
+    # Another proposal for one of them is set aside with it.
+    fake.sure(replaces=[zipped])
+    _, text = one("Or tar files.", "Backups are tar files", "tar files")
+    tar = number(text)
+    act(json_, "accept")
+    assert status(csv, zipped, cloud, json_, tar) == ["superseded", "superseded", "active", "active", "obsolete"]
+    assert linked() == {**{d: f for d, f in links.items() if d not in (csv, zipped)}, json_: {b, r, m}}, linked()
+    assert (ended(json_), ended(tar)) == ("accepted|false", "overtaken|false")
+    now = revisions()
+    assert {n for n in now if now[n] != before[n]} == {b, r, m} and all(now[n] == before[n] + 1 for n in (b, r, m))
+    assert plan() == seen + 1 and numbers(card(json_)["replaces"]) == [csv, zipped]
+    print("✓ Jev links several features and retires several decisions; nothing moves until the tap", flush=True)
+
+    # Eleven do not earn it, and several need what one replacement needs. Then it is noted, and Undo restores all of it.
+    fake.sure(replaces=[json_, cloud], features=[o])
+    _, text = one("Backups are Parquet on our own disk.", "Backups are Parquet on our own disk")
+    parquet = number(text)
+    assert text.startswith("Asked about"), text
+    act(parquet, "dismiss")
+    earn(parquet)
+    fake.sure(replaces=[cloud])
+    _, text = one("Hm, backups on two disks.", "Backups go to two disks", "backups on two disks")
+    waiting = number(text) if text.startswith("Asked") else act(number(text), "undo")["number"]
+    assert status(waiting) == ["obsolete"], "a sure single one is noted too"
+    earn(parquet)
+    sql(f"""UPDATE decisions SET status='proposed' WHERE id='{ident(waiting)}'""")
+    sql(f"""UPDATE decision_submissions SET outcome='asked',ended=NULL,ended_at=NULL,ended_by=NULL WHERE decision_id='{ident(waiting)}'""")
+    links, before, seen = linked(), revisions(), plan()
+    fake.sure(replaces=[json_, cloud], features=[o])
+    row, text = one("Backups are Parquet, on one local disk.", "Backups are Parquet on one local disk", "Backups are Parquet")
+    noted = number(text)
+    assert text == (f"Noted Decision #{noted} · Backups are Parquet on one local disk (replaces #{cloud}, #{json_}). "
+                    "The person can undo it on this turn."), text
+    assert status(json_, cloud, waiting, noted) == ["superseded", "superseded", "obsolete", "active"]
+    assert linked() == {**{d: f for d, f in links.items() if d not in (json_, cloud)}, noted: {b, r, m, o}}, linked()
+    item = row["records"][0]["decision"]
+    assert item["can_undo"] and numbers(item["replaces"]) == [cloud, json_] and numbers(item["features"]) == [b, r, m, o], item
+    # Changing its links or its later mark keeps it: a correction to the filing.
+    act(noted, "filing", {"later": True, "features": [mail["id"], other["id"]]})
+    assert ended(noted) == "moved|true" and linked()[noted] == {m, o} and card(noted)["later"]
+    act(noted, "undo")
+    assert status(json_, cloud, waiting, noted) == ["active", "active", "proposed", "obsolete"]
+    assert linked() == links and ended(waiting) == "|false" and ended(noted) == "undone|true", linked()
+    assert plan() > seen and all(revisions()[n] > before[n] for n in (b, r, m, o)) and not card(cloud)["later"]
+    act(waiting, "dismiss")
+    # One noted by the version before, which kept only the features of the one it replaced.
+    earn(parquet)
+    fake.sure(replaces=[json_])
+    _, text = one("Backups are XML.", "Backups are XML")
+    xml = number(text)
+    sql(f"""UPDATE decision_submissions SET undo=jsonb_build_object('proposals','[]'::jsonb,'features',
+            jsonb_build_array('{backup["id"]}','{restore["id"]}','{mail["id"]}')) WHERE decision_id='{ident(xml)}'""")
+    act(xml, "undo")
+    assert status(json_, xml) == ["active", "obsolete"] and linked() == links, linked()
+    print("✓ Several replaced need a replacement's record; Undo restores each one, its links and the proposals set aside", flush=True)
+
+    # Later: on the card, in every prompt and lookup, first where its feature is planned, and one switch.
+    stream = api(url + "/streams", {"name": "Sync", "purpose": "Between devices", "parent_id": None})
+    fake.sure(later=.9, features=[r], stream=f"stream_{stream['number']}")
+    row, text = one("Restoring from a phone is for the next version.", "Backups can be restored from a phone",
+                    "Restoring from a phone is for the next version")
+    phone = number(text)
+    assert text.startswith("Asked about") and text.endswith(" It is for later: do not build it now."), text
+    assert row["records"][0]["decision"]["later"] and card(phone)["later"] and card(phone)["status"] == "proposed"
+    act(phone, "accept")
+    assert ended(phone) == "accepted|false"
+    mark = f"- Decision #{phone} · Backups can be restored from a phone"
+    later = " · Later: plan for it, do not build it now"
+
+    def told(**request):
+        return h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "repeat context", **request}), "complete")
+    sql(f"UPDATE projects SET mode='small' WHERE id='{pid}'")
+    run = told(role="PLN", feature_id=restore["id"])
+    rules_ = [line for line in run["answer"].splitlines() if line.startswith("- Decision #")]
+    assert mark + later in rules_[:3], rules_
+    assert mark + later in told()["answer"]
+    fake.sure()
+    row = submit("Look it up.", {"kind": "decision", "status": "later"}, {"kind": "decision", "number": phone},
+                 {"kind": "feature", "number": r}, {"kind": "stream", "number": stream["number"]})
+    texts = [t for ok, t in row["answers"] if ok]
+    assert len(texts) == 4 and "for later, not to build now" in texts[0] and "Backups are plain JSON" not in texts[0], texts
+    assert "for later: plan for it, do not build it now" in texts[1], texts[1]
+    assert all("Backups can be restored from a phone (for later)" in t for t in texts[2:]), texts
+    refs = next(f for f in api(url + "/plan")["features"] if f["number"] == r)["decision_refs"]
+    assert [d["number"] for d in refs if d.get("later")] == [phone], refs
+    # Switched off, a chat that read the mark starts afresh and reads it without.
+    again = dict(role="PLN", conversation_id=run["conversation_id"])
+    assert told(**again)["context_stats"]["resumed"]
+    act(phone, "filing", {"later": False})
+    assert ended(phone) == "moved|true" and card(phone)["stream_id"] == stream["id"] and linked()[phone] == {r}
+    fresh = told(**again)
+    assert not fresh["context_stats"]["resumed"] and mark in fresh["answer"].splitlines(), fresh["answer"]
+    act(phone, "filing", {"later": True})
+    assert mark + later in told(**again)["answer"]
+    sql(f"UPDATE projects SET mode='solo' WHERE id='{pid}'")
+    # A newer decision settles it, and it is replaced like any other.
+    fake.sure(replaces=[phone])
+    _, text = one("Let's do the phone restore now.", "Restoring from a phone is part of this version", "do the phone restore now")
+    known = next(d for d in fake.seen[-1]["state"]["decisions_on_record"] if d["id"] == f"decision_{phone}")
+    assert known["status"] == "put off for later" and "do not build" not in text
+    if text.startswith("Asked"):
+        act(number(text), "accept")
+    settled = number(text)
+    assert status(phone, settled) == ["superseded", "active"] and linked()[settled] == {r} and not card(settled)["later"]
+    print("✓ Later shows to agents and planners, is switched off and on, and a newer decision settles it", flush=True)
+
+    # The person changes what a waiting one would do. A carried link comes off too, and other words keep the filing.
+    fake.sure(replaces=[settled], features=[b], later=.9, p=.8)
+    _, text = one("Phone restore for paying customers.", "Phone restore is for paying customers", "Phone restore for paying")
+    paid = number(text)
+    assert numbers(card(paid)["features"]) == [b, r] and text.startswith("Asked"), text
+    elsewhere = sql(f"SELECT id FROM projects WHERE id<>'{pid}' LIMIT 1")
+    foreign = api(f"projects/{elsewhere}/features", {"title": "Elsewhere", "status": "next"})
+    act(paid, "filing", {"features": [foreign["id"]]}, status=404)
+    act(paid, "filing", {"features": [mail["id"], backup["id"], mail["id"]], "later": False})
+    seen = plan()
+    _, text = one("Paying customers and staff.", "Phone restore is for paying customers and staff", "Paying customers and staff",
+                  supersedes=paid)
+    staff = number(text)
+    assert numbers(card(staff)["features"]) == [b, m] and not card(staff)["later"] and plan() == seen
+    assert numbers(card(staff)["replaces"]) == [settled]
+    act(staff, "accept")
+    assert linked()[staff] == {b, m} and settled not in linked() and ended(staff) == "moved|true"
+    print("✓ Links and later change while it waits and hold through other words; the filing is corrected, not the decision", flush=True)
+
+    # Without Jev: one tap, no links but those the replaced one had, nothing marked.
+    api("server/decisions", {"jev": False})
+    count = len(fake.seen)
+    fake.sure(replaces=[cloud, json_], features=[o], later=.9)
+    _, text = one("Phone restore for everyone.", "Phone restore is for everyone", supersedes=staff)
+    plain = number(text)
+    item = card(plain)
+    assert text.startswith("Asked about") and len(fake.seen) == count and last("unjudged") == "off"
+    assert numbers(item["replaces"]) == [staff] and numbers(item["features"]) == [b, m] and not item["later"], item
+    act(plain, "accept")
+    assert linked()[plain] == {b, m} and status(staff, cloud, json_) == ["superseded", "active", "active"]
+    api("server/decisions", {"jev": True})
+    fake.sure()
+    print("✓ With Jev off nothing is linked, marked or retired beyond what the shell named", flush=True)
+
+
 def ui(h, project, fake, submit, number, ident):
     """The same in the browser, on a calm example."""
     pid = project["id"]
     h.sql(f"UPDATE projects SET name='Invoices' WHERE id='{pid}'")
-    submit("Next: two decisions from me. Reports always go out on the first of the month, and every report opens on the summary.",
+    h.sql(f"UPDATE features SET status='retired' WHERE project_id='{pid}'")
+    url = f"projects/{pid}"
+    report, portal, archive = (h.request(url + "/features", {"title": t, "status": "next", "summary": s, "criteria": ""})
+                               for t, s in (("Monthly report", "What each customer owes"), ("Customer portal", "Reports and payments online"),
+                                            ("Archive", "")))
+    weekly, paper, euros = (h.request(url + "/decisions", {"body": b})["number"] for b in
+                            ("Reports go out every Monday", "Reports are printed and mailed", "Amounts are in whole euros"))
+    fake.case("Reports go out on the first of the month", replaces=[weekly, paper], features=[report["number"], portal["number"]])
+    fake.case("Customers can pay from the report", later=.95, features=[portal["number"]])
+    fake.case("Amounts show two decimals", replaces=[euros], features=[report["number"], portal["number"]])
+    submit("Next: two decisions from me. Reports always go out on the first of the month. Paying from the report itself, that's for a later version.",
            {"body": "Reports go out on the first of the month\n\nCustomers plan their payments around it.",
             "words": "Reports always go out on the first of the month"},
-           {"body": "Every report starts with the summary", "words": "every report opens on the summary"}, new=True)
+           {"body": "Customers can pay from the report", "words": "Paying from the report itself, that's for a later version"}, new=True)
     numbers = h.sql("SELECT string_agg(outcome,',' ORDER BY created_at) FROM (SELECT * FROM decision_submissions "
                     "ORDER BY created_at DESC LIMIT 2) s")
     assert numbers == "asked,asked", numbers
-    # Eight kept ones again, then one is noted.
+    # Twelve kept replacements, then one is noted.
     h.sql(f"""INSERT INTO decision_submissions(project_id,login,run_id,body,words,said_in,relation,model,lasting,score,answers,outcome,ended,ended_at,ended_by)
-        SELECT project_id,login,run_id,'Kept '||n,words,said_in,relation,model,lasting,score,answers,outcome,'accepted',clock_timestamp(),login
-        FROM (SELECT * FROM decision_submissions ORDER BY created_at DESC LIMIT 1) s, generate_series(1,8) n""")
+        SELECT project_id,login,run_id,'Kept '||n,words,said_in,'replaces',model,lasting,score,answers,outcome,'accepted',clock_timestamp(),login
+        FROM (SELECT * FROM decision_submissions ORDER BY created_at DESC LIMIT 1) s, generate_series(1,12) n""")
     row = submit("Also, amounts always show two decimals.",
                  {"body": "Amounts show two decimals", "words": "amounts always show two decimals"})
     assert row["answers"][0][1].startswith("Noted"), row["answers"]
-    data = dict(project=pid, conversation=row["conversation_id"], noted=number(row["answers"][0][1]))
+    data = dict(project=pid, conversation=row["conversation_id"], noted=number(row["answers"][0][1]),
+                weekly=weekly, paper=paper, euros=euros, portal=portal["number"], report=report["number"], archive=archive["number"])
     subprocess.run(["node", "tests/decision_learning.mjs", str(h.port), json.dumps(data)], check=True, timeout=240)

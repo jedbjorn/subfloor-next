@@ -5,7 +5,7 @@ import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
-import type { DecisionSubmission, RecordWrite } from './records'
+import type { DecisionFiling, DecisionSubmission, RecordWrite } from './records'
 import type { Options } from './converter/options'
 import type { LaunchProposal } from './launchOptions'
 
@@ -458,8 +458,10 @@ export interface Run extends WorkRefs {
   outputs: Output[]
 }
 
-export interface Decision extends ItemRef {
-  previous: ItemRef | null
+export interface Decision extends ItemRef, DecisionFiling {
+  replaces: ItemRef[]
+  features: ItemRef[]
+  later: boolean
   body: string
   created_at: string
   author: string

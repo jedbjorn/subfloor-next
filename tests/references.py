@@ -96,7 +96,7 @@ def exercise(h, project, fresh):
     cid = prompt["conversation_id"]
     proposal = api(decisions, {"body": "Use cents", "supersedes": first["id"]}, remote=user)
     pending, = [v for v in active() if v["id"] == proposal["id"]]
-    assert pending["previous"] == summary(first) and pending["number"] == 2
+    assert pending["replaces"] == [summary(first)] and pending["number"] == 2
     resumed = turn(conversation_id=cid)
     assert resumed["context_stats"]["resumed"]
     assert all(term not in resumed["answer"] for term in ("Use cents", "Keep fractions", "Subfloor. Role"))

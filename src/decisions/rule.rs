@@ -26,7 +26,7 @@ pub(super) enum Outcome {
 /// without asking and left alone is not here: silence is not approval.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum End {
-    /// They accepted it as it was, or only filed it under another stream.
+    /// They accepted it as it was, or only changed how it is filed.
     Kept,
     /// They wanted other words, or another admin accepted it.
     Other,
@@ -40,8 +40,17 @@ pub(super) struct Past {
     pub score: f64,
     /// How sure Jev was that it was a lasting decision at all.
     pub lasting: f64,
+    /// It replaced a decision on record, one or several.
     pub replaces: bool,
     pub end: End,
+}
+
+/// How sure Jev was of a whole submission: that it is a lasting decision, that
+/// it is what they said, and of every decision on record that it is replaced
+/// or left standing. The least sure of those counts, so one shaky replacement
+/// among several makes all of it ask.
+pub(super) fn sure(lasting: f64, faithful: f64, relations: &[f64]) -> f64 {
+    lasting * faithful * relations.iter().copied().fold(1.0, f64::min)
 }
 
 /// `past` is newest ending first, scored by the same model.
@@ -137,6 +146,26 @@ mod tests {
         assert_eq!(replace(&[one; ADD]), Outcome::Ask);
         assert_eq!(replace(&vec![one; REPLACE]), Outcome::Note);
         const { assert!(REPLACE > ADD) }
+    }
+
+    #[test]
+    fn one_shaky_replacement_among_several_makes_it_ask() {
+        assert_eq!(sure(0.9, 1.0, &[]), 0.9);
+        assert_eq!(sure(1.0, 0.9, &[0.95, 0.9, 1.0]), 0.81);
+        let one = Past {
+            replaces: true,
+            ..past(0.9, End::Kept)
+        };
+        let earned = vec![one; REPLACE];
+        let several =
+            |relations: &[f64], past: &[Past]| outcome(sure(1.0, 1.0, relations), 1.0, true, past);
+        assert_eq!(several(&[0.95, 0.93], &earned), Outcome::Note);
+        assert_eq!(several(&[0.95, 0.93], &earned[1..]), Outcome::Ask);
+        assert_eq!(several(&[0.95, 0.55], &earned), Outcome::Ask);
+        assert_eq!(
+            several(&[0.95, 0.93], &[past(0.9, End::Kept); 40]),
+            Outcome::Ask
+        );
     }
 
     #[test]

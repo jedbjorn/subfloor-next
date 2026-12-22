@@ -167,7 +167,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
-            "status":{"type":"string","description":"Filter: a roadmap status; active, proposed, superseded or obsolete for decisions; open or resolved for flags; current, frozen, retired, spec or doc for documents."},
+            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open or resolved for flags; current, frozen, retired, spec or doc for documents."},
             "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
         },"additionalProperties":false}),
     }];

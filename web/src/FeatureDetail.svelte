@@ -224,10 +224,11 @@
                 <button class="link item" onclick={() => ws.navigate({ tab: 'Decisions', decision: id })}>
                   {reference(decision, 'Decision')}
                 </button>
+                {#if decision.later}<div class="small"><Status state="waiting" label="Later" size="dense" written/></div>{/if}
                 {const text = $derived(rulingText(decision))}
                 {#if text}<Markdown {text}/>{/if}
               {:else if ref}
-                <p class="small">{reference(ref, 'Decision')}</p>
+                <p class="small">{reference(ref, 'Decision')}{ref.later ? ' · Later' : ''}</p>
               {:else}<p class="dim small">This decision is no longer active.</p>{/if}
             {/each}
           </section>
@@ -247,9 +248,6 @@
   .feature :global(dialog) { width: min(660px,94vw) }
   .fields { overflow-wrap: anywhere }
   .alert { margin-bottom: 12px }
-  .choices { max-height: 150px; overflow: auto; margin: 8px 0 }
-  .choices :global(.checkbox small) { display: block; white-space: pre-wrap }
-  .choices :global(.checkbox) { padding: 5px 0; font-weight: 400; color: var(--soft) }
   summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--soft) }
   h2 { margin: 9px 0; font-size: 20px }
   section { border-top: 1px solid var(--line); padding-top: 14px; font-size: 13px }

@@ -255,13 +255,15 @@ pub async fn state(
     let cid = selected.or_else(|| rows.first().map(|r| r.0));
     let threads: Vec<_> = rows.into_iter().map(|r| r.1).collect();
     let decisions = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(d)||jsonb_build_object('number',n.number,'title',decision_title(d.body),
+        "SELECT to_jsonb(d)-'later_changed'||jsonb_build_object('number',n.number,'title',decision_title(d.body),
              'imported',EXISTS(SELECT FROM legacy_items l JOIN legacy_imports i ON i.id=l.import_id
                  WHERE l.kind='decision' AND l.id=d.id AND i.undone_at IS NULL),
-             'previous',(SELECT jsonb_build_object('id',p.id,'number',pn.number,'title',decision_title(p.body))
-                 FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
-                 WHERE p.id=d.supersedes AND p.project_id=d.project_id))
-             ||jsonb_strip_nulls(jsonb_build_object('submission',decision_submission_item(d.id,$2)-'body'))
+             'replaces',coalesce(CASE WHEN d.supersedes IS NOT NULL THEN decision_replaces_refs(d.id) END,'[]'),
+             -- Most have no links: up to 500 of these are read on every change.
+             'features',coalesce(CASE WHEN d.supersedes IS NOT NULL OR EXISTS(SELECT FROM feature_decisions WHERE decision_id=d.id)
+                 OR EXISTS(SELECT FROM decision_links WHERE decision_id=d.id) THEN decision_feature_refs(d.id) END,'[]'))
+             ||jsonb_strip_nulls(jsonb_build_object('submission',
+                 decision_submission_item(d.id,$2)-ARRAY['body','replaces','features','later']))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
@@ -1218,6 +1220,12 @@ pub(crate) async fn publish(
     login: &str,
     ended: crate::decisions::Published,
 ) -> Api<()> {
+    // Read while it is a proposal: the links it brings, and those of the
+    // decisions it replaces.
+    let links: Vec<Uuid> = sqlx::query_scalar("SELECT feature_id FROM decision_features($1)")
+        .bind(id)
+        .fetch_all(&mut **tx)
+        .await?;
     let parent = sqlx::query_scalar::<_, Option<Uuid>>(
         "UPDATE decisions SET status='active',accepted_by=$3
          WHERE id=$1 AND project_id=$2 AND status='proposed' RETURNING supersedes",
@@ -1228,50 +1236,54 @@ pub(crate) async fn publish(
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| conflict("This proposal is no longer pending."))?;
-    let Some(parent) = parent else {
+    let mut change = crate::decisions::Replaced::default();
+    if let Some(parent) = parent {
+        sqlx::query(
+            "UPDATE decisions SET status='superseded'
+             WHERE id=$1 AND project_id=$2 AND status='active' RETURNING id",
+        )
+        .bind(parent)
+        .bind(pid)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or_else(|| conflict("The original decision is no longer active."))?;
+        // The others it replaces, unless one is gone already.
+        change.retired = sqlx::query_scalar(
+            "WITH retired AS (
+                UPDATE decisions SET status='superseded'
+                WHERE id IN (SELECT retires FROM decision_retires WHERE decision_id=$1)
+                  AND project_id=$2 AND status='active' RETURNING id
+             ), kept AS (
+                DELETE FROM decision_retires
+                WHERE decision_id=$1 AND retires NOT IN (SELECT id FROM retired)
+             )
+             SELECT id FROM retired",
+        )
+        .bind(id)
+        .bind(pid)
+        .fetch_all(&mut **tx)
+        .await?;
+        change.retired.push(parent);
+        change.proposals = sqlx::query_scalar(
+            "UPDATE decisions SET status='obsolete'
+             WHERE supersedes=ANY($1) AND project_id=$2 AND status='proposed' RETURNING id",
+        )
+        .bind(&change.retired)
+        .bind(pid)
+        .fetch_all(&mut **tx)
+        .await?;
+        change.links = sqlx::query_as(
+            "SELECT feature_id,decision_id FROM feature_decisions WHERE decision_id=ANY($1)",
+        )
+        .bind(&change.retired)
+        .fetch_all(&mut **tx)
+        .await?;
+    } else {
         crate::legacy::link_accepted(tx, pid, id).await?;
-        return crate::decisions::published(tx, id, login, ended, &[], &[]).await;
-    };
-    sqlx::query(
-        "UPDATE decisions SET status='superseded'
-         WHERE id=$1 AND project_id=$2 AND status='active' RETURNING id",
-    )
-    .bind(parent)
-    .bind(pid)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| conflict("The original decision is no longer active."))?;
-    let proposals: Vec<Uuid> = sqlx::query_scalar(
-        "UPDATE decisions SET status='obsolete'
-         WHERE supersedes=$1 AND project_id=$2 AND status='proposed' RETURNING id",
-    )
-    .bind(parent)
-    .bind(pid)
-    .fetch_all(&mut **tx)
-    .await?;
-    let features: Vec<Uuid> = sqlx::query_scalar(
-        "WITH removed AS (
-            DELETE FROM feature_decisions fd USING features f
-            WHERE fd.feature_id=f.id AND f.project_id=$1 AND fd.decision_id=$2
-            RETURNING fd.feature_id
-         ), linked AS (
-            INSERT INTO feature_decisions(feature_id,decision_id)
-            SELECT feature_id,$3 FROM removed ON CONFLICT DO NOTHING
-         ), changed AS (
-            UPDATE features SET revision=revision+1,updated_at=now()
-            WHERE id IN (SELECT feature_id FROM removed) RETURNING id
-         ), planned AS (
-            UPDATE projects SET plan_revision=plan_revision+1
-            WHERE id=$1 AND EXISTS(SELECT FROM changed)
-         )
-         SELECT feature_id FROM removed",
-    )
-    .bind(pid)
-    .bind(parent)
-    .bind(id)
-    .fetch_all(&mut **tx)
-    .await?;
-    crate::decisions::published(tx, id, login, ended, &features, &proposals).await
+    }
+    let links: Vec<_> = links.into_iter().map(|feature| (feature, id)).collect();
+    crate::decisions::relink(tx, pid, &change.links, &links).await?;
+    crate::decisions::published(tx, id, login, ended, &change).await
 }
 
 pub async fn decide(

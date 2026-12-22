@@ -215,8 +215,8 @@ pub(crate) async fn plan(
         .await?;
     let mut ids = Vec::new();
     let mut decisions = jobs::add_decisions(rows, &mut ids);
-    let more = sqlx::query_as::<_, (Uuid, i32, String)>(
-        "SELECT d.id,n.number,decision_title(d.body) FROM feature_decisions f
+    let more = sqlx::query_as::<_, (Uuid, i32, String, bool)>(
+        "SELECT d.id,n.number,decision_title(d.body),d.later FROM feature_decisions f
          JOIN decisions d ON d.id=f.decision_id JOIN decision_numbers n ON n.decision_id=d.id
          WHERE f.feature_id=$1 AND d.project_id=$2 AND d.status='active' AND NOT d.id=ANY($3)
          ORDER BY n.number",
@@ -226,7 +226,10 @@ pub(crate) async fn plan(
     .bind(&ids)
     .fetch_all(&mut **tx)
     .await?;
-    for (id, number, title) in more {
+    for (id, number, mut title, later) in more {
+        if later {
+            title.push_str(&format!(" ({})", jobs::LATER));
+        }
         decisions.push_str(&crate::planning::scope::pointer("decision", number, &title));
         ids.push(id);
     }

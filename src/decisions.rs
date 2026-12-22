@@ -4,9 +4,11 @@
 //! when the owner turned that on (`jev`), and decides by rule (`rule`): note
 //! it at once with Undo, ask for one tap, or keep it as a hint so a repeat
 //! counts. How each one ended is kept, and is all the rule learns from.
+//! Jev also files it: the stream, the features it governs, every decision it
+//! replaces, and whether it is for later.
 //!
 //! Authority is the app's: only a project admin's submission can become
-//! active, a member's proposes. Accepting, turning down, undoing and moving
+//! active, a member's proposes. Accepting, turning down, undoing and filing
 //! are requests of a signed-in admin. A shell has no way to make one.
 mod jev;
 mod rule;
@@ -48,6 +50,9 @@ const CLOSED: &str =
 const WORDS: usize = 2000;
 /// A repeat of a decision on record is not recorded again from here up.
 const SAME: f64 = 0.8;
+/// How many decisions on record, and how many features, Jev is asked about.
+/// The closest by text come first.
+const OFFERED: i64 = 12;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -55,7 +60,7 @@ pub fn routes() -> Router<App> {
         .route("/api/projects/{id}/decisions/record", get(record))
         .route("/api/decisions/{id}/dismiss", post(dismiss))
         .route("/api/decisions/{id}/undo", post(undo))
-        .route("/api/decisions/{id}/stream", post(file))
+        .route("/api/decisions/{id}/filing", post(file))
 }
 
 // ---------------------------------------------------------------------------
@@ -83,6 +88,7 @@ pub(crate) struct Prepared {
     known: Vec<Numbered>,
     hints: Vec<Hint>,
     streams: Vec<Numbered>,
+    features: Vec<Numbered>,
 }
 
 type Numbered = (Uuid, i32);
@@ -97,16 +103,16 @@ struct Hint {
     said_in: Option<String>,
 }
 
-/// What became of a submission, for the receipt and the shell.
-pub(crate) enum Settled {
-    /// Noted without asking.
-    Noted(Uuid, Option<i32>),
-    /// Waits for the person's tap.
-    Asked(Uuid),
-    /// A member's: waits for an admin.
-    Proposed(Uuid),
-    Same(Uuid),
-    Hint,
+/// What became of a submission, for the receipt and the shell. One kept as
+/// a hint is not a decision and has none of this.
+pub(crate) struct Settled {
+    pub decision: Uuid,
+    /// "noted" without asking; "asked", which waits for the person's tap;
+    /// "proposed" by a member, which waits for an admin; "same" as this one.
+    pub action: &'static str,
+    /// Numbers of the decisions it replaced.
+    pub replaced: Vec<i32>,
+    pub later: bool,
 }
 
 /// Something the person wrote in this chat.
@@ -314,6 +320,7 @@ pub(crate) async fn prepare(app: &App, s: &Submission<'_>) -> Result<Prepared, S
         known: Vec::new(),
         hints: Vec::new(),
         streams: Vec::new(),
+        features: Vec::new(),
     };
     let Some(message) = message.filter(|_| prepared.already.is_none()) else {
         return Ok(prepared);
@@ -331,19 +338,22 @@ pub(crate) async fn prepare(app: &App, s: &Submission<'_>) -> Result<Prepared, S
 
 /// What Jev is shown: the submission with the words around it, the closest
 /// decisions, how this person's most similar submissions ended, what they
-/// said before that was not noted, and the project's streams.
+/// said before that was not noted, and the project's streams and features.
 async fn gather(
     db: &PgPool,
     s: &Submission<'_>,
     message: &Message,
     p: &mut Prepared,
 ) -> sqlx::Result<Material> {
-    const RANK: &str = "ts_rank(to_tsvector('english',body),
-        replace(plainto_tsquery('english',left($1,1000))::text,' & ',' | ')::tsquery) DESC,created_at DESC LIMIT 8";
-    let known = sqlx::query_as::<_, (Uuid, i32, bool, String)>(&format!(
-        "SELECT id,number,status='active',body FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
+    const TERMS: &str =
+        "replace(plainto_tsquery('english',left($1,1000))::text,' & ',' | ')::tsquery";
+    let rank = format!("ts_rank(to_tsvector('english',body),{TERMS}) DESC,created_at DESC LIMIT 8");
+    let known = sqlx::query_as::<_, (Uuid, i32, bool, bool, String)>(&format!(
+        "SELECT id,number,status='active',later,body FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          WHERE d.project_id=$2 AND status IN ('active','proposed') AND id IS DISTINCT FROM $3
-         ORDER BY id IS NOT DISTINCT FROM $4 DESC,{RANK}"
+         ORDER BY id IS NOT DISTINCT FROM $4 DESC,
+            EXISTS(SELECT FROM decision_retires r WHERE r.decision_id=$3 AND r.retires=d.id) DESC,
+            ts_rank(to_tsvector('english',body),{TERMS}) DESC,created_at DESC LIMIT {OFFERED}"
     ))
     .bind(s.body)
     .bind(s.project)
@@ -353,7 +363,7 @@ async fn gather(
     .await?;
     let earlier = sqlx::query_as::<_, (String, Option<String>, String)>(&format!(
         "SELECT body,words,ended FROM decision_submissions
-         WHERE project_id=$2 AND login=$3 AND ended IS NOT NULL AND ended<>'overtaken' ORDER BY {RANK}"
+         WHERE project_id=$2 AND login=$3 AND ended IS NOT NULL AND ended<>'overtaken' ORDER BY {rank}"
     ))
     .bind(s.body)
     .bind(s.project)
@@ -362,7 +372,7 @@ async fn gather(
     .await?;
     let hints = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(&format!(
         "SELECT body,words,said_in FROM decision_submissions
-         WHERE project_id=$2 AND login=$3 AND outcome='hint' ORDER BY {RANK}"
+         WHERE project_id=$2 AND login=$3 AND outcome='hint' ORDER BY {rank}"
     ))
     .bind(s.body)
     .bind(s.project)
@@ -377,7 +387,23 @@ async fn gather(
     .bind(s.project)
     .fetch_all(db)
     .await?;
+    // The feature this chat works on first, then the closest by text.
+    let features = sqlx::query_as::<_, (Uuid, i32, bool, String, String)>(&format!(
+        "WITH own AS (SELECT r.feature_id AS id FROM runs r JOIN runs here ON here.conversation_id=r.conversation_id
+            WHERE here.id=$3 AND r.feature_id IS NOT NULL ORDER BY r.id=here.id DESC,r.created_at DESC LIMIT 1)
+         SELECT f.id,n.number,own.id IS NOT NULL,f.title,f.summary
+         FROM features f JOIN feature_numbers n ON n.feature_id=f.id LEFT JOIN own ON own.id=f.id
+         WHERE f.project_id=$2 AND (f.status<>'retired' OR own.id IS NOT NULL)
+         ORDER BY own.id IS NULL,ts_rank(to_tsvector('english',f.title||' '||f.summary),{TERMS}) DESC,
+            f.updated_at DESC,n.number LIMIT {OFFERED}"
+    ))
+    .bind(s.body)
+    .bind(s.project)
+    .bind(s.run)
+    .fetch_all(db)
+    .await?;
     p.known = known.iter().map(|k| (k.0, k.1)).collect();
+    p.features = features.iter().map(|f| (f.0, f.1)).collect();
     p.streams = streams.iter().map(|s| (s.0, s.1)).collect();
     p.hints = hints
         .iter()
@@ -393,9 +419,10 @@ async fn gather(
         replaces: p.replaces.map(|r| r.1),
         known: known
             .into_iter()
-            .map(|(_, number, active, body)| jev::Known {
+            .map(|(_, number, active, later, body)| jev::Known {
                 number,
                 active,
+                later,
                 body,
             })
             .collect(),
@@ -421,6 +448,15 @@ async fn gather(
                 number,
                 name,
                 purpose,
+            })
+            .collect(),
+        features: features
+            .into_iter()
+            .map(|(_, number, own, title, summary)| jev::Feature {
+                number,
+                own,
+                title,
+                summary,
             })
             .collect(),
     })
@@ -454,41 +490,52 @@ async fn past(tx: &mut Tx<'_>, project: Uuid, login: &str) -> sqlx::Result<Vec<P
         .collect())
 }
 
-/// Write the submission and what it became. The caller adds the receipt and
-/// commits.
+/// Write the submission and what it became; None when it was kept as a hint.
+/// The caller adds the receipt and commits.
 pub(crate) async fn settle(
     tx: &mut Tx<'_>,
     s: &Submission<'_>,
     p: Prepared,
-) -> Result<Settled, crate::ApiError> {
+) -> Result<Option<Settled>, crate::ApiError> {
     let admin = api::decision_admin(tx, s.project, s.login).await?;
-    let on_record = |number: i32| p.known.iter().find(|k| k.1 == number).map(|k| k.0);
-    let mut target = p.replaces.map(|r| r.0);
+    let on_record = |number: i32| p.known.iter().find(|k| k.1 == number).copied();
+    // Every decision it replaces: the one the shell named, then Jev's.
+    let mut replaces: Vec<Numbered> = p.replaces.into_iter().collect();
     let mut same = p.already.map(|a| a.0);
-    let (mut score, mut stream) = (None, None);
+    let (mut score, mut stream, mut later) = (None, None, false);
+    let mut features: Vec<Uuid> = Vec::new();
     let mut outcome = Outcome::Ask;
     if let Ok(j) = &p.judged {
-        let mut related = p.replaces.map(|r| j.replaces(r.1));
-        if target.is_none() {
-            if let Some((number, sure)) = j.same()
-                && sure >= SAME
-            {
-                same = on_record(number);
-            } else if let Some(number) = j.replaced() {
-                target = on_record(number);
-                related = Some(j.replaces(number));
+        for number in j.replaced() {
+            if !replaces.iter().any(|r| r.1 == number) {
+                replaces.extend(on_record(number));
             }
         }
-        // Sure of all of it: a lasting decision, in their sense, related to
-        // the record as filed.
-        let sure = j.lasting * j.faithful * related.unwrap_or_else(|| j.novel());
+        if replaces.is_empty()
+            && let Some((number, sure)) = j.same()
+            && sure >= SAME
+        {
+            same = on_record(number).map(|k| k.0);
+        }
+        // Sure of all of it: a lasting decision, in their sense, and each
+        // decision on record replaced or left standing as filed.
+        let numbers: Vec<i32> = replaces.iter().map(|r| r.1).collect();
+        let sure = rule::sure(j.lasting, j.faithful, &j.relations(&numbers));
         score = Some(sure);
+        later = j.later();
         stream = j
             .stream()
             .and_then(|n| p.streams.iter().find(|s| s.1 == n))
             .map(|s| s.0);
+        let governs = j.features();
+        features = p
+            .features
+            .iter()
+            .filter(|f| governs.contains(&f.1))
+            .map(|f| f.0)
+            .collect();
         let past = past(tx, s.project, s.login).await?;
-        outcome = rule::outcome(sure, j.lasting, target.is_some(), &past);
+        outcome = rule::outcome(sure, j.lasting, !replaces.is_empty(), &past);
         if outcome == Outcome::Hint {
             // Said again in another message, it counts.
             let said_in = p.said.as_ref().map(|s| &s.source);
@@ -512,6 +559,7 @@ pub(crate) async fn settle(
     .fetch_one(&mut **tx)
     .await?;
     let same = same.filter(|_| still);
+    let target = replaces.first().map(|r| r.0);
     if let Some(on) = p.rewords.filter(|r| same != Some(*r)) {
         sqlx::query(
             "UPDATE decisions SET status='obsolete' WHERE id=$1 AND status='proposed' RETURNING id",
@@ -528,12 +576,20 @@ pub(crate) async fn settle(
         }
         _ => None,
     };
-    if let (Some(id), Some(stream)) = (recorded, stream) {
-        sqlx::query("UPDATE decisions SET stream_id=$2 WHERE id=$1")
-            .bind(id)
-            .bind(stream)
-            .execute(&mut **tx)
-            .await?;
+    if let Some(id) = recorded {
+        let others: Vec<Uuid> = replaces.iter().skip(1).map(|r| r.0).collect();
+        sqlx::query(
+            "WITH filed AS (UPDATE decisions SET stream_id=$2,later=$3 WHERE id=$1),
+             linked AS (INSERT INTO decision_links(decision_id,feature_id) SELECT $1,unnest($4::uuid[]))
+             INSERT INTO decision_retires(decision_id,retires) SELECT $1,unnest($5::uuid[])",
+        )
+        .bind(id)
+        .bind(stream)
+        .bind(later)
+        .bind(&features)
+        .bind(&others)
+        .execute(&mut **tx)
+        .await?;
     }
     let judged = p.judged.as_ref();
     sqlx::query(
@@ -568,25 +624,69 @@ pub(crate) async fn settle(
     })
     .execute(&mut **tx)
     .await?;
-    Ok(match (same, recorded, outcome) {
-        (Some(id), ..) => Settled::Same(id),
-        (None, Some(id), Outcome::Note) => {
-            api::publish(tx, s.project, id, s.login, Published::Noted).await?;
-            let replaced = match target {
-                Some(target) => {
-                    sqlx::query_scalar("SELECT number FROM decision_numbers WHERE decision_id=$1")
-                        .bind(target)
-                        .fetch_optional(&mut **tx)
-                        .await?
-                }
-                None => None,
-            };
-            Settled::Noted(id, replaced)
+    if let (Some(id), Some(old)) = (recorded, p.rewords) {
+        keep_filing(tx, id, old, p.judged.is_ok()).await?;
+    }
+    let Some(decision) = same.or(recorded) else {
+        return Ok(None);
+    };
+    let action = match (same, outcome) {
+        (Some(_), _) => "same",
+        (None, Outcome::Note) => {
+            api::publish(tx, s.project, decision, s.login, Published::Noted).await?;
+            "noted"
         }
-        (None, Some(id), _) if admin => Settled::Asked(id),
-        (None, Some(id), _) => Settled::Proposed(id),
-        (None, None, _) => Settled::Hint,
-    })
+        _ if admin => "asked",
+        _ => "proposed",
+    };
+    let (later, replaced) = sqlx::query_as(
+        "SELECT later,ARRAY(SELECT n.number FROM decision_replaces r JOIN decision_numbers n ON n.decision_id=r.replaces
+            WHERE r.decision_id=d.id ORDER BY n.number) FROM decisions d WHERE id=$1",
+    )
+    .bind(decision)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(Some(Settled {
+        decision,
+        action,
+        replaced,
+        later,
+    }))
+}
+
+/// Other words for one that waits: what the person changed in its filing
+/// stays, and all of it when there is no answer to file the new one by.
+async fn keep_filing(tx: &mut Tx<'_>, id: Uuid, old: Uuid, judged: bool) -> sqlx::Result<()> {
+    let keep: bool = sqlx::query_scalar(
+        "UPDATE decisions d SET stream_id=o.stream_id,later=o.later FROM decisions o
+            JOIN decision_submissions s ON s.decision_id=o.id
+         WHERE d.id=$1 AND o.id=$2 AND (s.refiled OR NOT $3) RETURNING true",
+    )
+    .bind(id)
+    .bind(old)
+    .bind(judged)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(false);
+    if !keep {
+        return Ok(());
+    }
+    sqlx::query(
+        "WITH gone AS (DELETE FROM decision_links WHERE decision_id=$1 AND feature_id NOT IN
+                (SELECT feature_id FROM decision_links WHERE decision_id=$2)),
+         links AS (INSERT INTO decision_links SELECT $1,feature_id,linked FROM decision_links WHERE decision_id=$2
+                ON CONFLICT (decision_id,feature_id) DO UPDATE SET linked=excluded.linked),
+         retires AS (INSERT INTO decision_retires SELECT $1,r.retires FROM decision_retires r JOIN decisions d ON d.id=$1
+                WHERE NOT $3 AND r.decision_id=$2 AND r.retires IS DISTINCT FROM d.supersedes ON CONFLICT DO NOTHING)
+         UPDATE decision_submissions s SET stream_id=d.stream_id,refiled=o.refiled
+         FROM decisions d,decision_submissions o WHERE d.id=$1 AND s.decision_id=$1 AND o.decision_id=$2",
+    )
+    .bind(id)
+    .bind(old)
+    .bind(judged)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -602,13 +702,54 @@ pub(crate) enum Published {
 
 /// What publishing a decision changed elsewhere, to put back on Undo.
 #[derive(Serialize, Deserialize, Default)]
-struct Before {
-    /// Features linked to the decision it replaced.
-    #[serde(default)]
+#[serde(default)]
+pub(crate) struct Replaced {
+    /// Every decision it replaced.
+    pub retired: Vec<Uuid>,
+    /// Their links, each a feature and the decision.
+    pub links: Vec<(Uuid, Uuid)>,
+    /// Proposals to replace one of them, set aside.
+    pub proposals: Vec<Uuid>,
+    /// As noted before one could replace several: features linked to the one
+    /// it replaced.
+    #[serde(skip_serializing)]
     features: Vec<Uuid>,
-    /// Proposals to replace the same one, set aside.
-    #[serde(default)]
-    proposals: Vec<Uuid>,
+}
+
+/// Take links between features and decisions off the plan and add others.
+/// Each feature that changed and the plan get a new revision, so an editor
+/// that is open on them notices.
+pub(crate) async fn relink(
+    tx: &mut Tx<'_>,
+    project: Uuid,
+    off: &[(Uuid, Uuid)],
+    on: &[(Uuid, Uuid)],
+) -> sqlx::Result<()> {
+    let split = |links: &[(Uuid, Uuid)]| links.iter().copied().unzip::<_, _, Vec<_>, Vec<_>>();
+    let ((off, from), (on, to)) = (split(off), split(on));
+    sqlx::query(
+        "WITH removed AS (
+            DELETE FROM feature_decisions fd USING unnest($2::uuid[],$3::uuid[]) l(feature,decision)
+            WHERE fd.feature_id=l.feature AND fd.decision_id=l.decision RETURNING fd.feature_id
+         ), added AS (
+            INSERT INTO feature_decisions(feature_id,decision_id)
+            SELECT f.id,l.decision FROM unnest($4::uuid[],$5::uuid[]) l(feature,decision)
+            JOIN features f ON f.id=l.feature AND f.project_id=$1
+            ON CONFLICT DO NOTHING RETURNING feature_id
+         ), changed AS (
+            UPDATE features SET revision=revision+1,updated_at=now()
+            WHERE id IN (SELECT feature_id FROM removed UNION SELECT feature_id FROM added) RETURNING id
+         )
+         UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1 AND EXISTS(SELECT FROM changed)",
+    )
+    .bind(project)
+    .bind(off)
+    .bind(from)
+    .bind(on)
+    .bind(to)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn end(tx: &mut Tx<'_>, decision: Uuid, ended: &str, login: &str) -> sqlx::Result<()> {
@@ -630,25 +771,20 @@ pub(crate) async fn published(
     id: Uuid,
     login: &str,
     how: Published,
-    features: &[Uuid],
-    proposals: &[Uuid],
+    change: &Replaced,
 ) -> Api<()> {
-    let before = Before {
-        features: features.to_vec(),
-        proposals: proposals.to_vec(),
-    };
     sqlx::query(
         "UPDATE decision_submissions s SET undo=$4,ended_by=$3,ended_at=clock_timestamp(),
-            ended=CASE WHEN $2 THEN 'noted' WHEN s.stream_id IS DISTINCT FROM d.stream_id THEN 'moved' ELSE 'accepted' END
-         FROM decisions d WHERE d.id=$1 AND s.decision_id=$1",
+            ended=CASE WHEN $2 THEN 'noted' WHEN s.refiled THEN 'moved' ELSE 'accepted' END
+         WHERE s.decision_id=$1",
     )
     .bind(id)
     .bind(how == Published::Noted)
     .bind(login)
-    .bind(Db(before))
+    .bind(Db(change))
     .execute(&mut **tx)
     .await?;
-    for other in proposals {
+    for other in &change.proposals {
         end(tx, *other, "overtaken", login).await?;
     }
     Ok(())
@@ -693,8 +829,9 @@ async fn dismiss(
     api::decision_receipt(&app, tx, id).await
 }
 
-/// Undo a decision that was noted without asking. What it replaced is in
-/// force again, with its feature links and the proposals it set aside.
+/// Undo a decision that was noted without asking. Everything it replaced is
+/// in force again, with its links and the proposals it set aside, and its own
+/// links are gone.
 async fn undo(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
@@ -702,7 +839,7 @@ async fn undo(
 ) -> Api {
     let mut tx = app.db.begin().await?;
     let project = administer(&mut tx, id, &login).await?;
-    let (parent, before) = sqlx::query_as::<_, (Option<Uuid>, Option<Db<Before>>)>(
+    let (parent, before) = sqlx::query_as::<_, (Option<Uuid>, Option<Db<Replaced>>)>(
         "UPDATE decisions d SET status='obsolete' FROM decision_submissions s
          WHERE d.id=$1 AND s.decision_id=d.id AND s.outcome='noted' AND d.status='active'
          RETURNING d.supersedes,s.undo",
@@ -711,90 +848,149 @@ async fn undo(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| conflict("This decision can no longer be undone."))?;
-    let before = before.map(|b| b.0).unwrap_or_default();
-    if let Some(parent) = parent {
-        sqlx::query("UPDATE decisions SET status='active' WHERE id=$1 AND status='superseded'")
-            .bind(parent)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
-            "WITH back AS (UPDATE decisions SET status='proposed'
-                WHERE id=ANY($1) AND status='obsolete' RETURNING id)
-             UPDATE decision_submissions SET ended=NULL,ended_at=NULL,ended_by=NULL
-             WHERE decision_id IN (SELECT id FROM back) AND ended='overtaken'",
-        )
-        .bind(&before.proposals)
-        .execute(&mut *tx)
-        .await?;
+    let mut before = before.map(|b| b.0).unwrap_or_default();
+    if let Some(parent) = parent
+        && before.retired.is_empty()
+    {
+        before.retired.push(parent);
+        before.links = before.features.iter().map(|f| (*f, parent)).collect();
     }
-    // Proposals to replace this one now replace what it replaced, or nothing.
-    sqlx::query("UPDATE decisions SET supersedes=$2 WHERE supersedes=$1 AND status='proposed'")
-        .bind(id)
-        .bind(parent)
+    sqlx::query("UPDATE decisions SET status='active' WHERE id=ANY($1) AND status='superseded'")
+        .bind(&before.retired)
         .execute(&mut *tx)
         .await?;
     sqlx::query(
-        "WITH removed AS (DELETE FROM feature_decisions WHERE decision_id=$2 RETURNING feature_id),
-         linked AS (
-            INSERT INTO feature_decisions(feature_id,decision_id)
-            SELECT feature_id,$3::uuid FROM removed WHERE $3::uuid IS NOT NULL AND feature_id=ANY($4)
-            ON CONFLICT DO NOTHING),
-         changed AS (UPDATE features SET revision=revision+1,updated_at=now()
-            WHERE id IN (SELECT feature_id FROM removed) RETURNING id)
-         UPDATE projects SET plan_revision=plan_revision+1 WHERE id=$1 AND EXISTS(SELECT FROM changed)",
+        "WITH back AS (UPDATE decisions SET status='proposed'
+            WHERE id=ANY($1) AND status='obsolete' RETURNING id)
+         UPDATE decision_submissions SET ended=NULL,ended_at=NULL,ended_by=NULL
+         WHERE decision_id IN (SELECT id FROM back) AND ended='overtaken'",
     )
-    .bind(project)
-    .bind(id)
-    .bind(parent)
-    .bind(&before.features)
+    .bind(&before.proposals)
     .execute(&mut *tx)
     .await?;
+    // Proposals to replace this one now replace what it replaced, or nothing.
+    sqlx::query(
+        "WITH heirs AS (UPDATE decisions SET supersedes=$2 WHERE supersedes=$1 AND status='proposed' RETURNING id),
+         beside AS (DELETE FROM decision_retires r USING decisions d
+            WHERE r.retires=$1 AND d.id=r.decision_id AND d.status='proposed' RETURNING r.decision_id)
+         INSERT INTO decision_retires(decision_id,retires)
+         SELECT id,old FROM heirs,unnest($3::uuid[]) old WHERE old IS DISTINCT FROM $2
+         UNION SELECT decision_id,old FROM beside,unnest($3::uuid[]) old
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(parent)
+    .bind(&before.retired)
+    .execute(&mut *tx)
+    .await?;
+    let links = sqlx::query_as::<_, (Uuid, Uuid)>(
+        "SELECT feature_id,decision_id FROM feature_decisions WHERE decision_id=$1",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    relink(&mut tx, project, &links, &before.links).await?;
     end(&mut tx, id, "undone", &login).await?;
     api::decision_receipt(&app, tx, id).await
 }
 
+/// How a decision is filed. What is left out stays as it is.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
-    stream_id: Option<Uuid>,
+struct Filing {
+    /// Null for no stream.
+    #[serde(default, deserialize_with = "given")]
+    stream_id: Option<Option<Uuid>>,
+    /// Every feature it is linked to.
+    features: Option<Vec<Uuid>>,
+    later: Option<bool>,
 }
 
-/// File a decision under another stream, or none.
+/// Null is an answer; only a field that is not there is none.
+fn given<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<Uuid>>, D::Error> {
+    Option::deserialize(value).map(Some)
+}
+
+/// Change a decision's stream, its feature links or its later mark.
 async fn file(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
     Path(id): Path<Uuid>,
-    Json(to): Json<File>,
+    Json(to): Json<Filing>,
 ) -> Api {
     let mut tx = app.db.begin().await?;
     let project = administer(&mut tx, id, &login).await?;
-    if let Some(stream) = to.stream_id
-        && !sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM streams WHERE id=$1 AND project_id=$2)",
-        )
-        .bind(stream)
-        .bind(project)
-        .fetch_one(&mut *tx)
-        .await?
-    {
+    let known: bool = sqlx::query_scalar(
+        "SELECT ($2::uuid IS NULL OR EXISTS(SELECT FROM streams WHERE id=$2 AND project_id=$1))
+            AND NOT EXISTS(SELECT FROM unnest($3::uuid[]) l(id) WHERE NOT EXISTS(
+                SELECT FROM features f WHERE f.id=l.id AND f.project_id=$1))",
+    )
+    .bind(project)
+    .bind(to.stream_id.flatten())
+    .bind(&to.features)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !known {
         return Err(missing());
     }
-    sqlx::query("UPDATE decisions SET stream_id=$2 WHERE id=$1 AND status IN ('active','proposed') RETURNING id")
+    let (active, stream, later, linked) =
+        sqlx::query_as::<_, (bool, Option<Uuid>, bool, Vec<Uuid>)>(
+            "SELECT status='active',stream_id,later,ARRAY(SELECT feature_id FROM decision_features(d.id))
+             FROM decisions d WHERE id=$1 AND status IN ('active','proposed')",
+        )
         .bind(id)
-        .bind(to.stream_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| conflict("This decision is no longer active."))?;
-    // Moving one that is in force keeps it: the person saw it and filed it.
+    let (new_stream, new_later) = (to.stream_id.unwrap_or(stream), to.later.unwrap_or(later));
+    let links = to.features.unwrap_or_else(|| linked.clone());
+    let less = |all: &[Uuid], without: &[Uuid]| -> Vec<(Uuid, Uuid)> {
+        all.iter()
+            .filter(|f| !without.contains(f))
+            .map(|f| (*f, id))
+            .collect()
+    };
+    let (off, on) = (less(&linked, &links), less(&links, &linked));
     sqlx::query(
-        "UPDATE decision_submissions SET ended='moved',ended_by=$2,ended_at=clock_timestamp()
-         WHERE decision_id=$1 AND ended IN ('accepted','noted') AND stream_id IS DISTINCT FROM $3",
+        "UPDATE decisions SET stream_id=$2,later=$3,
+            later_changed=CASE WHEN later<>$3 AND status='active' THEN clock_timestamp() ELSE later_changed END
+         WHERE id=$1",
     )
     .bind(id)
-    .bind(&login)
-    .bind(to.stream_id)
+    .bind(new_stream)
+    .bind(new_later)
     .execute(&mut *tx)
     .await?;
+    if active {
+        relink(&mut tx, project, &off, &on).await?;
+    } else {
+        for (links, linked) in [(&off, false), (&on, true)] {
+            sqlx::query(
+                "INSERT INTO decision_links(decision_id,feature_id,linked) SELECT DISTINCT $1::uuid,f,$3 FROM unnest($2::uuid[]) f
+                 ON CONFLICT (decision_id,feature_id) DO UPDATE SET linked=excluded.linked",
+            )
+            .bind(id)
+            .bind(links.iter().map(|l| l.0).collect::<Vec<_>>())
+            .bind(linked)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    // Filing one that is in force keeps it: the person saw it and filed it.
+    if (new_stream, new_later) != (stream, later) || !off.is_empty() || !on.is_empty() {
+        sqlx::query("UPDATE decision_submissions SET refiled=true WHERE decision_id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE decision_submissions SET ended='moved',ended_by=$2,ended_at=clock_timestamp()
+             WHERE decision_id=$1 AND ended IN ('accepted','noted')",
+        )
+        .bind(id)
+        .bind(&login)
+        .execute(&mut *tx)
+        .await?;
+    }
     api::decision_receipt(&app, tx, id).await
 }
 
