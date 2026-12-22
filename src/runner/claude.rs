@@ -34,13 +34,14 @@ pub(super) const POSTURE: &str =
     "Claude did not confirm the requested directory and tool permissions.";
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    super::confine::check().await?;
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
     }
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
     let cli = || {
-        let mut cmd = process::provider(
+        let mut cmd = process::harness(
             &job.claude,
             cwd,
             "CLAUDE_CONFIG_DIR",

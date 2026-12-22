@@ -21,7 +21,7 @@ mod inspection;
 mod research;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
-    process::provider(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
+    process::harness(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
@@ -92,6 +92,7 @@ fn posture(config: &Value, delegation: bool) -> Result<()> {
 }
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    super::confine::check().await?;
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
     }
