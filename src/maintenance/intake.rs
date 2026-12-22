@@ -21,6 +21,16 @@ pub(super) async fn scan(
     let _slot = READS
         .try_acquire()
         .map_err(|_| conflict("Two projects are syncing. Try again shortly."))?;
+    read(app, project, repository, revision, expected).await
+}
+
+async fn read(
+    app: &App,
+    project: Uuid,
+    repository: &str,
+    revision: i64,
+    expected: Option<Expected<'_>>,
+) -> Api<Scan> {
     let repo = Repository {
         db: &app.db,
         project,
@@ -211,7 +221,10 @@ pub(crate) async fn recheck(app: &App, run: Uuid) -> Result<Option<Verified>> {
         );
         Some(verified)
     } else {
-        let scan = scan(
+        // Several maintenance turns can run at once. A turn waits for a read
+        // slot here instead of failing; an operator's sync still fails fast.
+        let _slot = READS.acquire().await?;
+        let scan = read(
             app,
             p.project_id,
             &p.repository,

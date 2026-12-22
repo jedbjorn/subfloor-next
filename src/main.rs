@@ -383,10 +383,16 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("release") {
         std::process::exit(server_update::release::main(&args[1..]));
     }
-    daemon()
+    // Several turns run at once, and a step that consults a helper nests a
+    // second harness run inside its own; 8 MiB leaves room for both.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_stack_size(8 << 20)
+        .enable_all()
+        .build()?
+        .block_on(daemon())
 }
 
-#[tokio::main(worker_threads = 4)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
     // Before anything can replace the executable on disk.
