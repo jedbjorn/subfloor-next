@@ -194,8 +194,23 @@ class Workspace {
   private request?: AbortController
   private transient = false
   private queued?: 'activity' | 'refresh'
+  private last = 0
+  private later?: ReturnType<typeof setTimeout>
   private planKey = ''
   private previousViews = new Map<string, Location>()
+
+  // Agents save in bursts, and every open screen hears each save. The first
+  // one shows at once, the rest together a second later.
+  private heard() {
+    if (this.later) return
+    const wait = this.last + 1000 - performance.now()
+    if (this.last && wait > 0) {
+      this.later = setTimeout(() => { this.later = undefined; this.heard() }, wait)
+    } else {
+      this.last = performance.now()
+      this.changed()
+    }
+  }
 
   // Progress notifications can arrive faster than a phone can fetch state.
   // Full reads always supersede transient text, even when it is in flight.
@@ -503,6 +518,8 @@ class Workspace {
     let delay = 1000
     const disconnect = () => {
       clearTimeout(retry)
+      clearTimeout(this.later)
+      this.later = undefined
       socket.onopen = socket.onmessage = socket.onclose = null
       socket.close()
       this.listening = false
@@ -517,7 +534,8 @@ class Workspace {
         this.changed()
       }
       socket.onmessage = ({ data }) => {
-        if (data === 'refresh' || data === 'activity') this.changed(data)
+        if (data === 'refresh') this.heard()
+        if (data === 'activity') this.changed(data)
         // A read already in flight can predate a membership change.
         if (data === 'revalidate' || data === 'access-changed') {
           this.stale = true

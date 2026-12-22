@@ -96,4 +96,23 @@ export async function contextIntegrity(browser, page, url, fixture) {
     assert(!plan.features.find(f => f.id === feature).decisions.includes(winner))
   } finally { await second.close() }
   console.log('✓ Two browser tabs observe replacement, obsolete proposal removal, stale editor rejection and live feature refresh')
+
+  // One person's agents can save in bursts. An open screen shows the end of
+  // it without reloading for every save.
+  await page.goto(url + '/?tab=flags&project=' + project)
+  const raise = async title => {
+    const saved = await page.request.post(url + '/api/projects/' + project + '/flags', { data: { title, body: '' } })
+    assert(saved.ok(), await saved.text())
+  }
+  await raise('Burst 0')
+  await page.getByText('Burst 0', { exact: false }).first().waitFor()
+  await page.waitForTimeout(1500)
+  let reads = 0
+  page.on('request', req => { if (req.url().includes('/api/state')) reads++ })
+  const started = Date.now()
+  for (let n = 1; n <= 30; n++) await raise('Burst ' + n)
+  const burst = Date.now() - started
+  await page.getByText('Burst 30', { exact: false }).first().waitFor()
+  assert(reads <= 3 + burst / 1000, `${reads} reads for 30 saves in ${burst} ms`)
+  console.log(`✓ 30 saves in ${burst} ms reach an open screen in ${reads} reads`)
 }
