@@ -100,6 +100,9 @@ def exercise(h, project, fresh):
     def conversation():
         return request("state?conversation=" + held["conversation_id"], remote=h.USER)["runs"][-1]
 
+    # These counts read work queued behind one running turn, so the server
+    # runs one turn at a time here.
+    request("server/turns", {"turns": 1})
     held = request(url + "/runs", {"kind": "build", "prompt": "Long running private-title"}, remote=h.USER)
     until(conversation, lambda row: row["input_open"])
     private = request(url + "/runs", {"kind": "build", "prompt": "private-queued"}, remote=h.USER)
@@ -111,6 +114,7 @@ def exercise(h, project, fresh):
     assert not any(word in json.dumps(fleet) for word in
                    (h.USER, "private-", "other-only", "calculator.py", held["id"], private["conversation_id"],
                     "model", "worktree", "prompt", project["path"]))
+    until(lambda: sql(f"SELECT held FROM runs WHERE id='{waiting['id']}'"), lambda held: held == "Waiting for a free turn")
     before = machine(remote)
     assert counts(before) == (1, 3, 0)
     assert {row["id"]: counts(row) for row in before["projects"]} == {pid: (1, 2, 0), other: (0, 1, 0)}
@@ -174,6 +178,9 @@ def exercise(h, project, fresh):
     with ThreadPoolExecutor(4) as readers:
         for snap in readers.map(machine, [remote] * 12):
             assert counts(snap) == (1, 1, 0) and snap["paused"]
+    # Back to the full cap: the sprint, ADM and Ask run beside each other
+    # once the held turn finishes.
+    request("server/turns", {"turns": None})
     request(f"runs/{held['id']}/steer", h.update("finish now"), remote=h.USER)
     assert until(conversation, lambda row: row["status"] != "running")["status"] == "verified"
     assert h.wait_for(accepted, "verified")["delivery"]["stage"] == "approved"
@@ -198,7 +205,9 @@ def exercise(h, project, fresh):
     assert h.wait_for(launched, "verified")["machine_id"] == remote
     print("✓ Assigned machine after detach, cancellation, Ask, ADM, verified work, reboot and resume", flush=True)
 
-    # Keep one detached assignment visible until it leaves the queue.
+    # Keep one detached assignment visible until it leaves the queue. This
+    # and the scenarios below queue behind one held turn: one turn at a time.
+    request("server/turns", {"turns": 1})
     hold = cli("run", pid, "ask", "Long running")
     h.await_input(hold)
     waiting = cli("run", pid, "build", "queued before switching")
@@ -268,8 +277,8 @@ def follow_ups(h, url, local, machine):
     task = request(url + "/jobs", {"request_key": str(uuid.uuid4()), "argv": ["sleep", "20"],
                                   "label": "unrelated job", "timeout": 25})
     assert counts(machine(local)) == (0, 0, 0)
-    # Hold the only agent worker while the jobs finish. The next queued Ask
-    # then lets us observe the actual continuation moving into the turn queue.
+    # Hold the only turn while the jobs finish. The queued Ask runs before
+    # the continuation, which is background work.
     parent = turn("build", "queue background two commands", wake_on_jobs=True)
     first = turn("ask", "Long running until jobs finish")
     second = turn("ask", "Long running until child visible")
@@ -281,7 +290,13 @@ def follow_ups(h, url, local, machine):
     request(f"jobs/{task['id']}/kill", {})
     until(lambda: progress(parent)[0]["jobs"], lambda jobs: all(
         j["state"] in ("failed", "succeeded") for j in jobs))
-    assert counts(machine(local)) == (0, 0, 1)
+    # The continuation joins the queue as soon as its jobs finish, and waits
+    # with a reason while the Ask holds the only turn.
+    until(lambda: progress(parent)[-1], lambda child: child.get("job_parent") == parent["id"])
+    child = progress(parent)[-1]
+    until(lambda: h.sql(f"SELECT held FROM runs WHERE id='{child['id']}'"),
+          lambda held: held == "Waiting for a free turn")
+    assert counts(machine(local)) == (0, 1, 0)
     request(f"runs/{first['id']}/cancel", {})
     h.await_input(second)
     assert counts(machine(local)) == (0, 1, 0)
@@ -300,4 +315,5 @@ def follow_ups(h, url, local, machine):
     assert counts(machine(local)) == (0, 0, 0)
     until(lambda: progress(stopped)[0]["job_wake"], lambda value: value == "skipped")
     assert len(progress(stopped)) == 1
+    request("server/turns", {"turns": None})
     print("✓ Local pause, authorized job follow-up through the queue, cancelled and unrelated jobs excluded", flush=True)
