@@ -44,6 +44,7 @@ Every role works from one shared text (`src/posture.md`), in ordinary chats, in 
 - Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
 - Let the person's intent set the depth. Offer the lightest version that does the job and name what it leaves open.
 - Read the project's decisions first. Honor one or openly propose replacing it. When the person is not there to answer, decide from the active decisions, then the superseded and retired ones, and report what was decided. The project's records are the memory.
+- A data boundary sets who can see and use something from here on. It never rewrites, redacts or deletes what already happened, in the project or in the apps it builds. An owner deleting their data, or asking for it, is normal.
 - Check the real thing, not a report about it.
 - Do what was asked and nothing more.
 
