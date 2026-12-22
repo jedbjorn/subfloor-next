@@ -65,7 +65,7 @@ const CONFIG: &str = "/home/agent/.config/opencode/opencode.json";
 const HOME: &str = "/home/agent";
 /// Prompts after refusals, beyond the first, before the run is stopped.
 const MAX_CONTINUE: u32 = 12;
-const MAX_PENDING: usize = 256;
+const MAX_PENDING: usize = 2000;
 const STOPPED: &str = "OpenCode could not complete the research. Check the key and model";
 
 /// The generated research config: the selected provider and model through

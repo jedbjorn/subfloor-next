@@ -687,7 +687,7 @@ impl Requests {
             return Ok(false);
         };
         let fresh = self.ids.insert(id);
-        ensure!(self.ids.len() <= 128, "Too many Claude control requests");
+        ensure!(self.ids.len() <= 2000, "Too many Claude control requests");
         let request = &event["request"];
         if self
             .offer
@@ -842,7 +842,7 @@ fn label(reason: Option<&str>) -> Option<&str> {
 }
 
 /// Most stopped commands put to the person in one turn.
-const MOST_ASKED: usize = 8;
+const MOST_ASKED: usize = 1000;
 
 /// Commands Claude Code's auto-mode reviewer stopped (Approve for me). In
 /// print mode its denial goes to the model, not to a permission prompt, so

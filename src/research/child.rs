@@ -119,6 +119,11 @@ fn clip(s: &str) -> String {
 }
 
 impl Child {
+    /// One for each search and page the run may make.
+    pub(crate) fn turns(&self) -> u64 {
+        u64::from(self.limits.searches) + u64::from(self.limits.fetches)
+    }
+
     /// Native mode: the harness's own web tools, counted by the host.
     pub(crate) fn native(limits: Limits) -> Self {
         Self::with(None, limits)

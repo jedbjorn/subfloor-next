@@ -25,10 +25,11 @@ pub(super) const SERVER: &str = "subfloor";
 pub(super) const UNOFFERED: &str = "Claude Code called a Subfloor tool this chat does not offer.";
 /// `initialize` with the server was refused.
 pub(super) const UNCONNECTED: &str = "Claude Code did not connect the Subfloor tools.";
-/// Model turns for a one-shot DevOps turn that has tools: room for every
-/// call the limits allow and the answer.
-pub(super) const TOOL_TURNS: &str = "40";
-const MAX_MESSAGES: usize = 256;
+/// Model turns for a one-shot DevOps turn that has tools: enough that
+/// time ends a turn, not the count.
+pub(super) const TOOL_TURNS: &str = "200";
+/// Only a broken harness gets here.
+const MAX_MESSAGES: usize = 10_000;
 
 /// The open call: its control request id, JSON-RPC id and pending answer.
 type Open = (Value, Value, Pending);
