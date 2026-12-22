@@ -276,9 +276,10 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
                 )
             } else {
                 format!(
-                    "This is review round {}. While you request changes, DEV repairs and you review again; the operator is asked whether to continue after every {} rounds without approval.",
+                    "This is review round {}. While you request changes, DEV repairs and you review again; the operator is asked whether to continue after {} rounds without approval, then every {} more.",
                     previous.len() + 1,
-                    self.plan.review_rounds
+                    self.plan.review_rounds,
+                    super::escalation::AGAIN_AFTER
                 )
             },
             evidence = self.evidence(job, candidate, round)

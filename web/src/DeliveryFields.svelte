@@ -125,7 +125,7 @@
         <ModelPicker role="REV" bind:selection={choice.reviewer} {sprint} build={!sprint} bind:editing={choice.editingRev}/>
         <Checkbox checked={!!repairs} disabled={choice.drive}
           onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
-        <span class="dim small">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds.` : 'Stops at the first request for changes.'}{choice.drive ? ' Live drive always repairs.' : ''}</span>
+        <span class="dim small">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}{choice.drive ? ' Live drive always repairs.' : ''}</span>
       {:else if wakeOnly}
         <p class="warn small">Turn off job wake to enable independent review.</p>
       {:else if !sprint}

@@ -11,6 +11,8 @@ pub(crate) const REVIEW_ROUNDS: u8 = 5;
 /// cancel and rewrite it.
 pub(crate) const SPEC_ROUNDS: usize = 8;
 const QUESTION_LIMIT: usize = 360;
+/// Review rounds between check-ins after the operator says keep going.
+pub(crate) const AGAIN_AFTER: usize = 3;
 
 pub(crate) fn review_rounds() -> u8 {
     REVIEW_ROUNDS
@@ -78,9 +80,16 @@ impl Plan {
             .map(|e| e.round - 1)
     }
 
-    /// Whether this request for changes ends a stretch of review rounds.
+    /// Whether this request for changes ends a stretch of review rounds: the
+    /// first after `review_rounds`, then every `AGAIN_AFTER` rounds past a go
+    /// (5, 8, 11… by default, so the spec check-in lands on round 8).
     pub(super) fn escalation_due(&self, attempt: usize) -> bool {
-        attempt + 1 >= self.continued_after + usize::from(self.review_rounds.max(1))
+        let next = if self.continued_after == 0 {
+            usize::from(self.review_rounds.max(1))
+        } else {
+            self.continued_after + AGAIN_AFTER
+        };
+        attempt + 1 >= next
     }
 }
 
@@ -295,6 +304,8 @@ mod tests {
         assert_eq!(plan.review_rounds, 5);
         assert!(!plan.escalation_due(3) && plan.escalation_due(4));
         plan.continued_after = 5;
-        assert!(!plan.escalation_due(8) && plan.escalation_due(9));
+        assert!(!plan.escalation_due(6) && plan.escalation_due(7));
+        plan.continued_after = 8;
+        assert!(!plan.escalation_due(9) && plan.escalation_due(10));
     }
 }

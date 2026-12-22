@@ -82,11 +82,15 @@ def exercise(h, project):
 
     # By round eight the spec is the likely problem: a third choice cancels the
     # sprint for a rewrite, while the running sprint keeps its launch spec.
-    h.ask_after(pid, 8)
+    # With the default, the check-ins come at 5, then every 3: 8, 11...
+    h.ask_after(pid, 5)
     feature = request(url + "/features", {"title": "Rounds feature", "status": "next", "criteria": "adds"})["id"]
     spec = {"feature_id": feature, "title": "Rounds spec", "kind": "spec", "body": "launch-spec-311"}
     doc = request(url + "/docs", spec)["id"]
-    row, item = asked(launch("Never approved. REV_REJECT", feature_id=feature), 8)
+    row, item = asked(launch("Never approved. REV_REJECT", feature_id=feature), 5)
+    assert not item["escalation"]["rewrite"] and row["question"].endswith(" Keep going or stop?")
+    answer(row, "go", 5)
+    row, item = asked(row, 8)
     question = row["question"]
     assert question.startswith("Round 8 of review ended without approval. This many rounds usually means the spec "
                                "is the problem. REV still objects: "), question
@@ -101,5 +105,4 @@ def exercise(h, project):
     assert len(cancelled["delivery"]["rounds"]) == 8 and cancelled["diff"] and not cancelled.get("question")
     assert cancelled["delivery"]["escalations"][-1]["choice"] == "rewrite"
     answer(row, "go", 8, status=409)
-    h.ask_after(pid, 5)
     print("✓ Round eight offers cancel and rewrite; the sprint is cancelled with its record and launch spec kept", flush=True)

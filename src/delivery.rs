@@ -112,7 +112,7 @@ pub(crate) struct Options<'a> {
 }
 
 // Automatic repair is on (1) or off (0). There is no count to choose: the
-// operator is asked after every stretch of review rounds instead.
+// operator is asked after a stretch of review rounds instead.
 pub(crate) fn repair_limit(repairs: Option<u8>, drive: bool) -> Api<u8> {
     match repairs.unwrap_or(1) {
         0 if drive => Err(bad(

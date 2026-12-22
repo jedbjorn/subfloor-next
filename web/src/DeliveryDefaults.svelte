@@ -117,7 +117,7 @@
           {#each Array.from({ length: 20 }, (_, i) => i + 1) as n}<option value={n}>{n}</option>{/each}
         </select>
       </label>
-      <span class="dim">Repairs never stop on a count. Most work needs 3 or 4 rounds.</span>
+      <span class="dim">Then every 3 more. Most work needs 3 or 4 rounds.</span>
     </section>
     {#if needsDrive}
       <DevSetup pause={() => ({ defaults: { original, values } })}/>
