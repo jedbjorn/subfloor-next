@@ -116,7 +116,7 @@ async function workspace() {
       console.log('✓ Settings shows one circled i; the public guide switches screenshots on a phone')
     }
   } finally { await guide.close() }
-  await button('Team').click()
+  await button('Small team').click()
   await button('Save changes').click()
   await page.getByText('Saved',{exact:true}).waitFor()
   await button('Sprints').click()
@@ -160,6 +160,7 @@ try {
   else if (path === '--model-list') await (await import('./model_list.mjs')).modelList(page, url, JSON.parse(verification), shot)
   else if (path === '--ops-ui') await (await import('./ops.mjs')).operations(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--units-ui') await (await import('./units.mjs')).units(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--team') await (await import('./team.mjs')).team(page, url, JSON.parse(verification), shot)
   else if (path === '--converter-ui') await converter(page, url, JSON.parse(verification), shot)
   else if (path === '--retries') await retries(page, url, verification)
   else await workspace()

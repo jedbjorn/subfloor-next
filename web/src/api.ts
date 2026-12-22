@@ -12,13 +12,19 @@ export type Kind = 'ask' | 'build' | 'sprint'
 export type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
 export type ProjectBadge = 'attention' | 'running' | 'finished' | 'idle'
 
+export type Mode = 'solo' | 'small' | 'large'
+export type SeatRole = 'PLN' | 'DEV' | 'REV'
+export interface Seat { role: SeatRole; lane: number; state: 'open' | 'draining'; busy: boolean }
+
 export interface Project {
   active_jobs: number
   plan_revision: number
   id: string
   name: string
   path: string
-  mode: 'solo' | 'team'
+  mode: Mode
+  /** Open and draining seats. A draining seat finishes its turn, then closes. */
+  seats?: Seat[]
   dev: string
   dev_paused: boolean
   machine_id: string
@@ -46,6 +52,8 @@ export interface Thread extends WorkRefs {
   title: string
   updated_at: string
   role: Role
+  /** The seat that last took a turn here, such as 2 for DEV 2. */
+  lane?: number | null
   status: Status
   kind: Kind
   preview: string
@@ -366,8 +374,11 @@ export function active(status?: Status | JobSummary['state']) {
   return status === 'running' || status === 'queued'
 }
 
-export function roles(mode?: Project['mode']): Role[] {
-  return mode === 'team' ? ['DEV', 'PLN', 'REV', 'ADM'] : ['DEV', 'ADM']
+export const allRoles: Role[] = ['DEV', 'PLN', 'REV', 'ADM']
+
+/** Chat roles a mode offers. Solo's REV seat only reviews Builds. */
+export function roles(mode?: Mode): Role[] {
+  return mode && mode !== 'solo' ? allRoles : ['DEV', 'ADM']
 }
 
 export function message(e: unknown): string {

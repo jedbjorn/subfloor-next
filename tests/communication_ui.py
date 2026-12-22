@@ -43,7 +43,7 @@ def exercise(h, project, fresh):
     api = h.request
     pid = project["id"]
     path = "projects/" + pid
-    api(path, {**project, "name": "Invoice calculator", "mode": "team"})
+    api(path, {**project, "name": "Invoice calculator", "mode": "small"})
     feature = api(path + "/features", dict(title="Line totals", status="next",
                   criteria="Two and three must total five in either order."))["id"]
     doc = api(path + "/docs", dict(kind="spec", title="Invoice totals", feature_id=feature,

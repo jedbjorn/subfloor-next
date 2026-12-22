@@ -32,7 +32,7 @@
       {#if occupied}
         <span>{workLabel(occupied)}</span>
         <button class="link" onclick={() => ws.openThread(occupied!.conversation_id, occupied!.id)}>Review run</button>
-      {:else if project.mode !== 'team'}
+      {:else if project.mode === 'solo'}
         <button class="link" onclick={() => ws.navigate({ tab: 'Settings' })}>Project settings</button>
       {:else if !feature}
         {#each matches.slice(0, 5) as match}

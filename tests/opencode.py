@@ -134,7 +134,7 @@ def check(h, project, fresh):
     assert request("state")["opencode"] == {**configured, "status": "unavailable", "models": []}
     reject()
     edit(models=["office-8107", "office-8108"])
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
     preset = {"role": "DEV", **DEV}
     for model in (None, "unnamed", "demo/unknown", "demo/../bad", "guest/office-8107", "openai/office-8107"):
         selection = {**DEV, "model": model}

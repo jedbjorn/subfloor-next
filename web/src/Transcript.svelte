@@ -311,7 +311,7 @@
                 <SplitReply {run} source={run.stream_split}/>
               {/if}
               {#if run.answer}
-                {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode === 'team' && run.status === 'complete' && run.answer.trim()}
+                {#if !run.stream_split && ws.role === 'PLN' && ws.project!.mode !== 'solo' && run.status === 'complete' && run.answer.trim()}
                   <Button size="sm" disabled={ws.stale} onclick={() => plan = run}>
                     <Play size={14}/> Start sprint from plan
                   </Button>

@@ -1,4 +1,4 @@
-import { roles, type Output } from './api.ts'
+import { allRoles, type Output } from './api.ts'
 
 interface WorkspaceLinks {
   help: ReadonlyMap<string, string>
@@ -25,7 +25,7 @@ function readingLink(path: string, params: URLSearchParams, { project, plan }: W
     if (name === 'project' && value === project) continue
     if (name === 'conversation' && !params.has('draft') && uuid.test(value)) continue
     if (name === 'stream' && (value === 'unassigned' || plan.streams.some(s => s.id === value))) continue
-    if (name === 'draft' && key !== 'output' && roles('team').some(role => role === value)) continue
+    if (name === 'draft' && key !== 'output' && allRoles.some(role => role === value)) continue
     // My outputs clears the draft role but can retain its selected feature.
     if (name === 'context' && (params.has('draft') || library) && plan.features.some(f => f.id === value)) continue
     return

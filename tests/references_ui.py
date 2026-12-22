@@ -9,7 +9,7 @@ def exercise(h, project, fresh):
     pid = project["id"]
     path = "projects/" + pid
     other = "projects/" + fresh["id"]
-    api(path, {**project, "name": "Field notes and team invoices", "mode": "team"})
+    api(path, {**project, "name": "Field notes and team invoices", "mode": "small"})
 
     def add(endpoint, **row):
         return api(path + "/" + endpoint, row)

@@ -48,7 +48,7 @@ def exercise(h, project, fresh):
     url = "projects/" + project["id"]
     solo = "projects/" + fresh["id"]
     api = h.request
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     api(url + "/presets", {"role": "PLN", "workload": "medium", "provider": "codex",
                           "model": "planning-fixture", "effort": "high"})
     api("preferences", {"theme": "Light", "style": "Light"}, remote=h.USER)

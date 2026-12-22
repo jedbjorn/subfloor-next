@@ -28,7 +28,7 @@ def exercise(h, project, fresh):
     request, cli, sql = h.request, h.cli, h.sql
     url = f"projects/{pid}"
     local = project["machine_id"]
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
     profile = Path(request("connections/profile", {"login": h.USER})["home"])
     (profile / "connected").touch()
 

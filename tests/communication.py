@@ -29,7 +29,7 @@ def exercise(h, project, fresh):
     api, wait = h.request, h.wait_for
     path = "projects/" + project["id"]
     runs = path + "/runs"
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
 
     def prompts():
         return [json.loads(line) for line in (h.fixture_home / "prompts").read_text().splitlines()]

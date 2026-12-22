@@ -36,11 +36,13 @@ type Kind = 'ask' | 'build' | 'sprint'
 type Status = 'queued' | 'running' | 'complete' | 'verified' | 'failed' | 'cancelled' | 'blocked'
 type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 type Project = {
-  id:string, name:string, path:string, mode:'solo'|'team', role:'admin'|'user', shared:boolean,
+  id:string, name:string, path:string, mode:'solo'|'small'|'large', role:'admin'|'user', shared:boolean,
   dev:string, machine_id:string, environment_revision:number, verify:string, live_drive:string,
-  plan_revision:number, active_jobs:number
+  plan_revision:number, active_jobs:number, seats:Seat[]
 }
-type Thread = { id:string, title:string, updated_at:string, role:Role, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
+// Open and draining seats. A draining seat takes no new turns and closes once its work ends.
+type Seat = { role:'PLN'|'DEV'|'REV', lane:number, state:'open'|'draining', busy:boolean }
+type Thread = { id:string, title:string, updated_at:string, role:Role, lane:number|null, status:Status, kind:Kind, preview:string, question?:string, live_question_id?:string }
 type State = {
   server_ms:number, timeout_seconds:number, is_owner:boolean, user:string, model:string, effort:string,
   projects:Project[], project_id:string|null, invitations:object[], presets:object[], questions:number,
@@ -81,6 +83,8 @@ type Run = {
 | POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. |
 | GET `/projects/{id}/members` | Admin roster including invitations and current members. |
 | POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
+| GET `/projects/{id}/team` | `{mode,seats}` for a member. |
+| POST `/projects/{id}/team` | Admin only `{mode:'solo'|'small'|'large'}`. Opens seats, or drains the extra ones: running and queued turns finish, then the seat closes. Returns `{mode,seats}`. |
 | POST `/invitations/{id}` | Invitee `{action:'join'|'decline'}`. |
 | POST `/runs/{id}/cancel` | `{}` requests cancellation. |
 | GET `/runs/{id}/patch` | Cumulative Git patch for latest saved candidate. `?round=1` etc chooses an individual reviewed candidate (one-based). |
@@ -93,7 +97,7 @@ type Run = {
 
 ## Submit work and select models
 
-`POST /api/projects/{id}/runs` returns `{id,conversation_id}`. With the optional request header `X-Subfloor-References: 1` the receipt also supplies known `work_ref` and `feature_ref` values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. `conversation_id:null` opens a new chat. Only DEV can Build or Sprint, and Sprint requires Team mode. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.
+`POST /api/projects/{id}/runs` returns `{id,conversation_id}`. With the optional request header `X-Subfloor-References: 1` the receipt also supplies known `work_ref` and `feature_ref` values. This only changes the response. The CLI writes labels to stderr and keeps the original JSON on stdout. `conversation_id:null` opens a new chat. Only DEV can Build or Sprint, and Sprint requires a Small or Large team. Solo can use independent REV on Build. Ask stays read-only. The separate ADM Manage action uses the same message transport with explicit setup authority. Linked scope of a new feature conversation is fixed for follow-ups. A request can include expected feature and environment revisions. The host checks these before launch.
 
 ```ts
 type Lead = {provider:'codex'|'claude'|'opencode', model:string|null, effort:string|null}

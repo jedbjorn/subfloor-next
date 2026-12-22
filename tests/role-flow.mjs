@@ -205,7 +205,7 @@ export async function roleFlow(page, browser, shot) {
     await shot('phone-build-review')
     console.log('✓ Solo one-build opt-in with Claude REV, real HTTP Live drive, one included repair, no PLN and no recurring review')
 
-    await setMode('team')
+    await setMode('small')
     await page.setViewportSize({ width: 1366, height: 850 })
     await page.goto(url + '/?tab=sprints&project=' + project)
     const start = async (name, marker, plan = true) => {

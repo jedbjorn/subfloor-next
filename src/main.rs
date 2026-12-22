@@ -37,6 +37,7 @@ mod server_update;
 mod sharing;
 mod skills;
 mod steering;
+mod team;
 mod vault;
 
 use anyhow::{Context, Result, ensure};
@@ -284,6 +285,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
+        .merge(team::routes())
         .merge(vault::routes())
         .route("/api/conversations/{cid}/turns", get(api::older))
         .route("/api/status", get(api::status))

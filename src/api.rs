@@ -19,6 +19,7 @@ use sqlx::{Acquire, Postgres, Transaction};
 use uuid::Uuid;
 
 type Actor = Extension<Operator>;
+use crate::team::is_team as team;
 fn ok() -> Api {
     Ok(Json(json!({"ok":true})))
 }
@@ -150,7 +151,8 @@ pub async fn state(
           'check_labels',jsonb_path_query_array(e.named_checks,'$[*].label'),
           'active_jobs',(SELECT count(*) FROM background_jobs j WHERE j.project_id=p.id
               AND j.owner_login=m.login AND j.state IN ('queued','running')),
-          'shared',EXISTS(SELECT FROM members a WHERE a.project_id=p.id AND a.login<>'local'))
+          'shared',EXISTS(SELECT FROM members a WHERE a.project_id=p.id AND a.login<>'local'),
+          'seats',team_seats(p.id))
         FROM projects p JOIN members m ON m.project_id=p.id
         JOIN machine_maintenance s ON s.machine_id=p.machine_id
         JOIN project_environments e ON e.project_id=p.id AND e.machine_id=p.machine_id
@@ -344,12 +346,7 @@ pub struct Project {
 }
 impl Project {
     fn validate(&mut self) -> Api<()> {
-        if self.mode.is_empty() {
-            self.mode = "solo".into()
-        }
-        if !matches!(self.mode.as_str(), "solo" | "team") {
-            return Err(bad("Choose Solo or Team."));
-        }
+        self.mode = crate::team::mode(&self.mode)?.into();
         self.name = text(&self.name, 120)?.into();
         if let Some(registration) = &self.registration {
             registration.validate()?;
@@ -759,7 +756,7 @@ pub(crate) async fn enqueue(
         return Err(bad("Use sf sprint with a project and a feature number."));
     }
     if let Some(go) = t.sprint_go.take() {
-        if mode != "team" {
+        if !team(&mode) {
             return Err(bad("Sprints require Team mode."));
         }
         go.prepare(app, tx, id, login, &mut t).await?;
@@ -768,7 +765,7 @@ pub(crate) async fn enqueue(
     if let Some(launch) = &launch {
         launch.prepare(app, tx, id, login, &mut t).await?;
     }
-    let new_ask = mode == "team"
+    let new_ask = team(&mode)
         && t.kind == "ask"
         && t.request_id.is_some()
         && t.conversation_id.is_none()
@@ -831,7 +828,7 @@ pub(crate) async fn enqueue(
         .await?
     } else {
         let role = t.role.as_deref().unwrap_or("DEV");
-        if !matches!(role, "ADM" | "DEV") && !(mode == "team" && matches!(role, "REV" | "PLN")) {
+        if !matches!(role, "ADM" | "DEV") && !(team(&mode) && matches!(role, "REV" | "PLN")) {
             return Err(bad("Role unavailable for this mode."));
         }
         // Generated review and split titles are already bounded by their
@@ -857,15 +854,16 @@ pub(crate) async fn enqueue(
     }
     if launch.is_some()
         && (t.role.as_ref() != Some(&role)
-            || (mode != "team" && matches!(role.as_str(), "PLN" | "REV")))
+            || (!team(&mode) && matches!(role.as_str(), "PLN" | "REV")))
     {
         return Err(conflict(
             "The chat role changed. Check the current conversation and project mode.",
         ));
     }
-    if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && mode != "team") {
+    if (t.kind != "ask" && role != "DEV") || (t.kind == "sprint" && !team(&mode)) {
         return Err(bad("Build with DEV. Sprints require Team mode."));
     }
+    crate::team::seat(tx, cid).await?;
     let feature_id = if t.conversation_id.is_some() {
         let (linked, last, active) = sqlx::query_as::<_, (Option<Uuid>, Uuid, bool)>(
             "SELECT feature_id,id,status IN ('running','queued') FROM runs

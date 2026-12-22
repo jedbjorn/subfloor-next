@@ -130,7 +130,7 @@ def before_project(h):
 def exercise(h, project, fresh):
     api = h.request
     path = "projects/" + project["id"]
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
 
     def turn(prompt, status="complete", kind="ask", **kw):
         return h.wait_for(api(path + "/runs", {"kind": kind, "prompt": prompt, **kw}), status)

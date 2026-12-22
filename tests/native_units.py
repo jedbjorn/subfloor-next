@@ -156,7 +156,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     with (root.parent/"unit-control").open("x") as control:
         control.write(CONTROL)
     current = next(p for p in request("state")["projects"] if p["id"]==pid)
-    request(url,{**current,"mode":"team","verify":CHECK})
+    request(url,{**current,"mode":"small","verify":CHECK})
     dev = {"provider":"codex","model":"local-dev","effort":"medium","workload":"big"}
     claude = {"provider":"claude","model":"sonnet","workload":"medium"}
     request(url+"/presets",{"role":"DEV",**dev,"fallback":{"provider":"claude","model":"sonnet","allow_unknown":True}})

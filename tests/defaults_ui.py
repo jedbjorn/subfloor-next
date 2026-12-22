@@ -8,7 +8,7 @@ from drive import HTTP
 def exercise(h, project, fresh):
     pid = project["id"]
     path = "projects/" + pid
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     h.request(path + "/presets", dict(role="DEV", workload="quick", provider="codex", model="mini", effort="low"))
     h.request(path + "/presets", dict(role="REV", workload="medium", provider="claude", model="sonnet"))
     h.request(path + "/features", dict(title="Add both invoice amounts", status="next",

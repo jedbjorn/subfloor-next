@@ -80,10 +80,17 @@ enum Action {
     },
     /// Locate the private CLI home for an accepted server member
     Profile { login: String },
-    /// List projects, IDs, verification targets and modes
+    /// List projects, IDs, verification targets, modes and seats
     Projects,
     /// List this project's roadmap features and stable numbers
     Features { project: Uuid },
+    /// Show the project's mode and seats, or set the mode as a project admin.
+    /// A smaller team lets running work finish on the seats it drains.
+    Team {
+        project: Uuid,
+        #[arg(value_enum)]
+        mode: Option<TeamMode>,
+    },
     /// Build with your saved delivery choices. Use sf run for an independent one-off assignment.
     Build {
         project: Uuid,
@@ -307,6 +314,15 @@ struct Handoff {
     plan_model: Option<String>,
     #[arg(long, requires = "plan")]
     plan_effort: Option<String>,
+}
+/// Solo: DEV 1, REV 1 for reviewed Builds. Small team: PLN 1, DEV 2, REV 1.
+/// Large team: PLN 2, DEV 4, REV 3.
+#[derive(Clone, Copy, ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TeamMode {
+    Solo,
+    Small,
+    Large,
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
@@ -582,6 +598,13 @@ async fn main() -> Result<()> {
             .post(format!("{base}/connections/profile"))
             .json(&json!({"login":login})),
         Action::Projects => client.get(format!("{base}/state")),
+        Action::Team { project, mode } => {
+            let url = format!("{base}/projects/{project}/team");
+            match mode {
+                Some(mode) => client.post(url).json(&json!({"mode":mode})),
+                None => client.get(url),
+            }
+        }
         Action::Features { project } => {
             let cards = sprint::features(&client, &base, project).await?;
             println!("{}", serde_json::to_string_pretty(&cards)?);

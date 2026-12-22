@@ -58,6 +58,7 @@ def check(previous, candidate, root):
         assert receipt["can_undo"] and len(receipt["items"]) >= 77
         pid = active["id"]
         project = "projects/" + pid
+        # The previous server's Team mode. The upgrade makes it a Small team.
         host.request(project, {**active, "mode": "team"})
         card = host.request(project + "/features", dict(title="Original label", status="next",
                             criteria="Verify that two plus three gives five."))
@@ -84,6 +85,10 @@ def check(previous, candidate, root):
         # and a feature rename. The old approval must still bind the same diff.
         assert host.cli(*command) == sprint
         restored = host.wait_for(sprint, "verified", pid)
+        upgraded_project = next(p for p in host.request("state")["projects"] if p["id"] == pid)
+        assert upgraded_project["mode"] == "small", upgraded_project["mode"]
+        assert [(s["role"], s["lane"], s["state"]) for s in upgraded_project["seats"]] == [
+            ("PLN", 1, "open"), ("DEV", 1, "open"), ("DEV", 2, "open"), ("REV", 1, "open")]
         assert restored["git_handoff"] and restored["work_ref"]["number"] == 1
         assert restored["work_ref"]["id"] == done["id"]
         assert restored["delivery"]["conclusion"] == done["delivery"]["conclusion"]

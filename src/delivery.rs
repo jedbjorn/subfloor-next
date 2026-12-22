@@ -260,7 +260,7 @@ const CURRENT: &str = "
     WHERE r.id=$1 AND r.status='running' AND NOT r.cancel_requested
       AND (r.delivery->>'maintenance_base' IS NULL OR a.run_id IS NOT NULL)
       AND NOT EXISTS (SELECT FROM decisions d WHERE d.id=ANY(r.session_decisions) AND d.status<>'active')
-      AND (r.kind='build' OR p.mode='team') AND p.machine_id=r.machine_id AND p.dev=r.dev
+      AND p.machine_id=r.machine_id AND p.dev=r.dev
       AND p.verify=r.verify AND p.environment_revision=r.environment_revision
       AND e.named_checks=r.named_checks AND (r.named_checks='[]' OR
           (e.verify,e.packs,e.pack_versions,e.revit_year)=(r.verify,r.packs,r.pack_versions,r.revit_year))

@@ -25,7 +25,7 @@ def check(request, sql, wait, during, project, port):
               SELECT '{old["conversation_id"]}','ask','Private question '||n,'Reply','complete','Local',''
               FROM generate_series(1,52) n""")
 
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
 
     def sprint(name, flags="REV_REPAIR", selection=medium):
         return send(name + "\nPLN_ESTIMATE " + flags, selection, kind="sprint",

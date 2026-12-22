@@ -80,7 +80,7 @@ export async function sprintGo(page, url, { project, other, ready, held, first, 
   assert.match(await preview.innerText(), /Import the invoice file/)
   await blocked('sprint feature ' + ready + ' go', /No matching feature/)
   const fresh = (await state()).projects.find(p => p.id === other)
-  await post('projects/' + other, { ...fresh, mode: 'team' })
+  await post('projects/' + other, { ...fresh, mode: 'small' })
   await page.reload()
   await blocked('/sprint #1', /Save a verification/)
   await page.goto(chat)

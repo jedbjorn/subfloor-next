@@ -63,7 +63,7 @@
 <WorkspacePage title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
     <Button onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</Button>
-    {#if ws.project!.mode === 'team'}
+    {#if ws.project!.mode !== 'solo'}
       <Button variant="primary" onclick={() => start = true}><Play size={14}/> Start sprint</Button>
     {:else}
       <Button variant="primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</Button>

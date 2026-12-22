@@ -64,7 +64,7 @@
   let issue = $derived.by(() => {
     if (ws.stale) return ws.syncMessage
     if (pending) return
-    if (project.id !== ws.project!.id || ws.project!.mode !== 'team') return 'Reopen this sprint in a Team project.'
+    if (project.id !== ws.project!.id || ws.project!.mode === 'solo') return 'Reopen this sprint in a Team project.'
     if (project.environment_revision !== ws.project!.environment_revision || project.machine_id !== ws.project!.machine_id)
       return 'The dev target changed. Reopen this sprint to confirm the check.'
     if (ws.project!.dev_paused) return project.dev + ' is paused for maintenance. New sprints cannot start here until it resumes.'

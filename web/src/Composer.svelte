@@ -91,7 +91,7 @@
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let implement = $derived(canBuild && draft.kind === 'ask' && !draft.prompt.trim() && !pending && !busy)
-  let team = $derived(ws.project!.mode === 'team')
+  let team = $derived(ws.project!.mode !== 'solo')
   const prompts = {
     DEV: 'How does this project work? Show me the main entry points and how to run it.',
     ADM: 'How should this project be built and verified? Suggest a local verification command.',
