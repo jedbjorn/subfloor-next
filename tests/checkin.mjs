@@ -143,7 +143,8 @@ try {
   await button('Back from DevOps').click()
   assert.equal(await message.inputValue(), 'Save this draft for exports')
   assert.equal(page.url(), original)
-  assert.equal(reads, opened + 1)
+  // One read by the panel, one by the DevOps screen for its reference.
+  assert.equal(reads, opened + 2)
   assert.deepEqual(posts, [])
   console.log('✓ Tray check-in preserves the composer, existing drawer, model editor and DevOps view')
   // Both projects are visible to the owner, but their activity belongs to

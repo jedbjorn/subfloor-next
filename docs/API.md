@@ -165,7 +165,7 @@ A fresh inventory and one-use turn identity bound the available actions. The hos
 
 The [owner's OPS conversation](admin.md#give-devops-a-server-goal) is independent of projects. It uses the same queue and has no repository. The owner can use it with an empty project list.
 
-- `GET /api/ops` returns the default `choice` for new chats, conversation summaries, selected `conversation_id` and recent `turns`. Select a conversation by query parameter `conversation_id`. Add `before` with a run UUID to request older turns.
+- `GET /api/ops` returns the default `choice` for new chats, conversation summaries, selected `conversation_id` and recent `turns`. Each summary carries the `status` of its latest turn and `question`, true while that turn waits on the owner. Select a conversation by query parameter `conversation_id`. Add `before` with a run UUID to request older turns.
 - `POST /api/ops/runs` takes `{prompt,request_id,conversation_id?,choice?,save_choice?,expected_choice?,expected_default?}` and returns `{id,conversation_id}`. A choice has `provider` set to `codex` or `claude`, optional `model` and `effort`. An existing chat continues its last lead. A supplied choice overrides it. Only `save_choice:true` changes the default for new chats. The expectation fields protect the choices shown by a client. Reuse an identical submission with the original request UUID after a lost response.
 - `POST /api/runs/{id}/cancel` uses the ordinary cancellation path. OPS has no project conversation entry, steering channel or live model text. Follow the run status and read the returned answer and operation receipts.
 

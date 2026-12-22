@@ -33,6 +33,9 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
 | `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. `dense` in a packed form. |
 | `Picker` | One record from a list: a conversation, a feature, a stream. The browser's select does the choosing and the closed state is drawn: `selected` cut with an ellipsis, one `meta`, the chevron. `wrap` in a form. Do not set a height on a bare `select`. |
+| `PickerButton` | The picker's closed face as a button, where choosing opens a list of whole rows that a select would flatten to text: the DevOps chats on a phone. `label` says what opens. |
+| `ConversationRow` | One chat in a history list: the title cut after two lines, one status in the column down the right, a `meta` line. `current` is the one in view, raised. `as="div"` for a row that opens nothing, such as the chat being drafted. |
+| `ListRow` | One row of a list inside a `Card`: a machine, a project, a thing that waits. The name, its `codes` in mono, one line of `detail` (`mono` for a path), a `note` for a second name, one status at the right end. Put the rows in `<ul class="list-rows">`. With `onclick` it is a button, with `href` a link. `quiet` for one that is only listed. |
 | `Checkbox` | An on or off choice in a form, with its words. Without children it is the bare box for a row that has its own label. `bind:group` and `value` pick from a list. |
 | `ProgressLine` | Sprint and run progress: the 2 px sunset line. Never a thick bar, never blue. A step that failed or is blocked is red, a cancelled one grey, the same as the row's mark. |
 | `Mark` | The flat mark, 16 to 47 px. |

@@ -80,6 +80,21 @@ export function questionLabel(thread: { question?: string | null; live_question_
   return thread.live_question_id ? 'Live question' : thread.question ? 'Question for you' : undefined
 }
 
+/**
+ * A chat in a history list, by what its latest turn left. A question for the
+ * owner is the sign. A turn that failed is history here, so the plain cross:
+ * Check in carries the issue while it is new.
+ */
+export function chatState(chat: { status?: RunStatus | null; question?: boolean }, stale = false):
+  { state: StatusState; label: string } | undefined {
+  if (!chat.status) return undefined
+  if (chat.question) return { state: 'you', label: 'Question for you' }
+  const state = runState(chat.status, { stale, past: true })
+  const words = { queued: 'Queued', running: 'Working', complete: 'Done', verified: 'Done', cancelled: 'Cancelled',
+    failed: 'Failed', blocked: 'Stopped' }[chat.status]
+  return { state, label: state === 'offline' ? 'Last known · ' + words : words }
+}
+
 /** A work unit inside a sprint. */
 export function unitStatus(label: string): StatusState {
   return ({ Done: 'done', Active: 'working', Pending: 'waiting', Stopped: 'stopped', Skipped: 'stopped' } as const)[label] ?? 'waiting'
