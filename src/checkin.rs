@@ -63,10 +63,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         )
         SELECT bucket,count(*),jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
             'id',r.id,'project_id',r.project_id,'project_name',p.name,
-            'conversation_id',r.conversation_id,'title',left(r.title,640),'role',r.role,
+            'conversation_id',r.conversation_id,'title',left(r.title,640),'role',coalesce(st.seat,r.role),
             'work_ref',w.work_ref,'feature_ref',w.feature_ref,
             'kind',r.kind,'status',r.status,'progress',left(r.progress,240),
-            'lane',CASE WHEN r.status='running' AND team_size(p.mode,r.role)>1 THEN t.lane END,
+            'lane',CASE WHEN r.status='running' AND team_size(p.mode,coalesce(st.seat,r.role))>1
+                THEN CASE WHEN st.seat IS NOT NULL THEN st.lane ELSE t.lane END END,
             'setup',CASE WHEN r.role='ADM' THEN (SELECT true FROM runs t
                 WHERE t.id=r.id AND t.setup_grant IS NOT NULL) END,
             'live_question_id',r.live_question_id,'expires_ms',r.expires_ms,
@@ -82,6 +83,9 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
         )) ORDER BY position) FILTER (WHERE position<=100)
         FROM ranked r LEFT JOIN projects p ON p.id=r.project_id
         LEFT JOIN runs t ON position<=100 AND t.id=r.id
+        -- Reviewed work shows the seat of the step it is running (src/conductor).
+        LEFT JOIN LATERAL (SELECT s.seat,s.lane FROM runs s WHERE s.parent_run=t.id
+            AND s.status='running' AND s.seat IS NOT NULL LIMIT 1) st ON true
         LEFT JOIN work_references w ON w.run_id=coalesce(t.job_parent,t.id)
             AND w.conversation_id=r.conversation_id AND w.project_id=r.project_id AND w.owner_login=r.owner_login
         GROUP BY bucket",

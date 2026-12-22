@@ -391,7 +391,9 @@ impl Session<'_> {
                 (extract(epoch FROM now()-coalesce(finished_at,started_at,created_at))/60)::bigint,
                 question IS NOT NULL AND NOT question_set_aside,owner=$1
              FROM latest
-             WHERE (status='running' AND started_at<now()-interval '2 hours')
+             -- Reviewed work is stuck when its current step is, not when it began.
+             WHERE (status='running' AND coalesce((SELECT max(coalesce(s.started_at,s.created_at))
+                    FROM runs s WHERE s.parent_run=latest.id),started_at)<now()-interval '2 hours')
                 OR (status='queued' AND created_at<now()-interval '1 hour')
                 OR (question IS NOT NULL AND NOT question_set_aside)
                 OR (status IN ('blocked','failed') AND NOT cancel_requested

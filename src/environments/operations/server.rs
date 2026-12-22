@@ -179,7 +179,10 @@ pub(super) async fn work(
             WHERE c.project_id IS NOT NULL
             ORDER BY r.conversation_id,r.created_at DESC,r.id DESC
          )
-         SELECT l.id,l.project,left(p.name,64) AS project_name,l.owner,l.role,l.kind,l.status,
+         SELECT l.id,l.project,left(p.name,64) AS project_name,l.owner,
+            -- Reviewed work shows the seat of the step it is running.
+            coalesce((SELECT s.seat FROM runs s WHERE s.parent_run=l.id AND s.status='running'
+                AND s.seat IS NOT NULL LIMIT 1),l.role) AS role,l.kind,l.status,
             left(coalesce(l.progress,''),200) AS progress,
             CASE WHEN l.owner=$1 THEN left(l.title,80) ELSE '' END AS title,
             CASE WHEN l.owner=$1 THEN left(l.question,300) END AS question,
