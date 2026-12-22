@@ -795,6 +795,10 @@ answer += lead_extra
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
+if "ROLE_MSG" in prompt:
+    sys.dont_write_bytecode = True
+    import fixture_messages
+    answer = fixture_messages.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
 print(json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "result": answer,
     "session_id": session, "num_turns": 1,

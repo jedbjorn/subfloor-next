@@ -53,6 +53,12 @@ One request runs up to 40 operations. Each receipt appears in the chat as it hap
 
 OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
+### Roles write to each other
+
+PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
+
+An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn is read-only and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
+
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 
 The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. A repository read is a fixed Git query for branch, change counts and recent commit subjects. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.

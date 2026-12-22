@@ -31,6 +31,8 @@ def exercise(h, project, fresh):
     jobs = h.wait_for(h.request(path, {"kind": "build", "prompt": "queue background long command",
                                       "wake_on_jobs": True}), "verified")
     assert jobs["job_wake"] == "pending"
+    # The page shows work queued behind one running turn: one turn at a time.
+    h.request("server/turns", {"turns": 1})
     held = h.request(path, {"kind": "build", "prompt": "Long running private assignment"})
     h.await_input(held)
     h.request(path, {"kind": "build", "prompt": "Confidential operator request"}, remote=h.USER)
@@ -41,3 +43,4 @@ def exercise(h, project, fresh):
     done = h.wait_for(held, "verified")
     assert done["inputs"][0]["status"] == "accepted"
     assert not any(m["paused"] for m in h.request("machines")["machines"])
+    h.request("server/turns", {"turns": None})

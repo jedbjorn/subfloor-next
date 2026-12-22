@@ -3,7 +3,8 @@ import { type Lead } from './models.svelte'
 import { workspace as ws } from './workspace.svelte'
 
 export type Turn = Pick<Run, 'id' | 'conversation_id' | 'request_id' | 'prompt' | 'answer' | 'progress' |
-  'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats'> & Lead
+  'status' | 'cancel_requested' | 'created_at' | 'finished_at' | 'question' | 'skills' | 'context_stats' |
+  'role_messages'> & Lead
 interface Page {
   conversation_id: string | null
   conversations: { id: string; title: string; updated_at: string }[]

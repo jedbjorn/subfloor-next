@@ -74,7 +74,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             'escalation',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='escalated'
                 THEN t.delivery->'escalations'->-1 END,
             'limit',CASE WHEN r.question IS NOT NULL AND t.delivery->>'stage'='limited'
-                THEN t.delivery->'paused' END
+                THEN t.delivery->'paused' END,
+            -- A role's escalation that now needs this person.
+            'role_message',CASE WHEN t.role_message IS NOT NULL THEN (
+                SELECT jsonb_build_object('from_role',m.from_role,'kind',m.kind,'subject',m.subject)
+                FROM role_messages m WHERE m.id=t.role_message) END
         )) ORDER BY position) FILTER (WHERE position<=100)
         FROM ranked r LEFT JOIN projects p ON p.id=r.project_id
         LEFT JOIN runs t ON position<=100 AND t.id=r.id
@@ -82,7 +86,7 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
             AND w.conversation_id=r.conversation_id AND w.project_id=r.project_id AND w.owner_login=r.owner_login
         GROUP BY bucket",
     )
-    .bind(login)
+    .bind(&login)
     .fetch_all(&app.db)
     .await?;
     let mut result = json!({"questions":[],"active":[],"recent":[],
@@ -90,6 +94,17 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     for (name, count, items) in groups {
         result["totals"][&name] = json!(count);
         result[&name] = items;
+    }
+    // Pull requests whose merge waits on this person's approval on GitHub.
+    // Listed only when there are some, so an empty Check in keeps its shape.
+    let merges = crate::github::merge::waiting_on(&app.db, &login).await?;
+    if merges.as_array().is_some_and(|rows| !rows.is_empty()) {
+        result["merges"] = merges;
+    }
+    // Threads where roles went back and forth until waking stopped.
+    let messages = crate::messages::waiting_on(&app.db, &login).await?;
+    if messages.as_array().is_some_and(|m| !m.is_empty()) {
+        result["messages"] = messages;
     }
     Ok(Json(result))
 }

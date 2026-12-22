@@ -5,13 +5,15 @@
   import { api, message } from './api'
   import { workspace as ws } from './workspace.svelte'
   import PRWatch from './PRWatch.svelte'
+  import MergeLine from './MergeLine.svelte'
+  import type { DeliveryRound } from './api'
   import { headline, type PullWatch } from './prWatch'
 
   // The host pushes the approved tree to a new sf/ branch and opens a draft PR.
   type Pull = { repository: string; number: number; branch: string; url: string; draft: boolean; state: string; head: string }
   type Opened = { pull_request: Pull | null; repository: string | null; blocked: string | null; watch: PullWatch | null }
 
-  let { runId }: { runId: string } = $props()
+  let { runId, round, rounds }: { runId: string; round?: DeliveryRound; rounds?: number } = $props()
   let path = $derived('/runs/' + runId + '/github/open')
   let data = $state.raw<Opened>()
   let busy = $state(false)
@@ -47,10 +49,14 @@
 <section class="pull" aria-label="Pull request">
   {#if pull}
     <h3><Status state={head.state ?? 'done'} size="heading" decorative/> {head.label}</h3>
-    <p class="row wrap">
+    {#if !watch?.merge}<p class="row wrap">
       <a href={pull.url} target="_blank" rel="noopener noreferrer">PR #{pull.number}<ExternalLink size={13}/></a>
       {#if (watch?.state ?? 'open') === 'open'}<span class="dim">· {(watch?.draft ?? pull.draft) ? 'Draft' : 'Ready for review'} · </span>{:else}<span class="dim">· </span>{/if}<code>{pull.branch}</code>
-    </p>
+    </p>{/if}
+    {#if watch?.merge}
+      <MergeLine {runId} {watch} branch={pull.branch} url={pull.url} {round} {rounds}
+        onchange={merge => { if (data?.watch) data = { ...data, watch: { ...data.watch, merge } } }}/>
+    {/if}
     {#if watch}<PRWatch {runId} {watch} onchange={next => { if (data) data = { ...data, watch: next } }}/>{/if}
   {:else if data?.blocked}
     <p class="dim" role="status">{data.blocked}</p>

@@ -598,6 +598,10 @@ if "VAULT_ECHO" in request:
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
+if "ROLE_MSG" in prompt:
+    sys.dont_write_bytecode = True
+    import fixture_messages
+    answer = fixture_messages.final(prompt, request, Path(os.environ["CODEX_HOME"]))
 emit("item/completed",item={"type":"agentMessage","phase":"final_answer","text":answer})
 if updates:
     emit("item/completed",turnId=None,item={"type":"agentMessage","phase":"final_answer","text":"unrelated answer"})

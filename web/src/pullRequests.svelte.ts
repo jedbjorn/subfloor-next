@@ -34,6 +34,12 @@ class PullRequests {
       .then(result => { if (!request.signal.aborted && this.project === project) this.byRun = result.pull_requests })
       .catch(() => {})
   }
+
+  /** Show a merge change at once, before the next read. */
+  setMerge(runId: string, merge: PullWatch['merge']) {
+    const watch = this.byRun[runId]
+    if (watch) this.byRun = { ...this.byRun, [runId]: { ...watch, merge } }
+  }
 }
 
 export const pullRequests = new PullRequests()

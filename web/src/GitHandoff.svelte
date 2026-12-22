@@ -77,7 +77,7 @@
       <p class="alert" role="alert">Couldn’t open PR details. Reload this page to try again.</p>
     {/await}
   {:else}
-    <OpenPR runId={run.id}/>
+    <OpenPR runId={run.id} {round} rounds={run.delivery?.rounds.length}/>
     <section>
       <h3><Status state="done" size="heading" decorative/> Round {run.delivery?.rounds.length} · Approved</h3>
       {#if changedDev(run, ws.project!)}<p class="warn">Dev target changed. Verify on the current target.</p>{/if}

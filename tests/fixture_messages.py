@@ -1,0 +1,107 @@
+"""Role messages in the fake harnesses. Only turns whose prompt carries
+ROLE_MSG come here. The operator's request or the received message says what
+to do:
+
+- ``ROLE_MSG send {json}``: end the reply with that message block (one per line);
+- ``ROLE_MSG say TEXT``: put TEXT in the reply as plain text;
+- ``ROLE_MSG ops [ops]``: DevOps takes these operations, one per step; a
+  ``"to":"@Name"`` names the project by its display name;
+- in a received message: ``ROLE_MSG answer`` answers plainly (the host sends
+  it back as done), ``ROLE_MSG question`` asks the person, ``ROLE_MSG pong N``
+  thanks the sender back on the thread, forever, and ``ROLE_MSG fanout A B``
+  (DevOps) writes to the admins of projects A and B.
+Every prompt is logged to msg-prompts.jsonl beside the fixture's home."""
+import json
+import re
+
+LABEL = "Current role message (from a role, not the operator):\n"
+
+
+def role(prompt):
+    found = re.match(r"Subfloor\. Role (\w+)\.", prompt)
+    return found.group(1) if found else ""
+
+
+def block(message):
+    return "```subfloor-message\n" + json.dumps(message) + "\n```"
+
+
+def handle(prompt, name):
+    # The picture's keys are sorted: name, path, project.
+    found = re.findall('"name":' + re.escape(json.dumps(name)) + r',"path":"(?:[^"\\]|\\.)*","project":"(p\d+)"', prompt)
+    return found[-1] if found else "p-unknown"
+
+
+def thread(text):
+    return re.search(r"thread ([0-9a-f-]{36})", text).group(1)
+
+
+def ops(prompt, text, woken):
+    turn = re.findall(r'"version":1,"turn":"([a-f0-9-]+)"', prompt)[-1]
+    steps = re.findall(r"step (\d+) of at most", prompt)
+    step = int(steps[-1]) if steps else 1
+    plan = []
+    for line in text.splitlines():
+        if "ROLE_MSG ops " in line:
+            plan = json.loads(line.split("ROLE_MSG ops ", 1)[1])
+    pong = re.search(r"ROLE_MSG pong (\d+)", text)
+    fanout = re.search(r"ROLE_MSG fanout (\S+) (\S+)", text)
+    if woken and pong:
+        n = int(pong.group(1)) + 1
+        plan = [{"action": "message", "thread": thread(text), "kind": "request",
+                 "body": f"Thanks for the image ({n})\nROLE_MSG pong {n}"}]
+    elif woken and fanout:
+        body = "The shared runner image changed; rebuild your dev check once.\nROLE_MSG answer"
+        plan = [{"action": "message", "to": "@" + name, "kind": "escalation", "body": body}
+                for name in fanout.groups()]
+    if step <= len(plan):
+        op = dict(plan[step - 1])
+        if str(op.get("to", "")).startswith("@"):
+            op["to"] = handle(prompt, op["to"][1:])
+        return json.dumps({"version": 1, "turn": turn, "operation": op})
+    if woken and "ROLE_MSG question" in text:
+        return "Question for you: May I pause Builder for both projects?"
+    if woken and "ROLE_MSG answer" in text:
+        return "Use the shared runner image from yesterday."
+    return "Done."
+
+
+def final(prompt, request, home):
+    try:
+        return answer(prompt, request, home)
+    except Exception:
+        import traceback
+        with (home / "msg-errors.log").open("a") as out:
+            traceback.print_exc(file=out)
+        raise
+
+
+def answer(prompt, request, home):
+    with (home / "msg-prompts.jsonl").open("a") as out:
+        print(json.dumps({"role": role(prompt), "prompt": prompt}), file=out)
+    woken = LABEL in prompt
+    text = request
+    if woken:
+        # The message's first line names its thread; the context lines after
+        # it quote the sender's chat title, so markers come from the body.
+        head, _, body = prompt.split(LABEL)[-1].partition("\n\n")
+        text = head.splitlines()[0] + "\n" + body
+    if role(prompt) == "OPS":
+        return ops(prompt, text, woken)
+    parts = []
+    for line in text.splitlines():
+        if "ROLE_MSG say " in line:
+            parts.append(line.split("ROLE_MSG say ", 1)[1])
+    pong = re.search(r"ROLE_MSG pong (\d+)", text)
+    if woken and pong:
+        n = int(pong.group(1)) + 1
+        parts.append(block({"thread": thread(text), "kind": "request",
+                            "body": f"Thanks for the image ({n})\nROLE_MSG pong {n}"}))
+    elif woken and "ROLE_MSG question" in text:
+        parts.append("Question for you: Which runner image should DEV use?")
+    elif woken and "ROLE_MSG answer" in text:
+        parts.append("Use the fixture runner image #7.")
+    for line in text.splitlines():
+        if "ROLE_MSG send " in line:
+            parts.append(block(json.loads(line.split("ROLE_MSG send ", 1)[1])))
+    return "\n\n".join(parts) or "Nothing to send."

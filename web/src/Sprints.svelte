@@ -21,9 +21,15 @@
   import RouteSwitch from './RouteSwitch.svelte'
   import Progress from './Progress.svelte'
   import PRChip from './PRChip.svelte'
+  import MergeChip from './MergeChip.svelte'
+  import SprintMerges from './SprintMerges.svelte'
+  import MergeAction from './MergeAction.svelte'
+  import { mergeSettings } from './mergeSettings.svelte'
+  import { pullRequests } from './pullRequests.svelte'
   import Dialog from './Dialog.svelte'
 
   let start = $state(false)
+  $effect(() => { if (ws.project) mergeSettings.load(ws.project.id) })
   let report = $state(false)
   let timing = $state<{ refresh: () => void }>()
   let query = $state('')
@@ -166,7 +172,7 @@
                     </small>
                   {/if}
                 {/if}
-                {#if item.git_handoff}<PRChip runId={item.id}/>{/if}
+                {#if item.git_handoff}<PRChip runId={item.id}/><MergeChip runId={item.id}/>{/if}
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
@@ -183,6 +189,10 @@
               {/if}
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
+                {#if item.git_handoff}<MergeAction runId={item.id} compact/>{/if}
+                {#if mergeSettings.github && delivery && item.kind === 'sprint' && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
+                  <SprintMerges run={item.id}/>
+                {/if}
                 {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
                   <RouteSwitch run={item.id} {delivery}/>
                 {/if}

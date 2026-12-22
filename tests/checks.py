@@ -3,6 +3,7 @@ import json
 import subprocess
 import uuid
 from pathlib import Path
+from fleet import until
 
 
 def step(label, script="true"):
@@ -211,15 +212,20 @@ test -e test_add.py"""
 
     # Queued runs preserve the authorization captured at submission. An edit
     # and restore changes the revision, even on an otherwise identical target.
+    # Two Asks hold both DEV seats of this small team, so the build waits.
     configure(names, verify=h.CHECK)
-    busy = api(path+"/runs", {"kind": "ask", "prompt": "Long running"})
-    h.await_input(busy)
+    busy = [api(path+"/runs", {"kind": "ask", "prompt": "Long running"}) for _ in range(2)]
+    for turn in busy:
+        h.await_input(turn)
     packet = dict(body, request_id=str(uuid.uuid4()), reviewer=reviewer)
     queued = api(path+"/runs", packet)
+    until(lambda: sql(f"SELECT status||' '||coalesce(held,'') FROM runs WHERE id='{queued['id']}'"),
+          lambda state: state == "queued Waiting for a DEV seat")
     configure([step("Different")])
     assert api(path+"/runs", packet) == queued
     configure(names)
-    api("runs/"+busy["id"]+"/cancel", {})
+    for turn in busy:
+        api("runs/"+turn["id"]+"/cancel", {})
     stale = h.wait_for(queued, "blocked")
     assert not stale["delivery"]["rounds"] and not stale["checks"]
     assert "Dev settings changed" in stale["progress"]

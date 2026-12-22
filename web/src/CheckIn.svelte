@@ -2,7 +2,9 @@
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
   import FolderGit2 from '@lucide/svelte/icons/folder-git-2'
   import Server from '@lucide/svelte/icons/server'
-  import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem } from './api'
+  import MessagesSquare from '@lucide/svelte/icons/messages-square'
+  import { api, message, timestamp, type CheckGroup, type CheckIn, type CheckItem, type MessageWait } from './api'
+  import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Status } from './lib/ui'
@@ -57,6 +59,28 @@
     return () => controller.abort()
   })
 
+  // A stalled thread opens the chat of the role that started it, else the other.
+  function openThread(wait: MessageWait) {
+    const [first, second] = wait.roles
+    const role = wait.from_conversation ? first : second
+    const conversation = wait.from_conversation ?? wait.conversation_id
+    if (!conversation) return
+    visit({ role, conversation_id: conversation, project_id: wait.project_id, id: '' } as CheckItem)
+  }
+
+  async function setThreadAside(thread: string) {
+    failure = ''
+    saving = thread
+    try {
+      await api('/messages/' + thread + '/set-aside', {}, AbortSignal.timeout(15000))
+    } catch (e) {
+      failure = message(e)
+    } finally {
+      await ws.refresh()
+      saving = ''
+    }
+  }
+
   async function setAside(id: string) {
     failure = ''
     saving = id
@@ -82,11 +106,49 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.messages?.length ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
         <p class="dim small">Showing the latest {rows.length} of {total}</p>
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.merges ?? [] as pr (pr.run_id)}
+          {const words = $derived(pr.wait === 'blocked' ? 'Blocked on GitHub' : 'Needs your approval on GitHub')}
+          <Card as="article" class="item question">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{pr.project_name}</strong></span>
+              <span class="row"><span>Merge</span></span>
+            </div>
+            <h4 class="row"><Status state="you" label={words} size="dense" decorative/> PR #{pr.number} · {words}</h4>
+            <div class="row actions">
+              <a class="link open" href={pr.url} target="_blank" rel="noopener noreferrer">Open on GitHub <ArrowRight size={14}/></a>
+              <button class="link" onclick={() => ws.openThread(pr.conversation_id, pr.run_id, pr.project_id)}>Review</button>
+            </div>
+          </Card>
+        {/each}
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.messages ?? [] as wait (wait.thread_id)}
+          <Card as="article" class="item question thread">
+            <div class="row wrap meta small dim">
+              <span class="row source">
+                {#if wait.project_name}<FolderGit2 size={14}/><strong>{wait.project_name}</strong>
+                {:else}<Server size={14}/><strong>DevOps</strong>{/if}
+              </span>
+              <span class="row"><MessagesSquare size={13}/><span class="mono">{wait.roles.map(roleName).join(' ↔ ')}</span>
+                <time datetime={wait.created_at} title={timestamp(wait.created_at, true)}>{timestamp(wait.created_at)}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Stopped waking" size="dense" decorative/> {stalledLine(wait)}</h4>
+            <div class="row actions">
+              {#if wait.from_conversation || wait.conversation_id}
+                <button class="link open" onclick={() => openThread(wait)}>Open chat <ArrowRight size={14}/></button>
+              {/if}
+              <button class="link aside" title="Hide this line here and keep the thread in chat" disabled={!!saving}
+                onclick={() => setThreadAside(wait.thread_id)}>{saving === wait.thread_id ? 'Saving…' : 'Set aside'}</button>
+            </div>
+          </Card>
+        {/each}
       {/if}
       {#each rows as item (item.id)}
         {const review = $derived(group.key === 'recent' && item.kind !== 'ask')}
@@ -110,6 +172,9 @@
           <h4>{item.kind === 'ask' ? item.title : workLabel(item)}</h4>
           {#if item.feature_ref}<div class="small dim">{featureLabel(item.feature_ref)}</div>{/if}
           {#if item.question}
+            {#if item.role_message}
+              <p class="small dim">{roleName(item.role_message.from_role)} {item.role_message.kind === 'escalation' ? 'escalated' : 'asked'}: {item.role_message.subject}</p>
+            {/if}
             <p>{item.question}</p>
             {#if item.escalation}<Escalation run={item.id} escalation={item.escalation}/>{/if}
             {#if item.limit}<LimitPause run={item.id} pause={item.limit} compact/>{/if}
@@ -137,7 +202,7 @@
           </div>
         </Card>
       {:else}
-        <p class="dim small">{group.empty}</p>
+        {#if group.key !== 'questions' || !(items.merges?.length || items.messages?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}
@@ -182,6 +247,7 @@
   section :global(.item.question) { border-color: var(--blue-edge) }
   section :global(.item.question:hover) { border-color: var(--accent) }
   :global(.item.question) h4 { color: var(--dim); font-size: 12px; font-weight: 450 }
+  :global(.item.thread) h4 { color: var(--soft); font-size: 13px }
   :global(.item.question) p { font-weight: 500; margin: 5px 0 }
   .actions { justify-content: space-between; gap: 12px }
   .link { min-height: 34px }

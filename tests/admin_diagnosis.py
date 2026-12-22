@@ -175,7 +175,7 @@ def paired_faults(h, failure):
     assert script == h.state / "fixture-transport"
     original = script.read_bytes()
     try:
-        ops_admin.private_copy(script, script, '    assert action[4] in ("install", "run") and len(action[5]) == 64', '''
+        ops_admin.private_copy(script, script, '        assert len(action) == 6 and action[4] in ("install", "run")', '''
     import json, subprocess
     data = sys.stdin.buffer.read()
     header = json.loads(data.split(b"\\n", 1)[0])

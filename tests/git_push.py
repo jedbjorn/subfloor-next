@@ -30,6 +30,11 @@ ALLOWED = [
     re.compile(rf"GET /repos/{REPO}/pulls/\d+"),
     re.compile(rf"GET /repos/{REPO}/commits/[0-9a-f]{{40}}/check-runs\?filter=latest&per_page=100"),
     re.compile(rf"GET /repos/{REPO}/commits/[0-9a-f]{{40}}/statuses\?per_page=100"),
+    # The host's merge (merge.py): the head commit, ready, merge, its sf/ branch.
+    re.compile(rf"GET /repos/{REPO}/commits/[0-9a-f]{{40}}"),
+    re.compile(r"POST graphql"),
+    re.compile(rf"PUT /repos/{REPO}/pulls/\d+/merge"),
+    re.compile(rf"DELETE /repos/{REPO}/git/refs/heads/sf/[a-z0-9-]+"),
 ]
 
 

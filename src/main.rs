@@ -24,6 +24,7 @@ mod legacy;
 mod login;
 mod maintenance;
 mod markdown;
+mod messages;
 mod models;
 mod ops;
 mod outputs;
@@ -283,6 +284,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(legacy::routes())
         .merge(maintenance::routes())
         .merge(markdown::routes())
+        .merge(messages::routes())
         .merge(models::routes())
         .merge(ops::routes())
         .merge(outputs::routes())
@@ -382,10 +384,16 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("release") {
         std::process::exit(server_update::release::main(&args[1..]));
     }
-    daemon()
+    // Several turns run at once, and a step that consults a helper nests a
+    // second harness run inside its own; 8 MiB leaves room for both.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_stack_size(8 << 20)
+        .enable_all()
+        .build()?
+        .block_on(daemon())
 }
 
-#[tokio::main(worker_threads = 4)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
     // Before anything can replace the executable on disk.
@@ -516,6 +524,8 @@ async fn daemon() -> Result<()> {
     tokio::spawn(research::worker(app.clone(), stop.clone()));
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));
     tokio::spawn(github::watch::worker(app.clone(), stop.clone()));
+    tokio::spawn(github::merge::worker(app.clone(), stop.clone()));
+    tokio::spawn(messages::worker(app.clone(), stop.clone()));
     // After jobs::recover: leases of runs the restart ended are released
     // with the cleanup check, and interrupted host work resumes.
     tokio::spawn(environments::boxes::driver(app.clone(), stop.clone()));

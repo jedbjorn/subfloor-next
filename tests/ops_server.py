@@ -252,6 +252,9 @@ def exercise(h, root):
     assert not check_in(0, remote=h.USER)["recent"]
     api(dismiss, {}, remote=h.USER, status=404)
 
+    # Several turns run at once now; the rest of this fixture checks queueing behind one
+    # running DevOps turn, so it runs with a cap of one turn.
+    api("server/turns", {"turns": 1})
     active = hold("Hold pause")
     rid = active["id"]
     assert api("status")["running"] == 1 and api("status", remote=h.USER)["running"] == 0

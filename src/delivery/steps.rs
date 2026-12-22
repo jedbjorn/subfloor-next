@@ -315,7 +315,7 @@ impl Sprint<'_> {
         context: Start,
         stop: &mut watch::Receiver<bool>,
     ) -> Result<()> {
-        let result = Box::pin(self.step(&mut job, &next, context, stop)).await;
+        let result = self.step(&mut job, &next, context, stop).await;
         self.settle(&job, result).await
     }
 
@@ -340,7 +340,7 @@ impl Sprint<'_> {
                 job.session = None;
                 job.lead_research = None;
                 job.mixed = None;
-                Box::pin(self.plan_step(job, context.post_plan.as_ref(), stop)).await
+                self.plan_step(job, context.post_plan.as_ref(), stop).await
             }
             Next::Assess => {
                 job.background = None;
@@ -348,23 +348,24 @@ impl Sprint<'_> {
                 job.inbox = None;
                 let initial = self.prepared_pr(job).await?;
                 let reason = context.initial_reason;
-                let candidate = Box::pin(self.assess_pr(job, initial, stop)).await?;
+                let candidate = self.assess_pr(job, initial, stop).await?;
                 self.candidate_ready(job, candidate, reason, 0).await
             }
             Next::Develop => {
                 self.base_unchanged(job).await?;
-                let (candidate, reason) = Box::pin(self.develop_initial(
-                    job,
-                    context.handoff.as_deref(),
-                    context.initial_reason,
-                    stop,
-                ))
-                .await?;
+                let (candidate, reason) = self
+                    .develop_initial(
+                        job,
+                        context.handoff.as_deref(),
+                        context.initial_reason,
+                        stop,
+                    )
+                    .await?;
                 self.candidate_ready(job, candidate, reason, 0).await
             }
             Next::Unit(id) => {
                 job.background = None;
-                let Some(done) = Box::pin(self.develop_unit(job, *id, context, stop)).await? else {
+                let Some(done) = self.develop_unit(job, *id, context, stop).await? else {
                     return Ok(());
                 };
                 let (candidate, reason) = done;
@@ -374,19 +375,19 @@ impl Sprint<'_> {
                 job.background = None;
                 job.session = None;
                 job.inbox = None;
-                Box::pin(self.check_step(job, *attempt, stop)).await
+                self.check_step(job, *attempt, stop).await
             }
             Next::Review(attempt) => {
                 job.background = None;
                 job.session = None;
                 job.inbox = None;
-                Box::pin(self.review_step(job, *attempt, stop)).await
+                self.review_step(job, *attempt, stop).await
             }
             Next::Repair(attempt) => {
                 job.background = None;
                 job.session = None;
                 let saved = self.saved_candidate(*attempt).await?;
-                let repaired = Box::pin(self.repair(job, &kind, &saved, *attempt, stop)).await?;
+                let repaired = self.repair(job, &kind, &saved, *attempt, stop).await?;
                 let reason = self.plan.repair_route_reason.clone();
                 self.candidate_ready(job, repaired, reason, attempt + 1)
                     .await
@@ -398,7 +399,7 @@ impl Sprint<'_> {
                 let last = self.plan.rounds.len().saturating_sub(1);
                 let saved = self.saved_candidate(last).await?;
                 runner::confirm_delivery(job, &saved).await?;
-                Box::pin(self.conclude(job, &saved, stop)).await
+                self.conclude(job, &saved, stop).await
             }
             Next::Settle => {
                 job.background = None;

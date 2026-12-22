@@ -2,6 +2,7 @@
 // Pending is work in motion, red is a check that failed, a lost GitHub
 // connection waits on a person (the triangle). Waiting is never red.
 import type { StatusState } from './lib/ui/status/states.ts'
+import type { MergeView } from './merge.ts'
 
 export type PullWatch = {
   number: number
@@ -14,6 +15,7 @@ export type PullWatch = {
   checked_at: number | null
   next_check_at: number | null
   problem: { kind: 'unreachable' | 'rate_limited' | 'access_lost'; since: number } | null
+  merge?: MergeView
 }
 
 /** One line: a status state (none for plain words) and its words. */

@@ -13,7 +13,8 @@
 //! - none of a CLI's turns while that CLI is being updated.
 //!
 //! A person's turn (Ask, a chat Build, ADM, DevOps) goes first, then sprint
-//! and reviewed Build steps, then maintenance and job follow-ups. Background
+//! and reviewed Build steps and turns a role's message woke, then
+//! maintenance and job follow-ups. Background
 //! work fills at most cap − 1 slots, so a question never waits behind a
 //! sprint. Within a level the project with the fewest running turns goes
 //! first, then the oldest run. A run takes its seat at admission and gives it
@@ -123,7 +124,7 @@ impl Settings {
 pub(crate) enum Class {
     /// A person's own turn: Ask, a chat Build, ADM, DevOps.
     Interactive = 0,
-    /// A sprint or a reviewed Build.
+    /// A sprint or a reviewed Build, or a turn a role's message woke.
     Steps = 1,
     /// Maintenance and job follow-ups.
     Upkeep = 2,
@@ -395,7 +396,9 @@ struct Row {
 // A conducted envelope is never a turn: its steps are (src/conductor). A
 // step takes a seat of its own role, preferring the seat its work last had,
 // and keeps its work's place in the queue, so work already running goes on
-// before work launched after it, as when it held one turn throughout.
+// before work launched after it, as when it held one turn throughout. Its
+// class is its envelope's: a step of a job follow-up or a maintenance turn
+// is background work, any other step is delivery, as is a role-woken turn.
 const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(e.created_at) AS created,c.project_id,
         coalesce(p.mode,'') AS mode,c.id AS conversation_id,coalesce(r.seat,c.role) AS role,
         CASE WHEN r.parent_run IS NULL THEN c.lane ELSE coalesce(
@@ -403,8 +406,9 @@ const SNAPSHOT: &str = "SELECT r.id,r.status,run_ms(e.created_at) AS created,c.p
                AND s.lane IS NOT NULL AND s.id<>r.id ORDER BY s.created_at DESC,s.id DESC LIMIT 1),
             CASE WHEN r.seat=c.role THEN c.lane END) END AS previous,
         r.lane,r.provider,
-        CASE WHEN r.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=coalesce(r.parent_run,r.id)) THEN 2
-             WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') THEN 1 ELSE 0 END AS class,
+        CASE WHEN e.job_parent IS NOT NULL OR EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=e.id) THEN 2
+             WHEN r.delivery IS NOT NULL OR r.kind IN ('sprint','step') OR r.role_message IS NOT NULL THEN 1
+             ELSE 0 END AS class,
         r.parent_run IS NOT NULL AS step,
         coalesce(team_size(p.mode,coalesce(r.seat,c.role))>0,false) AS seated
     FROM runs r JOIN runs e ON e.id=coalesce(r.parent_run,r.id) JOIN conversations c ON c.id=e.conversation_id

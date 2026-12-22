@@ -25,6 +25,7 @@ diagnostics_test = False
 vault_test = False
 git_push_test = False
 pr_watch_test = False
+merge_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
@@ -182,7 +183,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test or git_push_test or pr_watch_test:
+    if diagnostics_test or vault_test or git_push_test or pr_watch_test or merge_test:
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
@@ -1575,6 +1576,10 @@ def exercise(root):
         import communication
         communication.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--messages" in sys.argv:
+        import messages
+        messages.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--communication-ui" in sys.argv:
         import communication_ui
         communication_ui.exercise(sys.modules[__name__], project, fresh)
@@ -1737,6 +1742,10 @@ def exercise(root):
         import pr_watch
         pr_watch.exercise(sys.modules[__name__], project, fresh)
         return
+    if merge_test:
+        import merge
+        merge.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--git-handoff" in sys.argv:
         import git_handoff
         git_handoff.exercise(sys.modules[__name__], project)
@@ -1883,6 +1892,8 @@ def exercise(root):
         request(url + "/environments", {"action": "configure", "id": target["id"],
                 "revision": target["settings_revision"], "activate": True, "packs": [],
                 "verify": "sleep 1.5\n" + CHECK, "live_drive": "sleep 1\n" + drive.HTTP})
+        # The page shows a build queued behind one running turn.
+        request("server/turns", {"turns": 1})
         subprocess.run(["node", "tests/thinking.mjs", str(port), pid], check=True)
         return
     if '--handoff' in sys.argv:
@@ -2081,6 +2092,9 @@ if __name__=="__main__":
     native_docs = "--native-docs" in sys.argv
     if (communication_test or native_docs) and len(sys.argv) != 2:
         sys.exit("Run each communication and docs fixture separately.")
+    messages_test = "--messages" in sys.argv
+    if messages_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable role message fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
@@ -2111,6 +2125,9 @@ if __name__=="__main__":
     pr_watch_test = "--pr-watch" in sys.argv
     if pr_watch_test and len(sys.argv) != 2:
         sys.exit("Run the disposable PR watcher fixture separately.")
+    merge_test = "--merge" in sys.argv
+    if merge_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable merge fixture separately.")
     acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
     if acceptance_test and len(sys.argv) != 2:
         sys.exit("Run the disposable acceptance fixture separately.")
@@ -2137,9 +2154,9 @@ if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
         fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or "--github" in sys.argv or "--github-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -2184,7 +2201,7 @@ if __name__=="__main__":
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
-        if "--scheduler" in sys.argv:
+        if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")
         # Never the operator's real Claude config: the fixture login state lives here.
@@ -2226,12 +2243,15 @@ if __name__=="__main__":
             import github_pr
             env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             github_pr.install(sys.modules[__name__])
-            if git_push_test or pr_watch_test:
+            if git_push_test or pr_watch_test or merge_test:
                 import git_push
                 git_push.install(sys.modules[__name__])
             if pr_watch_test:
                 import pr_watch
                 pr_watch.install(sys.modules[__name__])
+            if merge_test:
+                import merge
+                merge.install(sys.modules[__name__])
         env.update(SF_TERMINAL=str(state/"fake-terminal"))
         if os.environ.get("SF_TEST_WEB"):
             env["SF_WEB"]=os.environ["SF_TEST_WEB"]

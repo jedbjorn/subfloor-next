@@ -17,6 +17,8 @@
   import LimitPause from './LimitPause.svelte'
   import RouteSwitch from './RouteSwitch.svelte'
   import PRChip from './PRChip.svelte'
+  import MergeChip from './MergeChip.svelte'
+  import MergeAction from './MergeAction.svelte'
   import { Button, Card, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
@@ -50,6 +52,8 @@
     {/if}
     {#if approved}
       <PRChip runId={run.id}/>
+      <MergeChip runId={run.id}/>
+      <MergeAction runId={run.id} compact/>
       <Button aria-haspopup="dialog" onclick={() => handoff = run.id}><GitBranch size={14}/> Git handoff</Button>
     {/if}
   </div>

@@ -34,6 +34,8 @@
   import { jobLabel, wakeLabel } from './jobs'
   import LiveQuestion from './LiveQuestion.svelte'
   import QuestionReceipt from './QuestionReceipt.svelte'
+  import RoleMessage from './RoleMessage.svelte'
+  import { party } from './roleMessages'
 
   let { restore, canRestore }: { restore: (body: string) => void; canRestore: boolean } = $props()
   let job = $state<number>()
@@ -170,6 +172,7 @@
         {const pending = $derived(active(run.status))}
         {const status = $derived(outcome(run, changedDev(run, ws.project!)))}
         {const unit = $derived(activeUnit(run.delivery))}
+        {const woke = $derived(run.role_messages?.find(m => m.place === 'woke'))}
         <div class="meta row wrap user">
           {#if !run.work_ref || run.id !== ws.runs.at(-1)?.id || run.work_ref.id !== ws.thread?.work_ref?.id}
             <span>{run.setup ? 'Manage' : workLabel(run)}</span>
@@ -179,15 +182,22 @@
             <span>{featureLabel(run.feature_ref)}</span>
           {/if}
           <time title={timestamp(run.created_at, true)}>{timestamp(run.created_at)}</time>
-          <strong>{run.job_parent ? 'Job follow-up' : 'You'}</strong>
+          <strong>{run.job_parent ? 'Job follow-up' : woke ? 'From ' + party(woke.from_role, woke.from_seat) : 'You'}</strong>
         </div>
         {const source = $derived(sourceReference(run.prompt))}
+        {#if woke}
+          <div class="woke"><RoleMessage message={woke}/></div>
+        {:else}
         <div class="prompt">{#if source}{source.before}<a href={source.href} onclick={e => {
           if (!e.button && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
             e.preventDefault()
             ws.navigate({ tab: 'Chats', conversation: source.conversation, turn: source.turn, context: undefined })
           }
         }}>Open source result{sourceLabel(source.conversation, source.turn)}</a>{source.after}{:else}{run.prompt}{/if}</div>
+        {/if}
+        {#each run.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
+          <div class="woke"><RoleMessage message={note}/></div>
+        {/each}
         {#if run.spec_review}
           {const source = $derived(run.spec_review)}
           {const current = $derived(ws.plan.docs.find(d => d.id === source.document_id))}
@@ -254,6 +264,9 @@
             </div>
           {/if}
           {#if run.input_open && run.live_message}<Markdown text={run.live_message} live/>{/if}
+          {#each run.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
+            <RoleMessage message={sent}/>
+          {/each}
           {const warning = $derived(run.progress.includes('Output warning'))}
           {#if pending}
             <div class="row wrap current">
@@ -374,6 +387,7 @@
     align-self: flex-end; border-radius: 14px 14px 4px 14px; padding: 11px 15px; box-shadow: none;
   }
   .update { margin-top: 8px; padding-block: 9px }
+  .woke { align-self: flex-start; width: min(94%, 40rem); margin-top: 6px }
   .receipt, .recovery { white-space: normal; font-size: 11.5px; gap: 8px }
   .receipt { margin-bottom: 4px }
   .receipt time { margin-left: auto }

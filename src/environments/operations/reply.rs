@@ -125,6 +125,15 @@ pub(super) enum Action {
     ReadRepo {
         project: String,
     },
+    /// A message to a project's ADM (src/messages.rs).
+    Message {
+        #[serde(default)]
+        to: Option<String>,
+        kind: String,
+        body: String,
+        #[serde(default)]
+        thread: Option<uuid::Uuid>,
+    },
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -275,8 +284,18 @@ impl Action {
             | Self::CliUpdate { .. }
             | Self::Audit { .. }
             | Self::CancelWork { .. }
-            | Self::ReadRepo { .. } => !project && owner,
+            | Self::ReadRepo { .. }
+            | Self::Message { .. } => !project && owner,
         }
+    }
+
+    /// What a turn a role's message woke may still do: read, and reply.
+    /// Only the owner's own request authorizes an operation.
+    pub fn read_only(&self) -> bool {
+        matches!(
+            self,
+            Self::Audit { .. } | Self::ReadRepo { .. } | Self::ListVms {} | Self::Message { .. }
+        )
     }
 }
 
@@ -430,6 +449,7 @@ Operations:
 - audit(parts?): access, keys, machines, updates, disk, work; all when omitted. Read-only.
 - cancel_work(work): cancel the owner's own queued or running work.
 - read_repo(project): branch, changes and recent commits.
+- message(to, kind, body): write to the ADM of project to. escalation or request wakes it now; info waits for its next turn; done closes a task you were sent. To answer, give thread in place of to. Only for what that admin must act on or know.
 - find_v1(folder): Git folders and v1 data in a folder under the home.
 - add_project(folder): add a Git repository root as a solo project.
 - export_v1(project): export v1 knowledge with the bundled exporter, then check it for secrets.

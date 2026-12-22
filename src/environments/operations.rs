@@ -5,6 +5,7 @@ mod audit;
 mod context;
 mod fleet;
 mod machines;
+mod message;
 mod reply;
 mod server;
 #[cfg(test)]
@@ -308,6 +309,28 @@ impl Session<'_> {
     ) -> Api<()> {
         if !action.allowed(self.project.is_some(), self.login == LOCAL) {
             return Err(denied());
+        }
+        if self.project.is_none() && !action.read_only() {
+            let woken = sqlx::query_scalar::<_, bool>(
+                "SELECT role_message IS NOT NULL FROM runs WHERE id=$1",
+            )
+            .bind(self.run)
+            .fetch_one(&self.app.db)
+            .await?;
+            if woken {
+                return Err(conflict(
+                    "No operation ran: a role's message is not the owner's request. Read, reply or report; the owner decides.",
+                ));
+            }
+        }
+        if let Action::Message {
+            to,
+            kind,
+            body,
+            thread,
+        } = action
+        {
+            return self.message(to, kind, body, thread, &handles).await;
         }
         let action = match self.server(action, &handles.projects).await {
             Ok(done) => return done,

@@ -16,8 +16,7 @@ pub(crate) async fn turn(app: &App, id: Uuid, parent: Uuid, mut shutdown: watch:
             return;
         }
     };
-    // Boxed: a step's future is large, and helper turns nest inside it.
-    let task = Box::pin(crate::jobs::execute_step(app, &step, shutdown.clone()));
+    let task = crate::jobs::execute_step(app, &step, shutdown.clone());
     // No clock bounds conducted work as a whole: each step has its own
     // guard. A host shutdown leaves the step running in its row, so the
     // next start queues it again to resume (`recover`).
