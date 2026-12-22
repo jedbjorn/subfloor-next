@@ -66,6 +66,8 @@ pub(crate) struct Grant {
     role: String,
     /// The feature the chat is working on, if any.
     feature: Option<Uuid>,
+    /// A delivery's phases only read: the host records their findings.
+    read_only: bool,
 }
 
 impl Grant {
@@ -84,17 +86,26 @@ impl Grant {
             run,
             role: role.to_owned(),
             feature,
+            read_only: false,
+        }
+    }
+
+    /// The same grant for a delivery's phases, which only read.
+    pub(crate) fn reading(self) -> Self {
+        Self {
+            read_only: true,
+            ..self
         }
     }
 }
 
 /// The grant and whether this turn may write: both tools in Ask, Build and
-/// Sprint work, reading only for the independent delivery roles (REV, PLN
-/// planning and conclusion), nothing elsewhere.
+/// Sprint work, reading only in a delivery's phases (DEV units and repair,
+/// REV, PLN planning and conclusion), nothing elsewhere.
 pub(crate) fn offered(job: &Job) -> Option<(&Grant, bool)> {
     let grant = job.records.as_ref().filter(|_| transport(&job.provider))?;
     match job.kind.as_str() {
-        "ask" | "build" | "sprint" => Some((grant, true)),
+        "ask" | "build" | "sprint" => Some((grant, !grant.read_only)),
         "review" => Some((grant, false)),
         _ => None,
     }
@@ -110,6 +121,15 @@ pub(crate) fn guidance(kind: &str, provider: &str) -> String {
         "ask" => format!("{GUIDANCE}{ASK}"),
         "build" | "sprint" => GUIDANCE.to_owned(),
         _ => String::new(),
+    }
+}
+
+/// The guidance for a delivery's DEV turns, which get the reading tool only.
+pub(crate) fn reading(provider: &str) -> String {
+    if transport(provider) {
+        READ_GUIDANCE.to_owned()
+    } else {
+        String::new()
     }
 }
 

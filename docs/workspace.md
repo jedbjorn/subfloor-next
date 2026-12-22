@@ -102,7 +102,7 @@ Use **Save to Docs** to share a selected answer or Markdown output. Read the tex
 
 Every project role looks up the project's records itself when it needs them: streams, the roadmap, specs and docs including frozen and retired ones, decisions with their status, flags and concluded sprint reports. A proposed decision reads as a proposal, never as a rule. Other projects and other members' chats stay out of reach.
 
-In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and records decisions. Your role decides as it does in the app: a member's agent proposes a decision, an admin's publishes it. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags. Independent review and sprint planning only read.
+In an Ask, Build or Sprint the agent also keeps the records current, as you: it opens, adds to and resolves flags, moves the card it is working on, adds a card or saves a doc you asked for, and records decisions. Your role decides as it does in the app: a member's agent proposes a decision, an admin's publishes it. Frozen specs never change. Each change is listed under the turn with a link, so you can check it and undo it there. In an Ask the agent changes only what you asked for, plus flags. A reviewed Build or Team sprint only reads: the host records its findings.
 
 ## Ask an agent to use the docs
 

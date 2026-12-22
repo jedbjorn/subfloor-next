@@ -501,8 +501,11 @@ guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
 if "--resume" in args:
     tail = daemon_tools[1:]
-    if tail[-2:] == RECORDS:
-        tail = tail[:-2]
+    # Both records tools, or reading only in a delivery's turns.
+    for offered in (RECORDS, RECORDS[:1]):
+        if tail[-len(offered):] == offered:
+            tail = tail[:-len(offered)]
+            break
     assert daemon_tools[:1] == ["subfloor_docs"] and tail in ([], ["research", "research_result"]), daemon_tools
 else:
     researching = "Use research when the user asks" in prompt

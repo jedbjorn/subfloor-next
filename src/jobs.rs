@@ -393,7 +393,12 @@ async fn context(
         // with them and an older native session hands off once.
         instructions += crate::research::tool::guidance(&a.role, &a.kind, &a.provider);
         // The records tools and the skills an agent may load come together.
-        let records = crate::records::guidance(&a.kind, &a.provider);
+        // A delivery's DEV turns only read, as `execute` grants.
+        let records = if plan.is_some() {
+            crate::records::reading(&a.provider)
+        } else {
+            crate::records::guidance(&a.kind, &a.provider)
+        };
         if !records.is_empty() {
             instructions += &records;
             let list = crate::skills::available(app, a.project_id, &a.owner_login).await?;
@@ -694,6 +699,24 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     } else {
         crate::doc_context::prepare(app, id, &a.role, &a.prompt).await?
     };
+    // Matches the records guidance context() and a delivery's prompts add:
+    // every project turn but setup, a stream split and a bot PR check. A
+    // delivery's turns only read. Set before its planning runs.
+    job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
+        let grant = crate::records::Grant::new(
+            app,
+            &a.owner_login,
+            a.project_id,
+            id,
+            &a.role,
+            a.feature_id,
+        );
+        if a.delivery.is_some() {
+            grant.reading()
+        } else {
+            grant
+        }
+    });
     let mut delivery = a.delivery.take().map(|plan| crate::delivery::Sprint {
         app,
         id,
@@ -707,7 +730,7 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         readings_saved: true,
         plan: plan.0,
         sessions: Vec::new(),
-        records: !bot_pr && split.is_none() && !a.setup,
+        records: job.records.is_some(),
     });
     let planned = if let Some(sprint) = delivery.as_mut() {
         let initial = sprint
@@ -826,11 +849,6 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
             Some(a.project_id),
             &a.provider,
         )
-    });
-    // Matches the records guidance context() added: every project turn
-    // but setup, a stream split and a bot PR check.
-    job.records = (!a.setup && split.is_none() && !bot_pr).then(|| {
-        crate::records::Grant::new(app, &a.owner_login, a.project_id, id, &a.role, a.feature_id)
     });
     job.background = (!ask && !bot_pr && a.provider == "codex").then(|| crate::background::Agent {
         app: app.clone(),
