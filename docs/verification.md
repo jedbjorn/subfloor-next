@@ -80,7 +80,7 @@ OpenCode 2.6.3 used its ACP form protocol in a separate loopback test. It sent a
 
 The local terminal handles both ordinary and trial commands. The trial launcher refused a stale build and a mismatched process, marker or port. In a separate exercise the trial stopped while the CLI was waiting for typed input. A replacement listener on that port received zero requests.
 
-Reproduce with `python3 -B tests/integration.py` and one flag per run. Use `--questions`, `--questions-cli` and `--questions-ui` for the shared service and web client. Use `--native-questions`, `--native-claude-questions` and `--native-oc-questions` for the installed CLIs. See the [operator steps](delivery.md#answer-a-live-question).
+Reproduce with `python3 -B tests/integration.py` and one flag per run. The suites run in a private network where the host allows it, so several can run at once. Set `SF_TEST_NET=host` to use the ordinary network. Use `--questions`, `--questions-cli` and `--questions-ui` for the shared service and web client. Use `--native-questions`, `--native-claude-questions` and `--native-oc-questions` for the installed CLIs. See the [operator steps](delivery.md#answer-a-live-question).
 
 ### One set of docs for people and agents
 

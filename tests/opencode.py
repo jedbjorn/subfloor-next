@@ -1,6 +1,7 @@
 """Vault-backed OpenCode, manual selection and conversational ACP with only a fake child."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -17,6 +18,22 @@ CODEX = {"workload": "medium", "provider": "codex"}
 KEY = "demo-fixture-private"
 ENTRY = "Demo OpenCode"
 MEMBER_MESSAGE = "OpenCode uses the server owner's vault keys and is not yet available to collaborators."
+
+
+def without_opencode(h):
+    """This computer may have OpenCode on PATH: stand in for each such folder
+    with links to everything else in it."""
+    dirs = []
+    for at, entry in enumerate(h.env["PATH"].split(":")):
+        if (Path(entry) / "opencode").exists():
+            links = h.state / f"path-{at}"
+            links.mkdir(mode=0o700)
+            for tool in os.scandir(entry):
+                if tool.name != "opencode":
+                    (links / tool.name).symlink_to(tool.path)
+            entry = str(links)
+        dirs.append(entry)
+    h.env["PATH"] = ":".join(dirs)
 
 
 def store(h):
@@ -453,6 +470,7 @@ def check(h, project, fresh):
     # a file other accounts can change is named instead of silently skipped.
     h.stop()
     del h.env["SF_OPENCODE"]
+    without_opencode(h)
     h.launch()
     blocked = {"status": "unavailable", "models": [], "providers": []}
     assert request("connections")["opencode"] == {**blocked, "message": "Install OpenCode on the server to use it."}

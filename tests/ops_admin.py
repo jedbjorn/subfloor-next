@@ -113,6 +113,8 @@ def install(h):
     private_copy(h.env["SF_CLAUDE"], claude,
                  '        answer = prompt if "repeat context" in request else "Claude inspected the checkout read-only."',
                  textwrap.indent('assert option("--tools") == "Read,Glob,Grep"\n' + ALTERNATE, "        "))
+    # The copy runs from another folder and imports this beside itself.
+    (h.fixture_home / "fixture_compaction.py").write_bytes((h.ROOT / "tests/fixture_compaction.py").read_bytes())
     h.env["SF_CLAUDE"] = str(claude)
 
 
