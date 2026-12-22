@@ -9,7 +9,7 @@ use super::super::{
     process::{self, Interactive},
     session_id,
 };
-use super::{decline, posture, rpc, settings};
+use super::{Policy, decline, posture, rpc, settings};
 use crate::models::Telemetry;
 use crate::vault::detect::{self, At, Direction};
 use anyhow::{Context, Result};
@@ -23,11 +23,13 @@ pub(in crate::runner) async fn compact(spec: &Compaction) -> Result<Compact> {
         &spec.cwd,
         "CODEX_HOME",
         spec.profile.as_deref(),
+        // A compaction runs no commands: no shell, so no SSH agent.
+        false,
     )?;
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
-    for setting in settings(false, false) {
+    for setting in settings(false, false, Policy::ReadOnly) {
         cmd.args(["-c", setting]);
     }
     let mut server = Interactive::spawn(&mut cmd).context("Cannot start the Codex app-server")?;
