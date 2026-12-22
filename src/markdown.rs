@@ -35,7 +35,12 @@ const LIFETIME: Duration = Duration::from_secs(600);
 /// What every role is told about the Markdown it saves or attaches: the
 /// rules MD Converter actually enforces or renders differently. Constant, so
 /// it can sit in a session's fingerprinted prefix.
-pub(crate) const GUIDANCE: &str = "Markdown you save to Docs or attach as an output must open in MD Converter: UTF-8 text up to 1 MiB, front matter only as a valid YAML mapping between --- lines, every code fence closed, stats fences made of :::class1 to :::class4 cards, and no raw HTML (it shows as text). Boot documents and skills (AGENTS.md, CLAUDE.md, SKILL.md) keep their agent's standard format instead.\n";
+#[macro_export]
+macro_rules! markdown_guidance {
+    () => {
+        "Markdown you save to Docs or attach as an output must open in MD Converter: UTF-8 text up to 1 MiB, front matter only as a valid YAML mapping between --- lines, every code fence closed, stats fences made of :::class1 to :::class4 cards, and no raw HTML (it shows as text). Boot documents and skills (AGENTS.md, CLAUDE.md, SKILL.md) keep their agent's standard format instead.\n"
+    };
+}
 
 /// Why MD Converter refuses these bytes, if it does. The one rule for the
 /// handoff and for Markdown that agents write into the app.

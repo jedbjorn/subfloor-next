@@ -574,6 +574,10 @@ pub struct Turn {
     max_units: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     live_drive: bool,
+    /// YOLO: deliver without stopping to ask, then list the liberties taken.
+    /// Only on a reviewed sprint or mini-sprint the operator launches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    yolo: bool,
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
     feature_id: Option<Uuid>,
@@ -705,6 +709,7 @@ impl Turn {
             repairs: Some(1),
             max_units: None,
             live_drive: drive,
+            yolo: false,
             expected_environment_revision: None,
             expected_plan_revision: None,
             feature_id: None,
@@ -913,6 +918,16 @@ pub(crate) async fn enqueue(
             "Choose one to ten work units. Multiple units require a planned Team sprint.",
         ));
     }
+    if t.yolo
+        && (t.reviewer.is_none()
+            || !matches!(t.kind.as_str(), "build" | "sprint")
+            || t.maintenance_base.is_some()
+            || t.bot_pr.is_some())
+    {
+        return Err(bad(
+            "YOLO needs a sprint or mini-sprint with independent review.",
+        ));
+    }
     let mut delivery = None;
     if let Some(reviewer) = t.reviewer.as_ref() {
         if t.kind == "ask" || t.wake_on_jobs {
@@ -933,6 +948,7 @@ pub(crate) async fn enqueue(
             max_units,
             drive: t.live_drive,
             quick: t.kind == "build",
+            yolo: t.yolo,
         };
         let mut plan =
             crate::delivery::plan(app, tx, id, login, feature_id, prompt, options).await?;

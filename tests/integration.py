@@ -1920,6 +1920,10 @@ def exercise(root):
         import delivery
         delivery.exercise(sys.modules[__name__],project)
         return
+    if '--yolo' in sys.argv:
+        import yolo
+        yolo.exercise(sys.modules[__name__],project)
+        return
     if '--escalation' in sys.argv:
         import escalation
         escalation.exercise(sys.modules[__name__],project)

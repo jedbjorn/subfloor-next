@@ -55,7 +55,7 @@ export type Draft = {
   retryText?: string
 }
 export type BuildReview = {
-  reviewer: LeadRequest; repairs: RepairLimit; live_drive: boolean
+  reviewer: LeadRequest; repairs: RepairLimit; live_drive: boolean; yolo?: boolean
 }
 export type Assignment = {
   launch?: Launch
@@ -67,6 +67,7 @@ export type Assignment = {
   stream_split?: { stream_id: string }
   selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
+  yolo?: boolean
   merge_approved?: boolean
   expected_environment_revision?: number; expected_plan_revision?: number
 }

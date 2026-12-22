@@ -454,6 +454,9 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             reply(msg,turnId=turn)
             if "finish now" in msg["params"]["input"][0]["text"]:
                 break
+    if reviewing and prompt.startswith("Subfloor. Role REV. Liberty check.") and "YOLO_CHECK_FAIL" in prompt:
+        emit("turn/completed",turn={"id":turn,"status":"failed","error":{"message":"The fixture check failed."}})
+        sys.exit(1)
     if reviewing and "LIMIT_REV_CODEX_MID" in prompt:
         emit("item/completed",item={"type":"agentMessage","phase":"commentary","text":"Reading the patch."})
         usage_limit()
@@ -619,6 +622,9 @@ if "VAULT_ECHO" in request:
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
+if "YOLO_" in request and not readonly:
+    import fixture_yolo
+    answer = fixture_yolo.dev(prompt, answer)
 if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages

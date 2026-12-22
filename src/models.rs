@@ -373,13 +373,13 @@ async fn read(State(app): State<App>, Extension(Operator(login)): Extension<Oper
         )
         .bind(&login).fetch_one(&app.db).await?;
     let recent = sqlx::query_scalar::<_, Value>(
-        "SELECT jsonb_build_object('role',CASE WHEN u.step IN ('review','recheck','recheck2') THEN 'REV' WHEN u.step IN ('plan','conclusion') THEN 'PLN' ELSE c.role END,
+        "SELECT jsonb_build_object('role',CASE WHEN u.step IN ('review','recheck','recheck2','liberties') THEN 'REV' WHEN u.step IN ('plan','conclusion') THEN 'PLN' ELSE c.role END,
             'project',coalesce(p.name,'DevOps'),'step',coalesce(u.step,'lead'),
             'unit_title',CASE WHEN u.step LIKE 'unit%' THEN (
                 SELECT item->>'title' FROM jsonb_array_elements(r.delivery->'units') AS units(item)
                 WHERE 'unit'||(item->>'id')=u.step
             ) END,
-            'workload',CASE WHEN u.step IN ('review','recheck','recheck2') THEN r.delivery->>'workload' WHEN u.step IN ('plan','conclusion') THEN r.delivery->>'planner_workload' ELSE r.workload END,
+            'workload',CASE WHEN u.step='liberties' THEN 'quick' WHEN u.step IN ('review','recheck','recheck2') THEN r.delivery->>'workload' WHEN u.step IN ('plan','conclusion') THEN r.delivery->>'planner_workload' ELSE r.workload END,
             'provider',coalesce(u.route->>'provider',r.provider),
             'route_reason',CASE WHEN u.route IS NULL THEN r.route_reason ELSE u.route->>'reason' END,
             'requested_model',CASE WHEN u.route IS NULL THEN r.model ELSE u.route->>'model' END,

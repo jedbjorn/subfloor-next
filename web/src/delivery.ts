@@ -120,7 +120,7 @@ export function outcome(run: Result, outdated = false): { status: Status; label?
         concluding: 'PLN concluding', approved: 'Finishing', changes_requested: 'Finishing',
         failed: 'Finishing', stalled: 'Finishing', blocked: 'Finishing', concluded: 'Finishing',
         escalated: 'Finishing', resuming: 'Preparing the repair', limited: 'Paused · usage limit',
-        continuing: 'Continuing on another model',
+        continuing: 'Continuing on another model', liberties: 'Checking liberties',
       }[delivery.stage] }
     case 'queued':
       if (delivery.stage === 'continuing') return { status, label: delivery.paused?.choice === 'reset'
