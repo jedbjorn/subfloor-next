@@ -51,13 +51,15 @@ const pieces = [
     out: 'scripts/docs/share.png', w: 1200, h: 630, scale: 1,
     html: page(1200, 630, '--datum: 430px; --s: 7.9px; --cx: 902px;', `
       .lock { left: 72px; top: 62px; height: 34px }
-      h1 { left: 72px; top: 168px; width: 560px; font-size: 62px; line-height: 1.03; letter-spacing: -0.034em; font-weight: 640 }
-      .sub { left: 72px; top: 468px; width: 540px; font-size: 22px; line-height: 1.4; color: var(--dim) }
+      h1 { left: 72px; top: 150px; width: 600px; font-size: 59px; line-height: 1.04; letter-spacing: -0.034em; font-weight: 640 }
+      .sub { left: 72px; top: 298px; width: 520px; font-size: 23px; line-height: 1.4; color: var(--dim) }
+      .what { left: 72px; top: 476px; font-size: 18px; color: var(--soft) }
       .cmd { left: 72px; top: 554px; font: 500 17px/1 var(--mono); color: var(--ink) }
       .cmd span { color: var(--sunset-text); margin-right: 12px }`, `
       <img class="lock" src="${lockup}" alt="">
-      <h1>A team of coding agents, on your own machines.</h1>
-      <p class="sub">Done when a separate reviewer passes it.</p>
+      <h1>Your team has<br>perfect memory now.</h1>
+      <p class="sub">Every decision you record, and why, for every teammate’s agents.</p>
+      <p class="what">Self-hosted and open source. Claude Code, Codex and OpenCode.</p>
       <div class="cmd"><span>$</span>./scripts/subfloor setup</div>`),
   },
 ]
