@@ -24,14 +24,15 @@ def check(previous, candidate, base):
          "SF_CODEX":"/bin/false","SF_CLAUDE":"/bin/false","SF_SCRATCH_SERVER":"1"}
     def host(tree, command):
         subprocess.run(["scripts/subfloor",command],cwd=tree,env=env,check=True,timeout=45)
-    def call(path,body=None):
-        data=None if body is None else json.dumps(body).encode()
+    def fetch(path,data=None):
         # Releases up to 0.4.0-alpha.3 have no token and take any local caller for the owner.
         token=state/"owner/token"
         headers={"Content-Type":"application/json"}
         if token.exists():
             headers["Authorization"]="Bearer "+token.read_text().strip()
-        with opener.open(urllib.request.Request(addr+"api/"+path,data,headers=headers),timeout=10) as res:
+        return opener.open(urllib.request.Request(addr+path,data,headers=headers),timeout=10)
+    def call(path,body=None):
+        with fetch("api/"+path,None if body is None else json.dumps(body).encode()) as res:
             return json.load(res)
     def sql(query):
         subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-c",query],
@@ -177,11 +178,11 @@ def check(previous, candidate, base):
             converter={"converter_profile":"deck","converter_style":"canopy"}
             defaults={"converter_profile":"doc","converter_style":"dossier"}
             assert snapshot["preferences"]==other["preferences"]=={**appearance,**(converter if i else defaults)}
-            with opener.open(addr,timeout=10) as page:
+            with fetch("") as page:
                 html=page.read().decode()
                 import re
                 asset=re.search('src="(/assets/[^"]+\\.js)"',html)[1]
-                assert b"Roadmap" in opener.open(addr+asset.lstrip("/"),timeout=10).read()
+                assert b"Roadmap" in fetch(asset.lstrip("/")).read()
             if i==0:
                 call("preferences",{**converter,"converter_direct":True})
                 call("preferences",{"profile":"Compact","style":"Sepia"})
