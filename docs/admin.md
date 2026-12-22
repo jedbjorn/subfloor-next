@@ -65,7 +65,7 @@ Your DevOps chats are listed down the left, newest first. Each shows its title, 
 
 Pressing an example, a machine or a project puts words in your message. Nothing is sent until you send it. On a narrower window, **Reference** in the bar opens the panel.
 
-One request runs up to 40 operations. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
+One request runs up to 200 operations, each within `SF_TIMEOUT` and all within four times that. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
 
 OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
@@ -73,7 +73,7 @@ OPS shares the server's turns with project work. Close the client if needed. The
 
 PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
 
-An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn edits no files, changes no setup and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
+An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn edits no files, changes no setup and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. Roles write only when the work needs it: they look up the current state in the project's records instead of asking, and say done only to someone waiting to start. A role can wake others 50 times an hour. Past that its message waits for the receiver's next turn and shows in Check in until then.
 
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 
@@ -106,7 +106,7 @@ A partial reading covers only the work the server could finish within the scan l
 
 **Global settings → Server** shows the running version and when it last checked for a newer one. It needs no project, so a fresh install can update too. The server checks once a day; choose **Check now** to ask again. When a newer version exists, Global settings is marked and its Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
 
-**Turns at once** on the same tab shows how much work runs together: the turn cap, checks and turns per CLI. The cap starts from memory, 4 on a 16 GB machine. The owner can pick 1 to 8 from **Turn cap**. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
+**Turns at once** on the same tab shows how much work runs together: the turn cap, checks and background jobs. They are sized from memory and processors: 4 turns, 1 check and 1 job on a 16 GB machine with 4 processors. The owner can pick 1 to 32 turns from **Turn cap**. Work beside your own turns also waits while memory or the processor is short. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
 
 ## Choose a dev environment
 
@@ -215,7 +215,7 @@ Omitted configuration options preserve the saved values. Specifying one or more 
 
 [Configure on a phone](preview/checks-configure-phone.png) · [Compare both rounds](preview/checks-build.png)
 
-A single verification command is enough for most projects. To give lint, type checking or a build its own result, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a script, and choose **Save changes**. The first command is always **Verification**. Use **Move up** and **Move down** to arrange up to four additional checks. **Remove** takes one out of the list.
+A single verification command is enough for most projects. To give lint, type checking or a build its own result, open **Admin → Environments → Configure → Additional checks · Advanced**. Choose **Add check**, enter a short name and a script, and choose **Save changes**. The first command is always **Verification**. Use **Move up** and **Move down** to arrange up to 12 additional checks. **Remove** takes one out of the list.
 
 For a project with an existing Makefile, the order might look like this.
 
@@ -282,7 +282,7 @@ SHOT
 
 For a video, pass `recordVideo: { dir: process.env.SF_PROOF_DIR }` to `newPage` and close the page before the browser. Traces stay out of proof.
 
-`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire exactly 24 hours after capture. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
+`SF_PROOF_DIR` (`$env:SF_PROOF_DIR` from PowerShell) points to a dedicated scratch directory for the round. The host captures up to eight flat regular images/videos totaling 8 MiB per round. Supported formats are PNG, JPEG, GIF, WebP, MP4 and WebM. Unsupported, linked or oversized files are omitted with a receipt indicator. Files expire 72 hours after capture unless you keep them. The issued receipt records exit result, transcript and media identity. Produce an observed response in the log or proof media. Linux loopback receipts can record accepted connections as additional evidence. REV receives the receipt and can judge the actual interaction. See the [verification record](verification.md) for what the disposable local and paired Linux tests established. Windows and macOS dev interaction require validation on their own targets.
 
 ## Add-ons
 

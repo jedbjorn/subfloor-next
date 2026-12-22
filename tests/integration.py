@@ -1799,6 +1799,10 @@ def exercise(root):
         import questions
         questions.check(sys.modules[__name__], project, fresh, root)
         return
+    if "--limits-policy" in sys.argv:
+        import limits_policy
+        limits_policy.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--questions-cli" in sys.argv:
         import questions_cli
         questions_cli.check(sys.modules[__name__], project)
@@ -2222,7 +2226,7 @@ if __name__=="__main__":
         sys.exit("Run the disposable harness update fixture separately.")
     if set(sys.argv) & {"--helpers", "--helpers-ui", "--native-mixed"} and len(sys.argv) != 2:
         sys.exit("Run the helper fixture separately.")
-    question_test = set(sys.argv) & {"--questions", "--questions-ui", "--questions-cli"}
+    question_test = set(sys.argv) & {"--questions", "--questions-ui", "--questions-cli", "--limits-policy"}
     native_question = set(sys.argv) & {"--native-questions", "--native-claude-questions", "--native-oc-questions"}
     if (question_test or native_question) and len(sys.argv) != 2:
         sys.exit("Run the question fixture separately.")
@@ -2294,6 +2298,8 @@ if __name__=="__main__":
             # A throwaway SSH key and agent in the disposable home only.
             import permissions
             permissions.ssh_setup(env, Path(tmp))
+        if "--limits-policy" in sys.argv:
+            env["SF_MAX_JOBS"]="3"
         if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")

@@ -242,7 +242,7 @@ def exercise(h, api, home, fakes, project, fresh):
     claude_lead_tools(h, api, home, project)
 
     # ---- budget, posture, failures ----
-    over = finish(api, start(api, "BUDGET how many searches?"), "failed")
+    over = finish(api, start(api, "BUDGET how many searches?", size={"searches": 20}), "failed")
     assert over["failure"] == "budget" and over["message"] == BUDGET and over["report"] is None
     (home / "research-posture-mismatch").touch()
     try:
@@ -392,13 +392,13 @@ def lead_tools(h, api, home, project):
     assert [r["number"] for r in row["research"]] == [run["number"]]
     print("✓ A Codex Build uses the research tools and is still verified", flush=True)
 
-    # Three starts per turn; a replayed call id gets its first answer.
-    started, row = turn("RESEARCH_LIMIT three at most")
+    # Ten starts per turn; a replayed call id gets its first answer.
+    started, row = turn("RESEARCH_LIMIT ten at most")
     runs_started = mine(started["id"])
-    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
-    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
-    assert row["answer"].endswith("Three researched.")
-    print("✓ At most three research starts per lead turn; a replay is answered from the first result", flush=True)
+    assert len(runs_started) == 10 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(10)]
+    assert row["answer"].endswith("Ten researched.")
+    print("✓ At most ten research starts per lead turn; a replay is answered from the first result", flush=True)
 
     # REV is never offered the tools, and a call is declined.
     path = f"projects/{project['id']}"
@@ -480,12 +480,12 @@ def claude_lead_tools(h, api, home, project):
     assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
     print("✓ A Claude Build uses the research tools and is still verified", flush=True)
 
-    started, row = turn("RESEARCH_LIMIT three at most")
+    started, row = turn("RESEARCH_LIMIT ten at most")
     runs_started = mine(started["id"])
-    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
-    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
-    assert row["answer"].endswith("Three researched.")
-    print("✓ A Claude lead starts at most three research runs per turn; a replayed tool use gets its first "
+    assert len(runs_started) == 10 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(10)]
+    assert row["answer"].endswith("Ten researched.")
+    print("✓ A Claude lead starts at most ten research runs per turn; a replayed tool use gets its first "
           "answer", flush=True)
 
     # REV gets the manual only; a research call from it stops the run.
@@ -562,12 +562,12 @@ def opencode_lead_tools(h, api, home, project):
     assert row["answer"].endswith(f"Research #{run['number']} read."), row["answer"]
     print("✓ An OpenCode Build uses the research tools and is still verified", flush=True)
 
-    started, row = turn("RESEARCH_LIMIT three at most")
+    started, row = turn("RESEARCH_LIMIT ten at most")
     runs_started = mine(started["id"])
-    assert len(runs_started) == 3 and all(r["status"] == "complete" for r in runs_started)
-    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(3)]
-    assert row["answer"].endswith("Three researched.")
-    print("✓ An OpenCode lead starts at most three research runs per turn; a replayed call id gets its first "
+    assert len(runs_started) == 10 and all(r["status"] == "complete" for r in runs_started)
+    assert [r["title"] for r in row["research"]] == [f"Limit question {n}" for n in range(10)]
+    assert row["answer"].endswith("Ten researched.")
+    print("✓ An OpenCode lead starts at most ten research runs per turn; a replayed call id gets its first "
           "answer", flush=True)
 
     # OpenCode has no REV chats; a call to a tool the chat is not offered
@@ -642,7 +642,7 @@ def claude(h, api, fakes, project):
     print("✓ Native Claude research: sandbox reaches only the egress proxy; daemon, loopback, LAN, "
           "tailnet and unauthenticated requests refused; hooked page read; egress audited", flush=True)
 
-    over = finish(api, start(api, "BUDGET how many searches?"), "complete")
+    over = finish(api, start(api, "BUDGET how many searches?", size={"searches": 20}), "complete")
     statuses = [c["status"] for c in over["calls"] if c["tool"] == "WebSearch"]
     assert over["counts"]["searches"] == 20 and statuses == ["ok"] * 20 + ["budget"] * 2, statuses
     assert over["report"] and over["failure"] is None
@@ -658,7 +658,7 @@ def claude(h, api, fakes, project):
     assert calls == [("WebSearch", "ok", "latest stable rust release"), ("WebFetch", "unasked", PREAPPROVED)], calls
     sources = [(s["url"], s["observed"], s["read"]) for s in silent["sources"]]
     assert sources[0] == (PREAPPROVED, True, True), sources
-    over = finish(api, start(api, "SILENT_BUDGET read everything"), "failed")
+    over = finish(api, start(api, "SILENT_BUDGET read everything", size={"searches": 20, "pages": 40}), "failed")
     assert over["failure"] == "budget" and over["message"] == BUDGET, over
     statuses = [c["status"] for c in over["calls"] if c["tool"] == "WebFetch"]
     assert over["counts"]["fetches"] == 41 and statuses == ["unasked"] * 41, (over["counts"], statuses)
@@ -762,7 +762,7 @@ def opencode(h, api, fakes, project):
           "reaches the key proxy and egress proxy only with tokens; loopback fetch refused; egress audited",
           flush=True)
 
-    over = finish(api, start(api, "BUDGET how many searches?"), "complete")
+    over = finish(api, start(api, "BUDGET how many searches?", size={"searches": 20}), "complete")
     statuses = [c["status"] for c in over["calls"] if c["tool"] == "websearch"]
     assert over["counts"]["searches"] == 20 and statuses == ["ok"] * 20 + ["budget"], statuses
     assert over["report"] and over["failure"] is None

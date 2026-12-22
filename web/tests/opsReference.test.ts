@@ -96,13 +96,13 @@ test('what waits on the owner, and what waits on DevOps', () => {
     recent: [], totals: { questions: 12, active: 3, recent: 0 },
     merges: [{ run_id: 'm', project_id: 'a', project_name: 'calculator', number: 7, repository: 'o/r', url: 'https://github.com/o/r/pull/7',
       conversation_id: 'c', wait: 'approval', since: 0 }],
-    messages: [{ thread_id: 't', subject: 'Thanks', hops: 6, roles: ['ADM', 'OPS'], project_id: 'a', project_name: 'calculator',
+    messages: [{ thread_id: 't', subject: 'Thanks', limit: 50, roles: ['ADM', 'OPS'], project_id: 'a', project_name: 'calculator',
       conversation_id: 'ops-chat', created_at: '' }],
   }
   const { you, devops, total } = waiting(checkin, [request(), request({ project_id: 'x', status: 'offered' })], [])
   assert.deepEqual(you.map(w => [w.title, w.detail, w.label, w.action]), [
     ['calculator · PR #7', 'Needs your approval on GitHub', 'Needs your approval', { url: 'https://github.com/o/r/pull/7' }],
-    ['ADM ↔ DevOps · calculator', 'ADM and DevOps went back and forth 6 times on “Thanks”.', 'Stopped waking', { ops: 'ops-chat' }],
+    ['ADM ↔ DevOps · calculator', 'ADM already woke others 50 times this hour. DevOps reads “Thanks” at its next turn.', 'Stopped waking', { ops: 'ops-chat' }],
     ['DevOps · ADM escalated', 'Which system?', 'Question for you', { ops: 'c' }],
     ['calculator · PLN 2 asks', 'Ship it?', 'Live question', { chat: 'c', project: 'a' }],
     ['DevOps asks', 'Pause Builder?', 'Question for you', { ops: 'c' }],

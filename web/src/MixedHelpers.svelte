@@ -31,7 +31,7 @@
       <div><button class="link" onclick={onChooseLead}>Choose lead model</button></div>
     {:else}
       {#if initial.choices.length}
-        <p><strong>Up to 5 calls</strong> including repairs. DEV shares text for advice only. Charges may apply.</p>
+        <p><strong>One at a time</strong>, repairs included. DEV shares text for advice only. Charges may apply.</p>
       {/if}
       <div class="choices" role="group" aria-label="Allowed DEV presets">
         {#each initial.choices as choice}

@@ -115,7 +115,7 @@ start_db() {
         initdb -D "$pgdata" --encoding=UTF8 --locale=C --auth-local=peer --auth-host=reject >/dev/null
         cat >> "$pgdata/postgresql.conf" <<'PG'
 listen_addresses = ''
-max_connections = 40
+max_connections = 60
 shared_buffers = '32MB'
 work_mem = '2MB'
 jit = off
@@ -126,8 +126,8 @@ PG
         # pg_ctl invokes a shell for -o, so pass the path via the environment.
         export SF_PG_SOCKET="$socket"
         started_db=true
-        # Several turns at once use up to 24 server connections.
-        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET" -c max_connections=40' -w start 9<&- >/dev/null
+        # Several turns at once use up to 40 server connections.
+        pg_ctl -D "$pgdata" -l "$SF_STATE/postgres.log" -o '-k "$SF_PG_SOCKET" -c max_connections=60' -w start 9<&- >/dev/null
     fi
     export PGHOST="$socket" PGPORT=5432 PGUSER="$(id -un)"
     export SF_DATABASE_URL="postgresql:///postgres"

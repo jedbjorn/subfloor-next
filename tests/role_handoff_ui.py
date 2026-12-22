@@ -43,7 +43,7 @@ def check(h, project, fresh):
             INSERT INTO run_inputs(id,run_id,body,status)
               VALUES (gen_random_uuid(),'{plan["id"]}','A private steering note','accepted')""")
     # Role messages: DEV escalated to ADM, ADM's woken turn answered, and a
-    # thread between ADM and DevOps stopped waking after six hops.
+    # message from ADM that woke no one, past its hourly limit.
     dev = chat("Runner image", "DEV", "Check the runner before the nightly build.",
                "The runner image is unclear, so I asked ADM.")
     adm = chat("DEV · Which runner image should the dev check use?", "ADM",
@@ -65,7 +65,7 @@ def check(h, project, fresh):
           INSERT INTO role_messages(thread_id,subject,hops,from_project,from_role,from_conversation,
               to_role,owner_login,kind,body,wake,held)
             VALUES ('{stalled}','Thanks for the image (1)',7,'{pid}','ADM','{adm["conversation_id"]}',
-              'OPS','local','request','Thanks for the image (7)',true,'hops')""")
+              'OPS','local','request','Thanks for the image (7)',true,'hourly')""")
     fixture = dict(project=pid, other=other, plan=plan, solo=solo, long=long, archive=archive,
                    build=build, guest=guest, socket=str(h.state / "proxy-port"), host=h.HOST, login=h.USER,
                    messages=dict(dev=dev, adm=adm, stalled=stalled))

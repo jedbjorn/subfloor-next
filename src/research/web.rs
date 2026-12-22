@@ -97,10 +97,10 @@ pub(crate) struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            searches: 20,
-            fetches: 40,
-            text: 4 * 1024 * 1024,
-            wall: Duration::from_secs(15 * 60),
+            searches: 60,
+            fetches: 120,
+            text: 12 * 1024 * 1024,
+            wall: Duration::from_secs(45 * 60),
             connect: Duration::from_secs(5),
             total: Duration::from_secs(20),
             body: 5 * 1024 * 1024,
@@ -245,11 +245,11 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    /// A run with the production policy and budget. `search` is the
+    /// A run with the production policy. `search` is the
     /// configured client with its key, or None in native mode.
-    pub(crate) fn new(search: Option<Search>) -> anyhow::Result<Self> {
+    pub(crate) fn new(search: Option<Search>, limits: Limits) -> anyhow::Result<Self> {
         let origin = search.as_ref().and_then(test_origin);
-        Self::build(search, origin, net::policy(), Limits::default())
+        Self::build(search, origin, net::policy(), limits)
     }
 
     fn build(

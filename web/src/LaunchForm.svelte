@@ -171,7 +171,6 @@
       (planning ? models.resolve('PLN', v.planner).issue : undefined)
     if (route) return route
     if (singleUnit && units > 1) return 'OpenCode requires a single unit. Choose Single unit or another DEV lead.'
-    if (review && specs.length > 8) return 'Review supports up to 8 active specs. Update the linked specs before starting.'
     if (new TextEncoder().encode(prompt).length > 32768) return 'Shorten the scope and acceptance criteria to 32 KiB combined.'
   })
   let disabled = $derived(!v.scope.trim() || (sprint && !v.criteria.trim()) || busy || !!issue)
@@ -283,6 +282,7 @@
         {#if feature.criteria}<p>Saved criteria · {feature.criteria}</p>{/if}
         {#each specs as spec}<p>{specLabel(spec)}</p>{/each}
       </details>
+      {#if review && specs.length > 8}<p class="dim small">Large scope. The planner can suggest the best way to run it.</p>{/if}
     {/if}
     <Field dense label="Scope">
       <textarea data-focus={ready ? undefined : ''} required rows="3" placeholder="What should change?" bind:value={v.scope}></textarea>

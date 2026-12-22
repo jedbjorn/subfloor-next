@@ -483,9 +483,9 @@ impl File {
 
         let superseded: HashSet<_> = self.decisions.iter().filter_map(|d| d.supersedes).collect();
         let current = self.decisions.len() - superseded.len();
-        if current > 500 {
+        if current > 5_000 {
             return Err(bad(&format!(
-                "This file has {current} current decisions. Next takes up to 500 in one import. Retire or supersede some in v1 and export again."
+                "This file has {current} current decisions. Next takes up to 5,000 in one import. Retire or supersede some in v1 and export again."
             )));
         }
         let mut rows = Rows::default();

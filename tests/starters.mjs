@@ -30,7 +30,7 @@ export async function starters(page, url, { project, custom, other, queued }, sh
   assert.deepEqual(posts, [])
 
   await open()
-  await button('Both · 90% reserve').click()
+  await button('Both · usage reserve').click()
   assert.equal(await field('Fable').inputValue(), 'fable')
   await field('Fable').fill('my-planner-id')
   await field('Fable').blur()

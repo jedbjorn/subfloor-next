@@ -94,7 +94,7 @@ def exercise(h, project, fresh):
             "children": children, "reply": str(Path(h.env["CODEX_HOME"]) / "split-reply")}
     subprocess.run(["node", "tests/streams.mjs", str(h.port), json.dumps(data)], check=True)
     prompt = (Path(h.env["CODEX_HOME"]) / "split-input").read_text()
-    assert a in prompt and d in prompt and "Run the saved project check." in prompt
+    assert "Verify a build" in prompt and "Permission checks" in prompt and a not in prompt and "Run the saved project check." in prompt
     assert "PRIVATE_NOTES" not in prompt and outside not in prompt and "Save an answer" not in prompt
     assert api(url + "/docs/" + design)["feature_id"] == b
     assert not api("state?project=" + project["id"], remote=h.USER)["conversations"]

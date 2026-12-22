@@ -74,6 +74,7 @@ impl Fixture {
             lead_research: None,
             records: None,
             commands: Default::default(),
+            scope: Vec::new(),
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Duration::from_secs(10),
@@ -508,11 +509,13 @@ async fn a_busy_step_outlives_the_quiet_limit_and_a_silent_one_stops() {
         }
     };
     tokio::select! {
-        _ = progress.silent(quiet, ceiling(quiet)) => panic!("a step with progress was stopped"),
+        _ = progress.silent(quiet, ceiling(quiet), || Duration::ZERO) => panic!("a step with progress was stopped"),
         _ = busy => {}
     }
     let silent = tokio::time::Instant::now();
-    progress.silent(quiet, ceiling(quiet)).await;
+    progress
+        .silent(quiet, ceiling(quiet), || Duration::ZERO)
+        .await;
     let waited = silent.elapsed();
     assert!(waited >= Duration::from_millis(250) && waited < Duration::from_millis(900));
     // However busy, a step ends at the ceiling.
@@ -525,7 +528,7 @@ async fn a_busy_step_outlives_the_quiet_limit_and_a_silent_one_stops() {
         }
     };
     tokio::select! {
-        _ = busy.silent(Duration::from_millis(100), Duration::from_millis(400)) => {}
+        _ = busy.silent(Duration::from_millis(100), Duration::from_millis(400), || Duration::ZERO) => {}
         _ = chatter => unreachable!(),
     }
     assert!(start.elapsed() >= Duration::from_millis(400));

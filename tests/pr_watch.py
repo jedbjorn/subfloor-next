@@ -274,12 +274,12 @@ def exercise(h, project, fresh):
     script(number, [{"head": moved}])
     first = ask(run, lambda v: v["head"] == moved, "moved head")
     assert first["head_moved"] and first["checks"]["state"] == "pending", first
-    until(lambda: view(run)["checks"]["state"] == "none", timeout=600 * SCALE + 5, what="no CI")
+    until(lambda: view(run)["checks"]["state"] == "none", timeout=180 * SCALE + 5, what="no CI")
     tail = transitions(pr)[-3:]
     assert tail == [{"kind": "head", "value": moved, "head": moved, "failing": []},
                     {"kind": "checks", "value": "pending", "head": moved, "failing": []},
                     {"kind": "checks", "value": "none", "head": moved, "failing": []}], tail
-    print("✓ A moved head is noticed; no checks after the (scaled) 10 minutes under CI Off settles as none.", flush=True)
+    print("✓ A moved head is noticed; no checks after the (scaled) 3 minutes under CI Off settles as none.", flush=True)
 
     # CI Required: only the selected checks decide; statuses aren't read.
     policy("required", [TESTS])

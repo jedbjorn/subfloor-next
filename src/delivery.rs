@@ -88,7 +88,7 @@ pub(crate) struct Plan {
     plan: Option<Specification>,
     conclusion: Option<Conclusion>,
     reviewer: Lead,
-    decisions: String,
+    pub(crate) decisions: String,
     pub(crate) decision_ids: Option<Vec<Uuid>>,
     workload: String,
     fallback: Option<Fallback>,
@@ -190,26 +190,19 @@ pub(crate) async fn plan(
     } else {
         (None, None)
     };
-    // The project lock held by submit also protects planning::snapshot. Never
-    // approve a partial reading of the linked specs.
+    // The project lock held by submit also protects planning::snapshot. The
+    // scope is never refused for its size: what does not fit in the prompts
+    // is named there and kept in run_scope.
     let mut feature_label = None;
     if let Some(feature) = feature {
-        let (number, title, fits) = sqlx::query_as::<_, (i32, String, bool)>(
-            "SELECT n.number, f.title,
-                (SELECT count(*)<=8 AND coalesce(sum(octet_length(body)),0)<=32768
-                 FROM documents WHERE project_id=$1 AND feature_id=$2 AND kind='spec' AND NOT retired AND NOT frozen)
-             FROM features f JOIN feature_numbers n ON n.project_id=f.project_id AND n.feature_id=f.id
+        let (number, title) = sqlx::query_as::<_, (i32, String)>(
+            "SELECT n.number, f.title FROM features f JOIN feature_numbers n ON n.project_id=f.project_id AND n.feature_id=f.id
              WHERE f.project_id=$1 AND f.id=$2",
         )
         .bind(project)
         .bind(feature)
         .fetch_one(&mut **tx)
         .await?;
-        if !fits {
-            return Err(bad(
-                "Independent review needs all linked specs. This feature exceeds 8 active specs or 32 KiB of spec text. Narrow the scope before launching.",
-            ));
-        }
         if planner.is_some() {
             feature_label = Some(format!("Feature #{number} · {title}"));
         }
@@ -222,20 +215,20 @@ pub(crate) async fn plan(
         .await?;
     let mut ids = Vec::new();
     let mut decisions = jobs::add_decisions(rows, &mut ids);
-    if feature.is_some()
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM feature_decisions f JOIN decisions d ON d.id=f.decision_id
-         WHERE f.feature_id=$1 AND d.project_id=$2 AND d.status='active' AND NOT d.id=ANY($3))",
-        )
-        .bind(feature)
-        .bind(project)
-        .bind(&ids)
-        .fetch_one(&mut **tx)
-        .await?
-    {
-        return Err(bad(
-            "The linked project decisions exceed the review budget of 20 decisions or 16 KiB. Narrow the scope before launching.",
-        ));
+    let more = sqlx::query_as::<_, (Uuid, i32, String)>(
+        "SELECT d.id,n.number,decision_title(d.body) FROM feature_decisions f
+         JOIN decisions d ON d.id=f.decision_id JOIN decision_numbers n ON n.decision_id=d.id
+         WHERE f.feature_id=$1 AND d.project_id=$2 AND d.status='active' AND NOT d.id=ANY($3)
+         ORDER BY n.number",
+    )
+    .bind(feature)
+    .bind(project)
+    .bind(&ids)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, number, title) in more {
+        decisions.push_str(&crate::planning::scope::pointer("decision", number, &title));
+        ids.push(id);
     }
     if !decisions.is_empty() {
         decisions.insert_str(0, "\nProject decisions at submission:\n");
@@ -501,6 +494,8 @@ impl Sprint<'_> {
                 self.unchecked_report("The work ended before the check could run.")
                     .await?,
             );
+        } else if !self.plan.yolo {
+            self.plan.liberties = yolo::decided(&self.app.db, self.id).await?;
         }
         // Confirm the approved tree before the transaction: the project row
         // is not held across this Git work. Only this run writes its worktree.
@@ -609,11 +604,18 @@ impl Sprint<'_> {
             self.readings_saved,
             "Usage readings could not be saved. Check provider usage before continuing with automatic routing."
         );
-        let (lead, reason) =
-            reserve::choose(self.app, self.login, job.profile.as_deref(), policy, false).await?;
+        let (lead, reason) = reserve::choose(
+            self.app,
+            self.login,
+            job.profile.as_deref(),
+            policy,
+            false,
+            self.id,
+        )
+        .await?;
         Ok((
-            lead.context(reason)?,
-            (!reason.is_empty()).then(|| reason.to_string()),
+            lead.context(reason.clone())?,
+            (!reason.is_empty()).then_some(reason),
         ))
     }
 
@@ -810,9 +812,15 @@ impl Sprint<'_> {
                 effort: job.effort.clone(),
             };
             ensure!(
-                reserve::maintenance_available(self.app, self.login, job.profile.as_deref(), &lead)
-                    .await?,
-                "Maintenance stopped at the 90% usage reserve. Check usage and retry manually when capacity is available."
+                reserve::maintenance_available(
+                    self.app,
+                    self.login,
+                    job.profile.as_deref(),
+                    &lead,
+                    self.id
+                )
+                .await?,
+                "Maintenance stopped at the usage reserve. Go over, or wait for a reset."
             );
         }
         Ok(())

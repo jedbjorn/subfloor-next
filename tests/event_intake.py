@@ -280,9 +280,14 @@ def exercise(h, project, fresh):
     post(packet, "duplicate")
     change("off")
     change("prepare")
-    assert "already used" in send(h, 19)["reason"] and count() == 1
-    assert policy()["today"] == 1
-    print("✓ Mid-read opt-out, double delivery, exact reviewed assignment and UTC limit across restarts and resets", flush=True)
+    assert count() == 1 and policy()["today"] == 1
+    # A second alert on the same day is prepared as well.
+    row, packet = alert(h, 19, when=fresh_time())
+    scenario([row])
+    post(packet, "queued")
+    wait(19)
+    assert count() == 2 and policy()["today"] == 2
+    print("✓ Mid-read opt-out, double delivery, exact reviewed assignments, two on one day", flush=True)
 
     # Advance only the disposable UTC accounting rows. The event identity
     # and signed timestamps remain unchanged and continue to guard replay.
@@ -313,12 +318,12 @@ def exercise(h, project, fresh):
     other_row, other_packet = alert(h, 21)
     scenario([row, other_row])
     assert "active" in post(other_packet)["reason"]
-    assert policy()["today"] == 0 and count() == 2
+    assert policy()["today"] == 0 and count() == 3
     # The alert still has exactly the same package and patch, only the
     # authoritative update time changed while queued.
     scenario([row | {"updated_at": stamp(-1)}])
     unblock(block, run_id)
-    assert "attempted" in send(h, 20)["reason"] and count() == 2
+    assert "attempted" in send(h, 20)["reason"] and count() == 3
     block, row, run_id = queue(22)
     change("off")
     change("prepare")
@@ -347,7 +352,7 @@ def exercise(h, project, fresh):
     ask("maintenance", {"revision": ask("maintenance")["revision"], "lead": LEAD | {"effort":"medium"}})
     assert policy()["action"] == "off"
     unblock(block, run_id)
-    print("✓ Concurrent project limit and dispatch checks for timestamp, revoked consent, profile, repository and lead", flush=True)
+    print("✓ One assignment at a time per project and dispatch checks for timestamp, revoked consent, profile, repository and lead", flush=True)
 
     def enable_then(edit):
         snapshot = form()

@@ -1065,7 +1065,10 @@ async fn research_route_takes_only_its_own_lease_kind() {
     let r = rig().await;
     r.add("deepseek", None, None, KEY);
     let ttl = Duration::from_secs(60);
-    let child = Arc::new(Child::client(web::Run::new(None).unwrap()));
+    let child = Arc::new(Child::client(
+        web::Run::new(None, Default::default()).unwrap(),
+        Default::default(),
+    ));
     let weak = || Arc::downgrade(&child);
     assert!(
         r.proxy
@@ -1211,7 +1214,10 @@ async fn lead_route_takes_only_its_own_lease_kind() {
         .proxy
         .tools_lease(LOCAL, Route::Lead, weak(), ttl)
         .unwrap();
-    let child = Arc::new(Child::client(web::Run::new(None).unwrap()));
+    let child = Arc::new(Child::client(
+        web::Run::new(None, Default::default()).unwrap(),
+        Default::default(),
+    ));
     let research = r
         .proxy
         .research_lease(LOCAL, Arc::downgrade(&child), ttl)

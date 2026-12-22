@@ -28,6 +28,9 @@ pub(super) struct Forms<'a> {
     /// The operator declined or skipped, or a redirected prompt could not
     /// wait. The turn is ending and operator input no longer applies.
     pub stopped: Option<String>,
+    /// A question the operator did not get to: the host's receipt, sent as
+    /// the next prompt once OpenCode has ended this one.
+    pub missed: Option<String>,
     /// A question was refused as unsupported. OpenCode usually ends the turn,
     /// but if it does not, corrections must still reach it.
     unsupported: bool,
@@ -60,7 +63,7 @@ impl<'a> Forms<'a> {
 
     /// Whether an operator correction may interrupt the running prompt.
     pub fn steerable(&self) -> bool {
-        self.waiting.is_none() && self.stopped.is_none()
+        self.waiting.is_none() && self.stopped.is_none() && self.missed.is_none()
     }
 
     /// Record that a question was declined as unsupported. This does not
@@ -117,7 +120,7 @@ impl<'a> Forms<'a> {
                 {
                     self.offer = Some((tool.to_owned(), input(update)));
                 }
-                ensure!(self.tools.len() <= 64, "Too many OpenCode question calls");
+                ensure!(self.tools.len() <= 1000, "Too many OpenCode question calls");
             }
             Some("tool_call_update") => {
                 if self.offer.as_ref().is_some_and(|(key, _)| key == tool) {
@@ -153,7 +156,7 @@ impl<'a> Forms<'a> {
         );
         let params = &frame["params"];
         let fresh = self.requests.insert(id);
-        ensure!(self.requests.len() <= 64, "Too many OpenCode forms");
+        ensure!(self.requests.len() <= 1000, "Too many OpenCode forms");
         if !fresh
             || self.waiting.is_some()
             || frame["jsonrpc"] != "2.0"
@@ -225,6 +228,10 @@ impl<'a> Forms<'a> {
                     .content(answers)
                     .context("Invalid OpenCode answers")?,
             ),
+            None if reply.missed().is_some() => {
+                self.missed = reply.missed();
+                None
+            }
             None => {
                 self.stopped = Some(waiting.form.fields[0].question.clone());
                 None

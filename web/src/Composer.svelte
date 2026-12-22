@@ -514,7 +514,7 @@
           {#if canChoose}
             <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
               disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
-              Mixed helpers{mixed ? ' · ≤5 calls' : ''}
+              Mixed helpers
             </button>
           {/if}
           <button class="link" aria-label="Review and Live drive" aria-pressed={!!review}

@@ -90,7 +90,7 @@ pub(super) async fn confirm(
             } else {
                 "require known capacity"
             };
-            eprintln!("    90% fallback  {} · {policy}", label(&fallback));
+            eprintln!("    Reserve fallback  {} · {policy}", label(&fallback));
         }
         choices.push(json!({"workload":workload,"expected":primary,"expected_fallback":fallback}));
     }
@@ -98,12 +98,14 @@ pub(super) async fn confirm(
         "A fresh Codex session replaces native delegation. DEV sends each helper a brief and snippet. Helpers have no tools."
     );
     eprintln!(
-        "Up to five consultations across this Build and repairs, one at a time, including holds and failures. Each can run for 45 seconds."
+        "Consultations run one at a time and wait while the computer is busy. Each can run for 45 seconds."
     );
     eprintln!(
-        "Further calls stop at 64,000 reported helper tokens. In-flight usage may exceed that limit."
+        "Further calls stop at 500,000 reported helper tokens. In-flight usage may exceed that limit."
     );
-    eprintln!("At 90% usage a helper needs an eligible fallback. Unknown primary usage proceeds.");
+    eprintln!(
+        "At the usage reserve a helper needs an eligible fallback. Unknown primary usage proceeds."
+    );
     eprint!("Type yes to authorize these choices for this Build only > ");
     std::io::stderr().flush()?;
     let mut answer = String::new();

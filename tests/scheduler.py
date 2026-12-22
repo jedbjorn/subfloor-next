@@ -2,8 +2,7 @@
 
 Fixture turns hold on HOLD:name until the test creates the file, so the test
 decides exactly which turns overlap. Memory is read from a file the test
-writes (SF_MEMORY_AVAILABLE), total memory is 16 GiB (cap 4, one check) and
-two turns of one CLI may run at once.
+writes (SF_MEMORY_AVAILABLE), total memory is 16 GiB (cap 4, one check).
 """
 import json
 import os
@@ -109,7 +108,7 @@ def exercise(h, calculator, fresh):
     bravo = new_project("bravo", "small")
     charlie = new_project("charlie", "solo")
     caps = request("server/turns")
-    assert (caps["turns"], caps["source"], caps["auto"], caps["checks"], caps["per_provider"]) == (4, "memory", 4, 1, 2), caps
+    assert (caps["turns"], caps["source"], caps["auto"], caps["checks"], caps["jobs"]) == (4, "host", 4, 1, 1), caps
     request("server/turns", remote=h.USER, status=403)
     request("server/turns", {"turns": 5}, status=400)
 
@@ -190,21 +189,15 @@ def exercise(h, calculator, fresh):
     done(third)
     print("✓ Two DEV chats ran together in a Small team; a third waited for a DEV seat", flush=True)
 
-    # The per-CLI cap holds a third Codex turn while a Claude turn starts.
+    # One CLI may take every turn: only the total counts.
     request(f"projects/{alpha['id']}/team", {"mode": "large"})
-    codex = [turn(alpha, "ask", f"Codex look {n} HOLD:" + name(f"p{n}")) for n in (1, 2)]
-    for t, n in zip(codex, (1, 2)):
+    codex = [turn(alpha, "ask", f"Codex look {n} HOLD:" + name(f"p{n}")) for n in (1, 2, 3)]
+    for t, n in zip(codex, (1, 2, 3)):
         running(t, f"p{n}")
-    third_codex = turn(bravo, "ask", "Codex look 3 HOLD:" + name("p3"))
-    held(third_codex, "Waiting for a free Codex turn")
-    claude = turn(bravo, "ask", "Claude look HOLD:" + name("p4"), "claude")
-    running(claude, "p4")
-    release("p1")
-    running(third_codex, "p3")
-    release("p2", "p3", "p4")
-    for t in codex + [third_codex, claude]:
+    release("p1", "p2", "p3")
+    for t in codex:
         done(t)
-    print("✓ A third Codex turn waited for a free Codex turn while a Claude turn started", flush=True)
+    print("✓ Three Codex turns ran at once", flush=True)
 
     # Low memory holds new background work; a person's question starts above its own floor.
     memory.write_text("1536")

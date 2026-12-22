@@ -85,6 +85,9 @@ pub struct Job {
     /// Command access (commands.rs) for editing work and Ask. Review and
     /// the tool-less kinds ignore it.
     pub commands: crate::commands::Mode,
+    /// Linked specs and decisions too large for the prompt, for a review's
+    /// scope/ folder (planning/scope.rs).
+    pub scope: Vec<(String, String)>,
 }
 
 impl Job {
@@ -269,11 +272,18 @@ impl Progress {
     }
 
     /// Resolves once the step has shown no progress for `quiet`, or has run
-    /// for `ceiling` in total.
-    async fn silent(&self, quiet: Duration, ceiling: Duration) {
+    /// for `ceiling` in total. Time spent `waited` for the person is not
+    /// the step's.
+    async fn silent(&self, quiet: Duration, ceiling: Duration, waited: impl Fn() -> Duration) {
         loop {
             let last = self.started + Duration::from_millis(self.seen.load(Ordering::Relaxed));
-            let due = (last + quiet).min(self.started + ceiling);
+            let waited = waited();
+            // An Ask or unreviewed Build has one limit in all.
+            let due = if quiet == ceiling {
+                self.started + ceiling + waited
+            } else {
+                (last + quiet).min(self.started + ceiling + waited)
+            };
             if tokio::time::Instant::now() >= due {
                 return;
             }
@@ -429,15 +439,19 @@ pub async fn run(
     } else {
         (job.timeout, ceiling(job.timeout))
     };
+    let waited = || {
+        let questions = job.inbox.as_ref().and_then(|i| i.questions.as_ref());
+        questions.map_or(Duration::ZERO, crate::questions::Grant::waited)
+    };
     let mut out = tokio::select! {
         biased;
         Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
         result = deliver(job, phase, &progress) => result?,
-        _ = progress.silent(quiet, total) => {
+        _ = progress.silent(quiet, total, waited) => {
             if quiet == total {
                 bail!("{name} ran past the {} limit and was stopped. Any edits remain in the conversation workspace.", span(total))
             }
-            if progress.started.elapsed() >= total {
+            if progress.started.elapsed() >= total + waited() {
                 bail!("{name} ran past the {} step limit and was stopped. Earlier results are kept.", span(total))
             }
             bail!("{name} stalled: no progress for {}. It was stopped. Earlier results are kept.", span(quiet))
@@ -588,6 +602,13 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         tokio::fs::create_dir(&code).await?;
         git::task_copy(&checkout.path, &candidate.tree, &code).await?;
         tokio::fs::write(root.join("changes.patch"), &candidate.diff).await?;
+        if !job.scope.is_empty() {
+            let dir = root.join("scope");
+            tokio::fs::create_dir(&dir).await?;
+            for (name, body) in &job.scope {
+                tokio::fs::write(dir.join(name), body).await?;
+            }
+        }
         if let Some(repair) = repair {
             tokio::fs::write(root.join("repair.patch"), repair).await?;
         }

@@ -44,7 +44,8 @@ pub(super) const TOKEN_ENV: &str = "SF_TOOLS_TOKEN";
 const TIMEOUT_MS: u64 = 300_000;
 /// Lease lifetime beyond the turn timeout.
 const MARGIN: Duration = Duration::from_secs(60);
-const MAX_MESSAGES: usize = 256;
+/// Only a broken harness gets here.
+const MAX_MESSAGES: usize = 10_000;
 /// A Subfloor tool call this run was not offered.
 pub(super) const UNOFFERED: &str = "OpenCode called a Subfloor tool this chat does not offer.";
 /// OpenCode did not read the server's tool list before the prompt.

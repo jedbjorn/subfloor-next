@@ -23,7 +23,7 @@ test('where a sent message stands', () => {
   assert.deepEqual(messageState(sent({ woke: true, to_role: 'OPS' })), { state: 'waiting', label: 'DevOps is on it' })
   assert.deepEqual(messageState(sent({ woke: true, reply: { kind: 'done', body: 'x', created_at: '', from_role: 'ADM' } })),
     { state: 'done', label: 'Answered' })
-  assert.equal(messageState(sent({ held: 'hops' }))?.state, 'you')
+  assert.equal(messageState(sent({ held: 'hourly' }))?.state, 'waiting')
   assert.equal(messageState(sent({ kind: 'info' })), undefined)
   assert.equal(messageState(sent({ place: 'woke' })), undefined)
   assert.equal(party('OPS'), 'DevOps')
@@ -31,7 +31,7 @@ test('where a sent message stands', () => {
   assert.equal(party('DEV', 2), 'DEV 2')
 })
 
-test('the hop limit line', () => {
-  assert.equal(stalledLine({ thread_id: 't', subject: 'Runner image', hops: 6, roles: ['ADM', 'OPS'], created_at: '' }),
-    'ADM and DevOps went back and forth 6 times on “Runner image”.')
+test('the hourly limit line', () => {
+  assert.equal(stalledLine({ thread_id: 't', subject: 'Runner image', limit: 50, roles: ['ADM', 'OPS'], created_at: '' }),
+    'ADM already woke others 50 times this hour. DevOps reads “Runner image” at its next turn.')
 })

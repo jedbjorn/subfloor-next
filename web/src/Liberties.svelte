@@ -3,7 +3,7 @@
   import { describeLead } from './models.svelte'
   import { Status, type StatusState } from './lib/ui'
 
-  // The choices a YOLO sprint made without asking, as the cheap check marked them.
+  // The choices the team made without asking (YOLO) or after a missed question.
   let { report }: { report: LibertyReport } = $props()
   const marks: Record<Liberty['mark'], [StatusState, string]> = {
     confirmed: ['done', 'Confirmed in code'],
@@ -27,6 +27,8 @@
           <Status {state} {label} size="dense"/>
           <div>
             <p>{item.what}{#if item.where}{' · '}<code>{item.where}</code>{/if}</p>
+            {#if item.variance}<small>Variance: {item.variance}</small>{/if}
+            {#if item.decision}<small class="dim">Leaned on: {item.decision}</small>{/if}
             <small class="dim">{label} · {item.by}{item.note ? ' · ' + item.note : item.why ? ' · ' + item.why : ''}</small>
           </div>
         </li>
@@ -41,6 +43,6 @@
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px }
   li { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; align-items: start }
   p { overflow-wrap: anywhere }
-  small { font-size: 12px }
+  small { display: block; font-size: 12px; overflow-wrap: anywhere }
   code { font-size: 12px }
 </style>

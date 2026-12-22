@@ -49,8 +49,9 @@
     {#if file.kind === 'markdown' && viewer}<p>Keep linked files separately.</p>{/if}
     {#if file.kept_at && viewer && !file.deadline_passed}<p>Release restores expiry on {fileDate(file.expires_at)}.</p>{/if}
     {#if file.drive_round}
-      <p>Live drive · Round {file.drive_round} · Download to keep a copy</p>
-    {:else if !file.can_keep}
+      <p>Live drive · Round {file.drive_round}</p>
+    {/if}
+    {#if !file.can_keep}
       <p>Keep after the run ends.</p>
     {/if}
   </div>

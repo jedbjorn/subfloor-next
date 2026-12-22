@@ -1,4 +1,5 @@
 """Installed OpenCode ACP in native_opencode's disposable loopback namespace."""
+import os
 import sys
 import threading
 import time
@@ -65,7 +66,9 @@ class Provider(oc.Provider):
             return [], "Subtitle omitted."
         if RECORDED in history:
             return [question(COLOR)], "Using the chosen color."
-        if SKIP in history or CANCEL in history or EXPIRE in history:
+        if EXPIRE in history:
+            return [question(FORMAT)], "Chose the summary myself."
+        if SKIP in history or CANCEL in history:
             return [question(FORMAT)], "Unexpected continuation."
         for marker, fields in BLOCKED.items():
             if marker in history:
@@ -144,7 +147,7 @@ def exercise(h, repo):
     assert resumed["context_stats"]["resumed"] and not resumed["questions"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     initial, picked, custom, redirected, again = calls(ASK)
-    # The manual and research, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
+    # The manual, research and the records, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
     lead = oc.LEAD_TOOLS
     assert tools(initial) == {"read","glob","grep","question","shell"} | lead, tools(initial)
     assert all(c["tools"] == initial["tools"] for c in (picked,custom,redirected,again))
@@ -221,22 +224,25 @@ def exercise(h, repo):
     assert "test_add.py" in done["diff"] and "+    return a + b" in done["diff"]
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
     dev, picked, read, edited, repair, typed, written = calls(BUILD)
-    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit"}
+    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit","shell"}, tools(dev)
     assert all(c["tools"] == dev["tools"] for c in (picked,read,edited,repair,typed,written))
     assert "Keep headings compact" in outputs(picked)[0] and "Keep headings compact" in str(repair["messages"])
     assert "Preserve the footer" in outputs(typed)[0]
     print("✓ OpenCode DEV and repair answered in their own stage. The Codex review fixture checked both decisions and both checks passed", flush=True)
 
     h.stop()
-    h.env["SF_TIMEOUT"] = "6"
+    long = "SF_TEST_LONG_CALL" in os.environ
+    h.env["SF_TIMEOUT"] = "7200" if long else "6"
     h.launch()
     expired = ask(EXPIRE)
     url, _ = pending(expired)
-    stopped = h.wait_for(expired, "blocked")
-    assert stopped["questions"][0]["status"] == "expired" and stopped["question"] == FORMAT["question"]
-    assert not api("questions") and len(calls(EXPIRE)) == 1
+    done = h.wait_for(expired, "complete", timeout=700 if long else 30)
+    assert done["questions"][0]["status"] == "expired" and "question" not in done
+    assert done["answer"] == "Chose the summary myself." and not api("questions")
+    asked, decided = calls(EXPIRE)
+    assert "active decisions" in str(decided["messages"][-1]) and decided["tools"] == asked["tools"]
     answer(url, ([1],""), status=409)
-    print("✓ Expiry produced a stopped question, rejected late input and never replayed the prompt", flush=True)
+    print("✓ A missed question went back as the host's receipt, the session decided and finished, and late input was rejected", flush=True)
 
 
 def check():

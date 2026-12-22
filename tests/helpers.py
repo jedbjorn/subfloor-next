@@ -82,13 +82,13 @@ def lead(params, session, turn, prompt, request, mixed):
         send(100)
         recv(100, None)
     elif "MIXED-SERIES" in request:
-        # Two on DEV, two on the first repair and one on the last.
+        # Two on DEV and two on each repair.
         stage = 2 if Path("test_add.py").exists() else 1 if repairing else 0
         for offset in range(2):
             idx = stage * 2 + offset
             send(100 + idx, {**body, "workload": workloads[idx % len(workloads)],
                              "brief": "private-brief " + str(idx)})
-            recv(100 + idx, idx < 5)
+            recv(100 + idx, True)
     elif "MIXED-BOUNDS" in request:
         for i, bad in enumerate([{"threadId": key()}, {"turnId": key()}, {"namespace": "other"},
                                  {"tool": "shell"}, {"callId": ""}], start=101):
@@ -289,13 +289,13 @@ def exercise(h, project, fresh):
         receipts = calls(reviewed)
     finally:
         sql("DROP TRIGGER pause_helper ON runs; DROP FUNCTION pause_helper()")
-    assert [c["phase"] for c in receipts] == ["lead", "lead", "repair", "repair", "repair2"], receipts
+    assert [c["phase"] for c in receipts] == ["lead", "lead", "repair", "repair", "repair2", "repair2"], receipts
     assert all(c["status"] == "complete" for c in receipts)
-    assert [c["provider"] for c in receipts] == ["codex", "claude", "codex", "claude", "codex"]
+    assert [c["provider"] for c in receipts] == ["codex", "claude", "codex", "claude", "codex", "claude"]
     plan = wait(reviewed, "verified")["delivery"]
     assert plan["stage"] == "approved" and all(r["drive"]["passed"] for r in plan["rounds"])
     assert not sql(f"SELECT id FROM runs WHERE job_parent='{detached['id']}'")
-    print("✓ Lead jobs without wake and five consultations across Live drive, review and both repairs", flush=True)
+    print("✓ Lead jobs without wake and six consultations across Live drive, review and both repairs", flush=True)
 
     terminal(h, project, lambda: save(choice("quick", "codex", "changed")))
 
@@ -356,7 +356,7 @@ def terminal(h, project, change):
                         p.kill()
                         raise AssertionError(preview)
                     preview += os.read(master, 16384)
-                assert all(x in preview for x in (b"mini", b"sonnet", b"fallback", b"64,000"))
+                assert all(x in preview for x in (b"mini", b"sonnet", b"fallback", b"500,000"))
                 if edit:
                     change()
                 os.write(master, (text + "\n").encode())

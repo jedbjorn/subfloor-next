@@ -461,7 +461,7 @@ LEAD_SERVER = {"type": "remote", "url": LEAD_URL, "headers": {"Authorization": "
                "codemode": False, "timeout": {"execution": 300000}}
 DUPLICATE = "Duplicate or simultaneous tool request refused."
 LIMITED = "Guide lookup limit reached for this turn."
-RESEARCH_LIMIT = "This turn already started 3 research runs. Use research_result to read them."
+RESEARCH_LIMIT = "This turn already started 10 research runs. Use research_result to read them."
 BLOG_URL = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
 lead_ids = itertools.count(2)
 held = []
@@ -590,16 +590,16 @@ def lead_tools(request, prompt, names):
         return f" Research #{started['number']} read."
     if "RESEARCH_LIMIT" in request:
         bodies = []
-        for n in range(3):
+        for n in range(10):
             ok, body = lead_call("research", {"question": f"Limit question {n}"}, 80 + n)
             assert ok, body
             finished(body)
             bodies.append(body)
-        assert lead_call("research", {"question": "A fourth question"}, 83) == (False, RESEARCH_LIMIT)
+        assert lead_call("research", {"question": "One more question"}, 93) == (False, RESEARCH_LIMIT)
         # A replayed JSON-RPC id gets the first answer and starts nothing.
         assert lead_call("research", {"question": "Replayed with other words"}, 80) == (True, bodies[0])
-        assert lead_call("research", {"question": "A fourth question"}, 83) == (False, RESEARCH_LIMIT)
-        return " Three researched."
+        assert lead_call("research", {"question": "One more question"}, 93) == (False, RESEARCH_LIMIT)
+        return " Ten researched."
     if "RESEARCH_DETACH" in request:
         # The turn ends while research runs; the run keeps going.
         lead_call("research", {"question": "HOLD detached research"}, wait=False)

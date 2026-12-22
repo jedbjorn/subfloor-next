@@ -238,9 +238,10 @@ def exercise(h, project, fresh):
     script(number, [green(mergeable="unstable")])
     waits(first, "rule", "Commits must have verified signatures.")
     assert request("check-in").get("merges", []) == []
-    config.unlink()
+    # Move the head before GitHub stops refusing, or a retry merges in between.
     moved = "d" * 40
     script(number, [green(head=moved)])
+    config.unlink()
     waits(first, "head_moved")
     assert owning(first) == before
     assert h.sql(f"SELECT state FROM pull_requests WHERE number={number}") == "open"

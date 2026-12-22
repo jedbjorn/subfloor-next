@@ -64,8 +64,10 @@ try {
   assert(!('proposal_run_id' in requests.pop().postDataJSON()))
   await page.goto(origin + board + '&stream=' + large)
   await click(ask)
-  await modal(page).getByText(/up to 80/).waitFor()
-  assert.equal(await button(modal(page), 'Send').count(), 0)
+  // A large stream is reviewed whole.
+  await modal(page).getByText('PLN sees this stream and all 81 feature numbers', { exact: false }).waitFor()
+  assert(await button(modal(page), 'Send').isEnabled())
+  await page.keyboard.press('Escape')
   await page.goto(origin + board + '&stream=' + docs)
   await button(page, 'Split stream').waitFor()
   assert.equal(await button(page, ask).count(), 0)

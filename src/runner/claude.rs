@@ -419,7 +419,7 @@ async fn stream(
                 held = Some(waiting);
             } else {
                 let response = if event["request"]["subtype"] == "can_use_tool" {
-                    deny(id)
+                    deny(id, REFUSED)
                 } else {
                     json!({"type":"control_response","response":{"request_id":id,
                         "subtype":"error","error":"Unsupported control request."}})
@@ -670,7 +670,10 @@ impl Requests {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
             && self.tools.insert(id.to_owned())
         {
-            ensure!(self.tools.len() <= 32, "Too many Claude question requests");
+            ensure!(
+                self.tools.len() <= 1000,
+                "Too many Claude question requests"
+            );
             self.offer = Some(part.clone());
         }
         Ok(())
@@ -684,7 +687,7 @@ impl Requests {
             return Ok(false);
         };
         let fresh = self.ids.insert(id);
-        ensure!(self.ids.len() <= 128, "Too many Claude control requests");
+        ensure!(self.ids.len() <= 2000, "Too many Claude control requests");
         let request = &event["request"];
         if self
             .offer
@@ -742,10 +745,12 @@ fn fields(input: &Value) -> Option<Vec<questions::Field>> {
     Some(fields)
 }
 
-fn deny(id: &Value) -> Value {
+fn deny(id: &Value, message: &str) -> Value {
     json!({"type":"control_response","response":{"request_id":id,"subtype":"success",
-        "response":{"behavior":"deny","message":"No answer or permission was provided."}}})
+        "response":{"behavior":"deny","message":message}}})
 }
+
+const REFUSED: &str = "No answer or permission was provided.";
 
 struct Waiting<'a> {
     id: Value,
@@ -812,7 +817,7 @@ impl<'a> Waiting<'a> {
             json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
                   "response":{"behavior":"allow","updatedInput":self.input}}})
         } else {
-            deny(&self.id)
+            deny(&self.id, reply.missed().as_deref().unwrap_or(REFUSED))
         };
         server.send(&response).await?;
         reply.sent(job).await
@@ -837,7 +842,7 @@ fn label(reason: Option<&str>) -> Option<&str> {
 }
 
 /// Most stopped commands put to the person in one turn.
-const MOST_ASKED: usize = 8;
+const MOST_ASKED: usize = 1000;
 
 /// Commands Claude Code's auto-mode reviewer stopped (Approve for me). In
 /// print mode its denial goes to the model, not to a permission prompt, so
@@ -958,7 +963,7 @@ impl<'a> Held<'a> {
             json!({"type":"control_response","response":{"request_id":self.id,"subtype":"success",
                 "response":{"behavior":"allow","updatedInput":self.input}}})
         } else {
-            deny(&self.id)
+            deny(&self.id, REFUSED)
         };
         server.send(&response).await?;
         reply.sent(job).await
