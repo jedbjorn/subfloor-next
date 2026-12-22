@@ -269,7 +269,8 @@ def check(h, project, fresh, root):
     launches = [json.loads(line) for line in s.notes(s.claude_home, "fixture-compact-args")]
     causes = {r for r in s.sql("SELECT DISTINCT cause FROM chat_compactions WHERE provider='claude'").splitlines()}
     assert {"manual", "automatic", "idle"} <= causes, causes
-    assert len(launches) >= 5, len(launches)
+    # Backstop, manual, refused and idle; the restart test may stop its launch first.
+    assert len(launches) >= 4, len(launches)
     for launch in launches:
         args = launch["args"]
         assert launch["stdin"] == "" and args[:2] == ["--print", "/compact"] and args.count("/compact") == 1, launch
