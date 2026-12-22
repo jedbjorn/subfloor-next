@@ -89,7 +89,7 @@ try {
 
     await page.goto(at('&global=server'))
     const settings = page.getByRole('region', { name: 'Decisions' })
-    await settings.getByText('Project decisions and the chat around them go to TypeSafe.').waitFor()
+    await settings.getByText('Decisions, the chat around them, and feature and stream names with their summaries go to TypeSafe.').waitFor()
     await settings.getByText('Key refused').waitFor()
     await settings.scrollIntoViewIfNeeded()
     await shot('settings-' + name)

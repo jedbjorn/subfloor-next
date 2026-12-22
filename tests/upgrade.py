@@ -26,7 +26,12 @@ def check(previous, candidate, base):
         subprocess.run(["scripts/subfloor",command],cwd=tree,env=env,check=True,timeout=45)
     def call(path,body=None):
         data=None if body is None else json.dumps(body).encode()
-        with opener.open(urllib.request.Request(addr+"api/"+path,data,headers={"Content-Type":"application/json"}),timeout=10) as res:
+        # Releases up to 0.4.0-alpha.3 have no token and take any local caller for the owner.
+        token=state/"owner/token"
+        headers={"Content-Type":"application/json"}
+        if token.exists():
+            headers["Authorization"]="Bearer "+token.read_text().strip()
+        with opener.open(urllib.request.Request(addr+"api/"+path,data,headers=headers),timeout=10) as res:
             return json.load(res)
     def sql(query):
         subprocess.run(["psql","-X","-v","ON_ERROR_STOP=1","-c",query],

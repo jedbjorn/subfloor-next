@@ -32,7 +32,7 @@
   <SectionLabel as="h2">Decisions</SectionLabel>
   {#if data}
     <Checkbox bind:checked={data.jev} disabled={saving} onchange={e => save(e.currentTarget.checked)}>Let Jev learn when to ask you</Checkbox>
-    <p class="dim small">Project decisions and the chat around them go to TypeSafe.</p>
+    <p class="dim small">Decisions, the chat around them, and feature and stream names with their summaries go to TypeSafe.</p>
     {#if data.jev && data.key !== 'present'}
       <div class="row wrap">
         <Status state="warning" label={data.key === 'missing' ? 'No key' : 'Key refused'} written/>
