@@ -152,7 +152,7 @@ def review(prompt):
     if scope["spec"] is not None:
         assert scope["spec"]==SPEC
     if "DRIVE_FIX" in scope["assignment"]:
-        assert evidence["passed"] and "Live drive includes automatic repair" in prompt
+        assert evidence["passed"] and "Never approve a failed drive" in prompt
         interaction = evidence["drive"]
         if not interaction["passed"]:
             assert "Live drive failed on this candidate" in prompt

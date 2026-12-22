@@ -26,8 +26,9 @@ pub(crate) const FILE_TOOLS: &str = "";
 const POSTURE: &str = include_str!("posture.md");
 /// For chats, where the person can answer.
 const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
-pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use emphasis sparingly, numbered steps for sequences, small tables for comparisons, inline code for literals and fenced code for commands. Leave long guides to Docs. Avoid raw HTML and embedded images.\n";
-pub(crate) const SETUP_ADVICE: &str = "Begin advice with a plain sentence. Put any guide link after it. Keep operation proposals strictly JSON.\n";
+pub(crate) const CHAT: &str = "In chat, use short paragraphs, descriptive Markdown links with the exact URLs you were given, small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
+pub(crate) const SETUP_ADVICE: &str =
+    "Begin advice with a plain sentence and put any guide link after it.\n";
 
 pub(crate) fn communication() -> String {
     format!("{POSTURE}{COMMUNICATION}{}", crate::doc_context::guidance())
@@ -414,16 +415,16 @@ async fn context(
     if a.kind == "ask" {
         let duty = match a.role.as_str() {
             "ADM" => {
-                "You own the project's floor: its environment, checks and repository health. Diagnose the actual state. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. Keep shared host work within its owner's scope."
+                "You own the project's floor: its environment, checks and repository health. Recovery comes before cleanup. Never disturb another worktree or unrelated changes. Shared host work belongs to DevOps."
             }
             "REV" => {
-                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Give the violated behavior, evidence, consequence and smallest remedy; approve with a note when more hardening is out of proportion. Look for overlapping services and suggest the smallest safe way to reuse, consolidate or optimize them. Optional improvements are low and nonblocking."
+                "You are the independent quality judge. Match depth to risk. Judge what a real user will plausibly hit, data loss, access and safety; an exotic edge case gets one line at most. Unclear intent is a question for the person, not a defect. Approve with a note when more hardening is out of proportion."
             }
             "PLN" => {
-                "You think before the team builds. Turn objectives into scope, decisions and acceptance criteria that can really be checked, and match the design's weight to the care the person asked for. An unconfirmed suggestion never becomes a requirement. Trace code when needed and challenge material ambiguities. Estimate agent work in AI execution minutes or hours, with checks and handoffs but not queue waits or human working days, and state uncertainty. Address human staffing separately when requested. Leave implementation to DEV."
+                "You think before the team builds. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
             }
             _ => {
-                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
+                "You are a builder investigating the operator's question. Show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
             }
         };
         instructions += duty;
@@ -445,7 +446,7 @@ async fn context(
             } else {
                 instructions += "Delegate to up to five native helpers if useful and available. Integrate their work. ";
             }
-            instructions += "For long checks you can run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS. It runs detached in a disposable local sandbox from a snapshot of this checkout. Only logs and the result persist. Use sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. A job cannot certify dev verification.\n";
+            instructions += "For a long check run sc job start --label NAME --timeout SECONDS -- COMMAND ARGS: detached, in a sandbox copy of this checkout, keeping only logs and the result. Follow it with sc job list, status ID, tail ID, wait ID --for SECONDS or kill ID. It does not count as dev verification.\n";
             if matches!(a.role.as_str(), "DEV" | "ADM")
                 && crate::environments::boxes::offered(app, a.project_id).await
             {
@@ -455,11 +456,11 @@ async fn context(
                 dynamic += "The operator requested a single continuation after all jobs from this turn settle. You can end this turn with work pending.\n";
             }
         }
-        instructions += "Work in this checkout only. Do not commit. Leave edits on disk. Explain changes, actual checks and unresolved issues. The host independently verifies the result.\n";
+        instructions += "Work in this checkout only. Do not commit; leave edits on disk. The host independently verifies the result.\n";
         if plan.is_some_and(|p| p.multi()) {
-            instructions += "This Sprint has separate DEV turns. Implement only the assigned work unit. Preserve earlier work and leave later units to their own turns. Do not start background jobs.\n";
+            instructions += "This Sprint has separate DEV turns. Do only the assigned work unit, on top of the earlier ones. Do not start background jobs.\n";
         } else if a.kind == "sprint" {
-            instructions += "Run the requested Sprint unattended. Implement the whole agreed scope, inspect your combined change and exercise its acceptance criteria. Report blockers honestly.\n"
+            instructions += "Run this Sprint unattended, to the whole agreed scope.\n"
         }
         if let Some(plan) = plan {
             dynamic += &plan.developer_guidance(&a.verify);

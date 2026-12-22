@@ -42,13 +42,13 @@ const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the 
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. In an Ask, change existing records only as the person asked; raise flags as you find them. In reviewed work, only look records up: the host records its findings.\n",
+    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. In an Ask, change existing records only as the person asked; raise flags as you find them. In reviewed work, only look records up: the host records its findings.\n",
     crate::markdown_guidance!()
 );
 const DELIVERY_REFUSED: &str = "Record changes are off in reviewed work. The host records its findings. Report what should change instead.";
 /// Guidance for the independent delivery roles, which only read.
 pub(crate) const READ_GUIDANCE: &str = concat!(
-    "Look up project records (roadmap, specs and docs including frozen ones, decisions, flags, delivery reports) with project_records instead of guessing.\n",
+    "Look up project records with project_records instead of guessing.\n",
     crate::markdown_guidance!()
 );
 
@@ -158,7 +158,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
     let mut specs = vec![Spec {
         name: READ,
         description:
-            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Look up as much as the work needs; long answers come in pages."
+            "List, search and read this project's records: streams, roadmap features, specs and docs (frozen and retired too), decisions in every status, flags, concluded delivery reports, and skills you can load. kind lists; kind with number (or name for a skill) reads one; query searches. Long answers come in pages."
                 .into(),
         schema: json!({"type":"object","properties":{
             "kind":{"type":"string","enum":["stream","feature","document","decision","flag","report","skill"]},

@@ -168,12 +168,12 @@ impl Sprint<'_> {
 {guidance}
 {yolo}{communication}
 {bounds}
-Inspect candidate/ at base {base} and the current dev readiness observation. Consider the actual verification command and any requested interaction. Do not promise unavailable proof. Your implementation spec is shared with the project and frozen on success. Start the spec with a concise descriptive Markdown heading. Write only project-safe behavior, requirements and test guidance in spec. Omit private requests, secrets, paths to operator files, chat and raw logs. Keep private considerations and next steps in reason.
+Inspect candidate/ at base {base} and the dev readiness below. Promise no proof it cannot give. The spec is shared with the project and frozen on success: start it with a concise descriptive Markdown heading and write only project-safe behavior, requirements and test guidance. Omit private requests, secrets, paths to operator files, chat and raw logs. Private considerations and next steps go in reason.
 Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
-While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds; a typical run takes about typical_review_rounds reviews, so estimate for that. Judge likely work for this scope. Any comparable range measures prior successes from DEV through conclusion in seconds. Use it as private context and make your own estimate.
-{units}Return one JSON object within 32 KiB. Copy the tree. Choose feasible true or false. Give reasons and a useful next step for any blocker. When justified, add estimate_minutes [low,high] in positive whole wall-clock MINUTES of remaining AI agent execution. Exclude planning already spent, queue waits, human schedules and manual deployment. Omit the estimate when uncertain.
+While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds; estimate for about typical_review_rounds. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
+{units}Return one JSON object within 32 KiB. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
             guidance = include_str!("planner.md"),
             yolo = self.plan.yolo_guidance(),
@@ -250,14 +250,14 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 {yolo}{communication}
 {bounds}
 REV has approved this exact candidate. Inspect candidate/ and changes.patch for the result from base {base}. {proofs}
-Write the operator narrative for the printable HTML report as plain text in summary. Author a standalone, project-safe Markdown guide in docs beginning with a concise descriptive heading, including any meaningful behavior changes resulting from accepted steering. The host will freeze the exact governing spec alongside the guide.
+Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
 {unit_guidance}Agreed requirements: {scope}
 Review history: {history}
 Host dev evidence: {evidence}
 Return one JSON object within 32 KiB for the exact tree.
 {{"tree":"{tree}","summary":"…","docs":"…"}}"#,
             unit_guidance = if self.plan.multi() {
-                "Judge the integrated work against the whole assignment. Treat any investigation report as a private observation to verify against the checkout. Never copy private reports into shared project material.\n"
+                "Judge the integrated work against the whole assignment. An investigation report is a private observation: verify it in the checkout and never copy it into shared project material.\n"
             } else {
                 ""
             },

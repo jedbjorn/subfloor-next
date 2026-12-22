@@ -1,11 +1,9 @@
 ---
 name: deliver-sprint
-description: Implement a scoped sprint in the assigned checkout and leave an inspectable candidate for operator verification.
+description: Implement a scoped sprint and leave a candidate the operator can inspect.
 ---
-Start from the supplied scope, current specs and acceptance criteria. Separate coherent independently testable outcomes and order only real dependencies. Raise a material ambiguity and use judgment for routine details. Check for blockers, continue safe independent work and avoid inventing a CI requirement.
+Split the scope into outcomes that can be tested on their own and order only real dependencies. Raise a material ambiguity, decide routine details, and carry on with independent work while something is blocked.
 
-When delegation is available, give each helper distinct files or a read-only investigation. Integrate their results into one candidate, inspect the combined change, and exercise affected behavior with the smallest meaningful checks. Preserve the final files for the host's configured verification. If independent review is enabled, DEV addresses the findings and REV owns the quality decision.
+When you delegate, give each helper distinct files or a read-only investigation. Bring the results into one candidate, inspect the combined change and exercise what it affects.
 
-Report each criterion with its observed result and remaining uncertainty. Distinguish your own checks from host verification. Identify the dev target and state any operational checks still needed. Leave release and production decisions with the operator.
-
-For dependent work, identify the contract that unblocks the next step. For example, a consumer needs the saved response shape and its contract test before relying on a new endpoint. An unrelated local check can proceed while that dependency is blocked. Hand off the changed paths, the observed check, and any unverified assumptions.
+Report each criterion with its observed result and what is still uncertain. Keep your own checks apart from the host's verification. Release and production stay with the operator.

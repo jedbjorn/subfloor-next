@@ -7,6 +7,7 @@ use crate::{
     environments::operations,
     history, jobs, missing, models, research,
     runner::Job,
+    skills,
 };
 use anyhow::Result;
 use axum::{
@@ -450,8 +451,8 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             )
         };
         let prompt = format!(
-            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{label}\n{request}",
-            fleet = include_str!("../skills/manage-fleet/SKILL.md"),
+            "Subfloor. Role OPS. You are the server owner's DevOps agent. The host carries out the operations you choose.\n\nmanage-fleet\n{fleet}\n{guide}{advice}{research}{question}\nEarlier exchanges in this DevOps chat\n{history}{docs}\n{inventory}\n{inbox}{progress}{label}\n{request}",
+            fleet = skills::body(include_str!("../skills/manage-fleet/SKILL.md")),
             guide = jobs::communication(),
             advice = jobs::SETUP_ADVICE,
             research = research::tool::guidance("OPS", "ops", &a.lead.provider),

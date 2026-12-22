@@ -1,7 +1,7 @@
 ---
 name: inspect-candidate
-description: Trace an isolated worktree change from its base through the saved patch and dev verification result.
+description: Trace a worktree change from its base to its patch and dev verification.
 ---
-Establish the repository, conversation worktree, recorded base and current HEAD before comparing files. In an isolated candidate a detached HEAD is expected. Check staged changes, unstaged changes and untracked source. Separate generated evidence and build products from files intended for delivery. Avoid changing the index or the user's checkout during inspection.
+Establish the repository, worktree, recorded base and HEAD first; a detached HEAD is normal in a candidate. Check staged, unstaged and untracked source, and keep build products and evidence apart from files meant for delivery. Leave the index and the user's checkout alone.
 
-Distinguish a missing worktree from a clean one. Identify the last saved patch when available. Describe any mismatch between the reviewed tree and tested tree, dev environment or saved check. Treat a remote target awaiting its runner as unverified. Report the specific open question that prevents integration, if any.
+A missing worktree is not a clean one. Name any mismatch between the reviewed tree and the tested tree, dev environment or saved check. A remote target still waiting for its runner is unverified. End with the question that blocks integration, if there is one.
