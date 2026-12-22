@@ -26,7 +26,7 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
 .lede { margin: 24px 0 32px; font-size: 19px; line-height: 1.5; color: var(--dim); max-width: 590px }
 .lede b { color: var(--ink); font-weight: 500 }
 .lede { text-wrap: balance }
-.beat .t, .stance p, .after, .share, .note, .jev h2 + p { text-wrap: pretty }
+.beat .t, .stance p, .after, .note, .jev h2 + p { text-wrap: pretty }
 .cta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
 .cta .pill, .more .pill { height: 42px; padding: 0 22px; font-size: 14px }
 .stagebox { position: relative; align-self: stretch }
@@ -62,14 +62,13 @@ h1 { margin: 0; font-size: clamp(40px, 4.6vw, 64px); line-height: 1.02; letter-s
    decisions, the one thing both agents read. */
 .mem { padding: 0 0 64px; scroll-margin-top: 16px }
 .mem .wrap { border-top: 1px solid var(--line); padding-top: 54px }
-.claim { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 56px; align-items: end; margin-bottom: 36px }
+.claim { margin-bottom: 36px }
 .pre, .post { font-size: 21px; line-height: 1.42; letter-spacing: -0.012em; color: var(--dim) }
 .claim h2 { margin: 16px 0 0; font-size: clamp(36px, 4.4vw, 56px); line-height: 1.04; letter-spacing: -0.034em; font-weight: 640 }
 .claim h2 span, .pre span { display: block; text-wrap: balance }
 /* the question recedes; the answer is the headline */
 .claim .q { color: var(--dim) }
 .post { margin-top: 18px; color: var(--soft) }
-.share { font-size: 14.5px; line-height: 1.55; color: var(--dim); padding-bottom: 5px }
 
 .scene { --amber-fill: light-dark(#ffcb3d, #f5d04e); --on-amber: light-dark(#3a2900, #2b2000);
   display: grid; grid-template-columns: minmax(0, 1fr) 320px minmax(0, 1fr); gap: 18px; align-items: stretch }
@@ -364,8 +363,6 @@ footer nav a:hover { color: var(--ink) }
   .run { grid-template-columns: minmax(0, 1fr); gap: 24px }
   .beats { grid-template-columns: 1fr 1fr }
   .after { margin: 0 }
-  .claim { grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start }
-  .share { max-width: 620px }
   .scene { grid-template-columns: minmax(0, 1fr); gap: 22px }
   /* stacked, the scene is read top to bottom, at rest */
   #scene-play, #scene-ask { display: none }
