@@ -74,8 +74,12 @@ async function workspace() {
       await page.waitForFunction(()=>document.querySelector('video')?.currentTime>=1.1)
     } else {
       const slide=page.frameLocator('dialog iframe')
-      await slide.getByRole('button',{name:'Next'}).click()
-      await slide.getByText('Slide two').waitFor()
+      // Chromium can drop a click in a frame it has only just drawn.
+      for (let tries=3;;tries--) {
+        await slide.getByRole('button',{name:'Next'}).click()
+        try { await slide.getByText('Slide two').waitFor({timeout:2500}); break }
+        catch (error) { if (tries===1) throw error }
+      }
       assert.equal(await page.title().then(s=>s.includes('Chats')),true)
     }
     await button('Close').click()

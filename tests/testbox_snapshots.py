@@ -227,6 +227,10 @@ def restart_mid_revert(box):
     run = box.start("snapdie")
     box.until(lambda: h.sql(f"SELECT operation->>'op' FROM test_boxes WHERE machine_id='{box.machine}'") == "revert",
               "the revert to start", 60)
+    # The marker is written just before virsh runs. Stopping in between would
+    # leave the hang for the owner's reset.
+    box.until(lambda: "snapshot-revert" not in json.loads((box.libvirt / "inject.json").read_text() or "{}"),
+              "virsh to hang", 10)
     h.stop()
     h.launch()
     box.until(lambda: box.owner()["box"]["state"] == "needs_look", "the interrupted revert to surface", 30)

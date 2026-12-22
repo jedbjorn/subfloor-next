@@ -124,8 +124,12 @@ try {
 
   await deck.getByText('slides.html', {exact:true}).click()
   const frame = dialog.frameLocator('iframe')
-  await frame.getByRole('button', { name: 'Next' }).click()
-  await frame.getByText('Slide two').waitFor()
+  // Chromium can drop a click in a frame it has only just drawn.
+  for (let tries = 3; ; tries--) {
+    await frame.getByRole('button', { name: 'Next' }).click()
+    try { await frame.getByText('Slide two').waitFor({ timeout: 2500 }); break }
+    catch (error) { if (tries === 1) throw error }
+  }
   assert.equal(await dialog.locator('iframe').getAttribute('sandbox'), 'allow-scripts')
   await pauseExpiry()
   const [conflict] = await Promise.all([page.waitForResponse('**/keep'), button('Release', dialog).click()])
