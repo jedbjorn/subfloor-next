@@ -216,7 +216,7 @@ async function marked(page, url, data, capture, frame, button) {
 
     await page.goto(chat + data.fence)
     await dialog.getByRole('note').getByText('A code fence never closes, so everything after it shows as code.').waitFor()
-    await frame.locator('.tab-panel.active code.language-js').waitFor()
+    await frame.locator('.slide.active code.language-js').waitFor()
     await capture('marked' + suffix)
     await button('Close').click()
 
