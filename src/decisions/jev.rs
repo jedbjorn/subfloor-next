@@ -255,12 +255,15 @@ fn request(m: &Material) -> Value {
     }
     let mut questions = json!({
         "lasting": {"type": "noul",
-            "instructions": "In `chat`, did the person settle something lasting for the project: a direction, scope, date, commitment or standing preference?",
+            "instructions": "In `chat`, did the person settle something that later work on the project should keep to: a direction, scope, rule, date or standing preference?",
             "criteria": {
-                "true": "The person settled it, and later work should follow it.",
-                "false": "A corrected fact, a one-off request, an idea still open, or the assistant's own choice."}},
+                "true": "The person settled it, and it still holds once the work at hand is done.",
+                "false": "An order to do, start, stop or repeat work now, including who or which model does it. A question, a corrected fact, an idea still open, or the assistant's own choice."}},
         "faithful": {"type": "noul",
-            "instructions": "Does `submission.decision` say what the person settled in `chat`, without adding to it?"},
+            "instructions": "Did the person say or agree to what `submission.decision` rules?",
+            "criteria": {
+                "true": "All it rules comes from the person in `chat`. A reason or clearer wording may be added.",
+                "false": "It rules something the person did not say or agree to."}},
         "relation": {"type": "choice",
             "instructions": "How does `submission.decision` relate to `decisions_on_record`?",
             "criteria": relation},
