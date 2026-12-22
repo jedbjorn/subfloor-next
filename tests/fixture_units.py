@@ -50,6 +50,9 @@ def plan(request, result):
         stages=[fix,{**check,"kind":"production"}]
     if "UNITS_MALFORMED" in request:
         stages=[fix,"not a work unit"]
+    if "UNITS_TEN" in request:
+        stages=[fix,{**check,"requires":[1]}]+[
+            {"title":f"Extra check {n}","task":f"Add extra check {n} in test_extra_{n}.py.","requires":[1]} for n in range(3,11)]
     if "UNITS_OVERSIZED" in request:
         stages=[fix,{**check,"task":"X"*4097}]
     result["units"]=stages
@@ -101,6 +104,11 @@ def deliver(prompt, item, readonly, resumed):
             padding="水"*9000 if "UNITS_LONG" in prompt else ""
             return BUILD+padding+"\nQuestion for you: Should I handle negative values?"
         return BUILD
+    if item["title"].startswith("Extra check "):
+        n = item["title"].split()[-1]
+        assert "a + b" in source.read_text()
+        Path(f"test_extra_{n}.py").write_text(f"from calculator import add\nassert add({n}, 1) == {n}+1\n")
+        return f"Added extra check {n}."
     assert item["title"]=="Cover fractional inputs"
     assert "a + b" in source.read_text()
     if resumed:

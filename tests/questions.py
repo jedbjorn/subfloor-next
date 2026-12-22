@@ -181,7 +181,7 @@ def check(h, project, fresh, root):
         assert row["status"] in ("cancelled", "failed") and row["questions"][0]["status"] == "interrupted"
     print("✓ Role replacement and removal with immediate rejoin invalidate the old grant", flush=True)
 
-    api(url, {**project, "mode": "team"})
+    api(url, {**project, "mode": "small"})
     for role in ("ADM", "PLN", "REV"):
         turn = start(role=role)
         batch = current(turn)

@@ -12,7 +12,7 @@
   import { Button } from './lib/ui'
   let { feature }: {feature:Feature} = $props()
   let sprint = $state(false)
-  let team = $derived(ws.project!.mode === 'team')
+  let team = $derived(ws.project!.mode !== 'solo')
   let turns = $derived(ws.plan.runs.filter(r => r.feature_id === feature.id))
 </script>
 

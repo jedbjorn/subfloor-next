@@ -58,7 +58,7 @@ async function open(id) {
   await review(id)
   await button('Git handoff').click()
   await dialog.getByRole('link', { name: 'Download bundle' }).waitFor()
-  await button('GitHub PR').click()
+  await button('Existing PR').click()
 }
 async function read(test, click = refresh) {
   rmSync(join(dirname(scenario), 'second'), { force: true })
@@ -183,9 +183,9 @@ async function decisions() {
     assert.equal(await ready.count(), 0)
     await shot(test + '-phone')
   }
-  await button('Local branch').click()
+  await button('Pull request').click()
   assert.equal(await dialog.getByRole('link', {name:'Download bundle'}).getAttribute('href'), '/api/runs/' + run + '/bundle')
-  await button('GitHub PR').click()
+  await button('Existing PR').click()
   await read('lint')
   await ready.waitFor()
   await dialog.getByText('failure', {exact:true}).waitFor()

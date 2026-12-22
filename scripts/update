@@ -250,7 +250,11 @@ healthy() {
 # ---------- Wait for idle ----------
 idle_now() {
     local body
-    up || return 0
+    # Idle when no server runs. A server that is slow to answer is not idle.
+    if ! up; then
+        [[ -s $pidfile && -e /proc/$(<"$pidfile")/exe ]] && return 1
+        return 0
+    fi
     if body=$(api server-update); then
         [[ $(field idle <<< "$body") == true ]]
     else
@@ -267,14 +271,21 @@ if ! idle_now; then
     "$when_idle" || finish busy 3 "Work is running: run again with --when-idle, or wait until it finishes."
     progress waiting
     say "Waiting for running work to finish (cancel in the app, or stop this command)…"
-    until idle_now; do
+    # A cancel wins over work that has just finished.
+    while :; do
         if [[ -e $upd/cancel ]]; then
             rm -f "$upd/cancel"
             finish cancelled 0 "Update cancelled. Nothing changed."
         fi
+        idle_now && break
         sleep 2
     done
     progress preparing
+    # A cancel sent while the last check ran still counts.
+    if [[ -e $upd/cancel ]]; then
+        rm -f "$upd/cancel"
+        finish cancelled 0 "Update cancelled. Nothing changed."
+    fi
 fi
 trap 'finish failed 1 "The update was interrupted before the server was touched. Nothing changed."' INT TERM HUP
 

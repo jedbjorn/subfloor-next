@@ -2,16 +2,18 @@
   import { workspace as ws } from './workspace.svelte'
   import type { sprintPreview } from './sprintPreview'
   import { describeLead, workloads, type LeadRequest } from './models.svelte'
-  import { timeLimit, turnLimit, workLabel } from './delivery'
+  import { repairText, stepLimit, turnText, workLabel } from './delivery'
   import { featureLabel, specLabel } from './references'
   import DevSetup from './DevSetup.svelte'
   import { openFeature } from './planView'
+  import { mergeSettings } from './mergeSettings.svelte'
 
   let { preview, changed, refresh, busy }: {
     preview: ReturnType<typeof sprintPreview>; changed: boolean; refresh: () => void; busy: boolean
   } = $props()
   let { feature, issue, request, matches, occupied, specs } = $derived(preview)
   let project = $derived(ws.project!)
+  $effect(() => { mergeSettings.load(project.id) })
 </script>
 
 {#snippet lead(role: string, route: LeadRequest)}
@@ -32,7 +34,7 @@
       {#if occupied}
         <span>{workLabel(occupied)}</span>
         <button class="link" onclick={() => ws.openThread(occupied!.conversation_id, occupied!.id)}>Review run</button>
-      {:else if project.mode !== 'team'}
+      {:else if project.mode === 'solo'}
         <button class="link" onclick={() => ws.navigate({ tab: 'Settings' })}>Project settings</button>
       {:else if !feature}
         {#each matches.slice(0, 5) as match}
@@ -62,8 +64,8 @@
       </p>
     {/if}
     <p>
-      {project.dev} · {request.live_drive ? 'Checks + Live drive' : 'Checks'} · {request.max_units === 1 ? '1 DEV unit' : 'Up to ' + request.max_units + ' DEV units'} · {request.repairs} {request.repairs === 1 ? 'repair' : 'repairs'} ·
-      <strong>Up to {turnLimit(request.repairs!, true, request.max_units)} model turns</strong> · {timeLimit(ws.data!.timeout_seconds)} limit
+      {project.dev} · {request.live_drive ? 'Checks + Live drive' : 'Checks'} · {request.max_units === 1 ? '1 DEV unit' : 'Up to ' + request.max_units + ' DEV units'} · {repairText(request.repairs, ws.data!.delivery_defaults?.review_rounds)} ·
+      <strong>{turnText(request.repairs!, true, request.max_units)}</strong> · {stepLimit(ws.data!.timeout_seconds)}
     </p>
     <div class="row wrap routes">
       <span>{workloads[request.selection.workload]}</span>
@@ -79,7 +81,7 @@
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}
       {#if request.live_drive}<code>{project.live_drive}</code>{/if}
-      <p>No merge or deployment.</p>
+      <p>{mergeSettings.github ? 'Merges each approved PR when its checks pass · Pause merges on the sprint card.' : 'No merge or deployment.'}</p>
     </details>
   {/if}
 </div>

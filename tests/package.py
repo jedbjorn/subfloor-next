@@ -236,7 +236,7 @@ def verify(archive, args):
                            ["--checks"], ["--checks-ui"],
                            ["--event-intake"], ["--event-intake-ui"],
                            ["--sprint-go"], ["--sprint-go-ui"],
-                           ["--ops-admin"], ["--ops-server"], ["--ops-ui"], ["--ops-onboard"],
+                           ["--ops-admin"], ["--ops-server"], ["--ops-ui"], ["--ops-onboard"], ["--ops-fleet"],
                            ["--defaults"], ["--defaults-ui"], ["--select-model"], ["--model-list"],
                            ["--communication"], ["--communication-ui"], ["--docs"],
                            ["--questions"], ["--questions-ui"], ["--questions-cli"],

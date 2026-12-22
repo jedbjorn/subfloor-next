@@ -23,6 +23,9 @@ HOST = "subfloor.example.ts.net"
 # The isolated OpenCode fixture imports launch() without running main.
 diagnostics_test = False
 vault_test = False
+git_push_test = False
+pr_watch_test = False
+merge_test = False
 # Called after every daemon start, e.g. to store fixture vault entries once.
 ready = []
 CHECK = "python3 -B -c 'from calculator import add; assert add(2, 3) == 5'"
@@ -61,6 +64,14 @@ def wait_for(result, expected, project=None, timeout=30):
                 return item
         time.sleep(0.15)
     raise AssertionError(f"Run {result} did not reach {expected}")
+
+
+def ask_after(project_id, rounds):
+    """Review rounds without approval before the operator is asked whether to go on."""
+    data = request("state?project=" + project_id)
+    before = data["delivery_defaults"]
+    request(f"projects/{project_id}/delivery-defaults", {"project": project_id, "user": data["user"],
+            "expected": before, "defaults": {**before, "review_rounds": rounds}})
 
 
 def await_input(turn, condition=lambda item: item["input_open"], timeout=15):
@@ -172,7 +183,7 @@ def sql(stmt):
 
 def launch():
     global daemon
-    if diagnostics_test or vault_test:
+    if diagnostics_test or vault_test or git_push_test or pr_watch_test or merge_test:
         with (state.parent / ("diagnostics.log" if diagnostics_test else "daemon.log")).open("ab") as log:
             daemon = subprocess.Popen(["scripts/subfloor","serve"], env=env, stdout=log, stderr=log)
     else:
@@ -1489,7 +1500,7 @@ def exercise(root):
         ctx = sys.modules[__name__]
         fixture.exercise(ctx, *disk.projects(ctx, root))
         return
-    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv:
+    if "--ops-server" in sys.argv or "--ops-ui" in sys.argv or "--ops-onboard" in sys.argv or "--ops-fleet" in sys.argv:
         ops_fixture.exercise(sys.modules[__name__], root)
         return
     if "--docs" in sys.argv:
@@ -1564,6 +1575,10 @@ def exercise(root):
     if "--communication" in sys.argv:
         import communication
         communication.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--messages" in sys.argv:
+        import messages
+        messages.exercise(sys.modules[__name__], project, fresh)
         return
     if "--communication-ui" in sys.argv:
         import communication_ui
@@ -1719,6 +1734,18 @@ def exercise(root):
         import github_pr_ui
         github_pr_ui.exercise(sys.modules[__name__], project)
         return
+    if git_push_test:
+        import git_push
+        git_push.exercise(sys.modules[__name__], project, fresh)
+        return
+    if pr_watch_test:
+        import pr_watch
+        pr_watch.exercise(sys.modules[__name__], project, fresh)
+        return
+    if merge_test:
+        import merge
+        merge.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--git-handoff" in sys.argv:
         import git_handoff
         git_handoff.exercise(sys.modules[__name__], project)
@@ -1726,6 +1753,14 @@ def exercise(root):
     if "--git-handoff-ui" in sys.argv:
         import git_handoff_ui
         git_handoff_ui.exercise(sys.modules[__name__], project)
+        return
+    if "--team" in sys.argv:
+        import team
+        team.exercise(sys.modules[__name__], project)
+        return
+    if "--scheduler" in sys.argv:
+        import scheduler
+        scheduler.exercise(sys.modules[__name__], project, fresh)
         return
     if "--units" in sys.argv:
         import units
@@ -1848,11 +1883,13 @@ def exercise(root):
         return
     if '--thinking' in sys.argv:
         import drive
-        request(url, {**project, "mode": "team"})
+        request(url, {**project, "mode": "small"})
         target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])
         request(url + "/environments", {"action": "configure", "id": target["id"],
                 "revision": target["settings_revision"], "activate": True, "packs": [],
                 "verify": "sleep 1.5\n" + CHECK, "live_drive": "sleep 1\n" + drive.HTTP})
+        # The page shows a build queued behind one running turn.
+        request("server/turns", {"turns": 1})
         subprocess.run(["node", "tests/thinking.mjs", str(port), pid], check=True)
         return
     if '--handoff' in sys.argv:
@@ -1874,6 +1911,14 @@ def exercise(root):
     if '--delivery' in sys.argv:
         import delivery
         delivery.exercise(sys.modules[__name__],project)
+        return
+    if '--escalation' in sys.argv:
+        import escalation
+        escalation.exercise(sys.modules[__name__],project)
+        return
+    if '--limits' in sys.argv:
+        import limits
+        limits.exercise(sys.modules[__name__],project)
         return
     if '--revoke' in sys.argv:
         connections(url)
@@ -1960,12 +2005,12 @@ def exercise(root):
     request(outputs["markdown"],status=410)
     print("✓ Isolated edit, Git patch, local verification, output authorization, seeking and expiry",flush=True)
 
-    request(url,{**project,"mode":"team","dev":"Remote VM"})
+    request(url,{**project,"mode":"small","dev":"Remote VM"})
     result=turn("sprint","Fix the calculator\nAcceptance criteria\n2+3=5")
     assert "remote dev" in wait_for(result,"blocked")["verification"]
-    request(url,{**project,"mode":"team","verify":"exit 7"})
+    request(url,{**project,"mode":"small","verify":"exit 7"})
     assert "7" in wait_for(turn("build","Build and check"),"failed")["verification"]
-    request(url,{**project,"mode":"team"})
+    request(url,{**project,"mode":"small"})
     wait_for(turn("sprint","Fix arithmetic\nAcceptance criteria\n2+3=5"),"verified")
     long=turn("ask","Long running")
     wait_for(long,"running")
@@ -2029,7 +2074,7 @@ if __name__=="__main__":
     disk_test = set(sys.argv) & {"--disk", "--disk-ui"}
     if disk_test and len(sys.argv) != 2:
         sys.exit("Run the disposable disk fixture separately.")
-    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard"}
+    ops_test = set(sys.argv) & {"--ops-admin", "--ops-server", "--ops-ui", "--ops-onboard", "--ops-fleet"}
     if ops_test and len(sys.argv) != 2:
         sys.exit("Run each disposable operations fixture separately.")
     sprint_go_test = "--sprint-go" in sys.argv or "--sprint-go-ui" in sys.argv
@@ -2043,6 +2088,9 @@ if __name__=="__main__":
     native_docs = "--native-docs" in sys.argv
     if (communication_test or native_docs) and len(sys.argv) != 2:
         sys.exit("Run each communication and docs fixture separately.")
+    messages_test = "--messages" in sys.argv
+    if messages_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable role message fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
@@ -2067,6 +2115,15 @@ if __name__=="__main__":
     diagnostics_test = "--diagnostics" in sys.argv or "--diagnostics-ui" in sys.argv
     if diagnostics_test and len(sys.argv) != 2:
         sys.exit("Run the disposable diagnostics fixture separately.")
+    git_push_test = "--git-push" in sys.argv
+    if git_push_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable Git push fixture separately.")
+    pr_watch_test = "--pr-watch" in sys.argv
+    if pr_watch_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable PR watcher fixture separately.")
+    merge_test = "--merge" in sys.argv
+    if merge_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable merge fixture separately.")
     acceptance_test = any(flag in sys.argv for flag in ("--acceptance", "--acceptance-ui", "--acceptance-pr", "--reviewed-upgrade"))
     if acceptance_test and len(sys.argv) != 2:
         sys.exit("Run the disposable acceptance fixture separately.")
@@ -2091,11 +2148,11 @@ if __name__=="__main__":
         native_opencode.check()
         sys.exit(0)
     with tempfile.TemporaryDirectory(prefix="subfloor-") as tmp:
-        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv
+        fake_opencode = "--opencode" in sys.argv or "--opencode-ui" in sys.argv or "--select-model" in sys.argv or "--limits" in sys.argv
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
-        fake_github = acceptance_test or fake_maintenance or "--github" in sys.argv or "--github-ui" in sys.argv
+        fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -2137,6 +2194,12 @@ if __name__=="__main__":
         env["SF_SCRATCH_SERVER"]="1"
         # Never the operator's own OpenCode: fixtures that need one configure it.
         env["SF_OPENCODE"]="off"
+        # The scheduler sizes its caps from memory. Fix it, so a busy test machine
+        # never holds work: 16 GiB with 8 GiB free (scratch servers only).
+        env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
+        if "--scheduler" in sys.argv or messages_test:
+            env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
+            (Path(tmp)/"memory-available").write_text("8192")
         # Never the operator's real Claude config: the fixture login state lives here.
         claude_config=Path(tmp)/"claude-config"
         claude_config.mkdir()
@@ -2145,8 +2208,7 @@ if __name__=="__main__":
             from upgrade_review import previous_codex
             env["SF_CODEX"] = str(previous_codex(Path(tmp) / "previous-tools"))
         if "--progress-ui" in sys.argv:
-            # The synthetic repair is 333s into its run. Its revised finish
-            # window straddles the seven-minute delivery limit.
+            # The synthetic repair is 333s into its run, inside one step's limit.
             env["SF_TIMEOUT"]="420"
         env.update({k:str(ROOT/"tests/fixture-dev") for k in ("SF_VIRSH","SF_TAILSCALE","SF_DEV_SSH","SF_GH")})
         # Add-on downloads never leave this machine: a closed loopback port
@@ -2177,6 +2239,15 @@ if __name__=="__main__":
             import github_pr
             env.update(SF_GH=str(Path(tmp)/"fixture-gh"), GH_CONFIG_DIR=str(Path(tmp)/"gh"))
             github_pr.install(sys.modules[__name__])
+            if git_push_test or pr_watch_test or merge_test:
+                import git_push
+                git_push.install(sys.modules[__name__])
+            if pr_watch_test:
+                import pr_watch
+                pr_watch.install(sys.modules[__name__])
+            if merge_test:
+                import merge
+                merge.install(sys.modules[__name__])
         env.update(SF_TERMINAL=str(state/"fake-terminal"))
         if os.environ.get("SF_TEST_WEB"):
             env["SF_WEB"]=os.environ["SF_TEST_WEB"]
@@ -2222,6 +2293,8 @@ if __name__=="__main__":
                 import ops_server as ops_fixture
             elif "--ops-onboard" in ops_test:
                 import ops_onboard as ops_fixture
+            elif "--ops-fleet" in ops_test:
+                import ops_fleet as ops_fixture
             else:
                 import ops_ui as ops_fixture
             if hasattr(ops_fixture, "install"):

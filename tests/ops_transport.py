@@ -189,6 +189,10 @@ else:
         runner = str(state / "bin" / args[-1])
         os.execv(runner, [runner])
     action = shlex.split(args[-1])
-    assert len(action) == 6 and action[:3] == ["/usr/bin/python3", "-IS", "-c"]
-    assert action[4] in ("install", "run") and len(action[5]) == 64
+    assert action[:3] == ["/usr/bin/python3", "-IS", "-c"] and len(action[5]) == 64
+    if action[4] == "upgrade":
+        # Replacing an installed runner names the digests the server pinned.
+        assert len(action) == 7 and all(len(pin) == 64 for pin in action[6].split(","))
+    else:
+        assert len(action) == 6 and action[4] in ("install", "run")
     os.execv(action[0], action)

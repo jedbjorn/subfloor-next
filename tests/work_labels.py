@@ -21,7 +21,7 @@ def exercise(h, project, fresh):
     runs = path + "/runs"
     plan = path + "/plan"
     headers = {"X-Subfloor-References": "1"}
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
 
     def prompts():
         return [json.loads(p) for p in (h.fixture_home / "prompts").read_text().splitlines()]

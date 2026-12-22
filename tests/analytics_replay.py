@@ -15,7 +15,7 @@ def exercise(h, root):
     project = h.request("projects", {"name": "Subfloor Manager", "path": str(root), "verify": case.CHECK})
     pid = project["id"]
     url = f"projects/{pid}"
-    h.request(url, {**project, "mode": "team"})
+    h.request(url, {**project, "mode": "small"})
     target = h.request(url + "/environments")["environments"][0]
     h.request(url + "/environments", {"action": "configure", "id": target["id"],
         "revision": target["settings_revision"], "verify": case.CHECK, "activate": True,

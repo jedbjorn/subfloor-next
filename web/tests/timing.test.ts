@@ -1,9 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { beyondLimit, duration, estimate, exceeded, finishWindow, interval, medianExecution, modelHistory,
-  liveWait, originalWindow, phase, remaining, runLimit, serverTime, tally, typicalFinish,
+import { duration, estimate, exceeded, finishWindow, interval, medianExecution, modelHistory,
+  liveWait, originalWindow, phase, remaining, serverTime, tally, typicalFinish,
   type Forecast, type TimedRun } from '../src/timing.ts'
-import type { Delivery } from '../src/api.ts'
 
 const start = Date.UTC(2026, 11, 20, 23, 55)
 const history: Forecast = {
@@ -39,7 +38,6 @@ test('fixed initial range, inclusive high boundary and independent repair overru
 test('answer wait freezes AI clocks, then moves the projected finish inside an unchanged wall budget', () => {
   const pending = { waiting_at_ms: start + 90000, waiting_until_ms: start + 210000 }
   const initial = { ...history, wait_ms: 30000 }
-  const budget = { at_ms: start + 360000, seconds: 360 }
   assert.deepEqual(liveWait({}, start), { extra: 0, paused: false })
   assert.deepEqual(liveWait(pending, null), { extra: 0, paused: false })
   for (const now of [start + 90000, start + 180000]) {
@@ -48,7 +46,6 @@ test('answer wait freezes AI clocks, then moves the projected finish inside an u
     assert.equal(interval(start, now, initial.wait_ms + extra), '1m')
     assert.equal(remaining(initial, now, extra), '1m 40s–4m')
     assert.equal(originalWindow(initial, now), finishWindow(history, now))
-    assert.equal(beyondLimit(initial, budget, extra), extra ? 'part' : null)
   }
   assert.deepEqual(liveWait(pending, start + 500000), { extra: 120000, paused: false })
   const resumed = { ...initial, wait_ms: 120000 }
@@ -92,31 +89,6 @@ test('local finish windows disambiguate a repeated hour and an offset change bef
     if (previous === undefined) delete process.env.TZ
     else process.env.TZ = previous
   }
-})
-
-test('only live reviewed deliveries share a limit from dispatch across every later forecast', () => {
-  const timing = { queued_ms: start - 500000, started_ms: start, ended_ms: null, interrupted: false, ahead: null,
-    steps: [], samples: 5, mixed_routes: false, last_seconds: 60, initial: history, planner: null, refined: null }
-  const run = { status: 'running' as const, delivery: { timeout_seconds: 300 } as Delivery, timing,
-    cancel_requested: false, job_parent: null }
-  const limit = runLimit(run, 600)
-  assert.deepEqual(limit, { seconds: 300, at_ms: start + 300000 })
-  assert.deepEqual(runLimit(run, 200), { seconds: 200, at_ms: start + 200000 })
-  assert.deepEqual(runLimit({ ...run, delivery: {} as Delivery }, 300), limit)
-  assert.deepEqual(runLimit({ ...run, delivery: { timeout_seconds: 0 } as Delivery }, 300), limit)
-  assert.equal(runLimit({ ...run, delivery: null }, 30), null)
-  assert.equal(runLimit({ ...run, delivery: {} as Delivery }, Number.MAX_SAFE_INTEGER), null)
-  assert.equal(runLimit({ ...run, status: 'queued' }, 30), null)
-  assert.equal(runLimit({ ...run, status: 'verified' }, 30), null)
-  assert.equal(runLimit({ ...run, job_parent: 'original' }, 30), null)
-  assert.equal(runLimit({ ...run, cancel_requested: true }, 30), null)
-  assert.equal(runLimit({ ...run, timing: { ...timing, started_ms: null } }, 30), null)
-  assert.equal(runLimit({ ...run, timing: { ...timing, interrupted: true } }, 30), null)
-  assert.equal(beyondLimit(history, null), null)
-  assert.equal(beyondLimit(history, limit), null)
-  assert.equal(beyondLimit({ ...history, at_ms: start + 1 }, limit), 'part')
-  assert.equal(beyondLimit({ ...history, at_ms: start + 140000 }, limit), 'part')
-  assert.equal(beyondLimit({ ...history, at_ms: start + 140001 }, limit), 'all')
 })
 
 test('compare server judgments per source without guessing results for cold or stopped runs', () => {

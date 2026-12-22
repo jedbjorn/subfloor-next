@@ -40,6 +40,9 @@ pub(crate) struct Item {
     until: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<Uuid>,
+    /// When the condition began, for "since 14:02".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<i64>,
 }
 
 /// Red within a day of `until` (or past it), amber within `warn`.
@@ -77,6 +80,7 @@ fn connection_items(accounts: &crate::connections::Accounts, now: i64, owner: bo
         level,
         until,
         project: None,
+        since: None,
     };
     let mut items = Vec::new();
     if let Some(level) = claude_level(accounts.claude, accounts.claude_expires, now, owner) {
@@ -100,6 +104,7 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
             level: Level::Red,
             until: None,
             project: None,
+            since: None,
         });
     }
     for entry in entries {
@@ -114,6 +119,7 @@ fn vault_items(locked: bool, entries: &[crate::vault::Notice], now: i64) -> Vec<
             level,
             until,
             project: entry.project_id,
+            since: None,
         };
         if entry.rejected {
             items.push(item("vault-rejected", Level::Red, None));
@@ -142,6 +148,7 @@ fn research_items(not_ready: bool) -> Vec<Item> {
         level: Level::Amber,
         until: None,
         project: None,
+        since: None,
     }]
 }
 
@@ -161,6 +168,31 @@ fn box_items(reasons: &[String]) -> Vec<Item> {
             level: Level::Red,
             until: None,
             project: None,
+            since: None,
+        })
+        .collect()
+}
+
+/// Pull requests the host opened that GitHub won't answer for: red when
+/// access is lost (watching stopped until someone acts), amber while GitHub
+/// is unreachable or rate limited (it retries on its own).
+fn github_items(rows: &[(Uuid, String, i64)]) -> Vec<Item> {
+    rows.iter()
+        .filter_map(|(project, class, since)| {
+            let (source, level) = match class.as_str() {
+                "access_lost" => ("github-access-lost", Level::Red),
+                "unreachable" => ("github-unreachable", Level::Amber),
+                "rate_limited" => ("github-rate-limited", Level::Amber),
+                _ => return None,
+            };
+            Some(Item {
+                area: "github",
+                source,
+                level,
+                until: None,
+                project: Some(*project),
+                since: Some(*since),
+            })
         })
         .collect()
 }
@@ -177,6 +209,7 @@ fn component_items(sources: &[&'static str]) -> Vec<Item> {
             level: Level::Amber,
             until: None,
             project: None,
+            since: None,
         })
         .collect()
 }
@@ -217,6 +250,10 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     // Add-on components are kept by the host; only the owner can act on them.
     if owner && let Ok(sources) = crate::components::attention(app).await {
         items.extend(component_items(&sources));
+    }
+    // Pull requests GitHub won't answer for, to project admins and openers.
+    if let Ok(rows) = crate::github::watch::attention(&app.db, login).await {
+        items.extend(github_items(&rows));
     }
     // A newer version of this server, once per version, for the owner only.
     if owner && let Some(source) = crate::server_update::attention(app).await {
@@ -286,7 +323,8 @@ mod tests {
                 source: "claude-sign-in",
                 level: Level::Amber,
                 until: Some(NOW + 3 * DAY),
-                project: None
+                project: None,
+                since: None
             }]
         );
         let mut out = accounts("connected", None);
@@ -402,6 +440,36 @@ mod tests {
             ]
         );
         assert!(component_items(&[]).is_empty());
+    }
+
+    #[test]
+    fn github_watch_items_name_the_cause_and_since_when() {
+        let project = Uuid::nil();
+        let rows = [
+            (project, "access_lost".to_owned(), NOW - HOUR),
+            (project, "unreachable".to_owned(), NOW - 2 * HOUR),
+            (project, "rate_limited".to_owned(), NOW),
+            (project, "other".to_owned(), NOW),
+        ];
+        let items = github_items(&rows);
+        assert_eq!(
+            levels(&items),
+            vec![
+                ("github", "github-access-lost", Level::Red),
+                ("github", "github-unreachable", Level::Amber),
+                ("github", "github-rate-limited", Level::Amber)
+            ]
+        );
+        assert_eq!(items[1].since, Some(NOW - 2 * HOUR));
+        assert_eq!(items[0].project, Some(project));
+        let text = serde_json::to_string(&items[0]).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                r#"{{"area":"github","source":"github-access-lost","level":"red","project":"{project}","since":{}}}"#,
+                NOW - HOUR
+            )
+        );
     }
 
     #[test]

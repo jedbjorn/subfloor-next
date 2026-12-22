@@ -161,7 +161,7 @@ done"""
 
 def exercise(root, project, request, wait_for, await_input, update, sql):
     url = "projects/"+project["id"]
-    request(url,{**project,"mode":"team","verify":CHECK})
+    request(url,{**project,"mode":"small","verify":CHECK})
     dev = {"provider":"codex","workload":"medium","model":"local-test"}
     home = root.parent/"codex"
     # The control file is part of the disposable fixture, outside both the

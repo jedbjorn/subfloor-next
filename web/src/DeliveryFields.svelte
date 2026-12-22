@@ -23,11 +23,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import type { Project } from './api'
-  import { turnLimit, timeLimit } from './delivery'
+  import { stepLimit, timeLimit, turnText } from './delivery'
   import { workspace as ws } from './workspace.svelte'
   import DevSetup from './DevSetup.svelte'
   import type { devSetup } from './devSetup.svelte'
-  import { repairLimit } from './deliveryDefaults'
+  import { repairLimit, unitChoices } from './deliveryDefaults'
   import ModelPicker from './ModelPicker.svelte'
   import JobWake from './JobWake.svelte'
   import CheckSequence from './CheckSequence.svelte'
@@ -44,7 +44,8 @@
   let planning = $derived(sprint && choice.plan && choice.review)
   let wakeOnly = $derived(canWake && wake)
   let repairs = $derived(repairLimit(choice.repairs, choice.drive))
-  let limit = $derived(choice.review ? turnLimit(repairs, planning, choice.maxUnits) : wakeOnly ? 2 : 1)
+  let turns = $derived(choice.review ? turnText(repairs, planning, choice.maxUnits) : wakeOnly ? 'Up to 2 model turns' : '1 model turn')
+  let rounds = $derived(ws.data?.delivery_defaults?.review_rounds ?? 5)
   function review(enabled: boolean) {
     choice.review = enabled
     if (!enabled) {
@@ -63,7 +64,7 @@
         <label class="row allowance">DEV work units
           <select aria-label="DEV work units" bind:value={choice.maxUnits}>
             <option value={1}>Single unit</option>
-            {#each [2, 3, 4, 5] as count}
+            {#each unitChoices as count}
               <option value={count} disabled={singleUnit}>Up to {count} units</option>
             {/each}
           </select>
@@ -122,17 +123,9 @@
         onchange={e => review(e.currentTarget.checked)}>Independent review with REV</Checkbox>
       {#if choice.review}
         <ModelPicker role="REV" bind:selection={choice.reviewer} {sprint} build={!sprint} bind:editing={choice.editingRev}/>
-        {#if choice.drive}
-          <span class="small">Live drive · Up to {repairs} automatic {repairs === 1 ? 'repair' : 'repairs'}</span>
-        {:else}
-          <label class="row allowance">Automatic repairs
-            <select aria-label="Automatic repairs" bind:value={choice.repairs}>
-              <option value={0}>No repairs</option>
-              <option value={1}>Up to 1 repair</option>
-              <option value={2}>Up to 2 repairs</option>
-            </select>
-          </label>
-        {/if}
+        <Checkbox checked={!!repairs} disabled={choice.drive}
+          onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
+        <span class="dim small">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}{choice.drive ? ' Live drive always repairs.' : ''}</span>
       {:else if wakeOnly}
         <p class="warn small">Turn off job wake to enable independent review.</p>
       {:else if !sprint}
@@ -142,9 +135,9 @@
   </div>
 </div>
 <div class="limits row wrap">
-  <strong>{limit === 1 ? '1 model turn' : 'Up to ' + limit + ' model turns'}</strong>
+  <strong>{turns}</strong>
   {#if mixed}<strong>Plus up to 5 helper requests across DEV and repairs</strong>{/if}
-  {#if ws.data?.timeout_seconds}<span>{timeLimit(ws.data.timeout_seconds)} limit{wakeOnly ? ' per run' : ''}</span>{/if}
+  {#if ws.data?.timeout_seconds}<span>{choice.review ? stepLimit(ws.data.timeout_seconds) : timeLimit(ws.data.timeout_seconds) + ' limit' + (wakeOnly ? ' per run' : '')}</span>{/if}
   <span>No merge or deployment</span>
 </div>
 

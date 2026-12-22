@@ -407,9 +407,15 @@ async fn act(
     if login != LOCAL {
         return Err(denied());
     }
+    perform(&app, &req.action).await
+}
+
+/// One owner action on this server's update. The route and DevOps share it.
+pub(crate) async fn perform(app: &App, action: &str) -> Api {
+    let app = app.clone();
     // A run that just finished is recorded first, so "seen" covers its outcome.
     let in_flight = ingest(&app).await;
-    match req.action.as_str() {
+    match action {
         "check" => {
             if supported(&app).is_none() {
                 return Err(conflict(UNSUPPORTED));
@@ -439,7 +445,7 @@ async fn act(
             if !newer(install, &row(&app).await?) {
                 return Err(conflict(NOTHING));
             }
-            let when_idle = req.action == "update-when-idle";
+            let when_idle = action == "update-when-idle";
             if !when_idle && !idle(&app).await? {
                 return Err(conflict(BUSY));
             }

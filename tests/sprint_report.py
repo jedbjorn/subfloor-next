@@ -150,7 +150,7 @@ def exercise(h, project):
     request, sql = h.request, h.sql
     pid = project["id"]
     url = f"projects/{pid}"
-    request(url, {**project, "name": "Studio estimates", "mode": "team"})
+    request(url, {**project, "name": "Studio estimates", "mode": "small"})
     selection = {"provider": "claude", "workload": "medium", "model": "sonnet"}
     lead = {"provider": "codex", "workload": "big", "model": "standard"}
     body = {"kind": "sprint", "prompt": case.REQUEST, "selection": selection,

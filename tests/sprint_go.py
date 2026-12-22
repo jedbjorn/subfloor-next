@@ -102,7 +102,7 @@ def exercise(h, project, fresh):
     path = "projects/" + pid
     runs, plan = path + "/runs", path + "/plan"
     ids = migration(h, project, fresh)
-    team = {**project, "mode": "team"}
+    team = {**project, "mode": "small"}
 
     def feature(number):
         return next(f for f in api(plan)["features"] if f["number"] == number)

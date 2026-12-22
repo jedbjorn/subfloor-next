@@ -86,6 +86,27 @@ impl Snapshot {
     }
 }
 
+/// The tree and parents of the commit at a PR's head, as GitHub reports it
+/// for exactly that commit in the bound repository. Check PR and the merge
+/// gate both judge a PR by this tree, never by a test merge or a patch.
+pub(super) async fn head_commit(
+    repo: &Repository<'_>,
+    head: &str,
+) -> Result<(String, Vec<String>)> {
+    let commit = repo.get(Read::Commit(head)).await?;
+    ensure!(
+        commit["sha"] == head && identifies(repo.name, &commit["url"], &format!("commits/{head}"))
+    );
+    let tree = sha(&commit["commit"]["tree"]["sha"])?.to_owned();
+    let parents = commit["parents"]
+        .as_array()
+        .context("missing parents")?
+        .iter()
+        .map(|p| sha(&p["sha"]).map(str::to_owned))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((tree, parents))
+}
+
 pub(super) async fn compare(
     repo: &Repository<'_>,
     number: i32,
@@ -115,17 +136,12 @@ pub(super) async fn compare(
     if pr.state == "open" {
         // Compare the PR head directly. A GitHub test merge or a patch with
         // the same content on a different parent isn't the reviewed change.
-        let commit = repo.get(Read::Commit(pr.head)).await?;
-        ensure!(
-            commit["sha"] == pr.head
-                && identifies(repo.name, &commit["url"], &format!("commits/{}", pr.head))
-        );
-        let remote = sha(&commit["commit"]["tree"]["sha"])?;
+        let (remote, parents) = head_commit(repo, pr.head).await?;
+        let remote = remote.as_str();
         snapshot.tree = Some(remote.into());
-        let parents = commit["parents"].as_array().context("missing parents")?;
         snapshot.result = if pr.base != base {
             "base_moved"
-        } else if parents.len() != 1 || sha(&parents[0]["sha"])? != base {
+        } else if parents.len() != 1 || parents[0] != base {
             "wrong_parent"
         } else if remote != tree {
             "wrong_tree"

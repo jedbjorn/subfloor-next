@@ -1,13 +1,18 @@
 //! The model can select a single operation. Only the worker holding the
 //! original turn and a current grant can apply it. Effects and partial
 //! receipts commit together so a lost provider response cannot repeat them.
+mod audit;
 mod context;
+mod fleet;
 mod machines;
+mod message;
 mod reply;
 mod server;
 #[cfg(test)]
 mod tests;
+mod upkeep;
 mod v1;
+mod work;
 
 use super::{
     HERE, LOCAL, PROBES, Pause, Registration, Tx, attach, lock_admin, pause, requests,
@@ -25,7 +30,7 @@ use context::{Choice, Project, Registered, Request};
 pub(crate) use context::{Context, snapshot};
 use reply::{Action, Proposal};
 use serde_json::{Value, json};
-use server::Known;
+use server::{Handles, Known};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -41,6 +46,8 @@ pub(crate) struct Receipt {
 #[derive(Default)]
 pub(crate) struct Ledger {
     pub taken: bool,
+    /// When the whole request must end. Long host operations stop by then.
+    pub deadline: Option<tokio::time::Instant>,
     receipts: String,
     answer: String,
     blocked: bool,
@@ -100,6 +107,9 @@ struct Session<'a> {
     request: Option<Request>,
     stop: watch::Receiver<bool>,
     taken: bool,
+    deadline: Option<tokio::time::Instant>,
+    /// The owner sent this request from the server itself.
+    loopback: bool,
     /// Receipts from earlier steps of this request.
     earlier: String,
     answer: String,
@@ -133,7 +143,8 @@ pub(crate) async fn step(
         turn,
         inventory,
         requests,
-        projects,
+        handles,
+        loopback,
         ..
     } = context;
     let mut session = Session {
@@ -144,6 +155,8 @@ pub(crate) async fn step(
         request: None,
         stop: shutdown,
         taken: ledger.taken,
+        deadline: ledger.deadline,
+        loopback,
         earlier: ledger.receipts.clone(),
         answer: String::new(),
     };
@@ -152,7 +165,7 @@ pub(crate) async fn step(
             ledger.answer = final_reply.trim().to_owned();
             return Ok(Next::Answered);
         }
-        Ok(Some(action)) => session.perform(action, inventory, requests, projects).await,
+        Ok(Some(action)) => session.perform(action, inventory, requests, handles).await,
         Err(e) => Err(e),
     };
     if let Err(e) = &result {
@@ -292,12 +305,38 @@ impl Session<'_> {
         action: Action,
         inventory: Vec<Choice>,
         requests: Vec<(String, Request)>,
-        projects: Vec<(String, Known)>,
+        handles: Handles,
     ) -> Api<()> {
         if !action.allowed(self.project.is_some(), self.login == LOCAL) {
             return Err(denied());
         }
-        let action = match self.server(action, projects).await {
+        if self.project.is_none() && !action.read_only() {
+            let woken = sqlx::query_scalar::<_, bool>(
+                "SELECT role_message IS NOT NULL FROM runs WHERE id=$1",
+            )
+            .bind(self.run)
+            .fetch_one(&self.app.db)
+            .await?;
+            if woken {
+                return Err(conflict(
+                    "No operation ran: a role's message is not the owner's request. Read, reply or report; the owner decides.",
+                ));
+            }
+        }
+        if let Action::Message {
+            to,
+            kind,
+            body,
+            thread,
+        } = action
+        {
+            return self.message(to, kind, body, thread, &handles).await;
+        }
+        let action = match self.server(action, &handles.projects).await {
+            Ok(done) => return done,
+            Err(action) => *action,
+        };
+        let action = match self.fleet(action, &inventory, &handles).await {
             Ok(done) => return done,
             Err(action) => *action,
         };

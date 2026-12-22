@@ -35,7 +35,7 @@ Omitted settings are retained. The agent can add packs and merge named checks by
 
 The server owner can use **DevOps** on the welcome screen before adding the first project. After that, use **Chats → OPS**, the project drawer under the Subfloor logo or **Admin → Server → DevOps**. DevOps operates the server for you: it carries a goal through every step its operations cover and checks each result. It hands you a step only when it needs a person, such as a sign-in, a password or a host key check.
 
-Each step it sees the server as you do in the app: projects with their folder, mode, dev machine, queued, running and stopped work, open flags, waiting questions and imports; sign-ins, remote access, this server's version and update; and what needs attention. It never sees other people's chats, secret values or connection details. Its conversation is private and it has no project working directory. To configure one project's tests, use that project's ADM conversation.
+Each step it sees the server as you do in the app: projects with their folder, mode, dev machine, open flags and imports; work that is queued, running, stopped or waiting on a person, with the host's reason; tailnet devices, test boxes and their leases, add-on versions; sign-ins, remote access, updates; and what needs attention. It never sees other people's chats or prompts, secret values or connection details. Its conversation is private and it has no project working directory. To configure one project's tests, use that project's ADM conversation.
 
 | What the owner asks | What DevOps does |
 | --- | --- |
@@ -44,14 +44,24 @@ Each step it sees the server as you do in the app: projects with their folder, m
 | “Enroll Builder and check it.” | Use the approved entry, register the machine once, install and pair the Linux runner when authorized, then inspect the result. |
 | “Offer Builder to the project asking for a Linux VM.” | Match a pending request, check the selected machine and offer the assignment. The project keeps its current active target until ADM proves the new one. |
 | “Pause Builder for maintenance.” | Pause new assignments and report existing work. Accepted work can finish. Ask again to resume. |
+| “Make box2 a test box from its VM's clean snapshot.” | Registers the tailnet device, lists this server's VMs, adopts the snapshot, then can start, stop, restart, check, reset, accept, release or retire the box. |
+| “Audit the server.” | Reads members and invitations, vault keys by name and age (never a value), machines, updates, disk use and stuck work, then offers the fixes it can make. |
+| “What is blocked, and what is waiting on me?” | Answers across projects from the host's own reasons, questions and flags. It can cancel your own queued or running work and set a machine request aside. |
+| “Update the server when it's idle.” | Checks for an update and schedules it. CLI updates work only when you ask from Subfloor on the server itself. |
 
 One request runs up to 40 operations. Each receipt appears in the chat as it happens, and **Cancel** stops the request between or during steps. A stopped service never replays an interrupted change.
 
-OPS uses the same server queue as project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
+OPS shares the server's turns with project work. Close the client if needed. The owner can open [Check in](delivery.md#check-in-across-projects) on Welcome, from DevOps or in the Linux tray. Choose **Reply in chat** to open that specific conversation. Sending starts a new DevOps turn. **Set aside** clears a stopped question and preserves its history.
 
-A missing device, application login, required package or unverified host key needs a person. VM creation, VM power controls, system package installation, billing and production operations stay outside agent authority.
+### Roles write to each other
 
-The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.
+PLN, DEV and REV escalate to their project's ADM, ADM escalates to DevOps, and DevOps writes to the ADM of any project, so one issue across two projects is resolved in one place. ADM writes to DEV only after you choose **Let ADM tell DEV** in the ADM chat or type `allow adm dev` there: one message in the next 30 minutes. The host refuses every other direction and says whom the sender may write to.
+
+An escalation or a request wakes the receiver's chat right away, behind your own turns. Info and done wait for its next turn. A woken turn is read-only and only answers on its thread. Each message shows as a small card in both chats, with the reply under it. A thread stops waking after six exchanges without you, and a role waking others more than ten times in an hour waits for the receiver's next turn.
+
+A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
+
+The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. A repository read is a fixed Git query for branch, change counts and recent commit subjects. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.
 
 The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.
 
@@ -79,6 +89,8 @@ A partial reading covers only the work the server could finish within the scan l
 ## Update this server
 
 **Global settings → Server** shows the running version and when it last checked for a newer one. It needs no project, so a fresh install can update too. The server checks once a day; choose **Check now** to ask again. When a newer version exists, Global settings is marked and its Server tab shows **Update available** once. Choose **Update**, or **Update when idle** to let running work finish first. The server restarts and this page reconnects by itself, then shows the result. If the new version does not start, the update is undone and the previous version runs again. Only the server owner sees this. From the server terminal, `./scripts/subfloor update` does the same.
+
+**Turns at once** on the same tab shows how much work runs together: the turn cap, checks and turns per CLI. The cap starts from memory, 4 on a 16 GB machine. The owner can pick 1 to 8 from **Turn cap**. A team project runs one turn per open seat; Solo runs one at a time. An update to a CLI waits only for that CLI's turns.
 
 ## Choose a dev environment
 
@@ -117,7 +129,7 @@ The server owner can open **Admin → Server** from any project. Check the obser
 | --- | --- |
 | Selected for dev | A project's current target. The machine can be idle. |
 | In flight | An accepted Build or sprint is running. It could still be planning, implementing, checking or reviewing. |
-| Queued | Accepted work is waiting for its turn on the host. |
+| Queued | Accepted work is waiting for a free turn, a seat or memory on the host. |
 | Follow-ups | An earlier run can still use this machine for a requested continuation after background jobs finish. When the continuation enters the queue, it counts as queued. |
 
 Assignments keep their original target. A project can remain in this view after a target switch or detachment until its outstanding work finishes. The inventory counts work across operators. It leaves out chat titles, prompts and account details. Project admins see their own environment and any maintenance note.
@@ -141,7 +153,7 @@ A run asks with `sc box take`. Runs wait in one queue per box: first come, first
 
 On a rolling box, at release the host removes what it copied to the box and compares the box with how the run found it: packages, enabled and running services, users and groups, listening TCP ports, `tailscale serve` routes, cron entries, containers, and file changes under `/etc`, `/opt`, `/usr/local`, `/srv` and the box account's home. Logs, caches, `/tmp` and shell history are ignored. It also looks for saved credentials by location only and never reads them. A run that is still active gets its leftovers back once to clean up. If anything remains, or the run ended without cleaning up, the box shows **Needs a look** and leaves the queue. Open **Review** to see what changed and the agent's note. Choose **Clean up with DevOps** to work through it, or **Accept as normal** to keep the box as it is now. Saved credentials must be removed before Accept succeeds. A command whose connection dropped mid-run is reported to the agent as uncertain and is never repeated.
 
-A snapshot box is a libvirt VM on this server, reached as its tagged Tailscale device. Shut the VM down, then pick it and a snapshot taken with the VM off from the lists. The host boots that snapshot, checks the account, passwordless sudo, free space and saved credentials, then saves its own copy as the **Fresh** image. The snapshot you picked is kept for recovery and is never changed or deleted. Every take starts from Fresh. Every release reverts the VM and leaves it off. If a reset is refused or its outcome is unknown, the box shows **Needs a look** and the host does not try again. Check the VM, then choose **Reset now**. **Stop using as test box** removes only Subfloor's records; the VM keeps its snapshots.
+A snapshot box is a libvirt VM on this server, reached as its tagged Tailscale device. Shut the VM down, then pick it and a snapshot taken with the VM off from the lists. The host boots that snapshot, checks the account, passwordless sudo, free space and saved credentials, then saves its own copy as the **Fresh** image. The snapshot you picked is kept for recovery and is never changed or deleted. Every take starts from Fresh. Every release reverts the VM and leaves it off. If a reset is refused or its outcome is unknown, the box shows **Needs a look** and the host does not try again. Check the VM, then choose **Reset now**. **Stop using as test box** removes only Subfloor's records; the VM keeps its snapshots. DevOps can do all of this for you, including power and reset, except on production devices.
 
 ### Use Admin from the server terminal
 

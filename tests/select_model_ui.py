@@ -6,7 +6,7 @@ import subprocess
 def exercise(h, project, fresh):
     pid = project["id"]
     path = "projects/" + pid
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     for preset in [
         dict(role="PLN", workload="question", provider="claude", model="sonnet", effort="low",
              fallback=dict(provider="codex", model="backup", effort="medium", allow_unknown=True)),

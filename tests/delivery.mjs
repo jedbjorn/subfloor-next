@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { pickModel, modelValue } from './model_field.mjs'
 
-// Runs after the linked calculator spec and the Team project have been set up.
+// Runs after the linked calculator spec and the Small team project have been set up.
 // All model activity here is handled by fixture-codex and fixture-claude.
 export async function delivery(page, browser, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -55,8 +55,9 @@ export async function delivery(page, browser, shot) {
     await handoff.click()
     assert(await dialog.getByRole('checkbox', { name: /Independent review/ }).isChecked())
     assert(await dialog.getByRole('checkbox', { name: /Plan and conclude/ }).isChecked())
-    assert.equal(await dialog.getByLabel('Automatic repairs').inputValue(), '1')
-    assert.match(await dialog.innerText(), /Up to 6 model turns/)
+    assert(await dialog.getByRole('checkbox', { name: 'Automatic repair' }).isChecked())
+    assert.match(await dialog.innerText(), /About 10 model turns for a typical 4 review rounds/)
+    assert.match(await dialog.innerText(), /Asks you after 5 rounds/)
     await field('REV workload').selectOption('medium')
     await button('Choose REV model').click()
     assert(await dialog.getByRole('button', { name: 'Start sprint' }).isDisabled())
@@ -162,14 +163,25 @@ export async function delivery(page, browser, shot) {
     await criteria.fill('Verify the addition helper and its regression test.')
     await start()
     const unresolved = page.locator('.board article').filter({ hasText: name })
+    // No round cap: after five rounds without approval the operator decides.
+    await unresolved.getByLabel('Question for you').waitFor({ timeout: 40000 })
+    assert.match(await unresolved.innerText(), /Round 5 of review ended without approval/)
+    await unresolved.getByRole('button', { name: 'Review run' }).click()
+    const asked = page.getByRole('group', { name: 'Round 5 of review' })
+    await asked.waitFor()
+    assert.equal(await asked.getByRole('button').count(), 2)
+    await shot('delivery-escalation')
+    await asked.getByRole('button', { name: 'Stop here' }).click()
+    await review.getByRole('heading', { name: 'Remaining gaps' }).waitFor()
+    await button('Sprints').click()
     await unresolved.locator('.status').and(page.getByLabel(/Changes requested/i)).waitFor({ timeout: 20000 })
-    assert.match(await unresolved.innerText(), /Round 2.*passed/i)
+    assert.match(await unresolved.innerText(), /Round 5.*passed/i)
     await shot('delivery-board')
     await unresolved.getByRole('button', { name: 'Review run' }).click()
     await review.getByRole('heading', { name: 'Remaining gaps' }).waitFor()
     await page.getByRole('link', { name: 'Download patch' }).waitFor()
     assert.equal(await review.locator('.verified').count(), 0)
-    console.log('✓ A second REV refusal retains the passing dev check, remaining gaps and patch')
+    console.log('✓ Five REV refusals ask the operator; stopping retains the passing dev check, remaining gaps and patch')
 
     await button('Sprints').click()
     await button('Start sprint').click()
@@ -192,7 +204,7 @@ export async function delivery(page, browser, shot) {
     const state = await (await page.request.get(url.origin + '/api/state?project=' + projectId)).json()
     const target = state.projects.find(p => p.id === projectId)
     const edit = (verify, environment_revision) => page.request.post(url.origin + '/api/projects/' + target.id,
-      { data: { name: target.name, dev: target.dev, mode: 'team', target_id: target.machine_id, verify, environment_revision } })
+      { data: { name: target.name, dev: target.dev, mode: 'small', target_id: target.machine_id, verify, environment_revision } })
     await button('Start sprint').click()
     await scope.fill('Prepare a new addition test')
     await criteria.fill('Support positive and negative inputs.')

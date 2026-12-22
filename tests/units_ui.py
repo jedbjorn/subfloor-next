@@ -9,7 +9,7 @@ from fixture_units import ALIAS
 def exercise(h, project):
     pid = project["id"]
     path = f"projects/{pid}"
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     target = next(e for e in h.request(path + "/environments")["environments"]
                   if e["id"] == project["machine_id"])
     h.request(path + "/environments", {

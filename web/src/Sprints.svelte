@@ -11,16 +11,25 @@
   import { workspace as ws } from './workspace.svelte'
   import WorkspacePage from './WorkspacePage.svelte'
   import { sprintStatus, wakeLabel } from './jobs'
-  import { phase, runLimit } from './timing'
+  import { phase } from './timing'
   import StartSprint from './StartSprint.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates } from './statusMap'
   import Cancel from './Cancel.svelte'
+  import LimitPause from './LimitPause.svelte'
+  import RouteSwitch from './RouteSwitch.svelte'
   import Progress from './Progress.svelte'
+  import PRChip from './PRChip.svelte'
+  import MergeChip from './MergeChip.svelte'
+  import SprintMerges from './SprintMerges.svelte'
+  import MergeAction from './MergeAction.svelte'
+  import { mergeSettings } from './mergeSettings.svelte'
+  import { pullRequests } from './pullRequests.svelte'
   import Dialog from './Dialog.svelte'
 
   let start = $state(false)
+  $effect(() => { if (ws.project) mergeSettings.load(ws.project.id) })
   let report = $state(false)
   let timing = $state<{ refresh: () => void }>()
   let query = $state('')
@@ -63,7 +72,7 @@
 <WorkspacePage title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
     <Button onclick={() => report = true}><ChartNoAxesColumn size={15}/> Timing</Button>
-    {#if ws.project!.mode === 'team'}
+    {#if ws.project!.mode !== 'solo'}
       <Button variant="primary" onclick={() => start = true}><Play size={14}/> Start sprint</Button>
     {:else}
       <Button variant="primary" onclick={() => ws.newChat('DEV')}><MessagesSquare size={15}/> New chat</Button>
@@ -135,7 +144,7 @@
                 {/if}
                 {#if latest.timing}
                   <Progress timing={latest.timing} units={delivery?.units} status={latest.status} followup={!!item.job_followup} {waiting}
-                    stopping={latest.cancel_requested} limit={runLimit(item, ws.data!.timeout_seconds)}/>
+                    stopping={latest.cancel_requested}/>
                 {/if}
                 {#if unit}
                   <div class="unit">
@@ -163,9 +172,11 @@
                     </small>
                   {/if}
                 {/if}
+                {#if item.git_handoff}<PRChip runId={item.id}/><MergeChip runId={item.id}/>{/if}
                 {#if pending}<small class="fact"><Status state="working" size="dense" live={false} decorative/>{pending} background {pending === 1 ? 'job' : 'jobs'} active</small>{/if}
                 {#if item.job_wake === 'pending' || item.job_wake === 'skipped'}<small>{wakeLabel[item.job_wake]}</small>{/if}
                 {#if changedDev(item, ws.project!)}<small><Status state="warning" label="Dev changed since this run" size="dense" written/></small>{/if}
+                {#if item.spec_changed}<small><Status state="warning" label="Spec changed since launch" size="dense" written/></small>{/if}
                 {#if item.worktree_may_be_newer}<small><Status state="warning" label="Later edits may have changed the worktree" size="dense" written/></small>{/if}
                 <small class="row">
                   {#if !delivery}<span>DEV only</span>{/if}
@@ -173,13 +184,23 @@
                   <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
                 </small>
               </button>
+              {#if delivery?.stage === 'limited' && delivery.paused && item.status === 'blocked'}
+                <div class="pause"><LimitPause run={item.id} pause={delivery.paused} compact/></div>
+              {/if}
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
+                {#if item.git_handoff}<MergeAction runId={item.id} compact/>{/if}
+                {#if mergeSettings.github && delivery && item.kind === 'sprint' && (active(item.status) || pullRequests.byRun[item.id]?.state === 'open')}
+                  <SprintMerges run={item.id}/>
+                {/if}
+                {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
+                  <RouteSwitch run={item.id} {delivery}/>
+                {/if}
                 {#if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}
                   <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>
-                {:else if item.question}
+                {:else if item.question && delivery?.stage !== 'escalated' && delivery?.stage !== 'limited'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Reply in chat</button>
                 {:else if pending || item.job_wake === 'pending'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>View jobs</button>
@@ -244,6 +265,7 @@
   .participants b { font-size: 11px; color: var(--soft) }
   footer .link { min-height: 28px; display: inline-flex; align-items: center }
   footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
+  .pause { margin: 0 14px 6px }
   .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--faint); font-size: 12px }
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {

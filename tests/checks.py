@@ -3,6 +3,7 @@ import json
 import subprocess
 import uuid
 from pathlib import Path
+from fleet import until
 
 
 def step(label, script="true"):
@@ -73,7 +74,7 @@ def exercise(h, project, fresh):
     del legacy["named_checks"]
     api(env, legacy, status=409)
     api(path, {**project, "verify": ""}, status=400)
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     guest = api("state?project=" + pid, remote=h.USER)
     assert guest["projects"][0]["check_labels"] == ["Extra A"]
     assert "HIDDEN_SCRIPT" not in json.dumps(guest)
@@ -211,15 +212,20 @@ test -e test_add.py"""
 
     # Queued runs preserve the authorization captured at submission. An edit
     # and restore changes the revision, even on an otherwise identical target.
+    # Two Asks hold both DEV seats of this small team, so the build waits.
     configure(names, verify=h.CHECK)
-    busy = api(path+"/runs", {"kind": "ask", "prompt": "Long running"})
-    h.await_input(busy)
+    busy = [api(path+"/runs", {"kind": "ask", "prompt": "Long running"}) for _ in range(2)]
+    for turn in busy:
+        h.await_input(turn)
     packet = dict(body, request_id=str(uuid.uuid4()), reviewer=reviewer)
     queued = api(path+"/runs", packet)
+    until(lambda: sql(f"SELECT status||' '||coalesce(held,'') FROM runs WHERE id='{queued['id']}'"),
+          lambda state: state == "queued Waiting for a DEV seat")
     configure([step("Different")])
     assert api(path+"/runs", packet) == queued
     configure(names)
-    api("runs/"+busy["id"]+"/cancel", {})
+    for turn in busy:
+        api("runs/"+turn["id"]+"/cancel", {})
     stale = h.wait_for(queued, "blocked")
     assert not stale["delivery"]["rounds"] and not stale["checks"]
     assert "Dev settings changed" in stale["progress"]
@@ -315,9 +321,14 @@ print(json.dumps(reply))
     configure([step("Replacement")])
     aborted = h.wait_for(interrupted, "blocked")
     assert not aborted["git_handoff"] and not aborted["delivery"]["rounds"][0].get("checks")
-    # Each script is shorter than the dispatch budget. Together they exceed it.
+    # Each script is shorter than the step limit. Together they exceed it, and
+    # that is fine: each check has its own guard, nothing bounds the delivery.
     configure([step("Wait", "sleep 3")], verify="sleep 3")
+    long = run(reviewer=reviewer)
+    assert long["delivery"]["rounds"][0]["check"] == "passed"
+    # One check silent past the limit stops as a stalled step.
+    configure([step("Wait", "sleep 9")])
     expired = run("blocked", reviewer=reviewer)
-    assert "timed out" in expired["progress"] and not expired["git_handoff"]
-    assert not expired["delivery"]["rounds"][0].get("checks")
-    print("✓ Incompatible runners, repeated replies, cancellation and one whole-assignment deadline", flush=True)
+    assert "The dev check stalled: no progress for 6 s" in expired["progress"], expired["progress"]
+    assert not expired["git_handoff"] and not expired["delivery"]["rounds"][0].get("checks")
+    print("✓ Incompatible runners, repeated replies, cancellation, checks longer together than the step limit and a stalled check", flush=True)

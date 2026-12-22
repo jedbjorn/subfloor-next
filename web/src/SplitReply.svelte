@@ -17,7 +17,7 @@
   let stream = $derived(ws.plan.streams.find(s => s.id === source.stream_id))
 
   async function preview() {
-    if (busy || !stream || ws.stale || ws.project!.mode !== 'team') return
+    if (busy || !stream || ws.stale || ws.project!.mode === 'solo') return
     const parent = stream
     const cards = ws.plan.features.filter(f => f.stream_id === parent.id)
     busy = true
@@ -35,7 +35,7 @@
   }
 </script>
 
-{#if source.proposed && run.status === 'complete' && stream && ws.project!.mode === 'team'}
+{#if source.proposed && run.status === 'complete' && stream && ws.project!.mode !== 'solo'}
   {#if childStreams(stream.id).length}
     <span class="small dim">Already split</span>
   {:else}

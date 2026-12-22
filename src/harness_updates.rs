@@ -1,5 +1,7 @@
-//! The existing one-lead worker owns native updates. A request spans the host,
-//! never a project, and the HTTP caller cannot supply a command or a path.
+//! The scheduler's update loop owns native updates. An update of one CLI waits
+//! only for that CLI's turns (`harness_busy`, migration 0067, and the CLI's
+//! lock in `scheduler::cli`). A request spans the host, never a project, and
+//! the HTTP caller cannot supply a command or a path.
 mod native;
 
 use crate::{
@@ -165,6 +167,29 @@ async fn edit(
     if !local {
         return Err(denied());
     }
+    change(&app, req).await
+}
+
+/// What the owner sees about CLI updates, for DevOps on a loopback request.
+pub(crate) async fn summary(app: &App) -> Api {
+    snapshot(app).await
+}
+
+/// Check or update one CLI for DevOps. Only a request the owner made on a
+/// loopback connection reaches here; `revision` is the one DevOps was shown.
+pub(crate) async fn start(app: &App, provider: &str, revision: &str, action: &str) -> Api {
+    change(
+        app,
+        Request {
+            provider: provider.into(),
+            revision: revision.into(),
+            action: action.into(),
+        },
+    )
+    .await
+}
+
+async fn change(app: &App, req: Request) -> Api {
     if !matches!(req.provider.as_str(), "codex" | "claude")
         || !matches!(req.action.as_str(), "update" | "check" | "cancel")
     {
@@ -184,9 +209,9 @@ async fn edit(
         && row.last_action.as_ref() == Some(&req.action)
     {
         tx.commit().await?;
-        return snapshot(&app).await;
+        return snapshot(app).await;
     }
-    let policy = Policy::new(&app, &req.provider);
+    let policy = Policy::new(app, &req.provider);
     if policy.revision(row.revision) != req.revision
         || row.state == "running"
         || (row.state == "requested") != cancel
@@ -217,7 +242,7 @@ async fn edit(
     .await?;
     tx.commit().await?;
     app.private_changed(LOCAL);
-    snapshot(&app).await
+    snapshot(app).await
 }
 
 pub async fn recover(app: &App) -> sqlx::Result<()> {
@@ -281,7 +306,7 @@ struct Task {
     version: Option<String>,
 }
 
-async fn claim(app: &App) -> sqlx::Result<Option<Task>> {
+async fn claim(app: &App, provider: &str) -> sqlx::Result<Option<Task>> {
     let mut tx = app.db.begin().await?;
     // Only on explicit requests. Let in-flight submissions finish first,
     // then reserve the worker before another queue write can commit.
@@ -298,9 +323,9 @@ async fn claim(app: &App) -> sqlx::Result<Option<Task>> {
     }
     let task = sqlx::query_as::<_, Task>(
         "SELECT * FROM harness_updates
-        WHERE state='requested' AND NOT (SELECT busy FROM harness_work)
-        ORDER BY at,provider LIMIT 1 FOR UPDATE",
+        WHERE provider=$1 AND state='requested' AND NOT harness_busy(provider) FOR UPDATE",
     )
+    .bind(provider)
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(t) = &task {
@@ -448,18 +473,29 @@ pub async fn idle(app: &App, stop: &mut watch::Receiver<bool>) -> sqlx::Result<b
         return Ok(false);
     }
     recheck(app).await?;
-    if !sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM harness_updates WHERE state='requested')",
+    let requested: Vec<String> = sqlx::query_scalar(
+        "SELECT provider FROM harness_updates WHERE state='requested' ORDER BY at,provider",
     )
-    .fetch_one(&app.db)
-    .await?
-    {
+    .fetch_all(&app.db)
+    .await?;
+    if requested.is_empty() {
         return Ok(false);
     }
     let Ok(_permit) = app.harness.try_write() else {
         return Ok(false);
     };
-    let Some(task) = claim(app).await? else {
+    // The first requested CLI with no call in flight and no turn queued or running.
+    let mut claimed = None;
+    for provider in requested {
+        let Ok(cli) = crate::scheduler::cli(&provider).try_write() else {
+            continue;
+        };
+        if let Some(task) = claim(app, &provider).await? {
+            claimed = Some((task, cli));
+            break;
+        }
+    }
+    let Some((task, _cli)) = claimed else {
         return Ok(false);
     };
     app.private_changed(LOCAL);

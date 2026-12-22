@@ -8,7 +8,7 @@ import drive
 DIRECT = dict(review=False, repairs=0, live_drive=False, max_units=1, helpers=[])
 QUALITY = dict(DIRECT, review=True, repairs=1)
 DRIVE = dict(QUALITY, live_drive=True)
-SPRINT = dict(DRIVE, max_units=3, repairs=2)
+SPRINT = dict(DRIVE, max_units=3, repairs=1)
 
 
 def key():
@@ -67,7 +67,7 @@ def exercise(h, project, fresh):
 
     # Project access and identity are checked again at both save and launch.
     initial = preferences()
-    assert initial == dict(grant=initial["grant"], quick=DIRECT, medium=DIRECT, big=DIRECT, sprint=None)
+    assert initial == dict(grant=initial["grant"], quick=DIRECT, medium=DIRECT, big=DIRECT, sprint=None, review_rounds=5)
     other = api("state?project=" + fresh["id"])["delivery_defaults"]
     guest = preferences(h.USER)
     assert len({guest["grant"], initial["grant"], other["grant"]}) == 3
@@ -80,7 +80,7 @@ def exercise(h, project, fresh):
                     dict(QUALITY, repairs=3),
                     dict(QUALITY, max_units=2), dict(QUALITY, helpers=["question"]), dict(DIRECT, helpers=["medium"])]:
         api(save, edit(initial, quick=invalid), status=400)
-    for invalid in [DIRECT, dict(SPRINT, repairs=0), dict(SPRINT, max_units=0), dict(SPRINT, max_units=6),
+    for invalid in [DIRECT, dict(SPRINT, repairs=0), dict(SPRINT, max_units=0), dict(SPRINT, max_units=11),
                     dict(SPRINT, helpers=["big"])]:
         api(save, edit(initial, sprint=invalid), status=400)
     api(save, edit(initial, quick=dict(QUALITY, extra=True)), raw=True, status=422)
@@ -230,7 +230,7 @@ def exercise(h, project, fresh):
 
     # A full Team sprint still uses the saved feature, fresh role sessions
     # and normal bounds, even when its source chat has a manual lead.
-    api(path, {**project, "mode": "team"})
+    api(path, {**project, "mode": "small"})
     configure(drive="echo Verified behavior")
     feature = api(path + "/features", dict(title="UNITS_CHAIN", criteria="Verify the total.", status="next"))["id"]
     big = route("big")
@@ -242,7 +242,7 @@ def exercise(h, project, fresh):
                     sprint_go=dict(number=1, user=h.OWNER, timeout_seconds=state()["timeout_seconds"],
                                    from_run=source["id"]),
                     feature_id=feature, prompt="", selection=big, reviewer=big, planner=custom,
-                    max_units=3, repairs=2, live_drive=True, **revisions())
+                    max_units=3, repairs=1, live_drive=True, **revisions())
     for change in (dict(planner=None), dict(planner={**custom, "workload": "quick"}),
                    dict(planner={**custom, "continue_from": source["id"]}), dict(reviewer=None),
                    dict(max_units=1), dict(live_drive=False), dict(wake_on_jobs=True)):
@@ -251,7 +251,7 @@ def exercise(h, project, fresh):
     sprint = wait(api(runs, shortcut), "verified")
     delivery = sprint["delivery"]
     assert delivery["planner"] == custom["expected"] and delivery["reviewer"] == big["expected"]
-    assert delivery["stage"] == "concluded" and delivery["max_units"] == 3 and delivery["repairs"] == 2
+    assert delivery["stage"] == "concluded" and delivery["max_units"] == 3 and delivery["repairs"] == 1
     assert delivery["rounds"][0]["drive"]["passed"] and steps(sprint) == "plan,unit2,unit3,unit1,review,conclusion"
     assert sprint["conversation_id"] != source["conversation_id"]
     assert len(api("state?conversation=" + source["conversation_id"])["runs"]) == 1
@@ -259,7 +259,7 @@ def exercise(h, project, fresh):
     launch = cli(*args)
     automatic = wait(launch, "verified")["delivery"]
     assert automatic["planner"] == pln["expected"] and automatic["rounds"][0]["drive"]["passed"]
-    assert automatic["max_units"] == 3 and automatic["repairs"] == 2 and automatic["stage"] == "concluded"
+    assert automatic["max_units"] == 3 and automatic["repairs"] == 1 and automatic["stage"] == "concluded"
     opt_out = wait(cli("sprint", pid, "1", "--no-live-drive"), "verified")["delivery"]
     assert opt_out["max_units"] == 3 and not opt_out["live_drive"]
     assert preferences()["sprint"] == SPRINT

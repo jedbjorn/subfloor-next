@@ -21,7 +21,7 @@ mod inspection;
 mod research;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
-    process::provider(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
+    process::harness(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
@@ -92,6 +92,7 @@ fn posture(config: &Value, delegation: bool) -> Result<()> {
 }
 
 pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Reply> {
+    super::confine::check().await?;
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
     }
@@ -189,6 +190,10 @@ async fn exchange(
         return Ok(frame["result"].take());
     }
     let message = frame["error"]["message"].as_str().unwrap_or_default();
+    // A limit at the start of a turn ends it like one in the middle.
+    if usage_limited(message, &frame["error"]["data"]) {
+        return Err(super::limits::Limited::error("codex", None));
+    }
     bail!(
         "Codex {method} failed. {}",
         error_hint(message).unwrap_or("Check the installed model, CLI and login.")
@@ -380,7 +385,11 @@ async fn run(
         params,
         questions::enabled(job).then_some(&mut start),
     )
-    .await?;
+    .await
+    .map_err(|e| match e.downcast_ref::<super::limits::Limited>() {
+        Some(_) => progress.limited("codex"),
+        None => e,
+    })?;
     let turn = started["turn"]["id"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -678,6 +687,14 @@ async fn listen(
                     bail!(reason);
                 }
                 let data = &params["turn"];
+                if data["status"] != "completed"
+                    && usage_limited(
+                        data["error"]["message"].as_str().unwrap_or_default(),
+                        &data["error"],
+                    )
+                {
+                    return Err(progress.limited("codex"));
+                }
                 ensure!(
                     data["status"] == "completed",
                     "Codex failed. {}",
@@ -732,6 +749,23 @@ fn sandbox_error(message: &str) -> Option<&'static str> {
     }
 }
 
+/// Codex marks a usage limit with `codexErrorInfo`; older builds only say so
+/// in the message.
+fn usage_limited(message: &str, info: &Value) -> bool {
+    let code = info["codexErrorInfo"]
+        .as_str()
+        .or_else(|| {
+            info["codexErrorInfo"]
+                .as_object()
+                .and_then(|o| o.keys().next().map(String::as_str))
+        })
+        .unwrap_or_default();
+    matches!(code, "usageLimitExceeded" | "UsageLimitExceeded")
+        || error_hint(message) == Some(USAGE)
+}
+
+const USAGE: &str = "Codex reported a usage or rate limit.";
+
 fn error_hint(message: &str) -> Option<&'static str> {
     let message = message.to_ascii_lowercase();
     if ["login", "unauthorized", "401", "authentication"]
@@ -743,7 +777,7 @@ fn error_hint(message: &str) -> Option<&'static str> {
         .iter()
         .any(|key| message.contains(key))
     {
-        Some("Codex reported a usage or rate limit.")
+        Some(USAGE)
     } else if message.contains("model") && message.contains("supported") {
         Some("Check the model and effort settings for this Codex account.")
     } else {

@@ -260,8 +260,10 @@ def exercise(h, project, fresh):
     assert runs() == 8 and "PRIVATE" not in h.sql("SELECT * FROM maintenance_items")
     print("✓ Fenced in-flight read, disabled disconnect, removed access and role restoration", flush=True)
 
-    # Hold the single worker behind an Ask. Race the last two applicants
-    # for the third slot across four different opted-in repositories.
+    # With a cap of one turn, an Ask holds the server so admitted work stays
+    # queued. Race the last two applicants for the third slot across four
+    # different opted-in repositories.
+    ask("server/turns", {"turns": 1})
     block = ask(url+"/runs", {"kind":"ask","prompt":"Long running maintenance blocker"})
     h.await_input(block)
     mode("prepare")
@@ -299,6 +301,7 @@ def exercise(h, project, fresh):
     for i in active:
         ask(f"runs/{i['run_id']}/cancel", {})
     ask(f"runs/{block['id']}/cancel", {})
+    ask("server/turns", {"turns": None})
     print("✓ Concurrent admissions share a hard limit of three, with a single slot per project", flush=True)
 
     meter = Path(h.env["CODEX_HOME"]) / "simulated-percent"

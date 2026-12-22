@@ -122,7 +122,7 @@ async function configureChecks() {
   const formSave = button('Save changes', page.locator('form').filter({ has: command }))
   assert(await formSave.isDisabled())
   await command.fill(verify)
-  await button('Team').click()
+  await button('Small team').click()
   await formSave.click()
   await page.getByText('Saved', { exact: true }).waitFor()
   await page.goto(projectURL)

@@ -7,7 +7,7 @@ import { pickModel, modelValue } from './model_field.mjs'
 
 const { chromium } = createRequire(new URL('../web/package.json', import.meta.url))('playwright-core')
 const [port, data] = process.argv.slice(2)
-const { project, other, plan, solo, long, archive, build, guest, socket, host, login } = JSON.parse(data)
+const { project, other, plan, solo, long, archive, build, guest, socket, host, login, messages } = JSON.parse(data)
 const origin = 'http://127.0.0.1:' + port
 const path = 'projects/' + project
 const browser = await chromium.launch({
@@ -245,13 +245,13 @@ try {
   await dialog.getByText(/REV is unavailable/).waitFor()
   assert.deepEqual(await roles.allTextContents(), ['ADM'])
   assert(await button('Draft for REV').isDisabled())
-  await mode('team')
+  await mode('small')
   await pick('Draft for REV')
   const rev = await message.inputValue()
   await mode('solo')
   await page.getByText('REV requires Team mode').waitFor()
   assert.equal(await button('Send message').count(), 0)
-  await mode('team')
+  await mode('small')
   await message.waitFor()
   assert.equal(await message.inputValue(), rev)
   assert.equal(posts.length,1)
@@ -301,6 +301,42 @@ try {
   assert.equal(posts.length, 3)
   assert.deepEqual(posts[1],posts[2])
   console.log('✓ Original pending request stays available even after clearing its text')
+
+  // Role messages: compact items in each chat and one Check in line, in both themes.
+  for (const theme of ['Light', 'Dark']) {
+    await api('preferences', { theme })
+    await page.goto(origin + chat(messages.dev))
+    await page.locator('[data-theme=' + theme + ']').first().waitFor()
+    const sent = page.locator('.role-message.sent')
+    await sent.waitFor()
+    const words = (await sent.innerText()).replace(/\s+/g, ' ')
+    for (const part of ['DEV 1', 'ADM', 'Escalation', 'Answered', 'The nightly build needs one.', 'Done',
+      'Use the fixture runner image #7.']) assert(words.includes(part), words)
+    assert.equal(await sent.locator('[data-status]').first().getAttribute('data-status'), 'done')
+    await shot('role-message-chat-' + theme.toLowerCase())
+    await page.goto(origin + chat(messages.adm))
+    const woke = page.locator('.role-message.woke')
+    await woke.waitFor()
+    await page.getByText('From DEV 1', { exact: true }).waitFor()
+    assert.equal(await page.locator('.prompt').count(), 0)
+    assert.match(await woke.innerText(), /The nightly build needs one\./)
+    await button('Check in').click()
+    const panel = page.getByRole('dialog', { name: 'Check in' })
+    const line = panel.locator('.item.thread')
+    await line.getByText('ADM and DevOps went back and forth 6 times on “Thanks for the image (1)”.').waitFor()
+    assert.equal(await line.locator('[data-status=you]').count(), 1)
+    await shot('role-message-check-in-' + theme.toLowerCase())
+    await page.keyboard.press('Escape')
+  }
+  await page.goto(origin + chat(messages.adm))
+  await button('Check in').click()
+  const panel = page.getByRole('dialog', { name: 'Check in' })
+  await button('Set aside', panel.locator('.item.thread')).click()
+  await panel.locator('.item.thread').waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  assert.deepEqual(posts.splice(3).map(p => p.path).filter(p => !p.endsWith('/preferences')),
+    ['/api/messages/' + messages.stalled + '/set-aside'])
+  console.log('✓ Role messages show in both chats and the stalled thread in Check in, light and dark')
 
   const remote = await serve(socket, host, login, servers)
   const member = await setup(360,780)

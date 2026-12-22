@@ -91,7 +91,7 @@
         {/if}
       </div>
       {#if tab === 'Roadmap' && !children.length}
-        {#if ws.project!.mode === 'team' && features.length >= 2}
+        {#if ws.project!.mode !== 'solo' && features.length >= 2}
           <Button size="sm" aria-label="Ask PLN to suggest a split" onclick={() => asking = stream}>
             <ClipboardList size={14}/><span>Ask PLN<span class="detail">{' to suggest a split'}</span></span>
           </Button>

@@ -22,7 +22,7 @@ def exercise(h, project):
     later = turn("Cover negative numbers\nREV_LATER", conversation_id=quick["conversation_id"])
     stalled = turn("Check the sum\nREV_STALL", "blocked", reviewer=reviewer)
     assert quick["git_handoff"] and not any(r.get("git_handoff") for r in (later, stalled))
-    h.request(path, {**project, "mode": "team"})
+    h.request(path, {**project, "mode": "small"})
     run = turn("Fix the calculator and test fractional amounts\nUNITS_CHAIN REV_REPAIR REV_LOW",
                kind="sprint", reviewer=reviewer, planner=reviewer, max_units=3)
     first, final = run["delivery"]["rounds"]

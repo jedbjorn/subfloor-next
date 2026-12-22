@@ -1,4 +1,4 @@
-import { api, ApiError, message, roles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
+import { api, ApiError, message, allRoles, type Role, type State, type Kind, type Run, type RepairLimit, type UnitLimit, type QuestionAnswer } from './api'
 
 import { readActivity } from './activity'
 import { emptyPlan, type Plan, type PlanDoc } from './planning'
@@ -67,6 +67,7 @@ export type Assignment = {
   stream_split?: { stream_id: string }
   selection: LeadRequest; wake_on_jobs: boolean; feature_id?: string | null
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
+  merge_approved?: boolean
   expected_environment_revision?: number; expected_plan_revision?: number
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }
@@ -90,7 +91,7 @@ function readLocation(): Location {
   const params = new URLSearchParams(location.search)
   const tab = tabs.find(t => t.toLowerCase() === params.get('tab')) ?? 'Chats'
   const linked = !!(params.get('review') || params.get('output'))
-  const draft = linked ? undefined : roles('team').find(r => r === params.get('draft'))
+  const draft = linked ? undefined : allRoles.find(r => r === params.get('draft'))
   const settings = params.get('settings')
   return {
     tab, draft,

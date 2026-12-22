@@ -9,7 +9,7 @@
   import { active, api, ApiError, message, type Run } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { draftKey, hasDraft, setupDraft, setupPrompt } from './drafts'
-  import { activeUnit, canSteer, liveRound, outcome, turnLimit, unitLabel } from './delivery'
+  import { activeUnit, canSteer, liveRound, outcome, turnCount, unitLabel } from './delivery'
   import BuildReview from './BuildReview.svelte'
   import Deferred from './Deferred.svelte'
   import DevSetup from './DevSetup.svelte'
@@ -20,6 +20,8 @@
   import StartSprint from './StartSprint.svelte'
   import SprintPreview from './SprintPreview.svelte'
   import { sprintCommand } from './sprintGo'
+  import { mergeCommand } from './merge'
+  import { allowCommand } from './roleMessages'
   import { sprintPreview } from './sprintPreview'
   import { featureScope, type Feature } from './planning'
   import RetrySubmission from './RetrySubmission.svelte'
@@ -91,7 +93,7 @@
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let implement = $derived(canBuild && draft.kind === 'ask' && !draft.prompt.trim() && !pending && !busy)
-  let team = $derived(ws.project!.mode === 'team')
+  let team = $derived(ws.project!.mode !== 'solo')
   const prompts = {
     DEV: 'How does this project work? Show me the main entry points and how to run it.',
     ADM: 'How should this project be built and verified? Suggest a local verification command.',
@@ -242,6 +244,21 @@
     void ws.refresh()
   }
 
+  let granted = $state('')
+  // The operator's own permission for ADM to write to DEV once: the button
+  // after ADM was refused, or `allow adm dev` typed here. Never a model's.
+  let refusedDev = $derived(ws.role === 'ADM' && !!latest?.answer?.includes('to DEV only after you allow it'))
+  async function allowDev(text?: string) {
+    draft.busy = true
+    draft.error = ''
+    try {
+      const result = await api<{ line: string }>('/projects/' + ws.project!.id + '/messages/allow', text ? { text } : {})
+      granted = result.line
+      if (text) edit('')
+    } catch (e) {
+      draft.error = message(e)
+    } finally { finish() }
+  }
   async function send() {
     if (disabled || ws.question || (running && !live)) return
     if (draft.sprint && !pending && !preview?.request) return
@@ -252,7 +269,22 @@
     }
     draft.busy = true
     draft.error = ''
+    granted = ''
     if (live) return steer(live, prompt)
+    // `merge #N` typed here is the operator's own grant, parsed exactly by the
+    // server too. It never reaches a model.
+    const number = !draft.literal && !setup ? mergeCommand(prompt) : undefined
+    if (!draft.literal && !setup && ws.role === 'ADM' && allowCommand(prompt)) return allowDev(prompt)
+    if (number) {
+      try {
+        await api('/projects/' + ws.project!.id + '/merge-command', { text: prompt, request_id: crypto.randomUUID() })
+        granted = 'PR #' + number + ' merges when it’s ready.'
+        edit('')
+      } catch (e) {
+        draft.error = message(e)
+      } finally { finish() }
+      return
+    }
     try {
       const creating = !ws.thread
       if (preview) draft.retryText = prompt
@@ -359,6 +391,10 @@
       <RetrySubmission request={pending} {disabled} {original} changed={draft.prompt.trim() !== original}
         retry={send} discard={() => { delete ws.pending[key]; draft.error = '' }}/>
     {:else if draft.error}<p class="alert" role="alert">{draft.error}</p>{/if}
+    {#if granted}<p class="dim small" role="status">{granted}</p>
+    {:else if refusedDev && !busy}
+      <div class="row wrap small"><button class="link" disabled={ws.stale} onclick={() => allowDev()}>Let ADM tell DEV</button><span class="dim">once, in the next 30 minutes</span></div>
+    {/if}
     {#if lostAdmin}<p class="notice small" role="status">Manage requires project admin access. Switch to Ask for advice.</p>{/if}
     {#if canManage && devSetup.current && !devSetup.paused}
       <div class="row wrap small">
@@ -501,7 +537,7 @@
             disabled={busy || !!pending || (canWake && draft.wake)} onclick={() => reviewOptions = true}>
             <span id="delivery-choice">
               {#if review}
-                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · Up to {turnLimit(review.repairs, false)} turns
+                Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
               {:else}
                 Direct · Review &amp; Live drive
               {/if}

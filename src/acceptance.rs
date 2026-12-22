@@ -319,6 +319,84 @@ async fn start(
     Preview::read(&app, run, &login).await?.finish().await
 }
 
+/// Why the host's own integration check for a merge did not start.
+pub(crate) enum NotQueued {
+    /// Other work holds the dev machine: try again later.
+    Busy,
+    /// The preview says why, in the panel's own words.
+    Blocked(String),
+}
+
+/// Queue the integration check for the commit the host merged and moved the
+/// checkout to, as if the run's operator clicked Integration: the same
+/// preview, rules and queue, with the merge as the request and the PR
+/// number. Asking again with the same request returns the same check.
+pub(crate) async fn queue_merged(
+    app: &App,
+    run: Uuid,
+    login: &str,
+    commit: &str,
+    number: i32,
+    request: Uuid,
+) -> Result<Uuid, NotQueued> {
+    let blocked = |e: crate::ApiError| NotQueued::Blocked(e.1);
+    let mut p = Preview::read(app, run, login).await.map_err(blocked)?;
+    if let Some(id) = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM acceptance_checks WHERE request_id=$1 AND run_id=$2 AND login=$3",
+    )
+    .bind(request)
+    .bind(run)
+    .bind(login)
+    .fetch_optional(&mut *p.tx)
+    .await
+    .map_err(|e| blocked(e.into()))?
+    {
+        return Ok(id);
+    }
+    if p.view["commit"] != commit {
+        return Err(NotQueued::Blocked(
+            "The server checkout moved after the merge.".into(),
+        ));
+    }
+    match p.view["blocked"].as_str() {
+        Some(BUSY) => return Err(NotQueued::Busy),
+        Some(reason) => return Err(NotQueued::Blocked(reason.into())),
+        None => {}
+    }
+    let revision = p.view["revision"].as_str().unwrap_or_default().to_owned();
+    let result: sqlx::Result<Option<Uuid>> = async {
+        if p.binding.machine_id == crate::environments::HERE {
+            sqlx::query("SELECT pg_advisory_xact_lock(1820103371)")
+                .execute(&mut *p.tx)
+                .await?;
+        }
+        if busy(&mut p.tx, p.binding.machine_id).await? {
+            return Ok(None);
+        }
+        let id = sqlx::query_scalar("INSERT INTO acceptance_checks(run_id,project_id,login,machine_id,request_id,revision,source,commit_id,number)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id")
+            .bind(run).bind(p.binding.project_id).bind(login).bind(p.binding.machine_id)
+            .bind(request).bind(&revision).bind(&p.binding.source).bind(commit).bind(number)
+            .fetch_one(&mut *p.tx).await?;
+        Ok(Some(id))
+    }
+    .await;
+    let id = match result {
+        Ok(Some(id)) => id,
+        Ok(None) => return Err(NotQueued::Busy),
+        Err(e)
+            if e.as_database_error()
+                .is_some_and(|d| d.is_unique_violation()) =>
+        {
+            return Err(NotQueued::Busy);
+        }
+        Err(e) => return Err(blocked(e.into())),
+    };
+    p.tx.commit().await.map_err(|e| blocked(e.into()))?;
+    let _ = queue_changed(app, login, Some(id)).await;
+    Ok(id)
+}
+
 // A queued check only affects later positions. A running check holds the
 // worker for everyone until it finishes, even after a stop request.
 async fn queue_changed(app: &App, login: &str, queued_check: Option<Uuid>) -> sqlx::Result<()> {

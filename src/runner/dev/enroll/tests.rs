@@ -216,6 +216,39 @@ async fn isolated_enrollment() {
     assert_eq!(m.inspect(state).await["runner"], true);
     assert_eq!(machine(&t, id).inspect(state).await["runner"], true);
 
+    // A copy this server pinned and nobody changed is replaced by the
+    // bundled runner on the next check, and pinned again.
+    assert_eq!(read_pin(state, id), Some(digest()));
+    let old: &[u8] = b"#!/usr/bin/python3\n# An earlier runner this server installed\n";
+    write(&binary, old, 0o700);
+    write(
+        &pin_path(state, id),
+        format!("{:x}", Sha256::digest(old)),
+        0o600,
+    );
+    let probe = m.inspect(state).await;
+    assert_eq!(probe["runner"], true, "{probe}");
+    assert!(
+        probe["detail"]
+            .as_str()
+            .unwrap()
+            .contains("replaced the runner it installed")
+    );
+    assert_eq!(fs::read(&binary).unwrap(), RUNNER);
+    assert_eq!(read_pin(state, id), Some(digest()));
+    assert_eq!(
+        m.inspect(state).await["detail"],
+        "Paired dev runner is online."
+    );
+    // A copy a person changed is theirs: left alone, with the fix named.
+    write(&binary, "changed by a person", 0o700);
+    let probe = m.inspect(state).await;
+    assert_eq!(probe["runner"], false);
+    assert_eq!(probe["detail"], super::super::STALE_INSTALL);
+    assert_eq!(fs::read_to_string(&binary).unwrap(), "changed by a person");
+    write(&binary, RUNNER, 0o700);
+    assert_eq!(m.inspect(state).await["runner"], true);
+
     m.id = Uuid::new_v4();
     assert!(t.install(state, &m, async { Ok(()) }).await.is_err());
     assert_eq!(m.inspect(state).await["runner"], false);

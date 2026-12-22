@@ -8,7 +8,7 @@ from drive import HTTP
 def check(request, sql, wait, project, fresh, port):
     pid = project["id"]
     path = f"projects/{pid}"
-    request(path, {**project, "mode": "team"})
+    request(path, {**project, "mode": "small"})
     target = next(e for e in request(path + "/environments")["environments"]
                   if e["id"] == project["machine_id"])
     request(path + "/environments", {

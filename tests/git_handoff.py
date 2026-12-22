@@ -191,7 +191,7 @@ def exercise(h, project):
     print("✓ Packed SHA-256 base, unusual project paths and large binary expansion limit", flush=True)
 
     # A real paired-runner protocol with a local test transport and disposable account.
-    request(path, {**project, "mode": "team"})
+    request(path, {**project, "mode": "small"})
     envs = path + "/environments"
     remote = request(envs, {"action": "register", "machine": {
         "name": "Fixture dev", "kind": "tailscale", "platform": "linux",

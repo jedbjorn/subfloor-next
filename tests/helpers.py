@@ -281,7 +281,7 @@ def exercise(h, project, fresh):
                           AND NEW.mixed_helpers#>>'{calls,3,status}' = 'complete')
            EXECUTE FUNCTION pause_helper()""")
     try:
-        reviewed = send("MIXED-SERIES REV_TWO", reviewer={"workload": "quick"}, repairs=2, live_drive=True)
+        reviewed = send("MIXED-SERIES REV_TWO", reviewer={"workload": "quick"}, repairs=1, live_drive=True)
         receipts = calls(reviewed)
     finally:
         sql("DROP TRIGGER pause_helper ON runs; DROP FUNCTION pause_helper()")

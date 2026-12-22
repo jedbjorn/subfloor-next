@@ -1,6 +1,7 @@
 //! The server picture DevOps reads each step: what the owner already sees in
-//! the app across projects, connections and updates. Counts and states only:
-//! no chat text, prompts, member logins, secret values or connection details.
+//! the app across projects, work, machines, test boxes, add-ons, connections
+//! and updates. States, counts and the host's own words: no other member's
+//! chat text or prompts, no secret values and no connection details.
 use super::*;
 use sqlx::FromRow;
 
@@ -10,6 +11,63 @@ pub(super) struct Known {
     pub id: Uuid,
     pub name: String,
     pub path: String,
+}
+
+/// A tailnet device the host listed this step.
+#[derive(Clone)]
+pub(super) struct Device {
+    pub name: String,
+    pub address: String,
+    pub platform: String,
+    pub production: bool,
+    pub registered: bool,
+}
+
+/// A piece of work the host listed this step.
+#[derive(Clone)]
+pub(super) struct Work {
+    pub run: Uuid,
+    pub own: bool,
+    pub project: String,
+}
+
+/// An add-on component and the newer release the host listed, if any.
+#[derive(Clone)]
+pub(super) struct Addon {
+    pub id: String,
+    pub name: String,
+    pub newer: Option<String>,
+    pub revision: i64,
+}
+
+/// Everything else a model may name this step, beside dev targets and
+/// machine requests. Each handle means something only in this picture.
+#[derive(Default)]
+pub(super) struct Handles {
+    pub projects: Vec<(String, Known)>,
+    pub devices: Vec<(String, Device)>,
+    pub work: Vec<(String, Work)>,
+    pub addons: Vec<(String, Addon)>,
+    /// Test box revisions by machine, as shown.
+    pub boxes: Vec<(Uuid, i64)>,
+    /// CLI update revisions by provider, as shown on a loopback request.
+    pub cli: Vec<(String, String)>,
+}
+
+impl Handles {
+    pub fn project(&self, handle: &str) -> Api<Known> {
+        self.projects
+            .iter()
+            .find(|(h, _)| h == handle)
+            .map(|(_, k)| k.clone())
+            .ok_or_else(|| bad("Choose a project from the current server picture."))
+    }
+    pub fn project_handle(&self, id: Uuid) -> Option<&str> {
+        self.projects
+            .iter()
+            .find(|(_, p)| p.id == id)
+            .map(|(h, _)| h.as_str())
+    }
 }
 
 #[derive(FromRow)]
@@ -23,6 +81,7 @@ struct Row {
     work: Value,
     jobs: i64,
     open_flags: i64,
+    flags: Vec<String>,
     proposed_decisions: i64,
     import: Option<String>,
 }
@@ -39,6 +98,8 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
             (SELECT count(*) FROM background_jobs j WHERE j.project_id=p.id
                AND j.state IN ('queued','running')) AS jobs,
             (SELECT count(*) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved) AS open_flags,
+            ARRAY(SELECT left(f.title,100) FROM flags f WHERE f.project_id=p.id AND NOT f.resolved
+                  ORDER BY f.updated_at DESC,f.id LIMIT 5) AS flags,
             (SELECT count(*) FROM decisions x WHERE x.project_id=p.id AND x.status='proposed') AS proposed_decisions,
             (SELECT CASE WHEN l.undone_at IS NULL THEN 'imported' ELSE 'undone' END FROM legacy_imports l
              WHERE l.project_id=p.id ORDER BY l.undone_at IS NULL DESC,l.imported_at DESC LIMIT 1) AS import
@@ -63,6 +124,7 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
         }
         if row.open_flags > 0 {
             data["open_flags"] = json!(row.open_flags);
+            data["flag_titles"] = json!(row.flags);
         }
         if row.proposed_decisions > 0 {
             data["proposed_decisions"] = json!(row.proposed_decisions);
@@ -83,9 +145,183 @@ pub(super) async fn projects(tx: &mut Tx<'_>) -> Api<(Value, Vec<(String, Known)
     Ok((json!({"projects":list}), known))
 }
 
+#[derive(FromRow)]
+struct WorkRow {
+    id: Uuid,
+    project: Uuid,
+    project_name: String,
+    owner: String,
+    role: String,
+    kind: String,
+    status: String,
+    progress: String,
+    title: String,
+    question: Option<String>,
+    minutes: i64,
+    held: Option<String>,
+}
+
+/// The latest turn of each project conversation that is queued, running,
+/// waiting on a person or stopped this week, across the owner's projects.
+/// Titles and questions only for the owner's own conversations; other
+/// members appear as "a member", never by login.
+pub(super) async fn work(
+    tx: &mut Tx<'_>,
+    run: Uuid,
+    projects: &[(String, Known)],
+) -> Api<(Value, Vec<(String, Work)>)> {
+    let rows = sqlx::query_as::<_, WorkRow>(
+        "WITH latest AS (
+            SELECT DISTINCT ON (r.conversation_id) r.*,c.project_id AS project,c.owner_login AS owner,
+                c.role,c.title
+            FROM runs r JOIN conversations c ON c.id=r.conversation_id
+            JOIN members me ON me.project_id=c.project_id AND me.login=$1
+            WHERE c.project_id IS NOT NULL
+            ORDER BY r.conversation_id,r.created_at DESC,r.id DESC
+         )
+         SELECT l.id,l.project,left(p.name,64) AS project_name,l.owner,l.role,l.kind,l.status,
+            left(coalesce(l.progress,''),200) AS progress,
+            CASE WHEN l.owner=$1 THEN left(l.title,80) ELSE '' END AS title,
+            CASE WHEN l.owner=$1 THEN left(l.question,300) END AS question,
+            (extract(epoch FROM now()-coalesce(l.finished_at,l.started_at,l.created_at))/60)::bigint AS minutes,
+            CASE WHEN l.status='queued' THEN l.held END AS held
+         FROM latest l JOIN projects p ON p.id=l.project
+         WHERE l.id<>$2 AND (l.status IN ('queued','running')
+            OR (l.question IS NOT NULL AND NOT l.question_set_aside)
+            OR (l.status IN ('blocked','failed') AND NOT l.cancel_requested
+                AND l.finished_at>now()-interval '7 days'))
+         ORDER BY (l.question IS NOT NULL AND NOT l.question_set_aside) DESC,
+            l.status IN ('blocked','failed') DESC,l.status='running' DESC,l.created_at,l.id
+         LIMIT 40",
+    )
+    .bind(LOCAL)
+    .bind(run)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut list = Vec::new();
+    let mut handles = Vec::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        let handle = format!("w{}", i + 1);
+        let own = row.owner == LOCAL;
+        let project = projects
+            .iter()
+            .find(|(_, p)| p.id == row.project)
+            .map(|(h, _)| h.clone());
+        let stopped = row.status == "blocked" || row.status == "failed";
+        let mut data = json!({"work":handle,"project":project,"role":row.role,"kind":row.kind,
+            "status":row.status,"by":if own {"you"} else {"a member"},"minutes":row.minutes});
+        if !row.progress.is_empty() {
+            data["reason"] = json!(crate::vault::scrub::scrub_owned(row.progress));
+        }
+        if own && !row.title.is_empty() {
+            data["title"] = json!(row.title);
+        }
+        if let Some(question) = row.question {
+            data["question"] = json!(crate::vault::scrub::scrub_owned(question));
+            data["waiting_on"] = json!("you");
+        } else if stopped {
+            data["waiting_on"] = json!(if own { "you" } else { "its member" });
+        }
+        // Several turns run at once: a queued turn says what it waits for.
+        if let Some(held) = row.held {
+            data["waiting_for"] = json!(held);
+        }
+        list.push(data);
+        handles.push((
+            handle,
+            Work {
+                run: row.id,
+                own,
+                project: row.project_name,
+            },
+        ));
+    }
+    Ok((json!(list), handles))
+}
+
+/// Each test box, named by its machine's target handle.
+pub(super) async fn boxes(
+    tx: &mut Tx<'_>,
+    targets: &[(Uuid, String)],
+    projects: &[(String, Known)],
+) -> Api<(Value, Vec<(Uuid, i64)>)> {
+    type BoxRow = (
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        i64,
+        bool,
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        i64,
+        i64,
+        Option<String>,
+        Option<i64>,
+    );
+    let rows = sqlx::query_as::<_, BoxRow>(
+        "SELECT b.machine_id,b.reset,b.state,b.power,b.revision,s.paused,l.phase,l.project_id,l.role,
+            coalesce(greatest(0,ceil(extract(epoch FROM l.until-now())/60)),0)::bigint,
+            (SELECT count(*) FROM box_queue q WHERE q.machine_id=b.machine_id),b.look->>'reason',
+            (SELECT (extract(epoch FROM now()-f.os_checked_at)/3600)::bigint FROM box_images f
+             WHERE f.machine_id=b.machine_id AND f.kind='fresh' AND f.state='current' AND f.project_id IS NULL)
+         FROM test_boxes b JOIN machine_maintenance s ON s.machine_id=b.machine_id
+         LEFT JOIN box_leases l ON l.machine_id=b.machine_id ORDER BY b.machine_id LIMIT 24",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut list = Vec::new();
+    let mut revisions = Vec::new();
+    for r in rows {
+        let Some((_, handle)) = targets.iter().find(|(id, _)| *id == r.0) else {
+            continue;
+        };
+        let state = if r.6.is_some() {
+            "in_use"
+        } else if r.2 == "needs_look" {
+            "needs_look"
+        } else if r.5 {
+            "paused"
+        } else {
+            "idle"
+        };
+        let mut data = json!({"target":handle,"mode":r.1,"state":state});
+        if r.1 == "snapshots" {
+            data["power"] = json!(r.3.as_deref().unwrap_or("unknown"));
+            data["image_age_hours"] = json!(r.12);
+        }
+        if r.6.is_some() {
+            let project = r.7.and_then(|id| {
+                projects
+                    .iter()
+                    .find(|(_, p)| p.id == id)
+                    .map(|(h, _)| h.clone())
+            });
+            data["holder"] = json!({"project":project,"role":r.8,"minutes_left":r.9});
+        }
+        if r.10 > 0 {
+            data["waiting"] = json!(r.10);
+        }
+        if let Some(reason) = r.11 {
+            data["look"] = json!(reason);
+        }
+        list.push(data);
+        revisions.push((r.0, r.4));
+    }
+    Ok((json!(list), revisions))
+}
+
 /// Facts from outside the database: sign-ins, remote access, this server's
-/// version and update, and the same attention items the owner's bell shows.
-pub(super) async fn outside(app: &App, picture: &mut Value, projects: &[(String, Known)]) {
+/// version and update, what needs attention, tailnet devices, add-ons and,
+/// on a request sent on the server itself, CLI updates.
+pub(super) async fn outside(
+    app: &App,
+    picture: &mut Value,
+    handles: &mut Handles,
+    addresses: &[String],
+    loopback: bool,
+) {
     let accounts = crate::connections::accounts(app, LOCAL, true).await;
     let access = app.access();
     picture["connections"] = json!({
@@ -101,7 +337,8 @@ pub(super) async fn outside(app: &App, picture: &mut Value, projects: &[(String,
         let mut value = serde_json::to_value(item).unwrap_or_default();
         if let Some(id) = value["project"].as_str() {
             value["project"] = json!(
-                projects
+                handles
+                    .projects
                     .iter()
                     .find(|(_, p)| p.id.to_string() == id)
                     .map(|(handle, _)| handle.as_str())
@@ -115,4 +352,117 @@ pub(super) async fn outside(app: &App, picture: &mut Value, projects: &[(String,
         attention.push(value);
     }
     picture["attention"] = json!(attention);
+    // Open escalations and requests project admins sent DevOps, by project
+    // handle: DevOps answers on the thread, or bridges two projects.
+    let open = sqlx::query_as::<_, (Uuid, Uuid, String, String, i32, i64)>(
+        "SELECT m.thread_id,m.from_project,m.kind,m.body,m.hops,
+                extract(epoch FROM now()-m.created_at)::bigint
+         FROM role_messages m
+         WHERE m.to_role='OPS' AND m.wake AND m.created_at>now()-interval '7 days'
+           AND NOT EXISTS (SELECT 1 FROM role_messages r
+                           WHERE r.thread_id=m.thread_id AND r.from_role='OPS' AND r.created_at>m.created_at)
+         ORDER BY m.created_at DESC LIMIT 12",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap_or_default();
+    let open: Vec<Value> = open
+        .into_iter()
+        .map(|(thread, project, kind, body, hops, age)| {
+            let handle = handles
+                .projects
+                .iter()
+                .find(|(_, p)| p.id == project)
+                .map(|(handle, _)| handle.as_str());
+            json!({"thread":thread,"from":"ADM","project":handle,"kind":kind,"hops":hops,
+                "minutes_ago":age / 60,"body":crate::vault::scrub::scrub_owned(body)})
+        })
+        .collect();
+    if !open.is_empty() {
+        picture["open_messages"] = json!(open);
+    }
+    picture["devices"] = match crate::runner::boxes::status().await {
+        Ok(status) if status["BackendState"] == "Running" => {
+            let mut list = Vec::new();
+            for (i, d) in crate::runner::dev::tagged_devices(&status)
+                .into_iter()
+                .take(32)
+                .enumerate()
+            {
+                let handle = format!("d{}", i + 1);
+                let address = d["address"].as_str().unwrap_or_default().to_owned();
+                let device = Device {
+                    name: d["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(64)
+                        .collect(),
+                    registered: addresses.iter().any(|a| a.eq_ignore_ascii_case(&address)),
+                    address,
+                    platform: d["platform"].as_str().unwrap_or_default().to_owned(),
+                    production: d["role"] == "prod",
+                };
+                list.push(
+                    json!({"device":handle,"name":device.name,"platform":device.platform,
+                    "online":d["online"],"role":if device.production {"production"} else {"test"},
+                    "registered":device.registered}),
+                );
+                handles.devices.push((handle, device));
+            }
+            json!(list)
+        }
+        _ => json!("Tailscale is not running on the server."),
+    };
+    if let Ok(pins) = crate::components::pins(app).await {
+        let mut list = Vec::new();
+        for (i, pin) in pins.into_iter().enumerate() {
+            let handle = format!("a{}", i + 1);
+            let mut data = json!({"addon":handle,"name":pin["name"],"platform":pin["platform"],
+                "pinned":pin["pinned"]});
+            if !pin["newer"].is_null() {
+                data["newer"] = pin["newer"].clone();
+            }
+            if !pin["problem"].is_null() {
+                data["problem"] = pin["problem"].clone();
+            }
+            list.push(data);
+            handles.addons.push((
+                handle,
+                Addon {
+                    id: pin["id"].as_str().unwrap_or_default().to_owned(),
+                    name: pin["name"].as_str().unwrap_or_default().to_owned(),
+                    newer: pin["newer"].as_str().map(str::to_owned),
+                    revision: pin["revision"].as_i64().unwrap_or_default(),
+                },
+            ));
+        }
+        picture["addons"] = json!(list);
+    }
+    picture["cli_updates"] = if !loopback {
+        json!(super::upkeep::LOOPBACK)
+    } else {
+        match crate::harness_updates::summary(app).await {
+            Ok(summary) => {
+                let mut list = Vec::new();
+                for p in summary.0["providers"].as_array().into_iter().flatten() {
+                    let cli = p["provider"].as_str().unwrap_or_default().to_owned();
+                    let mut data = json!({"cli":cli,"state":p["state"],"version":p["version"],
+                        "can_update":p["eligible"],"blocked":p["blocked"]});
+                    if !p["reason"].is_null() {
+                        data["reason"] = p["reason"].clone();
+                    }
+                    if !p["detail"].is_null() {
+                        data["detail"] = p["detail"].clone();
+                    }
+                    list.push(data);
+                    handles
+                        .cli
+                        .push((cli, p["revision"].as_str().unwrap_or_default().to_owned()));
+                }
+                json!({"busy":summary.0["busy"],"clis":list})
+            }
+            Err(_) => json!("CLI updates could not be read."),
+        }
+    };
 }

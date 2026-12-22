@@ -4,7 +4,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import { active, type Delivery, type DeliveryRound, type Run } from './api'
   import { describeLead } from './models.svelte'
-  import { canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, timeLimit, turnLimit, unitLabel, unitState } from './delivery'
+  import { canSteer, changedDev, checkLabel, concluded, liveRound, outcome, prerequisites, repairText, stepLimit, turnText, unitLabel, unitState } from './delivery'
   import { reference, specLabel } from './references'
   import { workspace as ws } from './workspace.svelte'
   import { openDoc } from './planView'
@@ -98,6 +98,7 @@
     </div>
   {:else}
     {#if run.progress && run.progress.toLowerCase() !== run.status}<p>{run.progress}</p>{/if}
+    {#if run.spec_changed}<p class="warn small">The spec changed since launch. This work keeps the spec it started with.</p>{/if}
     {#if active(run.status) && delivery.stage === 'repair' && delivery.repairer}
       <p class="small dim">DEV repair {liveRound(delivery) - 1} · {describeLead(delivery.repairer)}</p>
     {/if}
@@ -203,8 +204,8 @@
     {#if run.lead_policy?.fallback}<p>DEV fallback · {describeLead(run.lead_policy.fallback)}</p>{/if}
     <p>REV · {describeLead(delivery.reviewer)}</p>
     {#if delivery.fallback}<p>REV fallback · {describeLead(delivery.fallback)}</p>{/if}
-    <p>Repair limit {delivery.repairs ?? 1} · Up to {turnLimit(delivery.repairs ?? 1, !!delivery.planner, delivery.max_units)} model turns
-      {delivery.timeout_seconds ? ' · ' + timeLimit(delivery.timeout_seconds) + ' limit' : ''}</p>
+    <p>{repairText(delivery.repairs ?? 1, delivery.review_rounds)} · {turnText(delivery.repairs ?? 1, !!delivery.planner, delivery.max_units)}
+      {delivery.timeout_seconds ? ' · ' + stepLimit(delivery.timeout_seconds) : ''}</p>
   </details>
 </Card>
 

@@ -159,6 +159,15 @@ Use distinct outcomes and titles. Title limit 240 bytes, task limit 4096 bytes. 
     }
 }
 
+impl Plan {
+    /// Whether unit `id` is a read-only report, which OpenCode cannot write.
+    pub(super) fn report_unit(&self, id: usize) -> bool {
+        self.units
+            .iter()
+            .any(|u| u.id == id && u.task.kind == Kind::Report)
+    }
+}
+
 impl Unit {
     fn assignment(&self, units: &[Unit]) -> Value {
         // A resumed editor may have no prior-results block. Use the original
@@ -255,7 +264,7 @@ fn bounded_answer(raw: &str, question: Option<&str>) -> String {
 /// A fresh editing thread's startup. The handoff was written for the
 /// primary lead; a lead on another harness is not offered research
 /// (`research::tool::offered`), so its guidance must not promise it.
-fn fresh_startup(handoff: &str, research: bool) -> String {
+pub(super) fn fresh_startup(handoff: &str, research: bool) -> String {
     if research {
         handoff.to_owned()
     } else {
@@ -388,6 +397,19 @@ impl Sprint<'_> {
         job.background = None;
         let base = candidate.base.clone();
         let count = self.plan.units.len();
+        // After a limit or a switch, finished units stand and the stopped
+        // one starts again on the routed model with its edits on disk.
+        if let Some(pause) = &self.carry {
+            for unit in &mut self.plan.units {
+                if unit.state == State::Active {
+                    unit.state = State::Pending;
+                }
+            }
+            if self.plan.units.iter().any(|u| u.state == State::Done) {
+                editor.initial = None;
+            }
+            editor.last = Some((pause.at.lead.clone(), None));
+        }
         for order in 1..=count {
             let idx = self
                 .plan
@@ -396,6 +418,9 @@ impl Sprint<'_> {
                 .position(|u| u.order == order)
                 .context(INVALID)?;
             let unit = &self.plan.units[idx];
+            if self.carry.is_some() && unit.state == State::Done {
+                continue;
+            }
             ensure!(
                 unit.state == State::Pending
                     && unit
@@ -406,15 +431,30 @@ impl Sprint<'_> {
                 INVALID
             );
             let report = unit.task.kind == Kind::Report;
-            let (lead, reason) = if order == 1 {
-                // Initial DEV routing, including the latest PLN meter, was
-                // applied to the run before preparing its conversation.
-                (primary.clone(), initial_reason.clone())
+            let preset = self
+                .dev_policy
+                .as_ref()
+                .map_or(primary.clone(), |p| p.primary.clone());
+            let (lead, reason) = self
+                .route(job, "DEV", Some(unit.id), &preset, self.dev_policy.clone())
+                .await?;
+            // A read-only report needs inspection tools OpenCode lacks: an
+            // OpenCode pick for this seat builds, and the preset reports.
+            let (lead, reason) = if report && lead.provider == "opencode" {
+                self.choose(job, &preset, self.dev_policy.clone()).await?
             } else {
-                self.choose(job, &primary, self.dev_policy.clone()).await?
+                (lead, reason)
             };
+            // Initial DEV routing, including the latest PLN meter, was
+            // applied to the run before preparing its conversation.
+            let reason = if order == 1 && lead == primary && self.carry.is_none() {
+                initial_reason.clone()
+            } else {
+                reason
+            };
+            let unit = &self.plan.units[idx];
             select(
-                self.app,
+                self,
                 job,
                 if report { "review" } else { "sprint" },
                 lead.clone(),
@@ -456,6 +496,13 @@ impl Sprint<'_> {
                 Some(prompt)
             };
             job.prompt = self.unit_prompt(unit, startup, job).await?;
+            if self
+                .carry
+                .as_ref()
+                .is_some_and(|p| p.at.unit == Some(unit.id))
+            {
+                job.prompt += &self.carry_note(&lead, false);
+            }
             runner::confirm_delivery(job, &candidate).await?;
             self.plan.active_unit = Some(idx + 1);
             let unit = &mut self.plan.units[idx];
@@ -466,7 +513,9 @@ impl Sprint<'_> {
             unit.started_ms = Some(millis(self.app).await?);
             unit.state = State::Active;
             let message = format!("DEV unit #{} · {}", unit.id, unit.task.title);
+            let id = unit.id;
             self.save("development", &message, None).await?;
+            self.begin(job, "DEV", Some(id), "unit", 0).await?;
 
             let mut reply = if report {
                 let snapshot = Outcome {
@@ -572,6 +621,23 @@ mod tests {
     fn schedule(input: Value) -> Result<Vec<Unit>> {
         let p: Proposal = serde_json::from_value(input.clone())?;
         p.schedule(&json!({"units":input}).to_string(), 5)
+    }
+
+    #[test]
+    fn ten_units_fit_and_eleven_do_not() {
+        let tasks = |n: usize| {
+            json!(
+                (1..=n)
+                    .map(|i| json!({"title":format!("Unit {i}"),"task":format!("do {i}")}))
+                    .collect::<Vec<_>>()
+            )
+        };
+        let plan = |input: Value| {
+            let p: Proposal = serde_json::from_value(input.clone()).unwrap();
+            p.schedule(&json!({"units":input}).to_string(), MAX_UNITS)
+        };
+        assert_eq!(plan(tasks(10)).unwrap().len(), 10);
+        assert!(plan(tasks(11)).is_err());
     }
 
     #[test]

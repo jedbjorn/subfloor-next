@@ -48,7 +48,7 @@ def check(ctx, project, other):
             event_installation,event_enabled) VALUES ('{sid}','track','sync','private',1,1,now())""")
     exercise("held", [listing("gpt-6.4-sol", "high")])
     assert [(p["role"], p["workload"]) for p in presets(sid) if p["model"] == "gpt-6.3-sol"] == [("REV", "medium")]
-    ctx.request("projects/" + pid, {**project, "mode": "team"})
+    ctx.request("projects/" + pid, {**project, "mode": "small"})
     exercise("sprint", [listing("gpt-6.10-astra", "xhigh")])
 
     # Independent provider timestamps, including a known active reserve.

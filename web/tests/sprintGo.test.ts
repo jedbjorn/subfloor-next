@@ -9,7 +9,7 @@ const feature = {
   blockers: [], criteria: 'Show field errors', summary: 'Check the account code', status: 'next',
 } as unknown as Feature
 const plan = { ...emptyPlan, features: [feature] }
-const project = { mode: 'team', name: 'Invoices', dev: 'Local', verify: 'npm test' } as Project
+const project = { mode: 'small', name: 'Invoices', dev: 'Local', verify: 'npm test' } as Project
 
 test('a complete command selects by a stable number, UUID or exact title', () => {
   for (const text of [

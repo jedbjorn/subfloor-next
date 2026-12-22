@@ -13,7 +13,7 @@ def exercise(h, project, other, browser_port):
     pid = project["id"]
     url = f"projects/{pid}"
     runs = url + "/runs"
-    request(url, {**project, "mode": "team"})
+    request(url, {**project, "mode": "small"})
     def key():
         return str(uuid.uuid4())
 
@@ -186,7 +186,7 @@ def cli_retries(h, pid):
         configure(previous)
     assert retry(args, key) == receipt
     for change in ([*args, "--plan-model", "other"], [*args, "--review-model", "other"],
-                   [*args[:-1], "2"], [arg for arg in args if arg != "--live-drive"]):
+                   [*args, "--max-units", "2"], [arg for arg in args if arg != "--live-drive"]):
         retry(change, key, conflict=True)
     rid = receipt["id"]
     assert h.sql("SELECT count(*) FROM runs WHERE prompt='CLI retry with queue background'") == "1"
