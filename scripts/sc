@@ -46,8 +46,8 @@ def lease_minutes(text):
         value = int(text.rstrip("hm")) * scale
     except ValueError:
         raise argparse.ArgumentTypeError("use minutes such as 45, 45m or 2h")
-    if not 5 <= value <= 240:
-        raise argparse.ArgumentTypeError("use 5–240 minutes")
+    if not 5 <= value <= 1440:
+        raise argparse.ArgumentTypeError("use 5–1440 minutes, or up to 24h")
     return value
 
 

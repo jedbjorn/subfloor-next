@@ -369,7 +369,7 @@ impl Receipt {
                 .await?;
         }
         // Never retry the same PR revision, including after an opt-out,
-        // repository rename, later day or new delivery ID.
+        // repository rename or new delivery ID.
         let target=sqlx::query_as::<_,(Uuid,DbJson<Finding>)>(
             "SELECT i.id,i.facts FROM maintenance_status i
              JOIN maintenance_events v ON v.project_id=i.project_id AND v.number=i.number AND v.source=i.source
@@ -391,18 +391,6 @@ impl Receipt {
                 }
             }));
         };
-        let spent = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM maintenance_events
-            WHERE project_id=$1 AND started_on=(clock_timestamp() AT TIME ZONE 'UTC')::date)",
-        )
-        .bind(p.id)
-        .fetch_one(&mut **tx)
-        .await?;
-        if spent {
-            return Ok(Outcome::Held(
-                "Today's automatic Build was already used. Prepare manually if needed.",
-            ));
-        }
         p.require_build(&p.mode)?;
         let mut admission = tx.begin().await?;
         // Never use the caller's delivery ID as a manual authorization.

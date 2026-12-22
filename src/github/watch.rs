@@ -34,7 +34,8 @@ const STEADY: (f64, f64) = (300.0, 7200.0);
 /// and every 15 minutes after that.
 const SLOW: f64 = 900.0;
 /// No checks this long after the head was seen, with CI Off or Advisory: no CI.
-const NO_CI_AFTER: f64 = 600.0;
+/// A check that shows up later still counts: see [`confirm`] for a merge.
+const NO_CI_AFTER: f64 = 180.0;
 /// Server errors and timeouts: 5 minutes, doubling, at most an hour.
 const BACKOFF: (f64, f64) = (300.0, 3600.0);
 /// GitHub unreachable this long becomes an attention item for the project.
@@ -272,6 +273,32 @@ async fn poll(app: &App, id: Uuid) {
     if let Err(e) = outcome.await {
         eprintln!("GitHub watch: could not record a reading: {e}");
     }
+}
+
+/// Read a pull request now, whatever its schedule, before the host acts on
+/// "no checks". Returns the checks recorded for `head`, None when the read
+/// failed or the head moved.
+pub(crate) async fn confirm(app: &App, id: Uuid, head: &str) -> sqlx::Result<Option<String>> {
+    let slot = slot(id);
+    let _reading = slot.lock().await;
+    let asked: Option<f64> = sqlx::query_scalar(
+        "UPDATE pull_requests SET next_poll_at=now() WHERE id=$1 AND state='open'
+         RETURNING extract(epoch FROM clock_timestamp())::float8",
+    )
+    .bind(id)
+    .fetch_optional(&app.db)
+    .await?;
+    let Some(asked) = asked else { return Ok(None) };
+    poll(app, id).await;
+    sqlx::query_scalar(
+        "SELECT ci_state FROM pull_requests WHERE id=$1 AND ci_head=$2 AND failure_class IS NULL
+            AND last_read_at>=to_timestamp($3)",
+    )
+    .bind(id)
+    .bind(head)
+    .bind(asked - 1.0)
+    .fetch_optional(&app.db)
+    .await
 }
 
 /// What one read of a pull request found.
@@ -795,8 +822,7 @@ mod tests {
         assert_eq!(cadence(1300.0, false, false), 300.0);
         assert_eq!(cadence(8000.0, false, false), 900.0);
         // Waiting to settle "no CI": read again just after the window.
-        assert_eq!(cadence(500.0, false, true), 101.0);
-        assert_eq!(cadence(150.0, false, true), 180.0);
+        assert_eq!(cadence(150.0, false, true), 31.0);
     }
 
     #[test]

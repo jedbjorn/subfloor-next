@@ -305,13 +305,13 @@ async function optin() {
   ]) {
     await action.selectOption(value)
     await short(events.getByText(scope))
-    await events.getByText(/one paid Build per project per UTC day/).waitFor()
+    await events.getByText(/Paid Builds, one at a time per project/).waitFor()
     assert.equal(posts.length, value === 'verify_pr' ? 0 : 2)
     if (value === 'verify_pr') assert.equal(await action.inputValue(), value)
     await shot(value === 'verify_pr' ? 'events-320-light' : 'combined-320-light', summary)
     await enable.click()
     await summary.getByText(label, {exact:true}).waitFor()
-    await summary.getByText(/0 of 1/).waitFor()
+    await summary.getByText(/today .*0/).waitFor()
     assert.equal(posts.at(-1).action, value)
     assert.equal(posts.at(-1).repository_id, repoId)
     assert.equal(posts.at(-1).installation_id, installation)
@@ -332,7 +332,7 @@ async function optin() {
 
 async function integration() {
   const last = calc.getByRole('status').filter({hasText:'Last import'})
-  await events.getByText(/1 of 1/).waitFor()
+  await events.getByText(/today .*1/).waitFor()
   await last.getByRole('link', {name:'PR #42 · minimist (npm)', exact:true}).waitFor()
   assert.equal(await last.getByRole('link', {name:'Open review'}).getAttribute('href'), '?review=' + run)
   assert((await last.innerText()).includes('Mini-sprint #' + work + ' · Dependabot PR #42 · minimist (npm)'))

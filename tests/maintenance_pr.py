@@ -270,7 +270,7 @@ def queue(h, p):
     meter.write_text("90")
     p.call("verify_pr", item=p.item()["id"])
     run = p.wait("blocked")
-    assert "90%" in run["progress"] and not h.sql(f"SELECT step FROM model_usage WHERE run_id='{run['id']}'")
+    assert "usage reserve" in run["progress"] and not h.sql(f"SELECT step FROM model_usage WHERE run_id='{run['id']}'")
     meter.write_text("10")
     print("✓ Worker rejects replaced PRs, changed lead or checks and low usage reserve before assessment", flush=True)
 
@@ -496,8 +496,7 @@ def automatic(h, p):
     policy("prepare_and_verify")
     post(packet, "duplicate")
     post(packet | {"delivery": str(uuid.uuid4())}, "duplicate")
-    assert "already used" in events.send(h, 22)["reason"]
-    # Shift only this fixture's UTC accounting row. A new hint on the
+    # Shift only this fixture's UTC count. A new hint on the
     # previous source still cannot purchase another assignment.
     h.sql(f"UPDATE maintenance_events SET started_on=started_on-1 WHERE project_id='{p.pid}'")
     assert "already attempted" in post(pull())
@@ -523,7 +522,7 @@ def automatic(h, p):
     assert "PRIVATE" not in json.dumps(p.board())
     p.notice(run, "integration")
     policy("off")
-    print("✓ Separate PR consent, shared daily limit, replay after restart and exact new head pickup", flush=True)
+    print("✓ Separate PR consent, replay after restart and exact new head pickup", flush=True)
     return run
 
 

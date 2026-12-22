@@ -41,7 +41,7 @@ def exercise(h, project, fresh):
     h.wait_for({"id": item["run_id"], "conversation_id": item["conversation_id"]}, "verified", pid)
     browser("review", run=item["run_id"], conversation=item["conversation_id"])
     h.request("preferences", {"theme": "Light"})
-    assert events.send(h, 18)["status"] == "held" and policy()["today"] == 1
+    assert events.send(h, 17)["status"] == "held" and policy()["today"] == 1
     before = reads()
     browser("held")
     path = events.profile(h)

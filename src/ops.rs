@@ -358,7 +358,7 @@ struct Assignment {
 }
 
 /// One request may take this many operations before the host stops it.
-const MAX_STEPS: usize = 40;
+const MAX_STEPS: usize = 200;
 
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
     let a = sqlx::query_as::<_, Assignment>(
@@ -417,8 +417,10 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
     // DevOps carries the request to its end: after each operation the host
     // hands its receipt back for the next step, until the model answers, a
     // step fails, the owner cancels or the step ceiling is reached.
-    // The existing timeout bounds the whole request, not each step.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(app.cfg.timeout);
+    // One step gets the usual time limit, the whole request four times that,
+    // as reviewed work does.
+    let limit = Duration::from_secs(app.cfg.timeout);
+    let deadline = tokio::time::Instant::now() + crate::runner::ceiling(limit);
     let mut ledger = operations::Ledger::default();
     ledger.deadline = Some(deadline);
     for step in 1..=MAX_STEPS {
@@ -483,7 +485,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             effort: a.lead.effort.clone(),
             codex: app.cfg.codex.clone(),
             claude: app.cfg.claude.clone(),
-            timeout: left,
+            timeout: left.min(limit),
             repo: Default::default(),
             worktree: Default::default(),
             session: None,
@@ -499,6 +501,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             lead_research,
             records: None,
             commands: Default::default(),
+            scope: Vec::new(),
         };
         let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {
             Ok(result) => result,

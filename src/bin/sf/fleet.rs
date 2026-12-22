@@ -174,7 +174,7 @@ pub struct Settings {
     /// Saved verification command. Pass an empty string to clear
     #[arg(long)]
     verify: Option<String>,
-    /// Replace additional checks in order. Repeat for up to four LABEL=SCRIPT pairs
+    /// Replace additional checks in order. Repeat for up to 12 LABEL=SCRIPT pairs
     #[arg(long, value_name = "LABEL=SCRIPT")]
     check: Vec<String>,
     /// Remove all additional checks and keep the main verification command
