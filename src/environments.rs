@@ -2,6 +2,7 @@
 //! a machine or change its connection. Project admins control their own checks.
 pub(crate) mod advice;
 pub(crate) mod boxes;
+pub(crate) mod broker;
 pub(crate) mod operations;
 mod requests;
 mod settings;

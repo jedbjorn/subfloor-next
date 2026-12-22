@@ -20,15 +20,14 @@
 //! need them and they usually hold a read-only registry token, which a
 //! model can then read.
 //!
-//! SSH stays usable without its keys being readable: `~/.ssh` is shown
-//! read-only (config, known_hosts and public keys are not secrets), each
-//! private key file found there at launch reads as empty, and the owner's
-//! runs get the server account's SSH agent socket (`SSH_AUTH_SOCK`) bound
-//! back in, so SSH can sign with keys the agent holds but no process in
-//! the mask can read. A key file added to `~/.ssh` while a turn runs is
-//! visible to that turn only; the next launch hides it. Collaborators' runs
-//! get no agent socket. Plain `ssh` to a tailnet machine works, Tailscale
-//! SSH included; the `tailscale` command does not reach its daemon.
+//! A run has no SSH of its own: other machines are reached through the
+//! host's broker (`environments::broker`). Hidden for everyone, the owner
+//! included: `~/.ssh` as a whole (private keys, agent sockets, and the
+//! control sockets of the owner's open connections, which need no key at
+//! all), the SSH agent sockets kept elsewhere, and Git's saved and cached
+//! passwords. Tailscale SSH needs no key either, so a run also cannot open a
+//! TCP connection to port 22 (`no_ssh`). Host work that needs the agent
+//! (clone, fetch, the updater) runs outside this mask and keeps it.
 //!
 //! Both command modes keep this mask: Full access means no harness
 //! approvals or sandbox, never these paths. OpenCode and research sandboxes
@@ -42,7 +41,12 @@
 use anyhow::{Result, ensure};
 use std::{
     ffi::OsString,
+    os::{
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
+        unix::fs::MetadataExt,
+    },
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 use tokio::sync::OnceCell;
 
@@ -60,10 +64,6 @@ struct Masks {
     files: Vec<PathBuf>,
     /// A member's own profile, bound back over the hidden profiles directory.
     own: Option<PathBuf>,
-    /// Shown read-only (`~/.ssh`); private key files inside are in `files`.
-    read_only: Vec<PathBuf>,
-    /// The SSH agent socket, bound back after the hidden directories.
-    sockets: Vec<PathBuf>,
 }
 
 /// The host seen by an Ask turn: nothing in the project can be written.
@@ -122,65 +122,108 @@ impl ReadOnly {
     }
 }
 
-/// The server account's SSH agent socket, when one is running.
-pub(crate) fn ssh_agent() -> Option<PathBuf> {
-    use std::os::unix::fs::FileTypeExt;
-    let path = PathBuf::from(std::env::var_os("SSH_AUTH_SOCK")?);
-    existing(&path).filter(|p| p.metadata().is_ok_and(|m| m.file_type().is_socket()))
-}
+/// The SSH port, refused to every harness.
+const SSH_PORT: u64 = 22;
 
-/// Whether a file in `~/.ssh` holds a private key: the usual names, or a
-/// private key header at its start. Only the first bytes are read.
-fn private_key(path: &Path) -> bool {
-    use std::io::Read;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if name.ends_with(".pub")
-        || matches!(
-            name.as_str(),
-            "config" | "known_hosts" | "known_hosts.old" | "authorized_keys"
-        )
-    {
-        return false;
+/// A Landlock ruleset that allows TCP connections to every port but SSH's,
+/// built once. None where the kernel has no network rules (before 6.7).
+fn ports() -> Option<BorrowedFd<'static>> {
+    #[repr(C)]
+    struct Attributes {
+        filesystem: u64,
+        network: u64,
     }
-    if name.starts_with("id_")
-        || name == "identity"
-        || [".pem", ".key", ".ppk", ".p12", ".pfx"]
-            .iter()
-            .any(|e| name.ends_with(e))
-    {
-        return true;
+    #[repr(C)]
+    struct Port {
+        access: u64,
+        port: u64,
     }
-    let mut head = [0u8; 512];
-    let read = std::fs::File::open(path)
-        .and_then(|mut f| f.read(&mut head))
-        .unwrap_or(0);
-    let head = String::from_utf8_lossy(&head[..read]);
-    head.contains("PRIVATE KEY") || head.contains("PuTTY-User-Key-File")
-}
-
-/// `~/.ssh` and its private key files, two levels deep.
-fn ssh(home: &Path) -> Option<(PathBuf, Vec<PathBuf>)> {
-    let dir = existing(&home.join(".ssh")).filter(|d| d.is_dir())?;
-    let mut keys = Vec::new();
-    let mut walk = vec![(dir.clone(), 0)];
-    while let Some((at, depth)) = walk.pop() {
-        for entry in std::fs::read_dir(&at).into_iter().flatten().flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
+    const CONNECT_TCP: u64 = 1 << 1;
+    const NET_PORT: libc::c_int = 2;
+    static RULES: LazyLock<Option<OwnedFd>> = LazyLock::new(|| {
+        let handled = Attributes {
+            filesystem: 0,
+            network: CONNECT_TCP,
+        };
+        // An old setuid Bubblewrap could not start under this rule.
+        if std::fs::metadata(BWRAP).is_ok_and(|m| m.mode() & 0o4000 != 0) {
+            eprintln!("A setuid Bubblewrap cannot refuse the SSH port to agents.");
+            return None;
+        }
+        // SAFETY: the kernel reads a live struct of the size given.
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_landlock_create_ruleset,
+                &handled,
+                size_of::<Attributes>(),
+                0,
+            )
+        };
+        if fd < 0 {
+            eprintln!("This kernel cannot refuse the SSH port to agents. Linux 6.7 or later can.");
+            return None;
+        }
+        // SAFETY: a new descriptor this process owns.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+        for port in (0..=u64::from(u16::MAX)).filter(|p| *p != SSH_PORT) {
+            let rule = Port {
+                access: CONNECT_TCP,
+                port,
             };
-            let path = entry.path();
-            if kind.is_dir() && depth < 1 {
-                walk.push((path, depth + 1));
-            } else if kind.is_file() && private_key(&path) {
-                keys.push(path);
+            // SAFETY: as above, for one rule.
+            let added = unsafe {
+                libc::syscall(
+                    libc::SYS_landlock_add_rule,
+                    fd.as_raw_fd(),
+                    NET_PORT,
+                    &rule,
+                    0,
+                )
+            };
+            if added != 0 {
+                eprintln!("Could not refuse the SSH port to agents.");
+                return None;
             }
         }
+        Some(fd)
+    });
+    RULES.as_ref().map(AsFd::as_fd)
+}
+
+/// Refuse TCP connections to the SSH port to this command and everything it
+/// starts, in any namespace.
+pub(crate) fn no_ssh(cmd: &mut tokio::process::Command) {
+    let Some(rules) = ports() else { return };
+    // SAFETY: the post-fork function uses only two syscalls.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
-    keys.sort();
-    Some((dir, keys))
+}
+
+/// SSH agent sockets and Git's saved passwords outside the folders hidden
+/// as a whole. OpenSSH's agent lives in `~/.ssh/agent` or `/tmp/ssh-*`;
+/// GNOME, KDE, GnuPG and systemd keep theirs in the runtime directory.
+fn sign_ins(home: &Path, config: &Path, cache: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = [
+        ".1password",
+        ".bitwarden-ssh-agent.sock",
+        ".git-credential-cache",
+        ".ssh",
+        ".var/app/com.bitwarden.desktop/data/.bitwarden-ssh-agent.sock",
+        "snap/bitwarden/current/.bitwarden-ssh-agent.sock",
+    ]
+    .map(|p| home.join(p))
+    .into();
+    found.push(config.join("git/credentials"));
+    found.push(cache.join("git/credential"));
+    found
 }
 
 fn existing(path: &Path) -> Option<PathBuf> {
@@ -300,6 +343,7 @@ fn masks(profile: Option<&Path>) -> Masks {
     let home = env("HOME");
     let config = env("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")));
     let data = env("XDG_DATA_HOME").or_else(|| home.as_ref().map(|h| h.join(".local/share")));
+    let cache = env("XDG_CACHE_HOME").or_else(|| home.as_ref().map(|h| h.join(".cache")));
     let mut stores = Vec::new();
     if let Some(home) = &home {
         for dir in [".gnupg", ".aws", ".azure", ".kube", ".password-store"] {
@@ -313,6 +357,25 @@ fn masks(profile: Option<&Path>) -> Masks {
     );
     stores.extend(data.iter().map(|d| d.join("opencode")));
     stores.push(crate::auth::peer::TAILSCALED.into());
+    // Folders are hidden here, single files and sockets below.
+    let mut secrets = Vec::new();
+    if let (Some(home), Some(config), Some(cache)) = (&home, &config, &cache) {
+        secrets = sign_ins(home, config, cache);
+    }
+    secrets.extend(
+        std::fs::read_dir("/tmp")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("ssh-") || name.starts_with("keyring-")
+            })
+            .map(|e| e.path()),
+    );
+    secrets.extend(env("SSH_AUTH_SOCK"));
+    stores.extend(secrets.iter().cloned());
     let state_home = env("XDG_STATE_HOME");
     for server in state
         .map(Path::to_owned)
@@ -360,44 +423,13 @@ fn masks(profile: Option<&Path>) -> Masks {
     for file in home
         .iter()
         .flat_map(|h| [".netrc", ".git-credentials", ".pgpass", ".pypirc"].map(|f| h.join(f)))
+        .chain(secrets)
     {
-        if let Some(file) = existing(&file).filter(|f| f.is_file())
+        if let Some(file) = existing(&file).filter(|f| !f.is_dir())
             && !masks.files.contains(&file)
+            && !masks.dirs.iter().any(|d| file.starts_with(d))
         {
             masks.files.push(file);
-        }
-    }
-    if let Some((dir, keys)) = home.as_deref().and_then(ssh) {
-        masks.read_only.push(dir);
-        for key in keys {
-            if !masks.files.contains(&key) {
-                masks.files.push(key);
-            }
-        }
-    }
-    // The agent socket is the owner's: only the owner's shell turns get it
-    // back (`wrap`). A collaborator's run also loses the usual agent socket
-    // folders.
-    let agent = ssh_agent();
-    if profile.is_some() {
-        let tmp = std::fs::read_dir("/tmp")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().starts_with("ssh-"))
-            .map(|e| e.path());
-        let parent = agent
-            .as_deref()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf)
-            .filter(|p| p.components().count() > 2);
-        let home_agent = home.as_ref().map(|h| h.join(".ssh/agent"));
-        for dir in tmp.chain(parent).chain(home_agent) {
-            if let Some(dir) = existing(&dir).filter(|d| d.is_dir())
-                && !masks.dirs.contains(&dir)
-            {
-                masks.dirs.push(dir);
-            }
         }
     }
     if let Some(profiles) = state.and_then(|s| existing(&s.join("profiles")))
@@ -422,9 +454,6 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
         None => args.extend(["--dev-bind", "/", "/"].map(OsString::from)),
     }
     args.extend(["--proc", "/proc"].map(OsString::from));
-    for dir in &masks.read_only {
-        args.extend([OsString::from("--ro-bind"), dir.into(), dir.into()]);
-    }
     for dir in masks.dirs.iter().chain(&masks.empty) {
         args.extend([OsString::from("--tmpfs"), dir.into()]);
     }
@@ -432,11 +461,6 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
     // read-only.
     if let Some(own) = &masks.own {
         args.extend([OsString::from("--bind"), own.into(), own.into()]);
-    }
-    // The agent socket comes back after its folder (usually the hidden
-    // runtime directory) is emptied, before the empty layers turn read-only.
-    for socket in &masks.sockets {
-        args.extend([OsString::from("--bind"), socket.into(), socket.into()]);
     }
     for dir in &masks.dirs {
         args.extend([OsString::from("--remount-ro"), dir.into()]);
@@ -459,14 +483,8 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
 }
 
 /// The wrapper's arguments for this launch; the caller appends the CLI.
-pub(crate) fn wrap(
-    cwd: &Path,
-    profile: Option<&Path>,
-    agent: Option<PathBuf>,
-    ask: Option<&ReadOnly>,
-) -> Vec<OsString> {
+pub(crate) fn wrap(cwd: &Path, profile: Option<&Path>, ask: Option<&ReadOnly>) -> Vec<OsString> {
     let mut masks = masks(profile);
-    masks.sockets.extend(agent);
     masks.dirs.retain(|dir| !cwd.starts_with(dir));
     masks.empty.retain(|dir| !cwd.starts_with(dir));
     arguments(cwd, &masks, ask)
@@ -479,8 +497,8 @@ pub(crate) async fn check() -> Result<()> {
     let ready = *READY
         .get_or_init(|| async {
             let mut cmd = super::process::command(Path::new(BWRAP), Path::new("/"));
-            cmd.args(wrap(Path::new("/"), None, None, None))
-                .arg("/bin/true");
+            cmd.args(wrap(Path::new("/"), None, None)).arg("/bin/true");
+            no_ssh(&mut cmd);
             super::process::output(&mut cmd, 1024).await.is_ok()
         })
         .await;
@@ -500,7 +518,6 @@ mod tests {
             files: vec!["/state/vault.key".into()],
             own: Some("/state/profiles/member".into()),
             empty: vec!["/home/someone/.mozilla".into()],
-            ..Masks::default()
         };
         let args: Vec<String> = arguments(Path::new("/state/worktrees/x"), &masks, None)
             .into_iter()
@@ -614,67 +631,66 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ssh_is_usable_but_its_private_keys_are_not_readable() {
+    async fn every_ssh_and_git_sign_in_is_unreachable_and_so_is_the_ssh_port() {
         let scratch = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()
             .unwrap();
-        let root = scratch.path().canonicalize().unwrap();
-        let ssh_dir = root.join(".ssh");
-        std::fs::create_dir_all(ssh_dir.join("keys")).unwrap();
-        let begin = ["-----BEGIN OPENSSH ", "PRIVATE KEY-----"].concat();
-        for (name, text) in [
-            ("config", "Host example\n"),
-            ("known_hosts", "example ssh-ed25519 AAAA\n"),
-            ("id_ed25519.pub", "ssh-ed25519 AAAA\n"),
-            ("id_ed25519", "secret-a"),
-            ("work", begin.as_str()),
-            ("keys/deploy.pem", "secret-b"),
-        ] {
-            std::fs::write(ssh_dir.join(name), text).unwrap();
+        let home = scratch.path().canonicalize().unwrap();
+        let (config, cache) = (home.join(".config"), home.join(".cache"));
+        for dir in [".ssh/agent", ".config/git", ".cache/git/credential"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
         }
-        let (dir, keys) = ssh(&root).unwrap();
-        assert_eq!(dir, ssh_dir);
-        let names: Vec<_> = keys
+        let sockets = [
+            ".ssh/agent/s.1",
+            ".ssh/control-owner",
+            ".bitwarden-ssh-agent.sock",
+            ".cache/git/credential/socket",
+        ];
+        let _open: Vec<_> = sockets
             .iter()
-            .map(|k| k.strip_prefix(&ssh_dir).unwrap().to_owned())
+            .map(|s| std::os::unix::net::UnixListener::bind(home.join(s)).unwrap())
             .collect();
-        assert_eq!(
-            names,
-            [
-                Path::new("id_ed25519"),
-                Path::new("keys/deploy.pem"),
-                Path::new("work")
-            ]
-        );
-        let socket_dir = root.join("run");
-        std::fs::create_dir(&socket_dir).unwrap();
-        let socket = socket_dir.join("agent.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        std::fs::write(socket_dir.join("other"), "hidden").unwrap();
-        let masks = Masks {
-            dirs: vec![socket_dir.clone()],
-            files: keys,
-            read_only: vec![ssh_dir.clone()],
-            sockets: vec![socket.clone()],
-            ..Masks::default()
-        };
+        std::fs::write(home.join(".ssh/id_ed25519"), "key").unwrap();
+        std::fs::write(home.join(".config/git/credentials"), "password").unwrap();
+        let mut masks = Masks::default();
+        for path in sign_ins(&home, &config, &cache) {
+            match existing(&path) {
+                Some(dir) if dir.is_dir() => masks.dirs.push(dir),
+                Some(file) => masks.files.push(file),
+                None => {}
+            }
+        }
+        assert_eq!((masks.dirs.len(), masks.files.len()), (2, 2), "{masks:?}");
         let script = format!(
-            "cd {s}; cat config known_hosts id_ed25519.pub id_ed25519 work keys/deploy.pem; \
-             test -S {sock} && echo socket; cat {o} 2>/dev/null; touch new 2>/dev/null || echo read-only",
-            s = ssh_dir.display(),
-            sock = socket.display(),
-            o = socket_dir.join("other").display(),
+            "cd {}; ls -A .ssh .cache/git/credential | grep -v : | grep .; cat .config/git/credentials; \
+             for s in {}; do test -S $s && echo \"$s open\"; done; echo end",
+            home.display(),
+            sockets.join(" "),
         );
-        let mut cmd = crate::runner::process::command(Path::new(BWRAP), &root);
-        cmd.args(arguments(&root, &masks, None))
+        let mut cmd = crate::runner::process::command(Path::new(BWRAP), &home);
+        cmd.args(arguments(&home, &masks, None))
             .args(["/bin/sh", "-c", &script]);
+        no_ssh(&mut cmd);
         let out = crate::runner::process::output(&mut cmd, 4096)
             .await
             .unwrap();
-        assert_eq!(
-            out,
-            "Host example\nexample ssh-ed25519 AAAA\nssh-ed25519 AAAA\nsocket\nread-only\n"
-        );
+        assert_eq!(out, "end\n");
+        if ports().is_none() {
+            return;
+        }
+        // Refused by the kernel before anything is sent; another closed port
+        // answers as usual.
+        let mut cmd = crate::runner::process::command(Path::new(BWRAP), &home);
+        cmd.args(arguments(&home, &masks, None)).args([
+            "/bin/bash",
+            "-c",
+            "for p in 22 1; do (exec 3<>/dev/tcp/127.0.0.1/$p) 2>&1 | grep -o 'Permission denied\\|Connection refused' | head -1; done",
+        ]);
+        no_ssh(&mut cmd);
+        let out = crate::runner::process::output(&mut cmd, 4096)
+            .await
+            .unwrap();
+        assert_eq!(out, "Permission denied\nConnection refused\n");
     }
 }

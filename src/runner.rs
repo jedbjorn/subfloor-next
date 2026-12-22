@@ -25,10 +25,13 @@ pub(crate) mod drive;
 pub(crate) mod follow;
 mod git;
 mod lead_tools;
+#[cfg(test)]
+pub(crate) use lead_tools::tests::job as test_job;
 pub(crate) mod limits;
 pub(crate) mod opencode;
 mod pack;
 pub(crate) mod process;
+pub(crate) mod remote;
 mod scratch;
 #[cfg(test)]
 mod tests;
@@ -82,6 +85,9 @@ pub struct Job {
     /// The project records tools for a project turn; `records::offered`
     /// decides per turn.
     pub records: Option<crate::records::Grant>,
+    /// The machine tools for editing work; `broker::offered` decides per
+    /// turn.
+    pub machines: Option<crate::environments::broker::Grant>,
     /// Command access (commands.rs) for editing work and Ask. Review and
     /// the tool-less kinds ignore it.
     pub commands: crate::commands::Mode,

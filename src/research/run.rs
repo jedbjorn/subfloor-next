@@ -319,6 +319,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         research: Some(child.clone()),
         lead_research: None,
         records: None,
+        machines: None,
         commands: Default::default(),
         scope: Vec::new(),
     };

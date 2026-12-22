@@ -1,12 +1,14 @@
 //! The daemon's own tools for a lead turn: the manual lookup
-//! (`subfloor_docs`), research (`research`, `research_result`) and the
-//! project's records (`project_records`, `update_project_record`). Which
+//! (`subfloor_docs`), research (`research`, `research_result`), the
+//! project's records (`project_records`, `update_project_record`) and its
+//! other machines (`run_on_machine`, `machine_output`, `test_box`). Which
 //! tools a job gets, their definitions, limits, refusals and replies live
-//! here and in `documentation`, `research::tool` and `records`; a harness
-//! only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
+//! here and in `documentation`, `research::tool`, `records` and
+//! `environments::broker`; a harness only carries the calls (Codex dynamic tools, Claude Code SDK MCP,
 //! OpenCode's MCP server on the key proxy).
 use super::{Job, Progress, documentation};
 use crate::{
+    environments::broker,
     records,
     research::tool::{self, Pending, Reply, Turn},
 };
@@ -38,6 +40,7 @@ pub(crate) struct LeadTools {
     docs: bool,
     research: Option<Turn>,
     records: Option<records::Turn>,
+    machines: Option<broker::Turn>,
     docs_requests: usize,
     research_requests: usize,
     records_requests: usize,
@@ -46,12 +49,14 @@ pub(crate) struct LeadTools {
 impl LeadTools {
     /// Exactly the tools `job` is entitled to: the manual wherever
     /// `documentation::enabled`, research wherever `research::tool::offered`,
-    /// the project's records wherever `records::offered`.
+    /// the project's records wherever `records::offered`, its other
+    /// machines wherever `broker::offered`.
     pub(crate) fn new(job: &Job) -> Self {
         Self {
             docs: documentation::enabled(job),
             research: tool::offered(job).map(Turn::new),
             records: records::offered(job).map(|(grant, write)| records::Turn::new(grant, write)),
+            machines: broker::offered(job).map(|(grant, boxes)| broker::Turn::new(grant, boxes)),
             docs_requests: 0,
             research_requests: 0,
             records_requests: 0,
@@ -59,10 +64,11 @@ impl LeadTools {
     }
 
     pub(crate) fn any(&self) -> bool {
-        self.docs || self.research.is_some() || self.records.is_some()
+        self.docs || self.research.is_some() || self.records.is_some() || self.machines.is_some()
     }
 
-    /// The offered tools in a fixed order: the manual, research, records.
+    /// The offered tools in a fixed order: the manual, research, records,
+    /// machines.
     pub(crate) fn specs(&self) -> Vec<Spec> {
         let mut specs = Vec::new();
         if self.docs {
@@ -86,6 +92,13 @@ impl LeadTools {
                 schema: s.schema,
             }));
         }
+        if let Some(machines) = &self.machines {
+            specs.extend(machines.specs().into_iter().map(|s| Spec {
+                name: s.name,
+                description: s.description.to_owned(),
+                schema: s.schema,
+            }));
+        }
         specs
     }
 
@@ -98,6 +111,7 @@ impl LeadTools {
         (self.docs && tool == documentation::NAME)
             || (self.research.is_some() && Turn::handles(&Value::from(tool)))
             || self.records.as_ref().is_some_and(|r| r.handles(tool))
+            || self.machines.as_ref().is_some_and(|m| m.handles(tool))
     }
 
     /// Answer one call of an offered tool. `fresh` is false for a call id
@@ -168,6 +182,20 @@ impl LeadTools {
                 Answer::Pending(records.call(name, call, args))
             });
         }
+        // As many commands as the work needs, one call at a time.
+        if let Some(machines) = self.machines.as_ref().filter(|m| m.handles(name)) {
+            return Ok(if !fresh {
+                Answer::Ready(machines.replay(call))
+            } else if busy {
+                Answer::Ready(Reply {
+                    ok: false,
+                    text: REFUSED.to_owned(),
+                })
+            } else {
+                progress.note(&machines.line(name, &args));
+                Answer::Pending(machines.call(name, call, args))
+            });
+        }
         let turn = self
             .research
             .as_ref()
@@ -199,4 +227,4 @@ impl LeadTools {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

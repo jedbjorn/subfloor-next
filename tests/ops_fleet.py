@@ -274,6 +274,8 @@ def exercise(h, root):
     secret = "-".join(["sfx", "planted", uuid.uuid4().hex])
     api("vault/entries", {"name": "DEPLOY_TOKEN", "kind": "custom", "value": secret})
     sql("UPDATE vault_entries SET created_at=now()-interval '120 days',rotated_at=NULL WHERE name='DEPLOY_TOKEN'")
+    sql("INSERT INTO machine_commands(machine,project_id,login,role,command,state,exit_code,started_at,finished_at) "
+        "SELECT 'box2',id,'local','DEV',E'make\n  all','exited',2,now()-interval '3 hours',now() FROM projects WHERE name='alpha'")
     plan("Audit the server", [{"action": "audit"}, "Audit done: DEPLOY_TOKEN is 120 days old; rotate it in Settings."])
     audit = ask("Audit the server")
     print("--- Audit transcript ---\nOwner: Audit the server\nDevOps:\n" + audit["answer"] + "\n---", flush=True)
@@ -286,6 +288,7 @@ def exercise(h, root):
     assert 'p1 "alpha": you (' in receipt and "Worktree sizes" not in receipt
     assert re.search(r'- m\d "box2" \(tailscale, linux\): snapshots test box, idle, census today, no project attached',
                      receipt), receipt
+    assert '- 3 h ago "local" (DEV, "alpha") ran "make all" on "box2": exit 2' in receipt, receipt
     assert '"The verify check failed: make test exited 2"' in receipt
     seen = [json.dumps(api("ops?conversation_id=" + audit["conversation_id"])), calls_file.read_text(),
             sql("SELECT coalesce(string_agg(coalesce(answer,'')||coalesce(progress,''),''),'') FROM runs")]
