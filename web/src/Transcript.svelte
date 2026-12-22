@@ -46,6 +46,7 @@
   let review = $state.raw<Run>()
   let handoff = $state.raw<Run>()
   let launching = $state.raw<Run>()
+  let arrived = $state(false)
   // Turns seen at work in this view. When such a turn's reply lands with a
   // proposal, the launch form opens by itself, unless the person is in the
   // middle of typing or another dialog is up: then the card on the reply waits.
@@ -56,7 +57,10 @@
     if (!last?.launch || active(last.status) || !watched.delete(last.id)) return
     const field = document.activeElement
     const typing = (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && !!field.value.trim()
-    if (openProposal(ws.runs) === last && !typing && !document.querySelector('dialog[open]')) launching = last
+    if (openProposal(ws.runs) === last && !typing && !document.querySelector('dialog[open]')) {
+      arrived = true
+      launching = last
+    }
   })
   let scroll: HTMLDivElement
   let height = $state(0)
@@ -325,7 +329,7 @@
             </div>
           {/if}
           {#if run.records?.length}<RecordReceipts writes={run.records}/>{/if}
-          {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => launching = run}/>{/if}
+          {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
             <button class="link small" disabled={!canRestore} onclick={() => restore(run.prompt)}><CornerDownLeft size={13}/> Use as draft</button>
           {/if}
@@ -377,7 +381,7 @@
 {/if}
 {#if launching?.launch}
   {#key launching.id}
-    <LaunchForm proposal={{ run: launching.id, value: launching.launch }} close={() => launching = undefined}/>
+    <LaunchForm {arrived} proposal={{ run: launching.id, value: launching.launch }} close={() => launching = undefined}/>
   {/key}
 {/if}
 

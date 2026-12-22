@@ -10,6 +10,13 @@ CREATE TABLE launch_proposals (
 );
 CREATE INDEX launch_proposal_result ON launch_proposals(launched_run) WHERE launched_run IS NOT NULL;
 
+-- The "Launch form now" line a turn's prompt carried. A turn that resumes a
+-- native session is told again only when the line changed.
+CREATE TABLE launch_lines (
+    run_id uuid PRIMARY KEY REFERENCES runs ON DELETE CASCADE,
+    digest text NOT NULL
+);
+
 -- What a chat shows on the turn that proposed: the proposal, the run the
 -- person started from it, and whether a later turn of the chat proposed again.
 CREATE FUNCTION launch_proposal_item(turn uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$

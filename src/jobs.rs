@@ -490,11 +490,9 @@ async fn context(
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
         // The launch form: how to open it is read once, like the message
-        // format; what this turn can open is one line of its delta.
+        // format. What this turn can open follows below, once the session
+        // it resumes is known.
         instructions += &crate::launch::guidance();
-        if a.proposing() {
-            dynamic += &crate::launch::now(app, a.id).await?;
-        }
     }
     if let Some(feature) = &a.feature_context {
         for text in [&mut instructions, &mut fingerprint] {
@@ -518,6 +516,9 @@ async fn context(
         &skills,
     )
     .await?;
+    if a.proposing() && a.messaging(plan.is_some()) {
+        dynamic += &crate::launch::now(app, a.id, history.session).await?;
+    }
     if history.session.is_none()
         && matches!(a.role.as_str(), "REV" | "PLN")
         && !history.text.is_empty()

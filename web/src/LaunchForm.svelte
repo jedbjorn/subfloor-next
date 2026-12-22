@@ -24,13 +24,15 @@
   import { carried, launchKinds, otherSwitches, proposed, summary, switchFields, type LaunchKind, type LaunchProposal, type LaunchSwitch } from './launchOptions'
 
   let { close, kind: asked = 'sprint', conversation, initialScope = '', initialCriteria, featureId, initialLead, submitted, fromPlan = false,
-    initialDrive, initialReviewer, initialPlanner, resume, proposal }: {
+    initialDrive, initialReviewer, initialPlanner, resume, proposal, arrived = false }: {
     close: () => void; kind?: LaunchKind; conversation?: string; submitted?: () => void
     initialScope?: string; initialCriteria?: string; featureId?: string | null; fromPlan?: boolean
     initialLead?: Selection; initialReviewer?: Selection; initialPlanner?: Selection; initialDrive?: boolean
     resume?: LaunchDraft
     /** The turn that proposed and what the host kept of it. */
     proposal?: { run: string; value: LaunchProposal }
+    /** Opened by the reply landing, not by the person. */
+    arrived?: boolean
   } = $props()
   // Keep the preview and the submitted revisions together across live refreshes.
   const project = untrack(() => ws.project!)
@@ -179,8 +181,10 @@
   let limit = $derived(review ? stepLimit(ws.data!.timeout_seconds) : timeLimit(ws.data!.timeout_seconds) + ' limit' + (wake ? ' per run' : ''))
   // Focus goes to Start when a role filled the form in and nothing is missing: read, glance, Enter.
   const ready = untrack(() => !!from && !resume && !disabled)
-  // A reply can arrive mid-keystroke. Enter does nothing until the form has been on screen a moment.
+  // A reply can land mid-keystroke or mid-click. A form that opened by
+  // itself starts nothing until it has been on screen long enough to be seen.
   const opened = performance.now()
+  const settled = () => !untrack(() => arrived) || performance.now() - opened >= 500
 
   function dismiss() { if (!busy) close() }
   function finish() {
@@ -216,7 +220,7 @@
     }
   }
   async function submit() {
-    if (disabled) return
+    if (disabled || !settled()) return
     busy = true
     error = ''
     try {
@@ -244,17 +248,16 @@
   </div>
 {/snippet}
 
+<svelte:window onkeydown={e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !pending) { e.preventDefault(); void submit() }
+}}/>
+
 <div class="launch">
 <Dialog title={launchKinds[v.kind].start} close={dismiss}>
   {#snippet actions()}
     {#if from}<span class="from small dim">Filled in by <RoleCode code={role}/></span>{/if}
   {/snippet}
-  <form id="launch-form" class="fields" inert={busy} onsubmit={e => { e.preventDefault(); if (!pending) void submit() }}
-    onkeydowncapture={e => {
-      if (e.key !== 'Enter') return
-      if (performance.now() - opened < 500) e.preventDefault()
-      else if ((e.ctrlKey || e.metaKey) && !pending) { e.preventDefault(); void submit() }
-    }}>
+  <form id="launch-form" class="fields" inert={busy} onsubmit={e => { e.preventDefault(); if (!pending) void submit() }}>
     <div class="head">
       {#if choices.length > 1 && !pending}
         <Segmented fill label="Kind of work" value={v.kind} onchange={setKind}

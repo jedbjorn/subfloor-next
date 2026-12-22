@@ -88,9 +88,18 @@ def exercise(h, project, fresh):
     again = turn("DEV", "LAUNCH_FORM say Still a small change.", cid=dev["conversation_id"])
     assert again["context_stats"]["resumed"], again["context_stats"]
     said = prompts()[-1]
-    assert said["resumed"] and GUIDE not in said["prompt"] and NOW in said["prompt"]
+    # Nothing changed, so the resumed session is not told again what it can open.
+    assert said["resumed"] and GUIDE not in said["prompt"] and NOW not in said["prompt"]
     assert "launch" not in again and chat(dev["conversation_id"])[0]["launch"]["replaced"] is False
-    print("✓ A chat keeps its native session across turns; the form's format is read once", flush=True)
+    api(path + "/features", {"title": "Print invoices", "status": "near_term", "criteria": "A PDF opens."})
+    turn("DEV", "LAUNCH_FORM say One more feature now.", cid=dev["conversation_id"])
+    said = prompts()[-1]
+    assert said["resumed"] and GUIDE not in said["prompt"]
+    assert NOW in said["prompt"] and "#4 Print invoices" in said["prompt"], said["prompt"][-400:]
+    turn("DEV", "LAUNCH_FORM say Same again.", cid=dev["conversation_id"])
+    assert NOW not in prompts()[-1]["prompt"]
+    print("✓ A chat keeps its native session; the format is read once and the options again only when they change",
+          flush=True)
 
     # ---- Invalid values are dropped or corrected, each with a note.
     messy = turn("DEV", "LAUNCH_FORM say Here it is.\n" + opening({
@@ -106,7 +115,7 @@ def exercise(h, project, fresh):
         "Live drive is not set up on this dev target. Left off.", "GitHub is not connected, so nothing merges.",
         "“turbo” is not a launch option."], kept["notes"]
     # The later proposal replaced the earlier, unanswered one.
-    first, _, last = chat(dev["conversation_id"])
+    first, *_, last = chat(dev["conversation_id"])
     assert first["launch"]["replaced"] is True and last["launch"]["replaced"] is False
     assert "replaced" in start(first, status=409)["error"]
     closed = turn("DEV", opening({"kind": "mini-sprint", "request": "Recheck old rates.", "feature": "#2"}))

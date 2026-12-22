@@ -147,8 +147,32 @@ pub(crate) fn guidance() -> String {
 }
 
 /// What this turn can open: the kinds, the switches, the person's sprint
-/// default and the open features. Empty when the role can open nothing.
-pub(crate) async fn now(app: &App, run: Uuid) -> anyhow::Result<String> {
+/// default and the open features. Empty when the role can open nothing, and
+/// when the native session this turn resumes was last told the same.
+pub(crate) async fn now(app: &App, run: Uuid, session: Option<Uuid>) -> anyhow::Result<String> {
+    let line = line(app, run).await?;
+    if line.is_empty() {
+        return Ok(line);
+    }
+    // One row for each turn that was told. A resumed session reads the line
+    // again only when it changed, so a long chat does not repeat it.
+    let told = sqlx::query_scalar::<_, bool>(
+        "INSERT INTO launch_lines(run_id,digest) SELECT $1,md5($3)
+         WHERE $2::uuid IS NULL OR md5($3) IS DISTINCT FROM (
+             SELECT l.digest FROM launch_lines l JOIN runs r ON r.id=l.run_id
+             WHERE r.session_id=$2 AND r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
+             ORDER BY r.created_at DESC,r.id DESC LIMIT 1)
+         ON CONFLICT (run_id) DO UPDATE SET digest=EXCLUDED.digest RETURNING true",
+    )
+    .bind(run)
+    .bind(session)
+    .bind(&line)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(if told.is_some() { line } else { String::new() })
+}
+
+async fn line(app: &App, run: Uuid) -> anyhow::Result<String> {
     let Some(facts) = Facts::load(&app.db, run).await? else {
         return Ok(String::new());
     };

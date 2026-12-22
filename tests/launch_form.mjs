@@ -53,9 +53,19 @@ export async function launchForm(page, url, data, shot) {
   // ---- Quick fix. The reply lands and the form is there, filled in, Start in focus.
   await page.setViewportSize({ width: 1366, height: 850 })
   await open(chats.quick)
+  // The moment the form appears, a stray Enter or click lands on Start. It must start nothing.
+  await page.evaluate(() => new MutationObserver((_, watch) => {
+    const start = document.querySelector('dialog[open] button[type=submit]')
+    if (!start) return
+    watch.disconnect()
+    start.click()
+    start.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    window.strayStart = true
+  }).observe(document.body, { childList: true, subtree: true }))
   await tell(say.quick)
   const quick = form('Start quick fix')
   await quick.waitFor()
+  await page.waitForFunction(() => window.strayStart)
   assert.equal(await quick.getByLabel('Scope').inputValue(), 'Make add return the sum of both amounts in calculator.py.')
   assert.equal(await quick.locator('.summary').innerText(), 'DEV builds it, in this chat.')
   assert.match(await quick.locator('.from').innerText(), /Filled in by\s*DEV/)
@@ -86,7 +96,6 @@ export async function launchForm(page, url, data, shot) {
   // What the form shows is what starts: an edit made here is the request.
   await quick.getByLabel('Scope').fill('Make add return the sum.')
   await quick.getByRole('button', { name: 'Start quick fix' }).focus()
-  await page.waitForTimeout(550)
   await page.keyboard.press('Enter')
   await quick.waitFor({ state: 'hidden' })
   await started.waitFor()
@@ -168,6 +177,7 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await sprint.locator('.granted').count(), 0)
   assert.equal(await sprint.locator('.summary').innerText(),
     'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in this chat.')
+  await page.waitForTimeout(550)
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor({ state: 'hidden' })
   // A started sprint shows on the board.
