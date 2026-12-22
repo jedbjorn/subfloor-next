@@ -553,7 +553,8 @@ if readonly:
         path = home / "split-reply"
         answer = path.read_text() if path.exists() else "Keep this stream together."
     elif "repeat context" in request:
-        answer = prompt
+        # A full 256 KiB handoff is too long for one reply: fold the filler.
+        answer = re.sub("é{2,}", "é…", prompt)
     elif "Plan a calculator correction" in request:
         answer = "Correct addition in calculator.py. Cover positive inputs with a regression test."
 elif request.startswith("Show the calculator fix in a deck and a short demo"):

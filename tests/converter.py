@@ -30,8 +30,8 @@ def check(host, project, other):
     chosen = {"converter_profile": "deck", "converter_direct": True, "converter_style": "bauhaus"}
     call("preferences", chosen)
     # An older client still sends history_kib; it is ignored without an error.
-    legacy = {"profile": "Reading", "style": "Sepia", "theme": "Light", "history_kib": 64}
-    call("preferences", legacy)
+    legacy = {"profile": "Reading", "style": "Sepia", "theme": "Light"}
+    call("preferences", {**legacy, "history_kib": 64})
     call("preferences", {"profile": "Reading", "style": "Sepia"})
     call("preferences", {"converter_style": "riviera"}, remote=member)
     assert preferences(member) == {**defaults, "converter_style": "riviera"}
