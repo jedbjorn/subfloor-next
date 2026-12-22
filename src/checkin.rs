@@ -116,6 +116,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if !refusals.is_empty() {
         result["refusals"] = json!(refusals);
     }
+    // Decisions a shell submitted that wait for this person's tap.
+    let decisions = crate::decisions::waiting_on(&app.db, &login).await?;
+    if !decisions.is_empty() {
+        result["decisions"] = json!(decisions);
+    }
     // Threads where roles went back and forth until waking stopped.
     let messages = crate::messages::waiting_on(&app.db, &login).await?;
     if messages.as_array().is_some_and(|m| !m.is_empty()) {

@@ -3,7 +3,7 @@
 //! receipted on the turn inside the same transaction.
 use super::{Grant, number, read::member, refusal};
 use crate::{
-    api,
+    api, decisions,
     planning::{self, Document, Feature, Flag, Saved},
     vault::scrub,
 };
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 type Tx = Transaction<'static, Postgres>;
 
-const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, supersedes).";
+const FIELDS: &str = "Send action and only the fields it uses: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision, body), record_decision (body, words, supersedes).";
 const SECRET: &str = "A vault value appears in this text. Keep secrets out of project records.";
 
 #[derive(Deserialize)]
@@ -32,6 +32,7 @@ struct Args {
     criteria: Option<String>,
     document_kind: Option<String>,
     revision: Option<Value>,
+    words: Option<String>,
     supersedes: Option<Value>,
 }
 
@@ -43,6 +44,7 @@ impl Args {
             &self.note,
             &self.summary,
             &self.criteria,
+            &self.words,
         ]
         .into_iter()
         .flatten()
@@ -137,14 +139,6 @@ enum Stop {
 }
 use Stop::Refused;
 
-impl Stop {
-    fn text(self) -> String {
-        match self {
-            Refused(text) | Stop::Same(text) => text,
-        }
-    }
-}
-
 impl From<crate::ApiError> for Stop {
     fn from(e: crate::ApiError) -> Self {
         Refused(refusal(&e))
@@ -162,18 +156,23 @@ fn said(r: &Receipt, label: &str, number: Option<i32>, title: &str) -> String {
         "created" => "Added",
         "saved" => "Saved",
         "revised" => "Revised",
-        "published" => "Published",
+        "noted" => "Noted",
+        "same" => "Already on record as",
+        "asked" => "Asked about",
         _ => "Proposed",
     };
     let number = number.map_or_else(|| "(number unavailable)".to_owned(), |n| format!("#{n}"));
     let mut out = format!("{verb} {label} {number} · {title}");
-    if !r.detail.is_empty() && r.action == "moved" {
+    if !r.detail.is_empty() && matches!(r.action, "moved" | "noted") {
         out.push_str(&format!(" ({})", r.detail));
     }
-    out.push_str(". It shows on this turn.");
-    if r.action == "proposed" {
-        out.push_str(" It is not a project rule until an admin accepts it.");
-    }
+    out.push_str(match r.action {
+        "noted" => ". The person can undo it on this turn.",
+        "asked" => ". It waits for the person's tap on this turn and is no project rule until then. If they want other words, submit those with supersedes and this number.",
+        "same" => ". Nothing was added. If the person changed it, submit the change with supersedes and this number.",
+        "proposed" => ". It shows on this turn. It is not a project rule until an admin accepts it.",
+        _ => ". It shows on this turn.",
+    });
     out
 }
 
@@ -531,42 +530,54 @@ async fn save_document(g: &Grant, tx: &mut Tx, a: &Args) -> Step {
     }
 }
 
-/// Decisions follow the app's rule for the run's owner: an admin publishes,
-/// a member proposes.
+const HINT: &str = "Not noted: it does not look like something lasting the person settled. It is kept, so it counts if they say it again.";
+
+/// Submit a decision. `decisions` checks the person's words, has it scored
+/// and says what became of it.
 async fn decide(g: &Grant, a: &Args) -> Result<String, String> {
-    let body = need(&a.body, "the decision and its reason as body")?;
-    let mut tx = g
-        .app
-        .db
-        .begin()
-        .await
-        .map_err(|e| refusal(&crate::ApiError::from(e)))?;
-    let supersedes = match number(a.supersedes.as_ref())? {
-        Some(n) => Some(find(g, &mut tx, "decision", n).await.map_err(Stop::text)?),
-        None => None,
+    let submission = decisions::Submission {
+        project: g.project,
+        login: &g.login,
+        run: g.run,
+        // Checked before anything is sent out to be scored.
+        body: api::text(need(&a.body, "the decision and its reason as body")?, 4096)
+            .map_err(|e| refusal(&e))?,
+        words: a
+            .words
+            .as_deref()
+            .map(str::trim)
+            .filter(|words| !words.is_empty()),
+        supersedes: number(a.supersedes.as_ref())?,
     };
-    let (id, published) = api::decide_in(
-        &mut tx,
-        g.project,
-        &g.login,
-        api::Decision {
-            body: body.to_owned(),
-            supersedes,
-        },
-    )
-    .await
-    .map_err(|e| refusal(&e))?;
+    let prepared = decisions::prepare(&g.app, &submission).await?;
+    let failed = |e: crate::ApiError| refusal(&e);
+    let mut tx = g.app.db.begin().await.map_err(|e| failed(e.into()))?;
+    let settled = decisions::settle(&mut tx, &submission, prepared)
+        .await
+        .map_err(failed)?;
+    let (item, action, detail) = match settled {
+        decisions::Settled::Noted(id, replaced) => (
+            id,
+            "noted",
+            replaced.map_or_else(String::new, |n| format!("replaces #{n}")),
+        ),
+        decisions::Settled::Asked(id) => (id, "asked", String::new()),
+        decisions::Settled::Proposed(id) => (id, "proposed", String::new()),
+        decisions::Settled::Same(id) => (id, "same", String::new()),
+        decisions::Settled::Hint => {
+            tx.commit().await.map_err(|e| failed(e.into()))?;
+            return Ok(HINT.to_owned());
+        }
+    };
     let receipt = Receipt {
         kind: "decision",
-        item: id,
-        action: if published { "published" } else { "proposed" },
-        detail: String::new(),
+        item,
+        action,
+        detail,
     };
-    let (number, title, label) = record(g, &mut tx, &receipt)
+    let (number, title, label) = record(g, &mut tx, &receipt).await.map_err(failed)?;
+    let _ = api::decision_receipt(&g.app, tx, item)
         .await
-        .map_err(|e| refusal(&e))?;
-    let _ = api::decision_receipt(&g.app, tx, id)
-        .await
-        .map_err(|e| refusal(&e))?;
+        .map_err(failed)?;
     Ok(said(&receipt, &label, number, &title))
 }

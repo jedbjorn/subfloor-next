@@ -46,7 +46,7 @@ VALUES = [STASH, CLOUD, CLOUD_NEW, OPENAI, OPENAI_NEW, COMPAT, PROJECT, GITHUB,
           IMPORT_BUILTIN, IMPORT_COMPAT, IMPORT_KEPT, BRAVE, BRAVE_BAD, TAVILY, TAVILY_BAD,
           SEARCH_OLLAMA, *REDACTION]
 KINDS = {"openai", "anthropic", "deepseek", "ollama-cloud", "openai-compatible",
-         "github", "brave", "tavily", "cloudflare", "custom"}
+         "github", "brave", "tavily", "typesafe", "cloudflare", "custom"}
 NEEDS_KEY = "Add this client's key in the Vault first."
 KEY_MISSING = "Research is paused until the chosen client's key is back in the Vault."
 KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."

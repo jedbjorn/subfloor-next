@@ -281,6 +281,20 @@ pub(crate) static PROVIDERS: &[Provider] = &[
             rejects: &[],
         }),
     },
+    // Jev, the model that scores submitted decisions (src/decisions/jev.rs).
+    Provider {
+        kind: "typesafe",
+        label: "TypeSafe (Jev)",
+        scope: Scope::Global,
+        integrated: true,
+        revealable: false,
+        rule: Rule::Token,
+        consumer: Some("decisions"),
+        ai: None,
+        // Lists model names: authenticated, and no text is sent.
+        probe: Some("https://api.typesafe.ai/v1/models"),
+        search: None,
+    },
     Provider {
         kind: "cloudflare",
         label: "Cloudflare",
@@ -408,7 +422,7 @@ mod tests {
 
     #[test]
     fn table_matches_the_rulings() {
-        // Kept in step with the CHECK constraints in migrations 0055 and 0056.
+        // Kept in step with the CHECK constraints in migrations 0055, 0056 and 0090.
         let kinds: Vec<_> = PROVIDERS.iter().map(|p| p.kind).collect();
         assert_eq!(
             kinds,
@@ -421,18 +435,21 @@ mod tests {
                 "github",
                 "brave",
                 "tavily",
+                "typesafe",
                 "cloudflare",
                 "custom"
             ]
         );
         let sql = include_str!("../../migrations/0055_vault.sql");
         let research = include_str!("../../migrations/0056_research.sql");
+        let latest = include_str!("../../migrations/0090_decision_submissions.sql");
         for kind in &kinds {
-            assert!(
-                sql.contains(&format!("'{kind}'")) || research.contains(&format!("'{kind}'")),
-                "{kind}"
-            );
+            assert!(latest.contains(&format!("'{kind}'")), "{kind}");
         }
+        // Integrated, global only, never an OpenCode provider or a search client.
+        let jev = find("typesafe").unwrap();
+        assert!(jev.scope.allows(false) && !jev.scope.allows(true));
+        assert!(jev.ai.is_none() && jev.search.is_none() && jev.consumer == Some("decisions"));
         for p in PROVIDERS {
             // Revealable exactly for kinds with no in-app consumer.
             assert_eq!(p.revealable, matches!(p.kind, "custom" | "cloudflare"));

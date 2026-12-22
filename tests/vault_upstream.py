@@ -54,6 +54,6 @@ def route(env, origin, closed=()):
     """Point every built-in upstream at `origin` (kinds in `closed` at a dead
     port) for the daemon, so no probe ever leaves loopback."""
     dead = closed_origin()
-    for kind in ("openai", "anthropic", "deepseek", "ollama-cloud", "github", "cloudflare", "brave", "tavily"):
+    for kind in ("openai", "anthropic", "deepseek", "ollama-cloud", "github", "cloudflare", "brave", "tavily", "typesafe"):
         var = "SF_VAULT_UPSTREAM_" + kind.upper().replace("-", "_")
         env[var] = dead if kind in closed else origin

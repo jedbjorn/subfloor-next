@@ -13,6 +13,8 @@
   import { clicked } from './selection'
   import { rulingText } from './planning'
   import Dialog from './Dialog.svelte'
+  import DecisionActions from './DecisionActions.svelte'
+  import { decisionDetails } from './records'
   import Markdown from './Markdown.svelte'
 
   let admin = $derived(ws.project!.role === 'admin')
@@ -22,13 +24,15 @@
   let items = $derived(ws.data!.decisions.filter(item =>
     (!status || (status === 'imported' ? item.imported : item.status === status)) && matchesItem(query, item,
       reference(item, 'Decision'), item.body, item.author, item.status, item.previous?.title)))
-  // A decision sits with the stream of the features that link it: one stream, several, or none.
+  // A decision sits with the stream it was filed under, else with those of the features that
+  // link it: one stream, several, or none.
   // Inside a group the newest is first, as the server lists them.
   let streamsOf = $derived.by(() => {
     const found = new Map<string, Set<string>>()
     for (const f of ws.plan.features) if (f.stream_id) for (const id of f.decisions) {
       found.set(id, (found.get(id) ?? new Set()).add(f.stream_id))
     }
+    for (const d of ws.data!.decisions) if (d.stream_id) found.set(d.id, new Set([d.stream_id]))
     return found
   })
   let groups = $derived(groupByStream(items, ws.plan.streams, item => streamsOf.get(item.id)))
@@ -77,6 +81,37 @@
       confirming = false
     } finally { busy = false }
   }
+  // What shells submitted here for you: how much was noted without asking, and what you undid.
+  type Undone = { id: string; number: number; title: string; body: string; undone_at: string }
+  type Tally = { noted: number; submitted: number; undone: number; by_hand: number; undone_decisions: Undone[] }
+  let tally = $state.raw<Tally>()
+  $effect(() => {
+    ws.receivedAt
+    const controller = new AbortController()
+    api<Tally>('/projects/' + ws.project!.id + '/decisions/record', undefined, controller.signal)
+      .then(result => tally = result).catch(() => {})
+    return () => controller.abort()
+  })
+  let undone = $derived((tally?.undone_decisions ?? []).filter(d => matchesItem(query, d, reference(d, 'Decision'), d.body)))
+  let filing = $state<Decision>()
+  let stream = $state('')
+  function move(item: Decision) {
+    filing = item
+    stream = item.stream_id ?? ''
+    error = ''
+  }
+  async function saveStream(e: SubmitEvent) {
+    e.preventDefault()
+    if (busy || !filing) return
+    busy = true
+    try {
+      await api('/decisions/' + filing.id + '/stream', { stream_id: stream || null })
+      filing = undefined
+      void ws.refresh()
+    } catch (e) {
+      error = message(e)
+    } finally { busy = false }
+  }
   let modal = $state(false)
   let prior = $state<Decision>()
   let accepting = $state<Decision>()
@@ -116,6 +151,7 @@
       <option value="active">Active</option>
       <option value="proposed">Proposed</option>
       {#if hasImported || status === 'imported'}<option value="imported">Imported from v1</option>{/if}
+      {#if tally?.undone || status === 'undone'}<option value="undone">Undone</option>{/if}
     </select>
   {/snippet}
   {#snippet actions()}
@@ -124,7 +160,10 @@
   <p class="page-note">
     {ws.project!.name} · {admin ? 'Your decisions take effect immediately.' : 'An admin must accept your proposals.'}
   </p>
-  {#if error && !modal}<p class="alert" role="alert">{error}</p>{/if}
+  {#if tally?.submitted}
+    <p class="small dim tally">Noted without asking: {tally.noted} of {tally.submitted}{tally.undone ? ' · ' + tally.undone + ' undone' : ''}{tally.by_hand ? ' · ' + tally.by_hand + ' added by hand' : ''}</p>
+  {/if}
+  {#if error && !modal && !filing}<p class="alert" role="alert">{error}</p>{/if}
   {#if done}<p class="good" role="status">{done}</p>{/if}
   {#if pickable.length > 1}
     <Card class="bulk row wrap">
@@ -138,6 +177,16 @@
         <Button variant="primary" size="sm" disabled={busy} onclick={() => confirming = true}><Check size={14}/> Accept {chosen.length}</Button>
       {/if}
     </Card>
+  {/if}
+  {#if status === 'undone'}
+    {#each undone as item (item.id)}
+      <Card as="article" pad>
+        <div class="row wrap meta"><span>Undone</span><time title={timestamp(item.undone_at, true)}>{timestamp(item.undone_at)}</time></div>
+        <h3>{reference(item, 'Decision')}</h3>
+        {const text = $derived(rulingText(item))}
+        {#if text}<Markdown {text}/>{/if}
+      </Card>
+    {/each}
   {/if}
   {#each groups as group (group.key)}
     <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
@@ -153,10 +202,15 @@
             <Status state={item.status === 'active' ? 'done' : 'waiting'} label={item.status === 'active' ? 'Active' : 'Proposed'} size="dense" written/>
             <span class="truncate">{item.author}</span>
             <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
+            {#if item.submission?.can_undo}<span>Noted for you</span>{/if}
             <span class="grow"></span>
+            {#if admin && ws.plan.streams.length}<button class="link" aria-label={'Move Decision #' + item.number} onclick={() => move(item)}>Move</button>{/if}
+            {#if admin && item.submission && (item.submission.can_undo || item.submission.waiting)}
+              <DecisionActions id={item.id} name={'Decision #' + item.number} decision={item.submission}/>
+            {/if}
             {#if item.status === 'active'}
               <button class="link" onclick={() => edit(item)}>{admin ? 'Supersede' : 'Propose replacement'}</button>
-            {:else if admin}
+            {:else if admin && !item.submission?.waiting}
               <Button size="sm" onclick={() => edit(ws.data!.decisions.find(d => d.id === item.supersedes), item)}><Check size={14}/> Accept</Button>
             {/if}
           </div>
@@ -167,11 +221,18 @@
           {/if}
           {const text = $derived(rulingText(item))}
           {#if text}<Markdown {text}/>{/if}
+          {#if item.submission}
+            <details class="small dim">
+              <summary>Details</summary>
+              {#if item.submission.words}<p>You said: “{item.submission.words}”</p>{/if}
+              <p>{decisionDetails(item.submission)}</p>
+            </details>
+          {/if}
         </Card>
       {/each}
     </div>
   {:else}
-    {#if query.trim() || status}
+    {#if status === 'undone' && undone.length}{:else if query.trim() || status}
       <p class="empty" role="status">No matching decisions.</p>
     {:else}
       <div class="empty">
@@ -192,6 +253,24 @@
         <Button variant="primary" disabled={busy} onclick={acceptChosen}>Accept {chosen.length}</Button>
       </div>
     </div>
+  </Dialog>
+{/if}
+
+{#if filing}
+  <Dialog title={'Move Decision #' + filing.number} close={() => filing = undefined}>
+    <form class="fields" onsubmit={saveStream}>
+      <Field label="Stream">
+        <select data-focus bind:value={stream}>
+          <option value="">None</option>
+          {#each [...ws.plan.streams].sort((a, b) => a.number - b.number) as s (s.id)}<option value={s.id}>{streamLabel(s)}</option>{/each}
+        </select>
+      </Field>
+      {#if error}<p class="alert" role="alert">{error}</p>{/if}
+      <div class="actions">
+        <Button type="button" onclick={() => filing = undefined}>Cancel</Button>
+        <Button variant="primary" type="submit" disabled={busy || stream === (filing.stream_id ?? '')}>Move</Button>
+      </div>
+    </form>
   </Dialog>
 {/if}
 
@@ -237,5 +316,9 @@
   /* The bar of a bulk selection rides above the list as it scrolls: raised, like anything that floats. */
   :global(.surface.bulk) { position: sticky; top: calc(-1 * var(--section-gap)); z-index: 2; margin-bottom: 12px; padding: 8px 14px; gap: 12px; font-size: 13px; background: var(--raised) }
   .meta { color: var(--dim); font-size: 12px; gap: 12px }
+  .tally { margin: -6px 0 12px; font-variant-numeric: tabular-nums }
+  details { margin-top: 8px }
+  summary { cursor: pointer; width: fit-content }
+  details p { margin-top: 4px; overflow-wrap: anywhere }
   .original { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
 </style>

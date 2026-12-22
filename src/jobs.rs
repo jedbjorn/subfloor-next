@@ -290,7 +290,8 @@ pub(crate) const DECISIONS: &str =
     "SELECT d.id,n.number,decision_title(d.body),d.body FROM decisions d
         JOIN decision_numbers n ON n.decision_id=d.id
         WHERE d.project_id=$1 AND d.status='active'
-        ORDER BY EXISTS(SELECT FROM feature_decisions WHERE feature_id=$3 AND decision_id=d.id) DESC, ts_rank(to_tsvector('english',body),
+        ORDER BY EXISTS(SELECT FROM feature_decisions WHERE feature_id=$3 AND decision_id=d.id) DESC,
+            coalesce(d.stream_id=(SELECT stream_id FROM features WHERE id=$3),false) DESC, ts_rank(to_tsvector('english',body),
             replace(plainto_tsquery('english',left($2,1000))::text,' & ',' | ')::tsquery)
             DESC,created_at DESC,d.id LIMIT 20";
 

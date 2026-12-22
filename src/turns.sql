@@ -101,7 +101,9 @@ SELECT CASE WHEN mixed_helpers IS NULL THEN to_jsonb(page)-'mixed_helpers' ELSE 
 ),'records',(
  -- What this turn's agent wrote to the project's records (`records`).
  SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'id',w.item_id,'action',w.action,
-          'number',w.number,'title',w.title,'detail',w.detail,'role',w.role) ORDER BY w.id)
+          'number',w.number,'title',w.title,'detail',w.detail,'role',w.role)
+          ||jsonb_strip_nulls(jsonb_build_object('decision',
+              CASE WHEN w.kind='decision' AND w.action<>'same' THEN decision_submission_item(w.item_id,$3) END)) ORDER BY w.id)
  FROM run_record_writes w WHERE $4 IS NULL AND w.run_id=page.id AND w.project_id=$2
 ),'role_messages',CASE WHEN $4 IS NULL THEN role_message_items(page.id,$3) END
  -- What the role proposed to start in this turn (`launch`).

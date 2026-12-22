@@ -794,7 +794,7 @@ fn presented(h: &HeaderMap, auth: Auth) -> Option<&str> {
 }
 
 /// The real key in the provider's auth header, marked sensitive.
-pub(super) fn credential(auth: Auth, key: &str) -> Option<(HeaderName, HeaderValue)> {
+pub(crate) fn credential(auth: Auth, key: &str) -> Option<(HeaderName, HeaderValue)> {
     let (name, text) = match auth {
         Auth::Bearer => (
             header::AUTHORIZATION,

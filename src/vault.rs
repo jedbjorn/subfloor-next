@@ -426,7 +426,7 @@ impl Vault {
     /// rotated or deleted meanwhile. `test` also records an audit event.
     /// `base_url` is the one the check used: a base URL edit meanwhile clears
     /// the result, and a late check must not restore one.
-    pub(super) async fn record_check(
+    pub(crate) async fn record_check(
         &self,
         id: Uuid,
         version: i32,

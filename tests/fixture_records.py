@@ -81,7 +81,7 @@ def lead(session, turn, request, prompt):
     text = change(action="save_document", number=int(doc), revision=1, body="RUNBOOK_BODY second")
     assert text.startswith(f"Revised Doc #{doc} · Runbook"), text
     first = change(action="record_decision", body="Admin records rule\n\nBecause it is safer.", call_id="once")
-    assert re.match(r"Published Decision #\d+ · Admin records rule\.", first), first
+    assert re.match(r"Asked about Decision #\d+ · Admin records rule\. It waits for the person's tap", first), first
     # A replayed call id gets its first answer and writes nothing.
     assert change(action="record_decision", body="Another rule", call_id="once") == first
     return " Records done."

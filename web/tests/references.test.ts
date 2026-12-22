@@ -30,6 +30,7 @@ test('numbers have exact search semantics, including lookalikes and markup in th
 test('plain headings are shown once and inline Markdown remains available in a decision body', () => {
   const plain = { body: 'Save the last view.', title: 'Save the last view.' } as Decision
   assert.equal(rulingText(plain), '')
+  assert.equal(rulingText({ ...plain, body: plain.title + '\n\nIt saves a click.' }), 'It saves a click.')
   assert.equal(rulingText({ ...plain, body: '# Save the last view.\n\nUse **local** storage.' }).trim(), 'Use **local** storage.')
   const link = '[Saved view](https://example.test/)'
   assert.equal(rulingText({ ...plain, body: link, title: link }), link)
