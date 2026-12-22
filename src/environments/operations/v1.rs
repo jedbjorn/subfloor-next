@@ -137,7 +137,7 @@ fn git(dir: &Path) -> tokio::process::Command {
     cmd
 }
 
-async fn query(dir: &Path, args: &[&str], limit: usize) -> Option<String> {
+pub(super) async fn query(dir: &Path, args: &[&str], limit: usize) -> Option<String> {
     let mut cmd = git(dir);
     cmd.args(args);
     tokio::time::timeout(GIT_TIMEOUT, process::output(&mut cmd, limit))
@@ -358,6 +358,26 @@ pub(super) fn counts(bytes: &[u8]) -> String {
     .join(", ")
 }
 
+/// The exporter's "Changed to fit Next" list, as a count. Empty when none.
+pub(super) fn changed(bytes: &[u8]) -> String {
+    let data: Value = serde_json::from_slice(bytes).unwrap_or_default();
+    let list = data["conversions"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() {
+        return String::new();
+    }
+    let records = list
+        .iter()
+        .map(|c| (c["kind"].to_string(), c["id"].to_string()))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    format!(
+        " Changed to fit Next: {} {} in {records} {}; content is kept and the import preview lists them.",
+        list.len(),
+        if list.len() == 1 { "change" } else { "changes" },
+        if records == 1 { "record" } else { "records" }
+    )
+}
+
 /// Likely secrets in an export: where and what kind, never the value.
 pub(super) fn scan(bytes: &[u8]) -> Vec<String> {
     let data: Value = serde_json::from_slice(bytes).unwrap_or_default();
@@ -528,7 +548,7 @@ async fn cancelled(app: &App, run: Uuid) -> bool {
 }
 
 impl Session<'_> {
-    async fn progress(&self, text: &str) {
+    pub(super) async fn progress(&self, text: &str) {
         let _ = sqlx::query(
             "UPDATE runs SET progress=$2 WHERE id=$1 AND status='running' AND NOT cancel_requested",
         )
@@ -540,7 +560,7 @@ impl Session<'_> {
     }
 
     /// Save a receipt for a step that changed nothing in the database.
-    async fn note(&mut self, receipt: &str) -> Api<()> {
+    pub(super) async fn note(&mut self, receipt: &str) -> Api<()> {
         let tx = self.begin(None).await?;
         self.commit(tx, receipt).await
     }
@@ -549,7 +569,7 @@ impl Session<'_> {
     pub(super) async fn server(
         &mut self,
         action: Action,
-        projects: Vec<(String, Known)>,
+        projects: &[(String, Known)],
     ) -> Result<Api<()>, Box<Action>> {
         let pick = |handle: &str| {
             projects
@@ -559,8 +579,8 @@ impl Session<'_> {
                 .ok_or_else(|| bad("Choose a project from the current server picture."))
         };
         Ok(match action {
-            Action::FindV1 { folder } => self.find_v1(&folder, &projects).await,
-            Action::AddProject { folder } => self.add_project(&folder, &projects).await.map(drop),
+            Action::FindV1 { folder } => self.find_v1(&folder, projects).await,
+            Action::AddProject { folder } => self.add_project(&folder, projects).await.map(drop),
             Action::ExportV1 { project } => match pick(&project) {
                 Ok(k) => self.export_v1(&k).await.map(drop),
                 Err(e) => Err(e),
@@ -584,7 +604,7 @@ impl Session<'_> {
                 Ok(k) => self.undo_import(&k).await,
                 Err(e) => Err(e),
             },
-            Action::OnboardV1 { folder } => self.onboard_v1(&folder, &projects).await,
+            Action::OnboardV1 { folder } => self.onboard_v1(&folder, projects).await,
             other => return Err(Box::new(other)),
         })
     }
@@ -675,9 +695,10 @@ impl Session<'_> {
             findings(&found)
         };
         self.note(&format!(
-            "Exported {}'s v1 knowledge: {}.\n{check}",
+            "Exported {}'s v1 knowledge: {}.{}\n{check}",
             json!(k.name),
-            counts(&bytes)
+            counts(&bytes),
+            changed(&bytes)
         ))
         .await?;
         Ok(found)
@@ -709,13 +730,22 @@ impl Session<'_> {
         }
         let run = process::execute(&mut cmd, &[], |out| process::capture(out, 65536));
         tokio::pin!(run);
-        let deadline = tokio::time::sleep(EXPORT_TIMEOUT);
+        // Ten minutes at most, and never past the request's own end.
+        let limit = self.deadline.map_or(EXPORT_TIMEOUT, |end| {
+            end.saturating_duration_since(tokio::time::Instant::now())
+                .min(EXPORT_TIMEOUT)
+        });
+        let deadline = tokio::time::sleep(limit);
         tokio::pin!(deadline);
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         let (status, _, err) = loop {
             tokio::select! {
                 result = &mut run => break result.map_err(|_| conflict("The v1 exporter couldn't start."))?,
-                _ = &mut deadline => return Err(conflict("The v1 export took longer than 10 minutes and was stopped.")),
+                _ = &mut deadline => return Err(conflict(if limit < EXPORT_TIMEOUT {
+                    "The v1 export reached this request's time limit and was stopped. Ask DevOps to export it again."
+                } else {
+                    "The v1 export took longer than 10 minutes and was stopped."
+                })),
                 _ = tick.tick() => {
                     if *self.stop.borrow() || cancelled(self.app, self.run).await {
                         return Err(conflict("Stopped the v1 export."));
@@ -884,8 +914,13 @@ fn no_export(k: &Known) -> crate::ApiError {
 fn imported(summary: &Value) -> String {
     let c = &summary["counts"];
     let n = |key: &str| c[key].as_u64().unwrap_or_default();
+    let changed = match n("changed") {
+        0 => String::new(),
+        1 => ", 1 record changed to fit Next".into(),
+        k => format!(", {k} records changed to fit Next"),
+    };
     format!(
-        "{} streams, {} features, {} documents, {} decisions, {} flags ({} open), {} tasks",
+        "{} streams, {} features, {} documents, {} decisions, {} flags ({} open), {} tasks{changed}",
         n("streams"),
         n("features"),
         n("documents"),
@@ -1026,6 +1061,21 @@ mod tests {
             refused(home.join("Repos/missing").to_str().unwrap(), Use::Search)
                 .contains("isn't a folder")
         );
+    }
+
+    #[test]
+    fn changes_to_fit_are_counted_by_record() {
+        assert_eq!(changed(json!({"tasks":[]}).to_string().as_bytes()), "");
+        let export = json!({"conversions":[
+            {"kind":"task","id":1,"field":"title","change":"shortened"},
+            {"kind":"task","id":1,"field":"body","change":"moved"},
+            {"kind":"flag","id":4,"field":"body","change":"moved"}]});
+        assert_eq!(
+            changed(export.to_string().as_bytes()),
+            " Changed to fit Next: 3 changes in 2 records; content is kept and the import preview lists them."
+        );
+        let summary = json!({"counts":{"streams":1,"changed":2}});
+        assert!(imported(&summary).ends_with(", 0 tasks, 2 records changed to fit Next"));
     }
 
     #[test]

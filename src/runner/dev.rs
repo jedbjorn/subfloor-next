@@ -349,6 +349,11 @@ fn tailnet(
 }
 
 impl Machine {
+    /// The tailnet name the owner registered; empty for Local.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
     async fn availability(&self, trusted: bool) -> (Option<bool>, &'static str) {
         if self.kind == "local" {
             return (Some(true), "The server is online.");

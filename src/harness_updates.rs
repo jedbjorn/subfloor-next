@@ -165,6 +165,29 @@ async fn edit(
     if !local {
         return Err(denied());
     }
+    change(&app, req).await
+}
+
+/// What the owner sees about CLI updates, for DevOps on a loopback request.
+pub(crate) async fn summary(app: &App) -> Api {
+    snapshot(app).await
+}
+
+/// Check or update one CLI for DevOps. Only a request the owner made on a
+/// loopback connection reaches here; `revision` is the one DevOps was shown.
+pub(crate) async fn start(app: &App, provider: &str, revision: &str, action: &str) -> Api {
+    change(
+        app,
+        Request {
+            provider: provider.into(),
+            revision: revision.into(),
+            action: action.into(),
+        },
+    )
+    .await
+}
+
+async fn change(app: &App, req: Request) -> Api {
     if !matches!(req.provider.as_str(), "codex" | "claude")
         || !matches!(req.action.as_str(), "update" | "check" | "cancel")
     {
@@ -184,9 +207,9 @@ async fn edit(
         && row.last_action.as_ref() == Some(&req.action)
     {
         tx.commit().await?;
-        return snapshot(&app).await;
+        return snapshot(app).await;
     }
-    let policy = Policy::new(&app, &req.provider);
+    let policy = Policy::new(app, &req.provider);
     if policy.revision(row.revision) != req.revision
         || row.state == "running"
         || (row.state == "requested") != cancel
@@ -217,7 +240,7 @@ async fn edit(
     .await?;
     tx.commit().await?;
     app.private_changed(LOCAL);
-    snapshot(&app).await
+    snapshot(app).await
 }
 
 pub async fn recover(app: &App) -> sqlx::Result<()> {

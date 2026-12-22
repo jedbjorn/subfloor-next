@@ -1,6 +1,6 @@
 //! Flat, per-run staging. Serve database snapshots by capability-checked ID,
 //! independent of worktree lifetime. No arbitrary path or HTML gets app authority.
-mod disk;
+pub(crate) mod disk;
 
 use crate::runner::drive::Proof;
 use crate::vault::scrub;
