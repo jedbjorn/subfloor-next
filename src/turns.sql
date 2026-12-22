@@ -47,7 +47,7 @@ WITH selected AS MATERIALIZED (
                       THEN substr(r.feature_context,strpos(r.feature_context,E'\n')+1)
                       ELSE coalesce(r.feature_context,'') END || coalesce(r.delivery->>'decisions','')) END AS delivery,
         CASE WHEN $4 IS NOT NULL THEN left(r.prompt,800) ELSE r.prompt END AS prompt,
-        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
+        r.input_open,r.live_message,r.lead_policy,r.route_reason,r.limited,r.commands,CASE WHEN $4 IS NOT NULL THEN left(r.answer,800) ELSE r.answer END AS answer,
         CASE WHEN $4 IS NOT NULL THEN '[]'::jsonb ELSE COALESCE((
             SELECT jsonb_agg(jsonb_build_object('id',i.id,'body',i.body,'status',i.status,
                 'stage',i.stage,'round',i.round,'unit',i.unit,'provider',CASE

@@ -8,6 +8,7 @@
 //! under a dedicated account without production access.
 
 pub(crate) mod acceptance;
+mod approval;
 pub(crate) mod baseline;
 pub(crate) mod bot_pr;
 pub(crate) mod boxes;
@@ -16,7 +17,7 @@ pub(crate) mod checks;
 mod claude;
 pub(crate) use claude::REQUIRED as CLAUDE_REQUIRED;
 mod codex;
-mod confine;
+pub(crate) mod confine;
 pub(crate) mod dev;
 mod documentation;
 pub(crate) mod drive;
@@ -80,9 +81,19 @@ pub struct Job {
     /// The project records tools for a project turn; `records::offered`
     /// decides per turn.
     pub records: Option<crate::records::Grant>,
+    /// Command access for editing work (commands.rs). Ask turns, review and
+    /// the tool-less kinds ignore it and stay read-only.
+    pub commands: crate::commands::Mode,
 }
 
 impl Job {
+    /// Whether this turn gets a shell: editing work only. Ask, review, the
+    /// tool-less kinds and a Dependabot repair (which must never run
+    /// package scripts) keep file tools only.
+    pub(crate) fn shell(&self) -> bool {
+        !self.isolated() && self.kind != "ask" && !self.bot_pr
+    }
+
     pub(crate) fn helpers(&self) -> Option<&crate::helpers::Grant> {
         self.mixed
             .as_ref()

@@ -298,6 +298,7 @@ pub async fn state(
         json!({"timeout_seconds":app.cfg.timeout,"projects":projects,"invitations":invitations,"project_id":pid,"conversations":threads,"conversation_id":cid,
         "decisions":decisions,"user":if login==LOCAL{app.access().owner}else{login.clone()},"is_owner":login==LOCAL,"can_maintain":login==LOCAL && local,
         "model":app.cfg.model.as_deref().unwrap_or("Codex default"),"effort":app.cfg.effort.as_deref().unwrap_or("default"),
+        "commands_default":crate::commands::server_default(db).await?,
         "preferences":prefs,"presets":presets,"delivery_defaults":delivery_defaults,"opencode":opencode,
         "runs":runs,"linked_run":linked_run,"sprints":sprints,
         "mini_sprints":minis,"server_ms":now,"questions":questions}),
@@ -344,6 +345,9 @@ pub struct Project {
     target_id: Option<Uuid>,
     registration: Option<crate::environments::Registration>,
     environment_revision: Option<i64>,
+    /// Commands: "approve", "full", or null to follow the server default.
+    #[serde(default)]
+    commands: Value,
 }
 impl Project {
     fn validate(&mut self) -> Api<()> {
@@ -422,6 +426,7 @@ pub(crate) async fn add_existing(
         target_id: None,
         registration: None,
         environment_revision: None,
+        commands: Value::Null,
     };
     insert_project(tx, root, p, LOCAL).await
 }
@@ -532,12 +537,14 @@ pub async fn edit_project(
         p.registration.as_ref(),
     )
     .await?;
+    let commands = crate::commands::project_choice(&p.commands)?;
     let mut value = sqlx::query_scalar::<_, Value>(
-        "UPDATE projects SET name=$2,mode=$3 WHERE id=$1 RETURNING to_jsonb(projects)",
+        "UPDATE projects SET name=$2,mode=$3,commands=$4 WHERE id=$1 RETURNING to_jsonb(projects)",
     )
     .bind(id)
     .bind(&p.name)
     .bind(&p.mode)
+    .bind(commands)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -700,6 +707,36 @@ pub async fn submit(
 }
 
 impl Turn {
+    /// A follow-up in the same chat that keeps the previous turn's lead.
+    pub(crate) fn follow_up(
+        conversation: Uuid,
+        kind: String,
+        prompt: String,
+        selection: crate::models::Selection,
+    ) -> Self {
+        Self {
+            conversation_id: Some(conversation),
+            kind,
+            selection: Some(selection),
+            reviewer: None,
+            repairs: None,
+            live_drive: false,
+            maintenance_base: None,
+            bot_pr: None,
+            ..Self::maintenance(
+                prompt,
+                crate::models::Lead {
+                    provider: String::new(),
+                    model: None,
+                    effort: None,
+                },
+                String::new(),
+                false,
+                None,
+            )
+        }
+    }
+
     /// Whether a launch request reads an on/off field of this name, so a
     /// role's proposal can carry a switch only if a launch would take it.
     /// Manage is a kind of turn, not a switch on a Build or a Sprint.

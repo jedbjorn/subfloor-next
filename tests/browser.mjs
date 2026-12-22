@@ -162,6 +162,7 @@ try {
   else if (path === '--model-list') await (await import('./model_list.mjs')).modelList(page, url, JSON.parse(verification), shot)
   else if (path === '--ops-ui') await (await import('./ops.mjs')).operations(page, browser, url, JSON.parse(verification), shot)
   else if (path === '--units-ui') await (await import('./units.mjs')).units(page, browser, url, JSON.parse(verification), shot)
+  else if (path === '--permissions') await (await import('./permissions.mjs')).permissions(page, url, JSON.parse(verification))
   else if (path === '--team') await (await import('./team.mjs')).team(page, url, JSON.parse(verification), shot)
   else if (path === '--scheduler') await (await import('./scheduler.mjs')).scheduler(page, url, JSON.parse(verification))
   else if (path === '--converter-ui') await converter(page, url, JSON.parse(verification), shot)

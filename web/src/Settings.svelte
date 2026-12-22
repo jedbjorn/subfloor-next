@@ -13,6 +13,7 @@
   import ChatHistorySettings from './ChatHistorySettings.svelte'
   import ServerUpdate from './ServerUpdate.svelte'
   import ServerTurns from './ServerTurns.svelte'
+  import CommandsDefault from './CommandsDefault.svelte'
   import ProjectForm from './ProjectForm.svelte'
   import HelpLink from './HelpLink.svelte'
   import { api, message } from './api'
@@ -213,6 +214,7 @@
             </form>
           </Card>
           <ChatHistorySettings/>
+          {#if global && ws.data?.is_owner}<CommandsDefault/>{/if}
         </div>
       </div>
     {/if}

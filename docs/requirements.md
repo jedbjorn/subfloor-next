@@ -134,6 +134,7 @@ These are the delivery paths to compare with the original Subfloor. Preserve the
 | M18 | Available | Allow additional skills by project and by user. | Settings → Skills | An admin can create, edit, assign, trigger and disable instructions. A turn lists the procedures it used. |
 | M19 | Available | Choose a model outside my saved presets without changing my defaults. | Chats → Choose lead model | Search saved leads and fallback models across roles, previous chat models, the local Codex catalog, Claude aliases and compatible OpenCode IDs. A compatible manual override pins the lead and suspends the reserve fallback. Follow preset restores routing. A change during a run affects the next send. |
 | M20 | Available | Give every operator-facing agent a skill to fetch the app’s current documentation. | Role guidance, Skills and CLI | Use $subfloor-docs with a topic or exact section in any role, including DevOps before the first project. New eligible Codex sessions can also fetch a section during the turn. Other providers use the host to fetch it from the request. |
+| M21 | Available | Choose how freely coding agents run commands. | Settings → General → Commands, Global settings → General → Commands | **Approve for me** lets each harness's reviewer stop risky commands and asks in Check in; **Full access** has no approvals. Projects follow the server default unless they choose. Ask and review stay read-only, a YOLO sprint uses Full access, and credentials stay masked in both. |
 
 ## Project knowledge and planning
 

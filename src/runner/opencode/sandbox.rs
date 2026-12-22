@@ -1,9 +1,16 @@
 //! ACP has no isolated workspace capability. The CLI sees only one checkout,
 //! a generated read-only config, and its own session's private data directory.
-//! It has no network: the only way out is the forwarder (this daemon's own
-//! executable as the sandbox entrypoint) on the sandbox loopback, which
-//! carries bytes to the vault key proxy's socket. OpenCode holds a run token,
-//! never a provider key.
+//! It has no network of its own: the only way out is the forwarder (this
+//! daemon's own executable as the sandbox entrypoint) on the sandbox
+//! loopback, which carries bytes to the vault key proxy's socket. OpenCode
+//! holds a run token, never a provider key.
+//!
+//! Full access adds the web for its shell: a second forwarded port to the
+//! egress proxy (`research::egress`), with `HTTPS_PROXY` set to it and a
+//! lease for this run. That proxy carries HTTPS (and plain HTTP on port 80)
+//! to public addresses only and refuses loopback, private and tailnet ones,
+//! so the server's own ports and the key proxy's upstream stay out of reach;
+//! provider calls still go to the key proxy on the sandbox loopback.
 use super::{Launch, forward, lead};
 use crate::{
     questions,
@@ -153,7 +160,7 @@ impl Launch {
         job: &Job,
         account: &Account,
         daemon: &lead::Daemon,
-    ) -> Result<Command> {
+    ) -> Result<(Command, Option<crate::research::egress::Lease>)> {
         let model = job
             .model
             .as_deref()
@@ -161,12 +168,24 @@ impl Launch {
         let ask = job.kind == "ask";
         let token = self.token(account)?;
         let config = scratch.join("opencode.json");
-        let base = settings(account, model, ask, questions::enabled(job))?;
+        let shell = job.shell().then_some(job.commands);
+        let base = settings(account, model, ask, questions::enabled(job), shell)?;
         let mut generated = base.clone();
         daemon.configure(&mut generated);
         fs::write(&config, serde_json::to_vec(&generated)?)?;
         let written: Value = serde_json::from_slice(&fs::read(&config)?)?;
         ensure!(daemon.confirm(&written, &base), lead::POSTURE);
+        // Full access: the web through the egress proxy, for this run only.
+        let egress = (shell == Some(crate::commands::Mode::Full))
+            .then(|| {
+                let socket = crate::research::egress::socket()?;
+                let lease = crate::research::egress::lease(
+                    crate::auth::LOCAL,
+                    job.timeout + std::time::Duration::from_secs(300),
+                )?;
+                Some((socket, lease))
+            })
+            .flatten();
         let mut cmd = offline();
         cmd.args(["--tmpfs", "/home/agent", "--ro-bind"])
             .arg(&self.binary)
@@ -200,6 +219,15 @@ impl Launch {
             fs::write(&empty, "")?;
             cmd.arg("--ro-bind").arg(empty).arg("/workspace/.git");
         }
+        let mut ports = vec![proxy::SANDBOX_PORT.to_string()];
+        if let Some((socket, _)) = &egress {
+            use crate::research::sandbox::{EGRESS_PORT, EGRESS_SOCKET};
+            for path in ["/etc/ssl", "/etc/ca-certificates", "/etc/pki"] {
+                cmd.args(["--ro-bind-try", path, path]);
+            }
+            cmd.arg("--bind").arg(socket).arg(EGRESS_SOCKET);
+            ports.push(format!("{EGRESS_PORT}={EGRESS_SOCKET}"));
+        }
         cmd.args([
             "--chdir",
             "/workspace",
@@ -208,13 +236,9 @@ impl Launch {
             "--",
             "/h/forward",
             forward::ARG,
-            &proxy::SANDBOX_PORT.to_string(),
-            "--",
-            "/h/opencode",
-            "acp",
-            "--log-level",
-            "error",
         ])
+        .args(&ports)
+        .args(["--", "/h/opencode", "acp", "--log-level", "error"])
         .env("HOME", "/home/agent")
         .env("PATH", "/usr/bin:/bin")
         .env("XDG_CONFIG_HOME", "/home/agent/.config")
@@ -237,7 +261,17 @@ impl Launch {
             // Like the run token: off disk and revoked when the run ends.
             cmd.env(lead::TOKEN_ENV, tools);
         }
-        Ok(cmd)
+        let lease = egress.map(|(_, lease)| {
+            let url = crate::research::sandbox::proxy_url(lease.token());
+            for key in ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"] {
+                cmd.env(key, url.as_str());
+            }
+            // Provider traffic stays on the sandbox loopback, to the key proxy.
+            cmd.env("NO_PROXY", "127.0.0.1,localhost")
+                .env("no_proxy", "127.0.0.1,localhost");
+            lease
+        });
+        Ok((cmd, lease))
     }
 }
 
@@ -245,11 +279,17 @@ impl Launch {
 /// allows exactly this provider (hiding OpenCode's own hosted models). The
 /// chosen model is always declared by its bare name: OpenCode merges that
 /// over its bundled catalog entry and needs it for models missing there.
+/// `shell` turns the shell on for editing work in a command mode. OpenCode
+/// has no reviewer of its own: Approve for me keeps its built-in asks (a
+/// path outside the checkout, a repeated failing call), which the host puts
+/// to the person; Full access asks nothing. Either way the shell runs inside
+/// this offline sandbox, with the key proxy as the only way out.
 pub(super) fn settings(
     account: &Account,
     model: &str,
     ask: bool,
     interactive: bool,
+    shell: Option<crate::commands::Mode>,
 ) -> Result<Value> {
     let (provider, name) = model
         .split_once('/')
@@ -261,6 +301,17 @@ pub(super) fn settings(
     }
     if interactive {
         permissions.push(json!({"action":"question","resource":"*","effect":"allow"}));
+    }
+    if let Some(mode) = shell.filter(|_| !ask) {
+        let asks = if mode == crate::commands::Mode::Approve {
+            "ask"
+        } else {
+            "allow"
+        };
+        permissions.push(json!({"action":"shell","resource":"*","effect":"allow"}));
+        for action in ["external_directory", "doom_loop"] {
+            permissions.push(json!({"action":action,"resource":"*","effect":asks}));
+        }
     }
     if !ask {
         permissions.push(json!({"action":"edit","resource":"*","effect":"allow"}));
@@ -319,7 +370,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         ("ollama-cloud", "ollama-cloud"),
         ("openai-compatible", "demo"),
     ] {
-        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true)?;
+        let cfg = settings(&account(kind, id), &format!("{id}/m-1"), false, true, None)?;
         let block = &cfg["providers"][id];
         assert_eq!(block["settings"]["apiKey"], "{env:SF_PROXY_TOKEN}");
         assert_eq!(
@@ -337,7 +388,51 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         let text = cfg.to_string();
         assert!(!text.contains("upstream.example") && !text.contains("SF_OPENCODE_KEY"));
     }
-    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false).is_err());
+    assert!(settings(&account("openai", "openai"), "demo/m-1", true, false, None).is_err());
+    // The shell per mode, and never on an Ask.
+    use crate::commands::Mode;
+    let rules = |ask, shell| {
+        let cfg = settings(
+            &account("openai", "openai"),
+            "openai/m-1",
+            ask,
+            false,
+            shell,
+        )
+        .unwrap();
+        cfg["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| format!("{}:{}:{}", r["action"], r["resource"], r["effect"]).replace('"', ""))
+            .collect::<Vec<_>>()
+    };
+    assert!(rules(false, None).iter().all(|r| !r.starts_with("shell")));
+    assert!(
+        rules(true, Some(Mode::Full))
+            .iter()
+            .all(|r| !r.starts_with("shell"))
+    );
+    let approve = rules(false, Some(Mode::Approve));
+    for rule in [
+        "shell:*:allow",
+        "external_directory:*:ask",
+        "doom_loop:*:ask",
+    ] {
+        assert!(approve.contains(&rule.to_owned()), "{rule}");
+    }
+    let full = rules(false, Some(Mode::Full));
+    for rule in [
+        "shell:*:allow",
+        "external_directory:*:allow",
+        "doom_loop:*:allow",
+    ] {
+        assert!(full.contains(&rule.to_owned()), "{rule}");
+    }
+    assert!(
+        full.iter()
+            .all(|r| !r.ends_with(":ask") && !r.starts_with("execute"))
+    );
     Ok(())
 }
 

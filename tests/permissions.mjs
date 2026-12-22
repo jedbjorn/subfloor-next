@@ -1,0 +1,101 @@
+// Run through integration.py --permissions: the Commands control in project
+// settings, the server default in Global settings, and the mode on a run.
+import { strict as assert } from 'node:assert'
+
+export async function permissions(page, url, { project, conversation, waiting, stopped }) {
+  const dir = process.env.SF_SCREENSHOTS
+  const capture = async (locator, name) => {
+    if (dir) await locator.screenshot({ path: dir + '/permissions-' + name + '.png', animations: 'disabled' })
+  }
+  const theme = async value => {
+    assert((await page.request.post(url + '/api/preferences', { data: { theme: value } })).ok())
+    await page.reload()
+    await page.waitForFunction(t => document.documentElement.dataset.theme === t, value)
+  }
+  const state = async () => (await (await page.request.get(url + '/api/state?project=' + project)).json())
+  const mine = async () => (await state()).projects.find(p => p.id === project)
+  const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
+
+  // Project settings: two choices, following the server default until unticked.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url + '/?tab=settings&project=' + project)
+  await theme('Light')
+  const control = page.getByRole('group', { name: 'Commands' })
+  const field = page.locator('.field').filter({ has: control })
+  await control.waitFor()
+  assert.deepEqual(await control.getByRole('button').allTextContents(), ['Approve for me', 'Full access'])
+  const follow = field.getByRole('checkbox', { name: 'Use the server default (Approve for me)' })
+  assert.ok(await follow.isChecked())
+  assert.ok(await button('Full access', control).isDisabled())
+  await field.getByText('Agents run commands themselves. Risky ones come to you in Check in.').waitFor()
+  await capture(field, 'project-light')
+  await follow.uncheck()
+  await button('Full access', control).click()
+  assert.equal(await button('Full access', control).getAttribute('aria-pressed'), 'true')
+  await field.getByText('Agents run any command without asking. Credentials stay hidden.').waitFor()
+  await button('Save changes').click()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  assert.equal((await mine()).commands, 'full')
+  await capture(field, 'project-full-light')
+  await theme('Dark')
+  await control.waitFor()
+  await capture(field, 'project-full-dark')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await field.scrollIntoViewIfNeeded()
+  const overflow = await field.locator('*').evaluateAll(rows =>
+    rows.filter(el => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === 'visible').map(el => el.className))
+  assert.deepEqual(overflow, [])
+  await capture(field, 'project-full-phone')
+  await follow.check()
+  await button('Save changes').click()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  assert.equal((await mine()).commands, null)
+
+  // Global settings: the owner sets the server default; projects follow it.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url + '/?project=' + project + '&global=1')
+  const card = page.getByRole('region', { name: 'Commands' })
+  await card.waitFor()
+  await button('Full access', card).click()
+  await card.getByText('Agents run any command without asking. Credentials stay hidden. Projects use this unless they choose.').waitFor()
+  await page.waitForFunction(async u => (await (await fetch(u)).json()).commands_default === 'full', url + '/api/state')
+  await capture(card, 'global-dark')
+  await theme('Light')
+  await card.waitFor()
+  await capture(card, 'global-light')
+  await button('Approve for me', card).click()
+  await page.waitForFunction(async u => (await (await fetch(u)).json()).commands_default === 'approve', url + '/api/state')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await card.scrollIntoViewIfNeeded()
+  await capture(card, 'global-phone')
+
+  // The run detail names the mode next to the model, and why when YOLO forced it.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url + '/?project=' + project + '&conversation=' + conversation)
+  const summary = page.getByRole('group', { name: 'Model, history and skills' }).or(page.locator('summary[aria-label="Model, history and skills"]')).last()
+  await summary.waitFor()
+  assert.match(await summary.innerText(), /Full access · YOLO sprint/)
+  await capture(summary, 'run-light')
+  // Check in: a command stopped while the person was away, with Allow and Deny.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(url + '/?project=' + project)
+  const open = async () => {
+    await button('Check in').click()
+    const panel = page.getByRole('dialog', { name: 'Check in' })
+    const stop = panel.locator('article.item').filter({ hasText: stopped })
+    await stop.waitFor()
+    return stop
+  }
+  let stop = await open()
+  assert.deepEqual(await stop.locator('.actions button').allTextContents(), ['Allow', 'Deny', 'Open chat'])
+  await capture(stop, 'checkin-light')
+  await theme('Dark')
+  stop = await open()
+  await capture(stop, 'checkin-dark')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await stop.scrollIntoViewIfNeeded()
+  await capture(stop, 'checkin-phone')
+  await button('Deny', stop).click()
+  await stop.waitFor({ state: 'detached' })
+  console.log('✓ Commands in project and Global settings, saved and followed; the run shows Full access · YOLO sprint')
+}

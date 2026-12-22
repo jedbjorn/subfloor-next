@@ -317,6 +317,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         research: Some(child.clone()),
         lead_research: None,
         records: None,
+        commands: Default::default(),
     };
     let (progress, _) = mpsc::channel(1);
     let readings = reserve::Readings::default();

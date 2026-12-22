@@ -5,6 +5,7 @@ mod attention;
 mod auth;
 mod background;
 mod checkin;
+mod commands;
 mod components;
 mod conductor;
 mod connections;
@@ -277,6 +278,7 @@ fn router(app: App, proxy: bool) -> Router {
     Router::new()
         .merge(documentation_routes())
         .merge(acceptance::routes())
+        .merge(commands::routes())
         .merge(admin::routes())
         .merge(attention::routes())
         .merge(background::routes())

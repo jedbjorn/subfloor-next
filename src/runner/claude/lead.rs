@@ -79,10 +79,15 @@ impl Daemon {
 
     /// `--settings` for this run: allow rules for the daemon tools, so no
     /// permission mode asks the user or refuses them.
-    pub(super) fn settings(&self) -> String {
+    /// `allow` adds built-in tools that run without asking (Full access).
+    pub(super) fn settings(&self, allow: &[&str]) -> String {
         let mut settings = json!({"disableAllHooks":true,"autoMemoryEnabled":false});
+        let mut rules: Vec<String> = allow.iter().map(|t| (*t).to_owned()).collect();
         if self.offered() {
-            settings["permissions"] = json!({"allow": self.names});
+            rules.extend(self.names.iter().cloned());
+        }
+        if !rules.is_empty() {
+            settings["permissions"] = json!({ "allow": rules });
         }
         settings.to_string()
     }

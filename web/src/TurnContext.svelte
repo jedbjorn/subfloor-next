@@ -4,11 +4,12 @@
   import TurnDocs from './TurnDocs.svelte'
   import { historyStats, type Run } from './api'
   import { describeLead } from './models.svelte'
+  import { commandLabel } from './commands'
 
   let { run }: { run: Run } = $props()
   let stats = $derived(historyStats(run.context_stats))
   let skills = $derived(run.skills ?? [])
-  let label = $derived(describeLead(run))
+  let label = $derived([describeLead(run), commandLabel(run.commands)].filter(Boolean).join(' · '))
 </script>
 
 {#if label || stats || skills.length}

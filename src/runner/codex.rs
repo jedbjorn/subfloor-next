@@ -1,12 +1,18 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
 //! accept input only for its current turn, and ignore all background threads.
+//! Ask and review run read-only with no approvals. Editing work follows the
+//! command mode (commands.rs): Approve for me runs in Codex's workspace-write
+//! sandbox, asks for approval on request and routes requests to Codex's
+//! auto reviewer; one that reaches this host goes to the person in Check in.
+//! Full access runs with no sandbox and no approvals.
+use super::approval;
 use super::{
     Job, Progress, Reply,
     lead_tools::{Answer, LeadTools},
     process::{self, Interactive},
     session_id,
 };
-use crate::{models::Telemetry, questions, steering};
+use crate::{commands::Mode, models::Telemetry, questions, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +27,13 @@ mod inspection;
 mod research;
 
 fn cli(job: &Job, cwd: &Path) -> Result<Command> {
-    process::harness(&job.codex, cwd, "CODEX_HOME", job.profile.as_deref())
+    process::harness(
+        &job.codex,
+        cwd,
+        "CODEX_HOME",
+        job.profile.as_deref(),
+        job.shell(),
+    )
 }
 
 async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
@@ -39,9 +51,44 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
 // the code-mode host. With the host off, no tool call can succeed. The
 // feature flags no longer withhold delegation or question tools from these
 // models, so close those with their own switches.
-fn settings(questions: bool, delegation: bool) -> Vec<&'static str> {
+/// What a turn asks of Codex's sandbox and approvals.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Policy {
+    /// Ask, review and every restricted turn.
+    ReadOnly,
+    /// Editing work, Approve for me.
+    Approve,
+    /// Editing work, Full access.
+    Full,
+}
+
+impl Policy {
+    fn of(job: &Job) -> Self {
+        if job.kind == "ask" || job.isolated() || job.bot_pr {
+            Self::ReadOnly
+        } else if job.commands == Mode::Full {
+            Self::Full
+        } else {
+            Self::Approve
+        }
+    }
+
+    fn approval(self) -> &'static str {
+        if self == Self::Approve {
+            "on-request"
+        } else {
+            "never"
+        }
+    }
+}
+
+fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static str> {
     let mut settings = vec![
-        "approval_policy=\"never\"",
+        if policy == Policy::Approve {
+            "approval_policy=\"on-request\""
+        } else {
+            "approval_policy=\"never\""
+        },
         "allow_login_shell=false",
         "sandbox_workspace_write.network_access=false",
         "sandbox_workspace_write.writable_roots=[]",
@@ -107,7 +154,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
-    for setting in settings(questions::enabled(job), feature.is_some()) {
+    for setting in settings(questions::enabled(job), feature.is_some(), Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
     if let Some(name) = feature {
@@ -249,21 +296,30 @@ fn receipt(frame: &Value, turn: &str) -> Result<bool> {
     Ok(accepted)
 }
 
-fn sandbox(response: &Value, cwd: &Path, ask: bool) -> Result<()> {
-    let policy = &response["sandbox"];
-    let valid = if ask {
-        policy["type"] == "readOnly"
-    } else {
-        policy["type"] == "workspaceWrite"
-            && policy["excludeSlashTmp"] == true
-            && policy["writableRoots"]
-                .as_array()
-                .is_some_and(Vec::is_empty)
+// The prompt is withheld unless Codex confirms the requested sandbox,
+// approval policy and checkout. A reviewer of "user" is accepted for Approve
+// for me: every request then reaches this host and the person, never fewer.
+fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
+    let sandbox = &response["sandbox"];
+    let valid = match policy {
+        Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
+        Policy::Approve => {
+            sandbox["type"] == "workspaceWrite"
+                && sandbox["excludeSlashTmp"] == true
+                && sandbox["writableRoots"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                && sandbox["networkAccess"] == false
+                && matches!(
+                    response["approvalsReviewer"].as_str(),
+                    Some("auto_review" | "guardian_subagent" | "user")
+                )
+        }
+        Policy::Full => sandbox["type"] == "dangerFullAccess",
     };
     ensure!(
         valid
-            && policy["networkAccess"] == false
-            && response["approvalPolicy"] == "never"
+            && response["approvalPolicy"] == policy.approval()
             && response["cwd"]
                 .as_str()
                 .is_some_and(|s| Path::new(s) == cwd),
@@ -325,13 +381,22 @@ async fn run(
             }
         }
     }
-    let ask = job.kind == "ask" || isolated;
-    let mut params = json!({"cwd":cwd,"approvalPolicy":"never","config":{"mcp_servers":disabled}});
+    let policy = Policy::of(job);
+    let mut params =
+        json!({"cwd":cwd,"approvalPolicy":policy.approval(),"config":{"mcp_servers":disabled}});
     let mut tools = Vec::new();
     let profile = if restricted {
         Some(inspection::configure(&mut server, cwd, &mut params, &job.kind, &mut tools).await?)
     } else {
-        params["sandbox"] = json!(if ask { "read-only" } else { "workspace-write" });
+        params["sandbox"] = json!(match policy {
+            Policy::ReadOnly => "read-only",
+            Policy::Approve => "workspace-write",
+            Policy::Full => "danger-full-access",
+        });
+        if policy == Policy::Approve {
+            // Codex's own reviewer decides most requests.
+            params["approvalsReviewer"] = json!("auto_review");
+        }
         None
     };
     if let Some(model) = &job.model {
@@ -368,7 +433,7 @@ async fn run(
         "Codex did not confirm an ephemeral session. Prompt withheld."
     );
     let session = session_id(&thread["thread"]["id"], job.session)?;
-    sandbox(&thread, cwd, ask)?;
+    sandbox(&thread, cwd, policy)?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
     if let Some(effort) = &job.effort {
@@ -459,6 +524,9 @@ async fn listen(
     let mut pending_id = Value::Null;
     let mut question: Option<input::Waiting<'_>> = None;
     let mut question_requests = 0;
+    // Approve for me: one approval request at a time, put to the person.
+    let mut approval: Option<(Value, questions::Pending<'_>)> = None;
+    let mut approvals = 0;
     let mut seen_calls = std::collections::HashSet::new();
     let mut seen_ids = std::collections::HashSet::new();
     let mut helper_requests = 0;
@@ -479,7 +547,15 @@ async fn listen(
                     question.take().unwrap().send(job, &mut server, reply?).await?;
                     continue;
                 }
-                _=steering::notified(inbox),if in_flight.is_none() && question.is_none()=>{
+                reply=async { (&mut approval.as_mut().unwrap().1).await }, if approval.is_some()=>{
+                    let (id, _) = approval.take().unwrap();
+                    let reply = reply?;
+                    let decision = if approval::allowed(&reply) { "accept" } else { "decline" };
+                    server.send(&json!({"id":id,"result":{"decision":decision}})).await?;
+                    reply.sent(job).await?;
+                    continue;
+                }
+                _=steering::notified(inbox),if in_flight.is_none() && question.is_none() && approval.is_none()=>{
                     if let Some(input)=inbox.unwrap().take().await? {
                         serial+=1;
                         server.send(&json!({"id":serial,"method":"turn/steer","params":{
@@ -498,9 +574,59 @@ async fn listen(
             && let Some(id) = rpc_id
         {
             ensure!(
-                question.as_ref().is_none_or(|q| q.id != *id) && pending_id != *id,
+                question.as_ref().is_none_or(|q| q.id != *id)
+                    && approval.as_ref().is_none_or(|(a, _)| a != id)
+                    && pending_id != *id,
                 "Codex reused a pending request ID"
             );
+        }
+        if let Some(method @ (COMMAND_APPROVAL | FILE_APPROVAL)) = frame["method"].as_str()
+            && let Some(id) = rpc_id
+        {
+            approvals += 1;
+            ensure!(approvals <= 32, "Too many Codex approval requests");
+            let what = if method == COMMAND_APPROVAL {
+                params["command"].as_str().map(str::to_owned)
+            } else {
+                Some(params["grantRoot"].as_str().map_or_else(
+                    || "change files".to_owned(),
+                    |root| format!("change files under {root}"),
+                ))
+            };
+            let key = format!(
+                "{}/{}",
+                params["itemId"].as_str().unwrap_or_default(),
+                params["approvalId"].as_str().unwrap_or_default()
+            );
+            if params["threadId"] == thread
+                && params["turnId"] == turn
+                && valid_id(&key, 512)
+                && seen_ids.insert(id.clone())
+                && approval.is_none()
+                && question.is_none()
+                && in_flight.is_none()
+                && let Some(what) = what
+                && let Some(reply) = alongside_helper(
+                    &mut pending,
+                    approval::ask(
+                        job,
+                        &thread,
+                        &key,
+                        "Codex",
+                        &what,
+                        params["reason"].as_str(),
+                    ),
+                )
+                .await?
+            {
+                progress.note("Codex is waiting for your answer on a command");
+                approval = Some((id.clone(), reply));
+            } else {
+                server
+                    .send(&json!({"id":id,"result":{"decision":"decline"}}))
+                    .await?;
+            }
+            continue;
         }
         if frame["method"] == input::METHOD && questions::enabled(job) {
             question_requests += 1;
@@ -626,6 +752,17 @@ async fn listen(
                 drop(question.take());
                 questions::withdraw(job).await?;
             }
+            "serverRequest/resolved"
+                if approval
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == params["requestId"]) =>
+            {
+                drop(approval.take());
+                questions::withdraw(job).await?;
+            }
+            "item/autoApprovalReview/completed" if params["review"]["status"] == "denied" => {
+                progress.note("Codex's reviewer stopped a command");
+            }
             "item/started" => match item["type"].as_str() {
                 Some("agentMessage") => {
                     streaming = item["id"].as_str().map(|id| (id.to_owned(), false));
@@ -720,6 +857,9 @@ async fn listen(
         compacted,
     })
 }
+const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval";
+const FILE_APPROVAL: &str = "item/fileChange/requestApproval";
+
 fn valid_id(id: &str, limit: usize) -> bool {
     id.len() <= limit && !id.trim().is_empty() && !id.chars().any(char::is_control)
 }
@@ -816,7 +956,7 @@ mod tests {
     fn tools_stay_reachable_and_delegation_closes_when_off() {
         for (questions, delegation) in [(false, false), (true, false), (false, true), (true, true)]
         {
-            let launch = settings(questions, delegation);
+            let launch = settings(questions, delegation, Policy::ReadOnly);
             let mut cmd = Command::new("codex");
             cmd.args(&launch);
             inspection::restrict(&mut cmd);
@@ -839,5 +979,46 @@ mod tests {
         assert!(posture(&read(json!(false), json!(false)), false).is_err());
         assert!(posture(&read(json!(true), Value::Null), false).is_err());
         assert!(posture(&read(json!(true), json!(true)), false).is_err());
+    }
+
+    // The prompt is withheld unless Codex confirms what the mode asked for.
+    #[test]
+    fn each_mode_needs_its_own_confirmed_sandbox_and_approvals() {
+        let cwd = Path::new("/work");
+        let approve = json!({"cwd":"/work","approvalPolicy":"on-request","approvalsReviewer":"auto_review",
+            "sandbox":{"type":"workspaceWrite","excludeSlashTmp":true,"writableRoots":[],"networkAccess":false}});
+        let full =
+            json!({"cwd":"/work","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}});
+        let read = json!({"cwd":"/work","approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":false}});
+        sandbox(&approve, cwd, Policy::Approve).unwrap();
+        sandbox(&full, cwd, Policy::Full).unwrap();
+        sandbox(&read, cwd, Policy::ReadOnly).unwrap();
+        for (response, policy) in [
+            (&approve, Policy::Full),
+            (&approve, Policy::ReadOnly),
+            (&full, Policy::Approve),
+            (&full, Policy::ReadOnly),
+            (&read, Policy::Approve),
+            (&read, Policy::Full),
+        ] {
+            assert!(sandbox(response, cwd, policy).is_err(), "{policy:?}");
+        }
+        let mut user = approve.clone();
+        user["approvalsReviewer"] = json!("user");
+        sandbox(&user, cwd, Policy::Approve).unwrap();
+        for (path, value) in [
+            ("/approvalPolicy", json!("never")),
+            ("/approvalsReviewer", Value::Null),
+            ("/sandbox/networkAccess", json!(true)),
+            ("/sandbox/writableRoots", json!(["/"])),
+            ("/cwd", json!("/elsewhere")),
+        ] {
+            let mut weaker = approve.clone();
+            *weaker.pointer_mut(path).unwrap_or_else(|| panic!("{path}")) = value;
+            assert!(sandbox(&weaker, cwd, Policy::Approve).is_err(), "{path}");
+        }
+        let launch = settings(false, false, Policy::Approve);
+        assert!(launch.contains(&"approval_policy=\"on-request\""));
+        assert!(settings(false, false, Policy::Full).contains(&"approval_policy=\"never\""));
     }
 }

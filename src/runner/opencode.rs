@@ -1,6 +1,7 @@
 //! OpenCode 2.6.3, one ACP process per assignment. Native session IDs
 //! are opaque. The database holds only random, private profile handles.
 mod acp;
+mod approve;
 mod forms;
 pub(crate) mod forward;
 mod lead;
@@ -86,7 +87,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
     daemon.open(super::ceiling(job.timeout))?;
-    let mut command = launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
+    // `_egress` (Full access only) keeps the run's web lease until it ends.
+    let (mut command, _egress) =
+        launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
     let mut cli = process::Interactive::spawn(&mut command)
         .context("Cannot start OpenCode: check Bubblewrap and the OpenCode executable.")?;
     let sid = acp::connect(

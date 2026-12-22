@@ -152,7 +152,9 @@ if snapshot:
 elif not unit:
     assert Path("candidate/.test-repository" if reviewing else ".test-repository").read_text() == "Subfloor integration test"
 assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
-for setting in ('approval_policy="never"', 'agents.max_threads=5', 'agents.max_depth=1',
+# Approve for me asks on request; every other turn never asks.
+assert ('approval_policy="never"' in sys.argv) != ('approval_policy="on-request"' in sys.argv)
+for setting in ('agents.max_threads=5', 'agents.max_depth=1',
                 'features.hooks=false', 'features.apps=false', 'features.plugins=false',
                 'sandbox_workspace_write.network_access=false'):
     assert setting in sys.argv
@@ -180,7 +182,11 @@ if isolated:
     assert all(f"features.{name}=false" in sys.argv for name in (
         "shell_tool", "unified_exec", "view_image", "browser_use", "computer_use", "code_mode"))
 assert not set(os.environ).intersection({
-    "DATABASE_URL", "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY","OPENAI_API_KEY","SSH_AUTH_SOCK"})
+    "DATABASE_URL", "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY","OPENAI_API_KEY"})
+# Only an editing turn of the owner gets the SSH agent's socket, never a key.
+if "SSH_AUTH_SOCK" in os.environ:
+    import stat
+    assert stat.S_ISSOCK(os.stat(os.environ["SSH_AUTH_SOCK"]).st_mode)
 for var in ("XDG_RUNTIME_DIR", "TMPDIR"):
     assert Path(os.environ[var]).stat().st_mode & 0o777 == 0o700
 assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox"})
@@ -201,7 +207,15 @@ if isolated:
 frame = json.loads(sys.stdin.readline())
 params = frame["params"]
 assert params["config"]["mcp_servers"]["untrusted"] == {"enabled":False}
-assert Path(params["cwd"]) == Path.cwd() and params["approvalPolicy"] == "never"
+assert Path(params["cwd"]) == Path.cwd()
+# The command mode (src/commands.rs): Approve for me is workspace-write with
+# approvals on request, routed to Codex's auto reviewer; Full access is no
+# sandbox and no approvals; Ask, review and restricted turns are read-only.
+assert f'approval_policy="{params["approvalPolicy"]}"' in sys.argv
+if params["approvalPolicy"] == "on-request":
+    assert params["sandbox"] == "workspace-write" and params["approvalsReviewer"] == "auto_review"
+else:
+    assert params["approvalPolicy"] == "never" and "approvalsReviewer" not in params
 resumed = frame["method"] == "thread/resume"
 if resumed:
     session = str(uuid.UUID(params["threadId"]))
@@ -214,7 +228,7 @@ else:
 thread = {"id":session}
 expected = []
 if mixed:
-    assert not resumed and params["sandbox"] == "workspace-write"
+    assert not resumed and params["sandbox"] in ("workspace-write", "danger-full-access")
     expected = ["consult_helper"]
     thread["ephemeral"] = True
 isolation = {}
@@ -240,11 +254,24 @@ if isolated:
     thread["ephemeral"] = True
     readonly = not pr_repair
 else:
-    assert params["sandbox"] in ("read-only", "workspace-write")
+    assert params["sandbox"] in ("read-only", "workspace-write", "danger-full-access")
     readonly = params["sandbox"] == "read-only"
-reply(frame, thread=thread, **isolation, approvalPolicy="never", cwd=str(Path.cwd()), model=params.get("model"),
-      sandbox={"type":"readOnly" if readonly else "workspaceWrite", "networkAccess":False,
-               "writableRoots":[], "excludeSlashTmp":True})
+codex_posture = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
+                 "danger-full-access": "dangerFullAccess"}.get(params.get("sandbox"), "readOnly")
+if "approvalsReviewer" in params:
+    isolation["approvalsReviewer"] = params["approvalsReviewer"]
+sandbox = {"type":"readOnly" if readonly else "workspaceWrite", "networkAccess":False,
+           "writableRoots":[], "excludeSlashTmp":True}
+if codex_posture == "dangerFullAccess":
+    sandbox = {"type":"dangerFullAccess"}
+reply(frame, thread=thread, **isolation, approvalPolicy=params["approvalPolicy"], cwd=str(Path.cwd()),
+      model=params.get("model"), sandbox=sandbox)
+home_dir = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+if home_dir.is_dir():
+  with (home_dir / "permissions.log").open("a") as log:
+    log.write(json.dumps({"harness": "codex", "approval": params["approvalPolicy"],
+                          "sandbox": params.get("sandbox", "restricted"),
+                          "reviewer": params.get("approvalsReviewer")}) + "\n")
 frame = receive("turn/start")
 assert frame["params"]["threadId"] == session
 turn = str(uuid.uuid4())
@@ -329,6 +356,25 @@ else:
     reply(frame, turn={"id":turn})
 if "HOLD:" in prompt:
     hold_turn(prompt, Path(os.environ["CODEX_HOME"]))
+perm_note = ""
+if "PERM_APPROVAL" in request and not readonly:
+    # An approval request that reached the host (codex-cli 0.178.0 schema):
+    # the host puts it to the person and answers accept or decline.
+    print(json.dumps({"id":95,"method":"item/commandExecution/requestApproval","params":{
+        "threadId":session,"turnId":turn,"itemId":"cmd-perm","approvalId":None,
+        "command":"git push --force origin main","cwd":str(Path.cwd()),
+        "reason":"Writes outside the sandbox"}}),flush=True)
+    decided = json.loads(sys.stdin.readline())
+    assert decided["id"] == 95 and set(decided) == {"id", "result"}, decided
+    choice = decided["result"]["decision"]
+    assert choice in ("accept", "decline"), decided
+    if choice == "accept":
+        Path("pushed.txt").write_text("pushed\n")
+    perm_note += " Approval " + choice + "."
+if "PERM_MASK" in request:
+    sys.dont_write_bytecode = True
+    import fixture_permissions
+    perm_note += fixture_permissions.mask_report(request)
 if snapshot:
     # Even an unsolicited request from a CLI cannot open the review shell,
     # steer this Ask or start a second conversation.
@@ -605,7 +651,7 @@ else:
         (dest / "AGENTS.md").write_text("# Agent rules\n\n- Run `make test` before you finish.\n")
     answer = ("Fixed the arithmetic in `calculator.py`. The original checkout is untouched.\n\n"
               "[Read the notes](notes.md) · [Watch the clip](clip.webm) · [Inspect proof](proof.png) · [Open slides](slides.html)")
-answer += lead_research
+answer += lead_research + perm_note
 if "LIMIT_DEV_" in prompt and not readonly:
     if carried:
         # The edits made before the limit are still in this checkout.

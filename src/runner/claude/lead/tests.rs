@@ -49,7 +49,7 @@ async fn the_server_carries_exactly_the_jobs_tools() {
         ]
     );
     assert_eq!(full.servers(), sdk::listed(SERVER));
-    let settings: Value = serde_json::from_str(&full.settings()).unwrap();
+    let settings: Value = serde_json::from_str(&full.settings(&[])).unwrap();
     assert_eq!(
         settings,
         json!({"disableAllHooks":true,"autoMemoryEnabled":false,"permissions":{"allow":full.names()}})
@@ -61,7 +61,7 @@ async fn the_server_carries_exactly_the_jobs_tools() {
     assert!(!none.offered() && none.names().is_empty());
     assert_eq!(none.servers(), json!([]));
     assert_eq!(
-        none.settings(),
+        none.settings(&[]),
         r#"{"autoMemoryEnabled":false,"disableAllHooks":true}"#
     );
 

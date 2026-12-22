@@ -36,7 +36,13 @@ export interface Project {
   live_drive: string
   role: 'admin' | 'user'
   shared: boolean
+  /** Command access for agents; null follows the server default. */
+  commands: CommandMode | null
 }
+
+export type CommandMode = 'approve' | 'full'
+/** The mode a run launched with, and why. */
+export interface RunCommands { mode: CommandMode; source: 'project' | 'server' | 'yolo' }
 
 export interface Invitation { id: string; name: string; role: Project['role']; invited_by: string }
 
@@ -73,6 +79,8 @@ interface CheckTurn extends WorkRefs, Pick<Thread, 'title' | 'kind' | 'setup' | 
   limit?: LimitPause
   /** The role message that woke this turn, when it now needs the person. */
   role_message?: { from_role: string; kind: MessageKind; subject: string }
+  /** A command stopped while the person was away: Allow or Deny it here. */
+  command?: true
 }
 
 /** A step paused at a provider's usage limit. Nothing failed. */
@@ -378,6 +386,8 @@ export interface Run extends WorkRefs {
   delivery: Delivery | null
   lead_policy: { primary: Lead; fallback: Fallback } | null
   route_reason: string | null
+  /** Command access the run launched with. Absent on runs before 0076. */
+  commands?: RunCommands | null
   /** An Ask or unreviewed Build turn that stopped at a usage limit. */
   limited?: { provider: string; reset_at: number | null } | null
   input_open: boolean
@@ -454,6 +464,7 @@ export interface State {
   conversations: Thread[]
   presets: Preset[]
   delivery_defaults: DeliveryDefaults | null
+  commands_default: CommandMode
   opencode?: OpenCodeProfile | null
   conversation_id: string | null
   runs: Run[]

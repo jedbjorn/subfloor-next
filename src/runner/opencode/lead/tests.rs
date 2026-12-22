@@ -16,7 +16,7 @@ fn account() -> Account {
 
 /// An ordinary run's config before the lead tools are added.
 fn base(ask: bool, interactive: bool) -> Value {
-    settings(&account(), "demo/m-1", ask, interactive).unwrap()
+    settings(&account(), "demo/m-1", ask, interactive, None).unwrap()
 }
 
 /// The route's server and its run side, without a key proxy.
