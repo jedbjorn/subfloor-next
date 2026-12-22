@@ -57,7 +57,7 @@ const pieces = [
       .cmd span { color: var(--sunset-text); margin-right: 12px }`, `
       <img class="lock" src="${lockup}" alt="">
       <h1>A team of coding agents, on your own machines.</h1>
-      <p class="sub">Roles. Sprints. Verification.</p>
+      <p class="sub">Done when a separate reviewer passes it.</p>
       <div class="cmd"><span>$</span>./scripts/subfloor setup</div>`),
   },
 ]
