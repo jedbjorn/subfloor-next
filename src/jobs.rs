@@ -26,7 +26,7 @@ pub(crate) const FILE_TOOLS: &str = "";
 const POSTURE: &str = include_str!("posture.md");
 /// For chats, where the person can answer.
 const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
-pub(crate) const CHAT: &str = "In chat, use short paragraphs, descriptive Markdown links only where you have the exact URL, small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
+pub(crate) const CHAT: &str = "In chat, use short paragraphs and descriptive Markdown links. Copy exact feature, spec, guide and evidence URLs when supplied. Use small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str =
     "Begin advice with a plain sentence and put any guide link after it.\n";
 
@@ -425,7 +425,7 @@ async fn context(
                 "You think before the team builds. Turn objectives into scope, decisions and acceptance criteria that can really be checked, as weighty as the care the person asked for. An unconfirmed suggestion never becomes a requirement. Estimate agent work in AI execution minutes or hours, checks and handoffs included, never in human working days. Leave implementation to DEV."
             }
             _ => {
-                "You are a builder investigating the operator's question. Show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
+                "You are a builder investigating the operator's question. Trace behavior and failure paths, and show the evidence and what stays uncertain. Ask the question that could delete the work. When a change is wanted, work out the smallest complete one and say which trade-off you picked."
             }
         };
         instructions += duty;
