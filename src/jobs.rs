@@ -137,7 +137,7 @@ pub(crate) async fn turn(
     mut shutdown: watch::Receiver<bool>,
 ) {
     app.changed();
-    let task = execute(app, id, shutdown.clone());
+    let task = started(app, id, shutdown.clone());
     // No clock bounds reviewed work as a whole. Each step has its
     // own guard; repair, review, budget and cancellation end it.
     let outcome = if reviewed {
@@ -195,6 +195,15 @@ pub(crate) async fn turn(
         crate::maintenance::notify::finished(app, id, None);
     }
     app.changed();
+}
+
+type Turn<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>>;
+
+// The run's future lives on the heap and is built outside turn's own frame:
+// a debug build otherwise keeps a stack copy of it in every poll, and a DEV
+// step that consults a helper nests a second harness run on the same stack.
+fn started(app: &App, id: Uuid, stop: watch::Receiver<bool>) -> Turn<'_> {
+    Box::pin(execute(app, id, stop))
 }
 
 // Reviewed work binds the same bounded context at submission. Ordinary

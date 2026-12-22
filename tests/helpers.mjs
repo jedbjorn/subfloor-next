@@ -228,7 +228,8 @@ try {
   assert.match(text, /DEV · Quick fix.*DEV · Medium feature.*Repair 1 · Quick fix.*Repair 1 · Medium feature.*Repair 2 · Quick fix/s)
   assert.match(text, /Input 23 · Output 11/)
   assert.equal((text.match(/Complete/g) ?? []).length,5)
-  assert.equal(posts.at(-1).repairs,2)
+  // Automatic repair is on or off; rounds continue until review passes.
+  assert.equal(posts.at(-1).repairs,1)
   assert.equal(posts.at(-1).mixed_helpers.length,2)
   await ticket.scrollIntoViewIfNeeded()
   await shot('receipt')

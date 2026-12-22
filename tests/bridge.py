@@ -183,16 +183,19 @@ def exercise(h, project, fresh):
             SELECT '{other}','local',id,gen_random_uuid(),'private-job','',5,'succeeded',now() FROM source""")
     assert candidate([])["follow_ups"] == 1
     sql("UPDATE runs SET job_wake='skipped' WHERE job_wake='pending'")
-    queued = cli("run", other, "build", "private-queued")
-    assert candidate([])["queued"] == 1
+    # A turn already holds the other project's only seat, so its next
+    # build stays queued behind it while other projects' turns run.
     sql(f"""WITH chat AS (
                 INSERT INTO conversations(project_id,owner_login,role,title)
                 VALUES ('{other}','local','DEV','private-title') RETURNING id)
-            INSERT INTO runs(conversation_id,kind,prompt,dev,verify,machine_id,environment_revision,status)
-            SELECT chat.id,'build','private-prompt',p.dev,p.verify,p.machine_id,p.environment_revision,'running'
+            INSERT INTO runs(conversation_id,kind,prompt,dev,verify,machine_id,environment_revision,status,lane)
+            SELECT chat.id,'build','private-prompt',p.dev,p.verify,p.machine_id,p.environment_revision,'running',1
             FROM chat,projects p WHERE p.id='{other}'""")
+    queued = cli("run", other, "build", "private-queued")
+    until(lambda: sql(f"SELECT status||' '||held FROM runs WHERE id='{queued['id']}'"),
+          lambda state: state == "queued Waiting for the project's current turn")
     busy = candidate([])
-    assert busy["in_flight"] == 1 and busy["projects"][0]["id"] == other
+    assert busy["queued"] == 1 and busy["in_flight"] == 1 and busy["projects"][0]["id"] == other
     before = call(env, remote=h.USER)
     alternate = call(alt)
     assert len(before["environments"]) == 1 and before["environments"][0]["active"]
