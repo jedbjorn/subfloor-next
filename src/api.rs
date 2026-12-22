@@ -577,6 +577,9 @@ pub struct Turn {
     expected_environment_revision: Option<i64>,
     expected_plan_revision: Option<i64>,
     feature_id: Option<Uuid>,
+    /// The turn whose launch proposal the person confirmed (src/launch.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proposal: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spec_review: Option<crate::planning::specs::Request>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -681,6 +684,17 @@ pub async fn submit(
 }
 
 impl Turn {
+    /// Whether a launch request reads an on/off field of this name, so a
+    /// role's proposal can carry a switch only if a launch would take it.
+    /// Manage is a kind of turn, not a switch on a Build or a Sprint.
+    pub(crate) fn has_switch(key: &str) -> bool {
+        key != "setup"
+            && serde_json::from_value::<Self>(json!({"prompt":"","kind":"build",key:true}))
+                .ok()
+                .and_then(|turn| serde_json::to_value(turn).ok())
+                .is_some_and(|turn| turn[key] == true)
+    }
+
     pub(crate) fn maintenance(
         prompt: String,
         lead: crate::models::Lead,
@@ -708,6 +722,7 @@ impl Turn {
             expected_environment_revision: None,
             expected_plan_revision: None,
             feature_id: None,
+            proposal: None,
             spec_review: None,
             stream_split: None,
             sprint_go: None,
@@ -958,6 +973,12 @@ pub(crate) async fn enqueue(
         .fetch_one(&mut **tx).await?;
     if let Some(review) = &t.spec_review {
         review.bind(tx, id, rid).await?;
+    }
+    if let Some(proposal) = t.proposal {
+        if t.kind == "ask" || t.request_id.is_none_or(|key| key.is_nil()) {
+            return Err(bad("Start a Build or a Sprint from the launch form."));
+        }
+        crate::launch::launched(tx, id, login, proposal, rid).await?;
     }
     if t.merge_approved == Some(true) {
         if t.kind != "sprint" || delivery.is_none() {
@@ -1410,6 +1431,26 @@ pub async fn older(
 #[cfg(test)]
 mod batch_tests {
     use super::*;
+
+    /// A proposal may carry a switch the launch form does not list only when
+    /// the launch request has an on/off field by that name.
+    #[test]
+    fn a_launch_switch_is_a_boolean_field_of_the_request() {
+        for key in ["live_drive", "merge_approved", "wake_on_jobs"] {
+            assert!(Turn::has_switch(key), "{key}");
+        }
+        for key in [
+            "setup",
+            "prompt",
+            "max_units",
+            "repairs",
+            "proposal",
+            "turbo",
+            "",
+        ] {
+            assert!(!Turn::has_switch(key), "{key}");
+        }
+    }
 
     #[test]
     fn batch_size_is_one_to_five_hundred() {

@@ -29,9 +29,19 @@ From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember
 - **Ask** investigates read-only and answers in chat.
 - **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears as a mini-sprint on the board.
 - **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
-- **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card, or the DEV composer. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
+- **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card, or the DEV composer, or ask a role in chat. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
 
-Enter scope and acceptance criteria in the sprint dialog, review the target and saved check, and select the lead presets for the roles. With a saved check, **Plan and conclude with PLN** and **Independent review with REV** are selected by default. Live drive is optional. Turning off planner or independent review permits the lighter Team workflow. The launch dialog shows the authorized model-turn ceiling and time limit. Ordinary direct Build remains the one-turn route. Opting into independent review excludes a separate background-job wake.
+One launch form starts all three kinds: **Quick fix** (DEV builds), **Mini-sprint** (DEV builds, REV reviews) and **Sprint**. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair, job wake and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Opting into independent review excludes a separate background-job wake.
+
+## Let a role open the launch form
+
+You do not need the button. Describe the work in a chat and settle it with the role. Its reply opens the same form over the chat, filled in with the kind, scope, presets and options you discussed, and one line on what will happen. Press **Enter** to start, change anything first, or press **Escape**: the proposal stays on that reply as a card with **Open** until a later one replaces it.
+
+The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a kind the project mode does not allow and an option that is not set up are dropped or corrected, each with a short note in the form. A proposal starts nothing. Your Start is the launch.
+
+A role cannot grant what only you can grant. **Merge approved units** arrives on only when you said so in your own message in that chat; the form quotes your words. Otherwise it arrives off, whatever the role wrote.
+
+DEV can open a quick fix or a mini-sprint, and a sprint in a Team project. PLN can open a sprint. REV and ADM can open a sprint for a Roadmap feature. A sprint, or work another role proposed, starts in a new DEV chat; DEV's own quick fix or mini-sprint continues its chat.
 
 ## Start a sprint from chat
 

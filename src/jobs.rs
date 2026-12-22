@@ -94,6 +94,12 @@ impl Assignment {
             && self.spec_review.is_none()
     }
 
+    /// An Ask the person started may open the launch form (src/launch.rs):
+    /// not a woken turn or a follow-up, which nobody is watching.
+    fn proposing(&self) -> bool {
+        self.kind == "ask" && self.interactive() && self.messaging(false)
+    }
+
     /// An ordinary chat turn may write to another role (src/messages.rs):
     /// not setup, reviewed delivery, maintenance or snapshots. A job
     /// follow-up resumes its parent's session, so it keeps the same rules.
@@ -483,6 +489,12 @@ async fn context(
     if a.messaging(plan.is_some()) {
         instructions += &crate::messages::guidance(&a.role);
         dynamic += &crate::messages::inbox(app, a.id).await?;
+        // The launch form: how to open it is read once, like the message
+        // format; what this turn can open is one line of its delta.
+        instructions += &crate::launch::guidance();
+        if a.proposing() {
+            dynamic += &crate::launch::now(app, a.id).await?;
+        }
     }
     if let Some(feature) = &a.feature_context {
         for text in [&mut instructions, &mut fingerprint] {
@@ -1066,6 +1078,17 @@ async fn execute(
     // Message blocks leave the reply and go to their receivers; a woken
     // turn answers its thread.
     if a.messaging(false) && split.is_none() {
+        // The launch block leaves the reply first, so it never travels in a
+        // message. A turn that stops on a question opens no form.
+        result.answer = crate::launch::after_turn(
+            app,
+            id,
+            &result.answer,
+            a.proposing(),
+            result.question.is_some(),
+            crate::api::Turn::has_switch,
+        )
+        .await;
         result.answer =
             crate::messages::after_turn(app, id, &result.answer, result.question.is_some()).await;
         if result.question.is_none() {

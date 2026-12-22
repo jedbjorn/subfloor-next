@@ -12,7 +12,7 @@
   import WorkspacePage from './WorkspacePage.svelte'
   import { sprintStatus, wakeLabel } from './jobs'
   import { phase } from './timing'
-  import StartSprint from './StartSprint.svelte'
+  import LaunchForm from './LaunchForm.svelte'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates } from './statusMap'
@@ -225,7 +225,7 @@
 </WorkspacePage>
 
 {#if start}
-  <StartSprint close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
+  <LaunchForm close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
 {/if}
 {#if report}
   <Dialog title="Timing" close={() => report = false} large>

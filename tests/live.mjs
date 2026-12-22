@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { moreOptions } from './launch_options.mjs'
 
 export async function live(page, browser, shot) {
   const button = name => page.getByRole('button', { name, exact: true })
@@ -149,6 +150,7 @@ export async function live(page, browser, shot) {
   const scope='Long running sprint to queue background two commands'
   await page.getByPlaceholder('What should change?').fill(scope)
   await page.getByPlaceholder('How will you know it works?').fill('Check the calculation.')
+  await moreOptions(page.getByRole('dialog'))
   const review = page.getByRole('checkbox', {name:/Independent review/})
   assert(await review.isChecked())
   assert(await page.getByLabel('Wake DEV when jobs finish').isDisabled())

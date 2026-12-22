@@ -77,6 +77,7 @@ An available feature can still depend on a trusted Linux host, an installed harn
 | W21 | Available | Start an existing Team feature directly from chat. | Chats → “sprint. feature 42. go”, cli sprint | Send one complete instruction in an idle chat. Subfloor uses the linked scope, current checks and saved role presets. It opens a DEV sprint and starts no extra planning chat. The form remains available for overrides. |
 | W22 | Available | Refer to a feature by a short, stable number. | Roadmap, feature detail, cli features | Move a card or split its stream and check that its number stays with the same project and feature. Reimported records get fresh numbers. An ambiguous title asks for the number before starting work. |
 | W23 | Available | Launch a quick or medium implementation with a preferred delivery preset. | Settings → Model presets → Delivery defaults, then Chats → DEV | Set Quality once. Choose a quick or medium Build, type the goal and send. The next client gets the same review, drive and helper choices. A one-off Direct exception leaves your defaults intact. |
+| W24 | Available | Start work from a chat without finding a button. | Chats → a role's reply → launch form | Describe a fix to DEV. Its reply opens the launch form filled in. Change a value and start: that is what runs. Escape leaves a card with Open. A value the server corrected shows a note, and merging stays off unless you asked for it yourself. |
 
 ## Integrated review and verification
 

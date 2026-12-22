@@ -69,6 +69,8 @@ export type Assignment = {
   reviewer?: LeadRequest; planner?: LeadRequest; repairs?: RepairLimit; live_drive?: boolean; max_units?: UnitLimit
   merge_approved?: boolean
   expected_environment_revision?: number; expected_plan_revision?: number
+  /** The turn whose launch proposal the person confirmed. */
+  proposal?: string
 }
 export type Submission = Assignment & { request_id: string; labels: string[] }
 

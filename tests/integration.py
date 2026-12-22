@@ -1584,6 +1584,14 @@ def exercise(root):
         import communication_ui
         communication_ui.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--launch-form" in sys.argv:
+        import launch_form
+        launch_form.exercise(sys.modules[__name__], project, fresh)
+        return
+    if "--launch-form-ui" in sys.argv:
+        import launch_form_ui
+        launch_form_ui.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--docs" in sys.argv:
         import docs
         docs.exercise(sys.modules[__name__], project, fresh)
@@ -2099,6 +2107,9 @@ if __name__=="__main__":
     messages_test = "--messages" in sys.argv
     if messages_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role message fixture separately.")
+    launch_form_test = "--launch-form" in sys.argv or "--launch-form-ui" in sys.argv
+    if launch_form_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable launch form fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
@@ -2160,7 +2171,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or launch_form_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -2291,6 +2302,9 @@ if __name__=="__main__":
         if "--communication-ui" in sys.argv:
             import communication_ui
             communication_ui.install(sys.modules[__name__])
+        if "--launch-form-ui" in sys.argv:
+            import launch_form_ui
+            launch_form_ui.install(sys.modules[__name__])
         if "--docs" in sys.argv:
             import docs
             docs.install(sys.modules[__name__])

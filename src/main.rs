@@ -20,6 +20,7 @@ mod history;
 mod instance;
 mod jobs;
 mod labels;
+mod launch;
 mod legacy;
 mod login;
 mod maintenance;

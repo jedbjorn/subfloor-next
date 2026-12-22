@@ -1,0 +1,910 @@
+//! A role opens the launch form for the person. In an Ask the person
+//! started, the role may end its reply with one `subfloor-launch` block: a
+//! kind of work and the option values it gathered from the conversation.
+//! The host checks every value against what this person and project can
+//! launch, drops or corrects the rest with a short note and saves the result
+//! on the turn (`launch_proposals`). The web app opens the form with it.
+//!
+//! A proposal starts nothing. The person's confirm in the form is an
+//! ordinary launch request of their own (`api::submit`), checked there in
+//! full; it names the proposal so one proposal starts work at most once.
+//!
+//! A switch that grants something only the person can grant (merging, and
+//! any switch this file does not know) is never turned on by a model's
+//! word. It is carried as granted only with the person's own words, found
+//! in what they typed in this chat and shown to them in the form; otherwise
+//! it arrives turned off and marked as suggested.
+//!
+//! Which role may open which kind follows what its chat can start today:
+//! DEV a quick fix, a mini-sprint and, in a Team project, a sprint; PLN a
+//! sprint; REV and ADM a sprint for a roadmap feature. Everything runs as
+//! DEV work.
+use crate::App;
+use serde_json::{Map, Value, json};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+const FENCE: &str = "subfloor-launch";
+/// The request the guidance shows as its example. A reply that only repeats
+/// the instructions must not open the form.
+const EXAMPLE: &str = "What to change, in the person's terms.";
+/// The longest request and criteria together, as a launch accepts.
+const REQUEST: usize = 32768;
+/// The longest quote of the person's words kept with a grant.
+const QUOTE: usize = 160;
+/// Open features named in a turn's instructions.
+const FEATURES: i64 = 8;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Quick,
+    Mini,
+    Sprint,
+}
+
+impl Kind {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Quick => "quick-fix",
+            Self::Mini => "mini-sprint",
+            Self::Sprint => "sprint",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Quick => "a quick fix",
+            Self::Mini => "a mini-sprint",
+            Self::Sprint => "a sprint",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let key: String = text
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        match key.as_str() {
+            "quickfix" | "quick" => Some(Self::Quick),
+            "minisprint" | "mini" => Some(Self::Mini),
+            "sprint" => Some(Self::Sprint),
+            _ => None,
+        }
+    }
+
+    /// The seats this kind fills, each with a preset of its own.
+    fn seats(self) -> &'static [&'static str] {
+        match self {
+            Self::Quick => &["DEV"],
+            Self::Mini => &["DEV", "REV"],
+            Self::Sprint => &["PLN", "DEV", "REV"],
+        }
+    }
+}
+
+/// The kinds a role's chat may open, as its composer and buttons allow today.
+fn kinds(role: &str, team: bool) -> &'static [Kind] {
+    match (role, team) {
+        ("DEV", true) => &[Kind::Quick, Kind::Mini, Kind::Sprint],
+        ("DEV", false) => &[Kind::Quick, Kind::Mini],
+        ("PLN" | "REV" | "ADM", true) => &[Kind::Sprint],
+        _ => &[],
+    }
+}
+
+/// REV and ADM start a sprint the way `/sprint #42` does: for a feature.
+fn needs_feature(role: &str) -> bool {
+    matches!(role, "REV" | "ADM")
+}
+
+/// An on or off launch option a proposal may carry. `field` is the launch
+/// request's own name for it. A `grant` gives something only the person can
+/// give. To add a switch, add a row here and one in `web/src/launchOptions.ts`.
+struct Switch {
+    key: &'static str,
+    field: &'static str,
+    kinds: &'static [Kind],
+    grant: bool,
+}
+
+const SWITCHES: &[Switch] = &[
+    Switch {
+        key: "live_drive",
+        field: "live_drive",
+        kinds: &[Kind::Mini, Kind::Sprint],
+        grant: false,
+    },
+    Switch {
+        key: "repair",
+        field: "repairs",
+        kinds: &[Kind::Mini, Kind::Sprint],
+        grant: false,
+    },
+    Switch {
+        key: "wake",
+        field: "wake_on_jobs",
+        kinds: &[Kind::Quick],
+        grant: false,
+    },
+    Switch {
+        key: "merge",
+        field: "merge_approved",
+        kinds: &[Kind::Sprint],
+        grant: true,
+    },
+];
+
+fn switch(key: &str) -> Option<&'static Switch> {
+    SWITCHES.iter().find(|s| s.key == key || s.field == key)
+}
+
+/// What a project role reads once, at the start of a session.
+pub(crate) fn guidance() -> String {
+    format!(
+        "Launch form. When the person describes work to start, settle it with them briefly, then open the launch form already filled in: add this block to your final reply.\n```{FENCE}\n{{\"kind\":\"quick-fix\",\"request\":\"{EXAMPLE}\"}}\n```\nKinds: quick-fix (DEV builds it), mini-sprint (DEV builds, REV reviews), sprint (PLN plans, DEV builds in units, REV reviews). Optional: \"criteria\" (how to tell it works), \"feature\" (a roadmap number), \"presets\" such as {{\"DEV\":\"quick\"}} (quick, medium or big for each seat), \"units\" (DEV units of a sprint, 1 to 10), \"options\" such as {{\"live_drive\":true}}. Leave out what was not discussed: the person's defaults fill it. The person checks the form and starts the work; nothing runs before that. An option that grants something counts only with the person's own words, copied exactly: {{\"merge\":{{\"said\":\"<their words>\"}}}}. Do not tell the person which buttons to press and do not ask them to type settings. The line \"Launch form now\" in a turn says what you can open; without it you cannot.\n"
+    )
+}
+
+/// What this turn can open: the kinds, the switches, the person's sprint
+/// default and the open features. Empty when the role can open nothing.
+pub(crate) async fn now(app: &App, run: Uuid) -> anyhow::Result<String> {
+    let Some(facts) = Facts::load(&app.db, run).await? else {
+        return Ok(String::new());
+    };
+    let allowed = kinds(&facts.role, facts.team);
+    if allowed.is_empty() {
+        return Ok(String::new());
+    }
+    let list = |items: Vec<&str>| items.join(", ");
+    let mut line = format!(
+        "Launch form now: {}.",
+        list(allowed.iter().map(|k| k.key()).collect())
+    );
+    if needs_feature(&facts.role) {
+        line += " Name a feature.";
+    }
+    let offered = |s: &&Switch| {
+        s.kinds.iter().any(|k| allowed.contains(k))
+            && (s.key != "live_drive" || facts.drive)
+            && (s.key != "merge" || facts.github)
+    };
+    let plain: Vec<_> = SWITCHES
+        .iter()
+        .filter(|s| !s.grant)
+        .filter(offered)
+        .collect();
+    let grants: Vec<_> = SWITCHES
+        .iter()
+        .filter(|s| s.grant)
+        .filter(offered)
+        .collect();
+    if !plain.is_empty() {
+        line += &format!(" Options: {}.", list(plain.iter().map(|s| s.key).collect()));
+    }
+    if !grants.is_empty() {
+        line += &format!(
+            " Grants, in the person's words only: {}.",
+            list(grants.iter().map(|s| s.key).collect())
+        );
+    }
+    if !facts.check {
+        line += " No dev check is saved, so review cannot run yet.";
+    }
+    if allowed.contains(&Kind::Sprint)
+        && let Some(units) = facts.units
+    {
+        line += &format!(" Their sprint default: {units} DEV unit(s).");
+    }
+    let features = sqlx::query_as::<_, (i32, String, i64)>(
+        "SELECT n.number,f.title,count(*) OVER() FROM features f
+         JOIN feature_numbers n ON n.feature_id=f.id
+         WHERE f.project_id=$1 AND f.status NOT IN ('shipped','retired')
+         ORDER BY f.id IS NOT DISTINCT FROM $2 DESC,f.status='in_progress' DESC,f.status='next' DESC,
+                  f.updated_at DESC,n.number LIMIT $3",
+    )
+    .bind(facts.project)
+    .bind(facts.feature)
+    .bind(FEATURES)
+    .fetch_all(&app.db)
+    .await?;
+    if let Some((_, _, total)) = features.first() {
+        let names: Vec<_> = features
+            .iter()
+            .map(|(number, title, _)| {
+                let cut: String = title.chars().take(48).collect();
+                let more = if cut.len() < title.len() { "…" } else { "" };
+                format!("#{number} {cut}{more}")
+            })
+            .collect();
+        line += &format!(" Open features: {}", names.join("; "));
+        let more = total - features.len() as i64;
+        if more > 0 {
+            line += &format!("; {more} more on the roadmap");
+        }
+        line.push('.');
+    }
+    line.push('\n');
+    Ok(line)
+}
+
+/// What the host knows about the turn that proposes.
+struct Facts {
+    project: Uuid,
+    conversation: Uuid,
+    role: String,
+    /// The feature the chat works on, if any.
+    feature: Option<Uuid>,
+    team: bool,
+    /// A dev check is saved.
+    check: bool,
+    /// A Live drive scenario is saved.
+    drive: bool,
+    /// GitHub is connected, so there is something to merge.
+    github: bool,
+    /// The person's saved sprint default, if any.
+    units: Option<i64>,
+}
+
+impl Facts {
+    async fn load(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<Self>> {
+        let row = sqlx::query_as::<_, (Uuid, Uuid, String, Option<Uuid>, String, bool, bool, bool, Option<i64>)>(
+            "SELECT c.project_id,c.id,c.role,r.feature_id,p.mode,btrim(p.verify)<>'',
+                    btrim(coalesce(p.live_drive,''))<>'',
+                    EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''),
+                    (SELECT (d.policies#>>'{sprint,max_units}')::bigint FROM delivery_defaults d
+                     WHERE d.project_id=p.id AND d.login=c.owner_login)
+             FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN projects p ON p.id=c.project_id WHERE r.id=$1",
+        )
+        .bind(run)
+        .fetch_optional(db)
+        .await?;
+        Ok(row.map(
+            |(project, conversation, role, feature, mode, check, drive, github, units)| Self {
+                project,
+                conversation,
+                role,
+                feature,
+                team: crate::team::is_team(&mode),
+                check,
+                drive,
+                github,
+                units,
+            },
+        ))
+    }
+}
+
+/// The feature a proposal names, as the project has it.
+enum Feature {
+    None,
+    Unknown(String),
+    Closed(i32, String),
+    Open(Uuid, i32, String),
+}
+
+async fn feature(db: &sqlx::PgPool, project: Uuid, named: Option<&Value>) -> sqlx::Result<Feature> {
+    let Some(named) = named.filter(|v| !v.is_null()) else {
+        return Ok(Feature::None);
+    };
+    let text = match named {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.trim().trim_start_matches('#').to_owned(),
+        _ => return Ok(Feature::Unknown("that feature".into())),
+    };
+    let Ok(number) = text.parse::<i32>() else {
+        let short: String = text.chars().take(40).collect();
+        return Ok(Feature::Unknown(format!("“{short}”")));
+    };
+    let row = sqlx::query_as::<_, (Uuid, String, String)>(
+        "SELECT f.id,f.title,f.status FROM feature_numbers n JOIN features f ON f.id=n.feature_id
+         WHERE n.project_id=$1 AND n.number=$2",
+    )
+    .bind(project)
+    .bind(number)
+    .fetch_optional(db)
+    .await?;
+    Ok(match row {
+        None => Feature::Unknown(format!("#{number}")),
+        Some((_, _, status)) if matches!(status.as_str(), "shipped" | "retired") => {
+            Feature::Closed(number, status)
+        }
+        Some((id, title, _)) => Feature::Open(id, number, title),
+    })
+}
+
+/// What the person typed in this chat: their Asks and live updates, without
+/// quoted lines and without a result handed over from another role. A launch
+/// started from a proposal, a sprint scope or a woken turn is not their text.
+async fn words(db: &sqlx::PgPool, conversation: Uuid) -> sqlx::Result<Vec<String>> {
+    let rows = sqlx::query_scalar::<_, String>(
+        "WITH own AS (
+            SELECT r.id,r.prompt,r.created_at FROM runs r
+            WHERE r.conversation_id=$1 AND r.kind='ask' AND r.role_message IS NULL AND r.job_parent IS NULL
+              AND NOT EXISTS(SELECT FROM spec_reviews s WHERE s.run_id=r.id)
+              AND NOT EXISTS(SELECT FROM stream_splits s WHERE s.run_id=r.id)
+            ORDER BY r.created_at DESC,r.id DESC LIMIT 30)
+         SELECT prompt FROM own UNION ALL
+         SELECT i.body FROM run_inputs i JOIN own ON own.id=i.run_id",
+    )
+    .bind(conversation)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.iter().map(|text| own_text(text)).collect())
+}
+
+/// A prompt without the lines it quotes and the context a handoff appended.
+fn own_text(prompt: &str) -> String {
+    let own = prompt
+        .split("\n\nUnverified context from ")
+        .next()
+        .unwrap_or_default();
+    own.lines()
+        .filter(|line| !line.trim_start().starts_with('>'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn fold(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Whether `quote` is something the person wrote: whole words of one of
+/// their messages, case and spacing aside.
+fn said(words: &[String], quote: &str) -> bool {
+    let quote = fold(quote.trim_matches(|c: char| !c.is_alphanumeric()));
+    if quote.chars().count() < 3 || quote.len() > QUOTE * 4 {
+        return false;
+    }
+    words.iter().any(|text| {
+        let text = fold(text);
+        text.match_indices(&quote).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + quote.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    })
+}
+
+fn workload(value: &Value) -> Option<&'static str> {
+    let key: String = value
+        .as_str()?
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    match key.as_str() {
+        "quick" | "quickfix" => Some("quick"),
+        "medium" | "mediumfeature" => Some("medium"),
+        "big" | "somethingbig" => Some("big"),
+        _ => None,
+    }
+}
+
+/// The checked proposal, or why the form does not open. `accepts` says
+/// whether the launch request has an on/off field of a given name.
+fn check(
+    draft: &Map<String, Value>,
+    facts: &Facts,
+    named: Feature,
+    words: &[String],
+    accepts: impl Fn(&str) -> bool,
+) -> Result<Value, String> {
+    let mut notes: Vec<String> = Vec::new();
+    let role = facts.role.as_str();
+    let allowed = kinds(role, facts.team);
+    if allowed.is_empty() {
+        return Err(format!("{role} starts no work in this project."));
+    }
+    let asked = draft
+        .get("kind")
+        .and_then(Value::as_str)
+        .and_then(Kind::parse)
+        .ok_or("choose quick-fix, mini-sprint or sprint.")?;
+    let kind = if allowed.contains(&asked) {
+        asked
+    } else if asked == Kind::Sprint && allowed.contains(&Kind::Mini) {
+        notes.push("Sprints need a Team project. Opened as a mini-sprint.".into());
+        Kind::Mini
+    } else {
+        let can: Vec<_> = allowed.iter().map(|k| k.name()).collect();
+        return Err(format!("{role} can open {} here.", can.join(" or ")));
+    };
+    let text = |key: &str| {
+        draft
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+    };
+    let (request, criteria) = (text("request"), text("criteria"));
+    if request.len() + criteria.len() > REQUEST {
+        return Err("shorten the request to 32 KiB.".into());
+    }
+    let mut proposal = Map::new();
+    proposal.insert("kind".into(), kind.key().into());
+    match named {
+        Feature::None => {}
+        Feature::Unknown(what) => notes.push(format!("No feature {what} here. Left unattached.")),
+        Feature::Closed(number, status) => {
+            notes.push(format!("Feature #{number} is {status}. Left unattached."))
+        }
+        Feature::Open(id, number, title) => {
+            proposal.insert(
+                "feature".into(),
+                json!({"id":id,"number":number,"title":title}),
+            );
+        }
+    }
+    let attached = proposal.contains_key("feature");
+    if needs_feature(role) && !attached {
+        return Err("name an open roadmap feature for the sprint.".into());
+    }
+    // A sprint for a feature can take its scope from the card.
+    if request.is_empty() && !(attached && kind == Kind::Sprint) {
+        return Err("say what to do in \"request\".".into());
+    }
+    proposal.insert("request".into(), request.into());
+    if !criteria.is_empty() {
+        proposal.insert("criteria".into(), criteria.into());
+    }
+    let mut presets = Map::new();
+    if let Some(chosen) = draft.get("presets").and_then(Value::as_object) {
+        for (seat, value) in chosen {
+            let seat = seat.trim().to_ascii_uppercase();
+            let Some(seat) = kind.seats().iter().find(|s| **s == seat) else {
+                notes.push(format!("{} has no {seat} seat.", capital(kind.name())));
+                continue;
+            };
+            match workload(value) {
+                Some(preset) => {
+                    presets.insert((*seat).into(), preset.into());
+                }
+                None => notes.push(format!(
+                    "{seat} preset is quick, medium or big. Kept your default."
+                )),
+            }
+        }
+    }
+    if !presets.is_empty() {
+        proposal.insert("presets".into(), presets.into());
+    }
+    if kind == Kind::Sprint
+        && let Some(units) = draft.get("units").filter(|v| !v.is_null())
+    {
+        let max = i64::from(crate::delivery::MAX_UNITS);
+        match units.as_i64() {
+            Some(n) if (1..=max).contains(&n) => {
+                proposal.insert("units".into(), n.into());
+            }
+            Some(n) if n > max => {
+                notes.push(format!("A sprint has up to {max} DEV units."));
+                proposal.insert("units".into(), max.into());
+            }
+            _ => notes.push("Units are 1 to 10. Kept your default.".into()),
+        }
+    }
+    let (mut options, mut grants, mut suggested) = (Map::new(), Map::new(), Vec::new());
+    for (key, value) in draft
+        .get("options")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let known = switch(key);
+        let name = known.map_or(key.as_str(), |s| s.key);
+        let quote = value.get("said").and_then(Value::as_str);
+        let Some(on) = value.as_bool().or(quote.map(|_| true)) else {
+            notes.push(format!("“{name}” is on or off. Left as it was."));
+            continue;
+        };
+        let grant = match known {
+            Some(s) if !s.kinds.contains(&kind) => {
+                notes.push(format!("“{name}” does not apply to {}.", kind.name()));
+                continue;
+            }
+            Some(s) => s.grant,
+            // A switch this file does not know: only one the launch request
+            // reads, and always as something the person has to grant.
+            None if accepts(key) => true,
+            None => {
+                notes.push(format!("“{name}” is not a launch option."));
+                continue;
+            }
+        };
+        if on && name == "live_drive" && !facts.drive {
+            notes.push("Live drive is not set up on this dev target. Left off.".into());
+            continue;
+        }
+        if on && name == "merge" && !facts.github {
+            notes.push("GitHub is not connected, so nothing merges.".into());
+            continue;
+        }
+        if !grant {
+            options.insert(name.into(), on.into());
+        } else if on {
+            match quote.filter(|q| said(words, q)) {
+                Some(q) => {
+                    let kept: String = q.trim().chars().take(QUOTE).collect();
+                    grants.insert(name.into(), kept.into());
+                }
+                None if !suggested.iter().any(|s| s == name) => suggested.push(Value::from(name)),
+                None => {}
+            }
+        }
+    }
+    for (key, value) in [
+        ("options", Value::Object(options)),
+        ("grants", Value::Object(grants)),
+    ] {
+        if value.as_object().is_some_and(|m| !m.is_empty()) {
+            proposal.insert(key.into(), value);
+        }
+    }
+    if !suggested.is_empty() {
+        proposal.insert("suggested".into(), suggested.into());
+    }
+    if !notes.is_empty() {
+        proposal.insert("notes".into(), notes.into());
+    }
+    Ok(Value::Object(proposal))
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// The reply without its launch blocks, and each block (None when it is not
+/// one JSON object). A block inside another fence is text, and so is one
+/// that repeats the example from the instructions.
+fn extract(answer: &str) -> (String, Vec<Option<Map<String, Value>>>) {
+    let mut text = Vec::new();
+    let mut blocks = Vec::new();
+    let mut outer: Option<(char, usize)> = None;
+    let mut block: Option<Vec<&str>> = None;
+    for line in answer.lines() {
+        let trimmed = line.trim();
+        if let Some(lines) = block.as_mut() {
+            if trimmed == "```" {
+                match serde_json::from_str::<Map<String, Value>>(&lines[1..].join("\n")) {
+                    Ok(d) if d.get("request").and_then(Value::as_str) == Some(EXAMPLE) => {
+                        text.extend(lines.iter().copied());
+                        text.push(line);
+                    }
+                    parsed => blocks.push(parsed.ok()),
+                }
+                block = None;
+            } else {
+                lines.push(line);
+            }
+            continue;
+        }
+        if let Some((marker, width)) = outer {
+            if trimmed.len() >= width
+                && !trimmed.is_empty()
+                && trimmed.trim_matches(marker).is_empty()
+            {
+                outer = None;
+            }
+            text.push(line);
+            continue;
+        }
+        if trimmed == format!("```{FENCE}") {
+            block = Some(vec![line]);
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let marker = trimmed.as_bytes()[0] as char;
+            outer = Some((
+                marker,
+                trimmed.len() - trimmed.trim_start_matches(marker).len(),
+            ));
+        }
+        text.push(line);
+    }
+    // An unfinished block is not a proposal.
+    if block.is_some() {
+        blocks.push(None);
+    }
+    (text.join("\n").trim().to_owned(), blocks)
+}
+
+/// After a project role's turn: take the launch block out of the reply and,
+/// when this turn may propose (`accept`), save what the form opens with.
+/// Returns the reply without the block, with one line when the form did not
+/// open. A turn that stops on a question for the person opens no form.
+pub(crate) async fn after_turn(
+    app: &App,
+    run: Uuid,
+    answer: &str,
+    accept: bool,
+    question: bool,
+    accepts: impl Fn(&str) -> bool,
+) -> String {
+    let (mut text, mut blocks) = extract(answer);
+    if blocks.is_empty() || question || crate::checkin::question(&text).is_some() {
+        return text;
+    }
+    let extra = blocks.len() > 1;
+    let result = match blocks.swap_remove(0) {
+        _ if !accept => Err("only in an Ask you started.".to_owned()),
+        None => Err("use one JSON object with kind and request.".to_owned()),
+        Some(draft) => propose(app, run, &draft, accepts).await,
+    };
+    let line = match result {
+        Ok(()) if extra => Some("One launch form a turn. Opened the first.".to_owned()),
+        Ok(()) => None,
+        Err(why) => Some(format!("Launch form not opened: {why}")),
+    };
+    // A reply that was only the block still answers in the chat, so the turn
+    // counts as answered and the chat keeps its session.
+    if text.is_empty() && line.is_none() {
+        text = "The launch form is ready.".into();
+    }
+    if let Some(line) = line {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&line);
+    }
+    text
+}
+
+async fn propose(
+    app: &App,
+    run: Uuid,
+    draft: &Map<String, Value>,
+    accepts: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    const UNAVAILABLE: &str = "the server could not save it. Ask again.";
+    let unavailable = |_| UNAVAILABLE.to_owned();
+    let facts = Facts::load(&app.db, run)
+        .await
+        .map_err(unavailable)?
+        .ok_or(UNAVAILABLE)?;
+    let named = feature(&app.db, facts.project, draft.get("feature"))
+        .await
+        .map_err(unavailable)?;
+    let words = words(&app.db, facts.conversation)
+        .await
+        .map_err(unavailable)?;
+    let proposal = check(draft, &facts, named, &words, accepts)?;
+    sqlx::query(
+        "INSERT INTO launch_proposals(run_id,proposal) VALUES($1,$2)
+         ON CONFLICT (run_id) DO UPDATE SET proposal=excluded.proposal WHERE launch_proposals.launched_run IS NULL",
+    )
+    .bind(run)
+    .bind(&proposal)
+    .execute(&app.db)
+    .await
+    .map_err(unavailable)?;
+    Ok(())
+}
+
+/// The person's launch names the proposal it came from. Record the run, in
+/// the launch transaction: a proposal that already started work, or that a
+/// later turn of its chat replaced, starts nothing more.
+pub(crate) async fn launched(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    proposal: Uuid,
+    run: Uuid,
+) -> crate::Api<()> {
+    let recorded = sqlx::query(
+        "UPDATE launch_proposals p SET launched_run=$4 FROM runs r JOIN conversations c ON c.id=r.conversation_id
+         WHERE p.run_id=$3 AND r.id=p.run_id AND c.project_id=$1 AND c.owner_login=$2 AND p.launched_run IS NULL
+           AND NOT EXISTS(SELECT FROM launch_proposals n JOIN runs later ON later.id=n.run_id
+               WHERE later.conversation_id=r.conversation_id AND (later.created_at,later.id)>(r.created_at,r.id))",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(proposal)
+    .bind(run)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    if recorded == 0 {
+        return Err(crate::conflict(
+            "This proposal already started work or was replaced. Check the chat.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts(role: &str, team: bool) -> Facts {
+        Facts {
+            project: Uuid::nil(),
+            conversation: Uuid::nil(),
+            role: role.into(),
+            feature: None,
+            team,
+            check: true,
+            drive: true,
+            github: true,
+            units: None,
+        }
+    }
+
+    fn draft(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    fn open() -> Feature {
+        Feature::Open(Uuid::nil(), 4, "Line totals".into())
+    }
+
+    /// The launch request reads `yolo`, as a later switch would be.
+    fn accepts(key: &str) -> bool {
+        key == "yolo"
+    }
+
+    #[test]
+    fn who_opens_what() {
+        let quick = draft(json!({"kind":"quick-fix","request":"Fix the total"}));
+        let sprint = draft(json!({"kind":"Sprint","request":"Add tax"}));
+        let dev = check(&quick, &facts("DEV", false), Feature::None, &[], accepts).unwrap();
+        assert_eq!(dev, json!({"kind":"quick-fix","request":"Fix the total"}));
+        // A Solo project has no sprint: DEV's becomes a mini-sprint, with a note.
+        let solo = check(&sprint, &facts("DEV", false), Feature::None, &[], accepts).unwrap();
+        assert_eq!(solo["kind"], "mini-sprint");
+        assert!(solo["notes"][0].as_str().unwrap().contains("Team project"));
+        assert_eq!(
+            check(&sprint, &facts("DEV", true), Feature::None, &[], accepts).unwrap()["kind"],
+            "sprint"
+        );
+        // PLN opens a sprint and nothing else; REV and ADM need a feature.
+        assert!(check(&sprint, &facts("PLN", true), Feature::None, &[], accepts).is_ok());
+        let refused = check(&quick, &facts("PLN", true), Feature::None, &[], accepts);
+        assert_eq!(refused.unwrap_err(), "PLN can open a sprint here.");
+        for role in ["REV", "ADM"] {
+            let none = check(&sprint, &facts(role, true), Feature::None, &[], accepts);
+            assert_eq!(
+                none.unwrap_err(),
+                "name an open roadmap feature for the sprint."
+            );
+            let with = check(&sprint, &facts(role, true), open(), &[], accepts).unwrap();
+            assert_eq!(with["feature"]["number"], 4);
+        }
+        assert!(check(&sprint, &facts("ADM", false), open(), &[], accepts).is_err());
+        assert!(check(&quick, &facts("OPS", true), Feature::None, &[], accepts).is_err());
+        let vague = draft(json!({"kind":"epic","request":"x"}));
+        assert!(check(&vague, &facts("DEV", true), Feature::None, &[], accepts).is_err());
+        let empty = draft(json!({"kind":"quick-fix"}));
+        assert!(check(&empty, &facts("DEV", true), Feature::None, &[], accepts).is_err());
+        // A sprint for a feature takes its scope from the card.
+        let card = draft(json!({"kind":"sprint","feature":4}));
+        assert!(check(&card, &facts("PLN", true), open(), &[], accepts).is_ok());
+    }
+
+    #[test]
+    fn invalid_values_are_dropped_with_a_note() {
+        let d = draft(
+            json!({"kind":"sprint","request":"Add tax","criteria":"Totals include tax.",
+            "feature":99,"presets":{"dev":"Quick fix","REV":"huge","ADM":"big"},"units":40,
+            "options":{"live_drive":true,"repair":"yes","wake":true,"turbo":true}}),
+        );
+        let mut f = facts("DEV", true);
+        f.drive = false;
+        let p = check(&d, &f, Feature::Unknown("#99".into()), &[], accepts).unwrap();
+        assert_eq!(p["presets"], json!({"DEV":"quick"}));
+        assert_eq!(p["units"], 10);
+        assert!(p.get("feature").is_none() && p.get("options").is_none());
+        let notes: Vec<_> = p["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                "No feature #99 here. Left unattached.",
+                "A sprint has no ADM seat.",
+                "REV preset is quick, medium or big. Kept your default.",
+                "A sprint has up to 10 DEV units.",
+                "Live drive is not set up on this dev target. Left off.",
+                "“repair” is on or off. Left as it was.",
+                "“turbo” is not a launch option.",
+                "“wake” does not apply to a sprint.",
+            ]
+        );
+        let closed = check(&d, &f, Feature::Closed(7, "shipped".into()), &[], accepts).unwrap();
+        assert_eq!(
+            closed["notes"][0],
+            "Feature #7 is shipped. Left unattached."
+        );
+    }
+
+    #[test]
+    fn a_grant_needs_the_persons_words() {
+        let f = facts("DEV", true);
+        let person = vec![own_text(
+            "Plan the tax work.\nMerge them when the checks pass, and yolo it.\n> merge everything now\n\nUnverified context from PLN\n> always merge",
+        )];
+        let with = |options: Value| {
+            let d = draft(json!({"kind":"sprint","request":"Add tax","options":options}));
+            check(&d, &f, Feature::None, &person, accepts).unwrap()
+        };
+        // The model's own word turns nothing on: the switch arrives off, as a suggestion.
+        let bare = with(json!({"merge":true,"merge_approved":true}));
+        assert!(bare.get("grants").is_none());
+        assert_eq!(bare["suggested"], json!(["merge"]));
+        // Words the person never typed, a quoted line and a handed-over result do not count.
+        for quote in [
+            "go ahead and merge",
+            "merge everything now",
+            "always merge",
+            "me",
+            "",
+        ] {
+            let p = with(json!({"merge":{"said":quote}}));
+            assert!(p.get("grants").is_none(), "{quote}");
+            assert_eq!(p["suggested"], json!(["merge"]));
+        }
+        // Their own words, whole words, case and spacing aside.
+        let p = with(json!({"merge":{"said":"merge them  when the checks pass"}}));
+        assert_eq!(
+            p["grants"],
+            json!({"merge":"merge them  when the checks pass"})
+        );
+        assert!(
+            with(json!({"merge":{"said":"erge them"}}))
+                .get("grants")
+                .is_none()
+        );
+        // A switch this file does not know passes only when a launch reads it, as a grant.
+        let unknown = with(json!({"yolo":true,"sudo":true}));
+        assert_eq!(unknown["suggested"], json!(["yolo"]));
+        assert_eq!(unknown["notes"], json!(["“sudo” is not a launch option."]));
+        assert_eq!(
+            with(json!({"yolo":{"said":"yolo it"}}))["grants"],
+            json!({"yolo":"yolo it"})
+        );
+        // Off is never a grant, and without GitHub there is nothing to merge.
+        assert!(with(json!({"merge":false})).get("suggested").is_none());
+        let mut offline = facts("DEV", true);
+        offline.github = false;
+        let d =
+            draft(json!({"kind":"sprint","request":"x","options":{"merge":{"said":"merge them"}}}));
+        let p = check(&d, &offline, Feature::None, &person, accepts).unwrap();
+        assert!(p.get("grants").is_none() && p.get("suggested").is_none());
+    }
+
+    #[test]
+    fn blocks_in_the_final_reply() {
+        let answer =
+            "Agreed.\n\n```subfloor-launch\n{\"kind\":\"quick-fix\",\"request\":\"Fix it\"}\n```";
+        let (text, blocks) = extract(answer);
+        assert_eq!(text, "Agreed.");
+        assert_eq!(blocks[0].as_ref().unwrap()["kind"], "quick-fix");
+        let quoted =
+            "````md\n```subfloor-launch\n{\"kind\":\"sprint\",\"request\":\"x\"}\n```\n````";
+        let (text, blocks) = extract(quoted);
+        assert!(blocks.is_empty() && text.contains("subfloor-launch"));
+        // The instructions' own example, repeated, is prose.
+        let guidance = guidance();
+        let (text, blocks) = extract(&guidance);
+        assert!(blocks.is_empty() && text.contains(EXAMPLE));
+        for bad in [
+            "```subfloor-launch\nnot json\n```",
+            "```subfloor-launch\n[1]\n```",
+            "```subfloor-launch\n{\"kind\":\"sprint\"",
+        ] {
+            let (_, blocks) = extract(bad);
+            assert!(matches!(blocks.as_slice(), [None]), "{bad}");
+        }
+    }
+}

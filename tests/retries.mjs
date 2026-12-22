@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { moreOptions } from './launch_options.mjs'
 
 export async function retries(page, url, project) {
   const projectPath = url + '/api/projects/' + project
@@ -133,6 +134,7 @@ export async function retries(page, url, project) {
   await button('Retry original request').waitFor()
   assert.deepEqual(posts[0].body, posts[1].body)
   const originalKey = posts[0].body.request_id
+  await moreOptions(dialog)
   await dialog.getByRole('checkbox', { name: /Independent review/ }).uncheck()
   await button('Choose DEV model').click()
   await dialog.getByRole('combobox', { name: 'Provider' }).selectOption('claude')

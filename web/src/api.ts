@@ -7,6 +7,7 @@ import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
 import type { RecordWrite } from './records'
 import type { Options } from './converter/options'
+import type { LaunchProposal } from './launchOptions'
 
 export type Role = 'DEV' | 'ADM' | 'PLN' | 'REV'
 export type Kind = 'ask' | 'build' | 'sprint'
@@ -329,6 +330,8 @@ export interface Run extends WorkRefs {
   research?: ResearchReceipt[]
   records?: RecordWrite[]
   role_messages?: RoleMessage[]
+  /** What the role proposed to start in this turn: the launch form opens with it. */
+  launch?: LaunchProposal
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef
