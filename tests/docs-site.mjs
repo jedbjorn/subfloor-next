@@ -242,8 +242,44 @@ try {
     const nav = page.getByRole('navigation', { name: 'Main' })
     assert(await nav.getByRole('link', { name: 'Docs' }).isVisible())
     const cta = page.locator('.cta')
-    await cta.getByRole('link', { name: 'How it works' }).click()
+    await cta.getByRole('link', { name: 'See a sprint' }).click()
     assert.equal(page.url(), origin + '#how')
+
+    // The sample sprint is written finished. With reduced motion nothing plays by itself:
+    // a step on the left jumps to it, and the button walks through one state at a time.
+    const steps = page.locator('#run-count'), status = page.locator('#run-now .say'), hidden = page.locator('#win .is-off')
+    const stepper = page.locator('#play')
+    assert.equal(await page.locator('#run-steps li').count(), 8)
+    assert.equal(await page.locator('#run-steps li.done').count(), 8)
+    assert.equal(await steps.textContent(), '8 of 8 steps')
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await hidden.count(), 0)
+    assert.equal(await stepper.textContent(), 'Step through')
+    const review = page.locator('.beat[data-go="3"]')
+    await review.click()
+    assert.equal(await review.getAttribute('aria-current'), 'step')
+    assert.equal(await page.locator('.beat[aria-current]').count(), 1)
+    assert.equal(await steps.textContent(), '3 of 8 steps')
+    assert.equal(await status.textContent(), 'REV reviewing · round 1')
+    assert.match(await page.locator('#run-steps li.active').textContent(), /^\s*REV review/)
+    assert.equal(await page.locator('#run-steps li.pending').count(), 4)
+    // The check is in, the verdict is not: nothing is shown before it happened.
+    assert(await page.locator('#run-c1').isVisible())
+    assert(!await page.locator('#run-v1').isVisible())
+    assert(!await page.locator('#run-r2').isVisible())
+    assert.equal(await stepper.textContent(), 'Next step')
+    await stepper.click()
+    assert.equal(await status.textContent(), 'DEV repair 1')
+    assert(await page.locator('#run-v1').isVisible())
+    for (let n = 0; n < 4; n++) await stepper.click()
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await page.locator('#run-steps li.done').count(), 8)
+    assert.equal(await hidden.count(), 0)
+    assert.equal(await stepper.textContent(), 'Step through')
+    assert.equal(await page.locator('.beat[aria-current]').count(), 0)
+    assert.equal(await page.locator('.layer.will-land').count(), 0)
+    assert.equal(await page.evaluate(() => document.getAnimations().length), 0)
+    await fits()
     await cta.getByRole('link', { name: 'Install' }).click()
     assert.equal(page.url(), origin + '#install')
     assert.equal(await page.locator('#cmd').textContent(), './scripts/subfloor setup')
@@ -276,6 +312,37 @@ try {
     await page.waitForURL(origin + 'index.html')
     await page.evaluate(() => sessionStorage.clear())
   }
+  // With motion allowed the sprint plays once when it is scrolled to and can be paused,
+  // and every layer card that waited below the screen arrives.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await page.goto(origin)
+    const status = page.locator('#run-now .say'), player = page.locator('#play')
+    assert.equal(await status.textContent(), 'Sprint concluded')
+    assert.equal(await player.textContent(), 'Play again')
+    assert.equal(await page.locator('.layer.will-land').count(), 3)
+    await page.locator('#run-bar').scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'PLN planning')
+    assert.equal(await player.textContent(), 'Pause')
+    await page.waitForFunction(() => document.querySelector('#run-now .say').textContent === 'DEV working')
+    await player.click()
+    assert.equal(await player.textContent(), 'Play')
+    await page.waitForTimeout(2400)
+    assert.equal(await status.textContent(), 'DEV working')
+    await fits()
+    for (const card of await page.locator('.layer').all()) {
+      await card.scrollIntoViewIfNeeded()
+      await card.evaluate(e => e.classList.contains('landed') || new Promise(done => new MutationObserver(done).observe(e, { attributes: true })))
+      await card.evaluate(e => Promise.all(e.getAnimations().map(animation => animation.finished)))
+      // Landed means fully there and square: the correction ends where the card belongs.
+      assert.deepEqual(await card.evaluate(e => [e.classList.contains('landed'), getComputedStyle(e).opacity, new DOMMatrix(getComputedStyle(e).transform).isIdentity]), [true, '1', true])
+    }
+    await fits()
+    await page.evaluate(() => sessionStorage.clear())
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+
   await page.goto(origin + 'guide/index.html')
   const first = page.locator('#guide figure').first()
   await first.scrollIntoViewIfNeeded()
@@ -293,7 +360,7 @@ try {
   await page.waitForURL(origin + 'index.html')
   assert.deepEqual([...new Set(errors)], [])
   console.log('✓', pages.size, 'static pages,', count, 'links and assets,', publishedLinks.length, 'canonical Pages links')
-  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
+  console.log('✓ Home arrival once per visit, reduced motion, mark keys, install copy, the sample sprint stepped and played, theme carried into the docs, docs search and guide zoom at 1366, 1024, 390 and 320 px')
 } finally {
   await browser.close()
 }

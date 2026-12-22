@@ -43,10 +43,10 @@
       <div class="txt">
         <p class="label eyebrow">Open source · Linux alpha</p>
         <h1>A team of coding agents, on your own machines.</h1>
-        <p class="lede">A planner scopes it. A developer builds it. <b>A sprint is done when a separate reviewer passes it</b>, on another model if you like.</p>
+        <p class="lede">A planner scopes it. A developer builds it. <b>A sprint is done when a separate reviewer passes it</b>, not when the builder says so.</p>
         <div class="cta">
           <a class="pill pill--primary" href="#install">Install</a>
-          <a class="pill" href="#how">How it works</a>
+          <a class="pill" href="#how">See a sprint</a>
         </div>
       </div>
       <div class="stagebox">
@@ -72,23 +72,24 @@
 
   <section class="how" id="how" aria-labelledby="how-title">
     <div class="wrap">
-      <div class="headrow"><h2 id="how-title">How work moves</h2><span class="label">One sprint, start to finish</span></div>
+      <div class="headrow"><h2 id="how-title">How work moves</h2><span class="label">A sample sprint, on the app’s Review screen</span></div>
       <div class="run" id="run">
         <div class="side">
           <ol class="beats">
             <li><button class="beat" type="button" data-go="0"><span class="code">PLN</span><b>Plan</b><span class="t">Say what you want. The planner writes the spec and checks it can be proven on your dev machine.</span></button></li>
             <li><button class="beat" type="button" data-go="1"><span class="code">DEV</span><b>Build</b><span class="t">A developer builds it in its own worktree. Your checkout is left alone.</span></button></li>
-            <li><button class="beat" type="button" data-go="3"><span class="code">REV</span><b>Review</b><span class="t">The server runs your check on the exact result. A separate reviewer judges it, without the developer’s account of it.</span></button></li>
+            <li><button class="beat" type="button" data-go="3"><span class="code">REV</span><b>Review</b><span class="t">The server runs your check on the exact result. A separate reviewer, on another model if you like, judges it without the developer’s account.</span></button></li>
             <li><button class="beat" type="button" data-go="4"><span class="code">DEV</span><b>Repair</b><span class="t">What does not hold goes back, is fixed and reviewed again. After five rounds it asks you.</span></button></li>
           </ol>
           <button class="pill pill--sm play" id="play" type="button" hidden>Play again</button>
         </div>
         <div class="win" id="win" role="img" aria-label="The Review screen for a sample sprint. Eight steps: the planner plans on Claude Code, a developer builds on Codex, the server runs the check, a reviewer on Claude Code asks for changes, the developer repairs, the check runs again, the reviewer approves and the planner concludes.">
           <div class="winbar">
-            <span class="code">DEV</span><span class="sl">/</span><span class="ttl">Sprint #7 · Refunds in the invoice total</span>
+            <span class="code">DEV</span><span class="sl">/</span><span class="ttl">Run history</span>
             <span class="seg"><span>Chat</span><span class="on">Review</span></span>
           </div>
           <div class="panes">
+            <p class="pick"><span>Sprint #7 · Refunds in the invoice total · 2:14 PM</span>{{st:chevron}}</p>
             <div class="card tl">
               <p class="sum"><b>Timeline</b><span id="run-phase"> · 8 of 8 steps</span></p>
               <div class="labels"><span id="run-count">8 of 8 steps</span><span id="run-time">7m 02s execution</span></div>
@@ -105,7 +106,7 @@
               </ol>
             </div>
             <div class="card rv">
-              <div class="rvhead"><b>Sprint review</b><span class="now" id="run-now">{{working}}{{st:check}}<span class="code"></span><span class="say">Sprint concluded</span></span></div>
+              <div class="rvhead"><b>Sprint review</b><span class="now" id="run-now">{{working}}{{st:check}}<span class="say">Sprint concluded</span></span></div>
               <div class="round" id="run-r1">
                 <div class="rh"><b>Round 1 · Original</b><span class="fact" id="run-c1">{{st:check}}Check passed</span><span class="tree">4be19a02</span></div>
                 <code class="sh">$ python3 -m pytest -q</code>
@@ -144,7 +145,7 @@
         {{mark:l1}}
         <p class="label">The floor <span>what you see</span></p>
         <h3>The project is the memory.</h3>
-        <p>Roadmap, specs, decisions and flags live in the project, and every role reads and updates them. Decide something in chat: one tap files it. An optional model learns when to stop asking, with Undo.</p>
+        <p>Roadmap, specs, decisions and flags live in the project, and every role reads them and keeps them current. Decide something in chat: one tap files it. An optional model learns when to stop asking, with Undo.</p>
         <div class="piece receipt" role="img" aria-label="Under a reply: Records changed. Noted Decision 9, Totals stop at zero, with Undo. Opened Flag 3.">
           <p class="ph">{{st:records:info}}<b>Records changed</b></p>
           <p><span class="v">Noted</span> <span class="lnk">Decision #9 · Totals stop at zero</span> <span class="lnk undo">Undo</span></p>
@@ -178,7 +179,7 @@
     <ul class="stance">
       <li><h3>Open</h3><p>EUPL-1.2, all of it. It is a Linux alpha, and what is not proven yet is written down: the GitHub push, check and merge path, and Codex in the new command modes.</p></li>
       <li><h3>Sovereign</h3><p>One Linux machine you own, reached only over your tailnet. The official Claude Code, Codex and OpenCode CLIs, on your own accounts.</p></li>
-      <li><h3>Collaborative</h3><p>Invite people into a project. They share its decisions and docs and work on their own accounts. Open it in the tray app, a browser or on your phone; the work keeps running when you close it.</p></li>
+      <li><h3>Collaborative</h3><p>Invite people into a project. They share its decisions and docs and work on their own accounts. Open it from the tray app, a browser or your phone. Work keeps running when you close it.</p></li>
     </ul>
     <div class="more">
       <a class="pill pill--primary" href="#install">Install</a>

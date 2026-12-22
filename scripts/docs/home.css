@@ -25,6 +25,8 @@ h2, h3, p { margin: 0 }
 h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spacing: -0.034em; font-weight: 640; text-wrap: balance }
 .lede { margin: 26px 0 34px; font-size: 19px; line-height: 1.5; color: var(--dim); max-width: 540px }
 .lede b { color: var(--ink); font-weight: 500 }
+.lede { text-wrap: balance }
+.beat .t, .layer > p, .stance p, .after { text-wrap: pretty }
 .cta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap }
 .cta .pill, .more .pill { height: 42px; padding: 0 22px; font-size: 14px }
 .stagebox { position: relative; align-self: stretch }
@@ -37,7 +39,7 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 
 /* below the floor */
 .below { background: var(--canvas) }
-.install { display: grid; grid-template-columns: minmax(0, 1fr) 520px; padding: 44px 0 64px; scroll-margin-top: 16px }
+.install { display: grid; grid-template-columns: minmax(0, 1fr) 520px; padding: 44px 0 56px; scroll-margin-top: 16px }
 .install .label { margin-bottom: 14px }
 .cmd {
   display: inline-flex; align-items: center; height: 56px; padding: 0 10px 0 22px; max-width: 100%;
@@ -47,11 +49,12 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .cmd .p { color: var(--sunset-text); margin-right: 12px; user-select: none }
 .cmd code { font: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .cmd button { margin-left: 36px }
-.install p { margin: 16px 0 0; font-size: 14px; color: var(--dim); max-width: 470px }
+.install p { margin: 16px 0 0; font-size: 14px; color: var(--dim); max-width: 560px }
+.install p + p { margin-top: 8px }
 .install p code { font: 500 13px/1 var(--mono); color: var(--ink) }
 .install a { color: var(--blue-text); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px }
 .install a:hover { text-decoration-color: currentColor }
-.needs { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); max-width: 470px }
+.needs { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); max-width: 560px }
 .needs .label { margin: 0 6px 0 0; line-height: 18px }
 .needs span:not(.label) { font-size: 13px; color: var(--ink); line-height: 18px }
 
@@ -67,8 +70,8 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .sf-working .l1 { opacity: 0.4 }
 
 /* how work moves: one sprint, played on the parts of the app's Review screen */
-.how { padding: 40px 0 104px; scroll-margin-top: 16px }
-.how .wrap { border-top: 1px solid var(--line); padding-top: 64px }
+.how { padding: 0 0 96px; scroll-margin-top: 16px }
+.how .wrap { border-top: 1px solid var(--line); padding-top: 60px }
 .run { display: grid; grid-template-columns: 318px minmax(0, 1fr); gap: 40px; align-items: start }
 .side { display: grid; gap: 18px; justify-items: start }
 .beats { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; width: 100% }
@@ -77,7 +80,7 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
   font: inherit; color: inherit; text-align: left; background: transparent; cursor: pointer; position: relative;
   border: 1px solid transparent; border-radius: 12px;
 }
-.beat .code { grid-row: 1 / span 2; padding-top: 6px; color: var(--faint) }
+.beat .code { grid-row: 1 / span 2; padding-top: 6px; color: var(--dim) }
 .beat b { font-size: 17px; line-height: 1.3; letter-spacing: -0.012em; font-weight: 630 }
 .beat .t { color: var(--dim); font-size: 14px; line-height: 1.5 }
 .beat:hover { border-color: var(--line) }
@@ -96,6 +99,10 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .seg span { height: 24px; padding: 0 13px; display: grid; place-items: center; border-radius: 999px; font: 600 12px/1 var(--sans); color: var(--dim) }
 .seg .on { background: var(--blue); color: var(--on-blue); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35) }
 .panes { display: grid; grid-template-columns: 292px minmax(0, 1fr); gap: 14px; padding: 14px }
+/* the run picker: which sprint of this chat the review shows */
+.pick { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; background: var(--well); border: 1px solid var(--line-2); border-radius: 9px; font-size: 13px; color: var(--ink) }
+.pick span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pick .st { width: 14px; height: 14px; color: var(--dim) }
 .win .card { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; box-shadow: var(--lit), var(--lift-1); padding: 14px 16px 8px }
 .win .rv { padding-bottom: 16px }
 .sum { color: var(--dim) }
@@ -125,8 +132,7 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 .steps .pending .d { color: var(--faint) }
 .rvhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 22px }
 .now { display: inline-flex; align-items: center; gap: 7px; color: var(--dim); min-width: 0 }
-.now .code { color: var(--blue-text); font-size: 11.5px }
-.now .code:empty, .now .sf-working, .now.live .st { display: none }
+.now .sf-working, .now.live .st { display: none }
 .now.live .sf-working { display: block }
 .round { display: grid; gap: 7px; margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--line) }
 .rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
@@ -188,7 +194,7 @@ h1 { margin: 0; font-size: clamp(40px, 5vw, 68px); line-height: 1.02; letter-spa
 footer { background: var(--canvas); border-top: 1px solid var(--line) }
 footer .wrap { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 28px; padding: 30px 0 }
 footer .brand svg { height: 22px; width: auto }
-footer p { margin: 0; color: var(--faint); font-size: 13px }
+footer p { margin: 0; color: var(--dim); font-size: 13px }
 footer nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px }
 footer nav a { color: var(--dim); text-decoration: none }
 footer nav a:hover { color: var(--ink) }

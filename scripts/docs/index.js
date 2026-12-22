@@ -57,7 +57,7 @@
    * The page is written at rest: all eight steps done, both rounds shown. With motion allowed the
    * sprint plays once when it scrolls into view, and can be paused or played again. A step on the
    * left jumps to it. With reduced motion nothing plays: the button steps through instead.
-   * Each state: steps done, what is being said, which parts of the review exist yet, the step lit.
+   * Each state: what the sprint's status says, which parts of the review exist yet, the step lit.
    */
   var reduced = SubfloorMotion.reduced
   var id = function (name) { return document.getElementById(name) }
@@ -67,17 +67,17 @@
   var parts = { r1: id('run-r1'), c1: id('run-c1'), v1: id('run-v1'), r2: id('run-r2'), c2: id('run-c2'), v2: id('run-v2'), end: id('run-end') }
   var took = rows.map(function (row) { return row.lastElementChild.textContent })
   var nowLine = id('run-now'), play = id('play')
-  var check = 'The server is running your check'
+  // `say` is the app's own status for that stage of a sprint.
   var states = [
-    { who: 'PLN', say: 'is scoping the work', on: '', beat: 0, time: '<1s elapsed', hold: 1700 },
-    { who: 'DEV', say: 'is building in its own worktree', on: '', beat: 1, time: '41s elapsed', hold: 2100 },
-    { who: '', say: check, on: 'r1', beat: 2, time: '2m 45s elapsed', hold: 1300 },
-    { who: 'REV', say: 'is reading the change', on: 'r1 c1', beat: 2, time: '3m 03s elapsed', hold: 2100 },
-    { who: 'DEV', say: 'is repairing what REV sent back', on: 'r1 c1 v1', beat: 3, time: '3m 55s elapsed', hold: 2300 },
-    { who: '', say: check, on: 'r1 c1 v1 r2', beat: 3, time: '5m 07s elapsed', hold: 1500 },
-    { who: 'REV', say: 'is reading the repair', on: 'r1 c1 v1 r2 c2', beat: 3, time: '5m 26s elapsed', hold: 2000 },
-    { who: 'PLN', say: 'is writing it up', on: 'r1 c1 v1 r2 c2 v2', beat: -1, time: '6m 13s elapsed', hold: 1700 },
-    { who: '', say: 'Sprint concluded', on: 'r1 c1 v1 r2 c2 v2 end', beat: -1, time: id('run-time').textContent },
+    { say: 'PLN planning', on: '', beat: 0, time: '<1s elapsed', hold: 1700 },
+    { say: 'DEV working', on: '', beat: 1, time: '41s elapsed', hold: 2100 },
+    { say: 'Checking · round 1', on: 'r1', beat: 2, time: '2m 45s elapsed', hold: 1300 },
+    { say: 'REV reviewing · round 1', on: 'r1 c1', beat: 2, time: '3m 03s elapsed', hold: 2100 },
+    { say: 'DEV repair 1', on: 'r1 c1 v1', beat: 3, time: '3m 55s elapsed', hold: 2300 },
+    { say: 'Checking · round 2', on: 'r1 c1 v1 r2', beat: 3, time: '5m 07s elapsed', hold: 1500 },
+    { say: 'REV reviewing · round 2', on: 'r1 c1 v1 r2 c2', beat: 3, time: '5m 26s elapsed', hold: 2000 },
+    { say: 'PLN concluding', on: 'r1 c1 v1 r2 c2 v2', beat: -1, time: '6m 13s elapsed', hold: 1700 },
+    { say: 'Sprint concluded', on: 'r1 c1 v1 r2 c2 v2 end', beat: -1, time: id('run-time').textContent },
   ]
   var last = states.length - 1
   var at = last, timer = 0, playing = false
@@ -94,7 +94,6 @@
     id('run-time').textContent = s.time
     id('run-phase').textContent = ' · ' + (i < last ? rows[i].querySelector('b').textContent : rows.length + ' of ' + rows.length + ' steps')
     nowLine.classList.toggle('live', i < last)
-    nowLine.querySelector('.code').textContent = s.who
     nowLine.querySelector('.say').textContent = s.say
     Object.keys(parts).forEach(function (key) {
       var part = parts[key], off = on.indexOf(' ' + key + ' ') < 0
