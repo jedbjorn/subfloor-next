@@ -8,7 +8,7 @@ import sqlite3
 import shutil
 import uuid
 
-from legacy_export import fixture, invoke
+from legacy_export import LONG_TITLE, ODD_CHANGES, ODD_PREDICTED, fixture, invoke, odd_fixture
 
 
 def upload(host, path, body, status=200, token=None):
@@ -72,22 +72,26 @@ def invalid(host, base, content):
         ("streams", {"status": "ACTIVE"}), ("features", {"id": 0}),
         ("features", {"id": 2}), ("features", {"stream_id": 99}),
         ("features", {"id": "1"}), ("features", {"id": True}),
-        ("features", {"status": "NEXT"}), ("features", {"summary": "ü" * 8193}),
+        ("features", {"status": "NEXT"}), ("features", {"summary": "\0"}),
+        ("features", {"title": "ü" * 121}), ("features", {"sort_order": 2**53}),
         ("documents", {"id": 2**53}), ("documents", {"body": "\0"}),
-        ("documents", {"body": "a" * 1048577}), ("documents", {"kind": "template"}),
+        ("documents", {"title": " "}), ("documents", {"kind": "template"}),
         ("documents", {"frozen": 1}), ("documents", {"superseded_by": 1}),
         ("documents", {"retired": False}), ("documents", {"seq": 2}),
         ("documents", {"feature_id": 99}), ("documents", {"shell_id": 1}),
         ("flags", {"resolved": "false"}), ("flags", {"parent_id": 2}),
         ("flags", {"priority": "high"}), ("flags", {"feature_id": 99}),
-        ("tasks", {"feature_id": 2}), ("tasks", {"document_id": 99}),
+        ("tasks", {"feature_id": 99}), ("tasks", {"document_id": 99}), ("tasks", {"title": "x" * 241}),
         ("tasks", {"seq": 1}), ("tasks", {"status": "ready"}),
         ("decisions", {"priority": "high"}), ("decisions", {"supersedes": 2}),
-        ("decisions", {"document_id": 99}), ("decisions", {"feature_id": 4}),
+        ("decisions", {"document_id": 99}), ("decisions", {"decision_date": "x" * 1025}),
         ("decisions", {"decision": " "}), ("decisions", {"accepted_by": "other"}),
     ):
         rows = source[category]
         host.request(path, {**source, category: [{**rows[0], **patch}, *rows[1:]]}, status=400)
+    for change in ({"kind": "task", "id": 99, "field": "title", "change": "empty"},
+                   {"kind": "task", "id": 1, "field": "title", "change": "removed"}):
+        host.request(path, {**source, "conversions": [change]}, status=400)
     del source["documents"][1]["superseded_by"]  # nullable but required
     host.request(path, source, status=400)
     print("✓ Strict typed file, field and body limits, no SQLite, unknown fields, broken links or cycles")
@@ -223,7 +227,8 @@ def check(host, project, fresh, root):
                                  "frozen": 2, "retired": 2, "drafts": 74, "decisions": 3,
                                  "superseded": 1, "flags": 2, "open_flags": 1, "tasks": 4,
                                  "unfinished_tasks": 2, "checklists": 1,
-                                 "flag_documents": 0, "crowded_features": 0}
+                                 "flag_documents": 0, "crowded_features": 0,
+                                 "extra_documents": 0, "changed": 1}
     assert all(item["id"] is None and "next" not in item for item in preview["items"])
     assert len([item for item in preview["items"] if item["status"] == "proposed" and item["text"]]) == 2
     token = preview["token"]
@@ -391,5 +396,56 @@ def check(host, project, fresh, root):
     assert checkout() == before
     assert not list(root.rglob("*.md"))
     print("✓ Moved dirty checkout and archive unchanged, proposal acceptance, no undo after sharing, tampering, links or chat")
+    converted(host, root)
     import legacy_bulk
     legacy_bulk.check(host, root)
+
+
+def converted(host, root):
+    """v1 values Next cannot hold as they are arrive changed, listed, and whole."""
+    call = host.request
+    directory = root.parent / "odd export"
+    directory.mkdir()
+    backup, output = directory / "odd-backup.db", directory / "knowledge.json"
+    odd_fixture(backup)
+    result = invoke(backup, "--output", output)
+    assert result.returncode == 0, result.stderr
+    content = output.read_bytes()
+    pid = call("projects", {"path": str(root.parent / "odd"), "create": True})["id"]
+    base = f"projects/{pid}/legacy/"
+    preview = upload(host, base + "preview", content)
+    listed = {(i["kind"], i["source_id"], *c.split(":")) for i in preview["items"] for c in i.get("changes", [])}
+    assert listed == {(k, n, f, c) for k, n, f, c in ODD_CHANGES | ODD_PREDICTED}, listed ^ (ODD_CHANGES | ODD_PREDICTED)
+    assert preview["counts"]["changed"] == 20 and preview["counts"]["extra_documents"] == 2
+    receipt = upload(host, base + "import", content, token=preview["token"])
+    assert [i.get("changes") for i in receipt["items"]] == [i.get("changes") for i in preview["items"]]
+    item = {(i["kind"], i["source_id"]): i for i in receipt["items"]}
+    plan = call(f"projects/{pid}/plan")
+    docs = {d["title"]: d for d in plan["docs"]}
+
+    def body(title):
+        return call(f"projects/{pid}/docs/" + docs[title]["id"])["body"]
+
+    feature = next(f for f in plan["features"] if f["id"] == item["feature", 6]["id"])
+    assert feature["title"].endswith("…") and len(feature["title"].encode()) <= 240
+    assert feature["summary"] == f"Full v1 title: {LONG_TITLE}\n\nKept summary."
+    assert {f["title"] for f in plan["features"]} >= {"Legacy feature #5", "Two lines tabbed"}
+    stream = next(s for s in plan["streams"] if s["id"] == item["stream", 4]["id"])
+    name = "V1 stream #4 · INTERFACE (v1 #4)"
+    assert stream["name"] == "INTERFACE (v1 #4)" and len(stream["purpose"].encode()) <= 16384
+    assert stream["purpose"].endswith(f'… Full v1 text in the document "{name}".')
+    assert "Standing note. " * 1200 in body(name)
+    decisions = {d["id"]: d["body"] for d in call("state?project=" + pid)["decisions"]}
+    assert decisions[item["decision", 5]["id"]].startswith("Legacy decision #5 (no text in v1)")
+    assert "Because. " * 2000 in body("V1 decision #6")
+    assert body(next(t for t in docs if t.startswith("Rework the search index")))  == f"Full v1 title: {LONG_TITLE}\n\n# Kept body\n"
+    flags = {f["id"]: f for f in plan["flags"]}
+    assert flags[item["flag", 5]["id"]]["body"] == f"Full v1 title: {LONG_TITLE}\n\nFlag body."
+    assert flags[item["flag", 7]["id"]]["body"] == "Hello"
+    assert flags[item["flag", 8]["id"]]["title"] == "Legacy flag #8"
+    checklist = call(f"projects/{pid}/docs/" + item["task", 5]["id"])["body"]
+    for text in (f"Full v1 title: {LONG_TITLE}", "Legacy task #6", "First line Second line",
+                 "fo\ufffdo", "a\ufffdb", "Owned by another feature · pending (v1 task #8"):
+        assert text in checklist, text
+    assert item["task", 8]["id"] == item["task", 5]["id"] and item["task", 8]["feature_id"] == 2
+    print("✓ Long, empty, multi-line and NULL v1 values convert without loss, listed in the export and the preview")

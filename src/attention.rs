@@ -181,7 +181,7 @@ fn component_items(sources: &[&'static str]) -> Vec<Item> {
         .collect()
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -192,9 +192,14 @@ async fn list(
     Extension(Operator(login)): Extension<Operator>,
     Extension(LocalConnection(local)): Extension<LocalConnection>,
 ) -> Api {
+    Ok(Json(json!({ "items": items(&app, &login, local).await })))
+}
+
+/// What needs attention for this caller, as the bell shows it.
+pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     let owner = login == LOCAL;
     let mut items = Vec::new();
-    if let Some(accounts) = crate::connections::accounts(&app, &login, local).await {
+    if let Some(accounts) = crate::connections::accounts(app, login, local).await {
         items.extend(connection_items(&accounts, now(), owner));
     }
     // The vault is the owner's alone; members never learn it exists.
@@ -206,18 +211,18 @@ async fn list(
         items.extend(research_items(status.not_ready().is_some()));
     }
     // Test boxes are the owner's; members see a box's state on its card.
-    if owner && let Ok(reasons) = crate::environments::boxes::looks(&app).await {
+    if owner && let Ok(reasons) = crate::environments::boxes::looks(app).await {
         items.extend(box_items(&reasons));
     }
     // Add-on components are kept by the host; only the owner can act on them.
-    if owner && let Ok(sources) = crate::components::attention(&app).await {
+    if owner && let Ok(sources) = crate::components::attention(app).await {
         items.extend(component_items(&sources));
     }
     // A newer version of this server, once per version, for the owner only.
-    if owner && let Some(source) = crate::server_update::attention(&app).await {
+    if owner && let Some(source) = crate::server_update::attention(app).await {
         items.extend(component_items(&[source]));
     }
-    Ok(Json(json!({ "items": items })))
+    items
 }
 
 #[cfg(test)]

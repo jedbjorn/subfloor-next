@@ -13,9 +13,8 @@
   import { changedDev, outcome, workLabel } from './delivery'
   import { featureLabel } from './references'
   import { openFeature } from './planView'
-  import RecordPicker from './RecordPicker.svelte'
   import Escalation from './Escalation.svelte'
-  import { Button, Card } from './lib/ui'
+  import { Button, Card, Picker } from './lib/ui'
   let { run, runs }: { run: Run; runs: Run[] } = $props()
   let files = $derived(parseDiff(run.diff))
   let approved = $derived(run.git_handoff && run.delivery?.rounds.at(-1))
@@ -37,11 +36,11 @@
 <div class="review">
   <div class={['row wrap', { transfer: approved }]}>
     <div class="grow picker">
-      <RecordPicker label="Select run" selected={runLabel(run)} bind:value={() => run.id, review => ws.navigate({ review })}>
+      <Picker wrap label="Select run" selected={runLabel(run)} bind:value={() => run.id, review => ws.navigate({ review })}>
         {#each [...runs].reverse() as option}
           <option value={option.id}>{runLabel(option)}</option>
         {/each}
-      </RecordPicker>
+      </Picker>
     </div>
     {#if run.diff}
       <Button href={'/api/runs/' + run.id + '/patch'} download><Download size={14}/> Download patch</Button>

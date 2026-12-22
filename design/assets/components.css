@@ -97,8 +97,11 @@
 /* a status in a sentence: glyph, then whatever is data (a count, a role code). Never the status word. */
 .fact { display: inline-flex; align-items: center; gap: 7px; font: 500 12px/1 var(--mono); color: var(--dim); letter-spacing: 0.03em; }
 .fact .code { color: var(--blue-text); }
+/* a turn at work: the mark, what it is doing, and the stop at the end. Nothing here asks for the
+   operator, so nothing here is coloured: no card, no red. */
 .working { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 13px; }
 .working .sf-working { width: 20px; height: 20px; }
+.working .pill { margin-left: 14px; }
 .composer { margin: 8px 22px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--lit), var(--lift-2); padding: 14px 14px 12px 16px; }
 .composer .ph { color: var(--faint); min-height: 44px; font-size: 14px; }
 .composer .ctl { display: flex; align-items: center; gap: 10px; }
@@ -147,12 +150,39 @@
 .field small { font-size: 12px; font-weight: 420; line-height: 1.5; color: var(--dim); }
 /* packed into a dialog column or a row of filters: the label sits 4 px from its control */
 .field--dense { gap: 4px; }
+/* ---- picker: choose one record from a list (a conversation, a feature). The browser's own select
+   does the choosing, so the keyboard, a screen reader and a phone's wheel work as they do
+   everywhere. Its closed state is drawn here, because a browser fits one line of its own into
+   whatever height it is given: the chosen title in ink, cut with an ellipsis, one piece of meta
+   (a time) in --faint, the chevron. As tall as an input; a pill beside it is .pill--field. ---- */
+.picker { position: relative; display: grid; min-width: 0; font: 420 13px/1.6 var(--sans); color: var(--ink); }
+.picker select {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0 12px; appearance: none; cursor: pointer;
+  font: inherit; color: transparent; background: var(--well); border: 1px solid var(--line-2); border-radius: 9px;
+  transition: border-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
+}
+.picker select:focus { outline: 0; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); }
+.picker select option { color: var(--ink); background: var(--canvas); }
+.picker .face { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 12px; pointer-events: none; }
+.picker .face .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker .face .m { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.picker .face .ic { flex: none; width: 14px; height: 14px; color: var(--dim); }
+.picker:has(select:disabled) { opacity: 0.48; }
+/* in a form, a long name takes the lines it needs */
+.picker--wrap .face .t { white-space: normal; overflow-wrap: anywhere; }
 /* ---- checkbox: a choice in a form, or a pick from a list. The browser's own box in the system's
    blue, 16 px, with its words beside it as the label. ---- */
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--ink); cursor: pointer; }
 .check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
 .check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .check:has(input:disabled) { color: var(--dim); cursor: default; }
+/* ---- group label: over one group in a list or a column. The label, how many the group holds, and
+   a hairline out to the edge that shows where the group starts. One per group: the rows under it
+   do not repeat it. A long name wraps and the hairline gives way. ---- */
+.group-label { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.group-label .label { min-width: 0; line-height: 1.45; }
+.group-label .mono { flex: none; font-size: 11px; line-height: 1; color: var(--faint); }
+.group-label::after { content: ""; flex: 1; align-self: center; height: 1px; background: var(--line); }
 
 /* ---- image viewer: the one translucent surface. The scrim dims the chat and carries no text;
    the picture, its caption and the controls are solid and sit on top of it. ---- */

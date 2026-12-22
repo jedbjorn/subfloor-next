@@ -8,6 +8,8 @@ export type Entry = {
   stream_id?: number | null; feature_id?: number | null; linked_feature_id?: number | null; document_id?: number | null
   superseded_by?: number | null; supersedes?: number | null; parent_id?: number | null
   blockers?: number[]; priority?: string; text?: string
+  // field:change, for each way a v1 value was changed to fit Next
+  changes?: string[]
 }
 
 export type Report = {
@@ -20,7 +22,7 @@ export type Report = {
     streams: number; features: number; blockers: number; documents: number
     frozen: number; retired: number; drafts: number; decisions: number; superseded: number
     flags: number; open_flags: number; tasks: number; unfinished_tasks: number; checklists: number
-    flag_documents?: number; crowded_features?: number
+    flag_documents?: number; crowded_features?: number; extra_documents?: number; changed?: number
   }
   items: Entry[]
 }
@@ -37,6 +39,30 @@ const fields = {
   tasks: 'id feature_id document_id seq title description status completed_date resolution_notes',
 }
 
+// The importer and exporter use the same codes. Content is never changed
+// silently: each change is listed on the record it touched.
+const changeLabels: Record<string, string> = {
+  empty: 'was empty, so it has a numbered name',
+  shortened: 'was over 240 bytes: shortened, full text at the top',
+  spaces: 'had line breaks, now spaces',
+  renamed: 'repeated another stream’s name, so its v1 number was added',
+  replaced: 'had NUL or invalid UTF-8 bytes, now �',
+  as_text: 'was a number or binary value, now text',
+  reset: 'was not a whole number, now 0',
+  relinked: 'differs from its document’s feature',
+  moved: 'over 16 KiB: full text in a linked doc',
+  split: 'over 1 MiB: split into numbered docs',
+}
+const fieldLabels: Record<string, string> = {
+  body: 'Text', decision: 'Text', feature_id: 'Feature', seq: 'Sequence', sort_order: 'Sort order',
+  tasks: 'Task list', resolution_notes: 'Resolution notes',
+}
+export function describeChange(code: string) {
+  const [field, change] = code.split(':')
+  const name = fieldLabels[field] ?? field.charAt(0).toUpperCase() + field.slice(1).replaceAll('_', ' ')
+  return name + ' ' + (changeLabels[change] ?? 'changed')
+}
+
 function row(value: unknown, keys: string[]) {
   return !!value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)) &&
@@ -48,8 +74,11 @@ export async function readKnowledge(file: File) {
   const bytes = await file.arrayBuffer().catch(() => { throw new Error('Couldn’t read this file. Select it again.') })
   try {
     const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    // Optional, and only present when the exporter changed something.
+    const changes = data && Object.hasOwn(data, 'conversions') ? data.conversions : []
     if (data?.format === 'subfloor-v1-knowledge' && data.version === 1 &&
-        Object.keys(data).length === Object.keys(fields).length + 4 &&
+        Object.keys(data).length === Object.keys(fields).length + 4 + Number(Object.hasOwn(data, 'conversions')) &&
+        Array.isArray(changes) && changes.length <= 100_000 && changes.every((c: unknown) => row(c, ['kind','id','field','change'])) &&
         row(data.source, ['name','sha256']) && row(data.skipped, [
           'deleted_streams','deleted_decisions','deleted_flags','system_flags','skills',
           'links_to_deleted_streams','links_to_deleted_decisions','links_to_excluded_flags',

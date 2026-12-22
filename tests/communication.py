@@ -204,7 +204,7 @@ def exercise(h, project, fresh):
         fresh_prompt(text, role)
         assert guide in text
         assert "Begin advice with a plain sentence" in text and "one whole JSON object" in text
-        assert advice["answer"] == "Advice only · no operations ran\n\n" + answer
+        assert advice["answer"] == answer and advice["context_stats"]["receipt"] == 0
         assert h.sql(f"SELECT setup_taken FROM runs WHERE id='{advice['id']}'") == "f"
         result = setup(check, conversation_id=advice["conversation_id"])
         again = prompts()[-1]

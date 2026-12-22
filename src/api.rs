@@ -371,7 +371,7 @@ impl Project {
 pub async fn add_project(
     State(app): State<App>,
     Extension(Operator(login)): Actor,
-    Json(mut p): Json<Project>,
+    Json(p): Json<Project>,
 ) -> Api {
     if login != LOCAL {
         return Err(denied());
@@ -399,6 +399,41 @@ pub async fn add_project(
             "Choose a folder outside Subfloor’s private state directory.",
         ));
     }
+    // Reserve the project and its first machine before creating a new checkout.
+    // A conflicting connection or folder should leave no new files behind.
+    let mut tx = app.db.begin().await?;
+    let value = insert_project(&mut tx, &root, p, &login).await?;
+    tx.commit().await?;
+    app.changed();
+    Ok(Json(value))
+}
+
+/// The owner's DevOps adds an existing repository root the host has already
+/// resolved and checked, with the same rules as the Add project form.
+pub(crate) async fn add_existing(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    root: &std::path::Path,
+) -> Api<Value> {
+    let p = Project {
+        create: false,
+        path: String::new(),
+        name: String::new(),
+        mode: String::new(),
+        dev: String::new(),
+        verify: String::new(),
+        target_id: None,
+        registration: None,
+        environment_revision: None,
+    };
+    insert_project(tx, root, p, LOCAL).await
+}
+
+async fn insert_project(
+    tx: &mut sqlx::Transaction<'static, sqlx::Postgres>,
+    root: &std::path::Path,
+    mut p: Project,
+    login: &str,
+) -> Api<Value> {
     if p.name.trim().is_empty() {
         p.name = root
             .file_name()
@@ -407,9 +442,6 @@ pub async fn add_project(
             .to_string();
     }
     p.validate()?;
-    // Reserve the project and its first machine before creating a new checkout.
-    // A conflicting connection or folder should leave no new files behind.
-    let mut tx = app.db.begin().await?;
     let id = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO projects (name,path,mode,dev,verify)
         VALUES ($1,$2,$3,$4,$5) RETURNING id",
@@ -419,11 +451,11 @@ pub async fn add_project(
     .bind(&p.mode)
     .bind(&p.dev)
     .bind(&p.verify)
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await?;
-    crate::environments::initialize(&mut tx, id).await?;
+    crate::environments::initialize(tx, id).await?;
     crate::environments::project_target(
-        &mut tx,
+        tx,
         id,
         true,
         &p.dev,
@@ -446,28 +478,26 @@ pub async fn add_project(
                     bad("Unable to create that folder on the host.")
                 }
             })?;
-        crate::runner::init_repo(&root).await.map_err(|_|bad("Created the folder, but Git initialization failed. Check the directory on the host."))?;
+        crate::runner::init_repo(root).await.map_err(|_|bad("Created the folder, but Git initialization failed. Check the directory on the host."))?;
     }
     if !root.join(".git").exists() {
         return Err(bad("Choose the root of a Git repository."));
     }
-    crate::runner::validate_repo(&root)
+    crate::runner::validate_repo(root)
         .await
         .map_err(|_| bad("Choose a Git repository with at least one commit."))?;
     let mut value =
         sqlx::query_scalar::<_, Value>("SELECT to_jsonb(p) FROM projects p WHERE id=$1")
             .bind(id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     sqlx::query("INSERT INTO members(project_id,login,role) VALUES($1,$2,'admin')")
         .bind(id)
         .bind(login)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
-    tx.commit().await?;
     value["role"] = json!("admin");
-    app.changed();
-    Ok(Json(value))
+    Ok(value)
 }
 
 pub async fn edit_project(

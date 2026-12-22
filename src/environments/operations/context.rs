@@ -112,6 +112,7 @@ pub(crate) struct Context {
     pub(super) turn: String,
     pub(super) inventory: Vec<Choice>,
     pub(super) requests: Vec<(String, Request)>,
+    pub(super) projects: Vec<(String, super::Known)>,
     prompt: String,
 }
 impl Context {
@@ -120,11 +121,15 @@ impl Context {
     }
 }
 
-pub(crate) async fn snapshot(app: &App, run: Uuid) -> anyhow::Result<Context> {
-    load(app, run).await.map_err(|e| anyhow::Error::msg(e.1))
+/// A fresh view for one step. `taken` is whether an earlier step of this
+/// request already saved an effect: server DevOps continues after one.
+pub(crate) async fn snapshot(app: &App, run: Uuid, taken: bool) -> anyhow::Result<Context> {
+    load(app, run, taken)
+        .await
+        .map_err(|e| anyhow::Error::msg(e.1))
 }
 
-async fn load(app: &App, run: Uuid) -> Api<Context> {
+async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut tx = app.db.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)
@@ -132,10 +137,10 @@ async fn load(app: &App, run: Uuid) -> Api<Context> {
     let (login,pid,grant)=sqlx::query_as::<_,(String,Option<Uuid>,Option<Uuid>)>(
         "SELECT c.owner_login,c.project_id,r.setup_grant FROM runs r JOIN conversations c ON c.id=r.conversation_id
          WHERE r.id=$1 AND r.kind='ask' AND r.status='running' AND NOT r.cancel_requested
-           AND NOT r.setup_taken AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
-           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL)
+           AND r.setup_taken=$3 AND NOT r.interrupted AND r.job_parent IS NULL AND NOT r.wake_on_jobs
+           AND ((c.role='ADM' AND c.project_id IS NOT NULL AND r.setup_grant IS NOT NULL AND NOT $3)
              OR (c.role='OPS' AND c.project_id IS NULL AND r.setup_grant IS NULL AND c.owner_login=$2))"
-    ).bind(run).bind(LOCAL).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
+    ).bind(run).bind(LOCAL).bind(taken).fetch_optional(&mut *tx).await?.ok_or_else(denied)?;
     let owner = login == LOCAL;
     let mut project = None;
     let mut request = requests::Summary::default();
@@ -256,7 +261,17 @@ async fn load(app: &App, run: Uuid) -> Api<Context> {
         inventory.push(choice);
         targets.push(data);
     }
+    // The server picture: what the owner sees across projects, never
+    // another person's chat, a secret value or a connection detail.
+    let (mut picture, projects) = if owner && pid.is_none() {
+        super::server::projects(&mut tx).await?
+    } else {
+        (Value::Null, Vec::new())
+    };
     tx.commit().await?;
+    if !picture.is_null() {
+        super::server::outside(app, &mut picture, &projects).await;
+    }
     if owner {
         for target in trusted.into_iter().take(24) {
             let choice = Choice {
@@ -280,6 +295,9 @@ async fn load(app: &App, run: Uuid) -> Api<Context> {
         data["request_status"] = request.data["status"].clone();
         data["machine_request"] = request.data;
     }
+    if !picture.is_null() {
+        data["server"] = picture;
+    }
     if owner && config_problem {
         data["trust_problem"] =
             json!("Check the owner-approved entries and permissions of dev_ssh_config.");
@@ -288,7 +306,7 @@ async fn load(app: &App, run: Uuid) -> Api<Context> {
         "{}\nCurrent inventory\n{data}",
         reply::instructions(pid.is_some(), owner, &turn)
     );
-    if prompt.len() > 64 * 1024 {
+    if prompt.len() > 96 * 1024 {
         return Err(conflict(
             "The machine inventory is too large for this setup turn.",
         ));
@@ -300,6 +318,7 @@ async fn load(app: &App, run: Uuid) -> Api<Context> {
         turn,
         inventory,
         requests: pending,
+        projects,
         prompt,
     })
 }

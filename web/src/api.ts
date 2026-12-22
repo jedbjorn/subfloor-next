@@ -305,7 +305,8 @@ export interface Run extends WorkRefs {
   effort: string | null
   provider: 'codex' | 'claude' | 'opencode'
   model_override: boolean
-  context_stats: (HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt } | null
+  // `receipt`: how much of the answer of a DevOps or machine setup turn the host wrote.
+  context_stats: (((HistoryStats & { docs?: GuideReceipt }) | { docs: GuideReceipt }) & { receipt?: number }) | null
   id: string
   conversation_id: string
   kind: Kind

@@ -22,6 +22,11 @@ if request in choices:
         print(json.dumps(dict(prompt=prompt, handle=handle, resumed=resumed)), file=out)
     def envelope(action):
         return json.dumps(dict(version=1, turn=handle, operation=action))
+    # Server DevOps hands each receipt back for the next step. These
+    # scripted replies take one operation, then report.
+    later = "Done so far for this request (host receipts" in prompt
+    if later:
+        response = "Done. The receipts above show what changed."
     if isinstance(response, dict):
         if response.get("target", "").startswith("@"):
             inventory = json.loads(prompt.rsplit("Current inventory\n", 1)[1].splitlines()[0])
@@ -35,7 +40,7 @@ if request in choices:
         decoy = envelope({"action":"request","kind":"vm","platform":"windows"})
         emit("item/completed", item={"type":"commandExecution","text":decoy})
         emit("item/completed", item={"type":"agentMessage","phase":"commentary","text":decoy})
-    if request.startswith("Hold "):
+    if request.startswith("Hold ") and not later:
         release = answers.with_name("ops-release")
         while not release.exists():
             time.sleep(.025)

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import ArrowRight from '@lucide/svelte/icons/arrow-right'
-  import Square from '@lucide/svelte/icons/square'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import { api, message, timestamp } from './api'
   import { workspace as ws } from './workspace.svelte'
@@ -12,7 +11,7 @@
   import MarkdownReader from './MarkdownReader.svelte'
   import SaveToDocs from './SaveToDocs.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button } from './lib/ui'
+  import { Button, Stop } from './lib/ui'
 
   /** `id` is a run's UUID or number. */
   let { id, close, removed }: { id: string; close: () => void; removed?: () => void } = $props()
@@ -88,7 +87,7 @@
             <SaveToDocs title={researchTitle(run)} text={run.report} label={'Research #' + run.number}/>
           {/if}
           {#if open}
-            <Button variant="danger" size="sm" disabled={busy} onclick={cancel}><Square size={11} fill="currentColor"/> Cancel</Button>
+            <Stop disabled={busy} onclick={cancel}/>
           {:else if confirming}
             <span class="small">Delete this research?</span>
             <Button variant="danger" size="sm" disabled={busy} onclick={remove}>Delete</Button>

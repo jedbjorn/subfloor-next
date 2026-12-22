@@ -80,8 +80,8 @@ Checks I01 I02 I03 I05 I07 Q01 S01 U04 U06
 ## Onboard a machine with DevOps
 
 1. As server owner, open **DevOps** on the welcome screen or **Chats → OPS** after adding a project. You can also use `sf ops` on the server. For local dev, go straight to [project setup](#set-up-a-project-with-adm).
-2. Ask “How do I onboard my Linux VM?” DevOps lists the one-time steps. Provide a dedicated dev account and verify the host key on the server. Keep credentials out of chat.
-3. Once the trusted entry exists, send “Enroll Builder and check it.” Look for the host’s receipt showing pairing, availability and installed tools. **Advice only** means the model gave instructions without running an operation.
+2. Ask “How do I onboard my Linux VM?” DevOps hands you only what a person does: a dedicated dev account and a host key verified on the server. Keep credentials out of chat.
+3. Once the trusted entry exists, send “Enroll Builder and check it.” DevOps registers, pairs and checks it in one go. The host’s receipt shows pairing, availability and installed tools.
 4. Ask DevOps to offer the machine to a requesting project. Projects using it keep their own checks. The owner can ask what else uses the machine before pausing assignments.
 
 Checks D19 D07 S07 A06 D03
@@ -106,7 +106,7 @@ Checks D18 D07 D05 D08 A06
 
 ## Open the manual
 
-1. Ask DevOps or ADM first. Both read this manual and answer with the real steps and a link.
+1. Ask DevOps or ADM first. Both read this manual, do the steps their role covers and hand you only what needs a person.
 2. Where setup takes several steps, choose the circled **i** beside it. For example, open **Settings → Connections → Remote access → i**. The matching public manual opens in a browser. The circled **i** beside the **Settings** title opens the whole manual.
 3. Follow the links or search the manual for another section. Return to the app. Your active dialog and draft are still there. Help links work the same from a shared server. For project documents, use the main **Docs** tab.
 
@@ -781,6 +781,8 @@ Checks D16 D17 D08
 ![Review the draft](preview/diagnostics-draft.png)
 
 ## Transfer v1 knowledge
+
+When v1 runs on this server, ask DevOps “Onboard my v1 projects in ~/Repos.” In one request it adds each v1 folder as a project, exports, checks for secrets and imports, and stops at the first failure with the reason. Accepting the imported decisions, and anything the secret check flags, stays with you. From another machine:
 
 1. Pause the original project. Run `./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json` to take a private online backup and export it, or pass an existing completed backup as `BACKUP`. Keep the backup intact. Inspect the file and remove secrets and obsolete instructions.
 2. As server owner, open **Existing repo** in a clean personal Next project. Before any chat, job, edit or invitation, use **Admin → Import from v1 → Choose JSON**. Check the server, source, destination, counts and linked records.

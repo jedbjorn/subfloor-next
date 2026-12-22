@@ -139,6 +139,66 @@ def scaled_fixture(path, decisions=340, lists=135, flags=200):
              for n in range(flags)])
 
 
+LONG_TITLE = "Rework the search index so that " + "every saved record é " * 30
+
+
+def odd_fixture(path):
+    """The base backup plus values v1 accepts but Next cannot hold as they are:
+    long, empty, NULL and multi-line titles, a repeated stream name, long
+    text, mismatched links, numbers and bytes in text columns, NUL and
+    invalid UTF-8. v1's schema and API put no limit on any of them."""
+    fixture(path)
+    with sqlite3.connect(path) as con:
+        con.executescript(f"""
+            INSERT INTO projects(project_id,shortname,title,purpose,standing,status) VALUES
+                (4,'ui-2','INTERFACE',NULL,'{"Standing note. " * 1200}','paused');
+            INSERT INTO roadmap(feature_id,title,roadmap_status,sort_order,summary,project_id) VALUES
+                (5,'','next','later',NULL,1),
+                (6,'{LONG_TITLE}','next',1.5,'Kept summary.',1),
+                (7,'Two' || char(10) || 'lines' || char(9) || 'tabbed','brainstorm',2,'',NULL);
+            INSERT INTO documents(document_id,feature_id,kind,seq,title,body) VALUES
+                (78,1,'doc',1,'{LONG_TITLE}','# Kept body' || char(10)),
+                (79,NULL,'doc',0,'Line' || char(13) || char(10) || 'break','Short.');
+            INSERT INTO spec_tasks(task_id,feature_id,document_id,seq,title,description,status,completed_date) VALUES
+                (5,1,2,4,'{LONG_TITLE}','Build it.','pending',NULL),
+                (6,1,2,5,'   ',NULL,'pending',NULL),
+                (7,1,2,6,'First line' || char(10) || 'Second line','Both lines.','done',20250104),
+                (8,2,2,7,'Owned by another feature',NULL,'pending',NULL),
+                (9,1,2,8,'Odd bytes',CAST(x'666fff6f' AS TEXT),'pending',NULL),
+                (10,1,2,9,'Null byte','a' || char(0) || 'b','pending',NULL);
+            INSERT INTO shell_decisions(decision_id,decision,rationale,priority,feature_id,document_id) VALUES
+                (5,'   ','Reason without a ruling.','M',1,NULL),
+                (6,'Keep long reasons.','{"Because. " * 2000}','M',1,NULL),
+                (7,'Linked twice.',NULL,'m',2,2);
+            INSERT INTO flags(flag_id,display_name,description,priority,feature_id,resolved) VALUES
+                (5,'{LONG_TITLE}','Flag body.','Low',1,0),
+                (6,'Multi' || char(10) || 'line','Body.','Low',NULL,0),
+                (7,'Binary',x'48656c6c6f','Low',NULL,0),
+                (8,NULL,NULL,'Medium',NULL,0);
+        """)
+
+
+# Changes the exporter writes in the file, and those Next's importer makes.
+ODD_CHANGES = {
+    ("document", 77, "title", "empty"),
+    ("stream", 4, "name", "renamed"),
+    ("feature", 5, "title", "empty"), ("feature", 5, "sort_order", "reset"),
+    ("feature", 6, "title", "shortened"), ("feature", 6, "sort_order", "reset"),
+    ("feature", 7, "title", "spaces"),
+    ("document", 78, "title", "shortened"), ("document", 79, "title", "spaces"),
+    ("task", 5, "title", "shortened"), ("task", 6, "title", "empty"), ("task", 7, "title", "spaces"),
+    ("task", 7, "completed_date", "as_text"), ("task", 9, "description", "replaced"),
+    ("task", 10, "description", "replaced"),
+    ("decision", 5, "decision", "empty"),
+    ("flag", 5, "title", "shortened"), ("flag", 6, "title", "spaces"), ("flag", 7, "body", "as_text"),
+    ("flag", 8, "title", "empty"),
+}
+ODD_PREDICTED = {
+    ("stream", 4, "purpose", "moved"), ("decision", 6, "decision", "moved"),
+    ("decision", 7, "feature_id", "relinked"), ("task", 8, "feature_id", "relinked"),
+}
+
+
 def invoke(backup, *args):
     return subprocess.run([str(EXPORT), str(backup), *map(str, args)], capture_output=True, text=True, timeout=30)
 
@@ -401,13 +461,16 @@ class ExportTest(unittest.TestCase):
 
     def test_bad_links_and_cycles(self):
         cases = (
-            ("UPDATE documents SET superseded_by=999 WHERE document_id=1", "Broken documents"),
-            ("UPDATE documents SET feature_id=999 WHERE document_id=5", "Broken document feature"),
-            ("UPDATE shell_decisions SET feature_id=2 WHERE decision_id=2", "Decision feature and document disagree"),
-            ("UPDATE spec_tasks SET feature_id=2 WHERE task_id=4", "Task feature and document disagree"),
-            ("INSERT INTO feature_blockers(feature_id,blocked_by) VALUES(1,2)", "Cycle"),
-            ("UPDATE shell_decisions SET parent_decision_id=2 WHERE decision_id=1", "Cycle"),
-            ("UPDATE flags SET parent_flag_id=2 WHERE flag_id=1", "Cycle"),
+            ("UPDATE documents SET superseded_by=999 WHERE document_id=1",
+             "v1 document #1: successor points to v1 document #999, which is not in the backup."),
+            ("UPDATE documents SET feature_id=999 WHERE document_id=5",
+             "v1 document #5: feature points to v1 feature #999, which is not in the backup."),
+            ("UPDATE spec_tasks SET document_id=999 WHERE task_id=4",
+             "v1 task #4: document points to v1 document #999, which is not in the backup."),
+            ("INSERT INTO feature_blockers(feature_id,blocked_by) VALUES(1,2)",
+             "Feature blocker links form a cycle through v1 feature #1, v1 feature #2"),
+            ("UPDATE shell_decisions SET parent_decision_id=2 WHERE decision_id=1", "form a cycle through v1 decision #1"),
+            ("UPDATE flags SET parent_flag_id=2 WHERE flag_id=1", "form a cycle through v1 flag #1"),
         )
         for statement, error in cases:
             with self.subTest(statement=statement):
@@ -442,10 +505,17 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(payload["tasks"][0]["document_id"], 2)
 
     def test_field_and_payload_limits(self):
+        # v1 Markdown has no limit. Next splits a body over 1 MiB; only the
+        # whole transfer is bounded.
         self.mutate("UPDATE documents SET body=? WHERE document_id=6", ("x" * (1024 * 1024 + 1),))
-        self.reject("oversized document body")
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("v1 document #6 text is over 1 MiB, so Next splits it across numbered docs", result.stdout)
+        self.assertEqual(json.loads(self.output.read_bytes())["documents"][5]["body"], "x" * (1024 * 1024 + 1))
+        self.output.unlink()
         self.mutate("UPDATE documents SET body=? WHERE document_id BETWEEN 6 AND 25", ("x" * (1024 * 1024),))
-        self.reject("16 MiB")
+        self.reject("passes the 16.0 MiB transfer limit while reading v1 document records. "
+                    "The largest part is documents at 16.0 MiB.")
 
     def test_long_flag_text_is_exported_whole(self):
         # Real flags hold pasted logs past 16 KiB. Next moves such text to a
@@ -456,28 +526,108 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         flag = json.loads(self.output.read_bytes())["flags"][1]
         self.assertEqual((flag["body"], flag["resolution_notes"]), (log, log))
+        self.assertIn("v1 flag #2 text is over 16 KiB", result.stdout)
         self.output.unlink()
         self.mutate("UPDATE flags SET description=? WHERE flag_id=2", ("x" * (1024 * 1024 + 1),))
-        self.reject("oversized flag description")
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(self.output.read_bytes())["flags"][1]["body"]), 1024 * 1024 + 1)
 
     def test_too_many_rows_is_not_truncated(self):
         with sqlite3.connect(self.backup) as con:
             con.executemany("INSERT INTO documents(document_id,kind,title,body) VALUES(?,'doc','Reference','Text')",
                             ((ident,) for ident in range(78, 10002)))
-        self.reject("Too many documents records")
+        self.reject("The backup has more than 10,000 v1 document records. The transfer takes at most 10,000 of each type.")
 
     def test_invalid_key_tag_and_text(self):
         for statement, error in (
-            ("UPDATE roadmap SET feature_id=0 WHERE feature_id=4", "Invalid feature_id"),
-            ("UPDATE roadmap SET roadmap_status='alien' WHERE feature_id=4", "Unknown roadmap status"),
-            ("UPDATE shell_decisions SET decision='   ' WHERE decision_id=2", "Missing decision text"),
-            ("UPDATE documents SET body=x'0020' WHERE document_id=6", "expected text"),
+            ("UPDATE roadmap SET feature_id=0 WHERE feature_id=4", "A v1 feature has an invalid ID."),
+            ("UPDATE roadmap SET roadmap_status='alien' WHERE feature_id=4",
+             "v1 feature #4: status is not one of brainstorm, in_progress, next"),
+            ("UPDATE documents SET seq='first' WHERE document_id=6",
+             "v1 document #6: sequence must be a whole number"),
+            ("UPDATE flags SET resolved=2 WHERE flag_id=2", "v1 flag #2: resolved must be 0 or 1."),
+            ("UPDATE spec_tasks SET completed_date=? WHERE task_id=1", "v1 task #1: completed date is 1.0 KiB"),
         ):
             with self.subTest(statement=statement):
                 self.backup.unlink()
                 fixture(self.backup)
-                self.mutate(statement)
+                self.mutate(statement, ("2025-01-01 " * 94,) if "?" in statement else ())
                 self.reject(error)
+
+    def test_v1_values_convert_without_loss(self):
+        self.backup.unlink()
+        odd_fixture(self.backup)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(self.output.read_bytes())
+        made = {(c["kind"], c["id"], c["field"], c["change"]) for c in payload["conversions"]}
+        self.assertEqual(made, ODD_CHANGES)
+        rows = {(kind, row["id"]): row for kind in ("streams", "features", "documents", "decisions", "flags", "tasks")
+                for row in payload[kind]}
+        cut = LONG_TITLE.encode()[:237].decode("utf-8", "ignore")
+        for key, text in ((("features", 6), "summary"), (("documents", 78), "body"),
+                          (("flags", 5), "body"), (("tasks", 5), "description")):
+            row = rows[key]
+            self.assertTrue(row["title"].endswith("…") and len(row["title"].encode()) <= 240, key)
+            self.assertTrue(cut.startswith(row["title"][:-1].rstrip()), key)
+            self.assertTrue(row[text].startswith("Full v1 title: " + LONG_TITLE), key)
+        self.assertEqual(rows["features", 6]["summary"], f"Full v1 title: {LONG_TITLE}\n\nKept summary.")
+        self.assertEqual(rows["tasks", 5]["description"], f"Full v1 title: {LONG_TITLE}\n\nBuild it.")
+        self.assertEqual(rows["documents", 78]["body"], f"Full v1 title: {LONG_TITLE}\n\n# Kept body\n")
+        self.assertEqual(rows["streams", 4]["name"], "INTERFACE (v1 #4)")
+        self.assertEqual(rows["streams", 4]["standing"], "Standing note. " * 1200)
+        self.assertEqual((rows["features", 5]["title"], rows["features", 5]["sort_order"]), ("Legacy feature #5", 0))
+        self.assertEqual(rows["features", 7]["title"], "Two lines tabbed")
+        self.assertEqual(rows["documents", 79]["title"], "Line break")
+        self.assertEqual(rows["documents", 79]["seq"], 0)
+        self.assertEqual(rows["tasks", 6]["title"], "Legacy task #6")
+        self.assertEqual(rows["tasks", 7]["title"], "First line Second line")
+        self.assertEqual(rows["tasks", 7]["completed_date"], "20250104")
+        self.assertEqual(rows["tasks", 8]["feature_id"], 2)
+        self.assertEqual(rows["tasks", 9]["description"], "fo\ufffdo")
+        self.assertEqual(rows["tasks", 10]["description"], "a\ufffdb")
+        self.assertEqual(rows["decisions", 5]["decision"], "Legacy decision #5 (no text in v1)")
+        self.assertEqual(rows["decisions", 5]["rationale"], "Reason without a ruling.")
+        self.assertEqual(rows["decisions", 6]["rationale"], "Because. " * 2000)
+        self.assertEqual(rows["flags", 6]["title"], "Multi line")
+        self.assertEqual(rows["flags", 7]["body"], "Hello")
+        self.assertEqual((rows["flags", 8]["title"], rows["flags", 8]["body"]), ("Legacy flag #8", ""))
+        # The summary lists every change by record and field, never content.
+        changes = ODD_CHANGES | ODD_PREDICTED
+        self.assertIn(f"Changed to fit Next: {len(changes)} changes in 20 records.", result.stdout)
+        listed = [line.strip() for line in result.stdout.splitlines() if line.startswith("  v1 ")]
+        self.assertEqual(len(listed), len(changes))
+        self.assertIn("v1 task #5 title was over 240 bytes, so it is shortened and the full text starts the record's text", listed)
+        self.assertIn("v1 task #8 feature differs from its document's feature; a task's checklist follows the document, "
+                      "a decision links to the feature it names", listed)
+        self.assertIn("v1 stream #4 purpose is over 16 KiB, so Next keeps the full text in a linked doc", listed)
+        for private in ("every saved record", "Standing note", "Because.", "Odd bytes"):
+            self.assertNotIn(private, result.stdout + result.stderr)
+
+    def test_failed_from_export_leaves_nothing(self):
+        # The same command must work again once the cause is fixed.
+        repo = self.root / "project"
+        (repo / ".super-coder").mkdir(parents=True)
+        with sqlite3.connect(self.backup) as source, sqlite3.connect(repo / ".super-coder" / "shell_db.db") as dest:
+            source.execute("UPDATE roadmap SET roadmap_status='alien' WHERE feature_id=4")
+            source.commit()
+            source.backup(dest)
+        copy = self.root / "v1-backup.db"
+        env = {**os.environ, "XDG_STATE_HOME": str(self.root / "state")}
+        result = subprocess.run([str(EXPORT), "--from", str(repo), str(copy), "--output", str(self.output)],
+                                capture_output=True, text=True, timeout=30, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "Export failed: v1 feature #4: status is not one of brainstorm, in_progress, "
+                         "next, near_term, long_term, shipped, retired.\n"
+                         "No knowledge file was written. The new v1 backup copy was removed.\n")
+        self.assertFalse(copy.exists() or self.output.exists())
+        self.assertFalse(list(self.root.glob(".subfloor-v1-*")))
+        copy.write_bytes(b"left by an earlier run")
+        result = subprocess.run([str(EXPORT), "--from", str(repo), str(copy), "--output", str(self.output)],
+                                capture_output=True, text=True, timeout=30, env=env)
+        self.assertIn("export that backup by passing it without --from", result.stderr)
+        self.assertEqual(copy.read_bytes(), b"left by an earlier run")
 
 
 if __name__ == "__main__":
