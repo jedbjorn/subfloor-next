@@ -132,7 +132,7 @@ export async function layout(page, shot) {
       if (width === 1366 && ['Flags','Decisions','Settings'].includes(tab)) await shot(tab.toLowerCase())
       if (width === 390 && tab === 'Docs') {
         await page.locator('aside').getByRole('button').filter({ hasText: 'Calculator spec' }).click()
-        await page.locator('.read').getByText('Use the tested addition helper.').waitFor()
+        await page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body').getByText('Use the tested addition helper.').waitFor()
         await shot('phone-spec')
         assert(!await toolbar.isVisible())
         await button('Back to documents').click()

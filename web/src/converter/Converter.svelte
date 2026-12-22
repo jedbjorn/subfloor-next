@@ -8,9 +8,11 @@
   import { profiles, styles, type Options, type Source } from './options'
   import { Button, Segmented, Status } from '../lib/ui'
 
-  let { title, source, record, outputs = [], close, tools, preview, footer }: {
+  /** `inline` places the converter in a reading pane instead of a dialog. */
+  let { title, source, record, outputs = [], close, tools, preview, footer, inline = false }: {
     title: string; source: Source; record?: string; outputs?: Output[]
-    close: () => void; tools: Snippet<[string | undefined]>; preview?: () => void; footer?: Snippet
+    close: () => void; tools?: Snippet<[string | undefined]>; preview?: () => void; footer?: Snippet
+    inline?: boolean
   } = $props()
 
   let frame = $state<HTMLIFrameElement>()
@@ -94,11 +96,8 @@
   }
 </script>
 
-<Dialog title={record ? 'MD Converter' : title} {close} {footer} large>
-  {#snippet actions()}
-    {@render tools(text)}
-  {/snippet}
-  <div class="converter">
+{#snippet view()}
+  <div class={['converter', { inline }]}>
     {#if record}<p class="record-label small">{record}</p>{/if}
     <div class="tools row">
       {#if !record}<h3 class="row"><BookOpen size={17} class="accent"/> MD Converter</h3>{/if}
@@ -127,10 +126,23 @@
       {/key}
     {/if}
   </div>
+{/snippet}
+
+{#if inline}
+  {@render view()}
+{:else}
+<Dialog title={record ? 'MD Converter' : title} {close} {footer} large>
+  {#snippet actions()}
+    {@render tools?.(text)}
+  {/snippet}
+  {@render view()}
 </Dialog>
+{/if}
 
 <style>
   .converter { display: flex; flex-direction: column; height: 100% }
+  .inline { flex: 1; min-height: 0 }
+  .inline .tools { padding-inline: var(--gutter) }
   .record-label { flex: none; overflow-wrap: anywhere; padding: 8px 18px 0; max-height: 30dvh; overflow-y: auto }
   .tools { flex: none; padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--bg) }
   h3 { margin-right: auto; font-size: 13px; font-weight: 500; color: var(--soft) }

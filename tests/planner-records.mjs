@@ -15,7 +15,9 @@ try {
   page.on('pageerror', e => issues.push(e.message))
   const button = name => page.getByRole('button', { name, exact:true })
   const field = name => page.getByLabel(name, { exact:true })
-  const read = page.locator('.read')
+  // A document reads in MD Converter; Quick preview gives its plain text.
+  const read = page.locator('.read iframe[title="MD Converter"]').contentFrame().locator('body')
+  const plain = page.locator('.read')
   const shot = async name => {
     if (process.env.SF_SCREENSHOTS) await page.screenshot({path:process.env.SF_SCREENSHOTS + '/' + name + '.png'})
   }
@@ -37,7 +39,8 @@ try {
   await page.setViewportSize({width:320,height:680})
   await page.reload()
   await button('New draft').waitFor()
-  const original = await read.innerText()
+  await button('Quick preview').click()
+  const original = await plain.innerText()
   assert.match(original, /Return the sum/)
   assert.equal(await page.locator('main, .history').evaluateAll(nodes =>
     nodes.every(n => n.scrollWidth <= n.clientWidth + 1)), true)
@@ -54,7 +57,8 @@ try {
   assert.notEqual(new URL(page.url()).searchParams.get('doc'), spec)
   await page.goBack()
   await button('New draft').waitFor()
-  assert.equal(await read.innerText(), original)
+  await button('Quick preview').click()
+  assert.equal(await plain.innerText(), original)
   assert.deepEqual(issues, [])
   console.log('✓ Frozen spec on roadmap and in Docs, phone deep link, editable successor and original preserved')
 } finally {
