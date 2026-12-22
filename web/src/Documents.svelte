@@ -14,13 +14,15 @@
   import { frozenLabel, type PlanDoc, type SavedDoc } from './planning'
   import { documentLabel, featureLabel, reference } from './references'
   import { featureFor, openFeature } from './planView'
+  import { groupByStream, groupLabel, labelled } from './streamGroups'
+  import { compact } from './viewport.svelte'
   import { timestamp, message } from './api'
   import MarkdownReader from './MarkdownReader.svelte'
   import DocumentEditor from './DocumentEditor.svelte'
   import Dialog from './Dialog.svelte'
   import OpenConverter from './converter/OpenConverter.svelte'
   import Converter from './converter/Converter.svelte'
-  import { Button } from './lib/ui'
+  import { Button, GroupLabel } from './lib/ui'
 
   let { docs }: { docs: PlanDoc[] } = $props()
   let kind = $state('all')
@@ -37,8 +39,27 @@
   let lists = $derived(matching.filter(d => d.task_list).length)
   let filtered = $derived(tasks ? matching : matching.filter(d => !d.task_list))
   $effect(() => { if (ws.route.doc && ws.plan.docs.some(d => d.id === ws.route.doc && d.task_list)) tasks = true })
-  let chosen = $derived(ws.route.doc ? ws.plan.docs.find(d => d.id === ws.route.doc) : filtered[0])
+  // A document sits with its feature's stream. Inside a stream a feature's documents stay together,
+  // features by number as on the Roadmap, then the documents of no feature. Each feature reads
+  // specs first, then docs, both by number: an edit never moves a row.
+  let features = $derived(new Map(ws.plan.features.map(f => [f.id, f])))
+  let groups = $derived.by(() => {
+    const place = (d: PlanDoc) => features.get(d.feature_id ?? '')?.number ?? Number.MAX_SAFE_INTEGER
+    const specs = (d: PlanDoc) => d.kind === 'spec' ? 0 : 1
+    return groupByStream(
+      [...filtered].sort((a, b) => place(a) - place(b) || specs(a) - specs(b) || a.number - b.number),
+      ws.plan.streams, d => features.get(d.feature_id ?? '')?.stream_id)
+  })
+  let named = $derived(labelled(groups, ws.route.stream))
+  // With none picked the first one on screen is open, where there is room to read beside the list.
+  let chosen = $derived(ws.route.doc ? ws.plan.docs.find(d => d.id === ws.route.doc)
+    : compact.current ? undefined : groups[0]?.items[0])
   let key = $derived(chosen && chosen.id + ':' + chosen.revision)
+  // A saved or linked document can sit far down its stream: bring its row into view. Only when
+  // it is opened or saved, so a project refresh leaves a list that is being scrolled alone.
+  let list = $state<HTMLElement>()
+  let opened = $derived(ws.route.doc && key)
+  $effect(() => { if (opened) list?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }) })
   let full = $state.raw<SavedDoc>()
   let error = $state('')
 
@@ -78,16 +99,23 @@
         <button class="link" onclick={() => tasks = !tasks}>{tasks ? 'Hide' : 'Show'}</button>
       </p>
     {/if}
-    <div class="list">
-      {#each filtered as doc (doc.id)}
-        <button aria-current={chosen?.id === doc.id ? 'page' : undefined} onclick={() => ws.navigate({ doc: doc.id })}>
-          {#if doc.frozen}<Lock size={16}/>{:else if doc.kind === 'spec'}<ClipboardList size={16}/>{:else}<FileText size={16}/>{/if}
-          <div class="grow">
-            <h3>{reference(doc, doc.kind === 'spec' ? 'Spec' : 'Doc')}</h3>
-            <small>{doc.frozen ? 'Frozen · ' : ''}Revision {doc.revision} · {timestamp(doc.updated_at)}</small>
-            {#if doc.feature_id}<small>{featureLabel(featureFor(doc.feature_id))}</small>{/if}
-          </div>
-        </button>
+    <div class="list" bind:this={list}>
+      {#each groups as group (group.key)}
+        <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
+          {#if named}
+            <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
+          {/if}
+          {#each group.items as doc (doc.id)}
+            <button aria-current={chosen?.id === doc.id ? 'page' : undefined} onclick={() => ws.navigate({ doc: doc.id })}>
+              {#if doc.frozen}<Lock size={16}/>{:else if doc.kind === 'spec'}<ClipboardList size={16}/>{:else}<FileText size={16}/>{/if}
+              <div class="grow">
+                <h3>{reference(doc, doc.kind === 'spec' ? 'Spec' : 'Doc')}</h3>
+                <small>{doc.frozen ? 'Frozen · ' : ''}Revision {doc.revision} · {timestamp(doc.updated_at)}</small>
+                {#if doc.feature_id}<small>{featureLabel(featureFor(doc.feature_id))}</small>{/if}
+              </div>
+            </button>
+          {/each}
+        </div>
       {:else}
         <p class="dim small">{ws.plan.docs.length ? 'No matching documents.' : 'Use New document or Save to Docs in chat.'}</p>
       {/each}
@@ -181,9 +209,12 @@
   .list, .read { overflow: auto; flex: 1 }
   .list { padding: 8px; overflow-wrap: anywhere }
   .list p { margin: 15px 8px }
+  .group + .group { margin-top: 10px }
+  /* In a long list the label of the stream being read stays at the top. */
+  .group :global(.group-label) { position: sticky; top: -8px; z-index: 1; padding: 12px 13px 8px; background: var(--bg) }
   .list button {
     width: 100%; margin-bottom: 4px; padding: 11px 12px; text-align: left; align-items: flex-start; gap: 10px;
-    color: var(--dim); border: 1px solid transparent; border-radius: 11px;
+    color: var(--dim); border: 1px solid transparent; border-radius: 11px; scroll-margin: 36px 0 8px;
   }
   .list button :global(svg) { margin-top: 2px; color: var(--faint) }
   .list button:hover { color: var(--ink) }

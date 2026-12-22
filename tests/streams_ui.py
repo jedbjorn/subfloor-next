@@ -32,6 +32,12 @@ def grouping(h):
             ("Check rounding again", cards[4], False), ("Pick a licence", None, False),
             ("Check the date picker", cards[5], True)):
         api(url + "/flags", {"title": title, "body": "", "feature_id": feature, "resolved": resolved})
+    # The plan lists the last one saved first. The page reads by feature, specs before docs.
+    for title, kind, feature in (
+            ("Search notes", "doc", cards[1]), ("Refund spec", "spec", cards[4]), ("Style guide", "doc", None),
+            ("Invoice export notes", "doc", cards[0]), ("Theme ideas", "doc", cards[3]),
+            ("Invoice export spec", "spec", cards[0]), ("Release checklist", "doc", None)):
+        api(url + "/docs", {"feature_id": feature, "title": title, "kind": kind, "body": "About " + title.lower() + "."})
 
     plain = project("plain")
     url = "projects/" + plain
@@ -41,6 +47,8 @@ def grouping(h):
     api(url + "/flags", {"title": "Confirm the licence text", "body": "", "feature_id": None, "resolved": False})
     for body in ("Keep the site static", "One page per guide"):
         api(url + "/decisions", {"body": body})
+    for title, feature in (("Guide outline", second), ("Launch notes", None), ("Home page copy", first)):
+        api(url + "/docs", {"feature_id": feature, "title": title, "kind": "doc", "body": "About " + title.lower() + "."})
     return {"grouped": pid, "plain": plain}
 
 

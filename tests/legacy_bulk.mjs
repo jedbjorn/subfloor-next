@@ -108,7 +108,7 @@ try {
 
   // Docs: the real documents first, task lists a click away.
   await button('Open Docs').click()
-  const entries = page.locator('aside[aria-label="Documents"] .list > button')
+  const entries = page.locator('aside[aria-label="Documents"] .list button')
   const note = page.locator('.lists')
   await note.getByText('136 task lists hidden').waitFor()
   const before = await entries.count()

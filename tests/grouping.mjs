@@ -1,4 +1,4 @@
-// Roadmap, Flags and Decisions read by stream. Called from streams.mjs on projects of its own.
+// Roadmap, Flags, Decisions and Docs read by stream. Called from streams.mjs on projects of its own.
 import { strict as assert } from 'node:assert'
 
 export async function grouping(page, origin, { grouped, plain }, shot) {
@@ -133,7 +133,121 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await shot(page, 'phone-grouped-decisions')
   await page.setViewportSize({ width: 1366, height: 850 })
 
-  // A project with no streams has nothing to tell apart: no labels on any of the three.
+  // A document sits with its feature's stream. A feature's documents stay together, features by
+  // number, then those of no feature. Each reads specs first, then docs, both by number.
+  const side = page.getByRole('complementary', { name: 'Documents', exact: true })
+  const reader = page.locator('.read')
+  const docs = scope => names(scope.locator('button h3'))
+  const row = name => side.locator('.list button').filter({ hasText: name })
+  const open = () => side.locator('[aria-current=page] h3').innerText()
+  const kind = page.getByLabel('Document filter', { exact: true })
+  const find = page.getByLabel('Search documents', { exact: true })
+  const reports = 'Stream #3 · Reports'
+  await page.goto(origin + '/?tab=docs&project=' + grouped)
+  await row('Spec #6').waitFor()
+  assert.deepEqual(await labels(side, 2), [billing, search, 'Unassigned'])
+  assert.deepEqual(await docs(side), ['Spec #6 · Invoice export spec', 'Doc #4 · Invoice export notes', 'Spec #2 · Refund spec',
+    'Doc #1 · Search notes', 'Doc #5 · Theme ideas', 'Doc #3 · Style guide', 'Doc #7 · Release checklist'])
+  assert.deepEqual(await docs(group(side, billing)), ['Spec #6 · Invoice export spec', 'Doc #4 · Invoice export notes', 'Spec #2 · Refund spec'])
+  assert.equal((await group(side, billing).locator('.mono').innerText()).trim(), '3')
+  assert.equal(await side.getByText('Billing').count(), 1)
+  // With none picked the first one on screen is open. The filter lists streams as the groups do.
+  assert.equal(await open(), 'Spec #6 · Invoice export spec')
+  await reader.getByText('About invoice export spec.', { exact: true }).waitFor()
+  assert.deepEqual(await filter.locator('option').allTextContents(), ['All streams', 'Unassigned', billing, search, reports])
+  await shot(page, 'grouped-docs')
+
+  // An edit is the plan's last change and leaves the row where it was.
+  await row('Doc #4').click()
+  await reader.getByText('About invoice export notes.', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Markdown', { exact: true }).fill('Invoices export as CSV.')
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save changes', exact: true }).click()
+  await reader.getByText('Invoices export as CSV.', { exact: true }).waitFor()
+  await row('Doc #4').getByText(/^Revision 2 /).waitFor()
+  assert.deepEqual(await docs(group(side, billing)), ['Spec #6 · Invoice export spec', 'Doc #4 · Invoice export notes', 'Spec #2 · Refund spec'])
+  assert.equal(await open(), 'Doc #4 · Invoice export notes')
+  // Linked to a feature, a document moves to that feature's stream and stays open.
+  await row('Doc #3').click()
+  await reader.getByText('About style guide.', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByLabel('Linked feature', { exact: true }).selectOption({ label: 'Feature #3 · Monthly summary' })
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save changes', exact: true }).click()
+  await group(side, reports).waitFor()
+  assert.deepEqual(await labels(side, 2), [billing, search, reports, 'Unassigned'])
+  assert.deepEqual(await docs(group(side, reports)), ['Doc #3 · Style guide'])
+  assert.deepEqual(await docs(group(side, 'Unassigned')), ['Doc #5 · Theme ideas', 'Doc #7 · Release checklist'])
+  assert.equal(await open(), 'Doc #3 · Style guide')
+  await shot(page, 'grouped-docs-moved')
+
+  // The type filter and search keep the groups. A stream that the page already names has no label.
+  await kind.selectOption('spec')
+  await page.waitForFunction(() => document.querySelectorAll('aside .list button').length === 2)
+  assert.deepEqual(await labels(side, 2), [billing])
+  assert.deepEqual(await docs(side), ['Spec #6 · Invoice export spec', 'Spec #2 · Refund spec'])
+  await kind.selectOption('all')
+  await find.fill('notes')
+  await page.waitForFunction(() => document.querySelectorAll('aside .list button').length === 2)
+  assert.deepEqual(await labels(side, 2), [billing, search])
+  assert.deepEqual(await docs(side), ['Doc #4 · Invoice export notes', 'Doc #1 · Search notes'])
+  await find.fill('checklist')
+  await page.waitForFunction(() => document.querySelectorAll('aside .list button').length === 1)
+  assert.equal(await side.getByRole('heading', { level: 2 }).count(), 0)
+  await find.fill('')
+  await filter.selectOption({ label: billing })
+  await page.waitForFunction(() => document.querySelectorAll('aside .list button').length === 3)
+  assert.equal(await side.getByRole('heading', { level: 2 }).count(), 0)
+  assert.equal(await side.getByRole('group').count(), 0)
+  await shot(page, 'grouped-docs-one-stream')
+  // The banner counts the stream's features and opens them all, not two of them.
+  const banner = page.locator('.scope')
+  assert.equal(await banner.getByRole('button').count(), 1)
+  await banner.getByRole('button', { name: '3 features', exact: true }).click()
+  await card('Feature #1 · Export invoices').waitFor()
+  assert.equal(await filter.locator('option:checked').innerText(), billing)
+  assert.equal(await banner.getByRole('button', { name: '3 features', exact: true }).count(), 0)
+  await banner.getByText('3 features').waitFor()
+  await page.goBack()
+  await row('Spec #2').waitFor()
+  await filter.selectOption('unassigned')
+  await page.waitForFunction(() => document.querySelectorAll('aside .list button').length === 2)
+  assert.equal(await side.getByRole('heading', { level: 2 }).count(), 0)
+  await filter.selectOption('')
+
+  // A new document has no feature: it is open at the end of the list, in view.
+  await page.getByRole('button', { name: 'New document', exact: true }).click()
+  await page.getByLabel('Document title', { exact: true }).fill('Glossary')
+  await page.getByLabel('Markdown', { exact: true }).fill('Words we use.')
+  await page.locator('dialog[open]').getByRole('button', { name: 'Save document', exact: true }).click()
+  await reader.getByText('Words we use.', { exact: true }).waitFor()
+  assert.deepEqual(await docs(group(side, 'Unassigned')), ['Doc #5 · Theme ideas', 'Doc #7 · Release checklist', 'Doc #8 · Glossary'])
+  assert.equal(await open(), 'Doc #8 · Glossary')
+  await page.setViewportSize({ width: 1366, height: 420 })
+  await page.reload()
+  await reader.getByText('Words we use.', { exact: true }).waitFor()
+  await page.waitForFunction(() => {
+    const row = document.querySelector('aside [aria-current=page]').getBoundingClientRect()
+    const list = document.querySelector('aside .list').getBoundingClientRect()
+    return row.top >= list.top && row.bottom <= list.bottom
+  })
+  await page.setViewportSize({ width: 1366, height: 850 })
+
+  // A phone shows the list first, grouped the same way, then the document alone.
+  await page.setViewportSize({ width: 390, height: 780 })
+  await page.goto(origin + '/?tab=docs&project=' + grouped)
+  await group(side, billing).waitFor()
+  assert.deepEqual(await labels(side, 2), [billing, search, reports, 'Unassigned'])
+  // Nothing is open beside a list that fills the screen, so no row says it is.
+  assert.equal(await side.locator('[aria-current]').count(), 0)
+  await shot(page, 'phone-grouped-docs')
+  await row('Doc #1').click()
+  await reader.getByText('About search notes.', { exact: true }).waitFor()
+  assert(!await side.isVisible())
+  await page.getByRole('button', { name: 'Back to documents', exact: true }).click()
+  await group(side, search).waitFor()
+  await page.setViewportSize({ width: 1366, height: 850 })
+
+  // A project with no streams has nothing to tell apart: no labels on any of the four.
   await page.goto(origin + '/?tab=roadmap&project=' + plain)
   await card('Feature #1 · Tidy the home page').waitFor()
   assert.deepEqual(await cards(column('next')), ['Feature #1 · Tidy the home page', 'Feature #2 · Write the first guide'])
@@ -148,5 +262,13 @@ export async function grouping(page, origin, { grouped, plain }, shot) {
   await list.locator('article').first().waitFor()
   assert.equal(await list.locator('article').count(), 2)
   assert.equal(await list.getByRole('heading', { level: 2 }).count(), 0)
-  console.log('✓ Roadmap, Flags and Decisions grouped by stream in number order, a drag lands in its group, and no labels without streams')
+  // Without streams the documents still read by feature, then those of no feature.
+  await page.goto(origin + '/?tab=docs&project=' + plain)
+  await row('Doc #3').waitFor()
+  assert.deepEqual(await docs(side), ['Doc #3 · Home page copy', 'Doc #1 · Guide outline', 'Doc #2 · Launch notes'])
+  assert.equal(await side.getByRole('heading', { level: 2 }).count(), 0)
+  assert.equal(await side.getByRole('group').count(), 0)
+  assert.equal(await open(), 'Doc #3 · Home page copy')
+  await shot(page, 'plain-docs')
+  console.log('✓ Roadmap, Flags, Decisions and Docs grouped by stream in number order, a drag lands in its group, and no labels without streams')
 }
