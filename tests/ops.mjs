@@ -44,8 +44,14 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   async function size(width, name, tab = page) {
     await tab.setViewportSize({ width, height: width === 1366 ? 850 : 844 })
     await tab.evaluate(() => document.fonts.ready)
-    const overflow = await tab.locator('body, main, .shell > header, .shell > header .tools, .page-body, .page-toolbar, .pane-bar, .scroll, dialog, dialog .body, dialog article, .composer, .box')
+    const measure = () => tab.locator('body, main, .shell > header, .shell > header .tools, .page-body, .page-toolbar, .pane-bar, .scroll, dialog, dialog .body, dialog article, .composer, .box')
       .evaluateAll(rows => rows.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className || el.tagName, el.scrollWidth, el.clientWidth]))
+    // The page changes layout from media query events, just after the resize.
+    let overflow = await measure()
+    for (let n = 0; overflow.length && n < 20; n++) {
+      await tab.waitForTimeout(50)
+      overflow = await measure()
+    }
     assert.deepEqual(overflow, [])
     if (tab === page && !await tab.getByRole('navigation').count()) {
       assert(await tab.locator('.shell > header').evaluate(el => el.clientHeight < 60), 'wrapped header at ' + width)
