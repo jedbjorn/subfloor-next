@@ -29,6 +29,33 @@ pub struct Pack {
     pub setup: &'static str,
 }
 
+/// The first runner version that takes the server's per-step limit.
+const STEP_LIMIT_RUNNER: (u64, u64, u64) = (1, 3, 0);
+/// Nothing replaces a paired runner on its own. A pinned Linux install whose
+/// copy differs from this server's refuses to run until the owner swaps it.
+pub(crate) const STALE_INSTALL: &str = "This machine's dev runner differs from this server's. Replace ~/.config/subfloor-next/bin/subfloor-dev-runner on the dev account with this server's scripts/subfloor-dev-runner (mode 0700), then check the machine.";
+
+/// Whether a paired runner predates the per-step limit and stops each check
+/// or Live drive after its own 15 minutes.
+fn fifteen_minute_runner(version: &Value) -> bool {
+    let parts: Option<Vec<u64>> = version
+        .as_str()
+        .map(|v| v.split('.').map(|n| n.parse().ok()).collect::<Option<_>>())
+        .unwrap_or(None);
+    match parts.as_deref() {
+        Some([a, b, c]) => (*a, *b, *c) < STEP_LIMIT_RUNNER,
+        _ => true,
+    }
+}
+
+/// The one line an owner sees when an old runner's own limit ended a step.
+fn old_runner_limit(version: &Value) -> String {
+    format!(
+        "The dev runner on this machine ({}) stops each check at 15 minutes. Replace subfloor-dev-runner on the dev account with this server's copy, then check the machine.",
+        version.as_str().unwrap_or("an older version")
+    )
+}
+
 const PACKS: &[Pack] = &[
     Pack {
         id: "windows",
@@ -397,6 +424,12 @@ impl Machine {
         };
         let (status, out, _) =
             process::execute(&mut cmd, &data, |p| process::capture(p, limit)).await?;
+        if !status.success()
+            && target.is_some_and(|t| t.install)
+            && serde_json::from_slice::<Value>(&out.bytes).is_ok_and(|v| v["blocked"] == "binary")
+        {
+            anyhow::bail!(STALE_INSTALL);
+        }
         ensure!(
             status.success() && !out.truncated,
             "Runner did not return a bounded response"
@@ -518,13 +551,18 @@ impl Machine {
                 years.dedup();
                 let components = crate::components::observed(&self.platform, &v["components"]);
                 json!({"available":true,"runner":true,"tools":tools,"live_drive":v["live_drive"] == 1,"components":components,
-                    "detail":"Paired dev runner is online.","named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
+                    "detail":if fifteen_minute_runner(&json!(version)) {
+                        "Paired dev runner is online, but its version stops each check at 15 minutes. Replace it with this server's copy."
+                    } else {
+                        "Paired dev runner is online."
+                    },"named_checks":v["named_checks"]==1,"runner_version":version,"pack_versions":versions,
                     "test_packs":tests,"setup_test":v["setup_test"] == true && version.is_some(), "revit_years":years,
                     "legacy":v.get("pack_versions").is_none() && v.get("runner_version").is_none()})
             }
             Ok(Ok(_)) => {
                 unavailable("Runner found. Check Git, the shell and free space on the dev target.")
             }
+            Ok(Err(e)) if e.to_string() == STALE_INSTALL => unavailable(STALE_INSTALL),
             _ => unavailable(
                 "Check dev_ssh_config, the SSH host key, runner pairing and operating system.",
             ),
@@ -819,8 +857,10 @@ impl Remote {
         ).bind(self.run).bind(self.project).bind(m.id).bind(m.revision).fetch_one(&self.db).await?
         };
         ensure!(valid, "Dev settings or project access changed.");
+        // Older runners ignore the limit and keep their own 15 minutes.
         let mut header = json!({"protocol":1,"operation":"verify","machine":m.id,"project":self.project,
-            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len()});
+            "run":self.run,"tree":tree,"script":script,"packs":packs,"bytes":pack.len(),
+            "limit_seconds":super::step_limit()});
         // The run and tree are identical across checks, so bind each reply
         // to the individual invocation without transmitting the label.
         let invocation = named.then(Uuid::new_v4);
@@ -837,10 +877,18 @@ impl Remote {
                 header["setup"] = json!(super::check_setup(packs));
             }
         }
-        let v = m
-            .call(&self.state, target.as_ref(), header, pack)
-            .await
-            .context("No verified response from the dev runner")?;
+        let started = std::time::Instant::now();
+        let v = match m.call(&self.state, target.as_ref(), header, pack).await {
+            Ok(v) => v,
+            // An older runner ends a long step itself, after its own 15 minutes.
+            Err(_)
+                if fifteen_minute_runner(&probe["runner_version"])
+                    && started.elapsed() >= Duration::from_secs(890) =>
+            {
+                anyhow::bail!(old_runner_limit(&probe["runner_version"]))
+            }
+            Err(e) => return Err(e.context("No verified response from the dev runner")),
+        };
         if matches!(mode, Verification::Baseline(_)) {
             ensure!(
                 v["runner_version"] == probe["runner_version"]
@@ -867,6 +915,38 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runners_before_the_step_limit_are_named_with_the_fix() {
+        for old in [
+            json!("1.2.0"),
+            json!("1.2.9"),
+            json!("0.9.1"),
+            Value::Null,
+            json!("x"),
+        ] {
+            assert!(fifteen_minute_runner(&old), "{old}");
+        }
+        for new in ["1.3.0", "1.3.1", "1.10.0", "2.0.0"] {
+            assert!(!fifteen_minute_runner(&json!(new)), "{new}");
+        }
+        let line = old_runner_limit(&json!("1.2.0"));
+        assert!(
+            line.contains("(1.2.0) stops each check at 15 minutes")
+                && line.contains("this server's copy")
+        );
+        assert!(!line.contains('\n') && !STALE_INSTALL.contains('\n'));
+        // The bundled runner is the first that takes the server's limit.
+        let bundled = include_str!("../../scripts/subfloor-dev-runner");
+        let version = bundled
+            .split("RUNNER_VERSION = \"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(!fifteen_minute_runner(&json!(version)) && bundled.contains("limit_seconds"));
+    }
     #[test]
     fn checks_only_the_named_dev_peer() {
         let state = json!({"Peer":{"one":{"HostName":"work","TailscaleIPs":["100.64.0.8"],"Online":true,"Tags":["tag:sf-test"]},

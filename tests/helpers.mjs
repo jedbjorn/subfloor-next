@@ -216,7 +216,7 @@ try {
   await authorize(/Quick fix/, /Medium feature/)
   await button('Review and Live drive').click()
   await page.getByLabel('Independent review with REV').check()
-  await page.getByLabel('Automatic repairs').selectOption({label:'Up to 2 repairs'})
+  await page.getByRole('checkbox', { name: 'Automatic repair' }).check()
   await page.getByText(/Plus up to 5 helper requests/).waitFor()
   await button('Apply options').click()
   await shot('composer')

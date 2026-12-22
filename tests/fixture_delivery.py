@@ -33,8 +33,9 @@ def planner(prompt, tree, scope):
         assert setup["inspection"]["runner"] and setup["command"]
         work = json.loads(prompt.split("\nAfter planning: ")[1].splitlines()[0])
         assert work["round"] == ["DEV","check"] + (["Live drive"] if setup["live_drive"] else []) + ["REV"]
-        assert work["on_approval"] == "PLN conclusion" and work["max_repairs"] in (0,1,2)
-        assert set(work) <= {"round","on_approval","max_repairs","comparable_runs"}
+        assert work["on_approval"] == "PLN conclusion" and work["automatic_repair"] in (True, False)
+        assert work["typical_review_rounds"] == 4 and "no fixed number of rounds" in prompt
+        assert set(work) <= {"round","on_approval","automatic_repair","typical_review_rounds","comparable_runs"}
         history = work.get("comparable_runs")
         if history is not None:
             assert set(history) == {"samples","range_seconds","mixed_routes"}
@@ -42,12 +43,12 @@ def planner(prompt, tree, scope):
             low, high = history["range_seconds"]
             assert 0 < low <= high
         if "TIMING_COLD" in request or "TIMING_SPARSE" in request:
-            assert "comparable_runs" not in work and work["max_repairs"] == 1
+            assert "comparable_runs" not in work and work["automatic_repair"]
         if "TIMING_EXACT" in request:
-            assert work["max_repairs"] == 0 and "Prior handoff" not in prompt
+            assert not work["automatic_repair"] and "Prior handoff" not in prompt
             assert history == {"samples":5,"range_seconds":[180,180],"mixed_routes":False}
         if "TIMING_MIXED" in request:
-            assert work["max_repairs"] == 2 and history["samples"] == 6 and history["mixed_routes"]
+            assert work["automatic_repair"] and history["samples"] == 6 and history["mixed_routes"]
         if "PLN_WAIT" in request and "PLN_WAIT_DOCS" not in request:
             time.sleep(120)
         if "PLN_INVALID" in request:
@@ -230,7 +231,9 @@ def review(prompt):
             assert "missing addition regression test" in Path("repair.patch").read_text()
     gap = "Add the missing addition regression test in test_add.py." if (
         "REV_REJECT" in prompt or ("REV_REPAIR" in prompt and not final) or
-        ("REV_TWO" in prompt and not Path("candidate/test_second.py").exists())
+        ("REV_TWO" in prompt and not Path("candidate/test_second.py").exists()) or
+        # Needs seven rounds: each repair adds one file, approval comes with the fifth extra one.
+        ("REV_ROUNDS" in prompt and len(list(Path("candidate").glob("test_round_*.py"))) < 5)
     ) else ""
     if final and "Add a negative regression case and finish now" in scope["repair_updates_in_order"]:
         assert "assert add(-" not in Path("candidate/test_add.py").read_text()
@@ -303,7 +306,11 @@ def repair(prompt):
     if "REV_TWO" in prompt and Path("test_add.py").exists():
         Path("test_second.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(-1,2)==1\n")
         return "DEV added a second regression test."
+    if "REV_NO_FIX" not in prompt and Path("test_add.py").exists():
+        # A later round of an open-ended review: keep moving with a new file.
+        n = len(list(Path(".").glob("test_round_*.py"))) + 2
+        Path(f"test_round_{n}.py").write_text(f"# missing addition regression test, round {n}\nfrom calculator import add\nassert add({n},1)=={n+1}\n")
+        return f"DEV addressed the round {n - 1} findings."
     if "REV_NO_FIX" not in prompt:
-        assert not Path("test_add.py").exists()
         Path("test_add.py").write_text("# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n")
     return "DEV added an addition regression test."

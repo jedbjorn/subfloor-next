@@ -83,6 +83,9 @@ impl Publication {
     }
 }
 
+/// Reviews in a typical reviewed run. Estimates and the preview assume it.
+pub(crate) const TYPICAL_REVIEW_ROUNDS: u8 = 4;
+
 impl Plan {
     pub(crate) fn developer_guidance(&self, verify: &str) -> String {
         format!(
@@ -163,6 +166,10 @@ impl Sprint<'_> {
             self.plan.live_drive.is_none() || probe["live_drive"] == true,
             "This target cannot run Live drive. Update the paired runner or install Python 3 on Linux."
         );
+        // A delivery resumed after an escalation keeps its plan and candidate.
+        if self.plan.resume_after().is_some() {
+            return Ok(None);
+        }
         if let Some(base) = &self.plan.maintenance_base {
             current(self.app, self.id).await?;
             if let Some(source) = &self.plan.bot_pr {
@@ -210,8 +217,8 @@ impl Sprint<'_> {
             round.push("Live drive");
         }
         round.push("REV");
-        let mut work = json!({"round":round, "max_repairs":self.plan.repairs,
-            "on_approval":"PLN conclusion"});
+        let mut work = json!({"round":round, "automatic_repair":self.plan.repairs > 0,
+            "typical_review_rounds":TYPICAL_REVIEW_ROUNDS, "on_approval":"PLN conclusion"});
         if let Some(history) = post_plan.and_then(crate::progress::planning_history) {
             work["comparable_runs"] = history;
         }
@@ -224,7 +231,7 @@ Inspect candidate/ at base {base} and the current dev readiness observation. Con
 Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
-Only a REV-requested repair within max_repairs repeats the round. Judge likely work for this scope. Any comparable range measures prior successes from DEV through conclusion in seconds. Use it as private context and make your own estimate.
+While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds; a typical run takes about typical_review_rounds reviews, so estimate for that. Judge likely work for this scope. Any comparable range measures prior successes from DEV through conclusion in seconds. Use it as private context and make your own estimate.
 {units}Return one JSON object within 32 KiB. Copy the tree. Choose feasible true or false. Give reasons and a useful next step for any blocker. When justified, add estimate_minutes [low,high] in positive whole wall-clock MINUTES of remaining AI agent execution. Exclude planning already spent, queue waits, human schedules and manual deployment. Omit the estimate when uncertain.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
             guidance = include_str!("planner.md"),

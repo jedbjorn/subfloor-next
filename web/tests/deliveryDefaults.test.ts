@@ -3,11 +3,9 @@ import assert from 'node:assert/strict'
 import { direct, needsSetup, repairLimit, sprintPin } from '../src/deliveryDefaults.ts'
 import type { Project } from '../src/api.ts'
 
-test('Live drive includes a repair and keeps an existing two-repair allowance', () => {
-  for (const limit of [0, 1, 2] as const) {
-    assert.equal(repairLimit(limit, false), limit)
-    assert.equal(repairLimit(limit, true), limit || 1)
-  }
+test('automatic repair is on or off, a saved two reads as on and Live drive always repairs', () => {
+  assert.deepEqual([0, 1, 2].map(limit => repairLimit(limit as 0 | 1 | 2, false)), [0, 1, 1])
+  assert.deepEqual([0, 1, 2].map(limit => repairLimit(limit as 0 | 1 | 2, true)), [1, 1, 1])
   assert.equal(direct.repairs, 0)
   const project = { verify: 'check', live_drive: '' } as Project
   assert(!needsSetup(project, false))

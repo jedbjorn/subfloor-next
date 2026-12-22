@@ -1,9 +1,11 @@
 //! One explicit authorization spans all work on one candidate checkout.
 //! Only typed role decisions can advance it. No interrupted step is replayed.
 mod bot_pr;
+pub(crate) mod escalation;
 mod planning;
 mod review;
 mod units;
+use escalation::{Escalation, review_rounds};
 use planning::{Conclusion, Specification};
 use review::{Assessment, Verdict};
 
@@ -32,8 +34,18 @@ pub(crate) struct Plan {
     #[serde(skip_serializing_if = "Option::is_none")]
     feature_label: Option<String>,
     stage: String,
+    /// 1: DEV repairs while REV requests changes; 0: no automatic repair.
+    /// Records before open-ended rounds may hold 2.
     #[serde(default = "one")]
     repairs: u8,
+    /// Review rounds per stretch before the operator is asked to continue.
+    #[serde(default = "review_rounds")]
+    review_rounds: u8,
+    /// Rounds already reviewed when the operator last said keep going.
+    #[serde(default)]
+    continued_after: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    escalations: Vec<Escalation>,
     #[serde(default = "one")]
     max_units: u8,
     #[serde(default)]
@@ -80,6 +92,9 @@ struct Round {
     assessment: Option<Assessment>,
 }
 
+/// The most DEV work units one planned sprint may have.
+pub(crate) const MAX_UNITS: u8 = 10;
+
 fn one() -> u8 {
     1
 }
@@ -96,15 +111,15 @@ pub(crate) struct Options<'a> {
     pub quick: bool,
 }
 
-// Never enlarge a submitted allowance. An explicit zero came from an
-// older client or a conflicting manual command and needs a fresh choice.
+// Automatic repair is on (1) or off (0). There is no count to choose: the
+// operator is asked after a stretch of review rounds instead.
 pub(crate) fn repair_limit(repairs: Option<u8>, drive: bool) -> Api<u8> {
     match repairs.unwrap_or(1) {
         0 if drive => Err(bad(
-            "Live drive includes automatic repair. Allow one or two repairs or turn off Live drive.",
+            "Live drive includes automatic repair. Turn on automatic repair or turn off Live drive.",
         )),
-        limit @ 0..=2 => Ok(limit),
-        _ => Err(bad("Authorize zero, one or two grouped repairs.")),
+        choice @ 0..=1 => Ok(choice),
+        _ => Err(bad("Turn automatic repair on (1) or off (0).")),
     }
 }
 
@@ -199,6 +214,17 @@ pub(crate) async fn plan(
     }
     let (lead, _, fallback) =
         models::select(app, tx, project, login, "REV", None, Some(reviewer)).await?;
+    let rounds = sqlx::query_scalar::<_, Option<i32>>(
+        "SELECT (policies->>'review_rounds')::int FROM delivery_defaults WHERE project_id=$1 AND login=$2",
+    )
+    .bind(project)
+    .bind(login)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten()
+    .and_then(|n| u8::try_from(n).ok())
+    .filter(|n| *n > 0)
+    .unwrap_or_else(review_rounds);
     Ok(Plan {
         maintenance_base: None,
         bot_pr: None,
@@ -219,6 +245,9 @@ pub(crate) async fn plan(
         timeout_seconds: app.cfg.timeout,
         legacy: !quick && planner.is_none() && !drive && repairs.is_none(),
         repairs: limit,
+        review_rounds: rounds,
+        continued_after: 0,
+        escalations: Vec::new(),
         max_units,
         units: Vec::new(),
         active_unit: None,
@@ -551,10 +580,17 @@ impl Sprint<'_> {
                 }
             }
         };
+        // The runner stops the scenario at the step limit. This guard also
+        // covers a target that never answers.
+        let limit = job.timeout + std::time::Duration::from_secs(120);
         let receipt = tokio::select! {
             biased;
             error = revoked => return Err(error),
             result = runner::drive::run(self.app, self.id, job, candidate, script, attempt + 1) => result?,
+            _ = tokio::time::sleep(limit) => anyhow::bail!(
+                "Live drive stalled: no result after {}. It was stopped. Earlier results are kept.",
+                runner::span(job.timeout)
+            ),
         };
         current(self.app, self.id).await?;
         self.plan.rounds[attempt].drive = Some(receipt);
@@ -660,8 +696,12 @@ Host dev evidence: {evidence}
         let (lead, reason) = self.choose(job, dev, self.dev_policy.clone()).await?;
         self.plan.repairer = Some(lead.clone());
         self.plan.repair_route_reason = reason.clone();
-        self.save("repair", "DEV is addressing the findings", None)
-            .await?;
+        self.save(
+            "repair",
+            &format!("DEV is addressing the round {} findings", attempt + 1),
+            None,
+        )
+        .await?;
         select(self.app, job, kind, lead).await?;
         runner::confirm_delivery(job, candidate).await?;
         job.prompt = repair;
@@ -681,7 +721,7 @@ Host dev evidence: {evidence}
         let mut result = self.develop(job, stop).await?;
         self.record(
             job,
-            ["repair", "repair2"][attempt],
+            if attempt == 0 { "repair" } else { "repair2" },
             &result,
             reason.as_deref(),
         )
@@ -705,7 +745,17 @@ Host dev evidence: {evidence}
             .bind(self.id)
             .fetch_one(&self.app.db)
             .await?;
-        let (mut candidate, mut dev_route_reason) = if self.plan.bot_pr.is_some() {
+        let resume = self.plan.resume_after();
+        let (mut candidate, mut dev_route_reason) = if let Some(attempt) = resume {
+            // The operator said keep going: repair the candidate REV last
+            // judged, with its history intact, then review again.
+            let saved = self.saved_candidate(attempt).await?;
+            runner::confirm_delivery(&job, &saved).await?;
+            job.background = None;
+            job.session = None;
+            let repaired = self.repair(&mut job, &kind, &saved, attempt, stop).await?;
+            (repaired, self.plan.repair_route_reason.clone())
+        } else if self.plan.bot_pr.is_some() {
             let initial = planned.context("Missing the prepared PR tree.")?;
             (
                 self.assess_pr(&mut job, initial, stop).await?,
@@ -733,7 +783,10 @@ Host dev evidence: {evidence}
         };
         job.background = None;
         job.session = None;
-        for attempt in 0..=usize::from(self.plan.repairs) {
+        // Rounds are open-ended. Approval, REV's stall or failure, an
+        // operator's stop or cancel, budget and usage rules end the work.
+        let mut attempt = resume.map_or(0, |a| a + 1);
+        loop {
             let inbox = job.inbox.take();
             self.plan.rounds.push(Round {
                 developer: Lead {
@@ -789,8 +842,12 @@ Host dev evidence: {evidence}
             // Legacy review-only sprints check first, as before.
             if !self.plan.legacy {
                 self.select_reviewer(&mut job, attempt).await?;
-                self.save("checking", "Running the saved check for REV", None)
-                    .await?;
+                self.save(
+                    "checking",
+                    &format!("Round {} · Running the saved check for REV", attempt + 1),
+                    None,
+                )
+                .await?;
             }
             candidate = jobs::dispatch(
                 self.app,
@@ -900,21 +957,25 @@ Host dev evidence: {evidence}
                     "blocked",
                     "Independent review needs more evidence.",
                 ),
-                Verdict::ChangesRequested if attempt == usize::from(self.plan.repairs) => (
+                Verdict::ChangesRequested if self.plan.repairs == 0 => (
                     "changes_requested",
                     "blocked",
                     if self.plan.bot_pr.is_some() && self.plan.rounds[0].tree == candidate.tree {
                         "REV still requests changes. The PR tree is unchanged. Check the findings and the lead's editing support."
                     } else {
-                        "REV requests changes. No further repair was authorized."
+                        "REV requests changes. Automatic repair is off."
                     },
                 ),
+                Verdict::ChangesRequested if self.plan.escalation_due(attempt) => {
+                    return self.escalate(attempt).await;
+                }
                 Verdict::ChangesRequested => {
                     job.inbox = inbox;
                     candidate = self
                         .repair(&mut job, &kind, &candidate, attempt, stop)
                         .await?;
                     dev_route_reason = self.plan.repair_route_reason.clone();
+                    attempt += 1;
                     continue;
                 }
             };
@@ -922,7 +983,6 @@ Host dev evidence: {evidence}
                 .finish(&job, &candidate, stage, status, message, None)
                 .await;
         }
-        unreachable!("A request for changes at the authorized limit is terminal")
     }
 }
 

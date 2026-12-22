@@ -3,12 +3,11 @@
   import { type Status, type WorkUnit } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { now } from './clock.svelte'
-  import { timeLimit } from './delivery'
-  import { beyondLimit, duration, exceeded, finishWindow, interval, liveWait, modelHistory, phase, remaining, type RunLimit, type Timing } from './timing'
+  import { duration, exceeded, finishWindow, interval, liveWait, modelHistory, phase, remaining, type Timing } from './timing'
 
-  let { timing, status, limit, units, followup = false, stopping = false, waiting = false }: {
+  let { timing, status, units, followup = false, stopping = false, waiting = false }: {
     units?: WorkUnit[]
-    timing: Timing; status: Status; limit: RunLimit; followup?: boolean; stopping?: boolean; waiting?: boolean
+    timing: Timing; status: Status; followup?: boolean; stopping?: boolean; waiting?: boolean
   } = $props()
   let steps = $derived(timing.steps)
   let done = $derived(steps.filter(s => s.state === 'done').length)
@@ -22,18 +21,6 @@
   let waitMs = $derived((timing.wait_ms ?? 0) + wait.extra)
   let forecast = $derived(timing.refined ?? timing.initial ?? timing.planner)
   let source = $derived(timing.refined ? 'From this step' : timing.initial ? 'History' : 'PLN estimate')
-  let warning = $derived.by(() => {
-    if (!limit || !forecast) return ''
-    // Prioritize the visible window, then flag any other source that still
-    // extends beyond the budget even if the latest window fits.
-    const estimates = [[forecast, 'window'], [timing.planner, 'PLN estimate'], [timing.initial, 'initial estimate']] as const
-    for (const [estimate, label] of estimates) {
-      if (!estimate) continue
-      const overlap = beyondLimit(estimate, limit, wait.extra)
-      if (overlap) return (overlap === 'all' ? 'Entire ' : 'Part of ') + label + ' exceeds ' + timeLimit(limit.seconds) + ' run limit'
-    }
-    return ''
-  })
   let description = $derived(steps.map(s => phase(s, units) + ' · ' + s.state).join(', '))
 </script>
 
@@ -71,7 +58,6 @@
           <strong class="accent">{forecast.wait_ms || wait.extra ? 'Adjusted finish' : 'Est. finish'} {finishWindow(forecast, current, wait.extra)}</strong>
         {/if}
         <div>{source}{#if forecast.samples} · {modelHistory(forecast.samples, forecast.mixed_routes)}{/if}</div>
-        {#if warning}<div><StatusMark state="warning" label={warning} size="dense" written/></div>{/if}
         {const initialMissed = $derived(timing.initial && timing.initial !== forecast && exceeded(timing.initial, current, wait.extra))}
         {const plannerMissed = $derived(timing.planner && timing.planner !== forecast && exceeded(timing.planner, current, wait.extra))}
         {#if initialMissed || plannerMissed}

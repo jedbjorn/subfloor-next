@@ -209,11 +209,11 @@ enum Action {
         body: String,
         #[arg(long)]
         id: Option<Uuid>,
-        /// Expected DEV round, required when two repairs are authorized
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        /// Expected DEV round, required from the second repair on
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..))]
         round: Option<u8>,
         /// Expected PLN unit number, required while editing a multi-unit sprint
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=5))]
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=10))]
         unit: Option<u8>,
     },
     /// Publish or propose a project decision
@@ -234,7 +234,7 @@ enum Action {
     Patch {
         run: Uuid,
         /// Download a specific saved candidate (default latest)
-        #[arg(long,value_parser=clap::value_parser!(u8).range(1..=3))]
+        #[arg(long,value_parser=clap::value_parser!(u8).range(1..))]
         round: Option<u8>,
     },
     /// Save a private Git bundle of the final approved change
@@ -279,8 +279,8 @@ struct Handoff {
     /// Run the saved interaction on dev. Includes independent review and automatic repair
     #[arg(long, conflicts_with = "wake_on_jobs")]
     live_drive: bool,
-    /// Maximum DEV and REV repair pairs. Defaults to 1. Live drive requires at least 1.
-    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=2))]
+    /// Automatic repair: 1 (default) repairs while REV requests changes, asking you after every few rounds; 0 stops at the first request. Live drive requires 1.
+    #[arg(long,value_parser=clap::value_parser!(u8).range(0..=1))]
     repairs: Option<u8>,
     /// REV preset, defaults to medium
     #[arg(long,value_parser=["question","quick","medium","big"])]
@@ -296,7 +296,7 @@ struct Handoff {
     #[arg(long, conflicts_with = "wake_on_jobs")]
     plan: bool,
     /// Allow PLN to divide the sprint into at most this many DEV units (default 1)
-    #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=5))]
+    #[arg(long, requires="plan",value_parser=clap::value_parser!(u8).range(1..=10))]
     max_units: Option<u8>,
     /// PLN preset, defaults to big
     #[arg(long,requires="plan",value_parser=["question","quick","medium","big"])]

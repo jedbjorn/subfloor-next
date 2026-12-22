@@ -82,7 +82,11 @@ struct Config {
     model: Option<String>,
     #[arg(long, env = "SF_EFFORT")]
     effort: Option<String>,
-    #[arg(long, env = "SF_TIMEOUT", default_value_t = 3600)]
+    /// The per-step limit in seconds. A reviewed step (each model turn,
+    /// check and Live drive) stops after this long without progress; an
+    /// Ask or unreviewed Build stops after this long in total. No limit
+    /// applies to a whole sprint.
+    #[arg(long, env = "SF_TIMEOUT", default_value_t = 7200)]
     timeout: u64,
     /// Optional Tailscale Serve HTTPS host. Only the Serve proxy port accepts proxy identity.
     #[arg(long, env = "SF_TAILNET_HOST")]
@@ -304,6 +308,10 @@ fn router(app: App, proxy: bool) -> Router {
         .route("/api/projects/{id}/timing", get(progress::report))
         .route("/api/runs/{id}/cancel", post(api::cancel))
         .route("/api/runs/{id}/set-aside", post(checkin::set_aside))
+        .route(
+            "/api/runs/{id}/escalation",
+            post(delivery::escalation::answer),
+        )
         .route("/api/runs/{id}/activity", get(api::activity))
         .route("/api/runs/{id}/steer", post(steering::send))
         .route("/api/runs/{id}/patch", get(api::patch))
@@ -376,6 +384,7 @@ async fn daemon() -> Result<()> {
     // Before anything can replace the executable on disk.
     server_update::install::detect();
     runner::opencode::settle(&mut cfg);
+    runner::configure_step_limit(cfg.timeout);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"

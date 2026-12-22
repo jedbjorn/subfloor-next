@@ -7,6 +7,7 @@
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Status } from './lib/ui'
   import QuestionTime from './QuestionTime.svelte'
+  import Escalation from './Escalation.svelte'
   import { now } from './clock.svelte'
   import { workLabel } from './delivery'
   import { featureLabel } from './references'
@@ -109,6 +110,7 @@
           {#if item.feature_ref}<div class="small dim">{featureLabel(item.feature_ref)}</div>{/if}
           {#if item.question}
             <p>{item.question}</p>
+            {#if item.escalation}<Escalation run={item.id} escalation={item.escalation}/>{/if}
           {:else if item.progress && item.progress.toLowerCase() !== item.status}
             <p class="small dim">{item.progress}</p>
           {/if}
@@ -118,7 +120,7 @@
               <button class="link open" onclick={() => visit(item)}>{seconds > 0 ? 'Answer in chat' : 'Open chat'} <ArrowRight size={14}/></button>
               <QuestionTime {seconds}/>
             {:else if item.question}
-              <button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>
+              {#if !item.escalation}<button class="link open" onclick={() => visit(item)}>Reply in chat <ArrowRight size={14}/></button>{/if}
               {#if item.kind !== 'ask'}
                 <button class="link" onclick={() => visit(item, true)}>Review</button>
               {/if}

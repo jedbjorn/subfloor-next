@@ -32,7 +32,7 @@ use anyhow::{Context, Result, bail, ensure};
 pub(crate) use scratch::recover;
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     time::Duration,
 };
 use tokio::{
@@ -171,24 +171,54 @@ struct Progress {
     channel: mpsc::Sender<Activity>,
     readings: crate::models::reserve::Readings,
     count: AtomicUsize,
+    /// When this step started, and milliseconds from then to its latest
+    /// sign of progress: any provider event, stage or usage reading.
+    started: tokio::time::Instant,
+    seen: AtomicU64,
 }
 
 impl Progress {
+    fn new(channel: mpsc::Sender<Activity>, readings: crate::models::reserve::Readings) -> Self {
+        Self {
+            channel,
+            readings,
+            count: AtomicUsize::new(0),
+            started: tokio::time::Instant::now(),
+            seen: AtomicU64::new(0),
+        }
+    }
+
     /// Progress nobody reads, for unit tests.
     #[cfg(test)]
     fn quiet() -> Self {
-        Self {
-            channel: mpsc::channel(256).0,
-            readings: Default::default(),
-            count: AtomicUsize::new(0),
+        Self::new(mpsc::channel(256).0, Default::default())
+    }
+
+    fn touch(&self) {
+        let ms = self.started.elapsed().as_millis() as u64;
+        self.seen.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    /// Resolves once the step has shown no progress for `quiet`, or has run
+    /// for `ceiling` in total.
+    async fn silent(&self, quiet: Duration, ceiling: Duration) {
+        loop {
+            let last = self.started + Duration::from_millis(self.seen.load(Ordering::Relaxed));
+            let due = (last + quiet).min(self.started + ceiling);
+            if tokio::time::Instant::now() >= due {
+                return;
+            }
+            tokio::time::sleep_until(due).await;
         }
     }
 
     fn limits(&self, windows: Option<serde_json::Value>) {
+        self.touch();
         self.readings.update(windows);
     }
 
     fn stage(&self, message: &str) {
+        self.touch();
         let message = scrub(message).into_owned();
         let _ = self.channel.try_send(Activity::Stage(message));
     }
@@ -196,6 +226,7 @@ impl Progress {
     // Providers distinguish public assistant messages from tool events and
     // private reasoning. Show a bounded excerpt only during the active turn.
     fn message(&self, text: &str) {
+        self.touch();
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -211,6 +242,7 @@ impl Progress {
     }
 
     fn note(&self, message: &str) {
+        self.touch();
         // Never block a child's output pipe on a busy UI or recorder.
         match self.count.fetch_add(1, Ordering::Relaxed) {
             0..80 => self.stage(message),
@@ -228,7 +260,7 @@ pub struct Proofs<'a> {
 }
 
 /// Reviewed deliveries checkpoint each boundary before the next external action.
-/// The ordinary single-agent path still has a single timeout and run.
+/// Each reviewed step has its own guard; nothing bounds the whole delivery.
 pub enum Phase<'a> {
     Direct,
     Develop,
@@ -238,6 +270,44 @@ pub enum Phase<'a> {
         repair: Option<&'a str>,
         proofs: Option<Proofs<'a>>,
     },
+}
+
+/// A reviewed step that shows no progress for the per-step limit stops. So
+/// does one that runs for this many limits in total, however busy it looks.
+pub const CEILING: u32 = 4;
+
+static STEP_LIMIT: AtomicU64 = AtomicU64::new(7200);
+
+/// `SF_TIMEOUT`, for host-run checks and Live drive outside a `Job`.
+pub fn configure_step_limit(seconds: u64) {
+    STEP_LIMIT.store(seconds.max(1), Ordering::Relaxed);
+}
+
+pub(crate) fn step_limit() -> u64 {
+    STEP_LIMIT.load(Ordering::Relaxed)
+}
+
+pub fn ceiling(limit: Duration) -> Duration {
+    limit.saturating_mul(CEILING)
+}
+
+/// A short, readable duration for operator messages.
+pub fn span(limit: Duration) -> String {
+    match limit.as_secs() {
+        s @ 0..120 => format!("{s} s"),
+        s if s % 3600 == 0 => format!("{} h", s / 3600),
+        s => format!("{} min", s / 60),
+    }
+}
+
+fn step(job: &Job, phase: &Phase<'_>) -> &'static str {
+    match phase {
+        Phase::Direct => "This turn",
+        Phase::Develop => "The DEV turn",
+        Phase::Check(_) => "The dev check",
+        Phase::Review { .. } if job.prompt.starts_with("Subfloor. Role PLN") => "The PLN turn",
+        Phase::Review { .. } => "The REV turn",
+    }
 }
 
 pub async fn run(
@@ -268,18 +338,29 @@ pub async fn run(
             "OpenCode requires a manual development lead without helpers or effort settings"
         );
     }
-    let progress = Progress {
-        channel: progress,
-        readings,
-        count: AtomicUsize::new(0),
-    };
+    let progress = Progress::new(progress, readings);
     // A value stored or rotated before this run is already in the needle set.
     scrub::settle().await;
+    let name = step(job, &phase);
+    // An Ask or unreviewed Build keeps one total limit. A reviewed step stops
+    // only when it goes quiet for the limit, or at the per-step ceiling.
+    let (quiet, total) = if matches!(phase, Phase::Direct) {
+        (job.timeout, job.timeout)
+    } else {
+        (job.timeout, ceiling(job.timeout))
+    };
     let mut out = tokio::select! {
         biased;
         Ok(_) = cancel.wait_for(|requested| *requested) => bail!("Run cancelled"),
-        result = timeout(job.timeout, deliver(job, phase, &progress)) => {
-            result.context("Run timed out. Any edits remain in the conversation workspace")??
+        result = deliver(job, phase, &progress) => result?,
+        _ = progress.silent(quiet, total) => {
+            if quiet == total {
+                bail!("{name} ran past the {} limit and was stopped. Any edits remain in the conversation workspace.", span(total))
+            }
+            if progress.started.elapsed() >= total {
+                bail!("{name} ran past the {} step limit and was stopped. Earlier results are kept.", span(total))
+            }
+            bail!("{name} stalled: no progress for {}. It was stopped. Earlier results are kept.", span(quiet))
         }
     };
     // Whatever a provider, check or remote runner returned, nothing readable
@@ -526,6 +607,8 @@ async fn verify(
         let current = || crate::delivery::current(&binding.app, binding.run);
         let candidate = &out;
         let evidence = checks::run(check, &binding.list, tree, |script| async move {
+            // Each check gets the full step limit before it counts as stalled.
+            progress.touch();
             current().await?;
             confirm(checkout, candidate).await?;
             let result = if let Some(remote) = &job.remote {

@@ -85,7 +85,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     };
     // The lead tools for this run only; the lease dies with `daemon`.
     let mut daemon = lead::Daemon::new(job);
-    daemon.open(job.timeout)?;
+    daemon.open(super::ceiling(job.timeout))?;
     let mut command = launch.command(cwd, scratch.path(), &data, job, &account, &daemon)?;
     let mut cli = process::Interactive::spawn(&mut command)
         .context("Cannot start OpenCode: check Bubblewrap and the OpenCode executable.")?;
