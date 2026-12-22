@@ -40,7 +40,7 @@ owner_link() {
         -d '{}' "http://127.0.0.1:$SF_PORT/api/local/link" |
         python3 -IS -c 'import json, sys; print(json.load(sys.stdin)["url"])' 2>/dev/null
 }
-SF_VERSION=0.4.0-alpha.3
+SF_VERSION=0.4.0-alpha.4
 export SF_WEB="${SF_WEB:-$PWD/web/dist/$SF_VERSION}"
 if [[ -x "$PWD/bin/subfloord" ]]; then
     SF_HOST="$PWD/bin/subfloord"
