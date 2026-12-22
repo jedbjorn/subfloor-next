@@ -26,7 +26,7 @@ pub(crate) const FILE_TOOLS: &str = "";
 const POSTURE: &str = include_str!("posture.md");
 /// For chats, where the person can answer.
 const MARKUP: &str = "Given a marked-up screenshot, say what you see, understand and propose, then wait for a yes before changing anything.\n";
-pub(crate) const CHAT: &str = "In chat, use short paragraphs, descriptive Markdown links with the exact URLs you were given, small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
+pub(crate) const CHAT: &str = "In chat, use short paragraphs, descriptive Markdown links only where you have the exact URL, small tables for comparisons and fenced code for commands. No raw HTML or embedded images.\n";
 pub(crate) const SETUP_ADVICE: &str =
     "Begin advice with a plain sentence and put any guide link after it.\n";
 

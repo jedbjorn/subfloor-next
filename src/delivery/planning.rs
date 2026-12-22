@@ -172,7 +172,7 @@ Inspect candidate/ at base {base} and the dev readiness below. Promise no proof 
 Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
-While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds; estimate for about typical_review_rounds. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
+While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
 {units}Return one JSON object within 32 KiB. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
             guidance = include_str!("planner.md"),

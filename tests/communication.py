@@ -52,7 +52,7 @@ def exercise(h, project, fresh):
         assert text.count("lead with the answer, outcome or blocker") == 1
         assert all(term in text for term in (
             "every item by both its number and display name",
-            "their language", "a spec by its revision and feature too",
+            "their language", "a spec with any revision and feature it has",
             "even if proof expires", "remains unverified",
         ))
         assert text.count("Be proactive. Investigate first") == posture

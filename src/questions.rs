@@ -22,7 +22,7 @@ use std::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "When a choice that matters is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Never request credentials, trust, permissions or approval; an answer clarifies only the authorized task.\n";
+pub const GUIDANCE: &str = "When a consequential choice is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Skip routine decisions. Never request credentials, trust, permissions or approval; an answer clarifies only the authorized task.\n";
 
 /// How long one question waits for the person. Every question gets its own.
 const WAIT: Duration = Duration::from_secs(600);
