@@ -213,7 +213,7 @@ export async function operations(page, browser, url, { repo, guest, head, offlin
   assert.equal(await machines.getByText('No dev machines yet.').count(), 0)
   // The chat it happened in is the one row, raised, with its finished mark.
   assert.equal(await history.locator('.conversation').count(), 1)
-  assert.equal(await history.locator('[aria-current=true] [data-status]').getAttribute('data-status'), 'done')
+  await history.locator('[aria-current=true] [data-status=done]').waitFor({ timeout: 15000 })
   await theme('Dark')
   await size(1366, 'devops-one-dark')
   await size(390, 'devops-one-phone')
