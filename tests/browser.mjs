@@ -64,7 +64,7 @@ async function workspace() {
     await page.getByRole('dialog').waitFor()
     if (name==='notes.md') {
       // Markdown always opens in MD Converter.
-      await page.frameLocator('dialog iframe[title="MD Converter"]').getByRole('heading',{name:'Calculation results'}).waitFor()
+      await page.frameLocator('dialog iframe[title="MD Converter"]').getByText('Two plus three',{exact:true}).waitFor()
       await shot('markdown')
     } else if (name==='proof.png') {
       await page.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth===1)
