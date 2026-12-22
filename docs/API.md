@@ -206,6 +206,10 @@ An identical retry may repeat the submission key and original request. The respo
 
 `POST /runs/{id}/escalation` takes `{choice,round}` from the run's owner while it waits after `round` review rounds without approval (`delivery.stage:"escalated"`, the question in `question`, details in the last `delivery.escalations` entry). `go` requeues the same run to repair from the saved candidate and asks again 3 rounds later; `stop` ends it as `changes_requested`; `rewrite`, only when the entry has `rewrite:true`, cancels it and returns `{feature_id,round,objections}` for a PLN chat. Nothing expires the wait. A stale round or an answered question returns 409.
 
+`POST /runs/{id}/route` takes `{role,unit?,provider,model,effort?,now?}` from the owner of reviewed work that is queued, running or waiting (`limited` or `escalated`). `role` is `PLN`, `DEV` or `REV`; `unit` (1–10) only with `DEV`. `provider` is `claude` or `codex`, and `model` and `effort` must be in that provider's current `GET /models/available` list. The pick applies from the seat's next step for the rest of the work and outranks a planner's pick and the preset. With `now:true` and that seat's step running, the step stops and continues on the pick in the same checkout. The reply is `{ok,stopping}`. A finished run returns 409. Maintenance work keeps its lead.
+
+A step at a usage limit with no usable fallback blocks with `delivery.stage:"limited"`, the line in `question` and `delivery.paused` `{seat,unit?,step,round,lead,provider,reset_at?,choice?}`. `POST /runs/{id}/limit` takes `{choice:"continue",pick:{provider,model,effort?}}`, which requeues it on the pick, or `{choice:"wait"}`, allowed only with a known `reset_at`. Either way it resumes by itself once `reset_at` passes. A run that moves on, or is about to, shows `delivery.stage:"continuing"`. Each round, unit and planner step records `route_reason`, which includes `fallback after limit`, `switched by you` or `switched by planner`. An Ask or unreviewed Build at a limit ends `blocked` with `limited:{provider,reset_at}`.
+
 ```ts
 type LiveInput = {
   id:string, body:string, stage?:'development'|'repair'|null, round?:number|null, unit?:number|null,
@@ -232,7 +236,9 @@ type WorkUnit = {
 }
 type Delivery = {
   stage:'planning'|'development'|'checking'|'driving'|'review'|'repair'|'concluding'|
-        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded',
+        'approved'|'changes_requested'|'blocked'|'stalled'|'failed'|'concluded'|'escalated'|'resuming'|
+        'limited'|'continuing',
+  paused?:LimitPause|null,
   repairs?:0|1|2, review_rounds?:number, continued_after?:number, escalations?:Escalation[], timeout_seconds?:number, legacy?:boolean, scope?:string, live_drive?:string|null,
   max_units?:number, active_unit?:number|null, units?:WorkUnit[],
   reviewer:Lead, fallback:Fallback|null, repairer:Lead|null, repair_route_reason:string|null,

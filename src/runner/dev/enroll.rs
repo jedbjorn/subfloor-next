@@ -15,6 +15,64 @@ const RUNNER: &[u8] = include_bytes!("../../../scripts/subfloor-dev-runner");
 const LINUX: &str = include_str!("enroll/linux.py");
 const CHANGED: &str = "The trusted dev connection changed. Refresh the device selection.";
 const MISMATCH: &str = "Check that the dev machine matches its owner-approved connection.";
+/// Runners earlier servers bundled and installed, by SHA-256. A copy that
+/// still matches one is exactly what a server put there. Add the outgoing
+/// digest here whenever scripts/subfloor-dev-runner changes.
+const INSTALLED_BEFORE: [&str; 4] = [
+    "d5aaf8e4f8fd4bd83ce7044244045076adeb4ead6edc00d778d0faf68535ed39", // 1.0.0
+    "98f4d28570b7b73d020c12d6435f9e48cc15cb94ca28f5fd01d58082709a2d64", // 1.1.0
+    "aed5d0720cfb6392ff58892ba6accac3a09cfb9b0e3b10e94cd4027848f3e87a", // 1.2.0
+    "3f95523ba88623db93d8729994d2dede0ef19424dbac0a0442d29b5b840c541d", // 1.2.0
+];
+
+/// The bundled runner's version, as it reports itself.
+pub(crate) fn bundled_version() -> &'static str {
+    std::str::from_utf8(RUNNER)
+        .ok()
+        .and_then(|s| s.split("RUNNER_VERSION = \"").nth(1))
+        .and_then(|s| s.split('"').next())
+        .unwrap_or("current")
+}
+
+fn digest() -> String {
+    format!("{:x}", Sha256::digest(RUNNER))
+}
+
+/// What this server installed on a machine, kept in its private state.
+fn pin_path(state: &Path, machine: Uuid) -> std::path::PathBuf {
+    state.join("runner-pins").join(machine.to_string())
+}
+
+fn read_pin(state: &Path, machine: Uuid) -> Option<String> {
+    let pin = std::fs::read_to_string(pin_path(state, machine)).ok()?;
+    let pin = pin.trim();
+    (pin.len() == 64 && pin.bytes().all(|c| c.is_ascii_hexdigit())).then(|| pin.to_owned())
+}
+
+fn write_pin(state: &Path, machine: Uuid) -> Result<()> {
+    use std::{
+        fs,
+        io::Write,
+        os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    };
+    let path = pin_path(state, machine);
+    let dir = path.parent().context("pin directory")?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(dir)?;
+    let tmp = dir.join(format!(".{machine}.tmp"));
+    let _ = fs::remove_file(&tmp);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(digest().as_bytes())?;
+    file.sync_all()?;
+    fs::rename(tmp, path)?;
+    Ok(())
+}
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct Target {
@@ -65,8 +123,23 @@ impl Target {
     // Only the two packaged Linux actions can run here. All device-specific
     // values, including the UUID, stay out of remote command text.
     pub(super) fn ssh(&self, state: &Path, machine: &Machine, install: bool) -> Result<Command> {
+        self.command(
+            state,
+            machine,
+            if install { "install" } else { "run" },
+            None,
+        )
+    }
+
+    fn command(
+        &self,
+        state: &Path,
+        machine: &Machine,
+        action: &str,
+        pins: Option<&str>,
+    ) -> Result<Command> {
         ensure!(
-            self.matches(machine) && (!install || self.install),
+            self.matches(machine) && (action == "run" || self.install),
             MISMATCH
         );
         self.current(state)?;
@@ -90,11 +163,11 @@ impl Target {
         .arg(format!("-oIdentityFile={}", self.identity))
         .args(["--", &self.runner]);
         if self.install {
-            let action = if install { "install" } else { "run" };
-            cmd.arg(format!(
-                "/usr/bin/python3 -IS -c '{LINUX}' {action} {:x}",
-                Sha256::digest(RUNNER)
-            ));
+            let digest = digest();
+            cmd.arg(match pins {
+                Some(pins) => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest} {pins}"),
+                None => format!("/usr/bin/python3 -IS -c '{LINUX}' {action} {digest}"),
+            });
         } else {
             cmd.arg("subfloor-dev-runner");
         }
@@ -148,7 +221,41 @@ impl Target {
             receipt == json!({"protocol":1,"machine":machine.id,"paired":true}),
             "Check the installed dev runner and pairing before retrying."
         );
+        // Remember what was installed, so a later server can tell its own
+        // unchanged copy from one a person replaced.
+        write_pin(state, machine.id)?;
         self.current(state)
+    }
+
+    /// Replace an installed runner with the bundled one, only when the
+    /// copy on the machine is one a server installed and nobody changed.
+    /// True when it was replaced.
+    pub(super) async fn replace(&self, state: &Path, machine: &Machine) -> Result<bool> {
+        ensure!(
+            self.install && machine.target.as_ref() == Some(self) && self.matches(machine),
+            MISMATCH
+        );
+        let mut pins: Vec<String> = INSTALLED_BEFORE.iter().map(|p| p.to_string()).collect();
+        pins.extend(read_pin(state, machine.id));
+        let mut data = serde_json::to_vec(
+            &json!({"protocol":1, "operation":"upgrade", "machine":machine.id}),
+        )?;
+        data.push(b'\n');
+        data.extend_from_slice(RUNNER);
+        let mut cmd = self.command(state, machine, "upgrade", Some(&pins.join(",")))?;
+        let (status, out, _) = timeout(
+            Duration::from_secs(15),
+            process::execute(&mut cmd, &data, |p| process::capture(p, 1024)),
+        )
+        .await
+        .context("Replacing the dev runner timed out.")??;
+        let receipt: Value = serde_json::from_slice(&out.bytes).unwrap_or_default();
+        if out.truncated || !status.success() || receipt["machine"] != machine.id.to_string() {
+            return Ok(false);
+        }
+        write_pin(state, machine.id)?;
+        self.current(state)?;
+        Ok(receipt["replaced"] == true)
     }
 
     pub fn instructions(&self, id: Uuid) -> String {

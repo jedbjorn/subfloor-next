@@ -17,6 +17,8 @@
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates } from './statusMap'
   import Cancel from './Cancel.svelte'
+  import LimitPause from './LimitPause.svelte'
+  import RouteSwitch from './RouteSwitch.svelte'
   import Progress from './Progress.svelte'
   import Dialog from './Dialog.svelte'
 
@@ -174,13 +176,19 @@
                   <time title={timestamp(item.created_at, true)}>{timestamp(item.created_at)}</time>
                 </small>
               </button>
+              {#if delivery?.stage === 'limited' && delivery.paused && item.status === 'blocked'}
+                <div class="pause"><LimitPause run={item.id} pause={delivery.paused} compact/></div>
+              {/if}
               <footer class="row wrap">
                 <button class="link" onclick={() => ws.openThread(item.conversation_id, latest.id)}>Review run</button>
+                {#if delivery && !delivery.bot_pr && !item.job_followup && (active(item.status) || delivery.stage === 'limited')}
+                  <RouteSwitch run={item.id} {delivery} compact/>
+                {/if}
                 {#if waiting}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Answer in chat</button>
                 {:else if canSteer(latest)}
                   <button class="link" disabled={ws.stale} onclick={() => ws.openThread(item.conversation_id)}>Steer DEV</button>
-                {:else if item.question && delivery?.stage !== 'escalated'}
+                {:else if item.question && delivery?.stage !== 'escalated' && delivery?.stage !== 'limited'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>Reply in chat</button>
                 {:else if pending || item.job_wake === 'pending'}
                   <button class="link" onclick={() => ws.openThread(item.conversation_id)}>View jobs</button>
@@ -245,6 +253,7 @@
   .participants b { font-size: 11px; color: var(--soft) }
   footer .link { min-height: 28px; display: inline-flex; align-items: center }
   footer { margin: 0 14px; padding: 8px 0; border-top: 1px solid var(--line); gap: 4px 12px }
+  .pause { margin: 0 14px 6px }
   .vacant { text-align: center; padding: 32px 0; border: 1px dashed var(--line); border-radius: 9px; color: var(--faint); font-size: 12px }
   @media (max-width: 1030px) { .board { grid-template-columns: repeat(2,minmax(0,1fr)) } }
   @media (max-width: 600px) {

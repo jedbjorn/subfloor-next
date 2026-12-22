@@ -1887,6 +1887,10 @@ def exercise(root):
         import escalation
         escalation.exercise(sys.modules[__name__],project)
         return
+    if '--limits' in sys.argv:
+        import limits
+        limits.exercise(sys.modules[__name__],project)
+        return
     if '--revoke' in sys.argv:
         connections(url)
         revoke(url)

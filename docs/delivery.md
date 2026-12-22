@@ -109,6 +109,12 @@ REV can approve, request grouped changes, reject the delivery or call a stall on
 
 Automatic repair is on by default for reviewed work; turn it off to stop at the first request for changes. With Live drive it is always on. Repairs have no fixed count: DEV repairs and REV reviews again until REV approves, stalls or fails the work. Most work takes 3 or 4 review rounds. After 5 rounds without approval (a delivery default), and every 3 rounds after you keep going, the run waits in **Check in**: keep going or stop. By round 8, a sprint linked to a feature also offers **Cancel and rewrite the spec**, which cancels it, keeps its record and opens PLN on the feature. Previews count turns for a typical 4 rounds. A reviewed mini-sprint takes about eight turns; without repair, two. A full sprint adds PLN planning and conclusion, and one DEV turn per extra unit.
 
+### Usage limits and switching models
+
+A usage limit is not a failure. When a step of reviewed work hits one, it continues on the preset's fallback in the same checkout, with the edits so far. With no usable fallback the step pauses and waits in **Check in**: no model turn is held, a restart keeps it, and nothing expires it. Continue with a model from the list, or wait and it resumes by itself when the reset time passes. A limit never counts as a review round. An Ask or unreviewed Build reports the limit and its reset in one line and keeps its work; send it again later.
+
+To switch models while a sprint runs or waits, choose **Switch model** on the sprint card or the run. Pick the seat (PLN, DEV or REV, or one DEV unit) and a model from the list. It applies from that seat's next step for the rest of the work. The step in progress finishes unless you choose to stop it and continue on the new model. In the chat with PLN, you can also ask it to change a seat for one of your active sprints. Your own pick comes first, then PLN's, then the preset with its fallback. The timeline and report name the model for each step, and why when it was not the first choice: fallback at 90%, fallback after limit, switched by you, switched by planner.
+
 Every eligible turn may use a configured reserve fallback before dispatch. No clock bounds a reviewed delivery as a whole. Each turn, check and Live drive has its own guard: `SF_TIMEOUT` (default 2 hours) without progress stops that step and reports it as stalled, keeping earlier results. A busy step still stops at four times `SF_TIMEOUT`. Budget or usage rules and cancelling also end a delivery. Ask and unreviewed Builds keep one total `SF_TIMEOUT` limit. Legacy API/CLI paths without a planner preserve their lighter spending behavior, including old review-only check-first behavior.
 
 ## Read the result of each dev check
@@ -428,6 +434,11 @@ The deck packer reads a supported built folder with local assets. For fonts from
 ./scripts/subfloor cli show PROJECT_ID --conversation CONVERSATION_ID
 ./scripts/subfloor cli steer RUN_ID 'Also handle refunded line items' --unit 3 --round 1 --id MESSAGE_UUID
 ./scripts/subfloor cli steer RUN_ID 'Also handle the negative-input case' --round 2 --id MESSAGE_UUID
+./scripts/subfloor cli models
+./scripts/subfloor cli route RUN_ID --role REV --provider claude --model MODEL_ID
+./scripts/subfloor cli route RUN_ID --role DEV --provider codex --model MODEL_ID --effort high --now
+./scripts/subfloor cli limit RUN_ID continue --provider codex --model MODEL_ID
+./scripts/subfloor cli limit RUN_ID wait
 ./scripts/subfloor cli patch RUN_ID --round 1 > original.patch
 ./scripts/subfloor cli patch RUN_ID > final.patch
 ./scripts/subfloor cli bundle RUN_ID --output reviewed.bundle

@@ -166,6 +166,26 @@ fn agent(v: &Value) -> String {
         .join(" · ")
 }
 
+/// Why a step did not run on the preset's first choice, in two or three
+/// words. Nothing when it did.
+fn why(reason: &Value) -> &'static str {
+    match reason.as_str().unwrap_or_default() {
+        "fallback after limit" => "fallback after limit",
+        "switched by you" => "switched by you",
+        "switched by planner" => "switched by planner",
+        r if r.contains("Using your fallback") => "fallback at 90%",
+        _ => "",
+    }
+}
+
+/// The model that ran a step, and why when it was not the preset's first.
+fn ran(lead: &Value, reason: &Value) -> String {
+    match why(reason) {
+        "" => agent(lead),
+        short => format!("{} ({short})", agent(lead)),
+    }
+}
+
 fn elapsed(seconds: f64) -> String {
     // Keep the measured milliseconds. Rounding near a boundary could make
     // a late finish look identical to the upper bound.
@@ -244,7 +264,7 @@ fn work_units(html: &mut String, delivery: &Value, clock: &Value) {
 <p><b>PLN task</b> · {}</p>"#,
             escaped_label(&unit["title"]),
             time,
-            agent(&unit["developer"]),
+            ran(&unit["developer"], &unit["route_reason"]),
             escape(&unit["task"])
         );
         if !text(&unit["summary"]).is_empty() {
@@ -566,8 +586,8 @@ impl Report<'_> {
         *html += &format!(
             r#"</div><div class="note"><b>DEV</b> {} &nbsp; <b>REV</b> {}<br>
 Tree <code>{}</code></div>"#,
-            agent(&round["developer"]),
-            agent(&round["reviewer"]),
+            ran(&round["developer"], &round["dev_route_reason"]),
+            ran(&round["reviewer"], &round["route_reason"]),
             escape(&round["tree"])
         );
         if round["binary_omitted"] == true {
@@ -697,14 +717,48 @@ Tree <code>{}</code></div>"#,
 PLN plan · {} &nbsp; PLN conclusion · {}<br>
 {} · Environment {} · {} accepted updates · {} s per-step limit<br>
 Starting tree <code>{}</code></div>{}</div></section>"#,
-            agent(&d["plan"]["planner"]),
-            agent(&d["conclusion"]["planner"]),
+            ran(&d["plan"]["planner"], &d["plan"]["route_reason"]),
+            ran(
+                &d["conclusion"]["planner"],
+                &d["conclusion"]["route_reason"]
+            ),
             escape(&r["target"]),
             r["environment"].as_u64().unwrap_or_default(),
             r["updates"].as_u64().unwrap_or_default(),
             d["timeout_seconds"].as_u64().unwrap_or_default(),
             escape(&d["plan"]["tree"]),
             timing(&r["timing"])
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn each_step_names_its_model_and_why_it_was_not_the_first_choice() {
+        let lead = json!({"provider":"codex","model":"standard","effort":"high"});
+        assert_eq!(ran(&lead, &Value::Null), "codex · standard · high");
+        assert_eq!(
+            ran(&lead, &json!("fallback after limit")),
+            "codex · standard · high (fallback after limit)"
+        );
+        assert_eq!(
+            ran(&lead, &json!("switched by planner")),
+            "codex · standard · high (switched by planner)"
+        );
+        assert_eq!(
+            ran(
+                &lead,
+                &json!("Using your fallback: Claude Code is at 92% of its weekly limit.")
+            ),
+            "codex · standard · high (fallback at 90%)"
+        );
+        assert_eq!(
+            ran(&lead, &json!("anything else")),
+            "codex · standard · high"
         );
     }
 }

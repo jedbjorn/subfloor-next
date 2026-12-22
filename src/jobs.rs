@@ -103,9 +103,37 @@ pub async fn recover(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// Report a usage limit that ended an Ask or an unreviewed Build. Reviewed
+/// work handles its own limits; anything else comes back unchanged.
+async fn limited(app: &App, id: Uuid, error: anyhow::Error) -> Result<Option<anyhow::Error>> {
+    let Some(limit) = error.downcast_ref::<runner::limits::Limited>().cloned() else {
+        return Ok(Some(error));
+    };
+    let line = format!(
+        "{limit} This turn stopped there and keeps what it did. Send it again after the reset, or pick another model."
+    );
+    let done = sqlx::query(
+        "UPDATE runs SET finished_at=now(),limited=$2,
+            status=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'blocked' END,
+            progress=CASE WHEN cancel_requested THEN 'Cancelled' ELSE $3 END
+         WHERE id=$1 AND status='running' AND delivery IS NULL",
+    )
+    .bind(id)
+    .bind(serde_json::json!({"provider":limit.provider,"reset_at":limit.reset_at}))
+    .bind(line)
+    .execute(&app.db)
+    .await?;
+    Ok((done.rows_affected() == 0).then_some(error))
+}
+
 pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
     let mut updates = app.events.subscribe();
     while !*shutdown.borrow() {
+        match crate::delivery::limits::wake(&app).await {
+            Ok(true) => app.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Could not resume work after a usage limit reset: {error}"),
+        }
         match crate::background::continue_chat(&app).await {
             Ok(true) => app.changed(),
             Ok(false) => {}
@@ -130,6 +158,17 @@ pub async fn worker(app: App, mut shutdown: watch::Receiver<bool>) {
                     }
                 } else {
                     task.await
+                };
+                // A single turn that met a usage limit says so in one line
+                // with the reset. It does not resume; the work stays put.
+                let outcome = match outcome {
+                    Err(e) if e.downcast_ref::<runner::limits::Limited>().is_some() => {
+                        match limited(&app, id, e).await {
+                            Ok(None) => Ok(()),
+                            Ok(Some(e)) | Err(e) => Err(e),
+                        }
+                    }
+                    other => other,
                 };
                 let msg = match outcome {
                     Ok(()) => None,
@@ -447,7 +486,9 @@ async fn context(
         instructions += &format!("\nCurrent operator request:\n{}", a.prompt);
         (instructions, seen)
     };
-    let multi = plan.is_some_and(|p| p.multi());
+    // Reviewed work can move DEV to another model mid-sprint. That model
+    // starts fresh from this handoff instead of the native session.
+    let multi = plan.is_some();
     let mut handoff = None;
     if history.session.is_some() {
         if multi {
@@ -696,16 +737,30 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
         readings_saved: true,
         plan: plan.0,
         sessions: Vec::new(),
+        at: None,
+        carry: None,
     });
     // The operator said keep going after an escalation: the sprint repairs
     // its saved candidate with the routes it already chose. No new lead turn.
-    let resuming = delivery
+    // So does a step resumed after a usage limit or a switch, when the step
+    // builds its own instructions; a DEV turn resumes from the conversation.
+    let resuming = delivery.as_ref().is_some_and(|d| {
+        d.plan.resume_after().is_some()
+            || d.plan
+                .continuing()
+                .is_some_and(|p| matches!(p.at.step.as_str(), "review" | "repair" | "conclude"))
+    });
+    let continuing = delivery
         .as_ref()
-        .is_some_and(|d| d.plan.resume_after().is_some());
+        .is_some_and(|d| d.plan.continuing().is_some());
     let planned = if let Some(sprint) = delivery.as_mut() {
-        let initial = sprint
+        let initial = match sprint
             .preflight(&mut job, &mut stop, a.post_plan.as_ref())
-            .await?;
+            .await
+        {
+            Ok(initial) => initial,
+            Err(error) => return sprint.settle(&job, Err(error)).await,
+        };
         if sprint.stopped() {
             return Ok(());
         }
@@ -713,7 +768,8 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     } else {
         None
     };
-    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming) {
+    // Each reviewed step routes itself while continuing.
+    if let Some(policy) = a.lead_policy.clone().filter(|_| !resuming && !continuing) {
         ensure!(
             delivery.as_ref().is_none_or(|d| d.readings_saved),
             "Usage readings could not be saved. Check usage before automatic routing."
@@ -784,6 +840,22 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     };
     job.prompt = ctx.prompt;
     job.session = ctx.session;
+    // The planner manages its operator's sprints: in a turn the operator
+    // started in this chat, it may set a seat's model on their instruction.
+    let routes = if a.role == "PLN"
+        && a.kind == "ask"
+        && a.interactive()
+        && split.is_none()
+        && delivery.is_none()
+        && !a.sprint_go
+    {
+        crate::delivery::routes::offer(app, &a.owner_login, a.project_id, a.id).await?
+    } else {
+        None
+    };
+    if let Some(offer) = &routes {
+        job.prompt += &offer.guidance;
+    }
     if let Some(choices) = a.helpers.take() {
         ensure!(
             job.session.is_none(),
@@ -867,6 +939,12 @@ async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result
     };
     if let Err(e) = crate::models::record(app, id, &result.telemetry, "lead", None).await {
         eprintln!("Failed to record usage for {id}: {e}");
+    }
+    if let Some(offer) = &routes
+        && result.question.is_none()
+        && let Some(receipt) = offer.apply(app, &result.answer).await
+    {
+        result.answer = receipt;
     }
     let mut receipts = None;
     if let Some(snapshot) = setup {
@@ -1047,6 +1125,9 @@ async fn dispatch_inner(
         job.provider
     );
     let reviewed = !matches!(phase, runner::Phase::Direct);
+    // Only a model turn can be handed to another model mid-step.
+    let model_step = matches!(phase, runner::Phase::Develop | runner::Phase::Review { .. });
+    let mut switching = false;
     if reviewed {
         crate::delivery::current(app, id).await?;
     } else {
@@ -1107,6 +1188,17 @@ async fn dispatch_inner(
                     }
                     if reviewed || job.named_checks.is_some() {
                         crate::delivery::current(app, id).await?;
+                        if model_step
+                            && sqlx::query_scalar::<_, bool>(
+                                "SELECT switch_requested IS NOT NULL FROM runs WHERE id=$1",
+                            )
+                            .bind(id)
+                            .fetch_one(&app.db)
+                            .await?
+                        {
+                            switching = true;
+                            let _ = cancel.send(true);
+                        }
                     } else if sqlx::query_scalar::<_, bool>("SELECT cancel_requested FROM runs WHERE id=$1")
                         .bind(id).fetch_one(&app.db).await?
                     {
@@ -1141,6 +1233,9 @@ async fn dispatch_inner(
     };
     let result = tokio::try_join!(execute, monitor);
     saved &= flush().await;
+    if switching {
+        return Err(runner::limits::Switched.into());
+    }
     let (outcome, ()) = result?;
     let mut result = outcome?;
     if let Dispatch::Advice(grant) = mode {
