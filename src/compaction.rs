@@ -84,7 +84,7 @@ pub(crate) fn manual(provider: &str) -> bool {
 /// The line added to the first request after a compaction. It goes into the
 /// turn's changing part, never the session's fixed prefix, so the native
 /// session and its fingerprint stay the same.
-pub(crate) const REGROUND: &str = "Your context was compacted since your last reply. Before you answer, re-read what you need: use project_records for the roadmap, specs, decisions and flags, and inspect the checkout for the current state of the work.\n";
+pub(crate) const REGROUND: &str = "Your context was compacted since your last reply. Before you answer, re-read what you need from project_records and the checkout.\n";
 
 /// One turn's context readings, as the harness reported them.
 #[derive(Debug, Default, Clone, PartialEq)]

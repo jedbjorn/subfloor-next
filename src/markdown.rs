@@ -38,7 +38,7 @@ const LIFETIME: Duration = Duration::from_secs(600);
 #[macro_export]
 macro_rules! markdown_guidance {
     () => {
-        "Markdown you save to Docs or attach as an output must open in MD Converter: UTF-8 text up to 1 MiB, front matter only as a valid YAML mapping between --- lines, every code fence closed, stats fences made of :::class1 to :::class4 cards, and no raw HTML (it shows as text). Boot documents and skills (AGENTS.md, CLAUDE.md, SKILL.md) keep their agent's standard format instead.\n"
+        "Markdown you save to Docs or attach must open in MD Converter: any front matter a valid YAML mapping, every code fence closed, stats fences made of :::class1 to :::class4 cards, no raw HTML. AGENTS.md, CLAUDE.md and SKILL.md keep their own format.\n"
     };
 }
 

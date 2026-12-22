@@ -91,6 +91,20 @@ impl Choice {
     }
 }
 
+/// The add-ons as a model needs them. A receipt says what a missing one needs.
+fn packs() -> Vec<Value> {
+    dev::catalog()
+        .iter()
+        .map(|p| {
+            let mut pack = json!({"id":p.id,"platforms":p.platforms,"gives":p.summary});
+            if let Some(other) = p.requires {
+                pack["requires"] = json!(other);
+            }
+            pack
+        })
+        .collect()
+}
+
 #[derive(FromRow)]
 pub(super) struct Request {
     pub project: Uuid,
@@ -348,7 +362,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     }
     let turn = Uuid::new_v4().to_string();
     let mut data = json!({"role":if pid.is_some(){"ADM"}else{"OPS"},"server_owner":owner,
-        "targets":targets,"pending":request_data,"packs":dev::catalog()});
+        "targets":targets,"pending":request_data,"packs":packs()});
     if let Some(p) = &project {
         data["committed_head"] = json!(p.head.as_ref().map(|h| &h.commit));
         data["request_status"] = request.data["status"].clone();

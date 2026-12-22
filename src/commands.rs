@@ -129,10 +129,10 @@ pub async fn record(db: &sqlx::PgPool, run: Uuid, access: Access) -> sqlx::Resul
 pub fn guidance(mode: Mode) -> &'static str {
     match mode {
         Mode::Approve => {
-            "Commands: Approve for me. Run the commands the work needs yourself instead of asking the person; risky ones may be stopped and the host then asks the person. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
+            "Commands: Approve for me. A risky one may be stopped and the host then asks the person. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
         }
         Mode::Full => {
-            "Commands: Full access. Run the commands the work needs yourself, with no approvals. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
+            "Commands: Full access, with no approvals. Never read, print or handle credentials: walk the person through sign-ins instead.\n"
         }
     }
 }

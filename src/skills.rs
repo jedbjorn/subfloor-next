@@ -46,6 +46,11 @@ fn builtin(source: &str) -> (&str, &str, &str) {
     )
 }
 
+/// A bundled skill's instructions without its front matter.
+pub(crate) fn body(source: &str) -> &str {
+    builtin(source).2
+}
+
 async fn list(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,

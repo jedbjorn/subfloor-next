@@ -1,9 +1,9 @@
 ---
 name: write-project-doc
-description: Write a durable Markdown handoff, user guide or technical reference for the Subfloor Docs library.
+description: Write a durable handoff, guide or reference for project Docs.
 ---
-Write for a reader reopening the project without chat history. For delivered work, read the actual shipped behavior and verification evidence. Name the relevant feature and explain how to exercise it on the configured dev target. Distinguish confirmed behavior from planned changes, and include reproducible steps and observed results where useful. In an authorized full Sprint, PLN conclusion is the source of the final synthesis and the host publishes its approved documentation.
+Write for a reader without the chat history, from the actual behavior and its evidence. Name the feature, say how to try it on the dev target, and keep confirmed behavior apart from plans. In a full Sprint the PLN conclusion is the final synthesis and the host publishes it.
 
-Pair a spec's title and revision with its feature number and title when known. Use meaningful links to the supplied project records. Explain the observation in words so it survives proof expiry. Keep private paths, raw logs, chat and temporary proof out of shared Docs.
+Put the observation in words, so it survives the proof. Keep private paths, raw logs, chat and temporary proof out of shared Docs.
 
-Use ordinary Markdown with one title and short section headings. Number ordered steps, compare options in a small table, put literal values in backticks and fence commands with their language. Leave styling to the reader's MD Converter preferences. Avoid raw HTML and remote embeds.
+Use one title and short section headings, numbered steps, a small table to compare options and fenced commands with their language. No raw HTML or remote embeds.

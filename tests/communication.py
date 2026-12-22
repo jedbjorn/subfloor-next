@@ -52,12 +52,14 @@ def exercise(h, project, fresh):
         assert text.count("lead with the answer, outcome or blocker") == 1
         assert all(term in text for term in (
             "every item by both its number and display name",
-            "their language", "spec's exact title", "linked feature number and title",
+            "their language", "a spec with any revision and feature it has",
             "even if proof expires", "remains unverified",
         ))
         assert text.count("Be proactive. Investigate first") == posture
-        assert "Message another role only when it must act or needs to know" in text
-        assert "No thanks, acknowledgements or confirmations, no message on close" in text
+        # When to write to a teammate is said once, and only where a turn can.
+        sends = "```subfloor-message" in text or "- message(to, kind, body)" in text
+        assert text.count("Message a teammate only when the work needs it") == sends
+        assert text.count("never thank or acknowledge") == sends
         assert ("descriptive Markdown links" in text) == chat
         if chat:
             assert "fenced code for commands" in text and "small tables" in text

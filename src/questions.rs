@@ -22,7 +22,7 @@ use std::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
-pub const GUIDANCE: &str = "When a consequential choice remains after checking the project, use your native question tool if available. Ask briefly, describe meaningful alternatives and allow a custom answer where possible. Skip routine decisions. Never request credentials, trust, permissions or approval. Answers clarify only the authorized task. If no answer comes in time, decide and report the choice. If live input is unavailable or skipped and the decision still blocks work, use the final question convention.\n";
+pub const GUIDANCE: &str = "When a consequential choice is still open after you checked the project, use your native question tool: brief, with real alternatives and room for their own answer. Skip routine decisions. Never request credentials, trust, permissions or approval; an answer clarifies only the authorized task.\n";
 
 /// How long one question waits for the person. Every question gets its own.
 const WAIT: Duration = Duration::from_secs(600);
