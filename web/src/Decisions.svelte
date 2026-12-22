@@ -65,16 +65,10 @@
     busy = true
     error = ''
     try {
-      // One request takes 500, so a large import goes in batches.
-      const ids = chosen.map(item => item.id)
-      let accepted = 0, left = 0
-      for (let at = 0; at < ids.length; at += 500) {
-        const result = await api<{ accepted: string[]; skipped: unknown[] }>(
-          '/projects/' + ws.project!.id + '/decisions/accept', { ids: ids.slice(at, at + 500) })
-        accepted += result.accepted.length
-        left += result.skipped.length
-      }
-      done = 'Accepted ' + accepted + '.' + (left ? ' ' + left + ' no longer pending.' : '')
+      const result = await api<{ accepted: string[]; skipped: unknown[] }>(
+        '/projects/' + ws.project!.id + '/decisions/accept', { ids: chosen.map(item => item.id) })
+      const left = result.skipped.length
+      done = 'Accepted ' + result.accepted.length + '.' + (left ? ' ' + left + ' no longer pending.' : '')
       picked.clear()
       confirming = false
       void ws.refresh()

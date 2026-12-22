@@ -264,7 +264,7 @@ pub async fn state(
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
-         ORDER BY d.created_at DESC,n.number LIMIT 5000",
+         ORDER BY d.created_at DESC,n.number LIMIT 500",
     )
     .bind(pid)
     .bind(&login)
@@ -1353,7 +1353,7 @@ pub struct Batch {
 }
 const BATCH_LIMIT: usize = 500;
 
-// The page sends a larger choice in several batches.
+// The workspace lists at most 500 decisions, so one batch never needs more.
 fn batch_ids(ids: Vec<Uuid>) -> Api<Vec<Uuid>> {
     if ids.is_empty() || ids.len() > BATCH_LIMIT {
         return Err(bad("Choose 1 to 500 decisions."));

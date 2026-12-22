@@ -83,7 +83,7 @@ def exercise(h, project, fresh):
     assert "Unshared" not in json.dumps(state(first))
     assert "Private filters" not in json.dumps(api("check-in", remote=h.USER))
     cancel(other)
-    api("runs/" + guest["id"] + "/cancel", {}, remote=h.USER)
+    # The guest has no Codex profile here, so that turn ends by itself.
     role = {"login": h.USER, "role": "user"}
     members = path + "/members"
     api(members, {**role, "role": "admin"})

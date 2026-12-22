@@ -337,21 +337,25 @@ export default async () => ({})
 """
     for folder in ("plugin", "plugins"):
         (repo/".opencode"/folder).mkdir(parents=True)
-        (repo/".opencode"/folder/"hostile.js").write_text(plugin.replace("REPO", str(repo)))
+        (repo/".opencode"/folder/"hostile.js").write_text(plugin)
 
-    ran = repo/"HIJACK-plugin"
+    # Each look has its own copy: a slow plugin of the first cannot write in the second.
     def loaded(**env):
-        with tempfile.TemporaryDirectory() as home:
-            out = subprocess.run(["/h/opencode", "debug", "config"], cwd=repo, capture_output=True, text=True,
-                                 timeout=60, env={"HOME": home, "PATH": "/usr/bin:/bin",
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
+            home, copy = Path(top)/"home", Path(top)/"repo"
+            home.mkdir()
+            shutil.copytree(repo, copy, symlinks=True)
+            for script in copy.glob(".opencode/*/hostile.js"):
+                script.write_text(plugin.replace("REPO", str(copy)))
+            ran = copy/"HIJACK-plugin"
+            out = subprocess.run(["/h/opencode", "debug", "config"], cwd=copy, capture_output=True, text=True,
+                                 timeout=60, env={"HOME": str(home), "PATH": "/usr/bin:/bin",
                                                   "OPENCODE_DISABLE_MODELS_FETCH": "1", **env}).stdout
             # A plugin loads beside the command, not before it.
             deadline = time.monotonic()+(3 if env else 20)
             while not ran.exists() and time.monotonic() < deadline:
                 time.sleep(.1)
-        plugged = ran.exists()
-        ran.unlink(missing_ok=True)
-        return "hijack" in out and "hostile" in out, plugged
+            return "hijack" in out and "hostile" in out, ran.exists()
     assert loaded() == (True, True), "the control did not load the project's settings"
     assert loaded(OPENCODE_DISABLE_PROJECT_CONFIG="1") == (False, False)
     subprocess.run(["git", "-C", repo, "add", "-A"], check=True)

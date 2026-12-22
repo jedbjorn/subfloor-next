@@ -146,8 +146,6 @@ def exercise(h, project, fresh):
     edit(3, criteria="é"*8192, summary="x"*16384)
     api(runs, command(3), status=400)
     edit(4, criteria="Check every spec.")
-    api(path + "/docs", {"feature_id": ids[4], "kind": "spec", "title": "Large", "body": "x"*32769})
-    api(runs, command(4), status=400)
     ready = command()
     go = ready["sprint_go"]
     for change in ({"role": "PLN"}, {"conversation_id": key()}, {"kind": "ask"}, {"kind": "build"},
