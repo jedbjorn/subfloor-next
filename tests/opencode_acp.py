@@ -643,10 +643,17 @@ lead_names = [r["action"] for r in config["permissions"]
 # Project chats also get the records tools, after the others; a delivery's
 # turns get the reading one only.
 RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
-other_names = lead_names
-for offered in (RECORD_NAMES, RECORD_NAMES[:1]):
+# The machine tools come last and explain themselves, so nothing in the prompt says so.
+MACHINE_NAMES = ["subfloor_run_on_machine", "subfloor_machine_output", "subfloor_test_box"]
+plain_names = lead_names
+for offered in (MACHINE_NAMES, MACHINE_NAMES[:2]):
     if lead_names[-len(offered):] == offered:
-        other_names = lead_names[:-len(offered)]
+        plain_names = lead_names[:-len(offered)]
+        break
+other_names = plain_names
+for offered in (RECORD_NAMES, RECORD_NAMES[:1]):
+    if plain_names[-len(offered):] == offered:
+        other_names = plain_names[:-len(offered)]
         break
 assert other_names in ([], ["subfloor_subfloor_docs"],
                        ["subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result"]), lead_names
@@ -881,6 +888,10 @@ while True:
     lead_extra = ""
     if "DOCS_" in request or "RESEARCH_" in request or "TOOL_UNOFFERED" in request:
         lead_extra = lead_tools(request, prompt, lead_names)
+    if "MACHINES {" in request:
+        # The steps of tests/fixture_machines.py; this sandbox writes no result file.
+        script = json.loads(request.split("MACHINES ", 1)[1].split(" END", 1)[0])
+        lead_extra += " Machines " + json.dumps([lead_call(s["tool"], s["args"]) for s in script["steps"]])
     if "edit" in allowed:
         if prompt.startswith("Subfloor. Role DEV. One authorized repair."):
             assert "missing addition regression test" in prompt

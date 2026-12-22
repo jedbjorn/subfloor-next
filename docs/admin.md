@@ -122,6 +122,18 @@ Remote checks receive the exact candidate tree in a temporary Git checkout under
 
 Verification, Live drive and review use temporary copies. Even the single command on a Direct Build starts from the candidate tree. If your check needs a build artifact, create it inside the check and keep generated files in ignored paths. If the server stops unexpectedly, the next start recovers abandoned copies under its storage lock. A paired runner uses the dev account’s private `~/.config/subfloor-next/drive-workspaces` directory for both kinds of check. After a hard stop, choose **Check** on the environment. The next valid request that acquires the runner lock removes abandoned checkouts before it measures free space. A busy runner or a request for the wrong machine leaves that directory alone. Check the guest for surviving add-on processes if the interruption killed the runner. Cleanup keeps conversation worktrees and the saved review records.
 
+### Let agents run commands on a machine
+
+DEV Builds and sprints can run commands on the project's other machines. The agent names a machine and a command; the host checks access, connects and returns the output and exit code. The agent never gets a key, an address or a connection. Attaching the machine and pairing its runner is all the setup it needs.
+
+- A member's work reaches the project's active machine and its test boxes. An admin's reaches every attached machine. A test box must be taken first.
+- This server, production devices and other projects' machines are always refused. So are a paused machine and one that is being set up.
+- Ask, review and planning turns have no such tool.
+- A command ends with its turn. **Stop**, detaching the machine or removing the person's access ends it too, as far as the connection reaches. If the connection drops, the result is reported as unknown and nothing is repeated.
+- Commands run as the dev account, so they can change anything that account can. Give each machine a dedicated account.
+
+Every command is kept with who ran it, the project, the machine and the exit code; its output is not. Ask DevOps for an audit of machines to see the latest.
+
 ### Share a machine across projects
 
 A server-wide machine represents one connection and runner identity. **Edit machine** updates the connection for every attached project. Each project's command and add-ons belong to its own environment settings. The server owner manages registration, connection edits and machine removal. Project admins can configure and activate attached environments. They can **Detach** an inactive remote environment from the project. Local stays attached. The owner can **Forget machine** after its last project is detached and work has finished.
@@ -163,9 +175,9 @@ A test box is a disposable Linux machine that agents install onto and test on. I
 2. Register it as a Tailscale machine, then choose **Use as test box** on its **Server** card. Choose **Rolling — no snapshots, checked cleanup** for a box that is never reset, or **Snapshots — reset after every run** for a VM on this server. Saving checks the SSH rule, the account and that no credentials are stored.
 3. Attach it to each project that may use it. DEV and ADM Builds and sprints of an attached project can take it. Review, planning, Ask and research cannot.
 
-A run asks with `sc box take`. Runs wait in one queue per box: first come, first served, with the owner's own runs first. The lease ends when the run releases it, when the run ends, fails or is cancelled, when its time runs out, or when the host stops hearing from it. A server restart releases boxes held by interrupted runs. Nothing an agent holds can lock a box. Pause stops new takes like it stops new Builds. The card shows the holder, time left and how many runs wait. Other projects see only **Another project** and the time left.
+A Codex Build asks with `sc box take`, other Builds with their `test_box` tool. Runs wait in one queue per box: first come, first served, with the owner's own runs first. The lease ends when the run releases it, when the run ends, fails or is cancelled, when its time runs out, or when the host stops hearing from it. A server restart releases boxes held by interrupted runs. Nothing an agent holds can lock a box. Pause stops new takes like it stops new Builds. The card shows the holder, time left and how many runs wait. Other projects see only **Another project** and the time left.
 
-`sc box put` sends the run's checkout as a Git bundle: the commit under test with its history, plus one commit for uncommitted changes. The box needs `git` and gets no repository credentials.
+`sc box put`, or **send** in the tool, sends the run's checkout as a Git bundle: the commit under test with its history, plus one commit for uncommitted changes. The box needs `git` and gets no repository credentials.
 
 On a rolling box, at release the host removes what it copied to the box and compares the box with how the run found it: packages, enabled and running services, users and groups, listening TCP ports, `tailscale serve` routes, cron entries, containers, and file changes under `/etc`, `/opt`, `/usr/local`, `/srv` and the box account's home. Logs, caches, `/tmp` and shell history are ignored. It also looks for saved credentials by location only and never reads them. A run that is still active gets its leftovers back once to clean up. If anything remains, or the run ended without cleaning up, the box shows **Needs a look** and leaves the queue. Open **Review** to see what changed and the agent's note. Choose **Clean up with DevOps** to work through it, or **Accept as normal** to keep the box as it is now. Saved credentials must be removed before Accept succeeds. A command whose connection dropped mid-run is reported to the agent as uncertain and is never repeated.
 

@@ -407,11 +407,8 @@ assert option("--output-format") == "stream-json"
 assert json.loads(option("--settings"))["disableAllHooks"]
 assert not set(os.environ).intersection({
     "SF_STATE", "SF_DATABASE_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"})
-# Only an editing turn of the owner gets the SSH agent's socket, never a key.
-if "SSH_AUTH_SOCK" in os.environ:
-    import stat
-    assert stat.S_ISSOCK(os.stat(os.environ["SSH_AUTH_SOCK"]).st_mode)
-    assert "Bash" in option("--tools").split(","), option("--tools")
+# No turn gets an SSH agent: the host's broker reaches other machines.
+assert "SSH_AUTH_SOCK" not in os.environ
 assert option("--input-format") == "stream-json" and "--replay-user-messages" in args
 first = sys.stdin.readline()
 # Lines the CLI read while it waited for one control response.
@@ -584,6 +581,11 @@ key,prompt = receive_user()
 # turn (it is part of the session fingerprint) and the tools on every turn.
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
+# The machine tools explain themselves, so nothing in the prompt says they come.
+sys.dont_write_bytecode = True
+import fixture_machines
+every_tool, daemon_tools = daemon_tools, fixture_machines.without(daemon_tools)
+assert daemon_tools == every_tool or not readonly
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.
@@ -598,7 +600,7 @@ else:
                else RECORDS[:1] if "with project_records instead of guessing" in prompt else [])
     assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []) + records, \
         (daemon_tools, prompt[:80])
-lead_names = [f"mcp__{LEAD}__{t}" for t in daemon_tools]
+lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
 advice = prompt.startswith("Subfloor. DEV helper.")
 assert ("--no-session-persistence" in args) is advice
@@ -798,10 +800,6 @@ if "LOCAL_ACCESS" in request:
     sys.dont_write_bytecode = True
     import fixture_local_access
     perm_note += fixture_local_access.report(request)
-if "PERM_SSH" in request:
-    sys.dont_write_bytecode = True
-    import fixture_permissions
-    perm_note += fixture_permissions.ssh_report(request)
 
 lead_extra = ""
 if "DOCS_TOOL" in request:
@@ -826,6 +824,8 @@ if "RESEARCH_" in request:
     import fixture_research
     lead_extra = fixture_research.claude_lead(
         request, prompt, lead_call, lambda tool, arguments: lead_call(tool, arguments, wait=False))
+if "MACHINES {" in request:
+    lead_extra = fixture_machines.lead(request, lead_call)
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
          "rateLimitType":"five_hour","resetsAt":int(time.time())+3600,"utilization":.94 if "high usage" in request else .22})

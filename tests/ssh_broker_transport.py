@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Stand-in for `ssh` in the --ssh-broker suite. Never opens a network
+connection. Each alias is a folder acting as that machine's home; its command
+runs in a session of its own, as on a real server: ending the client only
+closes its input."""
+import json
+import os
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+args = sys.argv[1:]
+at = args.index("--")
+options, alias, command = args[:at], args[at + 1], args[at + 2:]
+assert options[options.index("-F") + 1].endswith("/dev_ssh_config"), options
+assert "-oBatchMode=yes" in options and "-oStrictHostKeyChecking=yes" in options, options
+if "-G" in options:
+    assert not command, args
+    print("user dev\nhostname " + json.loads((HERE / "aliases.json").read_text())[alias] + "\nport 22")
+    sys.exit(0)
+home = HERE / alias
+with (HERE / "ssh.log").open("a") as log:
+    log.write(json.dumps([alias, command]) + "\n")
+if (home / ".silent").exists():
+    sys.exit(255)
+assert len(command) == 1, command
+os.chdir(home)
+os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command[0]],
+          {"HOME": str(home), "USER": "dev", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"})

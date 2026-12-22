@@ -438,6 +438,7 @@ impl Grant {
             research: None,
             lead_research: None,
             records: None,
+            machines: None,
             commands: Default::default(),
             timeout: Duration::from_secs(45),
         };

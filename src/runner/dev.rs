@@ -333,15 +333,10 @@ pub fn tagged_devices(overview: &Value) -> Vec<Value> {
     devices
 }
 
-fn tailnet(
-    overview: &Value,
-    name: &str,
-    required_os: Option<&str>,
-) -> (Option<bool>, &'static str) {
-    let Some(peers) = overview.get("Peer").and_then(Value::as_object) else {
-        return (None, "No Tailscale inventory. Check the server’s login.");
-    };
-    let mut matching = peers.values().filter(|p| {
+/// The tailnet devices a name or address means; the server itself is none.
+fn peers<'a>(overview: &'a Value, name: &'a str) -> impl Iterator<Item = &'a Value> {
+    let peers = overview["Peer"].as_object().into_iter();
+    peers.flat_map(|p| p.values()).filter(move |p| {
         ["DNSName", "HostName"].iter().any(|field| {
             p[*field].as_str().is_some_and(|v| {
                 v.trim_end_matches('.')
@@ -350,7 +345,18 @@ fn tailnet(
         }) || p["TailscaleIPs"]
             .as_array()
             .is_some_and(|ips| ips.iter().any(|ip| ip.as_str() == Some(name)))
-    });
+    })
+}
+
+fn tailnet(
+    overview: &Value,
+    name: &str,
+    required_os: Option<&str>,
+) -> (Option<bool>, &'static str) {
+    if overview.get("Peer").and_then(Value::as_object).is_none() {
+        return (None, "No Tailscale inventory. Check the server’s login.");
+    }
+    let mut matching = peers(overview, name);
     let Some(peer) = matching.next() else {
         return (None, "Device not found on the tailnet.");
     };
@@ -412,22 +418,48 @@ impl Machine {
         if !tailnet_address(&self.address) {
             return (Some(false), NOT_TAILNET);
         }
-        let cwd = Path::new("/");
-        let mut cmd = process::command(&program("SF_TAILSCALE", "/usr/bin/tailscale"), cwd);
-        cmd.args(["status", "--json"]);
-        if let Ok(Ok(text)) = timeout(
-            Duration::from_secs(5),
-            process::output(&mut cmd, 4 * 1024 * 1024),
-        )
-        .await
-            && let Ok(status) = serde_json::from_str::<Value>(&text)
-        {
+        if let Ok(status) = super::boxes::status().await {
             return tailnet(&status, &self.address, trusted.then_some(&self.platform));
         }
         (None, "Cannot read Tailscale status on the server.")
     }
 
     async fn manual_ssh(&self, state: &Path) -> Result<tokio::process::Command> {
+        let mut cmd = self.manual(state, false).await?;
+        cmd.arg("subfloor-dev-runner");
+        Ok(cmd)
+    }
+
+    /// The SSH client for a command an agent asked for, still without it.
+    /// Only a device the tailnet shows online with `tag:sf-test` and no
+    /// production tag, and never this server: it is not its own peer.
+    pub async fn connect(&self, state: &Path) -> Result<tokio::process::Command> {
+        ensure!(self.kind != "local", "This is the server itself.");
+        let target = self.target(state)?;
+        let (available, why) = self.availability(target.is_some()).await;
+        ensure!(available == Some(true), why);
+        if let Some(target) = target {
+            return target.connect(state, self);
+        }
+        ensure!(!self.runner.is_empty(), "Its dev runner is not set up yet.");
+        // The alias must lead to the device just checked, not elsewhere.
+        let mut ask = self.manual(state, true).await?;
+        let settings = process::output(&mut ask, 256 * 1024).await?;
+        let host = settings
+            .lines()
+            .find_map(|l| l.strip_prefix("hostname "))
+            .unwrap_or_default();
+        let status = super::boxes::status().await?;
+        let same = |name| peers(&status, name).map(std::ptr::from_ref).next();
+        ensure!(
+            same(host).is_some() && same(host) == same(&self.address),
+            "Its SSH alias leads to another machine."
+        );
+        self.manual(state, false).await
+    }
+
+    /// `settings` only prints what the connection would use (`ssh -G`).
+    async fn manual(&self, state: &Path, settings: bool) -> Result<tokio::process::Command> {
         ensure!(self.target.is_none(), "Approved dev connection required");
         ensure!(!self.runner.is_empty(), "No dev runner assigned");
         let config = state.join("dev_ssh_config");
@@ -439,6 +471,9 @@ impl Machine {
             "Dev SSH config must be private"
         );
         let mut cmd = process::command(&program("SF_DEV_SSH", "/usr/bin/ssh"), Path::new("/"));
+        if settings {
+            cmd.arg("-G");
+        }
         cmd.arg("-F").arg(config).args([
             "-T",
             "-oBatchMode=yes",
@@ -448,7 +483,6 @@ impl Machine {
             "-oStrictHostKeyChecking=yes",
             "--",
             &self.runner,
-            "subfloor-dev-runner",
         ]);
         Ok(cmd)
     }

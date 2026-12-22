@@ -88,6 +88,9 @@ struct Assignment {
     /// Resolved at launch (commands.rs), not read from the run row.
     #[sqlx(skip)]
     commands: crate::commands::Mode,
+    /// Its machine tools, resolved at launch too.
+    #[sqlx(skip)]
+    machines: Option<crate::environments::broker::Grant>,
 }
 
 impl Assignment {
@@ -481,14 +484,6 @@ async fn context(
         dynamic += snapshot;
         dynamic += "\nEnd of saved spec. Give advice only. Do not approve a candidate, edit files, commit changes or start another review.\n";
     }
-    // Outside the fingerprint: whether the server account has an SSH agent
-    // running can change between turns.
-    if a.kind != "ask"
-        && a.owner_login == crate::auth::LOCAL
-        && crate::runner::confine::ssh_agent().is_none()
-    {
-        dynamic += "SSH: no SSH agent is running for the server account, so SSH with keys cannot sign in; Tailscale SSH still works with plain ssh. If the task needs it, tell the person to start an agent and add the key.\n";
-    }
     instructions += &communication();
     // The same line for Ask and Build: only a change of mode hands off.
     instructions += crate::commands::guidance(a.commands);
@@ -553,6 +548,7 @@ async fn context(
         }
     }
     let mut scope = format!("{}\n{path}\n{grants}\n{fingerprint}", a.owner_login);
+    scope += a.machines.as_ref().map_or("", |m| m.marker());
     // Keep changing environment facts out of the session fingerprint.
     // A changed membership must still end the previous native context.
     if let Some(grant) = advice_grant {
@@ -849,6 +845,7 @@ async fn execute(
         research: None,
         lead_research: None,
         records: None,
+        machines: None,
         commands: Default::default(),
         timeout: Duration::from_secs(app.cfg.timeout),
     };
@@ -901,6 +898,21 @@ async fn execute(
             grant
         }
     });
+    // Other machines, for editing work only. A review or planning step of
+    // the same delivery carries the grant and is offered nothing.
+    if split.is_none() && !bot_pr {
+        job.machines = crate::environments::broker::Grant::new(
+            app,
+            &a.owner_login,
+            a.project_id,
+            a.conversation_id,
+            id,
+            &a.role,
+            &a.kind,
+        )
+        .await?;
+        a.machines = job.machines.clone();
+    }
     // An Ask reads the checkout it investigates, other work its base
     // revision. A stream split has only its own bounded input.
     let guidance = if split.is_some() {

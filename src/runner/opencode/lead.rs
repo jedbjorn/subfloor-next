@@ -24,6 +24,7 @@ use super::super::{
 };
 use crate::{
     auth::LOCAL,
+    environments::broker,
     research::{
         mcp::{self, Call, Message},
         tool::{Pending, Reply},
@@ -304,7 +305,8 @@ impl Daemon {
                 }
             }
             Event::Request(Some(Request::Call(call, reply))) => {
-                self.messages += 1;
+                // A machine takes as many commands as the work needs.
+                self.messages += usize::from(!broker::named(&call.name));
                 ensure!(
                     self.messages <= MAX_MESSAGES,
                     "Too many OpenCode tool requests"

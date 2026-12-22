@@ -320,6 +320,7 @@ fn job(root: &Path) -> Job {
         research: None,
         lead_research: None,
         records: None,
+        machines: None,
         commands: Default::default(),
         provider: String::new(),
         session: None,

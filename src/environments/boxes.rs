@@ -5,7 +5,7 @@
 pub(crate) mod exclusion;
 pub(crate) mod lease;
 pub(crate) mod manage;
-mod rules;
+pub(super) mod rules;
 mod snapshot;
 
 pub(crate) use lease::{driver, heartbeat};
@@ -710,6 +710,46 @@ impl Caller {
         ))
     }
 
+    /// The held box as the machine tools reach it, with what `layer` adds.
+    pub(super) async fn connection(&self, machine: Uuid) -> Api<(Target, String)> {
+        self.facts().await?;
+        let (held, target, _) = self.holding().await?;
+        if held != machine {
+            return Err(conflict("This run holds another test box."));
+        }
+        Ok((target, self.layer(machine).await?))
+    }
+
+    /// A command went on after the host last heard of it.
+    pub(super) async fn unseen(&self, machine: Uuid) {
+        if let Err(e) = self.uncertain(machine, "uncertain").await {
+            eprintln!("Could not record a test box event: {}", e.1);
+        }
+    }
+
+    /// The pack layer's variables, written by the host before the agent's
+    /// words.
+    async fn layer(&self, machine: Uuid) -> Api<String> {
+        let layer = sqlx::query_scalar::<_, Option<Value>>(
+            "SELECT pack_layer FROM box_leases WHERE machine_id=$1 AND run_id=$2",
+        )
+        .bind(machine)
+        .bind(self.run)
+        .fetch_optional(&self.app.db)
+        .await?
+        .flatten();
+        Ok(layer
+            .as_ref()
+            .and_then(|l| {
+                let version = l["browser"]
+                    .as_str()
+                    .and_then(crate::components::catalog::Version::parse)?;
+                let chrome = l["chrome"].as_str()?;
+                Some(crate::components::browser::box_env(version, chrome))
+            })
+            .unwrap_or_default())
+    }
+
     async fn uncertain(&self, machine: Uuid, kind: &str) -> Api<()> {
         sqlx::query("UPDATE box_leases SET uncertain=true WHERE machine_id=$1 AND run_id=$2")
             .bind(machine)
@@ -737,34 +777,36 @@ impl Caller {
                 "The lease ends before this timeout. Extend it first.",
             ));
         }
-        // The pack layer's variables, written by the host, then the agent's words.
-        let layer = sqlx::query_scalar::<_, Option<Value>>(
-            "SELECT pack_layer FROM box_leases WHERE machine_id=$1 AND run_id=$2",
+        let prefix = self.layer(machine).await?;
+        let command = transport::agent_command(&argv);
+        let name = sqlx::query_scalar::<_, String>("SELECT name FROM dev_machines WHERE id=$1")
+            .bind(machine)
+            .fetch_one(&self.app.db)
+            .await?;
+        let record = super::broker::record(
+            &self.app,
+            self.run,
+            machine,
+            &name,
+            &crate::vault::scrub::scrub(&argv.join(" ")),
         )
-        .bind(machine)
-        .bind(self.run)
-        .fetch_optional(&self.app.db)
-        .await?
-        .flatten();
-        let prefix = layer
-            .as_ref()
-            .and_then(|l| {
-                let version = l["browser"]
-                    .as_str()
-                    .and_then(crate::components::catalog::Version::parse)?;
-                let chrome = l["chrome"].as_str()?;
-                Some(crate::components::browser::box_env(version, chrome))
-            })
-            .unwrap_or_default();
+        .await?;
         let ran = transport::exec(
             &target,
-            &format!("{prefix}{}", transport::agent_command(&argv)),
+            &format!("{prefix}{command}"),
             vec![],
             64 * 1024,
             Duration::from_secs(timeout as u64),
         )
-        .await
-        .map_err(|_| conflict(lease::NO_ANSWER))?;
+        .await;
+        let (state, code) = match ran.as_ref().map(|r| &r.outcome) {
+            Ok(Outcome::Exited(code)) => ("exited", Some(*code)),
+            Ok(Outcome::Uncertain) => ("lost", None),
+            Ok(Outcome::TimedOut) => ("stopped", None),
+            Err(_) => ("unanswered", None),
+        };
+        super::broker::finish(&self.app, record, state, code).await;
+        let ran = ran.map_err(|_| conflict(lease::NO_ANSWER))?;
         // Output goes to the agent that asked only, scrubbed of vault values.
         let scrub = |text: String| crate::vault::scrub::scrub_owned(text);
         {

@@ -291,6 +291,35 @@ impl Session<'_> {
             }
             s.push(line);
         }
+        // What agents ran there, newest first. The output is never kept.
+        type Command = (
+            i64,
+            String,
+            String,
+            String,
+            Option<String>,
+            String,
+            String,
+            Option<i32>,
+        );
+        let commands = sqlx::query_as::<_, Command>(
+            "SELECT (extract(epoch FROM now()-k.started_at)/60)::bigint,left(k.machine,64),k.login,k.role,
+                left(p.name,64),left(regexp_replace(k.command,'\\s+',' ','g'),120),k.state,k.exit_code
+             FROM machine_commands k LEFT JOIN projects p ON p.id=k.project_id ORDER BY k.id DESC LIMIT 10",
+        )
+        .fetch_all(&self.app.db)
+        .await?;
+        for (age, machine, login, role, project, command, state, code) in commands {
+            s.push(format!(
+                "{} ago {} ({role}, {}) ran {} on {}: {}",
+                minutes(age),
+                json!(login),
+                json!(project.unwrap_or_default()),
+                json!(command),
+                json!(machine),
+                code.map_or(state, |c| format!("exit {c}")),
+            ));
+        }
         Ok(s)
     }
 

@@ -63,6 +63,7 @@ pub(crate) fn job(kind: &str, provider: &str, research: bool) -> Job {
         research: None,
         lead_research: grant,
         records: None,
+        machines: None,
         commands: Default::default(),
     }
 }

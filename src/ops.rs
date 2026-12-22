@@ -498,6 +498,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             research: None,
             lead_research,
             records: None,
+            machines: None,
             commands: Default::default(),
         };
         let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {

@@ -60,7 +60,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             cwd,
             "CLAUDE_CONFIG_DIR",
             job.profile.as_deref(),
-            job.shell(),
             view.as_ref(),
         )?;
         cmd.env("XDG_RUNTIME_DIR", runtime.path())

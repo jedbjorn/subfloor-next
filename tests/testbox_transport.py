@@ -44,4 +44,5 @@ if drop.exists():
     print("Connection to " + host + " closed by remote host.", file=sys.stderr)
     sys.exit(255)
 os.chdir(home)
-os.execve("/bin/sh", ["/bin/sh", "-c", args[2]], env)
+# A session of its own, as on a real box: ending the client only closes its input.
+os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", args[2]], env)

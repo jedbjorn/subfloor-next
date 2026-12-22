@@ -12,9 +12,12 @@ use super::{
     },
     POSTURE, sdk,
 };
-use crate::research::{
-    mcp::{self, Message},
-    tool::Pending,
+use crate::{
+    environments::broker,
+    research::{
+        mcp::{self, Message},
+        tool::Pending,
+    },
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -161,6 +164,10 @@ impl Daemon {
                     }
                     Message::Call(call) => call,
                 };
+                // A machine takes as many commands as the work needs.
+                if broker::named(&call.name) {
+                    self.messages -= 1;
+                }
                 ensure!(confirmed, POSTURE);
                 ensure!(self.tools.handles(&call.name), UNOFFERED);
                 // The CLI names its tool use; a forged or missing one falls

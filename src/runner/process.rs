@@ -65,8 +65,7 @@ impl<R: AsyncRead + Unpin> Events<R> {
 pub(crate) use super::scratch::create as scratch;
 
 // Providers use their existing CLI login. Never forward DB, API key or
-// deployment environment variables to either installation. The owner's
-// harness gets only the SSH agent socket's path (`harness`).
+// deployment environment variables, or an SSH agent, to either installation.
 pub(crate) fn provider(
     executable: &Path,
     cwd: &Path,
@@ -96,28 +95,19 @@ pub(crate) fn provider(
 }
 
 /// A model-driven harness CLI: `provider`, started inside the credential
-/// mask (`confine`). The caller appends the CLI's own arguments. `ask` is
-/// the read-only host of an investigating turn.
+/// mask (`confine`), with no way to use SSH itself. The caller appends the
+/// CLI's own arguments. `ask` is the read-only host of an investigating turn.
 pub(crate) fn harness(
     executable: &Path,
     cwd: &Path,
     config_dir: &str,
     profile: Option<&Path>,
-    shell: bool,
     ask: Option<&super::confine::ReadOnly>,
 ) -> Result<Command> {
     let mut cmd = provider(Path::new(super::confine::BWRAP), cwd, config_dir, profile)?;
-    // The owner's SSH agent, for an editing turn: usable for signing, its
-    // keys never readable. An Ask gets none: signing in to this very server
-    // would be a way around its read-only files.
-    let agent = (shell && ask.is_none() && profile.is_none())
-        .then(super::confine::ssh_agent)
-        .flatten();
-    if let Some(socket) = &agent {
-        cmd.env("SSH_AUTH_SOCK", socket);
-    }
-    cmd.args(super::confine::wrap(cwd, profile, agent, ask))
+    cmd.args(super::confine::wrap(cwd, profile, ask))
         .arg(executable);
+    super::confine::no_ssh(&mut cmd);
     Ok(cmd)
 }
 
