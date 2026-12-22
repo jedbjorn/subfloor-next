@@ -2093,7 +2093,8 @@ def provider_check(root):
 def private_network():
     """Run again in a network of its own, so ports this computer really uses
     (Tailscale's included) never meet the suite's and suites can run side by
-    side. A dummy interface keeps browsers online. Checks that use a real
+    side. A dummy interface keeps browsers online; with no route out, any
+    other connection fails at once instead of waiting. Checks that use a real
     provider, SF_TEST_NET=host and hosts without user namespaces keep the
     ordinary network."""
     if os.environ.get("SF_TEST_NET") or "--live" in sys.argv or any(a.startswith("--native") for a in sys.argv[1:]):
@@ -2101,7 +2102,7 @@ def private_network():
     ids = [f"--map-user={os.getuid()}", f"--map-group={os.getgid()}"]
     enter = ["unshare", "--map-root-user", "--net", "sh", "-c",
              "ip link set lo up && ip link add d0 type dummy && ip addr add 192.0.2.2/24 dev d0 && "
-             'ip link set d0 up && ip route add default via 192.0.2.1 && exec "$@"', "sh",
+             'ip link set d0 up && exec "$@"', "sh",
              "unshare", "--user", *ids]
     try:
         if subprocess.run([*enter, "true"], capture_output=True).returncode:
