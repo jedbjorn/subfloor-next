@@ -7,6 +7,7 @@ usage reserve (and nobody else's), and several background jobs at once."""
 import http.client
 import json
 from pathlib import Path
+import subprocess
 import time
 import uuid
 
@@ -111,7 +112,11 @@ def exercise(h, project, fresh):
     assert not ran.get("reserve_held")
     api(f"runs/{said['id']}/over-reserve", {}, status=409)
     # Only for that turn. A reviewed launch is held at its first step and goes on from there.
-    assert wait(ask("Once more", selection={"workload": "medium"}), "blocked")["reserve_held"]
+    again = wait(ask("Once more", selection={"workload": "medium"}), "blocked")
+    assert again["reserve_held"]
+    subprocess.run(["node", "tests/browser.mjs", str(h.port), "--limits-policy",
+                    json.dumps({"project": pid, "held": again["conversation_id"]})], check=True)
+    wait(again, "complete")
     held = wait(api(url + "/runs", {"kind": "build", "prompt": "Verify the calculator", "role": "DEV",
                                     "selection": {"workload": "medium"}, "reviewer": {"workload": "medium"}}), "blocked")
     api(f"runs/{held['id']}/over-reserve", {})
