@@ -1,9 +1,11 @@
 //! One Claude Code invocation per assignment. Restricted mode confines
-//! file tools to the working directory and ignores settings files. Editing
-//! work gets the shell (commands.rs): Approve for me runs in auto mode, where
-//! Claude Code's own reviewer stops risky commands and the host asks the
-//! person; Full access runs with no approvals. Ask, review and snapshots keep
-//! read-only file tools. No browser or delegation tools.
+//! file tools to the working directory and ignores settings files. Ask and
+//! editing work get the shell (commands.rs): Approve for me runs in auto
+//! mode, where Claude Code's own reviewer stops risky commands and the host
+//! asks the person; Full access runs with no approvals. An Ask has no edit
+//! tools and every file is read-only to its processes (confine.rs). Review
+//! keeps read-only file tools and snapshots have none. No browser or
+//! delegation tools.
 
 use super::{Job, Progress, Reply, approval, process, session_id};
 use crate::{commands::Mode, models::Telemetry, questions, steering};
@@ -46,6 +48,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
+    let view = process::ask_view(
+        job,
+        cwd,
+        "CLAUDE_CONFIG_DIR",
+        &[runtime.path(), scratch.path()],
+    )?;
     let cli = || {
         let mut cmd = process::harness(
             &job.claude,
@@ -53,6 +61,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             "CLAUDE_CONFIG_DIR",
             job.profile.as_deref(),
             job.shell(),
+            view.as_ref(),
         )?;
         cmd.env("XDG_RUNTIME_DIR", runtime.path())
             .env("TMPDIR", scratch.path())
@@ -80,13 +89,24 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let (tools, mode) = if job.snapshot() {
         progress.note("Claude Code is reading the snapshot without tools");
         ("", "dontAsk")
-    } else if matches!(job.kind.as_str(), "ask" | "review") {
+    } else if job.kind == "review" {
         progress.note("Claude Code is investigating with read-only file tools");
-        if interactive {
-            ("Read,Glob,Grep,AskUserQuestion", "manual")
+        ("Read,Glob,Grep", "dontAsk")
+    } else if job.investigates() {
+        progress.note("Claude Code is investigating");
+        let tools = if interactive {
+            "Read,Glob,Grep,Bash,AskUserQuestion"
         } else {
-            ("Read,Glob,Grep", "dontAsk")
-        }
+            "Read,Glob,Grep,Bash"
+        };
+        // dontAsk would refuse a question to the person. Full access allows
+        // the shell by rule instead, and the callback refuses the rest.
+        let mode = match job.commands {
+            Mode::Approve => "auto",
+            Mode::Full if interactive => "manual",
+            Mode::Full => "dontAsk",
+        };
+        (tools, mode)
     } else if !job.shell() {
         progress.note("Claude Code is working with file tools in the conversation checkout");
         let tools = if interactive {
@@ -115,10 +135,10 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             }
         }
     };
-    let allow: &[&str] = if job.shell() && job.commands == Mode::Full {
-        &["Bash", "Edit", "Write"]
-    } else {
-        &[]
+    let allow: &[&str] = match job.commands {
+        Mode::Full if job.investigates() => &["Bash"],
+        Mode::Full if job.shell() => &["Bash", "Edit", "Write"],
+        _ => &[],
     };
     // The daemon's own tools, exactly as this job is entitled to them.
     let mut daemon = lead::Daemon::new(job);

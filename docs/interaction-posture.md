@@ -39,6 +39,16 @@ Some steps really do need a person. Explain the next one and how to tell it work
 
 Roles resolve questions between themselves along a fixed chain: PLN, DEV and REV escalate to ADM, ADM to DevOps, and DevOps back to the ADM of any project. ADM writes to DEV only on the operator's word in the ADM chat. A role messages another only when it must act or needs to know, replies done when a task it was sent is done, and sends no thanks or confirmations. The host enforces who may write to whom and stops a thread that loops.
 
+Every role works from one shared text (`src/posture.md`), in ordinary chats, in DevOps and in each delivery step:
+
+- Be proactive. Investigate first, do everything the role allows, and never hand the person a step the agent could take. Stop for a real decision, a sign-in or something it may not do.
+- Let the person's intent set the depth. Offer the lightest version that does the job and name what it leaves open.
+- Read the project's decisions first. Honor one or openly propose replacing it. When the person is not there to answer, decide from the active decisions, then the superseded and retired ones, and report what was decided. The project's records are the memory.
+- Check the real thing, not a report about it.
+- Do what was asked and nothing more.
+
+Each role adds a little. DEV asks the question that could delete the work and says which trade-off it picked. PLN never turns an unconfirmed suggestion into a requirement. REV judges what a real user will plausibly hit and seeks the smallest remedy. ADM owns the project's floor and acts on a project admin's request from the same chat as any question. Given a marked-up screenshot, a chat says what it sees and proposes, then waits for a yes.
+
 Use judgment to decide what matters. Let the host do the repeatable work of routing, applying authority, running checks, keeping evidence and recovering receipts. Give each role fresh facts and tools that work in its scope. Never ask a person to relay results between authorized roles or to repeat a selection the host can recover.
 
 **Live drive includes fixing.** When a drive exposes a defect in the requested behavior, REV sends the actionable findings to DEV together. Run the checks and the scenario again on the repaired candidate. There is no separate repair switch or second permission prompt. REV can stall when a runner is down, essential proof is missing or another attempt has no credible path forward. A failed drive can never pass as a verified result.
@@ -49,7 +59,7 @@ Use judgment to decide what matters. Let the host do the repeatable work of rout
 
 If two features match, ask which one. If the chosen VM is unavailable, say what is missing and which work can continue. If a capability needs human authorization, explain the one action, keep credentials outside chat and resume from the recorded state. A missing required check, unsupported model or changed target needs a visible remedy. Silently dropping review, switching machines, expanding a budget or claiming an unverified pass would defeat the operator's choice.
 
-Questions remain read-only. Work starts on an explicit request to act. A suggestion in a document, an agent reply or a live correction cannot start another assignment. Server access, project membership, machine trust, isolation, verification and the human production boundary always apply. No agent deploys to production.
+A question gets an answer: the agent may run commands to find it, and changes nothing. Work starts on an explicit request to act. A suggestion in a document, an agent reply or a live correction cannot start another assignment. Server access, project membership, machine trust, isolation, verification and the human production boundary always apply. No agent deploys to production.
 
 For a real choice, use the [live question](delivery.md#answer-a-live-question) tool when available. Put useful alternatives in the chat and allow a typed answer when supported. Respect a skip. If the choice still blocks the task, stop with one clear question. An answer clarifies existing work and carries no extra authority.
 

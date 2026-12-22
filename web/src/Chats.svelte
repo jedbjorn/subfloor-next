@@ -160,7 +160,7 @@
                 {#if t.feature_ref && !t.title.endsWith(featureLabel(t.feature_ref))}<span class="dim">{featureLabel(t.feature_ref)}</span>{/if}
                 <small class="row">
                   {#if inbox || seatLabel(ws.project!, t.role, t.lane) !== t.role}<RoleCode live code={seatLabel(ws.project!, t.role, t.lane)}/>{/if}
-                  {#if !t.work_ref}<span>{t.setup ? 'Manage' : t.kind}</span>{/if}
+                  {#if !t.work_ref}<span>{t.setup ? 'Setup' : t.kind}</span>{/if}
                   <time title={timestamp(t.updated_at, true)}>{timestamp(t.updated_at)}</time>
                 </small>
                 {#if preview && (inbox || t.question)}

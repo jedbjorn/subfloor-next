@@ -36,6 +36,7 @@ mod outputs;
 mod planner_records;
 mod planning;
 mod progress;
+mod project_guidance;
 mod questions;
 mod records;
 mod report;

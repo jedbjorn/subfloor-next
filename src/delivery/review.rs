@@ -270,7 +270,7 @@ Return one JSON object within 16 KiB. Copy the tree, choose one verdict (approve
             } else {
                 ""
             },
-            communication = self.communication(),
+            communication = self.communication(&job.provider),
             bounds = READ_ONLY,
             base = candidate.base,
             proofs = round.proof_guide(job),

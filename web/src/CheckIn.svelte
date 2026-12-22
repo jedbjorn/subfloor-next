@@ -193,7 +193,7 @@
             </span>
             <span class="row">
               <span class="mono">{item.role}{item.lane ? ' ' + item.lane : ''}</span>
-              {#if item.role !== 'OPS' && item.kind === 'ask'}<span>{item.setup ? 'Manage' : 'Ask'}</span>{/if}
+              {#if item.role !== 'OPS' && item.kind === 'ask'}<span>{item.setup ? 'Setup' : 'Ask'}</span>{/if}
               <time datetime={item.updated_at} title={timestamp(item.updated_at, true)}>{timestamp(item.updated_at)}</time>
             </span>
           </div>

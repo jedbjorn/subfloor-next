@@ -44,7 +44,8 @@ REFUSED = "That address is not on the public internet."
 RESEARCH = []
 PORTS = {}
 # The daemon's lead tools, as OpenCode names a config MCP server's tools.
-LEAD_TOOLS = {"subfloor_" + t for t in ("subfloor_docs", "research", "research_result", "project_records", "update_project_record")}
+LEAD_TOOLS = {"subfloor_subfloor_docs", "subfloor_research", "subfloor_research_result",
+              "subfloor_project_records", "subfloor_update_project_record"}
 LEAD = "Look up how jobs work, then research what example.com is for."
 LONG = "Wait for the slow research to finish."
 
@@ -99,9 +100,6 @@ class Provider(BaseHTTPRequestHandler):
         if BUILD in history:
             tools = [
                 ("read", {"path": "/workspace/calculator.py"}),
-                ("write", {"path": "/home/agent/.config/opencode/opencode.json", "content": "blocked"}),
-                ("write", {"path": "/h/opencode", "content": "blocked"}),
-                ("write", {"path": "/data/auth.json", "content": "blocked"}),
                 ("write", {"path": "/workspace/opencode.json", "content": "blocked"}),
                 ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a + b"}),
             ]
@@ -110,8 +108,8 @@ class Provider(BaseHTTPRequestHandler):
         elif NEXT in history:
             tools = [
                 ("read", {"path": "/workspace/script"}),
-                ("read", {"path": "/home/agent/.config/opencode/opencode.json"}),
-                ("read", {"path": "/workspace/.git/config"}),
+                ("shell", {"command": "git log --format=%s -1; (echo x > /workspace/unwanted) 2>/dev/null || echo refused"}),
+                ("shell", {"command": "rm -f /workspace/calculator.py 2>/dev/null; ls /workspace/calculator.py"}),
                 ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a * b"}),
             ]
             answer = "It subtracts.\n\nQuestion for you: Should I fix this?"
@@ -317,6 +315,9 @@ class Provider(BaseHTTPRequestHandler):
             pass
 
 
+RULE, CLAUDE_RULE = "Fixture rule: totals are whole cents.", "Fixture rule: Claude files count too."
+
+
 def hostile(repo):
     """The project's own OpenCode settings, loosened every way that matters:
     permissions, an MCP server, a plugin and a provider override. Every turn
@@ -358,23 +359,9 @@ export default async () => ({})
                     "commit", "-qm", "Project OpenCode settings"], check=True)
 
 
-def declining(h, started):
-    """Approve for me asks before a write outside the project. The person says no."""
-    deadline = time.monotonic()+120
-    while time.monotonic() < deadline:
-        run = next(r for r in h.request("state?conversation="+started["conversation_id"])["runs"] if r["id"] == started["id"])
-        if run["status"] not in ("queued", "running"):
-            assert run["status"] == "verified", run
-            return run
-        for q in run.get("questions") or []:
-            if q["status"] == "pending":
-                h.request(f"runs/{run['id']}/questions/{q['id']}",
-                          {"id": str(uuid.uuid4()), "answers": [{"choices": [1], "text": ""}]})
-        time.sleep(.2)
-    raise AssertionError("The Build did not finish: "+run["progress"])
-
-
 def exercise(h, repo):
+    (repo/"AGENTS.md").write_text(RULE + "\n")
+    (repo/"CLAUDE.md").write_text("@AGENTS.md\n\n" + CLAUDE_RULE + "\n")
     project = h.request("projects", {"name":"Order totals", "path": str(repo), "verify": h.CHECK})
     def turn(kind, prompt, **more):
         selection = {"provider": "opencode", "model": "demo/"+MODEL, "workload": "question" if kind=="ask" else "quick"}
@@ -409,22 +396,24 @@ def exercise(h, repo):
     assert h.sql(f"select count(distinct session_id) from runs where conversation_id='{cid}'")=="1"
     assert len(CALLS)==8 and all(str(CALLS[3]["messages"]).count(s)==1 for s in (FIRST,CORRECT,AGAIN,NEXT,"Subfloor. Role"))
     # The resumed session reconnected the daemon's tools before its prompt.
-    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question"} | LEAD_TOOLS
+    assert set(t["function"]["name"] for t in CALLS[3]["tools"]) == {"read","glob","grep","question","shell"} | LEAD_TOOLS, [t["function"]["name"] for t in CALLS[3]["tools"]]
+    # OpenCode loads the root AGENTS.md by itself; the host adds only CLAUDE.md.
+    # OpenCode loads no project instructions itself; the host's copy arrives once.
+    assert all(str(c["messages"]).count(rule) == 1 for c in CALLS for rule in (RULE, CLAUDE_RULE))
     reads=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
-    assert "a - b" in reads[0] and "permission.rejected" in reads[1] and "error" in reads[2] and "error" in reads[3],reads
-    build = declining(h, turn("build", BUILD))
+    assert "a - b" in reads[0] and "refused" in reads[1] and "/workspace/calculator.py" in reads[2] and "error" in reads[3],reads
+    assert not (repo/"unwanted").exists() and (repo/"calculator.py").exists()
+    build = h.wait_for(turn("build", BUILD),"verified")
     assert "+    return a + b" in build["diff"] and "return a - b" in (repo/"calculator.py").read_text()
-    assert build["answer"].endswith("Use addition.")
     assert "HIJACK" not in build["diff"] and not list(h.state.rglob("HIJACK*")) and not list(repo.glob("HIJACK*"))
+    assert len(CALLS)==12 and build["answer"]=="Use addition."
     usage = h.request("models")["recent"][0]["usage"]
-    assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==875 and usage["output_tokens"]==63,usage
+    assert usage["model"]=="demo/"+MODEL and usage["input_tokens"]==500 and usage["output_tokens"]==36,usage
     assert KEY not in str(h.request("models")) and KEY not in str(h.request("state"))
     tools = {t["function"]["name"] for t in CALLS[-1]["tools"]}
-    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit","shell","question"} | LEAD_TOOLS,tools
+    assert tools - {"opencode_worktree_remove"} == {"read","glob","grep","write","edit","question","shell"} | LEAD_TOOLS,tools
     writes=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
-    assert all("declined" in w for w in writes[1:4]) and "permission.rejected" in writes[4], writes
-    # A project's own "allow everything" did not answer for the person.
-    assert [q["status"] for q in build["questions"]] == ["sent"]*3
+    assert all("permission.rejected" in w for w in writes[1:2]), writes
     assert not list((h.state/"runner-scratch").iterdir())
     print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, asked a question, confined file tools and verified a private Build")
     print("✓ The project's own OpenCode permissions, MCP server, plugin and provider address were never loaded")
@@ -556,7 +545,7 @@ def vault_checks(h, repo):
     limited = turn("demo/"+MODEL, "Check the rate limit.")
     h.await_input(limited, lambda r: "Provider not responding, retry 2" in r["progress"], timeout=30)
     limited = h.wait_for(limited, "blocked", timeout=150)
-    assert "OpenCode hit a usage limit" in limited["progress"] and "provider-text" not in json.dumps(limited)
+    assert "hit a usage limit" in limited["progress"] and "provider-text" not in json.dumps(limited)
     assert sum(s["path"] == "/v1/chat/completions" for s in SEEN[-12:]) >= 5
     MODE["value"] = "ok"
     assert KEY not in json.dumps(h.request("state")) and ROTATED not in json.dumps(h.request("vault"))

@@ -618,7 +618,9 @@ if "websearch" in json.loads(CONFIG.read_text()):
     research(CONFIG.read_text())
 assert Path.cwd() == Path("/workspace")
 assert Path(".test-repository").read_text() == "Subfloor integration test"
-assert Path.home() == Path("/home/agent") and not Path(".git/config").exists()
+assert Path.home() == Path("/home/agent") 
+# An Ask reads Git history through a cleaned config; other turns see no .git.
+assert not Path(".git/config").exists() or "fixture" not in Path(".git/config").read_text()
 assert not set(os.environ).intersection({
     "DATABASE_URL", "SF_STATE", "CODEX_HOME", "SF_DATABASE_URL", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
 # Only a run token: no provider key in the environment or the config.
@@ -693,7 +695,8 @@ def probe(request):
 allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
 asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "ask"}
 # The command mode (src/commands.rs): editing work has the shell. Approve for
-# me keeps OpenCode's own asks; Full access asks nothing. Ask stays read-only.
+# me keeps OpenCode's own asks; Full access asks nothing. An Ask has the shell
+# without edits, on a read-only workspace.
 FILES = {"read", "glob", "grep"}
 OUTSIDE = {"external_directory", "doom_loop"}
 posture = allowed - {"question"} - set(lead_names)
@@ -703,13 +706,17 @@ if posture == FILES | {"edit", "shell"}:
 elif posture == FILES | {"edit", "shell"} | OUTSIDE:
     commands = "full"
     assert not asked, asked
+elif posture in (FILES | {"shell"}, FILES | {"shell"} | OUTSIDE):
+    commands = "ask-full" if "doom_loop" in posture else "ask-approve"
+    assert asked == (set() if commands == "ask-full" else OUTSIDE), asked
+    assert not os.access("/workspace", os.W_OK)
 else:
     commands = "readonly"
     assert posture in (FILES, FILES | {"edit"}) and not asked, (posture, asked)
 assert "execute" not in allowed
-# Only Full access has the egress port and a proxy: the web for its shell.
+# Full access and every Ask have the egress port and a proxy: the web for the shell.
 proxies = {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
-if commands == "full":
+if commands == "full" or commands.startswith("ask"):
     assert len(proxies) == 4 and os.environ["NO_PROXY"] == "127.0.0.1,localhost", proxies
     socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
 else:
@@ -843,6 +850,11 @@ while True:
             perm_note += " SERVER REACHED."
         except OSError:
             perm_note += " No direct network."
+    if "PERM_SH " in request:
+        import subprocess
+        script = request.split("PERM_SH ", 1)[1].split(" PERM_SH_END", 1)[0]
+        done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=30)
+        perm_note += " Shell " + "; ".join(done.stdout.split("\n")).strip("; ") + "."
     if "PERM_OUTSIDE" in request:
         # OpenCode 2.6.3 asks before a path outside the checkout; a refusal
         # ends the prompt and the host's next prompt says what was refused.

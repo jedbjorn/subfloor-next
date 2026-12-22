@@ -2,7 +2,7 @@
 launches with its settings, a stopped command becomes a Check in question
 whose Allow and Deny do the right thing, a command stopped while the person
 is away waits in Check in and Allow there finishes the work in the same
-session, Ask and review stay read-only, the mask holds in Full access while
+session, Ask runs commands without writing the checkout, review stays read-only, the mask holds in Full access while
 SSH stays usable through the agent, a project follows or overrides the
 server default, a YOLO mini-sprint runs its DEV step with Full access, a
 chat keeps its native session across Ask and Build, and OpenCode in Full
@@ -233,17 +233,18 @@ def check(h, project, fresh):
     print("✓ Full access on all three harnesses: no approvals or harness sandbox, credential mask holds, "
           "SSH through the agent, OpenCode on the web through the egress proxy only", flush=True)
 
-    # ---- Ask stays read-only in both modes, on every harness.
+    # ---- Ask has the shell and no edits, on every harness (--posture proves
+    # that the checkout stays unwritable in both modes).
     row = wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
     assert row["commands"] == {"mode": "full", "source": "project"}
     logged = last(claude_log)
-    assert logged["mode"] in ("manual", "dontAsk") and logged["allow"] == [], logged
-    assert not {"Bash", "Edit", "Write"} & set(logged["tools"].split(",")), logged
+    assert logged["mode"] in ("manual", "dontAsk") and logged["allow"] == ["Bash"], logged
+    assert "Bash" in logged["tools"].split(",") and not {"Edit", "Write"} & set(logged["tools"].split(",")), logged
     wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
-    assert last(codex_log)["sandbox"] == "read-only" and last(codex_log)["approval"] == "never"
+    assert last(codex_log)["sandbox"] == "danger-full-access" and last(codex_log)["approval"] == "never"
     row = wait(launch(f"Ask about sums PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE, kind="ask"), "complete")
-    assert " Posture readonly. No egress. No direct network." in row["answer"], row["answer"]
-    print("✓ Ask turns stay read-only with Full access on all three harnesses", flush=True)
+    assert " Posture ask-full. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
+    print("✓ Ask turns run commands without edit tools under Full access on all three harnesses", flush=True)
 
     # ---- The project follows the server default until it chooses.
     choose(None)
@@ -255,6 +256,14 @@ def check(h, project, fresh):
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "approve", "source": "project"}
     assert last(claude_log)["mode"] == "auto"
+    # An Ask follows the project's mode too.
+    wait(launch("Ask about sums", CLAUDE, kind="ask"), "complete")
+    assert last(claude_log)["mode"] == "auto" and "Edit" not in last(claude_log)["tools"].split(",")
+    wait(launch("Ask about sums", CODEX, kind="ask"), "complete")
+    assert last(codex_log) == {"harness": "codex", "approval": "on-request", "sandbox": "read-only",
+                               "reviewer": "auto_review"}
+    row = wait(launch(f"Ask about sums PERM_POSTURE PERM_EGRESS {h.port}", OPENCODE, kind="ask"), "complete")
+    assert " Posture ask-approve. Egress refuses loopback. No direct network." in row["answer"], row["answer"]
     server("approve")
     choose(None)
     print("✓ A project follows the server default, and its own choice overrides it", flush=True)

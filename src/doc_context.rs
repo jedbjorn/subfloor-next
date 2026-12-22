@@ -149,7 +149,6 @@ async fn previous(app: &App, id: Uuid) -> sqlx::Result<Option<String>> {
         "SELECT prior.context_stats#>>'{docs,section}' FROM runs current_run
          JOIN runs prior ON prior.conversation_id=current_run.conversation_id
          WHERE current_run.id=$1 AND prior.id<>current_run.id
-           AND prior.setup_grant IS NOT DISTINCT FROM current_run.setup_grant
            AND prior.status IN ('complete','verified','blocked','failed') AND prior.answer<>''
          ORDER BY prior.created_at DESC,prior.id DESC LIMIT 1",
     )

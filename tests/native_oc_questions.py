@@ -76,9 +76,9 @@ class Provider(oc.Provider):
         if DENY in history:
             return [
                 ("read", {"path": "/workspace/calculator.py"}),
-                ("read", {"path": "/home/agent/.config/opencode/opencode.json"}),
+                ("shell", {"command": "ls calculator.py; (echo x > /workspace/unwanted) 2>/dev/null || echo refused"}),
                 ("write", {"path": "/workspace/unwanted", "content": "blocked"}),
-                ("bash", {"command": "echo blocked"}),
+                ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a * b"}),
             ], "Checked project file access."
         assert BUILD in history or PARTIAL in history
         if "One authorized repair." in history:
@@ -149,7 +149,7 @@ def exercise(h, repo):
     initial, picked, custom, redirected, again = calls(ASK)
     # The manual, research and the records, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
     lead = oc.LEAD_TOOLS
-    assert tools(initial) == {"read","glob","grep","question"} | lead, tools(initial)
+    assert tools(initial) == {"read","glob","grep","question","shell"} | lead, tools(initial)
     assert all(c["tools"] == initial["tools"] for c in (picked,custom,redirected,again))
     assert "Keep headings compact" in outputs(picked)[0] and "Trends, Forecast, Refunds" in outputs(picked)[0]
     assert "Include a subtotal" in outputs(custom)[1] and AFTER in str(redirected["messages"])
@@ -187,9 +187,9 @@ def exercise(h, repo):
     checked = h.wait_for(ask(DENY), "complete")
     assert not checked["questions"] and not (repo/"unwanted").exists()
     attempts = outputs(calls(DENY)[-1])
-    assert len(attempts) == 4 and "a - b" in attempts[0] and "permission.rejected" in attempts[1]
+    assert len(attempts) == 4 and "a - b" in attempts[0] and "refused" in attempts[1]
     assert all("error" in result for result in attempts[2:]), attempts
-    print("✓ Secret, permission, duplicate and unsupported fields were refused and stopped visibly. Read-only Ask still denied external reads, edits and shell", flush=True)
+    print("✓ Secret, permission, duplicate and unsupported fields were refused and stopped visibly. An Ask ran a command and could not write the project", flush=True)
 
     colored = ask(RECORDED)
     url, (color,) = pending(colored)

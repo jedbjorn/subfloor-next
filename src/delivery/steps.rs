@@ -857,6 +857,11 @@ impl Sprint<'_> {
                 // only where this one has the tools.
                 job.prompt = job.prompt.replacen(crate::research::GUIDANCE, "", 1);
             }
+            job.prompt = self.guidance.rewrite(
+                std::mem::take(&mut job.prompt),
+                &self.written_for,
+                &job.provider,
+            );
             sqlx::query(
                 "UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1",
             )

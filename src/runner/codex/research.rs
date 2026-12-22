@@ -144,7 +144,7 @@ pub(super) async fn invoke(
     let native = child.native_mode();
     let runtime = process::scratch()?;
     let scratch = process::scratch()?;
-    let mut cmd = cli(job, cwd)?;
+    let mut cmd = cli(job, cwd, None)?;
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);

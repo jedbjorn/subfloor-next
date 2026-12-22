@@ -163,7 +163,7 @@ pub(crate) fn validate_lead(provider: &str, model: Option<&str>, effort: Option<
 
 async fn check_opencode(app: &App, login: &str, role: &str, model: Option<&str>) -> Api<()> {
     if !matches!(role, "DEV" | "ADM") {
-        return Err(bad("OpenCode is available for DEV and read-only ADM only."));
+        return Err(bad("OpenCode is available for DEV and ADM only."));
     }
     opencode::check(&app.cfg, login, None, model)
         .await

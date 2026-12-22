@@ -40,7 +40,6 @@
   const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
   ws.drafts[key] ??= {
     kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '', wake: false,
-    setup: ws.project?.role === 'admin' && ws.role === 'ADM' && !!ws.runs.at(-1)?.setup,
     selection: initialSelection(ws.role, ws.runs.at(-1)), last: ws.runs.at(-1)?.id,
   }
   const draft = untrack(() => ws.drafts[key])
@@ -84,13 +83,11 @@
   let canBuild = $derived(ws.role === 'DEV')
   let canManage = $derived(ws.role === 'ADM' && ws.project!.role === 'admin')
   let unset = $derived(canBuild && ws.project!.role === 'admin' && !ws.project!.verify)
-  let setup = $derived(!!(pending ? pending.setup : draft.setup))
-  let lostAdmin = $derived(setup && !canManage)
   let canChoose = $derived(canBuild && build && canWake && !draft.wake && !pending)
   let mixed = $derived(build && !pending ? assignment.mixed : undefined)
   let helpersChanged = $derived(mixed && (!canChoose || assignment.helpersChanged))
   let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
-  let disabled = $derived(busy || ws.stale || lostAdmin || paused || retarget || !draft.prompt.trim() || !!blocked || changedDraft || wakeBlocked ||
+  let disabled = $derived(busy || ws.stale || paused || retarget || !draft.prompt.trim() || !!blocked || changedDraft || wakeBlocked ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
       preview ? !preview.request || changed : !running && !!lead.issue))
   let implement = $derived(canBuild && draft.kind === 'ask' && !draft.prompt.trim() && !pending && !busy)
@@ -163,7 +160,7 @@
     // Restored prompts, handoffs and late steering stay literal through edits
     // until cleared. A live refresh can invalidate a command, never create one.
     draft.literal = !!value.trim() && (draft.literal || !authored || running || !!draft.target?.startsWith('live/'))
-    const command = !draft.literal && !setup && sprintCommand(value)
+    const command = !draft.literal && sprintCommand(value)
     if (!command) draft.sprint = undefined
     else if (!draft.sprint || draft.prompt.trim() !== value.trim()) {
       draft.sprint = { command, snapshot: sprintPreview(command, draft.selection).snapshot }
@@ -274,8 +271,8 @@
     if (live) return steer(live, prompt)
     // `merge #N` typed here is the operator's own grant, parsed exactly by the
     // server too. It never reaches a model.
-    const number = !draft.literal && !setup ? mergeCommand(prompt) : undefined
-    if (!draft.literal && !setup && ws.role === 'ADM' && allowCommand(prompt)) return allowDev(prompt)
+    const number = !draft.literal ? mergeCommand(prompt) : undefined
+    if (!draft.literal && ws.role === 'ADM' && allowCommand(prompt)) return allowDev(prompt)
     if (number) {
       try {
         await api('/projects/' + ws.project!.id + '/merge-command', { text: prompt, request_id: crypto.randomUUID() })
@@ -309,7 +306,6 @@
   }
 
   function ask() {
-    draft.setup = false
     draft.kind = 'ask'
     draft.review = draft.helpers = undefined
     draft.wake = false
@@ -322,18 +318,9 @@
     input.focus()
   }
 
-  function manage(example = false) {
-    if (!canManage || busy || pending) return
-    draft.setup = true
-    draft.sprint = undefined
-    capture()
-    if (example) edit(setupPrompt)
-    input.focus()
-  }
-
-  function example() {
+  function example(prompt = prompts[ws.role]) {
     ask()
-    restore(prompts[ws.role])
+    restore(prompt)
   }
 
   function choose(workload: Workload) {
@@ -355,9 +342,9 @@
         <p>PLN plans · DEV builds · REV reviews · PLN reports</p>
       {:else}
       <h2>What are we working on?</h2>
-      <p>{canManage ? 'Ask for advice or use Manage to set up dev.' : unset ? 'New project? ADM, your project admin chat, can walk you through setup.' : descriptions[ws.role]}</p>
+      <p>{canManage ? 'Ask a question or have ADM set up dev.' : unset ? 'New project? ADM, your project admin chat, can walk you through setup.' : descriptions[ws.role]}</p>
       {#if !compact.current || implement}
-        <PresetChoices selected={draft.selection.workload} role={ws.role} {choose} {implement} action={draft.kind === 'build' || setup}/>
+        <PresetChoices selected={draft.selection.workload} role={ws.role} {choose} {implement} action={draft.kind === 'build'}/>
         <div class="preset-note row">
           <span class="small dim">{implement ? 'Choose what to do' : 'Choose a model preset for ' + ws.role}</span>
           <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: draft.selection.workload })}>Edit presets</button>
@@ -370,12 +357,12 @@
               <Shield size={15}/>{hasDraft('ADM') ? 'Open ADM draft' : 'Set up dev with ADM'}
             </Button>
           {/if}
-          <Button onclick={example} disabled={!!draft.prompt.trim()}>
+          <Button onclick={() => example()} disabled={!!draft.prompt.trim()}>
             <MessageCircleQuestionMark size={15} class="accent"/>
             {{ DEV: 'Explain this repo', ADM: 'Suggest checks', REV: 'Review latest commit', PLN: 'Plan a change' }[ws.role]}
           </Button>
           {#if canManage}
-            <Button onclick={() => manage(true)} disabled={busy || !!pending || !!draft.prompt.trim()}>
+            <Button onclick={() => example(setupPrompt)} disabled={busy || !!pending || !!draft.prompt.trim()}>
               <Shield size={15} class="accent"/> Set up dev
             </Button>
           {/if}
@@ -397,7 +384,6 @@
     {:else if refusedDev && !busy}
       <div class="row wrap small"><button class="link" disabled={ws.stale} onclick={() => allowDev()}>Let ADM tell DEV</button><span class="dim">once, in the next 30 minutes</span></div>
     {/if}
-    {#if lostAdmin}<p class="notice small" role="status">Manage requires project admin access. Switch to Ask for advice.</p>{/if}
     {#if canManage && devSetup.current && !devSetup.paused}
       <div class="row wrap small">
         <button class="link" onclick={() => devSetup.back()}>Back to draft</button>
@@ -444,7 +430,7 @@
     {#if latest?.question && !preview && !pending?.sprint_go}
       <div class="reply-note row small">
         <MessageCircleQuestionMark size={16} class="accent"/>
-        <span>Check the scope. Sending starts a new paid {setup ? 'Manage' : draft.kind === 'ask' ? 'Ask' : 'Build'} turn.
+        <span>Check the scope. Sending starts a new paid {draft.kind === 'ask' ? 'Ask' : 'Build'} turn.
           {#if latest.delivery}The previous review stays stopped.{/if}
         </span>
       </div>
@@ -461,7 +447,7 @@
         aria-describedby={preview ? 'sprint-preview' : undefined}
         placeholder={running && stage && !live ? 'Draft a message for later…' : repairing ? 'Steer DEV during the repair…'
           : running ? 'Steer ' + ws.role + ' while it works…' : latest?.question ? 'Reply to ' + ws.role + '…'
-          : setup ? 'Tell ADM what to set up or check…'
+          : canManage ? 'Ask ADM, or tell it what to set up or check…'
           : draft.kind === 'ask' ? 'Ask ' + ws.role + ' about this project…' + (team ? ' Or type /sprint #42' : '') : 'Describe the change for DEV…'}
         aria-label="Message" onkeydown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
@@ -496,17 +482,14 @@
             {disabled} onclick={send}><Play size={14}/>{busy ? 'Starting…' : 'Start sprint'}</Button>
         {:else}
         <Segmented label="Chat mode">
-          <button aria-pressed={draft.kind === 'ask' && !setup} onclick={ask} disabled={(!canBuild && !canManage && !lostAdmin) || busy || !!pending}
-            title="Investigate without making changes"><MessageCircleQuestionMark size={14}/> Ask</button>
+          <button aria-pressed={draft.kind === 'ask'} onclick={ask} disabled={!canBuild || busy || !!pending}
+            title="Investigate without editing files"><MessageCircleQuestionMark size={14}/> Ask</button>
           {#if canBuild}
             <button aria-pressed={draft.kind === 'build'} onclick={authorizeBuild}
               title="Edit an isolated worktree"><Pickaxe size={14}/> Build</button>
-          {:else if canManage}
-            <button aria-pressed={setup} disabled={busy || !!pending} onclick={() => manage()}
-              title="Allow ADM to change and verify dev settings"><Shield size={14}/> Manage</button>
           {/if}
         </Segmented>
-        <small class="mode dim grow">{setup ? 'Can change dev settings' : draft.kind === 'ask' ? 'Read-only' : 'Separate worktree'}</small>
+        <small class="mode dim grow">{canManage ? 'Can change dev settings' : draft.kind === 'ask' ? 'No file edits' : 'Separate worktree'}</small>
         {#if canBuild && team}
           <Button size="sm" class="sprint" disabled={busy || retarget || ws.stale || !!pending} onclick={() => sprint = {}}>
             <Play size={12}/><span>Start sprint</span>
@@ -522,7 +505,7 @@
     {#if !preview && !pending?.sprint_go}
     <div class={['meta row', { build }]} inert={busy}>
       {#if running}<span class="dim">Next</span>{/if}
-      <ModelPicker bind:this={picker} role={ws.role} action={draft.kind === 'build' || setup} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
+      <ModelPicker bind:this={picker} role={ws.role} action={draft.kind === 'build'} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
       {#if build}
         <div class="extras row wrap">
           {#if assignment.custom && !pending}

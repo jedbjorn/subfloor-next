@@ -45,7 +45,6 @@ type Location = {
   target?: string
 }
 export type Draft = {
-  setup?: boolean
   prompt: string; kind: Exclude<Kind, 'sprint'>; selection: Selection; last?: string
   target?: string; updateId?: string; wake: boolean; busy?: boolean; error?: string
   review?: BuildReview | null
@@ -61,7 +60,6 @@ export type BuildReview = {
 }
 export type Assignment = {
   launch?: Launch
-  setup?: boolean
   prompt: string; kind: Kind; role: Role; conversation_id: string | null
   sprint_go?: { number: number; user: string; timeout_seconds: number; from_run?: string }
   spec_review?: Run['spec_review']

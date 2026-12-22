@@ -7,7 +7,7 @@ import subprocess
 import time
 import uuid
 
-from communication import install  # Capture the synthetic providers' actual inputs.
+from communication import install, seen  # Capture the synthetic providers' actual inputs.
 
 
 def key():
@@ -24,7 +24,7 @@ def exercise(h, project, fresh):
     api(path, {**project, "mode": "small"})
 
     def prompts():
-        return [json.loads(p) for p in (h.fixture_home / "prompts").read_text().splitlines()]
+        return seen(h)
 
     def feature(title, previous=None):
         data = {} if previous is None else next(f for f in api(plan)["features"] if f["id"] == previous["id"])
