@@ -179,23 +179,55 @@ fn timed(query: &str) -> String {
     )
 }
 
-pub(crate) async fn claim(app: &App) -> sqlx::Result<Option<(Uuid, bool, bool)>> {
+/// Start the run the scheduler admitted, on the seat it chose. A seat that
+/// began draining since, or a run cancelled since, stays put.
+pub(crate) async fn claim(
+    app: &App,
+    id: Uuid,
+    lane: Option<i32>,
+) -> sqlx::Result<Option<(Uuid, bool, bool)>> {
     let mut tx = app.db.begin().await?;
+    if let Some(lane) = lane {
+        // A team change waits for this share lock, so it never drains a
+        // seat a turn is taking.
+        let open = sqlx::query_scalar::<_, i32>(
+            "SELECT s.lane FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN project_seats s ON s.project_id=c.project_id AND s.role=c.role
+             WHERE r.id=$1 AND s.lane=$2 AND s.state='open' FOR SHARE OF s",
+        )
+        .bind(id)
+        .bind(lane)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if open.is_none() {
+            return Ok(None);
+        }
+    }
     let next = sqlx::query_as::<_, (Uuid, bool, bool, bool)>(
-        "UPDATE runs SET status='running',progress='Preparing',
+        "UPDATE runs SET status='running',progress='Preparing',lane=$2,held=NULL,
             started_at=CASE WHEN delivery->>'stage'='resuming' AND started_at IS NOT NULL
                 THEN started_at ELSE statement_timestamp() END
-        WHERE id=(SELECT id FROM runs WHERE status='queued' ORDER BY created_at,id
-                  LIMIT 1 FOR UPDATE SKIP LOCKED)
-        AND status='queued' RETURNING id, delivery IS NOT NULL,
+        WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING id, delivery IS NOT NULL,
             kind<>'ask' AND job_parent IS NULL,
             EXISTS(SELECT FROM maintenance_attempts a WHERE a.run_id=runs.id AND a.notify_revision IS NOT NULL)",
     )
+    .bind(id)
+    .bind(lane)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((id, reviewed, estimate, notify)) = next else {
         return Ok(None);
     };
+    // The chat's seat label follows the seat it now runs on.
+    if lane.is_some() {
+        sqlx::query(
+            "UPDATE conversations c SET lane=$2 FROM runs r WHERE r.id=$1 AND c.id=r.conversation_id",
+        )
+        .bind(id)
+        .bind(lane)
+        .execute(&mut *tx)
+        .await?;
+    }
     if estimate {
         // Match the route known before dispatch. Later reserve changes cannot
         // change an already issued forecast. No cross-project fallbacks.
@@ -600,7 +632,7 @@ pub(crate) fn project(mut run: Value) -> Value {
     }
     continuation(&mut steps, &run, &clock);
     run["timing"] = json!({
-        "queued_ms":clock["queued_ms"],"started_ms":start,"ended_ms":end,"ahead":clock["ahead"],
+        "queued_ms":clock["queued_ms"],"started_ms":start,"ended_ms":end,"ahead":clock["ahead"],"held":clock["held"],
         "interrupted":clock["interrupted"],"steps":steps,
         "mixed_routes":history["mixed_routes"]==true,"samples":history["samples"].as_u64().unwrap_or_default(),"last_seconds":history["last_seconds"],
         "initial":forecast(start,&history["initial"],finish,&waits), "refined":refined,

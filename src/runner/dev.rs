@@ -17,6 +17,46 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
+/// A host check or Live drive in progress. One runs at a time per dev
+/// machine (two drives on one machine would collide on ports), and at most
+/// the server's check cap at once across machines. Turns, integration checks
+/// and setup tests all take one; none takes a second while holding one.
+pub(crate) struct Lease {
+    _machine: tokio::sync::OwnedMutexGuard<()>,
+    _slot: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// Wait for this machine and a free check slot.
+pub(crate) async fn lease(machine: Uuid) -> Lease {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, LazyLock, Mutex},
+    };
+    static MACHINES: LazyLock<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    static SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
+        Arc::new(tokio::sync::Semaphore::new(
+            crate::scheduler::settings().checks,
+        ))
+    });
+    let lock = MACHINES
+        .lock()
+        .expect("machine leases")
+        .entry(machine)
+        .or_default()
+        .clone();
+    let machine = lock.lock_owned().await;
+    let slot = SLOTS
+        .clone()
+        .acquire_owned()
+        .await
+        .expect("the check slots stay open");
+    Lease {
+        _machine: machine,
+        _slot: slot,
+    }
+}
+
 #[derive(Serialize)]
 pub struct Pack {
     pub id: &'static str,
@@ -820,6 +860,7 @@ impl Remote {
             !named || (probe["named_checks"] == true && current(packs, &probe["pack_versions"])),
             "Update the paired runner to enable named checks."
         );
+        let _lease = lease(m.id).await;
         // A test box being reset is never also running a check.
         let _check = if m.kind == "local" {
             None

@@ -266,6 +266,25 @@ if not resumed:
 if params.get("model") == "spec-review-test":
     assert readonly and not resumed
     (Path(os.environ["CODEX_HOME"]) / "review-input").write_text(prompt)
+def hold_turn(prompt, home):
+    """HOLD:name keeps the turn running, with 48 MiB resident, until the test
+    creates holds/name under the fixture home. Each start is logged in
+    holds/name.started, so a test knows exactly which turns overlap."""
+    import re
+    names = re.findall(r"HOLD:([A-Za-z0-9_-]+)", prompt)
+    if not names:
+        return
+    holds = home / "holds"
+    holds.mkdir(exist_ok=True)
+    ballast = b"\x01" * (48 << 20)
+    for name in names:
+        with open(holds / (name + ".started"), "a") as log:
+            log.write(f"{os.getpid()}\n")
+        while not (holds / name).exists():
+            time.sleep(.1)
+    del ballast
+
+
 request = prompt.split("Current operator request:\n")[-1]
 def vault_echo():
     return (Path(os.environ["CODEX_HOME"]) / "vault-echo").read_text().split()
@@ -273,6 +292,8 @@ if not isolated and "Choose a report layout" in request and "features.default_mo
     ask(request, frame)
 else:
     reply(frame, turn={"id":turn})
+if "HOLD:" in prompt:
+    hold_turn(prompt, Path(os.environ["CODEX_HOME"]))
 if snapshot:
     # Even an unsolicited request from a CLI cannot open the review shell,
     # steer this Ask or start a second conversation.

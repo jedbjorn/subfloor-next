@@ -28,7 +28,11 @@
   <div class="row wrap labels">
     <span>{done} of {steps.length} steps</span>
     {#if status === 'queued'}
-      <span>{timing.ahead ?? '—'} ahead{#if current} · {interval(timing.queued_ms, current)} waiting{/if}</span>
+      {#if timing.held}
+        <span>{timing.held}{#if current} · {interval(timing.queued_ms, current)}{/if}</span>
+      {:else}
+        <span>{timing.ahead ?? '—'} ahead{#if current} · {interval(timing.queued_ms, current)} waiting{/if}</span>
+      {/if}
     {:else if timing.interrupted}
       <span>Timing interrupted</span>
     {:else if timing.started_ms !== null && (timing.ended_ms !== null || current !== null)}

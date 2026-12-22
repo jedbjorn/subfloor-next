@@ -1739,6 +1739,10 @@ def exercise(root):
         import team
         team.exercise(sys.modules[__name__], project)
         return
+    if "--scheduler" in sys.argv:
+        import scheduler
+        scheduler.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--units" in sys.argv:
         import units
         units.exercise(sys.modules[__name__], project)
@@ -2153,6 +2157,12 @@ if __name__=="__main__":
         env["SF_SCRATCH_SERVER"]="1"
         # Never the operator's own OpenCode: fixtures that need one configure it.
         env["SF_OPENCODE"]="off"
+        # The scheduler sizes its caps from memory. Fix it, so a busy test machine
+        # never holds work: 16 GiB with 8 GiB free (scratch servers only).
+        env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
+        if "--scheduler" in sys.argv:
+            env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
+            (Path(tmp)/"memory-available").write_text("8192")
         # Never the operator's real Claude config: the fixture login state lives here.
         claude_config=Path(tmp)/"claude-config"
         claude_config.mkdir()

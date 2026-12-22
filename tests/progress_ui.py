@@ -1,5 +1,6 @@
 """Browser fixtures for the private timing panel. Use only integration.py's temporary DB."""
 import json
+import time
 import subprocess
 from progress import record_wait
 
@@ -86,10 +87,21 @@ def check(request, sql, wait, during, project, port):
               milestones=jsonb_build_object(
                 'development1',run_ms(now())-303000,'checking1',run_ms(now())-121000,
                 'review1',run_ms(now())-112000,'repair2',run_ms(now())-22000) WHERE id='{active["id"]}'""")
+    # One turn at a time for this board, so the next two wait behind the sprint.
+    request("server/turns", {"turns": 1})
     queued = send("Format the print preview for A4", quick)
     second = send("Add a keyboard shortcut to recalculate", medium, reviewer=reviewer)
     sql(f"""UPDATE runs SET created_at=now()-interval '73 seconds' WHERE id='{queued['id']}';
             UPDATE runs SET created_at=now()-interval '42 seconds' WHERE id='{second['id']}'""")
+    for _ in range(100):
+        rows = {r["id"]: r for r in request("state?project=" + pid)["mini_sprints"]}
+        if all(rows[r["id"]]["timing"]["held"] for r in (queued, second)):
+            break
+        time.sleep(.1)
+    # Ahead counts earlier waiting turns only; each says what it waits for.
+    assert [(rows[r["id"]]["timing"]["ahead"], rows[r["id"]]["timing"]["held"]) for r in (queued, second)] == \
+        [(0, "Waiting for a free turn"), (1, "Waiting for a free turn")], rows
     fixture = {"project": pid, "active": active["id"], "old": old["id"], "recent": row["id"]}
     subprocess.run(["node", "tests/browser.mjs", str(port), "--progress-ui", json.dumps(fixture)], check=True)
+    request("server/turns", {"turns": None})
     assert wait(active, "verified")["delivery"]["stage"] == "concluded"

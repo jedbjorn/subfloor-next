@@ -33,6 +33,7 @@ mod questions;
 mod report;
 mod research;
 mod runner;
+mod scheduler;
 mod server_update;
 mod sharing;
 mod skills;
@@ -286,6 +287,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(outputs::routes())
         .merge(planning::routes())
         .merge(research::routes())
+        .merge(scheduler::routes())
         .merge(server_update::routes())
         .merge(skills::routes())
         .merge(sharing::routes())
@@ -380,7 +382,7 @@ fn main() -> Result<()> {
     daemon()
 }
 
-#[tokio::main(worker_threads = 2)]
+#[tokio::main(worker_threads = 4)]
 async fn daemon() -> Result<()> {
     let mut cfg = Config::parse();
     // Before anything can replace the executable on disk.
@@ -413,8 +415,24 @@ async fn daemon() -> Result<()> {
     std::fs::create_dir_all(cfg.state.join("worktrees"))?;
     let url = std::env::var("SF_DATABASE_URL")
         .context("use scripts/subfloor to start a local database, or set SF_DATABASE_URL")?;
+    // Several turns poll and publish at once: up to 24 connections, within
+    // what the database allows beside its reserved and maintenance slots.
+    let allowed: i64 = {
+        use sqlx::Connection;
+        let mut probe = sqlx::PgConnection::connect(&url)
+            .await
+            .context("PostgreSQL connection failed")?;
+        let max: String = sqlx::query_scalar("SHOW max_connections")
+            .fetch_one(&mut probe)
+            .await?;
+        let reserved: String = sqlx::query_scalar("SHOW superuser_reserved_connections")
+            .fetch_one(&mut probe)
+            .await?;
+        probe.close().await?;
+        max.parse::<i64>().unwrap_or(16) - reserved.parse::<i64>().unwrap_or(3) - 4
+    };
     let db = PgPoolOptions::new()
-        .max_connections(6)
+        .max_connections(allowed.clamp(6, 24) as u32)
         .acquire_timeout(Duration::from_secs(5))
         .connect(&url)
         .await
@@ -490,7 +508,7 @@ async fn daemon() -> Result<()> {
             eprintln!("Tailscale Serve proxy port ready at 127.0.0.1:{port}");
         }
     }
-    let worker = tokio::spawn(jobs::worker(app.clone(), stop.clone()));
+    let worker = tokio::spawn(scheduler::worker(app.clone(), stop.clone()));
     let checks = tokio::spawn(background::worker(app.clone(), stop.clone()));
     tokio::spawn(research::worker(app.clone(), stop.clone()));
     tokio::spawn(server_update::worker(app.clone(), stop.clone()));

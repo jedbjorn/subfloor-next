@@ -26,7 +26,7 @@
   <summary>
     <strong>Timeline</strong>
     <span class="dim">
-      · {live ? phase(live, run.delivery?.units) : run.status === 'queued' ? 'Queued' : done + ' of ' + timing.steps.length + ' steps'}
+      · {live ? phase(live, run.delivery?.units) : run.status === 'queued' ? timing.held ?? 'Queued' : done + ' of ' + timing.steps.length + ' steps'}
       {#if run.delivery?.units?.length} · {run.delivery.units.length} work units{/if}
       {#if timing.started_ms !== null && timing.ended_ms !== null && !timing.interrupted}
         · {interval(timing.started_ms, timing.ended_ms, timing.wait_ms)} {timing.wait_ms ? 'AI time' : 'execution'}

@@ -2,9 +2,10 @@
 //! gives (migration 0065). A seat is a numbered lane of PLN, DEV or REV, such
 //! as DEV 2. Changing the mode opens lanes or drains them. A draining lane
 //! takes no new turns and closes once nothing runs on it. A mode change never
-//! cancels work and never deletes a chat. Until a scheduler claims seats, one
-//! turn runs at a time on the server, a chat takes its seat when a turn is
-//! submitted, and a lane with nothing on it closes at once.
+//! cancels work and never deletes a chat. A chat is labelled with a seat when
+//! a turn is submitted; the scheduler (src/scheduler.rs) gives the turn a
+//! free seat when it starts, preferring that one, and the turn holds it
+//! until it ends. A draining lane with no turn running on it closes at once.
 use crate::{Api, App, api::access, auth::Operator, bad, denied};
 use axum::{
     Json, Router,
