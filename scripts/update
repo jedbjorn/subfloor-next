@@ -216,12 +216,21 @@ if [[ -s $pidfile && -e /proc/$(<"$pidfile")/exe ]]; then
 elif [[ -n ${SF_DATABASE_URL:-} ]]; then
     fail "Updates back up only Subfloor's own database. Back up SF_DATABASE_URL yourself, then update with git pull and setup."
 fi
+# In a session of its own, so Ctrl-C here ends neither the start nor the server.
+starting=
 start_server() {
     if (( ${#server_env[@]} )); then
-        env -i "${server_env[@]}" "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 || true
+        setsid env -i "${server_env[@]}" "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
     else
-        sub start >/dev/null 2>&1 || true
+        setsid "$root/scripts/subfloor" start 8>&- >/dev/null 2>&1 &
     fi
+    starting=$!
+    start_ended
+}
+# A signal ends `wait` early; the start still has to finish.
+start_ended() {
+    while [[ -n $starting ]] && kill -0 "$starting" 2>/dev/null; do wait "$starting" || true; done
+    starting=
 }
 # Up within the bound and answering with the expected version (any, when empty).
 healthy() {
@@ -409,31 +418,61 @@ undo_files() {
         restore_build
     fi
 }
-undo() {
-    sub stop >/dev/null 2>&1 || true
+# Everything the update replaced, put back as one step that a second Ctrl-C
+# cannot cut short. The database that ran is moved aside, never deleted,
+# until the backup is in its place.
+put_back() (
+    trap '' INT TERM HUP
     undo_files
     if [[ -d $upd/database.new ]]; then
-        rm -rf "$SF_STATE/postgres"
-        mv "$upd/database.new" "$SF_STATE/postgres"
+        rm -rf "$SF_STATE/postgres.replaced"
+        if [[ ! -d $SF_STATE/postgres ]] || mv "$SF_STATE/postgres" "$SF_STATE/postgres.replaced"; then
+            mv "$upd/database.new" "$SF_STATE/postgres" && rm -rf "$SF_STATE/postgres.replaced"
+        fi
     fi
+)
+# From here on a failed or interrupted step never ends the recovery early.
+recover() { set +e; trap : INT TERM HUP; }
+undo() {
+    recover
+    start_ended
+    sub stop >/dev/null 2>&1 || true
+    put_back || true
     start_server
     if healthy ""; then
         finish undone 7 "The new version did not start, so the update was undone: $current is running again."
     fi
     finish undone 7 "The update was undone, but the previous version did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
 }
-trap undo INT TERM HUP
+# Before the new version ever ran, the database is as it was: leave it alone.
+cut_short() {
+    recover
+    sub stop >/dev/null 2>&1 || true
+    (trap '' INT TERM HUP; rm -rf "$upd/database.part" "$upd/database.new")
+    put_back || true
+    start_server
+    if healthy ""; then
+        finish failed 1 "The update was interrupted, so nothing changed: $current is running."
+    fi
+    finish failed 1 "The update was interrupted and nothing changed, but the server did not start: check $SF_STATE/daemon.log, then run ./scripts/subfloor start."
+}
+trap cut_short INT TERM HUP
 if ! stopping=$(sub stop 2>&1); then
-    undo_files
+    put_back || true
     finish failed 1 "Could not stop the server, so nothing changed: $stopping"
 fi
-rm -rf "$upd/database.new"
-if [[ -d $SF_STATE/postgres ]] && ! cp -a --reflink=auto "$SF_STATE/postgres" "$upd/database.new"; then
-    rm -rf "$upd/database.new"
-    undo_files
-    start_server
-    finish database 1 "The database could not be backed up (disk space?), so nothing changed."
+# A backup has its name only once it is whole.
+rm -rf "$upd/database.part" "$upd/database.new"
+if [[ -d $SF_STATE/postgres ]]; then
+    if ! cp -a --reflink=auto "$SF_STATE/postgres" "$upd/database.part"; then
+        rm -rf "$upd/database.part"
+        put_back || true
+        start_server
+        finish database 1 "The database could not be backed up (disk space?), so nothing changed."
+    fi
+    mv "$upd/database.part" "$upd/database.new"
 fi
+trap undo INT TERM HUP
 if [[ $kind == archive ]]; then
     rm -rf "$stage.outgoing"
     mv "$root" "$stage.outgoing"
