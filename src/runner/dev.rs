@@ -443,6 +443,11 @@ impl Machine {
                 // replace it with the bundled runner, once, and call again.
                 if !replaced && t.replace(state, self).await.unwrap_or(false) {
                     replaced = true;
+                    eprintln!(
+                        "Dev machine {}: replaced the runner this server installed with version {}.",
+                        self.id,
+                        enroll::bundled_version()
+                    );
                     continue;
                 }
                 anyhow::bail!(STALE_INSTALL);
