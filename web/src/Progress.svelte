@@ -29,7 +29,8 @@
     <span>{done} of {steps.length} steps</span>
     {#if status === 'queued'}
       {#if timing.held}
-        <span>{timing.held}{#if current} · {interval(timing.queued_ms, current)}{/if}</span>
+        <!-- The card's status line already says why it waits. -->
+        <span>Queued{current ? ' · ' + interval(timing.queued_ms, current) + ' waiting' : ''}</span>
       {:else}
         <span>{timing.ahead ?? '—'} ahead{#if current} · {interval(timing.queued_ms, current)} waiting{/if}</span>
       {/if}
