@@ -1576,6 +1576,10 @@ def exercise(root):
         import communication
         communication.exercise(sys.modules[__name__], project, fresh)
         return
+    if "--messages" in sys.argv:
+        import messages
+        messages.exercise(sys.modules[__name__], project, fresh)
+        return
     if "--communication-ui" in sys.argv:
         import communication_ui
         communication_ui.exercise(sys.modules[__name__], project, fresh)
@@ -2082,6 +2086,9 @@ if __name__=="__main__":
     native_docs = "--native-docs" in sys.argv
     if (communication_test or native_docs) and len(sys.argv) != 2:
         sys.exit("Run each communication and docs fixture separately.")
+    messages_test = "--messages" in sys.argv
+    if messages_test and len(sys.argv) != 2:
+        sys.exit("Run the disposable role message fixture separately.")
     role_handoff_test = "--role-handoff-ui" in sys.argv
     if role_handoff_test and len(sys.argv) != 2:
         sys.exit("Run the disposable role handoff fixture separately.")
@@ -2143,7 +2150,7 @@ if __name__=="__main__":
         fake_maintenance = event_test or fake_notify or "--maintenance" in sys.argv or "--maintenance-ui" in sys.argv
         fake_github = acceptance_test or fake_maintenance or git_push_test or pr_watch_test or merge_test or "--github" in sys.argv or "--github-ui" in sys.argv
         bridge_test = "--bridge" in sys.argv or "--bridge-ui" in sys.argv
-        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
+        isolated = setup_test or vault_test or disk_test or question_test or ops_test or sprint_go_test or defaults_test or communication_test or checks_test or packs_test or components_test or "--helpers" in sys.argv or "--helpers-ui" in sys.argv or diagnostics_test or fake_updates or fake_opencode or fake_github or bridge_test or role_handoff_test or messages_test or "--streams" in sys.argv or "--streams-ui" in sys.argv or "--project-metadata" in sys.argv or "--analytics-replay" in sys.argv
         if isolated:
             if "--live" in sys.argv or "--native-steering" in sys.argv or "--native-streams" in sys.argv or "--native-mixed" in sys.argv:
                 sys.exit("Run the disposable provider fixture separately.")
@@ -2188,7 +2195,7 @@ if __name__=="__main__":
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
-        if "--scheduler" in sys.argv:
+        if "--scheduler" in sys.argv or messages_test:
             env["SF_MEMORY_AVAILABLE"]=str(Path(tmp)/"memory-available")
             (Path(tmp)/"memory-available").write_text("8192")
         # Never the operator's real Claude config: the fixture login state lives here.

@@ -374,6 +374,7 @@ Checks V07 V09 D14 D15 D16
 2. Under **Questions for you**, a countdown and **Answer in chat** mean the lead is still waiting. **Reply in chat** opens a stopped assignment. Check its partial changes before starting another request.
 3. Use **Set aside** for a stopped question. The original conversation stays available. Reading and setting aside questions use no model turns.
 4. Open **Active** to follow or steer ongoing work. **Recent issues** links to the latest blocked and failed turns from the last 24 hours. Background commands are in **Jobs**.
+5. Roles settle most questions between themselves, so you see an escalation only when a role needs you: its question is marked with who escalated it. If two roles go back and forth six times without you, the thread stops and one line names both roles and the subject. **Open chat** shows the thread; **Set aside** hides the line.
 
 Checks S01 S08 U04 U07 U08 W12 D19
 

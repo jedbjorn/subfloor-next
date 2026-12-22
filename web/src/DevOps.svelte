@@ -21,6 +21,8 @@
   import TurnDocs from './TurnDocs.svelte'
   import Stack from './Stack.svelte'
   import Thinking from './Thinking.svelte'
+  import RoleMessage from './RoleMessage.svelte'
+  import { party } from './roleMessages'
   import { runState } from './statusMap'
   import { Button, Picker, Status } from './lib/ui'
 
@@ -135,9 +137,13 @@
             <Button disabled={paging} onclick={older}>Load older turns</Button>
           {/if}
           {#each ops.turns as turn (turn.id)}
+            {const woke = $derived(turn.role_messages?.find(m => m.place === 'woke'))}
             <article>
-              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>You</div>
-              <div class="prompt">{turn.prompt}</div>
+              <div class="meta row user"><time title={timestamp(turn.created_at, true)}>{timestamp(turn.created_at)}</time>{woke ? 'From ' + party(woke.from_role, woke.from_seat, woke.from_project, true) : 'You'}</div>
+              {#if woke}<div class="woke"><RoleMessage message={woke} ops/></div>{:else}<div class="prompt">{turn.prompt}</div>{/if}
+              {#each turn.role_messages?.filter(m => m.place === 'read') ?? [] as note (note.id)}
+                <div class="woke"><RoleMessage message={note} ops/></div>
+              {/each}
               <div class="meta row wrap">
                 <strong class="accent">DevOps</strong>{#if !active(turn.status)}<RunStatus status={turn.status}/>{/if}
                 <span>{describeLead(turn)}</span>
@@ -146,6 +152,9 @@
               <!-- A turn at work is the thinking line: the mark, what it is doing, the stop. No card until there is an answer. -->
               <div class={['reply', { working: active(turn.status) && !turn.answer }]}>
                 {#if turn.answer}<OperationAnswer text={turn.answer} receipt={turn.context_stats?.receipt}/>{/if}
+                {#each turn.role_messages?.filter(m => m.place === 'sent') ?? [] as sent (sent.id)}
+                  <RoleMessage message={sent} ops/>
+                {/each}
                 {#if active(turn.status)}
                   {const stopping = $derived(turn.cancel_requested || turn.progress === 'Stopping…')}
                   <div class="row current">
@@ -261,6 +270,7 @@
   .meta strong { font: 600 12.5px var(--mono) }
   .user { align-self: flex-end; margin-top: 8px }
   .prompt, .reply { max-width: 94%; border-radius: 4px 14px 14px; padding: 14px 17px; overflow-wrap: anywhere }
+  .woke { align-self: flex-start; width: min(94%, 40rem) }
   .prompt {
     align-self: flex-end; white-space: pre-wrap; background: var(--blue-wash); padding: 11px 15px;
     border: 1px solid color-mix(in srgb, var(--blue) 28%, transparent); border-radius: 14px 14px 4px 14px;
