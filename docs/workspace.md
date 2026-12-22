@@ -84,6 +84,8 @@ Coming from original Subfloor? [Transfer your selected project knowledge](admin.
 
 **Solo** includes DEV, ADM, direct work and independent Build review. A team adds PLN and REV chats and full sprints, even for one person: **Small team** has 1 PLN, 2 DEV and 1 REV, **Large team** 2 PLN, 4 DEV and 3 REV. Each numbered seat, such as DEV 2, labels its chats. As a project admin, choose **Settings → General → Project mode**, then **Save changes**. Grow or shrink by switching mode. A smaller team lets running work finish before a seat closes, and chats stay. On desktop, select the mode at the bottom of the role list to open project settings.
 
+**Settings → General → Commands** chooses **Approve for me** or **Full access** for the project, or follows the server default. See [command access](models.md#command-access).
+
 Choose **Local** to check work on the server, or use an assigned dev machine. A known verification command is helpful. You can also ask [ADM to find and test it](admin.md#give-adm-a-setup-goal) after adding the project.
 
 ## Share a project
