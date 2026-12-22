@@ -78,7 +78,7 @@
           <ol class="beats">
             <li><button class="beat" type="button" data-go="0"><span class="code">PLN</span><b>Plan</b><span class="t">Say what you want. The planner writes the spec and checks it can be proven on your dev machine.</span></button></li>
             <li><button class="beat" type="button" data-go="1"><span class="code">DEV</span><b>Build</b><span class="t">A developer builds it in its own worktree. Your checkout is left alone.</span></button></li>
-            <li><button class="beat" type="button" data-go="3"><span class="code">REV</span><b>Review</b><span class="t">The server runs your check on the exact result. A separate reviewer, on another model if you like, judges it without the developer’s account.</span></button></li>
+            <li><button class="beat" type="button" data-go="3"><span class="code">REV</span><b>Review</b><span class="t">The server runs your check on the exact result. A separate reviewer, on another model if you like, judges it without hearing the developer’s side.</span></button></li>
             <li><button class="beat" type="button" data-go="4"><span class="code">DEV</span><b>Repair</b><span class="t">What does not hold goes back, is fixed and reviewed again. After five rounds it asks you.</span></button></li>
           </ol>
           <button class="pill pill--sm play" id="play" type="button" hidden>Play again</button>
@@ -96,10 +96,10 @@
               <div class="bar" id="run-bar"><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span><span class="done"></span></div>
               <ol class="steps" id="run-steps">
                 <li class="done"><span class="n"><b>PLN plan</b><small>Claude Code · opus</small></span><span class="d">41s</span></li>
-                <li class="done"><span class="n"><b>DEV build</b><small>Codex · gpt-5.4</small></span><span class="d">2m 04s</span></li>
+                <li class="done"><span class="n"><b>DEV build</b><small>Codex</small></span><span class="d">2m 04s</span></li>
                 <li class="done"><span class="n"><b>Check</b></span><span class="d">18s</span></li>
                 <li class="done"><span class="n"><b>REV review</b><small>Claude Code · sonnet</small></span><span class="d">52s</span></li>
-                <li class="done"><span class="n"><b>DEV repair 1</b><small>Codex · gpt-5.4</small></span><span class="d">1m 12s</span></li>
+                <li class="done"><span class="n"><b>DEV repair 1</b><small>Codex</small></span><span class="d">1m 12s</span></li>
                 <li class="done"><span class="n"><b>Check · Round 2</b></span><span class="d">19s</span></li>
                 <li class="done"><span class="n"><b>REV review · Round 2</b><small>Claude Code · sonnet</small></span><span class="d">47s</span></li>
                 <li class="done"><span class="n"><b>PLN conclusion</b><small>Claude Code · opus</small></span><span class="d">49s</span></li>
@@ -110,7 +110,7 @@
               <div class="round" id="run-r1">
                 <div class="rh"><b>Round 1 · Original</b><span class="fact" id="run-c1">{{st:check}}Check passed</span><span class="tree">4be19a02</span></div>
                 <code class="sh">$ python3 -m pytest -q</code>
-                <p class="who"><span><span class="code">DEV</span> Codex · gpt-5.4</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
+                <p class="who"><span><span class="code">DEV</span> Codex</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
                 <div class="verdict" id="run-v1">
                   <p class="vh">{{st:return:info}}<b>REV evidence · Changes requested</b></p>
                   <p><b>Medium</b> · A refund larger than the invoice takes the total below zero. Add the case to <code>test_totals.py</code>.</p>
@@ -118,7 +118,7 @@
               </div>
               <div class="round" id="run-r2">
                 <div class="rh"><b>Round 2 · Repair 1</b><span class="fact" id="run-c2">{{st:check}}Check passed</span><span class="tree">9f3c07d1</span></div>
-                <p class="who"><span><span class="code">DEV</span> Codex · gpt-5.4</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
+                <p class="who"><span><span class="code">DEV</span> Codex</span><span><span class="code">REV</span> Claude Code · sonnet</span></p>
                 <div class="verdict" id="run-v2">
                   <p class="vh">{{st:check}}<b>REV evidence · Approved</b></p>
                   <p>Totals stop at zero and the new case is covered. The saved dev check passed for this tree.</p>
@@ -159,7 +159,7 @@
         <p>Work runs as saved steps. After a restart it continues where it stopped. At a usage limit it moves to your fallback model, or waits for the reset and resumes.</p>
         <div class="piece" role="img" aria-label="Two timeline steps: DEV build on Codex, then DEV repair on Claude Code, marked fallback after limit.">
           <ol class="steps">
-            <li class="done"><span class="n"><b>DEV build</b><small>Codex · gpt-5.4</small></span><span class="d">2m 04s</span></li>
+            <li class="done"><span class="n"><b>DEV build</b><small>Codex</small></span><span class="d">2m 04s</span></li>
             <li class="done"><span class="n"><b>DEV repair 1</b><small>Claude Code · sonnet · <i>fallback after limit</i></small></span><span class="d">1m 12s</span></li>
           </ol>
         </div>
@@ -167,8 +167,8 @@
       <article class="layer lit">
         {{mark:l3}}
         <p class="label">The structure <span>what it stands on</span></p>
-        <h3>Agents never hold your keys.</h3>
-        <p>Keys sit in a sealed vault; OpenCode gets a one-run stand-in. Agents have no SSH: they name a machine and a command, and the server runs it. Sign-ins stay yours to type.</p>
+        <h3>Keys stay in your vault.</h3>
+        <p>OpenCode works with a stand-in for one run, not the real key. Agents have no SSH: they name a machine and a command, and the server runs it. Sign-ins stay yours to type.</p>
         <div class="piece vault" role="img" aria-label="A vault entry: Anthropic, integrated, shown only by its last four characters. Key works.">
           <b>Anthropic</b><span class="pill pill--sm">Rotate</span>
           <span>Anthropic · Integrated · ••7c1e</span><span class="fact">{{st:check}}Key works</span>
@@ -177,7 +177,7 @@
     </div>
 
     <ul class="stance">
-      <li><h3>Open</h3><p>EUPL-1.2. It is a Linux alpha, and what is not proven yet is written down: the GitHub push, check and merge path, and Codex in the new command modes.</p></li>
+      <li><h3>Open</h3><p>The source is yours to read, run and change, under EUPL-1.2. It is an alpha, and the <a href="https://github.com/jedbjorn/subfloor-next/releases">release notes</a> say what is not proven yet.</p></li>
       <li><h3>Sovereign</h3><p>One Linux machine you own, reached only over your tailnet. The official Claude Code, Codex and OpenCode CLIs, on your own accounts.</p></li>
       <li><h3>Collaborative</h3><p>Invite people into a project. They share its decisions and docs and work on their own accounts. Open it from the tray app, a browser or your phone. Work keeps running when you close it.</p></li>
     </ul>
