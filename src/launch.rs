@@ -16,9 +16,9 @@
 //! it arrives turned off and marked as suggested.
 //!
 //! Which role may open which kind follows what its chat can start today:
-//! DEV a quick fix, a mini-sprint and, in a Team project, a sprint; PLN a
-//! sprint; REV and ADM a sprint for a roadmap feature. Everything runs as
-//! DEV work.
+//! DEV and ADM a quick fix, a mini-sprint and, in a Team project, a sprint;
+//! PLN a sprint; REV a sprint for a roadmap feature. Everything runs as DEV
+//! work.
 use crate::App;
 use serde_json::{Map, Value, json};
 use sqlx::{Postgres, Transaction};
@@ -86,16 +86,16 @@ impl Kind {
 /// The kinds a role's chat may open, as its composer and buttons allow today.
 fn kinds(role: &str, team: bool) -> &'static [Kind] {
     match (role, team) {
-        ("DEV", true) => &[Kind::Quick, Kind::Mini, Kind::Sprint],
-        ("DEV", false) => &[Kind::Quick, Kind::Mini],
-        ("PLN" | "REV" | "ADM", true) => &[Kind::Sprint],
+        ("DEV" | "ADM", true) => &[Kind::Quick, Kind::Mini, Kind::Sprint],
+        ("DEV" | "ADM", false) => &[Kind::Quick, Kind::Mini],
+        ("PLN" | "REV", true) => &[Kind::Sprint],
         _ => &[],
     }
 }
 
-/// REV and ADM start a sprint the way `/sprint #42` does: for a feature.
+/// REV starts a sprint the way `/sprint #42` does: for a feature.
 fn needs_feature(role: &str) -> bool {
-    matches!(role, "REV" | "ADM")
+    role == "REV"
 }
 
 /// An on or off launch option a proposal may carry. `field` is the launch
@@ -801,20 +801,23 @@ mod tests {
             check(&sprint, &facts("DEV", true), Feature::None, &[], accepts).unwrap()["kind"],
             "sprint"
         );
-        // PLN opens a sprint and nothing else; REV and ADM need a feature.
+        // ADM opens what DEV does, so a repair it found is one tap away.
+        for team in [true, false] {
+            assert_eq!(kinds("ADM", team), kinds("DEV", team));
+            assert!(check(&quick, &facts("ADM", team), Feature::None, &[], accepts).is_ok());
+        }
+        // PLN opens a sprint and nothing else; REV needs a feature.
         assert!(check(&sprint, &facts("PLN", true), Feature::None, &[], accepts).is_ok());
         let refused = check(&quick, &facts("PLN", true), Feature::None, &[], accepts);
         assert_eq!(refused.unwrap_err(), "PLN can open a sprint here.");
-        for role in ["REV", "ADM"] {
-            let none = check(&sprint, &facts(role, true), Feature::None, &[], accepts);
-            assert_eq!(
-                none.unwrap_err(),
-                "name an open roadmap feature for the sprint."
-            );
-            let with = check(&sprint, &facts(role, true), open(), &[], accepts).unwrap();
-            assert_eq!(with["feature"]["number"], 4);
-        }
-        assert!(check(&sprint, &facts("ADM", false), open(), &[], accepts).is_err());
+        let none = check(&sprint, &facts("REV", true), Feature::None, &[], accepts);
+        assert_eq!(
+            none.unwrap_err(),
+            "name an open roadmap feature for the sprint."
+        );
+        let with = check(&sprint, &facts("REV", true), open(), &[], accepts).unwrap();
+        assert_eq!(with["feature"]["number"], 4);
+        assert!(check(&sprint, &facts("REV", false), open(), &[], accepts).is_err());
         assert!(check(&quick, &facts("OPS", true), Feature::None, &[], accepts).is_err());
         let vague = draft(json!({"kind":"epic","request":"x"}));
         assert!(check(&vague, &facts("DEV", true), Feature::None, &[], accepts).is_err());

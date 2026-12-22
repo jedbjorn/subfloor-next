@@ -292,8 +292,9 @@ fn matches_reference(section: &Section, reference: &str) -> bool {
     reference == section.id
         || reference == section.url
         || reference
-            .strip_prefix("/help/")
-            .and_then(|path| path.split_once(".html#"))
+            .trim_start_matches('/')
+            .trim_start_matches("help/")
+            .split_once(".html#")
             .is_some_and(|parts| section.id.split_once('#') == Some(parts))
 }
 
@@ -488,10 +489,10 @@ mod tests {
             assert!(text.len() <= LIMIT && text.contains(&section.link));
             assert_eq!(text, lookup(url).unwrap());
             let (page, anchor) = section.id.split_once('#').unwrap();
-            assert_eq!(
-                text,
-                lookup(&format!("/help/{page}.html#{anchor}")).unwrap()
-            );
+            for form in ["/help/", "help/", ""] {
+                let link = format!("{form}{page}.html#{anchor}");
+                assert_eq!(text, lookup(&link).unwrap());
+            }
             assert_eq!(url, help_url(page, anchor));
             assert!(is_reference(url));
             assert!(!is_reference(&format!("{url}?private")));

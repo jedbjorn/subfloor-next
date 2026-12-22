@@ -173,17 +173,17 @@ def exercise(h, project, fresh):
     assert NOW + "sprint. Name a feature." in prompts()[-1]["prompt"]
     rev = turn("REV", opening({"kind": "sprint", "feature": 1}))
     assert rev["launch"]["feature"] == {"id": totals, "number": 1, "title": "Line totals"} and rev["launch"]["request"] == ""
-    adm = turn("ADM", opening({"kind": "sprint", "feature": 3, "request": "Show the tax line."}))
-    assert adm["launch"]["feature"]["number"] == 3
-    # A Solo project has no sprint and its ADM starts nothing.
+    adm = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}))
+    assert adm["launch"]["kind"] == "quick-fix" and "feature" not in adm["launch"], adm
+    # A Solo project has no sprint.
     lone = turn("DEV", opening(sprint), project_id=solo)
     assert lone["launch"]["kind"] == "mini-sprint"
     assert lone["launch"]["notes"] == ["Sprints need a Team project. Opened as a mini-sprint."]
     assert NOW + "quick-fix, mini-sprint." in prompts()[-1]["prompt"]
-    alone = turn("ADM", "LAUNCH_FORM say Nothing here.\n" + opening(sprint), project_id=solo)
-    assert alone["answer"] == "Nothing here.\n\nLaunch form not opened: ADM starts no work in this project."
-    assert NOW not in prompts()[-1]["prompt"] and GUIDE in prompts()[-1]["prompt"]
-    print("✓ DEV opens all three kinds, PLN a sprint, REV and ADM a sprint for a feature; Solo has no sprint", flush=True)
+    alone = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}), project_id=solo)
+    assert alone["launch"]["kind"] == "quick-fix", alone
+    assert NOW + "quick-fix, mini-sprint." in prompts()[-1]["prompt"]
+    print("✓ DEV and ADM open all three kinds, PLN a sprint, REV a sprint for a feature; Solo has no sprint", flush=True)
 
     # ---- Not a proposal: the format quoted back, a broken block, a question first.
     proposals = int(sql("SELECT count(*) FROM launch_proposals"))
