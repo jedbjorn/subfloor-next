@@ -176,6 +176,13 @@
 .check input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--blue); cursor: pointer; }
 .check input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .check:has(input:disabled) { color: var(--dim); cursor: default; }
+/* ---- group label: over one group in a list or a column. The label, how many the group holds, and
+   a hairline out to the edge that shows where the group starts. One per group: the rows under it
+   do not repeat it. A long name wraps and the hairline gives way. ---- */
+.group-label { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.group-label .label { min-width: 0; line-height: 1.45; }
+.group-label .mono { flex: none; font-size: 11px; line-height: 1; color: var(--faint); }
+.group-label::after { content: ""; flex: 1; align-self: center; height: 1px; background: var(--line); }
 
 /* ---- image viewer: the one translucent surface. The scrim dims the chat and carries no text;
    the picture, its caption and the controls are solid and sit on top of it. ---- */

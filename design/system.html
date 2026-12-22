@@ -18,6 +18,8 @@
   .comp .ex .seg { margin-left: 0; }
   .comp .ex .state { display: grid; justify-items: start; gap: 9px; }
   .comp .ex .pill.is-hover { color: var(--ink); border-color: var(--dim); }
+  .comp .ex .groups .units { padding: 6px 0 14px; }
+  .comp .ex .groups .units li { grid-template-columns: 34px 1fr; padding: 0; height: 34px; }
   .sizes-row { display: flex; align-items: flex-end; gap: 22px; }
   .sizes-row figure { margin: 0; display: grid; justify-items: center; gap: 10px; }
   .sizes-row figcaption { font: 500 10.5px/1 var(--mono); color: var(--faint); }
@@ -170,6 +172,13 @@
   <div class="comp"><span class="label">Checkbox</span>
     <div class="ex" style="gap:22px"><label class="check"><input type="checkbox" checked>Independent review</label><label class="check"><input type="checkbox">Live drive</label><label class="check"><input type="checkbox" disabled>Plan and conclude</label></div>
     <div class="spec"><b>.check</b> a choice in a form, a pick from a list<br>the browser's box, 16 px, in --blue<br>its words are its label</div></div>
+
+  <div class="comp"><span class="label">Group label</span>
+    <div class="ex" data-panel style="align-items:flex-start;gap:28px">
+      <div class="groups" style="width:300px"><div class="group-label"><span class="label">Stream #1 · Billing</span><span class="mono">2</span></div><ul class="units"><li><span class="code">#12</span><span class="u">Export invoices</span></li><li><span class="code">#31</span><span class="u">Saved cards</span></li></ul><div class="group-label"><span class="label">Stream #2 · Search</span><span class="mono">1</span></div><ul class="units"><li><span class="code">#7</span><span class="u">Saved views</span></li></ul><div class="group-label"><span class="label">Unassigned</span><span class="mono">1</span></div><ul class="units"><li><span class="code">#40</span><span class="u">Colour theme</span></li></ul></div>
+      <div style="width:170px"><div class="group-label"><span class="label">#9 · Data import and export</span><span class="mono">4</span></div></div>
+    </div>
+    <div class="spec"><b>.group-label</b> one per group<br>label type, count in mono, a hairline<br>the rows under it do not repeat it<br>a long name wraps, the hairline gives way</div></div>
 
   <div class="comp"><span class="label">Status glyph</span>
     <div class="ex"><i data-st="done"></i><i data-st="stopped"></i><i data-st="review"></i><i data-st="waiting"></i><i data-st="returned"></i><i data-st="failed"></i><i data-st="offline"></i><i data-st="warning" data-label="Vault key expires Friday"></i><span class="fact"><i data-st="done" data-label="Check passed"></i>31/31</span><span class="fact"><i data-st="review"></i><span class="code">REV1</span></span></div>

@@ -87,6 +87,16 @@ export async function planning(page, shot) {
   await submit('Split stream')
   await button('Stream #3 · Interface').waitFor()
   await shot('roadmap')
+  // Under the parent each child stream is a group of its own, and a dragged card lands in its own.
+  const group = (status, name) => column(status).getByRole('group', { name, exact: true })
+  const card = scope => scope.getByRole('button', { name: 'Feature #2 · Add calculator UI', exact: true })
+  await card(group('in_progress', 'Stream #3 · Interface')).waitFor()
+  await card(page).dragTo(column('near_term'))
+  await card(group('near_term', 'Stream #3 · Interface')).waitFor()
+  assert.deepEqual(await column('near_term').getByRole('heading', { level: 4 }).allTextContents(),
+    ['Stream #3 · Interface', 'Stream #4 · Verification'])
+  await card(page).dragTo(column('in_progress'))
+  await card(group('in_progress', 'Stream #3 · Interface')).waitFor()
 
   await page.goto(oldLink)
   await dialog.getByText('Spec #3 · Calculator spec · revision 2', { exact: true }).waitFor()

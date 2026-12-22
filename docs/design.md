@@ -28,7 +28,8 @@ spaced. Role codes (`DEV`, `PLN1`) are mono, 12 px, spaced. Operator text stays 
 | `Segmented` | A switch between two or three views or modes (Chat / Review, Ask / Build). `fill` in a dialog or a form: full width, 32 px high. |
 | `Tabs`, `NavItem` | The sections of a page, and the header navigation: spaced capitals, blue underline. |
 | `Card` | A raised panel that groups content. `pad` adds the standard padding. `as="details"` is a card that opens. |
-| `SectionLabel` | The spaced-capitals label above a group or column. |
+| `SectionLabel` | The spaced-capitals label above a section or a column. |
+| `GroupLabel` | The label over one group inside a list or a column, such as one stream's records: the spaced label, the group's `count`, a hairline to the edge. One per group; the rows under it do not repeat it. A lone group that the page already names goes without. `as` is the heading level. |
 | `RoleCode` | A role or unit code in mono. `live` when that role is working. |
 | `Field` | A labelled input with its hint. The label is a string or a snippet; `for` when the input is not its direct child. `dense` in a packed form. |
 | `Picker` | One record from a list: a conversation, a feature, a stream. The browser's select does the choosing and the closed state is drawn: `selected` cut with an ellipsis, one `meta`, the chevron. `wrap` in a form. Do not set a height on a bare `select`. |

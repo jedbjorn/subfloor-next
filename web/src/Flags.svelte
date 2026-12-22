@@ -10,7 +10,8 @@
   import { featureFor, openFeature, scopeIds } from './planView'
   import { message, timestamp } from './api'
   import type { Flag } from './planning'
-  import { Button, Card, Field, Picker, Segmented } from './lib/ui'
+  import { groupByStream, groupLabel, labelled } from './streamGroups'
+  import { Button, Card, Field, GroupLabel, Picker, Segmented } from './lib/ui'
 
   let { items }: { items: Flag[] } = $props()
   let flagId = $derived(ws.route.flag)
@@ -21,6 +22,12 @@
   let busy = $state(false)
   let error = $state('')
   let draft = $state.raw<Flag>()
+  // A flag sits with its feature's stream. Inside a stream the newest flag is first.
+  let streamOf = $derived(new Map(ws.plan.features.map(f => [f.id, f.stream_id])))
+  let groups = $derived(groupByStream(
+    items.filter(f => f.resolved === resolved).sort((a, b) => b.number - a.number),
+    ws.plan.streams, f => streamOf.get(f.feature_id ?? '')))
+  let named = $derived(labelled(groups, ws.route.stream))
   const close = () => ws.navigate({ flag: undefined, feature: undefined })
   $effect(() => {
     const id = flagId
@@ -63,24 +70,31 @@
     </Segmented>
   </div>
   {#if error && !ws.route.flag}<p class="alert" role="alert">{error}</p>{/if}
-  {#each items.filter(f => f.resolved === resolved) as flag (flag.id)}
-    {const feature = $derived(featureFor(flag.feature_id))}
-    <Card as="article" pad>
-      <div class="row">
-        <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
-        <button class="grow name" onclick={() => ws.navigate({ flag: flag.id })}>{reference(flag, 'Flag')}</button>
-      </div>
-      {#if flag.body}<Markdown text={flag.body}/>{/if}
-      <div class="row wrap small dim">
-        <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
-        {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
-        <span class="grow"></span>
-        <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
-        <Button size="sm" disabled={busy} onclick={() => save(flag)}>
-          {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
-        </Button>
-      </div>
-    </Card>
+  {#each groups as group (group.key)}
+    <div class="group" role={named ? 'group' : undefined} aria-labelledby={named ? 'group-' + group.key : undefined}>
+      {#if named}
+        <GroupLabel as="h2" id={'group-' + group.key} count={group.items.length} title={group.stream?.purpose || undefined}>{groupLabel(group)}</GroupLabel>
+      {/if}
+      {#each group.items as flag (flag.id)}
+        {const feature = $derived(featureFor(flag.feature_id))}
+        <Card as="article" pad>
+          <div class="row">
+            <FlagIcon size={16} class={flag.resolved ? 'dim' : 'warn'}/>
+            <button class="grow name" onclick={() => ws.navigate({ flag: flag.id })}>{reference(flag, 'Flag')}</button>
+          </div>
+          {#if flag.body}<Markdown text={flag.body}/>{/if}
+          <div class="row wrap small dim">
+            <time title={timestamp(flag.updated_at,true)}>{timestamp(flag.updated_at)}</time>
+            {#if feature}<button class="link feature" onclick={() => openFeature(feature.id)}>{featureLabel(feature)}</button>{/if}
+            <span class="grow"></span>
+            <button class="link" onclick={() => ws.navigate({ flag: flag.id })}>Edit</button>
+            <Button size="sm" disabled={busy} onclick={() => save(flag)}>
+              {#if flag.resolved}<RotateCcw size={14}/> Reopen{:else}<Check size={14}/> Resolve{/if}
+            </Button>
+          </div>
+        </Card>
+      {/each}
+    </div>
   {:else}
     <div class="empty">
       <FlagIcon size={30}/>
@@ -117,6 +131,8 @@
 
 <style>
   .fields { overflow-wrap: anywhere }
+  .group + .group { margin-top: calc(var(--section-gap) + 6px) }
+  .group :global(.group-label) { margin: 10px 0 12px }
   .name { text-align: left; justify-content: flex-start; font-weight: 580 }
   .name:hover { color: var(--accent) }
   .feature { white-space: normal; text-align: left; max-width: 100%; justify-content: flex-start }
