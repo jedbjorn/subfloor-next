@@ -261,6 +261,7 @@ pub async fn state(
              'previous',(SELECT jsonb_build_object('id',p.id,'number',pn.number,'title',decision_title(p.body))
                  FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
                  WHERE p.id=d.supersedes AND p.project_id=d.project_id))
+             ||jsonb_strip_nulls(jsonb_build_object('submission',decision_submission_item(d.id,$2)-'body'))
          FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
          JOIN members m ON m.project_id=d.project_id AND m.login=$2
          WHERE d.project_id=$1 AND d.status IN ('active','proposed')
@@ -288,6 +289,7 @@ pub async fn state(
     let minis = turns(db, cid, pid, &login, Some("build"), None, None).await?;
     let (now, questions) = sqlx::query_as::<_, (i64, i64)>(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
+             +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
          FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
     )
     .bind(&login)
@@ -1208,7 +1210,14 @@ pub struct Decision {
 
 // The caller holds the same project lock as feature editors. Publish first
 // so only competing proposals become obsolete. All changes commit together.
-async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login: &str) -> Api<()> {
+// `ended` is what a shell's submission of it is recorded as (`decisions`).
+pub(crate) async fn publish(
+    tx: &mut Transaction<'_, Postgres>,
+    pid: Uuid,
+    id: Uuid,
+    login: &str,
+    ended: crate::decisions::Published,
+) -> Api<()> {
     let parent = sqlx::query_scalar::<_, Option<Uuid>>(
         "UPDATE decisions SET status='active',accepted_by=$3
          WHERE id=$1 AND project_id=$2 AND status='proposed' RETURNING supersedes",
@@ -1221,7 +1230,7 @@ async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login:
     .ok_or_else(|| conflict("This proposal is no longer pending."))?;
     let Some(parent) = parent else {
         crate::legacy::link_accepted(tx, pid, id).await?;
-        return Ok(());
+        return crate::decisions::published(tx, id, login, ended, &[], &[]).await;
     };
     sqlx::query(
         "UPDATE decisions SET status='superseded'
@@ -1232,15 +1241,15 @@ async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login:
     .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| conflict("The original decision is no longer active."))?;
-    sqlx::query(
+    let proposals: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE decisions SET status='obsolete'
-         WHERE supersedes=$1 AND project_id=$2 AND status='proposed'",
+         WHERE supersedes=$1 AND project_id=$2 AND status='proposed' RETURNING id",
     )
     .bind(parent)
     .bind(pid)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    sqlx::query(
+    let features: Vec<Uuid> = sqlx::query_scalar(
         "WITH removed AS (
             DELETE FROM feature_decisions fd USING features f
             WHERE fd.feature_id=f.id AND f.project_id=$1 AND fd.decision_id=$2
@@ -1251,16 +1260,18 @@ async fn publish(tx: &mut Transaction<'_, Postgres>, pid: Uuid, id: Uuid, login:
          ), changed AS (
             UPDATE features SET revision=revision+1,updated_at=now()
             WHERE id IN (SELECT feature_id FROM removed) RETURNING id
+         ), planned AS (
+            UPDATE projects SET plan_revision=plan_revision+1
+            WHERE id=$1 AND EXISTS(SELECT FROM changed)
          )
-         UPDATE projects SET plan_revision=plan_revision+1
-         WHERE id=$1 AND EXISTS(SELECT FROM changed)",
+         SELECT feature_id FROM removed",
     )
     .bind(pid)
     .bind(parent)
     .bind(id)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    crate::decisions::published(tx, id, login, ended, &features, &proposals).await
 }
 
 pub async fn decide(
@@ -1275,23 +1286,47 @@ pub async fn decide(
 }
 
 /// Record a decision for `login`: an admin publishes it, a member proposes
-/// it. Locks the project like feature editors. Returns the decision and
-/// whether it was published. Agents (`records`) record through here too.
-pub(crate) async fn decide_in(
+/// it. Returns the decision and whether it was published. This is the
+/// person's own form; a shell submits through `decisions` instead.
+async fn decide_in(
     tx: &mut Transaction<'_, Postgres>,
     pid: Uuid,
     login: &str,
     d: Decision,
 ) -> Api<(Uuid, bool)> {
-    let admin = sqlx::query_scalar::<_, bool>(
+    let admin = decision_admin(tx, pid, login).await?;
+    let id = propose(tx, pid, login, &d.body, d.supersedes).await?;
+    if admin {
+        publish(tx, pid, id, login, crate::decisions::Published::Accepted).await?;
+    }
+    Ok((id, admin))
+}
+
+/// Lock the project like feature editors. Whether `login` is its admin.
+pub(crate) async fn decision_admin(
+    tx: &mut Transaction<'_, Postgres>,
+    pid: Uuid,
+    login: &str,
+) -> Api<bool> {
+    Ok(sqlx::query_scalar(
         "SELECT m.role='admin' FROM projects p JOIN members m ON m.project_id=p.id
          WHERE p.id=$1 AND m.login=$2 FOR UPDATE OF p FOR SHARE OF m",
     )
     .bind(pid)
     .bind(login)
     .fetch_one(&mut **tx)
-    .await?;
-    let id = sqlx::query_scalar::<_, Uuid>(
+    .await?)
+}
+
+/// A new proposal, replacing an active decision or none.
+pub(crate) async fn propose(
+    tx: &mut Transaction<'_, Postgres>,
+    pid: Uuid,
+    login: &str,
+    body: &str,
+    supersedes: Option<Uuid>,
+) -> Api<Uuid> {
+    sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO decisions(project_id,author,body,status,supersedes)
          SELECT $1,$2,$3,'proposed',$4 WHERE $4::uuid IS NULL OR EXISTS(
              SELECT FROM decisions WHERE project_id=$1 AND id=$4 AND status='active')
@@ -1299,15 +1334,11 @@ pub(crate) async fn decide_in(
     )
     .bind(pid)
     .bind(login)
-    .bind(text(&d.body, 4096)?)
-    .bind(d.supersedes)
+    .bind(text(body, 4096)?)
+    .bind(supersedes)
     .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(|| conflict("The original decision is no longer active."))?;
-    if admin {
-        publish(tx, pid, id, login).await?;
-    }
-    Ok((id, admin))
+    .ok_or_else(|| conflict("The original decision is no longer active."))
 }
 
 pub(crate) async fn decision_receipt(
@@ -1342,7 +1373,8 @@ pub async fn accept(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
-    publish(&mut tx, pid, id, &login).await?;
+    let ended = crate::decisions::Published::Accepted;
+    publish(&mut tx, pid, id, &login, ended).await?;
     decision_receipt(&app, tx, id).await
 }
 
@@ -1381,10 +1413,11 @@ pub async fn accept_many(
     .bind(&login)
     .fetch_one(&mut *tx)
     .await?;
+    let ended = crate::decisions::Published::Accepted;
     let (mut accepted, mut skipped) = (Vec::new(), Vec::new());
     for id in ids {
         let mut item = tx.begin().await?;
-        match publish(&mut item, pid, id, &login).await {
+        match publish(&mut item, pid, id, &login, ended).await {
             Ok(()) => {
                 item.commit().await?;
                 accepted.push(id);

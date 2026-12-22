@@ -10,6 +10,7 @@ mod compaction;
 mod components;
 mod conductor;
 mod connections;
+mod decisions;
 mod delivery;
 mod diagnostics;
 mod doc_context;
@@ -291,6 +292,7 @@ fn router(app: App, proxy: bool) -> Router {
         .merge(diagnostics::routes())
         .merge(environments::routes())
         .merge(exposure::routes())
+        .merge(decisions::routes())
         .merge(github::routes())
         .merge(harness_updates::routes())
         .merge(legacy::routes())

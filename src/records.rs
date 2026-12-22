@@ -9,7 +9,7 @@
 //! call: numbers resolve inside that project only, no chat text is read and
 //! every answer is scrubbed of vault values. Writes carry the owner's
 //! authority through the app's own cores (`planning::save_*_in`,
-//! `api::decide_in`), so validation, numbering, revisions, conflicts and the
+//! `decisions`), so validation, numbering, revisions, conflicts and the
 //! admin rule for decisions are the app's; each leaves a receipt on the turn
 //! (`run_record_writes`). A harness only carries the calls (`lead_tools`).
 mod read;
@@ -42,7 +42,9 @@ const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the 
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, a settled choice is a decision, finished work moves its card. In an Ask, change existing records only as the person asked; raise flags as you find them. In reviewed work, only look records up: the host records its findings.\n",
+    "Project records: look up what you need with project_records (roadmap, specs and docs including frozen ones, decisions with their status, flags, delivery reports, skills) instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, finished work moves its card. ",
+    crate::decisions::decision_guidance!(),
+    " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work, only look records up: the host records its findings.\n",
     crate::markdown_guidance!()
 );
 const DELIVERY_REFUSED: &str = "Record changes are off in reviewed work. The host records its findings. Report what should change instead.";
@@ -173,7 +175,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, supersedes). feature defaults to this chat's feature. The app's own checks apply; frozen specs cannot change; a member's decision is a proposal until an admin accepts it. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature), add_to_flag (number, note), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. The app's own checks apply; frozen specs cannot change; a decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
                 "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","save_document","record_decision"]},
@@ -188,7 +190,8 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
                 "criteria":{"type":"string","description":"Acceptance criteria."},
                 "document_kind":{"type":"string","enum":["spec","doc"]},
                 "revision":{"type":"integer","description":"The revision you read. Required to revise a document."},
-                "supersedes":{"type":"integer","description":"Number of the active decision this replaces."}
+                "words":{"type":"string","description":"The person's own words in this chat that settled the decision, copied exactly."},
+                "supersedes":{"type":"integer","description":"Number of the active decision this replaces, or of the waiting one it rewords."}
             },"required":["action"],"additionalProperties":false}),
         });
     }
@@ -304,7 +307,7 @@ fn clip(s: &str, max: usize) -> &str {
 }
 
 /// The lead-facing sentence for a refused call.
-fn refusal(e: &crate::ApiError) -> String {
+pub(crate) fn refusal(e: &crate::ApiError) -> String {
     if e.0 == axum::http::StatusCode::NOT_FOUND {
         "Not found in this project, or project access was removed.".to_owned()
     } else if e.0 == axum::http::StatusCode::CONFLICT {

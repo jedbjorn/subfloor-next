@@ -5,7 +5,7 @@ import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Timing } from './timing'
 import type { HelperReceipt } from './mixed'
 import type { ResearchReceipt } from './research'
-import type { RecordWrite } from './records'
+import type { DecisionSubmission, RecordWrite } from './records'
 import type { Options } from './converter/options'
 import type { LaunchProposal } from './launchOptions'
 
@@ -112,7 +112,7 @@ export type CheckItem = CheckTurn & (
 export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
-  exposures?: Exposure[]; refusals?: Refusal[]
+  exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
@@ -467,6 +467,20 @@ export interface Decision extends ItemRef {
   status: 'active' | 'proposed'
   /** From a v1 import that has not been undone. */
   imported?: boolean
+  /** The stream it was filed under. Without one its features say. */
+  stream_id?: string | null
+  /** Set when a shell submitted it. */
+  submission?: DecisionSubmission
+}
+
+/** A decision in Check in that waits for a tap. */
+export interface WaitingDecision extends ItemRef {
+  project_id: string
+  project_name: string
+  created_at: string
+  run_id: string | null
+  conversation_id: string | null
+  decision: DecisionSubmission
 }
 
 /** OpenCode as served from the owner's vault: provider ids (names only), `<id>/<model>`

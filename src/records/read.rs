@@ -260,7 +260,9 @@ const LISTS: [(&str, &str, &str); 6] = [
         concat!(
             "SELECT 'Decision #'||n.number||' · '||decision_title(d.body)||' · '||CASE d.status
                 WHEN 'active' THEN 'active rule' WHEN 'proposed' THEN 'proposed, not a rule yet'
-                WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE 'obsolete proposal, never a rule' END,
+                WHEN 'superseded' THEN 'superseded, no longer a rule' ELSE coalesce((SELECT CASE s.ended
+                    WHEN 'undone' THEN 'undone by the person, not a rule' WHEN 'refused' THEN 'turned down by the person, not a rule' END
+                    FROM decision_submissions s WHERE s.decision_id=d.id),'obsolete proposal, never a rule') END,
                 count(*) OVER()
              FROM decisions d JOIN decision_numbers n ON n.decision_id=d.id
              WHERE d.project_id=$1 AND ($3::text IS NULL OR d.status=$3) AND $5::text IS NOT NULL AND ",
@@ -557,8 +559,10 @@ async fn document(g: &Grant, n: i32, page: usize) -> Found {
 }
 
 /// What a decision's status means for the work.
-fn ruling(status: &str) -> &'static str {
+fn ruling(status: &str, ended: Option<&str>) -> &'static str {
     match status {
+        "obsolete" if ended == Some("undone") => "undone by the person: not a rule",
+        "obsolete" if ended == Some("refused") => "turned down by the person: not a rule",
         "active" => "active: a project rule",
         "proposed" => "proposed: not a rule until an admin accepts it",
         "superseded" => "superseded: no longer a rule",
@@ -567,9 +571,10 @@ fn ruling(status: &str) -> &'static str {
 }
 
 async fn decision(g: &Grant, n: i32, page: usize) -> Found {
-    type Row = (Uuid, String, String, String, Option<String>);
-    let Some((id, status, title, body, replaces)) = sqlx::query_as::<_, Row>(
-        "SELECT d.id,d.status,decision_title(d.body),d.body,
+    type Row = (Uuid, String, Option<String>, String, String, Option<String>);
+    let Some((id, status, ended, title, body, replaces)) = sqlx::query_as::<_, Row>(
+        "SELECT d.id,d.status,(SELECT s.ended FROM decision_submissions s WHERE s.decision_id=d.id),
+            decision_title(d.body),d.body,
             (SELECT 'Decision #'||pn.number||' · '||decision_title(p.body)||' ('||p.status||')'
              FROM decisions p JOIN decision_numbers pn ON pn.decision_id=p.id
              WHERE p.id=d.supersedes AND p.project_id=d.project_id)
@@ -583,7 +588,10 @@ async fn decision(g: &Grant, n: i32, page: usize) -> Found {
     else {
         return Ok(None);
     };
-    let mut out = format!("Decision #{n} · {title} · {}\n", ruling(&status));
+    let mut out = format!(
+        "Decision #{n} · {title} · {}\n",
+        ruling(&status, ended.as_deref())
+    );
     if let Some(replaces) = replaces {
         out.push_str(&format!("Replaces {replaces}\n"));
     }

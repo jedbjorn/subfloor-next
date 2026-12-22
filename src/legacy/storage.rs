@@ -172,8 +172,15 @@ async fn fingerprint(
     digest.update(stamp);
     serde_json::to_writer(&mut digest, &(&rows.summary, &rows.items)).unwrap();
     for t in rows.tables() {
+        // An import files no decision under a stream. Read without the empty
+        // column, rows match, and imports from before it can still be undone.
+        let row = if t.name == "decisions" {
+            "CASE WHEN stream_id IS NULL THEN to_jsonb(t)-'stream_id' ELSE to_jsonb(t) END"
+        } else {
+            "to_jsonb(t)"
+        };
         let sql = format!(
-            "SELECT to_jsonb(t),xmin::text FROM {} t WHERE {} ORDER BY {} FOR UPDATE",
+            "SELECT {row},xmin::text FROM {} t WHERE {} ORDER BY {} FOR UPDATE",
             t.name,
             t.scope(),
             t.key
