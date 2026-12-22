@@ -42,7 +42,7 @@ models#configure-opencode opencode|acp
 models#consult-other-models-during-a-build mixed helpers|consult helpers|cross provider helpers|consult other models|cross provider help|mixed models
 models#history-and-provider-changes history|handoff history|change provider|switch provider|switching providers|compaction|autocompact|cross provider handoff|cross provider switch|cross provider switching|changing providers|cross provider changes|model handoff|codex to claude|claude to codex|switch providers
 models#native-helpers-and-independent-review native helpers|independent review|reviewer separate|separate reviewer|subagent|subagents
-models#optional-90-reserve fallback|reserve|90|reserve policy
+models#usage-reserve fallback|reserve|90|reserve policy
 models#read-usage usage|quota|rate limits
 models#set-up-the-four-workloads presets|model presets|workloads|suggested presets
 models#update-a-shared-cli cli update|update cli|harness updates

@@ -28,7 +28,7 @@ As the local server operator, use the packaged CLI directly with the desired pro
 ./scripts/sc job kill 1
 ```
 
-`./scripts/subfloor cli job` also routes to `sc job`. Use `--json` on any job subcommand for machine-readable status. The command timeout defaults to 3,600 seconds and accepts 1–86,400 seconds. Up to eight jobs can be queued or running per server. `wait --for` waits up to 1–3,600 seconds (default 30) and returns exit code 0 on success, 1 on a terminal failure, or 124 if the job is still active at the wait deadline. If a submission response is lost, check `sc job list` before trying another start.
+`./scripts/subfloor cli job` also routes to `sc job`. Use `--json` on any job subcommand for machine-readable status. The command timeout defaults to 3,600 seconds and accepts 1–86,400 seconds. Several jobs run at once when memory and processors allow, each in its own copy of the checkout. Up to 50 can be queued or running per server. `wait --for` waits up to 1–3,600 seconds (default 30) and returns exit code 0 on success, 1 on a terminal failure, or 124 if the job is still active at the wait deadline. If a submission response is lost, check `sc job list` before trying another start.
 
 ## Inspect jobs and request a continuation
 
