@@ -116,19 +116,32 @@ pub(crate) struct Settled {
 }
 
 /// Something the person wrote in this chat.
-struct Message {
+pub(crate) struct Message {
     source: String,
-    text: String,
+    pub(crate) text: String,
     /// The assistant's words just before it.
     before: String,
+    /// The turn it belongs to.
+    pub(crate) run: Uuid,
+    /// That turn is an ordinary one: not reviewed work, where PLN may pass
+    /// on the person's words in its own.
+    pub(crate) plain: bool,
 }
 
 /// The person's own messages in the chat of `run`, newest first: what they
 /// sent, live updates and answers to questions. A turn the host or another
 /// role started, a launch form a role filled in and generated reviews carry
 /// other words and are left out.
-async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
-    type Row = (String, Uuid, String, Option<String>, Option<Value>);
+pub(crate) async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
+    type Row = (
+        String,
+        Uuid,
+        String,
+        Option<String>,
+        Option<Value>,
+        Uuid,
+        bool,
+    );
     let rows = sqlx::query_as::<_, Row>(
         "WITH own AS (
             SELECT r.*,(SELECT right(b.answer,1500) FROM runs b WHERE b.conversation_id=r.conversation_id
@@ -136,17 +149,18 @@ async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
             FROM runs r JOIN run_requests q ON q.run_id=r.id
             WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
             ORDER BY r.created_at DESC,r.id DESC LIMIT 200)
-         SELECT source,id,body,before,answers FROM (
-            SELECT 'prompt' AS source,id,prompt AS body,before,NULL::jsonb AS answers,created_at FROM own
+         SELECT source,id,body,before,answers,m.run,(SELECT delivery IS NULL AND sprint_run IS NULL FROM runs WHERE runs.id=m.run)
+         FROM (
+            SELECT 'prompt' AS source,id,prompt AS body,before,NULL::jsonb AS answers,created_at,id AS run FROM own
             WHERE role_message IS NULL AND job_parent IS NULL
               AND NOT EXISTS(SELECT FROM run_requests q WHERE q.run_id=own.id AND q.sprint_go)
               AND NOT EXISTS(SELECT FROM spec_reviews s WHERE s.run_id=own.id)
               AND NOT EXISTS(SELECT FROM stream_splits s WHERE s.run_id=own.id)
               AND NOT EXISTS(SELECT FROM launch_proposals l WHERE l.launched_run=own.id)
-            UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at
+            UNION ALL SELECT 'input',i.id,i.body,NULL,NULL,i.created_at,i.run_id
             FROM run_inputs i JOIN runs r ON r.id=i.run_id
             WHERE r.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1)
-            UNION ALL SELECT 'answer',q.id,'',NULL,jsonb_build_object('fields',q.fields,'answers',q.answers),q.submitted_at
+            UNION ALL SELECT 'answer',q.id,'',NULL,jsonb_build_object('fields',q.fields,'answers',q.answers),q.submitted_at,q.run_id
             FROM run_questions q
             WHERE q.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND q.answers IS NOT NULL
          ) m ORDER BY created_at DESC LIMIT 400",
@@ -156,12 +170,14 @@ async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
     .await?;
     let offered = handoff::lines(db, run).await?;
     let mut all = Vec::new();
-    for (source, id, body, before, answers) in rows {
+    for (source, id, body, before, answers, run, plain) in rows {
         let Some(answers) = answers else {
             all.push(Message {
                 source: format!("{source}:{id}"),
                 text: launch::own_text(&body, &offered),
                 before: before.unwrap_or_default(),
+                run,
+                plain,
             });
             continue;
         };
@@ -170,6 +186,8 @@ async fn messages(db: &PgPool, run: Uuid) -> sqlx::Result<Vec<Message>> {
                 source: format!("{source}:{id}:{i}"),
                 text,
                 before: question,
+                run,
+                plain,
             });
         }
     }

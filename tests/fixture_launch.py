@@ -43,8 +43,8 @@ def final(prompt, request, home, resumed):
         elif "LAUNCH_FORM raw " in line:
             parts.append(block(line.split("LAUNCH_FORM raw ", 1)[1]))
         elif "LAUNCH_FORM echo" in line:
-            start = prompt.index("Launch form. ")
-            end = prompt.index("DEV builds it. Optional", start)
+            start = prompt.index("Starting work. ")
+            end = prompt.index("Optional: ", start)
             parts.append("Here is how the form opens:\n" + prompt[start:end].strip())
         elif "LAUNCH_FORM ask " in line:
             question = "Question for you: " + line.split("LAUNCH_FORM ask ", 1)[1]

@@ -24,7 +24,7 @@ const button = (name, scope = page) => scope.getByRole('button', { name, exact: 
 const field = name => page.getByLabel(name, { exact: true })
 const lead = button('Choose lead model')
 const dialog = page.getByRole('dialog')
-const provider = dialog.getByRole('combobox', { name: 'Provider' })
+const provider = dialog.getByRole('combobox', { name: 'Provider', exact: true })
 const modelId = field('Model ID')
 const message = field('Message')
 const log = page.getByRole('log', { name: 'Conversation' })
@@ -159,8 +159,11 @@ async function presets() {
     await page.keyboard.press('Escape')
   }
   await button('Edit DEV preset').click()
-  await page.getByLabel(/Switch to Claude Code/).check()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   await provider.selectOption('opencode')
+  // OpenCode can have another provider behind it, and stand behind one.
+  assert.deepEqual(await dialog.getByLabel('Fallback provider').locator('option').allTextContents(), ['Codex', 'Claude Code', 'OpenCode'])
+  await button('Remove fallback').click()
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   assert.equal(await field('Reasoning effort').count(), 0)
   assert(await button('Save preset').isDisabled())

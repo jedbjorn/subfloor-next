@@ -47,8 +47,8 @@ pub(crate) struct Pause {
     pub(crate) choice: Option<String>,
 }
 
-/// A limit seen during this work. A provider stays limited until its reset
-/// passes or the operator picks it again.
+/// A limit seen during this work. An allowance (`Lead::meter`) stays limited
+/// until its reset passes or the operator picks it again.
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) struct Mark {
     pub(crate) provider: String,
@@ -64,12 +64,17 @@ impl Plan {
             .flatten()
     }
 
-    pub(crate) fn limited(&self, provider: &str) -> Option<&Mark> {
+    pub(crate) fn limited(&self, lead: &Lead) -> Option<&Mark> {
+        self.marked(&lead.meter())
+    }
+
+    /// The limit still holding this allowance (`Lead::meter`).
+    fn marked(&self, meter: &str) -> Option<&Mark> {
         let now = now();
         self.limits
             .iter()
             .rev()
-            .find(|m| m.provider == provider && m.reset_at.is_none_or(|at| at > now))
+            .find(|m| m.provider == meter && m.reset_at.is_none_or(|at| at > now))
     }
 }
 
@@ -207,30 +212,25 @@ impl Sprint<'_> {
         let primary = policy.as_ref().map_or(primary, |p| &p.primary);
         if self.plan.maintenance_base.is_none() {
             for (lead, by) in self.pinned(seat, unit).await? {
-                if self.plan.limited(&lead.provider).is_none() {
+                if self.plan.limited(&lead).is_none() {
                     self.choose(job, &lead, None).await?;
                     return Ok((lead, Some(by.into())));
                 }
             }
         }
-        if self.plan.limited(&primary.provider).is_none() {
+        if self.plan.limited(primary).is_none() {
             let (lead, reason) = self.choose(job, primary, policy.clone()).await?;
-            if self.plan.limited(&lead.provider).is_none() {
+            if self.plan.limited(&lead).is_none() {
                 return Ok((lead, reason));
             }
         }
         for fallback in policy.iter().flat_map(|p| p.fallback.leads()) {
-            if self.plan.limited(&fallback.provider).is_none()
-                && self.connected(job, fallback).await
-            {
+            if self.plan.limited(fallback).is_none() && self.connected(job, fallback).await {
                 self.choose(job, fallback, None).await?;
                 return Ok((fallback.clone(), Some(AFTER_LIMIT.into())));
             }
         }
-        let reset = self
-            .plan
-            .limited(&primary.provider)
-            .and_then(|m| m.reset_at);
+        let reset = self.plan.limited(primary).and_then(|m| m.reset_at);
         Err(Limited::error(&primary.provider, reset))
     }
 
@@ -274,9 +274,7 @@ impl Sprint<'_> {
         let Some(at) = self.at.clone() else {
             return Err(error);
         };
-        if self.plan.maintenance_base.is_some() || self.plan.bot_pr.is_some() {
-            return Err(error);
-        }
+        let maintenance = self.plan.maintenance_base.is_some();
         let Some(kind) = interruption(&error) else {
             return self.next_default(job, at, error).await;
         };
@@ -289,7 +287,11 @@ impl Sprint<'_> {
         if let Interruption::Limit(limit) = kind {
             let reset = resume::reset(self.app, self.login, &limit).await;
             self.plan.limits.push(Mark {
-                provider: limit.provider.clone(),
+                provider: if limit.provider == at.lead.provider {
+                    at.lead.meter()
+                } else {
+                    limit.provider.clone()
+                },
                 reset_at: reset,
             });
             pause.provider = Some(limit.provider);
@@ -302,12 +304,14 @@ impl Sprint<'_> {
             .route(job, &at.seat, at.unit, &primary, policy.clone())
             .await
             .ok();
+        // Maintenance checks its source as it runs, so it moves on at once or
+        // ends: it does not wait for hours.
+        if maintenance && next.is_none() {
+            return Err(error);
+        }
         let mut wait = None;
         if next.is_none() {
-            let provider = pause.provider.as_deref().unwrap_or(&at.lead.provider);
-            let first = self
-                .first_back(&at, provider, &primary, policy.as_ref())
-                .await?;
+            let first = self.first_back(&at, &primary, policy.as_ref()).await?;
             pause.provider = Some(first.provider.clone());
             pause.reset_at = first.reset_at;
             wait = Some(first);
@@ -370,12 +374,12 @@ impl Sprint<'_> {
         Ok(())
     }
 
-    /// A step on a role's default model failed, and that model is gone: it is
-    /// signed out or no longer listed. The step goes on with the next one in
-    /// the row. Any other failure is returned as is.
+    /// A step failed, and its model is gone: it is signed out or no longer
+    /// listed. The step goes on with the next one behind it. Any other
+    /// failure is returned as is.
     async fn next_default(&mut self, job: &Job, at: Step, error: anyhow::Error) -> Result<()> {
         let (primary, policy) = self.seat_policy(&at);
-        let Some(policy) = policy.filter(|p| p.fallback.standard) else {
+        let Some(policy) = policy else {
             return Err(error);
         };
         let home = job.profile.as_deref();
@@ -425,13 +429,7 @@ impl Sprint<'_> {
     }
 
     /// The first of a paused seat's providers to come back, and when.
-    async fn first_back(
-        &self,
-        at: &Step,
-        met: &str,
-        primary: &Lead,
-        policy: Option<&Policy>,
-    ) -> Result<Wait> {
+    async fn first_back(&self, at: &Step, primary: &Lead, policy: Option<&Policy>) -> Result<Wait> {
         // A step that worked for a while before its limit starts the gaps over.
         let tries: i32 = sqlx::query_scalar(
             "SELECT CASE WHEN EXISTS(SELECT FROM runs s WHERE s.id=$2 AND now()-s.started_at>interval '10 minutes')
@@ -441,25 +439,20 @@ impl Sprint<'_> {
         .bind(self.step)
         .fetch_one(&self.app.db)
         .await?;
-        let mut providers = vec![met.to_owned(), primary.provider.clone()];
-        providers.extend(
-            policy
-                .iter()
-                .flat_map(|p| p.fallback.leads())
-                .map(|lead| lead.provider.clone()),
-        );
-        providers.extend(
+        let mut leads = vec![at.lead.clone(), primary.clone()];
+        leads.extend(policy.iter().flat_map(|p| p.fallback.leads()).cloned());
+        leads.extend(
             self.pinned(&at.seat, at.unit)
                 .await?
                 .into_iter()
-                .map(|(lead, _)| lead.provider),
+                .map(|(lead, _)| lead),
         );
         let again = now() + resume::gap(tries);
-        let first = providers
+        let first = leads
             .into_iter()
-            .filter_map(|p| self.plan.limited(&p).map(|m| (m.reset_at, p)))
+            .filter_map(|l| self.plan.limited(&l).map(|m| (m.reset_at, l.provider)))
             .min_by_key(|(reset, _)| reset.unwrap_or(again))
-            .unwrap_or((None, met.to_owned()));
+            .unwrap_or((None, at.lead.provider.clone()));
         Ok(Wait {
             at: first.0.unwrap_or(again),
             tries: if first.0.is_some() { 0 } else { tries + 1 },
@@ -516,7 +509,8 @@ pub(crate) async fn go_on(
     if let Some(pause) = plan.paused.as_mut() {
         pause.choice = Some("continue".into());
     }
-    plan.limits.retain(|m| m.provider != lead.provider);
+    let meter = lead.meter();
+    plan.limits.retain(|m| m.provider != meter);
     sqlx::query(
         "UPDATE runs SET delivery=$2,question=NULL,resume_at=now(),progress=$3
          WHERE id=$1 AND status='blocked'",
@@ -930,17 +924,29 @@ mod tests {
             "repair_route_reason":null
         }))
         .unwrap();
-        assert!(plan.limited("claude").is_none() && plan.continuing().is_none());
+        assert!(plan.marked("claude").is_none() && plan.continuing().is_none());
         plan.limits.push(Mark {
             provider: "claude".into(),
             reset_at: Some(now() - 1),
         });
-        assert!(plan.limited("claude").is_none());
+        assert!(plan.marked("claude").is_none());
         plan.limits.push(Mark {
             provider: "claude".into(),
             reset_at: None,
         });
-        assert!(plan.limited("claude").is_some() && plan.limited("codex").is_none());
+        assert!(plan.marked("claude").is_some() && plan.marked("codex").is_none());
+        // Two OpenCode keys are two allowances.
+        let key = |model: &str| Lead {
+            provider: "opencode".into(),
+            model: Some(model.into()),
+            effort: None,
+        };
+        plan.limits.push(Mark {
+            provider: key("one/flash").meter(),
+            reset_at: None,
+        });
+        assert!(plan.limited(&key("one/pro")).is_some());
+        assert!(plan.limited(&key("two/flash")).is_none());
         plan.paused = Some(Pause {
             at: step(None),
             provider: Some("claude".into()),

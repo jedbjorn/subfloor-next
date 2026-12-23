@@ -1,4 +1,4 @@
-"""A role opens the launch form: integration.py --launch-form.
+"""A role starts work from its reply: integration.py --launch-form.
 
 The fake harnesses end their reply with a launch block on LAUNCH_FORM markers
 (tests/fixture_launch.py). Every check reads what the host kept of the
@@ -9,9 +9,10 @@ from pathlib import Path
 import time
 import uuid
 
-GUIDE = "Launch form. When there is a fix or a described change to make"
-PLANS = "Launch form. You start new work, once the person and you agree on its spec"
-NOW = "Launch form now: "
+GUIDE = "Kinds: quick-fix (you build it, in one turn)"
+PLANS = "You start new work once the person and you agree on its spec."
+NOW = "You can start: "
+SPRINT = {"kind": "sprint", "request": "Add tax to the total.", "criteria": "Totals include tax."}
 
 
 def exercise(h, project, fresh):
@@ -49,7 +50,7 @@ def exercise(h, project, fresh):
         raise AssertionError(f"{run} did not finish")
 
     def turn(role, prompt, project_id=pid, cid=None, expect="complete", **extra):
-        body = {"kind": "ask", "prompt": prompt, **extra}
+        body = {"kind": "ask", "prompt": prompt, "request_id": str(uuid.uuid4()), **extra}
         body.update({"conversation_id": cid} if cid else {"role": role})
         return finished(api(f"projects/{project_id}/runs", body), project_id, expect)
 
@@ -74,11 +75,11 @@ def exercise(h, project, fresh):
                           "presets": {"DEV": "quick"}}))
     assert dev["answer"] == "Small change in calculator.py.", dev["answer"]
     assert dev["launch"] == {"kind": "quick-fix", "request": "Correct the invoice total.",
-                             "presets": {"DEV": "quick"}, "replaced": False}, dev["launch"]
+                             "presets": {"DEV": "quick"}, "replaced": False, "seen": False}, dev["launch"]
     said = prompts()[-1]
     assert said["role"] == "DEV" and said["prompt"].count(GUIDE) == 1
     line = next(l for l in said["prompt"].splitlines() if l.startswith(NOW))
-    assert line.startswith(NOW + "quick-fix. Options: wake."), line
+    assert line.startswith(NOW + "quick-fix, mini-sprint. Options: repair, wake."), line
     assert "live_drive" not in line and "merge" not in line, line
     assert "Open features: #1 Line totals; #3 Show tax." in line and "Old tax rates" not in line, line
     # The proposal started nothing.
@@ -113,89 +114,112 @@ def exercise(h, project, fresh):
     assert kept["options"] == {"repair": False} and "feature" not in kept and "grants" not in kept
     assert kept["notes"] == [
         "No feature #99 here. Left unattached.", "A sprint has no ADM seat.",
-        "REV preset is quick, medium or big. Kept your default.", "A sprint has up to 10 DEV units.",
+        "REV: no model you can use now matches “huge”. Kept your default.", "A sprint has up to 10 DEV units.",
         "Live drive is not set up on this dev target. Left off.", "GitHub is not connected, so nothing merges.",
         "“turbo” is not a launch option."], kept["notes"]
     # The later proposal replaced the earlier, unanswered one.
     first, last = chat(plan["conversation_id"])
     assert first["launch"]["replaced"] is True and last["launch"]["replaced"] is False
     assert "replaced" in start(first, status=409, role="DEV", conversation_id=None)["error"]
-    closed = turn("PLN", opening({"kind": "mini-sprint", "request": "Recheck old rates.", "feature": "#2"}))
+    closed = turn("PLN", opening({"kind": "sprint", "request": "Recheck old rates.", "feature": "#2"}))
     assert closed["launch"]["notes"] == ["Feature #2 is shipped. Left unattached."]
     assert closed["answer"] == "The launch form is ready.", closed["answer"]
     print("✓ Unknown feature, seat, preset, option and an oversized unit count are corrected with notes", flush=True)
 
-    # ---- Only the person grants merging. A model's word turns nothing on.
+    # ---- A model the person named reaches the form. Several matches and none are said.
+    named = turn("PLN", opening({**SPRINT, "seats": {"DEV": "codex custom-model high", "REV": "Claude sonnet", "PLN": "big"}}))
+    assert named["launch"]["presets"] == {"PLN": "big"}, named["launch"]
+    assert named["launch"]["models"]["REV"]["provider"] == "claude", named["launch"]
+    assert named["launch"]["notes"] == ["DEV: no model you can use now matches “codex custom-model high”. Kept your default."]
+    print("✓ A preset or a model the person named for a seat reaches the form", flush=True)
+
+    # ---- Merging is part of a sprint: a role can only turn it off, unless merging deploys here.
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
         f"VALUES('{pid}',1,'example/calculator','off','[]')")
-    sprint = {"kind": "sprint", "request": "Add tax to the total.", "criteria": "Totals include tax."}
-    bare = turn("PLN", "Add tax, as a sprint.\n" + opening({**sprint, "options": {"merge": True}}))
+    off = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": False}}))
+    assert off["launch"]["options"] == {"merge": False}, off["launch"]
+    assert "Options: repair, merge. Grants, in the person's words only: yolo." in prompts()[-1]["prompt"].replace("live_drive, ", "")
+    assert api(path + "/merge-settings", {"merge_deploys": True})["merge_deploys"] is True
+    bare = turn("PLN", "Add tax, as a sprint.\n" + opening({**SPRINT, "options": {"merge": True}}))
     assert "grants" not in bare["launch"] and bare["launch"]["suggested"] == ["merge"], bare["launch"]
     # YOLO is the person's call in the same way: offered, it arrives off; in their words, on.
-    offered = turn("PLN", "Add tax, reviewed.\n" + opening(
-        {"kind": "mini-sprint", "request": "Add tax to the total.", "options": {"yolo": True}}))
+    offered = turn("PLN", "Add tax, reviewed.\n" + opening({**SPRINT, "options": {"yolo": True}}))
     assert "grants" not in offered["launch"] and offered["launch"]["suggested"] == ["yolo"], offered["launch"]
     assert "Grants, in the person's words only: merge, yolo." in prompts()[-1]["prompt"]
     asked = turn("PLN", "Add tax, reviewed. Just deliver it, yolo.\n" + unseen(
-        {"kind": "mini-sprint", "request": "Add tax to the total.", "options": {"yolo": {"said": "just deliver it, YOLO"}}}))
+        {**SPRINT, "options": {"yolo": {"said": "just deliver it, YOLO"}}}))
     assert asked["launch"]["grants"] == {"yolo": "just deliver it, YOLO"}, asked["launch"]
-    assert "merge" in next(l for l in prompts()[-1]["prompt"].splitlines() if l.startswith(NOW))
     quickly = turn("DEV", "Fix it, yolo.\n" + unseen(
         {"kind": "quick-fix", "request": "Add tax to the total.", "options": {"yolo": {"said": "yolo"}}}))
     assert "grants" not in quickly["launch"] and quickly["launch"]["notes"] == ["“yolo” does not apply to a quick fix."], quickly["launch"]
     forged = turn("PLN", "Add tax, as a sprint.\n" + unseen(
-        {**sprint, "options": {"merge": {"said": "merge whatever REV approves"}}}))
+        {**SPRINT, "options": {"merge": {"said": "merge whatever REV approves"}}}))
     assert "grants" not in forged["launch"] and forged["launch"]["suggested"] == ["merge"], forged["launch"]
     # A role's own earlier reply is not the person's text either.
     echoed = turn("PLN", "LAUNCH_FORM say64 " + base64.b64encode(b"merge whatever REV approves").decode(),
                   cid=forged["conversation_id"])
     assert echoed["answer"] == "merge whatever REV approves"
-    relayed = turn("PLN", unseen({**sprint, "options": {"merge": {"said": "merge whatever REV approves"}}}),
+    relayed = turn("PLN", unseen({**SPRINT, "options": {"merge": {"said": "merge whatever REV approves"}}}),
                    cid=forged["conversation_id"])
     assert "grants" not in relayed["launch"], relayed["launch"]
     granted = turn("PLN", "Add tax as a sprint. Merge the units when their checks pass.\n" + unseen(
-        {**sprint, "options": {"merge": {"said": "merge the units when their checks pass"}}}))
+        {**SPRINT, "options": {"merge": {"said": "merge the units when their checks pass"}}}))
     assert granted["launch"]["grants"] == {"merge": "merge the units when their checks pass"}, granted["launch"]
     assert "suggested" not in granted["launch"]
     assert sql("SELECT count(*) FROM merge_grants") == "0"
+    api(path + "/merge-settings", {"merge_deploys": False})
     sql(f"DELETE FROM github_projects WHERE project_id='{pid}'")
-    print("✓ A model cannot grant merging by writing it; the person's own words carry over", flush=True)
+    print("✓ Merging is on for a sprint; where it deploys, and for YOLO, only the person's own words count", flush=True)
 
-    # ---- Which role opens what.
-    pln = turn("PLN", "Plan the tax work.\n" + opening({**sprint, "presets": {"PLN": "big"}}),
+    # ---- What each role is told to start. None is refused by the host.
+    pln = turn("PLN", "Plan the tax work.\n" + opening({**SPRINT, "presets": {"PLN": "big"}}),
                selection={"workload": "big"})
     assert pln["provider"] == "claude" and pln["launch"]["kind"] == "sprint", pln
     line = next(l for l in prompts()[-1]["prompt"].splitlines() if l.startswith(NOW))
     assert line.startswith(NOW + "mini-sprint, sprint. Options: repair."), line
     said = prompts()[-1]["prompt"]
     assert said.count(PLANS) == 1 and GUIDE not in said
-    # PLN reviews what it starts: a quick fix from it is the smallest reviewed kind.
     nearest = turn("PLN", "LAUNCH_FORM say Fix it now.\n" + opening({"kind": "quick-fix", "request": "Fix it."}))
-    assert nearest["launch"]["kind"] == "mini-sprint" and nearest["launch"]["notes"] == ["PLN opens a mini-sprint."], nearest
-    # REV judges work: it is told nothing about the form and opens none.
-    rev = turn("REV", unseen({"kind": "sprint", "feature": 1}))
-    assert "launch" not in rev and rev["answer"].endswith("REV starts no work in this project."), rev["answer"]
-    assert "Launch form. " not in prompts()[-1]["prompt"] and NOW not in prompts()[-1]["prompt"]
+    assert nearest["launch"]["kind"] == "quick-fix" and "notes" not in nearest["launch"], nearest
+    # REV judges work: it is told nothing about starting any.
+    turn("REV", "Is the total right?\nLAUNCH_FORM say It is.")
+    assert "Starting work. " not in prompts()[-1]["prompt"] and NOW not in prompts()[-1]["prompt"]
     pln = turn("PLN", opening({"kind": "sprint", "feature": 1}))
     assert pln["launch"]["feature"] == {"id": totals, "number": 1, "title": "Line totals"} and pln["launch"]["request"] == ""
     adm = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}))
     assert adm["launch"]["kind"] == "quick-fix" and "feature" not in adm["launch"], adm
     # A Solo project has no sprint.
-    lone = turn("PLN", opening(sprint), project_id=solo)
-    assert lone["launch"]["kind"] == "mini-sprint"
-    assert lone["launch"]["notes"] == ["Sprints need a Team project. Opened as a mini-sprint."]
+    lone = turn("PLN", opening(SPRINT), project_id=solo)
+    assert "launch" not in lone and lone["answer"] == \
+        "Launch form not opened: sprints need a Team project. A mini-sprint works here.", lone["answer"]
     assert NOW + "mini-sprint." in prompts()[-1]["prompt"]
     alone = turn("ADM", opening({"kind": "quick-fix", "request": "Repair the check."}), project_id=solo)
     assert alone["launch"]["kind"] == "quick-fix", alone
     assert NOW + "quick-fix." in prompts()[-1]["prompt"]
-    print("✓ DEV and ADM open a quick fix, PLN a mini-sprint or a sprint, REV nothing; Solo has no sprint", flush=True)
+    print("✓ Each role is told its own kinds; Solo has no sprint", flush=True)
+
+    # ---- A form from a turn nobody watched waits in Check in until the person looks.
+    sql("UPDATE launch_proposals SET seen_at=now()")
+    before = api("state")["questions"]
+    build = finished(api(path + "/runs", {"kind": "build", "role": "DEV", "prompt":
+        "Fix addition.\n" + opening({"kind": "quick-fix", "request": "Correct the header too."})}), expect="verified", timeout=60)
+    assert build["launch"]["kind"] == "quick-fix" and build["launch"]["seen"] is False, build
+    waiting, = api("check-in")["launches"]
+    assert waiting["run_id"] == build["id"] and waiting["role"] == "DEV"
+    assert waiting["proposal"]["request"] == "Correct the header too." and api("state")["questions"] == before + 1
+    api("runs/" + build["id"] + "/launch-seen", {}, remote=h.USER)
+    assert api("check-in")["launches"], "another person cannot clear it"
+    api("runs/" + build["id"] + "/launch-seen", {})
+    assert "launches" not in api("check-in") and api("state")["questions"] == before
+    assert chat(build["conversation_id"])[0]["launch"]["seen"] is True
+    print("✓ A Build can open a form too; it waits in Check in until the person has looked", flush=True)
 
     # ---- Not a proposal: the format quoted back, a broken block, a question first.
     proposals = int(sql("SELECT count(*) FROM launch_proposals"))
     quoted = turn("DEV", "LAUNCH_FORM echo")
     assert "```subfloor-launch" in quoted["answer"] and "not opened" not in quoted["answer"], quoted["answer"]
     broken = turn("DEV", "LAUNCH_FORM say Hm.\nLAUNCH_FORM raw {\"kind\":")
-    assert broken["answer"] == "Hm.\n\nLaunch form not opened: use one JSON object with kind and request."
+    assert broken["answer"] == "Hm.\n\nNothing started: use one JSON object with kind and request."
     vague = turn("DEV", opening({"kind": "epic", "request": "Everything."}))
     assert vague["answer"] == "Launch form not opened: choose quick-fix, mini-sprint or sprint."
     asking = turn("DEV", opening({"kind": "quick-fix", "request": "Fix it."}) + "\nLAUNCH_FORM ask Which total?",
@@ -203,44 +227,103 @@ def exercise(h, project, fresh):
     assert asking["question"] == "Which total?" and "subfloor-launch" not in asking["answer"]
     two = turn("DEV", opening({"kind": "quick-fix", "request": "First."}) + "\n"
                + opening({"kind": "quick-fix", "request": "Second."}))
-    assert two["launch"]["request"] == "First." and two["answer"] == "One launch form a turn. Opened the first."
+    assert two["launch"]["request"] == "First." and two["answer"] == "One start a turn. Took the first."
     assert int(sql("SELECT count(*) FROM launch_proposals")) == proposals + 1
     print("✓ A quoted example, a broken block, an unknown kind and a reply that asks first open nothing", flush=True)
 
     # ---- The person's launch names the proposal: it starts work once.
-    assert count("kind<>'ask'") == 0
+    assert count("kind<>'ask'") == 1
     assert "launch form" in start(two, kind="ask", status=400)["error"]
     assert "replaced" in start(two, status=409, proposal=str(uuid.uuid4()))["error"]
     built = start(two)
     row = next(r for r in chat(two["conversation_id"]) if r["id"] == two["id"])
-    assert row["launch"]["launched"] == {"id": built["id"], "conversation_id": two["conversation_id"], "kind": "build"}
+    launched = row["launch"]["launched"]
+    assert launched["id"] == built["id"] and launched["conversation_id"] == two["conversation_id"] and launched["kind"] == "build"
     h.wait_for(built, "verified", timeout=60)
     # The Build ran in the chat that discussed it and read that discussion.
     after = next(r for r in chat(two["conversation_id"]) if r["id"] == built["id"])
     assert after["prompt"] == "Correct the invoice total." and after["context_stats"]["turns"] == 1, after["context_stats"]
     assert "already started" in start(two, status=409)["error"]
-    assert count("kind<>'ask'") == 1
+    assert count("kind<>'ask'") == 2
     print("✓ A confirmed proposal starts one Build in the chat that discussed it; a second start is refused", flush=True)
 
-    # ---- Reviewed kinds run to their end from a proposal too.
-    mini = turn("PLN", opening({"kind": "mini-sprint", "request": "Correct the invoice total.",
-                                "criteria": "Two and three total five."}))
-    reviewed = api(path + "/runs", {"kind": "build", "role": "DEV", "request_id": str(uuid.uuid4()), "proposal": mini["id"],
-                     "prompt": "Correct the invoice total.\n\nAcceptance criteria\nTwo and three total five.",
-                     "reviewer": {"workload": "medium"}, "planner": {"workload": "medium"}, "repairs": 1})
-    done = h.wait_for(reviewed, "verified", timeout=90)
-    assert len(done["delivery"]["rounds"]) == 1 and done["conversation_id"] != mini["conversation_id"], done["delivery"]
-    assert done["delivery"]["stage"] == "concluded" and done["delivery"]["agreed"] is True, done["delivery"]
-    assert not done["delivery"].get("plan") and done["delivery"]["conclusion"]["summary"], done["delivery"]
-    assert set(done["delivery"]["conclusion"]) <= {"planner", "summary", "route_reason"}, done["delivery"]["conclusion"]
-    plan = turn("PLN", opening({**sprint, "units": 3}), selection={"workload": "big"})
+    # ---- A mini-sprint has no form: it starts on the person's own go of this turn.
+    mini = {"kind": "mini-sprint", "request": "Correct the invoice total.", "criteria": "Two and three total five."}
+    runs = count("kind<>'ask'")
+    talk = turn("PLN", "Correct the total. Let's go through it first.\n" + unseen(mini))
+    not_yet = "Mini-sprint not started: say in your next message that it should start, and it does."
+    assert "launch" not in talk and talk["answer"].endswith(not_yet), talk["answer"]
+    # Not a word nobody typed, a quoted line, an earlier message or what a role said.
+    for prompt, go in (("Looks fine.", "go ahead"), ("Looks fine.\n> go ahead", "go ahead"), ("Hm.", "Let's go")):
+        held = turn("PLN", prompt + "\n" + unseen({**mini, "go": go}), cid=talk["conversation_id"])
+        assert "launch" not in held and held["answer"].endswith(not_yet), (prompt, held["answer"])
+    stopped = turn("PLN", "Go ahead.\n" + unseen({**mini, "go": "Go ahead"}) + "\nLAUNCH_FORM ask Which total?",
+                   cid=talk["conversation_id"], expect="blocked")
+    assert "launch" not in stopped and count("kind<>'ask'") == runs, stopped
+    # A model that fits nothing is said, instead of another one starting.
+    wrong = turn("PLN", "Go ahead, DEV on huge.\n" + unseen({**mini, "go": "Go ahead", "seats": {"DEV": "huge"}}))
+    assert wrong["answer"].endswith("Mini-sprint not started: DEV: no model you can use now matches “huge”."), wrong["answer"]
+    assert count("kind<>'ask'") == runs
+    print("✓ A mini-sprint never starts without the person's own words of that turn, or on a model it did not find", flush=True)
+
+    # PLN's: DEV, REV, then PLN concludes and saves the spec and the docs. No card.
+    started = turn("PLN", "Yes, start it, with REV on sonnet.\n" + unseen(
+        {**mini, "go": "yes, start it", "feature": 1, "seats": {"REV": "sonnet"}}))
+    assert started["answer"] == "The mini-sprint has started.", started["answer"]
+    shown = started["launch"]
+    assert shown["said"] == "yes, start it" and "feature" not in shown, shown
+    assert shown["launched"]["label"] == "Mini-sprint" and shown["launched"]["number"], shown
+    assert [s["role"] for s in shown["launched"]["seats"]] == ["DEV", "REV", "PLN"], shown
+    assert shown["launched"]["seats"][1]["provider"] == "claude", shown
+    done = h.wait_for(shown["launched"], "verified", timeout=90)
+    assert done["conversation_id"] != started["conversation_id"] and done["feature_id"] is None, done
+    assert done["prompt"] == "Correct the invoice total.\n\nAcceptance criteria\nTwo and three total five."
+    delivery = done["delivery"]
+    assert len(delivery["rounds"]) == 1 and delivery["stage"] == "concluded" and delivery["agreed"] is True, delivery
+    assert not delivery.get("plan") and delivery["conclusion"]["summary"], delivery
+    records = sql(f"""SELECT string_agg(d.kind||':'||d.body,'|' ORDER BY d.kind DESC) FROM delivery_documents r
+        JOIN documents d ON d.id IN (r.spec_id,r.doc_id) WHERE r.run_id='{done['id']}'""")
+    assert records.startswith("spec:Correct the invoice total.") and "|doc:" in records, records
+    assert "already started" in start(started, status=409, role="DEV", conversation_id=None)["error"]
+
+    # DEV's: DEV and REV, no planner, no spec, no docs.
+    polish = turn("DEV", "Tidy the header. Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct the header.", "go": "Go."}))
+    assert [s["role"] for s in polish["launch"]["launched"]["seats"]] == ["DEV", "REV"], polish["launch"]
+    docs = sql("SELECT count(*) FROM documents")
+    done = h.wait_for(polish["launch"]["launched"], "verified", timeout=90)
+    assert done["delivery"]["stage"] == "approved" and not done["delivery"].get("planner"), done["delivery"]
+    assert done["delivery"]["agreed"] is True and sql("SELECT count(*) FROM documents") == docs
+    print("✓ PLN's mini-sprint runs through review, spec and docs; DEV's ends with REV. Neither has a card", flush=True)
+
+    # Merging is on for it, unless they keep it or merging deploys here.
+    sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) "
+        f"VALUES('{pid}',2,'example/calculator','off','[]')")
+    def grants(prompt, **block):
+        row = turn("DEV", prompt + " Go.\n" + unseen({"kind": "mini-sprint", "request": "Correct it.", "go": "Go", **block}))
+        run = row["launch"]["launched"]["id"]
+        found = sql(f"SELECT count(*) FROM merge_grants WHERE sprint_run_id='{run}' AND via='launch'")
+        api("runs/" + run + "/cancel", {})
+        return found
+    assert grants("Fix it.") == "1"
+    assert grants("Fix it, I merge myself.", options={"merge": False}) == "0"
+    api(path + "/merge-settings", {"merge_deploys": True})
+    assert grants("Fix it.") == "0" and grants("Fix it.", options={"merge": True}) == "0"
+    assert grants("Fix it and merge it.", options={"merge": {"said": "merge it"}}) == "1"
+    api(path + "/merge-settings", {"merge_deploys": False})
+    refused = start(two, kind="build", status=400, proposal=None, merge_approved=True)
+    assert "sprint or mini-sprint" in refused["error"], refused
+    sql(f"DELETE FROM merge_grants WHERE project_id='{pid}'; DELETE FROM github_projects WHERE project_id='{pid}'")
+    print("✓ Starting a mini-sprint allows its merges; a kept one, and a project that deploys on merge, do not", flush=True)
+
+    # ---- PLN's sprint keeps its form.
+    plan = turn("PLN", opening({**SPRINT, "units": 3}), selection={"workload": "big"})
     assert plan["launch"]["units"] == 3
     whole = api(path + "/runs", {"kind": "sprint", "role": "DEV", "request_id": str(uuid.uuid4()), "proposal": plan["id"],
                                  "prompt": "Add tax to the total.\n\nAcceptance criteria\nTotals include tax.",
                                  "reviewer": {"workload": "big"}, "planner": {"workload": "big"}, "max_units": 3, "repairs": 1})
     assert whole["conversation_id"] != plan["conversation_id"]
     row = next(r for r in chat(plan["conversation_id"]) if r["id"] == plan["id"])
-    assert row["launch"]["launched"] == {"id": whole["id"], "conversation_id": whole["conversation_id"], "kind": "sprint"}
+    assert row["launch"]["launched"]["id"] == whole["id"] and row["launch"]["launched"]["kind"] == "sprint"
     done = h.wait_for(whole, "verified", timeout=120)
     assert done["delivery"]["stage"] == "concluded" and done["delivery"]["max_units"] == 3, done["delivery"]
-    print("✓ A mini-sprint and PLN's sprint, started from their proposals, run through review to the end", flush=True)
+    print("✓ PLN's sprint, started from its form, runs through review to the end", flush=True)

@@ -179,8 +179,15 @@ def check(h, project, fresh):
     assert request("models/available", remote=h.USER)["opencode"].get("efforts", {}) == {}
     reject(kind="build", reviewer={**DEV, "model": "demo/unknown"})
     reject(kind="sprint", reviewer=CODEX, planner={**DEV, "model": "demo/unknown"})
-    request(presets, {**preset, "fallback": CODEX}, status=400)
-    request(presets, {**preset, "provider": "codex", "fallback": {**DEV, "allow_unknown": True}}, status=400)
+    # A fallback may be OpenCode too, in both directions, with a model it lists.
+    def behind(model, *more):
+        return {"provider": "opencode", "model": model, "allow_unknown": False, "more": list(more)}
+    claude = {"provider": "claude", "model": "opus"}
+    request(presets, {**preset, "fallback": behind("demo/unknown")}, status=400)
+    request(presets, {**preset, "fallback": behind(SECOND, {"provider": "opencode", "model": "demo/unknown"})}, status=400)
+    request(presets, {**preset, "fallback": behind(SECOND, claude)})
+    request(presets, {**preset, "provider": "codex", "model": None, "fallback": behind(MODEL, claude)})
+    request(presets, {"role": "DEV", "workload": "quick", "reset": True})
     invalid = subprocess.run(["scripts/subfloor", "cli", "run", pid, "ask", "Declined",
                               "--provider", "opencode"], env=h.env, capture_output=True)
     assert invalid.returncode and b"--model provider/model" in invalid.stderr

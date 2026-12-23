@@ -15,7 +15,7 @@ export function describeLead(lead: Lead) {
   return [lead.model ? provider : provider + ' default', lead.model, lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
 }
 
-/** `more` and `standard` only on a role's default models: the ones behind the first fallback. */
+/** `more`: the ones behind the first fallback, in order. `standard`: from a role's default models. */
 export interface Fallback extends Lead { allow_unknown: boolean; more?: Lead[]; standard?: boolean }
 
 /** Every model behind the first one, in order, by its short name. */
@@ -211,6 +211,11 @@ class ModelSettings {
     return row?.lead ? { role, workload, ...row.lead, fallback: row.fallback } : undefined
   }
 
+  /** The preset a seat of new work starts from: the usual size, or the nearest one saved for the role. `seat` in src/models.rs. */
+  seat(role: Role, usual: 'quick' | 'medium' | 'big'): Workload {
+    return ([usual, 'big', 'medium', 'quick'] as const).find(size => this.saved(role, size)) ?? usual
+  }
+
   /** Why a role without a saved preset has no model yet. */
   missing(role: Role, workload: Workload) {
     const defaults = ws.data?.role_defaults
@@ -238,12 +243,16 @@ class ModelSettings {
   private resolveFallback(value?: Fallback | null): Fallback | null {
     if (!value) return null
     if (value.standard) return value
-    const host = this.host(value.provider)
-    return {
-      ...value,
-      model: value.model ?? (host.model === providers[value.provider] + ' default' ? null : host.model),
-      effort: value.effort ?? (host.effort === 'default' ? null : host.effort),
+    const named = <T extends Lead>(lead: T): T => {
+      if (lead.provider === 'opencode') return lead
+      const host = this.host(lead.provider)
+      return {
+        ...lead,
+        model: lead.model ?? (host.model === providers[lead.provider] + ' default' ? null : host.model),
+        effort: lead.effort ?? (host.effort === 'default' ? null : host.effort),
+      }
     }
+    return { ...named(value), ...value.more?.length ? { more: value.more.map(named) } : {} }
   }
 
   resolve(role: Role, selection: Selection) {
@@ -265,7 +274,7 @@ class ModelSettings {
       const effort = previous ? previous.effort : selection.provider ? selection.effort : preset?.effort
       const expected: Lead = { provider, model: model || null, effort: effort || null }
       return { provider, model: model ?? '', effort: effort || 'default', label: describeLead(expected), expected,
-        alternate: previous ? previous.fallback : manual ? null : preset?.fallback ?? null,
+        alternate: previous ? previous.fallback : manual ? null : this.resolveFallback(preset?.fallback),
         issue: this.issue(provider, expected.model) }
     }
     // A default model without effort levels runs without one.

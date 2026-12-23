@@ -7,6 +7,7 @@
   import { activeDocument, featureScope, type Feature } from './planning'
   import { featureLabel } from './references'
   import { workLabel } from './delivery'
+  import { miniSprintDraft } from './drafts'
   import RunStatus from './RunStatus.svelte'
   import LaunchForm from './LaunchForm.svelte'
   import { launchKinds, type LaunchKind } from './launchOptions'
@@ -15,6 +16,10 @@
   let start = $state(false)
   let team = $derived(ws.project!.mode !== 'solo')
   let kind = $derived<LaunchKind>(team ? 'sprint' : 'mini-sprint')
+  function begin() {
+    if (team) start = true
+    else miniSprintDraft(feature)
+  }
   // Without either there is something to decide first. A nudge: both stay.
   let agreed = $derived(!!feature.criteria.trim() ||
     ws.plan.docs.some(d => d.feature_id === feature.id && d.kind === 'spec' && activeDocument(d)))
@@ -26,7 +31,7 @@
     <h3 class="grow">Work on this feature</h3>
     <Button type="button" onclick={() => ws.newChat('DEV', feature.id)}><MessagesSquare size={14}/> Chat with DEV</Button>
     <Button type="button" variant={agreed ? undefined : 'primary'} onclick={() => ws.newChat('PLN', feature.id)}>Plan with PLN</Button>
-    <Button type="button" variant={agreed ? 'primary' : undefined} onclick={() => start = true}><Play size={14}/> {launchKinds[kind].start}</Button>
+    <Button type="button" variant={agreed ? 'primary' : undefined} onclick={begin}><Play size={14}/> {launchKinds[kind].start}</Button>
   </div>
   <p class="dim small">
     {#if !agreed}

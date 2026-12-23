@@ -34,11 +34,19 @@ impl Sprint<'_> {
                 && job.mixed.is_none(),
             "The prepared candidate differs from the original PR."
         );
+        let named = Lead {
+            provider: job.provider.clone(),
+            model: job.model.clone(),
+            effort: job.effort.clone(),
+        };
+        let (lead, reason) = self
+            .route(job, "DEV", None, &named, self.dev_policy.clone())
+            .await?;
+        select(self, job, "review", lead).await?;
         let inline = review::inline_changes(&candidate.diff, None);
         let changes = inline.as_deref().unwrap_or(
             "Read the complete changes.patch on disk in ranges before assessing the candidate.",
         );
-        job.kind = "review".into();
         job.prompt = format!(
             r#"Subfloor. Role DEV. Read-only Dependabot assessment.
 {bounds}
@@ -69,7 +77,7 @@ Return one JSON object within 16 KiB for the supplied tree.
             proofs: None,
         };
         let role = jobs::dispatch(self.app, self.id, self.login, job, phase, stop).await?;
-        self.record(job, "lead", &role, None).await?;
+        self.record(job, "lead", &role, reason.as_deref()).await?;
         runner::confirm_delivery(job, &candidate).await?;
         ensure!(
             inline.is_some() || role.review_read,

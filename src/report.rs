@@ -184,6 +184,8 @@ fn why(reason: &Value) -> &'static str {
         "switched by you" => "switched by you",
         "switched by planner" => "switched by planner",
         r if r.contains("Using your fallback") => "fallback at 90%",
+        r if r.contains(", the next ") && r.contains("usage or more") => "fallback at 90%",
+        r if r.contains(", the next ") => "fallback",
         _ => "",
     }
 }
@@ -913,6 +915,21 @@ mod tests {
             ),
             "codex · standard · high (fallback at 90%)"
         );
+        for (reason, why) in [
+            (
+                "Codex sol is at 90% usage or more. Using Claude Code opus, the next fallback.",
+                "fallback at 90%",
+            ),
+            (
+                "Codex sol is not available. Using Claude Code opus, the next default.",
+                "fallback",
+            ),
+        ] {
+            assert_eq!(
+                ran(&lead, &json!(reason)),
+                format!("codex · standard · high ({why})")
+            );
+        }
         assert_eq!(
             ran(&lead, &json!("anything else")),
             "codex · standard · high"

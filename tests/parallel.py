@@ -72,7 +72,7 @@ def exercise(h, project, fresh):
 
     def sprint(*units, expect=None, **extra):
         return request(path + "/runs", {"prompt": text(list(units)), "kind": "sprint", "selection": codex,
-                                        "reviewer": claude, "planner": codex, "max_units": 5, **extra}, **(expect or {}))
+                                        "reviewer": claude, "planner": codex, "max_units": 5, "merge_approved": False, **extra}, **(expect or {}))
 
     def current(run):
         return next(r for r in request("state?conversation=" + run["conversation_id"])["runs"] if r["id"] == run["id"])
@@ -164,7 +164,7 @@ def exercise(h, project, fresh):
     git("fetch", "-q", str(repo), base + ":refs/heads/main")
     request(path + "/github", {"repository": REPO, "ci": "required", "required": [merge.TESTS], "revision": 0})
 
-    # ---- Two at once, a dependent one after the merge, nothing without the word
+    # ---- Two at once, a dependent one after the merge, nothing merged when the person keeps that
     run = sprint(
         unit("Note one", "HOLD:a1", write={"one.txt": "1\n"}),
         unit("Note two", "HOLD:a2", write={"two.txt": "2\n"}),
@@ -427,9 +427,9 @@ def exercise(h, project, fresh):
     assert pln({"do": "order", "sprint": no, "units": [4]}) == f"Next in Sprint #{no}: unit 4, then 3."
     assert pln({"do": "order", "sprint": no, "units": [1]}) == \
         "Nothing changed. Only units that have not started can change places."
-    assert pln({"do": "merge", "sprint": no}) == "Nothing changed. Ask again with one sprint and what to do."
+    assert pln({"do": "merge", "sprint": no}) == "Nothing changed. Ask again with one piece of work and what to do."
     assert pln({"do": "pause", "sprint": 999}) == \
-        "Nothing changed. Sprint #999 is not an active sprint of yours in this project."
+        "Nothing changed. #999 is not active work of yours in this project."
     let("p1")
     until(lambda: started("p4"), what="unit 4 before unit 3")
     assert not started("p3")
@@ -466,6 +466,18 @@ def exercise(h, project, fresh):
     waits(run, 1, f"Waits for you to merge #{number(reply)}")
     request("runs/" + run["id"] + "/cancel", {})
     h.wait_for(run, "cancelled")
+    # A mini-sprint and a quick fix are its to manage in the same way.
+    mini = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "Fix addition. REV_WAIT", "selection": codex,
+                                    "reviewer": codex, "planner": codex})
+    no = current(mini)["work_ref"]["number"]
+    assert pln({"do": "pause", "sprint": no}) == f"Mini-sprint #{no} {paused}"
+    assert pln({"do": "resume", "sprint": no}) == f"Mini-sprint #{no} goes on."
+    request("runs/" + mini["id"] + "/cancel", {})
+    h.wait_for(mini, "cancelled")
+    quick = request(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "hold for steering", "selection": codex})
+    no = current(quick)["work_ref"]["number"]
+    assert pln({"do": "pause", "sprint": no}).startswith(f"Nothing changed. Quick fix #{no} is one turn without review.")
+    request("runs/" + quick["id"] + "/cancel", {})
     print("✓ On the person's word PLN pauses and resumes a sprint or a unit, changes what starts first and passes"
           " an answer to DEV. It cannot merge.", flush=True)
 

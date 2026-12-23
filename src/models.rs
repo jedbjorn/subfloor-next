@@ -4,6 +4,7 @@
 //! The catalog lists each harness's models for the lead pickers.
 mod catalog;
 pub(crate) mod defaults;
+pub(crate) mod named;
 mod presets;
 mod probe;
 pub(crate) mod reserve;
@@ -42,6 +43,10 @@ pub struct Selection {
     continue_from: Option<Uuid>,
     model: Option<String>,
     effort: Option<String>,
+    /// What stands behind a lead the host names itself (maintenance). A
+    /// request never carries it: a hand-picked model has no fallback.
+    #[serde(skip)]
+    behind: Option<Fallback>,
 }
 
 /// The models `provider` (`codex` or `claude`) offers `login` now, from the
@@ -84,11 +89,24 @@ impl Selection {
         self.expected.is_some()
     }
 
-    pub(crate) fn sprint_choice(&self, allow_override: bool) -> bool {
-        self.workload == "big"
-            && self.expected.is_some()
-            && self.continue_from.is_none()
-            && (allow_override || !self.custom())
+    /// A seat of its own, with the model the person saw.
+    pub(crate) fn seat_choice(&self) -> bool {
+        self.expected.is_some() && self.continue_from.is_none()
+    }
+
+    /// The same model, for work of this size.
+    pub(crate) fn sized(mut self, workload: &str) -> Self {
+        self.workload = workload.into();
+        self
+    }
+
+    /// The model named by hand, if one was.
+    pub(crate) fn named(&self) -> Option<Lead> {
+        Some(Lead {
+            provider: self.provider.clone()?,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        })
     }
 
     /// The previous turn's lead, as a follow-up keeps it.
@@ -107,6 +125,12 @@ impl Selection {
             expected_fallback: fallback,
             ..Self::default()
         }
+    }
+
+    /// With the leads that may take over from the one named here.
+    pub(crate) fn behind(mut self, fallback: Option<Fallback>) -> Self {
+        self.behind = fallback;
+        self
     }
 
     pub(crate) fn medium(lead: Option<Lead>) -> Self {
@@ -132,6 +156,30 @@ impl Selection {
         }
         Ok(())
     }
+}
+
+/// The preset a seat of new work starts from when nobody named one: the
+/// usual size, or the nearest one this person saved for the role. Without a
+/// saved one every size is the role's default row.
+/// `seat` in web/src/models.svelte.ts shows the same.
+pub(crate) async fn seat(
+    tx: &mut Transaction<'_, Postgres>,
+    project: Uuid,
+    login: &str,
+    role: &str,
+    usual: &'static str,
+) -> sqlx::Result<Selection> {
+    let saved: Vec<String> = sqlx::query_scalar(
+        "SELECT workload FROM model_presets WHERE project_id=$1 AND login=$2 AND role=$3",
+    )
+    .bind(project)
+    .bind(login)
+    .bind(role)
+    .fetch_all(&mut **tx)
+    .await?;
+    let order = [usual, "big", "medium", "quick"];
+    let workload = order.iter().find(|w| saved.iter().any(|s| s == *w));
+    Ok(Selection::preset(workload.unwrap_or(&usual)))
 }
 
 fn validate_workload(workload: &str) -> Api<()> {
@@ -192,7 +240,7 @@ pub(crate) struct Fallback {
     pub(crate) lead: Lead,
     #[serde(default)]
     pub(crate) allow_unknown: bool,
-    /// The leads after this one, in order. A saved preset has none.
+    /// The leads after this one, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) more: Vec<Lead>,
     /// From the role's default row (`defaults`), not from a saved preset.
@@ -205,12 +253,38 @@ impl Fallback {
     pub(crate) fn leads(&self) -> impl Iterator<Item = &Lead> {
         std::iter::once(&self.lead).chain(&self.more)
     }
+
+    /// One a person saved: any provider, in the order they gave.
+    pub(crate) fn validate(&self) -> Api<()> {
+        if self.standard {
+            return Err(bad("Name each fallback of a saved preset."));
+        }
+        for lead in self.leads() {
+            validate_lead(
+                &lead.provider,
+                lead.model.as_deref(),
+                lead.effort.as_deref(),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Policy {
     pub primary: Lead,
     pub fallback: Fallback,
+}
+
+impl Lead {
+    /// The allowance this lead draws on: its CLI's account, or for OpenCode
+    /// the one key that serves the model.
+    pub(crate) fn meter(&self) -> String {
+        match self.model.as_deref().and_then(|m| m.split_once('/')) {
+            Some((key, _)) if self.provider == "opencode" => format!("opencode/{key}"),
+            _ => self.provider.clone(),
+        }
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -342,16 +416,19 @@ pub async fn select(
             });
         }
         let fallback = if custom {
-            None
+            selection.and_then(|s| s.behind.clone())
         } else {
             preset
                 .as_ref()
                 .and_then(|p| p.fallback.as_deref())
                 .cloned()
                 .map(|mut choice| {
-                    if choice.lead.provider == "codex" && !choice.standard {
-                        choice.lead.model = choice.lead.model.or_else(|| host.model.clone());
-                        choice.lead.effort = choice.lead.effort.or_else(|| host.effort.clone());
+                    if !choice.standard {
+                        let own = std::iter::once(&mut choice.lead).chain(&mut choice.more);
+                        for lead in own.filter(|lead| lead.provider == "codex") {
+                            lead.model = lead.model.take().or_else(|| host.model.clone());
+                            lead.effort = lead.effort.take().or_else(|| host.effort.clone());
+                        }
                     }
                     choice
                 })
@@ -376,7 +453,8 @@ pub async fn select(
             "The preset changed. Check the lead before sending again.",
         ));
     }
-    if lead.provider == "opencode" {
+    // With a fallback, routing takes the next model when this one is gone.
+    if lead.provider == "opencode" && fallback.is_none() {
         check_opencode(app, login, lead.model.as_deref()).await?;
     }
     Ok((lead, custom, fallback))

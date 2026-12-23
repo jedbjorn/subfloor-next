@@ -152,9 +152,9 @@ def exercise(h, project, fresh):
     ready = command()
     go = ready["sprint_go"]
     for change in ({"role": "PLN"}, {"conversation_id": key()}, {"kind": "ask"}, {"kind": "build"},
-                   {"prompt": "More work"}, {"feature_id": None}, {"max_units": 2}, {"repairs": 0},
+                   {"prompt": "More work"}, {"feature_id": None}, {"max_units": 2},
                    {"planner": None}, {"selection": {"workload": "big"}}, {"reviewer": None},
-                   {"reviewer": {**ready["reviewer"], "provider": "codex"}}, {"request_id": None},
+                   {"request_id": None},
                    {"expected_plan_revision": None}, {"expected_environment_revision": None},
                    {"wake_on_jobs": True}, {"mixed_helpers": []}, {"stream_split": {"stream_id": key()}}):
         api(runs, {**ready, **change}, status=400)
@@ -259,3 +259,15 @@ def exercise(h, project, fresh):
     assert api(f"runs/{rid}/report", raw=True)[1] == report
     assert "a - b" in (Path(project["path"]) / "calculator.py").read_text()
     print("✓ CLI Live drive, four turns, exact retries, previous approval and untouched checkout", flush=True)
+
+    # A preset or a model named for one seat. The others keep the saved presets.
+    api(path + "/presets", {"role": "DEV", "workload": "quick", "provider": "codex", "model": "small", "effort": "low"})
+    if feature(1)["status"] == "shipped":  # by the Live drive above
+        edit(1, status="next")
+    reject_cli("sprint", pid, "#1", "--rev", "huge")
+    third = wait(h.cli("sprint", pid, "#1", "--dev", "quick", "--rev", "claude opus", "--no-live-drive"), "verified")
+    delivery = third["delivery"]
+    assert third["model"] == "small", third
+    assert delivery["reviewer"]["provider"] == "claude" and delivery["reviewer"]["model"] == "opus", delivery["reviewer"]
+    assert delivery["planner"]["model"] == "opus", delivery["planner"]
+    print("✓ CLI sprints use the saved presets, except for a seat that names another", flush=True)

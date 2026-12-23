@@ -31,7 +31,6 @@
   import { workspace as ws } from './workspace.svelte'
   import DevSetup from './DevSetup.svelte'
   import type { devSetup } from './devSetup.svelte'
-  import { repairLimit } from './deliveryDefaults'
   import ModelPicker from './ModelPicker.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { Checkbox } from './lib/ui'
@@ -42,8 +41,7 @@
   } = $props()
   let hasCheck = $derived(!!project.verify.trim())
   let hasDrive = $derived(!!project.live_drive?.trim())
-  let repairs = $derived(repairLimit(choice.repairs, choice.drive))
-  let turns = $derived(choice.review ? turnText(repairs, false, 1) : '1 model turn')
+  let turns = $derived(choice.review ? turnText(choice.repairs, false, 1) : '1 model turn')
   let rounds = $derived(ws.data?.delivery_defaults?.review_rounds ?? 5)
   function review(enabled: boolean) {
     choice.review = enabled
@@ -85,9 +83,9 @@
         onchange={e => review(e.currentTarget.checked)}>Independent review with REV</Checkbox>
       {#if choice.review}
         <ModelPicker role="REV" bind:selection={choice.reviewer} build bind:editing={choice.editingRev}/>
-        <Checkbox checked={!!repairs} disabled={choice.drive}
+        <Checkbox checked={!!choice.repairs}
           onchange={e => choice.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
-        <span class="dim small">{repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}{choice.drive ? ' Live drive always repairs.' : ''}</span>
+        <span class="dim small">{choice.repairs ? `Repairs until REV approves. Asks you after ${rounds} rounds, then every 3.` : 'Stops at the first request for changes.'}</span>
         <Checkbox bind:checked={choice.yolo}>YOLO</Checkbox>
         <span class="dim small">{choice.yolo
           ? 'Deliver without stopping to ask. Runs with Full access. Keeps going past review check-ins; sign-ins and round 8 still ask. Ends with the liberties taken.'

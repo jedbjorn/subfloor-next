@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { devSetup } from './devSetup.svelte'
-  import { repairLimit } from './deliveryDefaults'
   import { featureLabel } from './references'
   import Dialog from './Dialog.svelte'
   import DeliveryFields, { initialReview } from './DeliveryFields.svelte'
@@ -35,7 +34,7 @@
   function save() {
     if (choice.editingRev || ws.stale || changed) return
     apply(choice.review ? {
-      reviewer: models.request('REV', choice.reviewer), repairs: repairLimit(choice.repairs, choice.drive), live_drive: choice.drive,
+      reviewer: models.request('REV', choice.reviewer), repairs: choice.repairs, live_drive: choice.drive,
       yolo: choice.yolo || undefined,
     } : undefined)
   }

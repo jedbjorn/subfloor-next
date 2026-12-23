@@ -28,21 +28,21 @@ From the server terminal, use `./scripts/subfloor cli build PROJECT_ID 'Remember
 
 One question decides it: is anything still to be decided?
 
-- **No**: a bug, a tweak or a UI change you described in full. Tell DEV, and DEV does it.
-- **Yes**: something new, or a bug whose fix means choosing new behavior. PLN talks it through, writes a spec and opens a mini-sprint or a sprint.
+- **No**: a bug, a tweak or a UI change you described in full. Tell DEV, and DEV does it. For UI polish or a bug the spec did not cover, DEV can run its own mini-sprint with a review, without a spec or docs.
+- **Yes**: something new, or a bug whose fix means choosing new behavior. PLN talks it through, writes a spec, builds it as a mini-sprint or a sprint and writes the docs at the end.
 - **The cause is unknown**: DEV or REV finds it first. REV also audits.
 
-New things often begin small, in a chat with DEV. When DEV or REV sees that the work needs a spec, also halfway through, it says so once in a line and its reply gets a **Take it to PLN** button. The button opens a new PLN chat with a draft of what you worked out so far. Read it, change it, send it. The earlier chat stays private. If you would rather have DEV do it, say so or just go on: DEV does it and does not bring it up again. REV offers a bug to DEV the same way.
+New things often begin small, in a chat with DEV. When DEV or REV sees that the work needs a spec, also halfway through, it says so once in a line and its reply gets a **Take it to PLN** button. The button opens a new PLN chat with a draft of what you worked out so far. Read it, change it, send it. The earlier chat stays private. If you would rather have DEV do it, say so or just go on: DEV does it and does not bring it up again. Every role can offer work to another this way: REV a bug to DEV, PLN a small fix to DEV, ADM something new to PLN.
 
 ## Choose the workflow
 
 - **Ask** investigates with commands, without editing files, and answers in chat.
 - **Build** runs DEV in a separate conversation worktree. Send an ordinary message for a direct implementation with the project's saved check. It appears on the board as a quick fix, with a review or without.
-- **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and automatic repairs and requires a saved scenario. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
-- **Mini-sprint** is one piece of new work, in Solo and Team. PLN agrees on a short spec with you, DEV builds it, REV reviews it and PLN concludes in a few sentences. The spec is the plan, so there is no second planning turn.
+- **Reviewed Build** is available in Solo and Team. Choose **Build → Review & Live drive** beneath the composer, select **Independent review with REV**, check the reviewer model, then **Apply options**. Selecting **Live drive** includes REV and requires a saved scenario. Automatic repair stays its own choice. Send the change in the same composer. The original request and linked scope govern DEV and REV. This path can publish shared low-priority flags.
+- **Mini-sprint** is one piece of new work, in Solo and Team. It has no form and no Roadmap card: say go in the chat and it starts. With PLN you agree on a short spec first, DEV builds it, REV reviews it, and PLN concludes and saves the spec and docs. The spec is the plan, so there is no second planning turn. DEV's own mini-sprint has neither spec nor docs.
 - **Full Sprint** uses PLN, DEV, REV and PLN again on success. A Small or Large team enables this path. Switching to Solo mid-sprint lets the sprint finish. Choose **Start sprint** from Sprints, a feature card or the PLN composer, or ask PLN in chat. To adopt a specific PLN answer as the launch scope, choose **Start sprint from plan** below it and edit that text. The rest of the planning chat stays private.
 
-One launch form starts all three kinds: **Quick fix** (DEV builds), **Mini-sprint** (DEV builds, REV reviews, PLN concludes) and **Sprint**. DEV and ADM chats open a quick fix, a PLN chat the other two; **Sprints** and a Roadmap card open any. A Roadmap card without a spec or acceptance criteria suggests **Plan with PLN** first. You can still start it as it is. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair, job wake and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Opting into independent review excludes a separate background-job wake.
+The launch form starts a **Quick fix** (DEV builds) or a **Sprint**, from a chat, **Sprints** or a Roadmap card. In Solo, a Roadmap card starts a mini-sprint: its button writes the message to PLN for you to send. A Roadmap card without a spec or acceptance criteria suggests **Plan with PLN** first. You can still start it as it is. Enter scope and acceptance criteria, glance at the preset for each role and start. With a saved check, a sprint plans with PLN and reviews with REV by default. Live drive is optional. **More options** holds the planner and review switches, automatic repair, job wake and the saved check; turning off planner or independent review permits the lighter Team workflow. The bottom line shows the model-turn estimate and time limit. Opting into independent review excludes a separate background-job wake.
 
 ## Start with a card
 
@@ -51,7 +51,7 @@ A new chat shows what its role can begin with. Pick a card, add a sentence or se
 | Role | Cards |
 | --- | --- |
 | DEV | **Quick fix**: a Build of one bug or tweak. |
-| PLN | **Mini-sprint**: PLN talks it through, drafts a short spec, reviews it with you and opens the launch form filled in. **Explore an idea**: options, what each costs and a recommendation. **Follow-up spec**: the next step after a delivered feature, from its spec, decisions and flags. **Big feature**: a large goal cut into parts, the first one specified. |
+| PLN | **Mini-sprint**: PLN talks it through, drafts a short spec, reviews it with you and starts it when you say go. **Explore an idea**: options, what each costs and a recommendation. **Follow-up spec**: the next step after a delivered feature, from its spec, decisions and flags. **Big feature**: a large goal cut into parts, the first one specified. |
 | REV | **Investigate a problem**: the cause, the evidence and the smallest fix. REV changes nothing. |
 | ADM | **Add a machine**, **Set up this project** and **Admin work**, for project admins. Anything server-wide goes to DevOps. |
 
@@ -59,15 +59,25 @@ Every role also has **Ask a question**. You can ignore the cards and just write.
 
 A card grants nothing and launches nothing. The role reads its procedure once, with the records you could look up yourself, and keeps both for the rest of the chat. A mini-sprint's procedure ends when its work starts. Read the procedures under **Settings → Skills**.
 
+## Start a mini-sprint from chat
+
+1. Settle the work with PLN, or tell DEV about a bug or some UI polish.
+2. The role says what it would start and asks. Answer **go**, in your own words. Name models if you want: **go, DEV on Opus high**.
+3. It starts at once. The reply shows what started, the words of yours it rests on, the model for each role, **View** and **Cancel**.
+
+Only your own message starts it. The server looks for the quoted words in what you typed in that turn. An earlier message, a quoted line, a file, a web page or another role's text does not count. If you name a model that does not exist, nothing starts and the reply says so. Without a named model, your presets decide.
+
+A mini-sprint shows on **Sprints**, not on the Roadmap.
+
 ## Let a role open the launch form
 
-You do not need the button. Describe the work in a chat and settle it with the role. Its reply opens the same form over the chat, filled in with the kind, scope, presets and options you discussed, and one line on what will happen. Press **Enter** to start, change anything first, or press **Escape**: the proposal stays on that reply as a card with **Open** until a later one replaces it.
+For a quick fix or a sprint you do not need the button. Describe the work in a chat and settle it with the role. Its reply opens the same form over the chat, filled in with the kind, scope, presets and options you discussed, and one line on what will happen. Press **Enter** to start, change anything first, or press **Escape**: the proposal stays on that reply as a card with **Open** until a later one replaces it. A role can propose from any turn, also from a Build or when another role woke it. If you were not there, the form waits in **Check in** until you look.
 
-The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a kind the project mode does not allow and an option that is not set up are dropped or corrected, each with a short note in the form. A proposal starts nothing. Your Start is the launch.
+The server checks every value a role proposes. A preset that does not exist, a feature that is shipped or unknown, a sprint in a Solo project and an option that is not set up are dropped or corrected, each with a short note in the form. A proposal starts nothing. Your Start is the launch. Models or presets you named for a role are filled in.
 
-A role cannot grant what only you can grant. **Merge approved units** and **YOLO** arrive on only when you said so in your own message in that chat; the form quotes your words. Otherwise they arrive off, whatever the role wrote.
+A role cannot grant what only you can grant. **YOLO** arrives on only when you said so in your own message in that chat; the form quotes your words. Otherwise it arrives off, whatever the role wrote. The same holds for **Merge approved units** where [merging deploys to production](#merge-a-pull-request-subfloor-opened).
 
-DEV and ADM can open a quick fix. PLN can open a mini-sprint, and a sprint in a Team project. REV judges work and opens nothing. DEV's own quick fix continues its chat; everything else starts in a new DEV chat.
+PLN starts mini-sprints and sprints, DEV quick fixes and small mini-sprints, ADM quick fixes. REV judges work and starts none. DEV's own quick fix continues its chat; everything else starts in a new DEV chat.
 
 ## Start a sprint from chat
 
@@ -83,6 +93,8 @@ On the server, use the same project ID with both commands. For a missed receipt,
 ./scripts/subfloor cli features PROJECT_ID
 ./scripts/subfloor cli sprint PROJECT_ID 42
 ```
+
+It runs on your saved presets. Name another preset or a model for one role with `--pln`, `--dev` or `--rev`, for example `--dev big --rev "opus high"`. `--no-merge` leaves the pull requests to you.
 
 ## Ask another role about a result
 
@@ -135,7 +147,7 @@ Open the sprint to see each unit's execution order, dependencies, lead, time, tr
 
 On a team project connected to GitHub with **Open a draft PR before review** on, units that don't need each other run at the same time, up to the free DEV seats and the server's turns. Each has its own chat, worktree, branch and draft PR, with its own checks, review rounds, repairs, questions and pauses. A red unit, or one that waits for you, holds up only the units that need it.
 
-A unit that needs others starts once they are merged, from the default branch as it is then. With **Merge approved units** on, each unit's PR merges when REV approved it and its checks pass; **Pause merges** on the sprint card stops that. Without it approved units wait for your word. The sprint card says which merge comes next, for example **Merge #12 to start unit 3**, with **Merge when ready** beside it, and Check in lists them too.
+A unit that needs others starts once they are merged, from the default branch as it is then. With **Merge approved units** on, as it is by default, each unit's PR merges when REV approved it and its checks pass; **Pause merges** on the sprint card stops that. Without it approved units wait for your word. The sprint card says which merge comes next, for example **Merge #12 to start unit 3**, with **Merge when ready** beside it, and Check in lists them too.
 
 When the default branch moves under an approved unit, the server brings the unit up to date with a merge commit on its branch, never a force push, and runs the check again. REV's approval stands when no file changed on both sides; otherwise REV looks at it. A conflict goes to DEV. None of this counts as a review round. Commits from outside the sprint that touch none of the unit's files leave it as it is.
 
@@ -155,7 +167,7 @@ On a request for changes, the host groups actionable high and medium findings in
 
 REV can approve, request grouped changes, reject the delivery or call a stall on the first or any later round. Judgment about likely progress, evidence and severity comes from the model. The host enforces authorization and evidence integrity. A broken runner, unavailable provider, uncertain assessment or exhausted budget is displayed as its own blocker. **REV stalled** records an actual reviewer judgment. **Changes requested** means REV found unresolved issues at the authorized limit. Open the saved candidate, findings and checks, correct the blocker or narrow the request, then deliberately launch the next assignment when ready.
 
-Automatic repair is on by default for reviewed work; turn it off to stop at the first request for changes. With Live drive it is always on. Repairs have no fixed count: DEV repairs and REV reviews again until REV approves, stalls or fails the work. Most work takes 3 or 4 review rounds. After 5 rounds without approval (a delivery default), and every 3 rounds after you keep going, the run waits in **Check in**: keep going or stop. By round 8, a sprint linked to a feature also offers **Cancel and rewrite the spec**, which cancels it, keeps its record and opens PLN on the feature. Previews count turns for a typical 4 rounds. A reviewed Build takes about eight turns; without repair, two. A mini-sprint adds one short PLN conclusion. A full sprint adds PLN planning and conclusion, and one DEV turn per extra unit.
+Automatic repair is on by default for reviewed work; turn it off to stop at the first request for changes, with or without a Live drive. Repairs have no fixed count: DEV repairs and REV reviews again until REV approves, stalls or fails the work. Most work takes 3 or 4 review rounds. After 5 rounds without approval (a delivery default), and every 3 rounds after you keep going, the run waits in **Check in**: keep going or stop. By round 8, a sprint linked to a feature also offers **Cancel and rewrite the spec**, which cancels it, keeps its record and opens PLN on the feature. Previews count turns for a typical 4 rounds. A reviewed Build takes about eight turns; without repair, two. PLN's mini-sprint adds one conclusion. A full sprint adds PLN planning and conclusion, and one DEV turn per extra unit.
 
 ### YOLO: deliver without stopping to ask
 
@@ -171,7 +183,7 @@ Before the work settles, one cheap read-only step on your Quick fix REV preset (
 
 Reviewed work runs as steps: planning, each unit, each check, each review, each repair and the conclusion. Each step takes a seat of its own role while it runs: DEV for development, repair and checks, REV for review, PLN for planning and the conclusion. If the server restarts or updates during a step, that step runs again from the worktree as it was, with the edits so far. Finished steps are not repeated and their usage is not counted twice. **Update when idle** can go ahead between two steps; the next step waits for it.
 
-**Pause** on a sprint or mini-sprint lets the running step finish and starts nothing new until **Resume**. On a team, PLN manages a running sprint for you: say in its chat what you want, for example "pause unit 3", "do unit 4 first", "tell unit 2 to use euros", "keep going" after review rounds, or which model a seat uses. PLN acts only on your word and shows what changed. It can't merge, change the spec or allow a command for you.
+**Pause** on a sprint or mini-sprint lets the running step finish and starts nothing new until **Resume**. PLN manages your running sprints, mini-sprints and quick fixes for you: say in its chat what you want, for example "pause unit 3", "do unit 4 first", "tell unit 2 to use euros", "keep going" after review rounds, or which model a seat uses. PLN acts only on your word and shows what changed. It can't merge, change the spec or allow a command for you.
 
 A usage limit is not a failure. When a step of reviewed work hits one, it continues on the preset's fallback in the same checkout, with the edits so far. With no usable fallback the step pauses and waits in **Check in**: no model turn is held, a restart keeps it, and nothing expires it. Choose **Continue…** to pick a model from the list, tell PLN in the sprint's chat which model to use, or wait: it resumes by itself when the reset time passes. When the provider names no reset, it tries again after 15 minutes, then less and less often, up to every four hours. A limit never counts as a review round.
 
@@ -261,7 +273,7 @@ A quick fix may show **Check passed**. A reviewed Build can end at **Review appr
 
 The report pairs the private sprint number with the frozen spec title. The feature keeps the number and name it had when you started the sprint. Related specs, docs and flags show the numbers and titles they had at publication. Renaming a card or editing the guide later leaves the original labels in the report. The offline copy excludes the original chat prompt and opens without a server.
 
-Approved work also settles its Roadmap card. If the Live drive passed on the final candidate, the server ships the card and records the change. Without a Live drive you are asked once, in the chat and in **Check in**: **Ship it**, or **Keep open** and the card shows **Awaiting verification**. No answer keeps it open, with no reminder. If PLN concludes that part of the card is left, the card stays open and says what. Agents that read the Roadmap see both. PLN says so for a mini-sprint too. A reviewed Build has no PLN conclusion, so REV's approval of the agreed scope counts for the whole card. Work that stalls, fails or is cancelled does neither. If approved work reopens for a repair, a card the server shipped goes back until the next approval. Merging stays with you: an open pull request is named beside the result.
+Approved work also settles its Roadmap card. If the Live drive passed on the final candidate, the server ships the card and records the change. Without a Live drive you are asked once, in the chat and in **Check in**: **Ship it**, or **Keep open** and the card shows **Awaiting verification**. No answer keeps it open, with no reminder. If PLN concludes that part of the card is left, the card stays open and says what. Agents that read the Roadmap see both. A mini-sprint started from chat has no card, so there is nothing to settle. A reviewed Build has no PLN conclusion, so REV's approval of the agreed scope counts for the whole card. Work that stalls, fails or is cancelled does neither. If approved work reopens for a repair, a card the server shipped goes back until the next approval. Merging stays with you: an open pull request is named beside the result.
 
 A stalled or failed delivery retains the round evidence in Review. Only a concluded full sprint has the final HTML report endpoint. A full sprint creates a read-only copy of its governing spec and a documentation record. The documentation also says why the result is built this way: the decisions it follows and what review changed. Existing drafts and newer edits are preserved. In **Docs**, use the **Frozen docs and specs** filter to read the closed spec or choose **New draft** to continue from it. Future active context excludes frozen and retired specs. Documentation belongs to the project. Its content should be reviewed before sharing outside the project. Flags can be opened and resolved in the normal project planning view.
 
@@ -289,9 +301,13 @@ After it opens, the server watches the PR. It reads that one PR by number, with 
 
 ### Merge a pull request Subfloor opened
 
-Subfloor merges its own PR only on your word: choose **Merge when ready** on the Git handoff panel or beside the PR chip, type `merge #12` in that project's chat, or run `./scripts/subfloor cli merge PROJECT_ID 12`. A sprint started with **Merge approved units** (on by default when GitHub is connected) gives that word for its PRs; **Pause merges** on the sprint card takes it back, **Allow merges** or `cli merges RUN_ID --allow` gives it again. Only the person who owns the work or a project admin can give it. **Cancel merge** or `--revoke` takes it back until the merge starts. An agent's reply never counts, whatever it says.
+Subfloor merges its own PR only on your word: choose **Merge when ready** on the Git handoff panel or beside the PR chip, type `merge #12` in that project's chat, or run `./scripts/subfloor cli merge PROJECT_ID 12`. Starting a sprint or a mini-sprint gives that word for its PRs; **Pause merges** on the sprint card takes it back, **Allow merges** or `cli merges RUN_ID --allow` gives it again. Only the person who owns the work or a project admin can give it. **Cancel merge** or `--revoke` takes it back until the merge starts. An agent's reply never counts, whatever it says.
 
-With your word, the server merges when all of this holds at the PR's current head: the giver can still merge here, the GitHub connection is the one you gave it for, REV approved exactly that tree, the checks allow it under the project's CI setting (Off: not needed; Advisory: recorded once finished; Required: the selected checks green), and GitHub says it can merge. It marks a draft ready and squash-merges with the PR title, telling GitHub the exact head it checked. A restart halfway merges once.
+Starting a sprint or a mini-sprint also permits merging its pull requests once REV approved them and the checks pass. Turn it off for one: **Merge approved units** in the form, say "leave the pull requests to me" in the chat, or `--no-merge`. A quick fix or a single Build waits for your word.
+
+If merging deploys to production in your project, an admin turns on **Settings → GitHub → Merging deploys to production**, ADM sets it during setup, or run `./scripts/subfloor cli merge PROJECT_ID --deploys on`. New sprints then leave merging to you unless you say otherwise. Agents never cut a release, publish or deploy.
+
+With your word, the server merges when all of this holds at the PR's current head: the giver can still merge here, the GitHub connection is the one you gave it for, REV approved exactly that tree, the checks allow it under the project's CI setting (Off: not needed when you ask for that one PR, while a sprint or mini-sprint still waits for what GitHub runs and stops at a red check REV has not judged; Advisory: recorded once finished; Required: the selected checks green), and GitHub says it can merge. It marks a draft ready and squash-merges with the PR title, telling GitHub the exact head it checked. A restart halfway merges once.
 
 Until then the line under the PR says what it waits on: **Waiting for REV** when you gave your word during the review, **Waiting for checks**, **Checks failed · waiting for green**, **Needs your approval on GitHub** or **Blocked on GitHub** (both in Check in; Subfloor never approves and never tries a blocked merge), **Blocked by a repository rule** with its name, **Behind the base branch** or **Conflicts with the base branch** (a sprint's unit is synced by itself; fix other work on GitHub), or **Head changed since approval · not merging**. Waiting never fails the work.
 
@@ -395,7 +411,7 @@ Set this up on the server as the owner. You need project admin access for each p
 
 Changing the shared lead invalidates pending fixes across participating projects. Changing a project's maintenance mode also invalidates pending fixes for that project. Revisit **GitHub events** after either change and check which subscriptions need to be enabled again.
 
-**Pick up one** chooses a new eligible alert by severity and authorizes one Build. The shared lead stays pinned for DEV and any repair. Each dispatch checks reported usage. At the usage reserve in an applicable current window, the fix stops and you can let it go over. If usage is unknown, the pinned lead can still run. REV follows the project's preset and its own fallback policy.
+**Pick up one** chooses a new eligible alert by severity and authorizes one Build. The shared lead, from any provider, runs DEV and any repair, with the fallbacks you gave it. Each dispatch checks reported usage. At the usage reserve in an applicable current window the next fallback takes over; without one the fix stops and you can let it go over. If usage is unknown, the lead can still run. REV follows the project's preset and its own fallback policy.
 
 The server CLI can show saved results or request a single scan. Replace `PROJECT_ID` with the project UUID. If the reply is lost, repeat the same command with `--request-id` and the UUID printed before the scan.
 

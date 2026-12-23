@@ -111,29 +111,27 @@ export async function launchForm(page, url, data, shot) {
   assert(build && build.conversation_id === chats.quick && build.workload === 'quick' && !build.delivery, JSON.stringify(build))
   console.log('✓ Escape leaves a card with Open; Enter on the reopened form starts exactly what it shows')
 
-  // ---- Mini-sprint: a corrected value is said in one line, the rest is as proposed.
+  // ---- Mini-sprint: the person says go and it runs. No form. The chat shows
+  // what started, on which models, on whose word, and how to stop it.
   await open(chats.mini)
   await tell(say.mini)
-  const mini = form('Start mini-sprint')
-  await mini.waitFor()
-  assert.equal(await mini.getByLabel('Scope').inputValue(), 'Round invoice totals to cents.')
-  assert.equal(await mini.getByLabel('Acceptance criteria').inputValue(), '2.005 + 1 shows 3.01.')
-  assert.equal(await mini.locator('.summary').innerText(), 'DEV builds, REV reviews and PLN concludes, in a new DEV chat.')
-  assert.deepEqual(await mini.locator('.notes li').allInnerTexts(), [
-    'REV preset is quick, medium or big. Kept your default.', 'Live drive is not set up on this dev target. Left off.'])
-  const drive = mini.getByRole('checkbox', { name: /Live drive/ })
-  assert(!await drive.isChecked() && await drive.isDisabled())
-  assert.equal(await mini.locator('.seat').count(), 3)
-  assert.deepEqual(await kinds(mini), ['Mini-sprint', 'Sprint'])
-  await looks('role-mini-sprint', mini)
-  await mini.getByRole('button', { name: 'Start mini-sprint' }).click()
-  await mini.waitFor({ state: 'hidden' })
   await started.waitFor()
+  assert.equal(await any.count(), 0, 'a mini-sprint opens no form')
+  assert.match(await started.innerText(), /^Started · Mini-sprint #2 · Round invoice totals to cents\./)
+  assert.match(await started.innerText(), /You said “Go”\. Live drive is not set up on this dev target\. Left off\./)
+  assert.equal((await started.locator('.seats li').allInnerTexts()).map(t => t.slice(0, 3)).join(' '), 'DEV REV PLN')
   const reviewed = (await work()).mini_sprints.find(run => run.prompt.startsWith('Round invoice totals to cents.'))
-  assert(reviewed?.delivery && reviewed.conversation_id !== chats.mini, JSON.stringify(reviewed))
-  console.log('✓ A mini-sprint opens with its correction noted and starts reviewed work')
+  assert(reviewed?.delivery && reviewed.conversation_id !== chats.mini && !reviewed.feature_id, JSON.stringify(reviewed))
+  await tell(say.stop)
+  const second = started.nth(1)
+  await second.getByRole('button', { name: 'Cancel', exact: true }).waitFor()
+  await looks('started-mini-sprint')
+  await second.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await second.getByRole('button', { name: /Cancel|Stopping/ }).waitFor({ state: 'hidden', timeout: 20000 })
+  assert.equal((await work()).mini_sprints.find(run => run.prompt.includes('REV_WAIT')).status, 'cancelled')
+  console.log('✓ A mini-sprint starts on the person\'s go, without a form, and stops from the same place')
 
-  // ---- Sprint from PLN: a new DEV chat, the feature attached, and merging on in the person's words.
+  // ---- Sprint from PLN: a new DEV chat, the feature attached, and merging on: it is part of the work.
   await open(chats.pln)
   await tell(say.sprint)
   const sprint = form('Start sprint')
@@ -143,21 +141,18 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await sprint.getByLabel('DEV work units').inputValue(), '3')
   assert.match(await sprint.locator('.linked summary').innerText(), /Linked scope · Feature #2 · Tax line/)
   assert(await sprint.getByRole('checkbox', { name: /Merge approved units/ }).isChecked())
-  assert.equal(await sprint.locator('.granted').innerText(),
-    'Merge approved units is on: you said “Merge the units when their checks pass”.')
   assert.match(await sprint.locator('.from').innerText(), /Filled in by\s*PLN/)
   assert.equal(await sprint.locator('.seat').count(), 3)
   await looks('role-sprint', sprint)
-  // Unticked, the line about the person's words goes with it.
   await sprint.getByRole('checkbox', { name: /Merge approved units/ }).uncheck()
-  assert.equal(await sprint.locator('.granted').count(), 0)
+  await sprint.getByText('the pull requests wait for you').waitFor()
   await page.keyboard.press('Escape')
   await card.waitFor()
   // A later proposal replaces the one left unanswered.
   await tell(say.again)
   await sprint.waitFor()
   assert.equal(await sprint.getByLabel('DEV work units').inputValue(), '2')
-  assert(!await sprint.getByRole('checkbox', { name: /Merge approved units/ }).isChecked())
+  assert(await sprint.getByRole('checkbox', { name: /Merge approved units/ }).isChecked())
   await sprint.getByRole('button', { name: 'Cancel', exact: true }).click()
   assert.equal(await card.count(), 1)
   assert.match(await card.innerText(), /^Sprint · Add a tax line to each invoice\./)
@@ -171,15 +166,15 @@ export async function launchForm(page, url, data, shot) {
   assert.equal(await composer.inputValue(), 'and one more thing')
   assert.equal(await card.count(), 1)
   await composer.fill('')
-  assert.equal(await launched(), 2)
-  console.log('✓ PLN opens a sprint with the person\'s merge words shown; a newer proposal replaces it; a draft is not interrupted')
+  assert.equal(await launched(), 3)
+  console.log('✓ PLN opens a sprint that merges what is approved; a newer proposal replaces it; a draft is not interrupted')
 
-  // ---- A role's own "merge": true ticks nothing.
+  // ---- The person starts it as shown.
   await open(chats.forged)
   await tell(say.forged)
   await sprint.waitFor()
   const merge = sprint.getByRole('checkbox', { name: /Merge approved units/ })
-  assert(!await merge.isChecked())
+  assert(await merge.isChecked())
   assert(!await sprint.getByRole('checkbox', { name: 'YOLO' }).isChecked())
   assert.equal(await sprint.locator('.granted').count(), 0)
   assert.equal(await sprint.locator('.summary').innerText(),
@@ -188,10 +183,10 @@ export async function launchForm(page, url, data, shot) {
   await sprint.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor({ state: 'hidden' })
   // A started sprint shows on the board.
-  await page.locator('.board article').getByText('Sprint #3 · Add a tax line to each invoice.', { exact: true }).waitFor()
-  console.log('✓ Merging stays off when only the role wrote it')
+  await page.locator('.board article').getByText('Sprint #4 · Add a tax line to each invoice.', { exact: true }).waitFor()
+  console.log('✓ A sprint starts as the form shows it')
 
-  // ---- The person's own button on Sprints opens the same form, empty, for any kind.
+  // ---- The person's own button on Sprints opens the same form, empty.
   await page.getByRole('button', { name: 'Start sprint' }).click()
   await sprint.waitFor()
   assert.equal(await sprint.locator('.from').count(), 0)
@@ -203,18 +198,42 @@ export async function launchForm(page, url, data, shot) {
   await sprint.getByLabel('Scope').fill('Print the invoice as a PDF.')
   await sprint.getByLabel('Acceptance criteria').fill('The PDF lists every line and the total.')
   await looks('button', sprint)
-  assert.deepEqual(await kinds(sprint), ['Quick fix', 'Mini-sprint', 'Sprint'])
+  assert.deepEqual(await kinds(sprint), ['Quick fix', 'Sprint'])
   await sprint.getByRole('group', { name: 'Kind of work' }).getByRole('button', { name: 'Quick fix' }).click()
   await quick.waitFor()
   assert.equal(await quick.locator('.summary').innerText(), 'DEV builds it, in a new DEV chat.')
   assert.equal(await quick.getByLabel('Scope').inputValue(), 'Print the invoice as a PDF.')
   assert.equal(await quick.getByRole('checkbox', { name: /Merge approved units/ }).count(), 0)
-  await quick.getByRole('group', { name: 'Kind of work' }).getByRole('button', { name: 'Mini-sprint' }).click()
-  await mini.waitFor()
-  assert.equal(await mini.locator('.summary').innerText(), 'DEV builds, REV reviews and PLN concludes, in a new DEV chat.')
-  assert.equal(await mini.getByLabel('Scope').inputValue(), 'Print the invoice as a PDF.')
-  assert.equal(await mini.locator('.seat').count(), 3)
-  await mini.getByRole('button', { name: 'Cancel', exact: true }).click()
-  assert.equal(await launched(), 3)
+  await quick.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await launched(), 4)
   console.log('✓ Start sprint opens the same form; its kinds switch in place and nothing starts on Cancel')
+
+  // ---- A form from a turn nobody watched waits in Check in until it is looked at.
+  const post = async (path, body) => {
+    const res = await page.request.post(url + '/api/' + path, { data: body })
+    assert(res.ok(), await res.text())
+  }
+  await post('projects/' + data.project + '/runs', { kind: 'ask', conversation_id: chats.pln, prompt: say.again, request_id: crypto.randomUUID() })
+  const waits = async () => (await (await page.request.get(url + '/api/check-in')).json()).launches?.length ?? 0
+  for (let i = 0; !await waits() && i < 80; i++) await page.waitForTimeout(250)
+  await page.getByRole('button', { name: /^Check in/ }).click()
+  const item = page.locator('article').filter({ hasText: 'Sprint ready to start' })
+  await item.waitFor()
+  assert.match(await item.innerText(), /PLN[\s\S]*Add a tax line to each invoice\./)
+  await looks('check-in-form')
+  await item.getByRole('button', { name: 'Look at it' }).click()
+  await card.waitFor()
+  for (let i = 0; await waits() && i < 40; i++) await page.waitForTimeout(250)
+  assert.equal(await waits(), 0, 'seen in the chat')
+  assert.equal(await launched(), 4)
+  console.log('✓ A form nobody watched waits in Check in until the person looks at it')
+
+  // ---- Where merging deploys, a sprint leaves its pull requests to the person.
+  await post('projects/' + data.project + '/merge-settings', { merge_deploys: true })
+  await page.goto(url + '/?project=' + data.project + '&tab=sprints')
+  await page.getByRole('button', { name: 'Start sprint' }).click()
+  await sprint.waitFor()
+  assert(!await merge.isChecked())
+  await page.keyboard.press('Escape')
+  console.log('✓ A project whose merges deploy starts sprints with merging off')
 }

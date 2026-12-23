@@ -82,7 +82,7 @@
       <code>{project.verify}</code>
       {#if project.check_labels?.length}<p>{project.check_labels.join(' · ')}</p>{/if}
       {#if request.live_drive}<code>{project.live_drive}</code>{/if}
-      <p>{mergeSettings.github ? 'Merges each approved PR when its checks pass · Pause merges on the sprint card.' : 'No merge or deployment.'}</p>
+      <p>{!mergeSettings.github ? 'No merge or deployment.' : mergeSettings.merge_deploys ? 'Leaves the pull requests for you to merge.' : 'Merges each approved PR when its checks pass · Pause merges on the sprint card.'}</p>
     </details>
   {/if}
 </div>

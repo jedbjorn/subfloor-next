@@ -86,7 +86,16 @@ async fn read(State(app): State<App>, actor: Actor, connection: Connection) -> A
 #[serde(deny_unknown_fields)]
 struct Settings {
     revision: i64,
+    lead: Shared,
+}
+
+/// The lead every project's maintenance runs on, and what stands behind it.
+#[derive(Clone, Deserialize, Serialize)]
+struct Shared {
+    #[serde(flatten)]
     lead: Lead,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fallback: Option<models::Fallback>,
 }
 
 async fn lead(
@@ -97,13 +106,21 @@ async fn lead(
 ) -> Api {
     owner(actor, connection)?;
     let l = s.lead;
-    if !matches!(l.provider.as_str(), "codex" | "claude") || l.model.is_none() || l.effort.is_none()
-    {
-        return Err(bad(
-            "Set a Codex or Claude model and effort for maintenance.",
-        ));
+    let leads = || std::iter::once(&l.lead).chain(l.fallback.iter().flat_map(|f| f.leads()));
+    if leads().any(|l| l.model.is_none() || (l.effort.is_none() && l.provider != "opencode")) {
+        return Err(bad("Set a model and an effort for maintenance."));
     }
-    models::validate_lead(&l.provider, l.model.as_deref(), l.effort.as_deref())?;
+    models::validate_lead(
+        &l.lead.provider,
+        l.lead.model.as_deref(),
+        l.lead.effort.as_deref(),
+    )?;
+    if let Some(fallback) = &l.fallback {
+        fallback.validate()?;
+    }
+    for lead in leads().filter(|l| l.provider == "opencode") {
+        models::check_opencode(&app, LOCAL, lead.model.as_deref()).await?;
+    }
     sqlx::query(
         "UPDATE maintenance_lead SET revision=revision+(lead IS DISTINCT FROM $2)::integer,lead=$2
         WHERE revision=$1 RETURNING revision",
@@ -152,7 +169,7 @@ struct Project {
     live_drive: String,
     pr_local: bool,
     required_ci: bool,
-    lead: Option<DbJson<Lead>>,
+    lead: Option<DbJson<Shared>>,
     policy: Option<Uuid>,
     notification: Option<Uuid>,
     complete: bool,
@@ -396,7 +413,13 @@ impl Project {
             ),
         };
         let lead = self.lead.as_ref().ok_or_else(stale)?.0.clone();
-        let turn = api::Turn::maintenance(prompt, lead, base, self.mode == "drive", bot_pr);
+        let turn = api::Turn::maintenance(
+            prompt,
+            models::Selection::medium(Some(lead.lead)).behind(lead.fallback),
+            base,
+            self.mode == "drive",
+            bot_pr,
+        );
         let run = Uuid::new_v4();
         let _receipt = api::enqueue(app, tx, self.id, LOCAL, turn, run).await?;
         let profile = self.notification.and_then(|_| notify::profile(app).ok());

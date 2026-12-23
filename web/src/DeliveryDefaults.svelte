@@ -3,7 +3,7 @@
   import Dialog from './Dialog.svelte'
   import DevSetup from './DevSetup.svelte'
   import { devSetup } from './devSetup.svelte'
-  import { direct, quality, repairLimit, unitChoices, type Policy, type Slot } from './deliveryDefaults'
+  import { direct, quality, unitChoices, type Policy, type Slot } from './deliveryDefaults'
   import { helperChoices, helperLabel, fallbackLabel } from './mixed'
   import { workloads } from './models.svelte'
   import { api, ApiError, message } from './api'
@@ -30,11 +30,6 @@
   function style(slot: Slot, review: boolean) {
     if (values[slot].review !== review)
       values[slot] = { ...(review ? quality : direct), helpers: values[slot].helpers }
-  }
-
-  function drive(policy: Policy, enabled: boolean) {
-    policy.live_drive = enabled
-    policy.repairs = repairLimit(policy.repairs, enabled)
   }
 
   async function save() {
@@ -134,8 +129,8 @@
   <div class="row wrap">
     <Checkbox checked={policy.live_drive} aria-label={name + ' Live drive'}
       title={needsDrive ? 'Set up dev environment for Live drive' : undefined}
-      onchange={e => drive(policy, e.currentTarget.checked)}>Live drive</Checkbox>
-    <Checkbox checked={!!policy.repairs || policy.live_drive} disabled={policy.live_drive}
+      onchange={e => policy.live_drive = e.currentTarget.checked}>Live drive</Checkbox>
+    <Checkbox checked={!!policy.repairs}
       aria-label={name + ' automatic repair'}
       onchange={e => policy.repairs = e.currentTarget.checked ? 1 : 0}>Automatic repair</Checkbox>
   </div>

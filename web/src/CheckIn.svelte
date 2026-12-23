@@ -7,7 +7,8 @@
   import { roleName, stalledLine } from './roleMessages'
   import { workspace as ws } from './workspace.svelte'
   import RunStatus from './RunStatus.svelte'
-  import { Button, Card, Status } from './lib/ui'
+  import { Button, Card, RoleCode, Status } from './lib/ui'
+  import { cardLine, launchKinds } from './launchOptions'
   import QuestionTime from './QuestionTime.svelte'
   import Escalation from './Escalation.svelte'
   import LimitPause from './LimitPause.svelte'
@@ -83,6 +84,12 @@
     ws.openThread(conversation, undefined, project)
   }
 
+  function openForm(wait: { conversation_id: string; project_id: string; run_id: string }) {
+    leave?.()
+    ws.navigate({ tab: 'Chats', project: wait.project_id, conversation: wait.conversation_id, turn: wait.run_id,
+      draft: undefined, context: undefined, stream: undefined })
+  }
+
   async function setThreadAside(thread: string) {
     failure = ''
     saving = thread
@@ -146,7 +153,7 @@
     <section aria-label={group.title}>
       <h3 class="row">
         {#if group.key === 'questions'}<Status state="you" size="heading" decorative written label=""/>{/if}
-        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) : 0)}</span>
+        {group.title} <span class="mono dim">{total + (group.key === 'questions' ? (items.merges?.length ?? 0) + (items.refusals?.length ?? 0) + (items.messages?.length ?? 0) + (items.decisions?.length ?? 0) + (items.cards?.length ?? 0) + (items.launches?.length ?? 0) : 0)}</span>
         {#if group.key === 'recent'}<small class="dim">Last 24 hours</small>{/if}
       </h3>
       {#if rows.length < total}
@@ -197,6 +204,22 @@
             <CardOutcome run={wait.run_id} card={wait.card}/>
             <div class="row actions">
               <button class="link" onclick={() => ws.openThread(wait.conversation_id, wait.run_id, wait.project_id)}>Review <ArrowRight size={14}/></button>
+            </div>
+          </Card>
+        {/each}
+      {/if}
+      {#if group.key === 'questions'}
+        {#each items.launches ?? [] as wait (wait.run_id)}
+          <Card as="article" class="item question">
+            <div class="row wrap meta small dim">
+              <span class="row source"><FolderGit2 size={14}/><strong>{wait.project_name}</strong></span>
+              <span class="row"><RoleCode code={wait.role}/>
+                <time datetime={wait.created_at} title={timestamp(wait.created_at, true)}>{timestamp(wait.created_at)}</time></span>
+            </div>
+            <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {launchKinds[wait.proposal.kind].label} ready to start</h4>
+            <p>{cardLine(wait.proposal)}</p>
+            <div class="row actions">
+              <button class="link open" onclick={() => openForm(wait)}>Look at it <ArrowRight size={14}/></button>
             </div>
           </Card>
         {/each}
@@ -298,7 +321,7 @@
           </div>
         </Card>
       {:else}
-        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length)}<p class="dim small">{group.empty}</p>{/if}
+        {#if group.key !== 'questions' || !(items.merges?.length || items.refusals?.length || items.messages?.length || items.decisions?.length || items.cards?.length || items.launches?.length)}<p class="dim small">{group.empty}</p>{/if}
       {/each}
     </section>
   {/each}

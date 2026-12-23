@@ -214,8 +214,7 @@ def exercise(h, project):
     request(presets, mine)
     dev = {"role": "DEV", "workload": "quick", "provider": "codex", "model": None, "effort": None, "fallback": None}
     request(presets, dev)
-    for change in ({"standard": True}, {"more": [{"provider": "claude", "model": "opus", "effort": "low"}]}):
-        request(presets, {**mine, "fallback": {**mine["fallback"], **change}}, status=400)
+    request(presets, {**mine, "fallback": {**mine["fallback"], "standard": True}}, status=400)
     saved = request("state?project=" + pid)["presets"]
     assert [(p["role"], p["model"]) for p in saved] == [("DEV", None), ("PLN", "haiku")], saved
     run = at.ask("PLN")
@@ -260,6 +259,17 @@ def exercise(h, project):
     run = at.ask("DEV")
     done = wait(run, "complete", timeout=60)
     assert done["model"] == FLASH and done["provider"] == "opencode", done
+    # A saved preset walks its own fallbacks in the same way.
+    chain = {"role": "DEV", "workload": "quick", "provider": "codex", "model": SOL, "effort": "high",
+             "fallback": {"provider": "claude", "model": "opus", "effort": "high", "allow_unknown": False,
+                          "more": [{"provider": "opencode", "model": FLASH, "effort": None}]}}
+    request(presets, chain)
+    done = wait(at.ask("DEV"), "complete", timeout=60)
+    assert done["model"] == FLASH and "the next fallback" in done["route_reason"], done["route_reason"]
+    # A model picked by hand has none.
+    held = wait(at.ask("DEV", selection={"workload": "quick", "provider": "codex", "model": SOL, "effort": "high"}), "complete")
+    assert held["provider"] == "codex" and held["lead_policy"] is None, held
+    request(presets, {"role": "DEV", "workload": "quick", "reset": True})
     meter.unlink()
     request("models/refresh", {})
     at.clear_limits()

@@ -1,7 +1,8 @@
 import { reference, type WorkRef } from './references'
+import type { Fallback, Lead as ModelLead } from './models.svelte'
 import { botLabel, type BotSource, type GitHubSettings, type Receipt } from './github'
 
-export type Lead = { provider: 'codex' | 'claude'; model: string; effort: string }
+export type Lead = ModelLead & { fallback?: Fallback | null }
 export type Dashboard = { revision: number; lead: Lead | null; projects: Project[] }
 type Coverage = 'never' | 'incomplete' | 'complete'
 export type AlertSetting = { revision: string; enabled: boolean }

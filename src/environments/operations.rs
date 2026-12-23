@@ -377,6 +377,9 @@ impl Session<'_> {
         if let Action::Offer { request, .. } | Action::Block { request, .. } = &action {
             self.request = Some(requests.find(|(id, _)| id == request).ok_or_else(stale)?.1);
         }
+        if let Action::Merging { deploys } = action {
+            return self.merging(deploys).await;
+        }
         let target = match &action {
             Action::Request { .. } | Action::Cancel {} | Action::Block { .. } => {
                 return self.request_change(action).await;
@@ -503,6 +506,22 @@ impl Session<'_> {
             self.app.private_changed(&admin)
         }
         Ok(())
+    }
+
+    async fn merging(&mut self, deploys: bool) -> Api<()> {
+        let id = self.project.as_ref().ok_or_else(denied)?.id;
+        let mut tx = self.begin(None).await?;
+        sqlx::query("UPDATE projects SET merge_deploys=$2 WHERE id=$1")
+            .bind(id)
+            .bind(deploys)
+            .execute(&mut *tx)
+            .await?;
+        let receipt = if deploys {
+            "Saved: merging deploys to production here, so new sprints and mini-sprints leave their pull requests to you unless you say otherwise."
+        } else {
+            "Saved: merging does not deploy to production here. Approved pull requests of new sprints and mini-sprints merge once their checks pass."
+        };
+        self.commit(tx, receipt).await
     }
 
     async fn check_head(&self) -> Api<()> {

@@ -1,5 +1,5 @@
 import { models, type Selection } from './models.svelte'
-import { quality, repairLimit, sprintPin } from './deliveryDefaults'
+import { quality, sprintPin } from './deliveryDefaults'
 import { sprintScope, type SprintCommand } from './sprintGo'
 import { workspace as ws, type Assignment } from './workspace.svelte'
 
@@ -13,11 +13,12 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
   const scope = sprintScope({ ...command, drive }, ws.plan, project)
   const { feature } = scope
   const pin = sprintPin(ws.role, choice, models.resolve(ws.role, choice).expected)
-  const planner = models.request('PLN', pin.PLN ?? { workload: 'big' })
-  const selection = models.request('DEV', pin.DEV ?? { workload: 'big' })
-  const reviewer = models.request('REV', pin.REV ?? { workload: 'big' })
-  const presetIssue = models.resolve('DEV', pin.DEV ?? { workload: 'big' }).issue ??
-    models.resolve('PLN', pin.PLN ?? { workload: 'big' }).issue ?? models.resolve('REV', pin.REV ?? { workload: 'big' }).issue
+  const seat = (role: 'DEV' | 'PLN' | 'REV') => pin[role] ?? { workload: models.seat(role, 'big') }
+  const planner = models.request('PLN', seat('PLN'))
+  const selection = models.request('DEV', seat('DEV'))
+  const reviewer = models.request('REV', seat('REV'))
+  const presetIssue = models.resolve('DEV', seat('DEV')).issue ?? models.resolve('PLN', seat('PLN')).issue ??
+    models.resolve('REV', seat('REV')).issue
   const issue = scope.issue ?? presetIssue
   const request: Assignment | undefined = feature && !issue ? {
     kind: 'sprint', role: 'DEV', conversation_id: null, prompt: '', feature_id: feature.id,
@@ -26,8 +27,8 @@ export function sprintPreview(command: SprintCommand, choice: Selection) {
       from_run: ws.thread ? ws.runs.at(-1)?.id : undefined,
     },
     launch: ws.launch(expected, drive !== policy.live_drive),
-    selection, planner, reviewer, repairs: repairLimit(policy.repairs, drive), live_drive: drive,
-    max_units: policy.max_units, wake_on_jobs: false, merge_approved: true,
+    selection, planner, reviewer, repairs: policy.repairs, live_drive: drive,
+    max_units: policy.max_units, wake_on_jobs: false,
     expected_environment_revision: project.environment_revision,
     expected_plan_revision: project.plan_revision,
   } : undefined

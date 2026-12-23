@@ -30,7 +30,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
     for (const alert of await dialog.getByRole('alert').all()) {
       assert(await alert.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'Clipped alert')
     }
-    const lines = await dialog.locator('.follow p, .fallback > p, .families > .dim, .families [data-status=warning]').evaluateAll(nodes =>
+    const lines = await dialog.locator('.follow p, .fallbacks > p, .families > .dim, .families [data-status=warning]').evaluateAll(nodes =>
       nodes.map(n => Math.round(n.scrollHeight / parseFloat(getComputedStyle(n).lineHeight))))
     assert(lines.every(count => count <= 3), 'Explanations at ' + width + 'px take ' + lines + ' lines')
     if (screenshot) {
@@ -184,7 +184,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   await size(1366, 850, 'families-primary')
   await size(390, 844, 'families-primary-phone')
   await size(320, 568)
-  await field('Switch to Claude Code at 90% usage').check()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   await pickModel(page, 'opus', { fallback: true })
   await field('Fallback effort').selectOption('high')
   assert.equal((await save()).follow_latest, true)
@@ -194,7 +194,7 @@ export async function families(page, browser, url, { project, phase }, shot) {
   assert(first.follow_latest)
   await button('Edit DEV preset').click()
   assert(await follow.isChecked())
-  await field('Allow fallback with unknown usage').check()
+  await field('Use a fallback when its usage is unknown').check()
   await save()
   assert.deepEqual(await preset('DEV'), { ...first, fallback: { ...first.fallback, allow_unknown: true } })
 
@@ -204,11 +204,11 @@ export async function families(page, browser, url, { project, phase }, shot) {
   assert.equal(await follow.count(), 0)
   await pickModel(page, 'my-fable')
   await effort.selectOption('high')
-  await field('Switch to Codex at 90% usage').check()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   await pickModel(page, 'gpt-6.2-sol', { fallback: true })
   await field('Fallback effort').selectOption('high')
   await follow.check()
-  await field('Allow fallback with unknown usage').check()
+  await field('Use a fallback when its usage is unknown').check()
   await size(320, 568)
   await size(390, 844, 'families-fallback-phone')
   await size(1366, 850, 'families-fallback')
@@ -216,8 +216,8 @@ export async function families(page, browser, url, { project, phase }, shot) {
   const planner = await preset('PLN')
   assert(planner.follow_latest)
   await button('Edit PLN preset').click()
-  await field('Switch to Codex at 90% usage').uncheck()
-  await field('Switch to Codex at 90% usage').check()
+  await page.getByRole('button', { name: 'Remove fallback' }).click()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   assert(!await follow.isChecked())
   await button('Cancel').click()
 

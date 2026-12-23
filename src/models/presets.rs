@@ -52,17 +52,25 @@ impl Preset {
             self.effort.as_deref(),
         )?;
         if let Some(choice) = &self.fallback {
-            let alt = &choice.lead;
-            if choice.standard || !choice.more.is_empty() {
-                return Err(bad("A preset takes one fallback."));
-            }
-            if self.provider == "opencode" || alt.provider == "opencode" {
-                return Err(bad("OpenCode cannot participate in automatic fallback."));
-            }
-            validate_lead(&alt.provider, alt.model.as_deref(), alt.effort.as_deref())?;
-            if alt.provider == self.provider {
-                return Err(bad("Choose a fallback with a separate provider allowance."));
-            }
+            choice.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Every OpenCode model named here is one the person can use.
+    async fn check(&self, app: &App, login: &str) -> Api<()> {
+        let models = (self.provider == "opencode")
+            .then_some(self.model.as_deref())
+            .into_iter()
+            .chain(
+                self.fallback
+                    .iter()
+                    .flat_map(|f| f.leads())
+                    .filter(|l| l.provider == "opencode")
+                    .map(|l| l.model.as_deref()),
+            );
+        for model in models {
+            super::check_opencode(app, login, model).await?;
         }
         Ok(())
     }
@@ -168,9 +176,7 @@ pub(super) async fn save(
 ) -> Api {
     let mut tx = begin(&app, project, &login, preview.as_ref()).await?;
     preset.validate()?;
-    if preset.provider == "opencode" {
-        super::check_opencode(&app, &login, preset.model.as_deref()).await?;
-    }
+    preset.check(&app, &login).await?;
     let rows = current(&mut tx, project, &login).await?;
     let slot = |p: &&Saved| p.preset.role == preset.role && p.preset.workload == preset.workload;
     let stored = rows.iter().find(slot);

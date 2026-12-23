@@ -1,5 +1,5 @@
 <script lang="ts">
-  // DEV or REV offered to take the work to the role it belongs to. The button
+  // A role offered to take the work to the role it belongs to. The button
   // opens a new chat there with a draft the person reads and edits first.
   import Forward from '@lucide/svelte/icons/forward'
   import type { Run } from './api'

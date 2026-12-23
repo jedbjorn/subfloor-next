@@ -7,10 +7,11 @@
   import { api, ApiError, message, allRoles, roles, type Role } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { behind, models, initialSelection, workloads, providers, type Provider, type Workload } from './models.svelte'
-  import { codexEfforts, codexFamily } from './leadChoices'
+  import { asFallback, chosen, codexEfforts, codexFamily, type ChosenLead } from './leadChoices'
   import DeliveryDefaults from './DeliveryDefaults.svelte'
   import { devSetup } from './devSetup.svelte'
   import LeadFields from './LeadFields.svelte'
+  import Fallbacks from './Fallbacks.svelte'
   import PresetChoices from './PresetChoices.svelte'
   import Dialog from './Dialog.svelte'
 
@@ -23,29 +24,17 @@
   let editing = $state.raw<{ role: Role; workload: Workload; preview: ReturnType<typeof snapshot> }>()
   let provider = $state<Provider>('codex')
   let model = $state('')
-  let issue = $derived(editing && models.issue(provider, model))
   let effort = $state('')
-  let useFallback = $state(false)
-  let alternate = $derived<Provider>(provider === 'codex' ? 'claude' : 'codex')
-  let secondModel = $state('')
-  let secondEffort = $state('')
+  let fallbacks = $state<ChosenLead[]>([])
+  let issue = $derived(editing && [{ provider, model }, ...fallbacks].map(l => models.issue(l.provider, l.model)).find(Boolean))
   let unknown = $state(false)
-  let codexId = $derived(provider === 'codex' ? model.trim() : provider === 'claude' && useFallback ? secondModel.trim() : '')
-  let family = $derived(codexFamily(codexId))
-  let canFollow = $derived(!!family && codexEfforts.includes(provider === 'codex' ? effort : secondEffort))
+  // The latest release is followed for the first choice, or for the model right behind it.
+  let follower = $derived(provider === 'codex' ? { model, effort } : fallbacks[0]?.provider === 'codex' ? fallbacks[0] : undefined)
+  let family = $derived(codexFamily(follower?.model.trim() ?? ''))
+  let canFollow = $derived(!!family && codexEfforts.includes(follower!.effort))
   let following = $state(false)
-  let alternateFor = $state<Provider>()
-  $effect(() => {
-    // Editing an ID clears its effort. Require fresh consent for a new ID
-    // or a move between primary and fallback.
-    if (!canFollow) following = false
-    if (provider !== alternateFor) {
-      alternateFor = provider
-      useFallback = false
-      secondEffort = secondModel = ''
-      unknown = false
-    }
-  })
+  // Editing an ID clears its effort. Require fresh consent for a new one.
+  $effect(() => { if (!canFollow) following = false })
   let busy = $state(false)
   let saved = $state<Role>()
   let error = $state('')
@@ -60,18 +49,12 @@
   }
 
   function edit(role: Role) {
-    // Without a saved preset the editor starts from the role's default.
-    const kept = models.saved(role, workload)
-    const row = models.preset(role, workload)
-    const own = row?.fallback && [row.fallback, ...row.fallback.more ?? []].find(l => l.provider !== 'opencode' && l.provider !== row.provider)
-    const preset = kept ?? (row && { ...row, follow_latest: false,
-      fallback: row.provider !== 'opencode' && own ? { ...own, allow_unknown: true } : null })
+    // Without a saved preset the editor starts from the role's default models.
+    const preset = models.preset(role, workload)
+    const fallback = preset?.fallback
     provider = preset?.provider ?? 'codex'
-    alternateFor = provider
-    useFallback = !!preset?.fallback
-    secondModel = preset?.fallback?.model ?? ''
-    secondEffort = preset?.fallback?.effort ?? ''
-    unknown = preset?.fallback?.allow_unknown ?? false
+    fallbacks = fallback ? [fallback, ...fallback.more ?? []].map(chosen) : []
+    unknown = fallback ? fallback.standard || fallback.allow_unknown : true
     model = preset?.model ?? ''
     effort = preset?.effort ?? ''
     following = !!preset?.follow_latest
@@ -91,9 +74,7 @@
       await api('/projects/' + project + '/presets', { preview, role, workload, provider: reset ? 'codex' : provider,
         model: reset ? null : model.trim() || null, effort: reset ? null : effort || null,
         reset, follow_latest: !reset && canFollow && following,
-        fallback: reset || !useFallback || provider === 'opencode' ? null : {
-          provider: alternate, model: secondModel.trim() || null, effort: secondEffort || null, allow_unknown: unknown,
-        } })
+        fallback: reset ? null : asFallback(fallbacks, unknown) })
       if (project !== ws.project?.id) return
       await ws.refresh()
       saved = role
@@ -153,7 +134,8 @@
               <small class="accent" title={'At ' + (ws.data?.reserve ?? 90) + '% usage, or when it is not available'}>Then {behind(lead.alternate).join(' → ')}</small>
             {:else if lead.alternate}
               <small class="accent">At {ws.data?.reserve ?? 90}% → {providers[lead.alternate.provider]} · {lead.alternate.model ?? 'default'} · {lead.alternate.effort ?? 'default'} effort
-                {#if preset?.follow_latest && lead.alternate.provider === 'codex'} · Following latest{/if}
+                {#if lead.alternate.more?.length}, then {behind(lead.alternate).slice(1).join(' → ')}{/if}
+                {#if preset?.follow_latest && lead.provider !== 'codex' && lead.alternate.provider === 'codex'} · Following latest{/if}
               </small>
             {/if}
           </div>
@@ -191,18 +173,8 @@
     <form class="fields" onsubmit={e => { e.preventDefault(); void save(false) }}>
       <LeadFields role={editing.role} bind:provider bind:model bind:effort inherited={models.host(provider)} source="the host"/>
       {#if provider === 'codex'}{@render follow()}{/if}
-      {#if provider !== 'opencode'}
-        <div class="fallback fields">
-          <Checkbox bind:checked={useFallback}>Switch to {providers[alternate]} at {ws.data?.reserve ?? 90}% usage</Checkbox>
-          {#if useFallback}
-            <p class="small dim">New turns can share chat history and project context with {providers[alternate]}.</p>
-            <LeadFields role={editing.role} provider={alternate} bind:model={secondModel} bind:effort={secondEffort}
-              inherited={models.host(alternate)} source="the host" alternate/>
-            {#if alternate === 'codex'}{@render follow()}{/if}
-            <Checkbox bind:checked={unknown}>Allow fallback with unknown usage</Checkbox>
-          {/if}
-        </div>
-      {/if}
+      <Fallbacks role={editing.role} bind:leads={fallbacks} bind:unknown first={provider} inherit/>
+      {#if provider !== 'codex' && follower}{@render follow()}{/if}
       {#if error}<p class="alert" role="alert">{error}</p>{/if}
       <div class="actions">
         {#if models.saved(editing.role, editing.workload)}
@@ -224,7 +196,6 @@
   .lead { font-size: 13px; display: grid; gap: 3px; overflow-wrap: anywhere }
   .buttons { gap: 14px }
   .reset { margin-right: auto }
-  .fallback { padding-block: 14px; border-block: 1px solid var(--line); gap: 10px }
   .follow p { margin-left: 24px }
   @media (max-width: 720px) {
     .role { grid-template-columns: minmax(0,1fr) auto; gap: 7px }

@@ -129,12 +129,6 @@ impl Assignment {
             && self.spec_review.is_none()
     }
 
-    /// An Ask the person started may open the launch form (src/launch.rs):
-    /// not a woken turn or a follow-up, which nobody is watching.
-    fn proposing(&self) -> bool {
-        self.kind == "ask" && self.interactive() && self.messaging(false)
-    }
-
     /// An ordinary chat turn may write to another role (src/messages.rs):
     /// not reviewed delivery, maintenance or snapshots. A job
     /// follow-up resumes its parent's session, so it keeps the same rules.
@@ -691,7 +685,7 @@ async fn context(
     }
     let native = cut.is_some() && history.session.is_some();
     let docs = docs.filter(|_| !native);
-    if a.proposing() && a.messaging(plan.is_some()) {
+    if a.messaging(plan.is_some()) {
         dynamic += &crate::launch::now(app, a.id, history.session).await?;
     }
     // Before a role plans, it knows what teammates already have in hand.
@@ -903,8 +897,8 @@ async fn execute(
     let local = a.machine_id == Some(crate::environments::HERE);
     let bot_pr = a.delivery.as_ref().is_some_and(|p| p.bot_pr.is_some());
     ensure!(
-        !bot_pr || (a.maintenance && local && a.helpers.is_none() && a.lead_policy.is_none()),
-        "Verify PR needs a pinned maintenance lead and the local dev target."
+        !bot_pr || (a.maintenance && local && a.helpers.is_none()),
+        "Verify PR needs the maintenance lead and the local dev target."
     );
     let remote = if !local && a.kind != "ask" {
         let machine=sqlx::query_as::<_,runner::dev::Machine>(
@@ -1378,7 +1372,7 @@ async fn execute(
             app,
             id,
             &result.answer,
-            a.proposing(),
+            a.interactive(),
             result.question.is_some(),
             crate::api::Turn::has_switch,
         )

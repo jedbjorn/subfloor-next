@@ -1,12 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { direct, needsSetup, repairLimit, sprintPin } from '../src/deliveryDefaults.ts'
+import { needsSetup, sprintPin } from '../src/deliveryDefaults.ts'
 import type { Project } from '../src/api.ts'
 
-test('automatic repair is on or off, a saved two reads as on and Live drive always repairs', () => {
-  assert.deepEqual([0, 1, 2].map(limit => repairLimit(limit as 0 | 1 | 2, false)), [0, 1, 1])
-  assert.deepEqual([0, 1, 2].map(limit => repairLimit(limit as 0 | 1 | 2, true)), [1, 1, 1])
-  assert.equal(direct.repairs, 0)
+test('review needs a check, and Live drive its scenario', () => {
   const project = { verify: 'check', live_drive: '' } as Project
   assert(!needsSetup(project, false))
   assert(needsSetup(project, true))

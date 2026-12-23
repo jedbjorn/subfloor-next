@@ -378,7 +378,7 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     let again = now() + gap(tries);
     let mut until = turn.until.map(|u| u.0).unwrap_or_default();
     until.retain(|_, at| *at > now());
-    until.insert(limit.provider.clone(), known.unwrap_or(again));
+    until.insert(turn.lead.meter(), known.unwrap_or(again));
     let mut leads = vec![turn.lead.clone()];
     if let Some(Json(policy)) = turn.policy {
         leads.push(policy.primary);
@@ -387,13 +387,13 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     let profile = connections::profile(app, &turn.login).await?;
     let mut best: Option<(i64, Lead)> = None;
     for lead in leads {
-        if lead.provider != turn.lead.provider
+        if lead.meter() != turn.lead.meter()
             && !crate::models::defaults::reachable(app, &turn.login, profile.as_deref(), &lead)
                 .await
         {
             continue;
         }
-        let at = match until.get(&lead.provider) {
+        let at = match until.get(&lead.meter()) {
             Some(at) => *at,
             None => stored_reset(app, &turn.login, &lead.provider)
                 .await
@@ -441,9 +441,9 @@ pub(crate) async fn limited(app: &App, id: Uuid, limit: &Limited) -> Result<bool
     Ok(done.rows_affected() == 1)
 }
 
-/// A single turn on a role's default model failed, and that model is gone: it
-/// is signed out or no longer listed. It goes on with the next one in the
-/// row. False when the failure stands.
+/// A single turn failed, and its model is gone: it is signed out or no longer
+/// listed. It goes on with the next one behind it. False when the failure
+/// stands.
 pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
     use crate::models::defaults::{name, usable};
     let Some(turn) = sqlx::query_as::<_, Turn>(TURN)
@@ -453,7 +453,7 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
     else {
         return Ok(false);
     };
-    let Some(Json(policy)) = turn.policy.filter(|p| p.fallback.standard) else {
+    let Some(Json(policy)) = turn.policy else {
         return Ok(false);
     };
     let profile = connections::profile(app, &turn.login).await?;
@@ -466,9 +466,14 @@ pub(crate) async fn next_default(app: &App, id: Uuid) -> Result<bool> {
             continue;
         }
         let reason = format!(
-            "{} is not available. Using {}, the next default.",
+            "{} is not available. Using {}, the next {}.",
             name(&turn.lead),
-            name(lead)
+            name(lead),
+            if policy.fallback.standard {
+                "default"
+            } else {
+                "fallback"
+            }
         );
         let done = sqlx::query(
             "UPDATE runs SET status='queued',resume='switch',lane=NULL,held=NULL,live_session=NULL,

@@ -13,7 +13,7 @@
   import { sprintStatus, wakeLabel } from './jobs'
   import { phase } from './timing'
   import LaunchForm from './LaunchForm.svelte'
-  import { launchKinds, type LaunchKind } from './launchOptions'
+  import { launchKinds } from './launchOptions'
   import RunStatus from './RunStatus.svelte'
   import { Button, Card, Segmented, Status, correction } from './lib/ui'
   import { columnStates, unitRunState } from './statusMap'
@@ -38,7 +38,6 @@
   let timing = $state<{ refresh: () => void }>()
   let query = $state('')
   let filter = $state('')
-  let kind = $derived<LaunchKind>(ws.project!.mode === 'solo' ? 'mini-sprint' : 'sprint')
   const filters = [['', 'All'], ['build', 'Builds'], ['sprint', 'Sprints']]
 
   function result(item: Run) {
@@ -83,7 +82,9 @@
 <WorkspacePage title="Sprints" search="Search sprints" bind:query>
   {#snippet actions()}
     <Button round aria-label="Timing" title="Timing" onclick={() => report = true}><ChartNoAxesColumn size={15}/></Button>
-    <Button aria-label={launchKinds[kind].start} title={launchKinds[kind].start} onclick={() => start = true}><Play size={14}/> <span class="label">{launchKinds[kind].start}</span></Button>
+    {#if ws.project!.mode !== 'solo'}
+      <Button aria-label={launchKinds.sprint.start} title={launchKinds.sprint.start} onclick={() => start = true}><Play size={14}/> <span class="label">{launchKinds.sprint.start}</span></Button>
+    {/if}
     <Button variant="primary" onclick={() => ws.newChat('PLN')}><MessagesSquare size={15}/> Plan with PLN</Button>
   {/snippet}
   {#if ws.syncMessage}
@@ -240,7 +241,7 @@
 </WorkspacePage>
 
 {#if start}
-  <LaunchForm {kind} close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
+  <LaunchForm close={() => start = false} submitted={() => { query = ''; filter = '' }}/>
 {/if}
 {#if report}
   <Dialog title="Timing" close={() => report = false} large>

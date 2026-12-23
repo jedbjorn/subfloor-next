@@ -86,8 +86,10 @@ fn owner_bridge_is_scoped_to_the_current_project() {
     let offer = action(json!({"action":"offer","target":"dev","request":"r1"}));
     let pause = action(json!({"action":"pause","target":"dev"}));
     let request = action(json!({"action":"request","kind":"vm","platform":"linux"}));
+    let merging = action(json!({"action":"merging","deploys":true}));
     for owner in [true, false] {
         assert!(setup.allowed(true, owner) && request.allowed(true, owner));
+        assert!(merging.allowed(true, owner) && !merging.allowed(false, owner));
         assert_eq!(attach.allowed(true, owner), owner);
         assert!(!offer.allowed(true, owner) && !pause.allowed(true, owner));
         assert_eq!(offer.allowed(false, owner), owner);

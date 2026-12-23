@@ -37,7 +37,8 @@ def exercise(h, project, fresh):
     say = {
         "hello": "Where is the invoice total computed?",
         "quick": "The invoice total comes out one short. Can you fix it?",
-        "mini": "Round totals to cents too, and have it reviewed.",
+        "mini": "Round totals to cents too, and have it reviewed. Go.",
+        "stop": "Round tax the same way. Start it, DEV on the big preset.",
         "sprint": "Plan the tax line as a sprint. Merge the units when their checks pass.",
         "again": "Make that two units.",
         "forged": "Run the tax line as a sprint.",
@@ -52,7 +53,9 @@ def exercise(h, project, fresh):
             presets={"DEV": "quick"}),
         say["mini"]: "Rounding touches every total, so REV should check it against the dev target.\n\n" + block(
             kind="mini-sprint", request="Round invoice totals to cents.", criteria="2.005 + 1 shows 3.01.",
-            presets={"DEV": "medium", "REV": "huge"}, options={"live_drive": True}),
+            go="Go", options={"live_drive": True}),
+        say["stop"]: "Started, on the big preset.\n\n" + block(kind="mini-sprint", request="Round tax to cents. REV_WAIT",
+            go="Start it", seats={"DEV": "big"}),
         say["sprint"]: "Three units: the rate table, the line itself, then the printed invoice.\n\n" + block(
             **tax_sprint, feature=2, units=3, options={"merge": {"said": "Merge the units when their checks pass"}}),
         say["again"]: "Two units then: the rate table and the line.\n\n" + block(**tax_sprint, feature=2, units=2),
@@ -72,24 +75,25 @@ def exercise(h, project, fresh):
     data = dict(project=pid, say=say, chats=chats, release=str(h.fixture_home / "ops-release"))
     subprocess.run(["node", "tests/browser.mjs", str(h.port), "--launch-form-ui", json.dumps(data)], check=True)
 
-    # Six replies proposed; the person started three of them and nothing else ran.
+    # Eight replies proposed; the person started four of them and nothing else ran.
     started = json.loads(sql("""SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'prompt',prompt,
         'review',delivery IS NOT NULL,'agreed',delivery->'agreed','units',delivery->'max_units','feature',feature_id) ORDER BY created_at),'[]')
         FROM runs WHERE kind<>'ask' AND parent_run IS NULL"""))
     assert [(r["kind"], r["prompt"], r["review"]) for r in started] == [
         ("build", "Make add return the sum.", False),
         ("build", "Round invoice totals to cents.\n\nAcceptance criteria\n2.005 + 1 shows 3.01.", True),
+        ("build", "Round tax to cents. REV_WAIT", True),
         ("sprint", "Add a tax line to each invoice.\n\nAcceptance criteria\nEach invoice lists tax under the subtotal.", True),
     ], started
-    assert [r["agreed"] for r in started] == [None, True, None], started
-    assert started[2]["units"] == 3 and started[2]["feature"] is None, started[2]
-    assert sql("SELECT count(*) FROM launch_proposals") == "6"
-    assert sql("SELECT count(*) FROM launch_proposals WHERE launched_run IS NOT NULL") == "3"
-    # The role's own "merge": true granted nothing.
-    assert sql("SELECT count(*) FROM merge_grants") == "0"
-    assert tax and int(sql("SELECT count(*) FROM runs WHERE kind='ask'")) == before + 6
+    assert [r["agreed"] for r in started] == [None, True, True, None], started
+    assert started[3]["units"] == 3 and started[3]["feature"] is None, started[3]
+    assert sql("SELECT count(*) FROM launch_proposals") == "8"
+    assert sql("SELECT count(*) FROM launch_proposals WHERE launched_run IS NOT NULL") == "4"
+    # Each mini-sprint and the sprint may merge what is approved. The quick fix may not.
+    assert sql("SELECT count(*) FROM merge_grants WHERE via='launch'") == "3"
+    assert tax and int(sql("SELECT count(*) FROM runs WHERE kind='ask'")) == before + 8
     # And they ran: the fix, the reviewed fix and the planned sprint all reached their end.
     for run in api("state?project=" + pid)["mini_sprints"] + api("state?project=" + pid)["sprints"]:
-        h.wait_for(run, "verified", timeout=120)
-    print("✓ The browser started three proposals as shown and they ran to the end; a role's own merge switch granted nothing",
+        h.wait_for(run, "cancelled" if "REV_WAIT" in run["prompt"] else "verified", timeout=120)
+    print("✓ The browser started four proposals as shown; the stopped one ended and the others ran to the end",
           flush=True)

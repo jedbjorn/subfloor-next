@@ -17,11 +17,6 @@ export type Launch = {
 export const direct: Policy = { review: false, repairs: 0, live_drive: false, max_units: 1, helpers: [] }
 export const quality: Policy = { ...direct, review: true, repairs: 1 }
 
-/** Automatic repair is on (1) or off (0). Live drive always repairs. */
-export function repairLimit(repairs: RepairLimit, drive: boolean): RepairLimit {
-  return drive || repairs ? 1 : 0
-}
-
 export function needsSetup(project: Project, drive: boolean) {
   return !project.verify.trim() || (drive && !project.live_drive?.trim())
 }
