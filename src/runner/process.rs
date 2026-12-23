@@ -2,10 +2,13 @@
 
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::VecDeque,
     env,
     future::Future,
     path::Path,
     process::{ExitStatus, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -411,21 +414,96 @@ pub(super) struct Interactive {
     input: Option<tokio::process::ChildStdin>,
     frames: tokio::sync::mpsc::Receiver<Result<serde_json::Value>>,
     reader: tokio::task::JoinHandle<()>,
+    errors: tokio::task::JoinHandle<()>,
+    trail: Arc<Mutex<Trail>>,
+    started: Instant,
+    logged: bool,
 }
+
+/// What explains an exit in the server's log: the kinds of the last events
+/// and the end of stderr. Never an event's content.
+#[derive(Default)]
+struct Trail {
+    events: usize,
+    kinds: VecDeque<String>,
+    stderr: VecDeque<u8>,
+}
+
+/// Bytes of stderr kept for the log.
+const STDERR: usize = 2048;
+
+impl Trail {
+    fn event(&mut self, event: &serde_json::Value) {
+        self.events += 1;
+        // Names only, in the plain form both providers use for them.
+        let name = |v: &serde_json::Value| {
+            v.as_str()
+                .filter(|s| s.len() <= 48)
+                .filter(|s| {
+                    s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_/-".contains(&b))
+                })
+                .map(str::to_owned)
+        };
+        let kind = name(&event["type"]).or_else(|| name(&event["method"]));
+        let kind = match (kind, name(&event["subtype"])) {
+            (Some(kind), Some(sub)) => format!("{kind}/{sub}"),
+            (Some(kind), None) => kind,
+            _ => "other".into(),
+        };
+        if self.kinds.len() == 4 {
+            self.kinds.pop_front();
+        }
+        self.kinds.push_back(kind);
+    }
+
+    fn describe(&mut self) -> String {
+        let kinds = Vec::from(self.kinds.clone()).join(", ");
+        let raw = String::from_utf8_lossy(self.stderr.make_contiguous()).into_owned();
+        let stderr = crate::vault::scrub::scrub_owned(raw);
+        let stderr = match env::var("HOME") {
+            Ok(home) if home.len() > 1 => stderr.replace(&home, "~"),
+            _ => stderr,
+        };
+        let stderr = if stderr.trim().is_empty() {
+            "nothing on stderr".into()
+        } else {
+            format!("stderr: {}", crate::labels::single_line(&stderr))
+        };
+        format!("{} events ({kinds}); {stderr}", self.events)
+    }
+}
+
 impl Interactive {
     pub fn spawn(cmd: &mut Command) -> Result<Self> {
         let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
         let group = ProcessGroup(child.id().context("missing provider PID")? as i32);
         let input = child.stdin.take();
         let pipe = child.stdout.take().context("missing provider output")?;
+        let mut noise = child.stderr.take().context("missing provider errors")?;
+        let trail = Arc::new(Mutex::new(Trail::default()));
+        let seen = trail.clone();
+        let errors = tokio::spawn(async move {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = noise.read(&mut buf).await {
+                let kept = &mut seen.lock().expect("provider trail").stderr;
+                kept.extend(&buf[..n]);
+                let over = kept.len().saturating_sub(STDERR);
+                kept.drain(..over);
+            }
+        });
         let (output, frames) = tokio::sync::mpsc::channel(16);
+        let seen = trail.clone();
         let reader = tokio::spawn(async move {
             let mut reader = Events::new(pipe);
             while let Some(event) = reader.next().await.transpose() {
+                if let Ok(event) = &event {
+                    seen.lock().expect("provider trail").event(event);
+                }
                 let failed = event.is_err();
                 if output.send(event).await.is_err() || failed {
                     break;
@@ -438,6 +516,10 @@ impl Interactive {
             input,
             frames,
             reader,
+            errors,
+            trail,
+            started: Instant::now(),
+            logged: false,
         })
     }
     pub async fn send(&mut self, data: &serde_json::Value) -> Result<()> {
@@ -451,19 +533,42 @@ impl Interactive {
         Ok(())
     }
     pub async fn recv(&mut self) -> Result<serde_json::Value> {
-        self.frames
-            .recv()
-            .await
-            .context("The harness closed before completing the response")?
+        if let Some(frame) = self.frames.recv().await {
+            return frame;
+        }
+        // Its output is closed. The exit says why, for the server's log.
+        let exit = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
+        self.log(exit.ok().and_then(|e| e.ok())).await;
+        anyhow::bail!("The harness closed before completing the response")
     }
-    pub async fn finish(self) -> Result<()> {
-        let status = self.close().await?;
-        ensure!(status.success(), "The provider exited unsuccessfully");
+    /// One line in the server's log about a process that ended badly. The
+    /// person sees a fixed message: provider text can hold what it read.
+    async fn log(&mut self, exit: Option<ExitStatus>) {
+        if std::mem::replace(&mut self.logged, true) {
+            return;
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(200), &mut self.errors).await;
+        let exit = exit.map_or("still running with its output closed".into(), |e| {
+            e.to_string()
+        });
+        let trail = self.trail.lock().expect("provider trail").describe();
+        let after = self.started.elapsed().as_secs_f32();
+        eprintln!("Harness ended after {after:.1} s: {exit}; {trail}");
+    }
+    pub async fn finish(mut self) -> Result<()> {
+        let status = self.stop().await?;
+        if !status.success() {
+            self.log(Some(status)).await;
+            anyhow::bail!("The provider exited unsuccessfully");
+        }
         Ok(())
     }
     /// Close input and wait for the exit without judging its status. Only for
     /// adapters that already received the provider's own failure report.
     pub async fn close(mut self) -> Result<ExitStatus> {
+        self.stop().await
+    }
+    async fn stop(&mut self) -> Result<ExitStatus> {
         self.input.take();
         // Keep draining shutdown notifications in case the harness emits
         // more than one channel's worth before flushing the transcript.
@@ -475,15 +580,14 @@ impl Interactive {
                 }
             }
         };
-        Ok(
-            tokio::time::timeout(std::time::Duration::from_secs(8), stop)
-                .await
-                .context("Provider did not finish closing the session")??,
-        )
+        Ok(tokio::time::timeout(Duration::from_secs(8), stop)
+            .await
+            .context("Provider did not finish closing the session")??)
     }
 }
 impl Drop for Interactive {
     fn drop(&mut self) {
         self.reader.abort();
+        self.errors.abort();
     }
 }
