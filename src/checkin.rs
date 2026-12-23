@@ -126,6 +126,11 @@ pub async fn list(State(app): State<App>, Extension(Operator(login)): Extension<
     if !cards.is_empty() {
         result["cards"] = json!(cards);
     }
+    // Launch forms an agent filled in while nobody was watching.
+    let launches = crate::launch::waiting_on(&app.db, &login).await?;
+    if !launches.is_empty() {
+        result["launches"] = json!(launches);
+    }
     // Threads where roles went back and forth until waking stopped.
     let messages = crate::messages::waiting_on(&app.db, &login).await?;
     if messages.as_array().is_some_and(|m| !m.is_empty()) {

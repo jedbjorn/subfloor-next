@@ -304,6 +304,7 @@ pub async fn state(
         "SELECT run_ms(clock_timestamp()),count(*)+(SELECT count(*) FROM pending_questions WHERE owner_login=$1)
              +(SELECT count(*) FROM waiting_decisions WHERE login=$1)
              +(SELECT count(*) FROM waiting_cards WHERE login=$1)
+             +(SELECT count(*) FROM waiting_launches WHERE login=$1)
          FROM check_in WHERE owner_login=$1 AND question IS NOT NULL",
     )
     .bind(&login)
@@ -620,10 +621,30 @@ pub struct Turn {
     sprint_go: Option<sprint::Command>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch: Option<defaults::Launch>,
-    /// "Merge approved units" on a sprint launch: the operator's own grant
-    /// for this sprint's pull requests. Absent or false grants nothing.
+    /// Whether a sprint or a mini-sprint merges its approved pull requests.
+    /// It does, unless the person says no here. Where merging deploys, only
+    /// when they say yes.
     #[serde(skip_serializing_if = "Option::is_none")]
     merge_approved: Option<bool>,
+    /// A mini-sprint a role started in its chat (src/launch.rs). A request
+    /// never carries it.
+    #[serde(skip)]
+    mini: bool,
+}
+
+/// What a mini-sprint starts with.
+pub(crate) struct Mini {
+    /// The turn whose reply started it: it starts one.
+    pub from: Uuid,
+    pub prompt: String,
+    pub dev: crate::models::Selection,
+    pub reviewer: crate::models::Selection,
+    /// PLN's own mini-sprint, which it concludes with a spec and docs.
+    pub planner: Option<crate::models::Selection>,
+    pub repairs: bool,
+    pub live_drive: bool,
+    pub yolo: bool,
+    pub merge: Option<bool>,
 }
 
 // The unique insert waits for a concurrent submit to commit or roll back.
@@ -748,11 +769,32 @@ impl Turn {
             bot_pr: None,
             ..Self::maintenance(
                 prompt,
-                crate::models::Lead {
-                    provider: String::new(),
-                    model: None,
-                    effort: None,
-                },
+                crate::models::Selection::default(),
+                String::new(),
+                false,
+                None,
+            )
+        }
+    }
+
+    /// A mini-sprint in a DEV chat of its own.
+    pub(crate) fn mini_sprint(mini: Mini) -> Self {
+        Self {
+            request_id: Some(mini.from),
+            proposal: Some(mini.from),
+            role: Some("DEV".into()),
+            selection: Some(mini.dev),
+            reviewer: Some(mini.reviewer),
+            planner: mini.planner,
+            repairs: Some(u8::from(mini.repairs)),
+            live_drive: mini.live_drive,
+            yolo: mini.yolo,
+            merge_approved: mini.merge,
+            mini: true,
+            maintenance_base: None,
+            ..Self::maintenance(
+                mini.prompt,
+                crate::models::Selection::default(),
                 String::new(),
                 false,
                 None,
@@ -785,7 +827,7 @@ impl Turn {
 
     pub(crate) fn maintenance(
         prompt: String,
-        lead: crate::models::Lead,
+        lead: crate::models::Selection,
         base: String,
         drive: bool,
         bot_pr: Option<crate::github::bot_pr::Source>,
@@ -801,7 +843,7 @@ impl Turn {
             prompt,
             kind: "build".into(),
             role: None,
-            selection: Some(crate::models::Selection::medium(Some(lead))),
+            selection: Some(lead),
             reviewer: Some(crate::models::Selection::medium(None)),
             planner: None,
             repairs: Some(1),
@@ -818,6 +860,7 @@ impl Turn {
             sprint_go: None,
             launch: None,
             merge_approved: None,
+            mini: false,
         }
     }
 }
@@ -1055,6 +1098,7 @@ pub(crate) async fn enqueue(
             max_units,
             drive: t.live_drive,
             quick: t.kind == "build",
+            mini: t.mini,
             yolo: t.yolo,
         };
         let mut plan =
@@ -1107,11 +1151,18 @@ pub(crate) async fn enqueue(
         }
         crate::launch::launched(tx, id, login, proposal, rid).await?;
     }
-    if t.merge_approved == Some(true) {
-        if t.kind != "sprint" || delivery.is_none() {
-            return Err(bad("Merge approved units needs a reviewed sprint."));
-        }
-        crate::github::merge::launch_grant(tx, id, rid, login).await?;
+    // Merging is part of a sprint and a mini-sprint. Anything else merges on
+    // the person's word for its own pull request.
+    let sprints = delivery
+        .as_ref()
+        .is_some_and(|plan| t.kind == "sprint" || plan.is_mini());
+    if t.merge_approved == Some(true) && !sprints {
+        return Err(bad(
+            "Merge approved units needs a reviewed sprint or mini-sprint.",
+        ));
+    }
+    if sprints {
+        crate::github::merge::launch_grant(tx, id, rid, login, t.merge_approved).await?;
     }
     let (lead, fallback) =
         crate::models::assign(app, tx, id, login, &role, rid, t.selection.as_ref()).await?;

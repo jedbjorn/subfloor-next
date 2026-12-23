@@ -283,6 +283,9 @@ pub(crate) async fn maintenance_available(
     Ok(check(app, login, home, lead).await? != Capacity::Reserved || held(app, run).await?)
 }
 
+/// The first lead of a preset, or of a role's default row, that can run now
+/// and is below the reserve. One that is signed out or at the reserve gives
+/// way to the next.
 pub async fn choose(
     app: &App,
     login: &str,
@@ -291,80 +294,94 @@ pub async fn choose(
     needs_jobs: bool,
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
-    if policy.fallback.standard {
-        return row(app, login, home, policy, needs_jobs, run).await;
-    }
-    let primary = policy.primary;
-    let fallback = policy.fallback;
+    use super::defaults::{CONNECT, name, reachable, usable};
     let at = percent(app).await?;
-    let own = primary.clone();
-    let (lead, reason) = match check(app, login, home, &primary).await? {
-        Capacity::Below => (Some(primary), String::new()),
-        Capacity::Unknown => (
-            Some(primary),
-            "Primary usage unavailable. Kept the chosen lead.".into(),
-        ),
-        Capacity::Reserved if needs_jobs => (
-            None,
-            format!("Codex usage is at {at}% or more. The job follow-up requires Codex."),
-        ),
-        Capacity::Reserved => {
-            alternate(check(app, login, home, &fallback.lead).await?, fallback, at)
-        }
-    };
-    if lead.is_none() && held(app, run).await? {
-        return Ok((Some(own), over(at)));
-    }
-    Ok((lead, reason))
-}
-
-/// The first of a role's default models that can run now and is below the
-/// reserve. A model that is signed out, unlisted or at the reserve gives way
-/// to the next.
-async fn row(
-    app: &App,
-    login: &str,
-    home: Option<&Path>,
-    policy: Policy,
-    needs_jobs: bool,
-    run: Uuid,
-) -> sqlx::Result<(Option<Lead>, String)> {
-    use super::defaults::{CONNECT, name, usable};
-    let at = percent(app).await?;
+    let Policy { primary, fallback } = &policy;
     let mut passed = None;
     let mut full = None;
-    let leads = std::iter::once(&policy.primary).chain(policy.fallback.leads());
-    for lead in leads {
+    let mut unknown = false;
+    for (n, lead) in std::iter::once(primary).chain(fallback.leads()).enumerate() {
         if needs_jobs && lead.provider != "codex" {
             continue;
         }
-        let why = if !usable(app, login, home, lead).await {
-            format!("{} is not available.", name(lead))
-        } else if check(app, login, home, lead).await? == Capacity::Reserved {
-            full.get_or_insert_with(|| lead.clone());
-            format!("{} is at {at}% usage or more.", name(lead))
+        // A saved preset may name a model its CLI does not list.
+        let ready = if fallback.standard {
+            usable(app, login, home, lead).await
         } else {
-            let reason = passed.map_or_else(String::new, |why| {
-                format!("{why} Using {}, the next default.", name(lead))
-            });
-            return Ok((Some(lead.clone()), reason));
+            reachable(app, login, home, lead).await
+        };
+        let why = if ready {
+            match check(app, login, home, lead).await? {
+                Capacity::Reserved => {
+                    full.get_or_insert_with(|| lead.clone());
+                    format!("{} is at {at}% usage or more.", name(lead))
+                }
+                Capacity::Unknown if n > 0 && !unread(lead, fallback) => {
+                    unknown = true;
+                    format!("{} has no current usage reading.", name(lead))
+                }
+                Capacity::Unknown
+                    if n == 0 && !fallback.standard && lead.provider != "opencode" =>
+                {
+                    return Ok((
+                        Some(lead.clone()),
+                        "Primary usage unavailable. Kept the chosen lead.".into(),
+                    ));
+                }
+                _ => {
+                    let reason = passed.map_or_else(String::new, |why| {
+                        let kind = if fallback.standard {
+                            "default"
+                        } else {
+                            "fallback"
+                        };
+                        format!("{why} Using {}, the next {kind}.", name(lead))
+                    });
+                    return Ok((Some(lead.clone()), reason));
+                }
+            }
+        } else {
+            format!("{} is not available.", name(lead))
         };
         passed.get_or_insert(why);
     }
     let Some(full) = full else {
-        return Ok((None, CONNECT.into()));
+        let why = if fallback.standard {
+            CONNECT.into()
+        } else {
+            format!(
+                "{} No fallback can run now. Check Settings → Connections or choose another model.",
+                passed.unwrap_or_default()
+            )
+        };
+        return Ok((None, why));
     };
     if held(app, run).await? {
         return Ok((Some(full), over(at)));
     }
     let what = if needs_jobs {
         format!("Codex usage is at {at}% or more. The job follow-up requires Codex.")
+    } else if unknown {
+        format!(
+            "Primary usage reached {at}% and fallback usage is unknown. Go over, or choose another lead."
+        )
     } else {
         format!(
-            "Every default model for this role is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset."
+            "Every {} is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset.",
+            if fallback.standard {
+                "default model for this role"
+            } else {
+                "model of this preset"
+            }
         )
     };
     Ok((None, what))
+}
+
+/// Whether a fallback may run without a usage reading: the person allowed
+/// it, or its provider never reports one.
+fn unread(lead: &Lead, fallback: &super::Fallback) -> bool {
+    fallback.allow_unknown || lead.provider == "opencode"
 }
 
 fn over(at: i32) -> String {
@@ -395,26 +412,43 @@ pub(crate) async fn helper(
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
     let at = percent(app).await?;
-    let own = primary.clone();
-    let (lead, reason) = match helper_check(app, login, home, &primary).await? {
-        Capacity::Below => (Some(primary), String::new()),
-        Capacity::Unknown => (
-            Some(primary),
-            "Primary usage unavailable. Kept the chosen helper.".into(),
-        ),
-        Capacity::Reserved => match fallback {
-            Some(fallback) => alternate(
-                helper_check(app, login, home, &fallback.lead).await?,
-                fallback,
-                at,
-            ),
-            None => (None, format!("The selected helper reached {at}% usage.")),
-        },
-    };
-    if lead.is_none() && crate::limits::approved(app, run).await? {
-        return Ok((Some(own), over(at)));
+    match helper_check(app, login, home, &primary).await? {
+        Capacity::Below => return Ok((Some(primary), String::new())),
+        Capacity::Unknown => {
+            return Ok((
+                Some(primary),
+                "Primary usage unavailable. Kept the chosen helper.".into(),
+            ));
+        }
+        Capacity::Reserved => {}
     }
-    Ok((lead, reason))
+    let mut reason = format!("The selected helper reached {at}% usage.");
+    // Helpers run on Codex or Claude Code.
+    let ask = fallback.as_ref().is_some_and(|f| !f.allow_unknown);
+    let leads: Vec<Lead> = fallback.iter().flat_map(|f| f.leads()).cloned().collect();
+    for lead in leads.into_iter().filter(|l| l.provider != "opencode") {
+        match helper_check(app, login, home, &lead).await? {
+            Capacity::Reserved => {}
+            Capacity::Unknown if ask => {
+                reason = format!("Primary usage reached {at}% and fallback usage is unknown.");
+            }
+            capacity => {
+                let how = if capacity == Capacity::Unknown {
+                    " with unknown usage, as configured"
+                } else {
+                    ""
+                };
+                return Ok((
+                    Some(lead),
+                    format!("Primary usage reached {at}%. Using your fallback{how}."),
+                ));
+            }
+        }
+    }
+    if crate::limits::approved(app, run).await? {
+        return Ok((Some(primary), over(at)));
+    }
+    Ok((None, reason))
 }
 
 // A login check can take several seconds. The selected fallback still
@@ -432,38 +466,13 @@ pub(crate) async fn helper_hold(
     let at = percent(app).await?;
     Ok(match stored(app, login, lead).await? {
         Capacity::Reserved => Some(format!("The selected helper reached {at}% usage.")),
-        Capacity::Unknown if fallback.is_some_and(|f| f.lead == *lead && !f.allow_unknown) => {
+        Capacity::Unknown
+            if fallback.is_some_and(|f| f.leads().any(|l| l == lead) && !unread(lead, f)) =>
+        {
             Some("The fallback no longer has a current usage reading.".into())
         }
         _ => None,
     })
-}
-
-fn alternate(capacity: Capacity, fallback: super::Fallback, at: i32) -> (Option<Lead>, String) {
-    match capacity {
-        Capacity::Reserved => (
-            None,
-            format!(
-                "Both providers reached {at}%. Go over, choose another lead or wait for a reset."
-            ),
-        ),
-        Capacity::Unknown if !fallback.allow_unknown => (
-            None,
-            format!(
-                "Primary usage reached {at}% and fallback usage is unknown. Go over, or choose another lead."
-            ),
-        ),
-        Capacity::Unknown => (
-            Some(fallback.lead),
-            format!(
-                "Primary usage reached {at}%. Using your fallback with unknown usage, as configured."
-            ),
-        ),
-        Capacity::Below => (
-            Some(fallback.lead),
-            format!("Primary usage reached {at}%. Using your fallback."),
-        ),
-    }
 }
 
 pub async fn route(

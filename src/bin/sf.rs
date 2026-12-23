@@ -103,12 +103,14 @@ enum Action {
         #[command(flatten)]
         options: RunOptions,
     },
-    /// Start a full Team sprint with your delivery settings and current big presets
+    /// Start a full Team sprint with your delivery settings and the presets
+    /// you saved for each role. A seat you name here takes that instead: a
+    /// preset (quick, medium, big) or a model, like "opus high"
     Sprint {
         project: Uuid,
         /// A feature number like 42 or the exact chat command "sprint. feature 42. go"
         feature: String,
-        /// Include the saved Live drive scenario and automatic repair
+        /// Include the saved Live drive scenario
         #[arg(long)]
         live_drive: bool,
         /// Omit Live drive for this sprint
@@ -121,6 +123,15 @@ enum Action {
         /// default each one merges when its checks pass.
         #[arg(long)]
         no_merge: bool,
+        /// The preset or model for PLN
+        #[arg(long, value_name = "PRESET|MODEL")]
+        pln: Option<String>,
+        /// The preset or model for DEV
+        #[arg(long, value_name = "PRESET|MODEL")]
+        dev: Option<String>,
+        /// The preset or model for REV
+        #[arg(long, value_name = "PRESET|MODEL")]
+        rev: Option<String>,
     },
     /// Merge a pull request Subfloor opened once it is ready, or take that back
     Merge {
@@ -133,6 +144,10 @@ enum Action {
         /// After a merge, fast-forward a clean server checkout on the default branch
         #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke"])]
         follow_checkout: Option<String>,
+        /// Whether merging deploys this project to production. When on, a
+        /// sprint leaves its pull requests to you unless you say otherwise
+        #[arg(long, value_parser = ["on", "off"], conflicts_with_all = ["pr", "revoke", "follow_checkout"])]
+        deploys: Option<String>,
     },
     /// Show, pause or allow merges of a sprint's approved pull requests
     Merges {
@@ -374,10 +389,10 @@ struct Handoff {
     /// Authorize independent REV on Build or Sprint, including shared low-priority flags
     #[arg(long, conflicts_with = "wake_on_jobs")]
     review: bool,
-    /// Run the saved interaction on dev. Includes independent review and automatic repair
+    /// Run the saved interaction on dev. Includes independent review
     #[arg(long, conflicts_with = "wake_on_jobs")]
     live_drive: bool,
-    /// Automatic repair: 1 (default) repairs while REV requests changes, asking you after every few rounds; 0 stops at the first request. Live drive requires 1.
+    /// Automatic repair: 1 (default) repairs while REV requests changes, asking you after every few rounds; 0 stops at the first request
     #[arg(long,value_parser=clap::value_parser!(u8).range(0..=1))]
     repairs: Option<u8>,
     /// REV preset, defaults to medium
@@ -754,7 +769,14 @@ async fn main() -> Result<()> {
             no_live_drive,
             request_id,
             no_merge,
+            pln,
+            dev,
+            rev,
         } => {
+            let seats: serde_json::Map<_, _> = [("PLN", pln), ("DEV", dev), ("REV", rev)]
+                .into_iter()
+                .filter_map(|(role, named)| Some((role.to_owned(), json!(named?))))
+                .collect();
             let (number, instruction) = sprint::parse(&feature)?;
             let flag = (live_drive || no_live_drive).then_some(live_drive);
             if instruction.is_some() && flag.is_some() && instruction != flag {
@@ -769,9 +791,9 @@ async fn main() -> Result<()> {
                 &base,
                 project,
                 json!({"kind":"sprint","role":"DEV","prompt":"",
-                    "launch":{"use_current":true,"drive":flag.or(instruction)},
+                    "launch":{"use_current":true,"drive":flag.or(instruction),"seats":seats},
                     "sprint_go":{"number":number,"use_current":true},
-                    "merge_approved":!no_merge}),
+                    "merge_approved":no_merge.then_some(false)}),
             )
         }
         Action::Merge {
@@ -779,8 +801,9 @@ async fn main() -> Result<()> {
             pr,
             revoke,
             follow_checkout,
-        } => match (pr, follow_checkout) {
-            (Some(pr), _) => {
+            deploys,
+        } => match (pr, follow_checkout, deploys) {
+            (Some(pr), ..) => {
                 let digits = pr.strip_prefix('#').unwrap_or(&pr);
                 ensure!(
                     !digits.is_empty()
@@ -798,10 +821,15 @@ async fn main() -> Result<()> {
                         .json(&json!({"via":"cli","request_id":Uuid::new_v4()}))
                 }
             }
-            (None, Some(follow)) => client
+            (None, Some(follow), _) => client
                 .post(format!("{base}/projects/{project}/merge-settings"))
                 .json(&json!({"follow_checkout": follow == "on"})),
-            (None, None) => client.get(format!("{base}/projects/{project}/merge-settings")),
+            (None, None, Some(deploys)) => client
+                .post(format!("{base}/projects/{project}/merge-settings"))
+                .json(&json!({"merge_deploys": deploys == "on"})),
+            (None, None, None) => {
+                client.get(format!("{base}/projects/{project}/merge-settings"))
+            }
         },
         Action::Merges { run, pause, allow } => {
             let url = format!("{base}/runs/{run}/merges");

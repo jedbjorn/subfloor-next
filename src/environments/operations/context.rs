@@ -121,6 +121,8 @@ pub(super) struct Project {
     pub path: String,
     pub active: Uuid,
     pub environment_revision: i64,
+    /// Merging deploys to production.
+    pub deploys: bool,
     pub request_revision: i64,
     pub head: Option<baseline::Head>,
 }
@@ -182,8 +184,8 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
     let mut project = None;
     let mut request = requests::Summary::default();
     if let (Some(id), Some(grant)) = (pid, grant) {
-        let (path,active,environment_revision)=sqlx::query_as::<_,(String,Uuid,i64)>(
-            "SELECT p.path,p.machine_id,p.environment_revision
+        let (path,active,environment_revision,deploys)=sqlx::query_as::<_,(String,Uuid,i64,bool)>(
+            "SELECT p.path,p.machine_id,p.environment_revision,p.merge_deploys
              FROM projects p JOIN members m ON m.project_id=p.id
              JOIN runs r ON r.id=$4 AND p.machine_id=r.machine_id AND p.environment_revision=r.environment_revision
              WHERE p.id=$1 AND m.login=$2 AND m.grant_id=$3 AND m.role='admin'"
@@ -195,6 +197,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
             path,
             active,
             environment_revision,
+            deploys,
             request_revision: request.revision,
             head: None,
         });
@@ -363,6 +366,7 @@ async fn load(app: &App, run: Uuid, taken: bool) -> Api<Context> {
         "targets":targets,"pending":request_data,"packs":packs()});
     if let Some(p) = &project {
         data["committed_head"] = json!(p.head.as_ref().map(|h| &h.commit));
+        data["merging_deploys"] = json!(p.deploys);
         data["request_status"] = request.data["status"].clone();
         data["machine_request"] = request.data;
     }

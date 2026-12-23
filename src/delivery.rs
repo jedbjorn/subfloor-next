@@ -104,8 +104,9 @@ pub(crate) struct Plan {
     planner_workload: Option<String>,
     planner_fallback: Option<Fallback>,
     /// A mini-sprint: its spec was agreed before launch and is the
-    /// assignment itself. No planning turn and no documents, only PLN's
-    /// conclusion.
+    /// assignment itself, so there is no planning turn. PLN's own ends with
+    /// its conclusion, the spec and docs. DEV's has no planner and ends with
+    /// REV's approval.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     agreed: bool,
     plan: Option<Specification>,
@@ -164,16 +165,15 @@ pub(crate) struct Options<'a> {
     pub max_units: u8,
     pub drive: bool,
     pub quick: bool,
+    /// A mini-sprint, also without a planner.
+    pub mini: bool,
     pub yolo: bool,
 }
 
 // Automatic repair is on (1) or off (0). There is no count to choose: the
 // operator is asked after a stretch of review rounds instead.
-pub(crate) fn repair_limit(repairs: Option<u8>, drive: bool) -> Api<u8> {
+pub(crate) fn repair_limit(repairs: Option<u8>) -> Api<u8> {
     match repairs.unwrap_or(1) {
-        0 if drive => Err(bad(
-            "Live drive includes automatic repair. Turn on automatic repair or turn off Live drive.",
-        )),
         choice @ 0..=1 => Ok(choice),
         _ => Err(bad("Turn automatic repair on (1) or off (0).")),
     }
@@ -195,9 +195,10 @@ pub(crate) async fn plan(
         max_units,
         drive,
         quick,
+        mini,
         yolo,
     } = options;
-    let limit = repair_limit(repairs, drive)?;
+    let limit = repair_limit(repairs)?;
     let live_drive = if drive {
         let script = sqlx::query_scalar::<_, String>("SELECT live_drive FROM projects WHERE id=$1")
             .bind(project)
@@ -292,7 +293,7 @@ pub(crate) async fn plan(
         planner: pln,
         planner_fallback,
         planner_workload: planner.map(|p| p.workload.clone()),
-        agreed: quick && planner.is_some(),
+        agreed: quick && (mini || planner.is_some()),
         plan: None,
         conclusion: None,
         live_drive,
@@ -425,6 +426,13 @@ async fn check_current<'e>(
         );
     }
     Ok(())
+}
+
+impl Plan {
+    /// Whether this Build is a mini-sprint.
+    pub(crate) fn is_mini(&self) -> bool {
+        self.agreed
+    }
 }
 
 impl Sprint<'_> {

@@ -78,12 +78,12 @@ pub(crate) async fn authorize(
         sqlx::query("SELECT 1 FROM model_presets WHERE project_id=$1 AND login=$2 AND role='DEV' AND workload=$3")
             .bind(project).bind(login).bind(workload).fetch_optional(&mut **tx).await?
             .ok_or_else(|| conflict("Save the DEV preset in this project before choosing it as a helper."))?;
+        if !matches!(choice.expected.provider.as_str(), "codex" | "claude") {
+            return Err(bad("Choose Codex or Claude Code helpers."));
+        }
         for lead in std::iter::once(&choice.expected)
-            .chain(choice.expected_fallback.iter().map(|f| &f.lead))
+            .chain(choice.expected_fallback.iter().flat_map(|f| f.leads()))
         {
-            if !matches!(lead.provider.as_str(), "codex" | "claude") {
-                return Err(bad("Choose Codex or Claude Code helpers."));
-            }
             models::validate_lead(
                 &lead.provider,
                 lead.model.as_deref(),

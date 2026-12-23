@@ -2,7 +2,7 @@
 //! an Ask, a steering message or a shared document never reaches this path.
 use super::defaults::Launch;
 use super::{Api, App, LOCAL, Postgres, Transaction, Turn, Uuid, bad, conflict};
-use crate::models::Selection;
+use crate::models::{self, Selection};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -36,8 +36,7 @@ impl Command {
             || turn.role.as_deref() != Some("DEV")
             || turn.conversation_id.is_some()
             || !turn.prompt.is_empty()
-            || (turn.launch.is_none()
-                && (turn.max_units.unwrap_or(1) != 1 || turn.repairs != Some(1)))
+            || (turn.launch.is_none() && turn.max_units.unwrap_or(1) != 1)
             || turn.wake_on_jobs
             || turn.mixed_helpers.is_some()
             || turn.spec_review.is_some()
@@ -52,17 +51,16 @@ impl Command {
                 timeout_seconds,
                 from_run,
             } => {
-                let personalized = matches!(turn.launch, Some(Launch::Preview(_)));
                 if matches!(turn.launch, Some(Launch::Cli { .. }))
                     || turn.feature_id.is_none()
                     || turn.expected_plan_revision.is_none()
                     || turn.expected_environment_revision.is_none()
                     || [&turn.selection, &turn.planner, &turn.reviewer]
                         .iter()
-                        .any(|s| !s.as_ref().is_some_and(|s| s.sprint_choice(personalized)))
+                        .any(|s| !s.as_ref().is_some_and(Selection::seat_choice))
                 {
                     return Err(bad(
-                        "Check the feature, dev target and all three Something big presets before sending.",
+                        "Check the feature, the dev target and the model of all three seats before sending.",
                     ));
                 }
                 let actor = if login == LOCAL {
@@ -95,9 +93,15 @@ impl Command {
                 {
                     return Err(bad("Use sf sprint with a project and a feature number."));
                 }
-                turn.selection = Some(Selection::preset("big"));
-                turn.planner = Some(Selection::preset("big"));
-                turn.reviewer = Some(Selection::preset("big"));
+                // A model named on the command line replaces these next
+                // (`Launch::Cli`).
+                for (role, seat) in [
+                    ("DEV", &mut turn.selection),
+                    ("PLN", &mut turn.planner),
+                    ("REV", &mut turn.reviewer),
+                ] {
+                    *seat = Some(models::seat(tx, project, login, role, "big").await?);
+                }
                 number
             }
         };

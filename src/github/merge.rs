@@ -1,6 +1,6 @@
 //! Merge authority and the host's merge. A pull request the host opened
 //! merges only on the operator's word (naming it, or launching its sprint
-//! with "Merge approved units") and only when the reviewed tree is exactly
+//! or mini-sprint, unless they said to leave its pull requests) and only when the reviewed tree is exactly
 //! what GitHub would merge. The host merges through the fixed merge endpoint
 //! with the expected head; no agent holds a credential or decides to merge.
 //! Waiting is never failure: each pass records the one condition it waits on
@@ -441,7 +441,7 @@ async fn sprint(db: &mut sqlx::PgConnection, run: Uuid, login: &str) -> Api<Spri
          FROM runs r JOIN conversations c ON c.id=r.conversation_id
          LEFT JOIN members m ON m.project_id=c.project_id AND m.login=$2
          LEFT JOIN github_projects g ON g.project_id=c.project_id AND g.repository<>''
-         WHERE r.id=$1 AND r.kind='sprint' FOR SHARE OF r",
+         WHERE r.id=$1 AND (r.kind='sprint' OR r.delivery->>'agreed'='true') FOR SHARE OF r",
     )
     .bind(run)
     .bind(login)
@@ -535,20 +535,25 @@ pub(crate) async fn sprint_set(
     Ok(Json(sprint_view(&app.db, run, true).await?))
 }
 
-/// Record "Merge approved units" for a sprint being launched, in the launch
-/// transaction. Only the operator's own launch reaches this. Without a
-/// GitHub connection there is nothing to merge and nothing is recorded:
-/// "Allow merges" on the sprint grants it after connecting.
+/// Record "Merge approved units" for a sprint or a mini-sprint being
+/// launched, in the launch transaction. Only the operator's own launch
+/// reaches this. It is on unless they turned it off (`wish`), and off unless
+/// they turned it on where merging deploys. Without a GitHub connection
+/// there is nothing to merge and nothing is recorded: "Allow merges" on the
+/// sprint grants it after connecting.
 pub(crate) async fn launch_grant(
     tx: &mut sqlx::PgConnection,
     project: Uuid,
     run: Uuid,
     login: &str,
+    wish: Option<bool>,
 ) -> Api<()> {
     let bound: Option<String> = sqlx::query_scalar(
-        "SELECT repository FROM github_projects WHERE project_id=$1 AND repository<>''",
+        "SELECT g.repository FROM github_projects g JOIN projects p ON p.id=g.project_id
+         WHERE g.project_id=$1 AND g.repository<>'' AND coalesce($2,NOT p.merge_deploys)",
     )
     .bind(project)
+    .bind(wish)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(bound) = bound else {
@@ -572,17 +577,19 @@ pub(crate) async fn launch_grant(
 pub(crate) struct Settings {
     follow_checkout: Option<bool>,
     draft_prs: Option<bool>,
+    merge_deploys: Option<bool>,
 }
 
-/// Whether a merge fast-forwards a clean checkout on the default branch, and
-/// whether a candidate's draft PR opens before review.
+/// Whether a merge fast-forwards a clean checkout on the default branch,
+/// whether a candidate's draft PR opens before review, and whether merging
+/// deploys to production, so that a sprint merges only on the person's word.
 pub(crate) async fn settings(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
     Path(project): Path<Uuid>,
 ) -> Api {
     Ok(Json(sqlx::query_scalar(
-        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'can_edit',m.role='admin',
+        "SELECT jsonb_build_object('follow_checkout',p.follow_checkout,'draft_prs',p.draft_prs,'merge_deploys',p.merge_deploys,'can_edit',m.role='admin',
             'github',EXISTS(SELECT FROM github_projects g WHERE g.project_id=p.id AND g.repository<>''))
          FROM projects p JOIN members m ON m.project_id=p.id WHERE p.id=$1 AND m.login=$2",
     )
@@ -600,13 +607,14 @@ pub(crate) async fn configure(
 ) -> Api {
     let done = sqlx::query(
         "UPDATE projects p SET follow_checkout=coalesce($3,p.follow_checkout),
-            draft_prs=coalesce($4,p.draft_prs) FROM members m
+            draft_prs=coalesce($4,p.draft_prs),merge_deploys=coalesce($5,p.merge_deploys) FROM members m
          WHERE p.id=$1 AND m.project_id=p.id AND m.login=$2 AND m.role='admin'",
     )
     .bind(project)
     .bind(&login)
     .bind(input.follow_checkout)
     .bind(input.draft_prs)
+    .bind(input.merge_deploys)
     .execute(&app.db)
     .await?;
     if done.rows_affected() == 0 {

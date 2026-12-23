@@ -395,17 +395,16 @@ impl Sprint<'_> {
             .await;
             tx.rollback().await?;
             if let Ok((lead, _, _)) = chosen
-                && self.plan.limited(&lead.provider).is_none()
+                && self.plan.limited(&lead).is_none()
                 && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), &lead)
                     .await
             {
                 return Ok(lead);
             }
         }
-        // A reviewer from the role's default models has the rest of them behind it.
-        let behind = self.plan.fallback.iter().filter(|f| f.standard);
-        for lead in std::iter::once(&self.plan.reviewer).chain(behind.flat_map(|f| f.leads())) {
-            if self.plan.limited(&lead.provider).is_none()
+        let behind = self.plan.fallback.iter().flat_map(|f| f.leads());
+        for lead in std::iter::once(&self.plan.reviewer).chain(behind) {
+            if self.plan.limited(lead).is_none()
                 && models::defaults::reachable(self.app, self.login, job.profile.as_deref(), lead)
                     .await
             {

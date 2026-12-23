@@ -61,6 +61,10 @@ impl Model {
         &self.id
     }
 
+    pub(super) fn label(&self) -> &str {
+        &self.label
+    }
+
     pub(crate) fn efforts(&self) -> Option<&[String]> {
         self.efforts.as_deref()
     }

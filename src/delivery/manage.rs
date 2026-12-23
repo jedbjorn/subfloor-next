@@ -1,5 +1,5 @@
-//! Managing a running sprint: pause and resume it or one of its units, change
-//! what starts first, tell DEV something. The person does it on the sprint's
+//! Managing work that runs: pause and resume it or one of its units, change
+//! what starts first, tell DEV something. The person does it on its
 //! card; the planner on the person's word in its chat (`routes`). A pause
 //! never cuts a turn off, and nothing here changes the spec or allows a merge.
 use super::Plan;
@@ -206,7 +206,7 @@ struct Listener {
     project: Uuid,
     chat: Uuid,
     workload: Option<String>,
-    delivery: sqlx::types::Json<Plan>,
+    delivery: Option<sqlx::types::Json<Plan>>,
     ask: Option<Uuid>,
     fields: Option<sqlx::types::Json<Vec<Field>>>,
 }
@@ -296,7 +296,7 @@ pub(super) async fn tell(
             "It is paused at a usage limit. Another model lets it go on.",
         )),
         ("blocked" | "failed" | "cancelled", _) if to.part => {
-            let plan = to.delivery.0;
+            let plan = to.delivery.ok_or_else(|| conflict("Reply in its chat."))?.0;
             let turn = Turn::follow_up(
                 to.chat,
                 "build".into(),
@@ -326,7 +326,7 @@ pub(super) async fn resume(app: &App, login: &str, id: Uuid, unit: Option<i32>) 
         return Ok(());
     };
     if to.status == "blocked"
-        && let Some(round) = to.delivery.0.open_escalation()
+        && let Some(round) = to.delivery.and_then(|plan| plan.0.open_escalation())
     {
         super::escalation::go(app, login, to.run, round).await?;
     }

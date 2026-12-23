@@ -9,6 +9,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgExecutor, types::Json as DbJson};
+use std::collections::BTreeMap;
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -42,7 +43,7 @@ impl Policy {
     }
 
     fn validate(&self, sprint: bool) -> Api<()> {
-        crate::delivery::repair_limit(Some(self.repairs), self.live_drive)?;
+        crate::delivery::repair_limit(Some(self.repairs))?;
         if !self.review && (self.repairs > 0 || self.live_drive) {
             return Err(bad("Choose Quality for Live drive or automatic repair."));
         }
@@ -256,6 +257,9 @@ pub(super) enum Launch {
     Cli {
         use_current: bool,
         drive: Option<bool>,
+        /// The preset or model the person named for a seat of a sprint.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        seats: BTreeMap<String, String>,
     },
 }
 
@@ -321,7 +325,7 @@ impl Launch {
                         "Your delivery defaults changed. Review them before sending again.",
                     ));
                 }
-                crate::delivery::repair_limit(turn.repairs, turn.live_drive)?;
+                crate::delivery::repair_limit(turn.repairs)?;
                 if !view.customized && turn.kind != "ask" {
                     let initial = if turn.kind == "sprint" {
                         Policy::sprint()
@@ -335,7 +339,11 @@ impl Launch {
                     }
                 }
             }
-            Self::Cli { use_current, drive } => {
+            Self::Cli {
+                use_current,
+                drive,
+                seats,
+            } => {
                 if !use_current
                     || turn.conversation_id.is_some()
                     || turn.kind == "ask"
@@ -345,7 +353,8 @@ impl Launch {
                     || turn.mixed_helpers.is_some()
                     || turn.wake_on_jobs
                     || (turn.kind == "build"
-                        && (turn.reviewer.is_some()
+                        && (!seats.is_empty()
+                            || turn.reviewer.is_some()
                             || turn.planner.is_some()
                             || drive.is_some()
                             || policy.is_none()))
@@ -357,11 +366,26 @@ impl Launch {
                 let initial = Policy::sprint();
                 let policy = policy.unwrap_or(&initial);
                 if policy.review {
-                    turn.reviewer = Some(Selection::preset(&lead.workload));
+                    turn.reviewer
+                        .get_or_insert_with(|| Selection::preset(&lead.workload));
                     turn.live_drive = drive.unwrap_or(policy.live_drive);
-                    // A fresh CLI drive instruction includes its own repair
-                    // when the usual non-drive sprint allows no repairs.
-                    turn.repairs = Some(policy.repairs.max(u8::from(turn.live_drive)));
+                    turn.repairs = Some(policy.repairs);
+                }
+                for (role, text) in seats {
+                    let seat = match role.as_str() {
+                        "PLN" => &mut turn.planner,
+                        "DEV" => &mut turn.selection,
+                        "REV" => &mut turn.reviewer,
+                        _ => return Err(bad("Name a model for PLN, DEV or REV.")),
+                    };
+                    let named = crate::models::named::resolve(app, login, project, text)
+                        .await
+                        .map_err(|why| bad(&format!("{role}: {why}")))?;
+                    *seat = Some(if named.workload.is_empty() {
+                        named.sized(seat.as_ref().map_or("big", |s| &s.workload))
+                    } else {
+                        named
+                    });
                 }
                 turn.max_units = Some(policy.max_units);
                 if !policy.helpers.is_empty() {

@@ -159,7 +159,7 @@ pub(crate) fn extract(answer: &str) -> (String, Vec<Option<Directive>>) {
 }
 
 /// When a message is worth its cost. Every role that can send reads this.
-pub(crate) const WHEN: &str = "Message a teammate only when the work needs it, to the point: the current state is in the records and they will find it there. \"Done\" is worth sending only to someone waiting on you to finish so they can start; never thank or acknowledge.\n";
+pub(crate) const WHEN: &str = "Send a message only when it moves the work forward or clears what blocks it, to the point: the current state is in the records and they will find it there. \"Done\" is worth sending only to someone who waits for it to start. Never confirm, thank or say you received something, and do not answer a message that only does that.\n";
 
 /// What a project role reads in its instructions when it can send.
 pub(crate) fn guidance(role: &str) -> String {
