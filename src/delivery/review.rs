@@ -389,7 +389,8 @@ Host dev evidence: {evidence}
 }
 // Include the complete textual change or none of it. Review tools may
 // supplement this evidence, but an absent read receipt can never stand in for
-// a missing patch. Keep the 2 MiB export budget separate from model input.
+// a missing patch. A larger change is
+// read from its file, never pasted into the prompt.
 pub(super) fn inline_changes(changes: &str, repair: Option<&str>) -> Option<String> {
     (changes.len() + repair.map_or(0, str::len) <= 64 * 1024)
         .then(|| json!({"changes":changes,"repair":repair}).to_string())

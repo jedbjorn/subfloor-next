@@ -439,6 +439,7 @@ async fn daemon() -> Result<()> {
     server_update::install::detect();
     runner::opencode::settle(&mut cfg);
     runner::configure_quiet(cfg.timeout);
+    runner::process::configure_disk(&cfg.state);
     ensure!(
         cfg.owner.trim() == cfg.owner && !cfg.owner.is_empty(),
         "set a valid operator"

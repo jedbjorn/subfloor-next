@@ -88,7 +88,7 @@ pub(super) async fn load(app: &App, run: Uuid) -> sqlx::Result<Option<Work>> {
                  AND x.kind=r.kind AND x.created_at<r.created_at AND NOT starts_with(x.prompt,$2)))
              ORDER BY starts_with(x.prompt,$2),x.created_at DESC LIMIT 1) o ON true
          WHERE r.id=$1 AND jsonb_array_length(r.delivery->'rounds')>0
-           AND octet_length(r.diff) BETWEEN 1 AND 2097152",
+           AND r.diff<>''",
     )
     .bind(run)
     .bind(boundary::RECEIPT)

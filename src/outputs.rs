@@ -1,6 +1,7 @@
 //! Flat, per-run staging. Serve database snapshots by capability-checked ID,
 //! independent of worktree lifetime. No arbitrary path or HTML gets app authority.
 pub(crate) mod disk;
+pub(crate) use disk::free_space;
 
 use crate::limits::Limits;
 use crate::runner::drive::Proof;

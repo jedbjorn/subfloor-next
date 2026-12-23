@@ -572,7 +572,7 @@ impl Session<'_> {
     ) -> Api<()> {
         // A cleared environment: the exporter finds v1's private state from
         // the home, as v1 did. Only the chosen folder is an input.
-        let mut cmd = process::harness_command(python, dir);
+        let mut cmd = process::command(python, dir);
         cmd.arg("-I")
             .arg("-B")
             .arg(script)

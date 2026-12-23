@@ -181,7 +181,7 @@ impl Snapshot {
             "--threads=1",
             "--stdin",
         ]);
-        process::inspection_limits(&mut index);
+        process::push_limits(&mut index);
         let (status, _, _) =
             process::execute(&mut index, &out.bytes, |p| process::capture(p, 1024)).await?;
         ensure!(status.success());

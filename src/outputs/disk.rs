@@ -286,6 +286,11 @@ fn measure(
     (available, measured)
 }
 
+/// The bytes free on the disk that holds `folder`.
+pub(crate) fn free_space(folder: &std::path::Path) -> Option<u64> {
+    available_space(&File::open(folder).ok()?)
+}
+
 fn available_space(state: &File) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::uninit();
     // SAFETY: fstatvfs initializes the output on success. The fd remains open.

@@ -177,7 +177,7 @@ impl Install {
 
     fn command(&self, arg: &str, cwd: &Path) -> tokio::process::Command {
         let update = arg == "update";
-        let mut cmd = process::harness_command(Path::new("/usr/bin/bwrap"), cwd);
+        let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
         cmd.args(["--die-with-parent", "--unshare-pid"]);
         for path in [
             "/usr/lib",

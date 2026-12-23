@@ -5,9 +5,9 @@ use std::{
     collections::VecDeque,
     env,
     future::Future,
-    path::Path,
+    path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -222,16 +222,28 @@ pub(super) fn caches(cmd: &mut Command, scratch: &Path) {
     }
 }
 
+/// The disk a command that names no folder of its own writes to.
+static STATE: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn configure_disk(state: &Path) {
+    let _ = STATE.set(state.to_owned());
+}
+
+/// The largest file a command may write: what the disk has free, less a
+/// gigabyte the server and its database need to go on.
+fn file_room(cwd: &Path) -> libc::rlim_t {
+    const KEEP: u64 = 1 << 30;
+    const LEAST: u64 = 64 << 20;
+    let folder = match STATE.get() {
+        Some(state) if cwd == Path::new("/") => state,
+        _ => cwd,
+    };
+    crate::outputs::free_space(folder)
+        .map_or(libc::RLIM_INFINITY, |free| free.saturating_sub(KEEP).max(LEAST))
+}
+
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {
-    limited_command(executable, cwd, 256 * 1024 * 1024)
-}
-
-// Native releases can exceed the normal per-file worktree limit.
-pub(crate) fn harness_command(executable: &Path, cwd: &Path) -> Command {
-    limited_command(executable, cwd, 1024 * 1024 * 1024)
-}
-
-fn limited_command(executable: &Path, cwd: &Path, file_limit: libc::rlim_t) -> Command {
+    let file_limit = file_room(cwd);
     let mut cmd = Command::new(executable);
     cmd.current_dir(cwd)
         .env_clear()
@@ -273,18 +285,7 @@ fn limit(resource: libc::__rlimit_resource_t, maximum: libc::rlim_t) -> std::io:
     Ok(())
 }
 
-pub(super) fn inspection_limits(cmd: &mut Command) {
-    // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
-    unsafe {
-        cmd.pre_exec(|| {
-            limit(libc::RLIMIT_AS, 512 * 1024 * 1024)?;
-            limit(libc::RLIMIT_CPU, 8)
-        });
-    }
-}
-
-/// The host push packs and sends objects, so it gets more room than an
-/// inspection, still bounded.
+/// Git reading or packing a project's objects for the host.
 pub(crate) fn push_limits(cmd: &mut Command) {
     // SAFETY: the post-fork function uses only getrlimit/setrlimit syscalls.
     unsafe {

@@ -1,5 +1,6 @@
 # Fixed argv only, inside a private mount and network namespace. The binary
-# patch arrives on stdin. The host supplies two full Git IDs and UTC seconds.
+# patch arrives on stdin. The host supplies two full Git IDs, UTC seconds and
+# how many bytes the changed files may hold together.
 base=$1
 tree=$2
 ref=refs/heads/subfloor-reviewed
@@ -33,13 +34,11 @@ git rev-list --objects --no-object-names "$ref" "^$base" > changes
 # Bound expanded content as well as transmitted bytes. A small binary diff
 # can describe a large result. Missing objects fail before the pack is sent.
 git cat-file --batch-check='%(objectsize)' --buffer < changes > sizes
-count=0
 bytes=0
 while read -r size; do
-    case "$size" in ''|*[!0-9]*|?????????*) exit 1 ;; esac
-    count=$((count + 1))
+    case "$size" in ''|*[!0-9]*|????????????*) exit 1 ;; esac
     bytes=$((bytes + size))
-    test "$count" -le 16384 && test "$bytes" -le 67108864 || exit 1
+    test "$bytes" -le "$4" || exit 1
 done < sizes
 git pack-objects --stdout --threads=1 --no-reuse-object < changes > change.pack
 git index-pack --strict --threads=1 change.pack > /dev/null

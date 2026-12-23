@@ -9,7 +9,6 @@ use tokio::{fs, process::Command};
 // refs/worktree/ is private to each linked worktree, so an agent commit
 // or a later change to the operator's HEAD doesn't move our starting point.
 const BASE: &str = "refs/worktree/subfloor-base";
-const PATCH_LIMIT: usize = 2 * 1024 * 1024;
 
 pub(super) fn git(path: &Path) -> Command {
     let mut cmd = process::command(Path::new("/usr/bin/git"), path);
@@ -673,9 +672,9 @@ impl Checkout {
             ".",
             ":(top,exclude).subfloor-outputs",
         ]);
-        process::output(&mut cmd, PATCH_LIMIT).await.context(
-            "Cannot export a complete patch (2 MiB limit). Changes remain in the conversation worktree"
-        )
+        process::output(&mut cmd, crate::scheduler::memory::room())
+            .await
+            .context("The computer has too little memory free to export these changes. They remain in the conversation worktree")
     }
 }
 

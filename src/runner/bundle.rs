@@ -11,7 +11,16 @@ use tokio::{sync::Semaphore, time::timeout};
 use uuid::Uuid;
 
 static EXPORTS: Semaphore = Semaphore::const_new(2);
-const LIMIT: usize = 16 * 1024 * 1024;
+
+/// How much one export may hold: what the computer has free for it.
+pub(crate) fn budget() -> usize {
+    crate::scheduler::memory::room().max(64 << 20)
+}
+
+/// How long Git may take with a change of this size before it counts as hung.
+pub(crate) fn patience(diff: &str) -> Duration {
+    Duration::from_secs(180 + 8 * (diff.len() as u64 >> 20))
+}
 
 #[derive(sqlx::FromRow, PartialEq)]
 struct Approved {
@@ -62,13 +71,13 @@ pub(crate) async fn download(
     let _slot = EXPORTS
         .try_acquire()
         .map_err(|_| conflict("Git export is busy. Try again shortly."))?;
-    let bundle = timeout(Duration::from_secs(20), export(&candidate))
+    let bundle = timeout(patience(&candidate.diff), export(&candidate))
         .await
         .ok()
         .and_then(Result::ok)
         .ok_or_else(|| {
             conflict(
-                "Could not rebuild the approved tree. Check that the original base is in the project's own .git/objects and the changes fit the export limits. The patch remains available.",
+                "Could not rebuild the approved tree. Check that the original base is in the project's own .git/objects and the computer has memory free. The patch remains available.",
             )
         })?;
 
@@ -99,17 +108,25 @@ async fn export(candidate: &Approved) -> anyhow::Result<Vec<u8>> {
                 .chain(candidate.tree.bytes())
                 .all(|b| b.is_ascii_hexdigit())
     );
+    let limit = budget();
     let mut cmd = object_command(FsPath::new(&candidate.path)).await?;
     cmd.args([include_str!("bundle.sh"), "bundle"])
         .arg(&candidate.base)
         .arg(&candidate.tree)
-        .arg(candidate.completed.to_string());
+        .arg(candidate.completed.to_string())
+        .arg(limit.to_string());
     let (status, out, _) = process::execute(&mut cmd, candidate.diff.as_bytes(), |pipe| {
-        process::capture(pipe, LIMIT)
+        process::capture(pipe, limit)
     })
     .await?;
     anyhow::ensure!(status.success() && !out.truncated);
     Ok(out.bytes)
+}
+
+/// The size of the scratch space of one Git process: the objects of a change,
+/// its pack and the lists beside them.
+pub(crate) fn workspace() -> String {
+    ((128 << 20) + 2 * budget()).to_string()
 }
 
 // Object reads for both export and integration use the same isolated Git
@@ -127,7 +144,7 @@ async fn inspection(path: &FsPath, check_clean: bool) -> anyhow::Result<tokio::p
     let info = objects.join("info");
     anyhow::ensure!(tokio::fs::canonicalize(&info).await? == info);
     let mut cmd = process::command(FsPath::new("/usr/bin/bwrap"), FsPath::new("/"));
-    process::inspection_limits(&mut cmd);
+    process::push_limits(&mut cmd);
     cmd.args([
         "--unshare-all",
         "--unshare-user",
@@ -180,7 +197,7 @@ async fn inspection(path: &FsPath, check_clean: bool) -> anyhow::Result<tokio::p
             "--remount-ro",
             "/objects/info",
             "--size",
-            "134217728",
+            &workspace(),
             "--tmpfs",
             "/work",
             "--chdir",

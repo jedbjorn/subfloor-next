@@ -285,7 +285,7 @@ async fn execute(cwd: &Path, argv: &[&str]) -> Result<Inspection> {
 
 async fn inspect(cwd: &Path, argv: &[&str], repair: bool) -> Result<Inspection> {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
-    process::inspection_limits(&mut cmd);
+    process::push_limits(&mut cmd);
     cmd.args([
         "--unshare-all",
         "--unshare-user",
