@@ -294,8 +294,10 @@ try {
   await row('Check the export environment').waitFor()
   const steer = body => api('runs/' + active.id + '/steer', {id:crypto.randomUUID(), body})
   await steer('Stream private samples')
-  const sample = n => page.locator('.reply .activity').filter({hasText:'Private sample ' + n}).waitFor()
-  await sample(1)
+  const sample = n => page.locator('.reply .activity').filter({hasText:new RegExp('Private sample ' + n + '\\b')}).waitFor()
+  // The last grouped refresh can land up to a second after the steer, so count from the second
+  // sample. A busy machine may only catch the third.
+  await sample('[23]')
   const before = [reads, states]
   await sample(8)
   assert.deepEqual([reads, states], before)

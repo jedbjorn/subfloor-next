@@ -24,7 +24,10 @@
   let changed = $state(false)
   let busy = $state(false)
   let error = $state('')
-  let pending = $derived(busy || ws.stale || receivedAt !== ws.receivedAt)
+  // Buttons stay active while this rereads in the background, or a click at
+  // that moment is lost. The host refuses a revision that moved on.
+  let locked = $derived(busy || ws.stale)
+  let pending = $derived(locked || receivedAt !== ws.receivedAt)
   let history = $state(false)
 
   function original(view: Preview) {
@@ -71,7 +74,7 @@
   }
 
   async function submit(action: 'check' | 'cancel' | 'decision') {
-    if (pending || !data || error) return
+    if (locked || !data || error) return
     const { commit, revision } = data
     const id = latest?.id
     if (action === 'check' && (!valid || changed || !commit || data.blocked || active)) return
@@ -125,7 +128,7 @@
           <time class="dim small" datetime={when}>{timestamp(when, true)}</time>
         </div>
         {#if active}
-          <Stop size="field" label="Cancel check" stopping={latest.cancel_requested} disabled={pending} onclick={() => submit('cancel')}/>
+          <Stop size="field" label="Cancel check" stopping={latest.cancel_requested} disabled={locked} onclick={() => submit('cancel')}/>
         {:else}
           <Button size="field" onclick={() => refresh(true)}>Check again</Button>
         {/if}
@@ -139,13 +142,13 @@
           <p>You handle deployment.</p>
         </div>
         <div class="row wrap">
-          <select class="grow" aria-label="Operator record" bind:value={decision} disabled={pending}>
+          <select class="grow" aria-label="Operator record" bind:value={decision} disabled={locked}>
             <option value="">{latest.decisions.length ? 'Update decision…' : 'Choose a decision…'}</option>
             {#each Object.entries(decisions) as [key, label]}
               <option value={key} disabled={key === latest.decisions[0]?.decision}>{label}</option>
             {/each}
           </select>
-          <Button size="field" disabled={pending || !decision} onclick={() => submit('decision')}>Confirm record</Button>
+          <Button size="field" disabled={locked || !decision} onclick={() => submit('decision')}>Confirm record</Button>
         </div>
         {#if decision === 'needed' && data.maintenance}
           <p class="small dim">With ntfy on, confirming sends a deployment reminder.</p>
@@ -200,7 +203,7 @@
       {/if}
       <div class="actions">
         {#if latest}<button class="link" onclick={() => refresh(false)}>Back to result</button>{/if}
-        <Button variant="primary" size="field" disabled={pending || changed || !valid || !data.commit || !!data.blocked}
+        <Button variant="primary" size="field" disabled={locked || changed || !valid || !data.commit || !!data.blocked}
           onclick={() => submit('check')}>Check integration on dev</Button>
       </div>
     </section>

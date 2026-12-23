@@ -216,9 +216,12 @@ async function local() {
   await latest.getByText('Previous decisions').waitFor()
   await shot('history-dark')
   const count = posts.length
-  await page.route(api, route => route.abort(), {times:1})
+  // A background update can replace the first read, so fail each one until it shows.
+  const fail = route => route.abort()
+  await page.route(api, fail)
   await refresh.click()
   await dialog.getByRole('alert').waitFor()
+  await page.unroute(api, fail)
   assert.equal(await ready.count(), 0)
   assert.equal(await record.count(), 0)
   await refresh.click()
