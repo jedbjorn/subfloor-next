@@ -70,11 +70,11 @@
   <p class="page-note">Ask a question and get a report with numbered web sources.</p>
   <Card as="form" class="ask" aria-label="New research" onsubmit={start}>
     <Field label="Question">
-      <textarea class="control" rows="2" maxlength="1024" required bind:value={question}
+      <textarea class="control" rows="2" required bind:value={question}
         placeholder="What do you want to know?"></textarea>
     </Field>
     <Field label="Context">
-      <textarea class="control" rows="2" maxlength="4096" bind:value={context}
+      <textarea class="control" rows="2" bind:value={context}
         placeholder="Optional. Only what you would put in a public search."></textarea>
     </Field>
     <div class="row wrap size" role="group" aria-label="Limits for this run">

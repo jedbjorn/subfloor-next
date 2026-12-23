@@ -255,27 +255,14 @@ def exercise(h, api, home, fakes, project, fresh):
     print("✓ Budget, posture mismatch (prompt withheld) and harness failures end with fixed codes", flush=True)
 
     # ---- concurrency and cancel ----
-    held = [start(api, f"HOLD concurrency {n}") for n in range(3)]
-    ids = [r["id"] for r in held]
-    until(lambda: [statuses(api)[i] for i in ids] == ["running", "running", "queued"])
-    time.sleep(1)
-    assert [statuses(api)[i] for i in ids] == ["running", "running", "queued"]
-    cancelled = api(f"research/{ids[0]}/cancel", {})
-    assert cancelled["id"] == ids[0]
-    finish(api, held[0], "cancelled")
-    until(lambda: statuses(api)[ids[2]] == "running")
-    for run in held[1:]:
+    # All start while the computer has room for them.
+    held = [start(api, f"HOLD concurrency {n} " + "long " * 2000) for n in range(5)]
+    until(lambda: {statuses(api)[r["id"]] for r in held} == {"running"})
+    for run in held:
         api(f"research/{run['id']}/cancel", {})
         assert finish(api, run, "cancelled")["message"] == "Research cancelled."
-    api(f"research/{ids[0]}/cancel", {}, status=409)
-    queued = [start(api, f"HOLD queue {n}") for n in range(3)]
-    until(lambda: statuses(api)[queued[2]["id"]] == "queued")
-    api(f"research/{queued[2]['id']}/cancel", {})
-    assert api(f"research/{queued[2]['id']}")["status"] == "cancelled"
-    for run in queued[:2]:
-        api(f"research/{run['id']}/cancel", {})
-        finish(api, run, "cancelled")
-    print("✓ Two runs per login at once, the rest queued; cancel stops running and queued runs", flush=True)
+    api(f"research/{held[0]['id']}/cancel", {}, status=409)
+    print("✓ Five long questions run at once while there is room; cancel stops each", flush=True)
 
     # ---- restart ----
     hold = start(api, "HOLD across a restart")

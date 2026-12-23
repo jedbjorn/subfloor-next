@@ -94,7 +94,7 @@ The new role gets the text you chose to send and its usual project context. This
 
 ## Review a spec or recover an edit
 
-In **Docs**, open a saved, active spec in a Team project. Choose **Review spec**, select the REV model and choose **Send**. This starts one private read-only Ask. REV considers whether DEV could implement the scope, which details matter and how to verify the result. The request uses the exact current text, up to 32 KiB of Markdown, and linked feature information where available. If another member changed the document, reopen the saved version first.
+In **Docs**, open a saved, active spec in a Team project. Choose **Review spec**, select the REV model and choose **Send**. This starts one private read-only Ask. REV considers whether DEV could implement the scope, which details matter and how to verify the result. The request uses the exact current text and linked feature information where available. If another member changed the document, reopen the saved version first.
 
 Use **History → My reviews** to inspect your last 50 requests for that document. Switch between the REV reply and the saved input. An earlier review stays tied to the earlier revision and becomes historical after an edit. You decide what to change and whether to ask again. No spec review is required to start work. Delivery review still judges the actual candidate and evidence.
 

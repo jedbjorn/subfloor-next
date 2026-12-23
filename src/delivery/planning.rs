@@ -97,15 +97,21 @@ impl Publication {
 pub(crate) const TYPICAL_REVIEW_ROUNDS: u8 = 4;
 
 impl Plan {
-    pub(crate) fn developer_guidance(&self, verify: &str) -> String {
+    pub(crate) fn developer_guidance(
+        &self,
+        verify: &str,
+        files: Option<&crate::full::Files>,
+    ) -> String {
+        let lean = |value| crate::full::lean(files, value);
         format!(
             "Host verification command: {}\nLive drive scenario: {}\nPLN spec: {}\n{}",
             json!(verify),
             json!(self.live_drive),
-            json!(self.spec()),
-            self.part
-                .as_ref()
-                .map_or_else(String::new, parallel::Part::guidance)
+            lean(json!({"spec":self.spec()}))["spec"],
+            self.part.as_ref().map_or_else(String::new, |part| format!(
+                "Sprint unit: {}\n",
+                lean(part.describe())
+            ))
         )
     }
     pub(super) fn spec(&self) -> Option<&str> {
@@ -186,7 +192,7 @@ Agreed requirements: {scope}
 Dev readiness: {setup}
 After planning: {work}
 While automatic repair is on, each REV request for changes repeats the round. There is no fixed number of rounds: a typical run takes about typical_review_rounds, so judge how many this scope needs. comparable_runs, if given, is the seconds earlier runs took from DEV through conclusion: private context for your own estimate.
-{units}Return one JSON object within 32 KiB. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
+{units}Return one JSON object. Copy the tree. Always fill reason; when feasible is false it gives the blocker and a useful next step. When you have the evidence, add estimate_minutes [low,high]: positive whole wall-clock MINUTES of AI agent execution after this plan, including plausible repair and conclusion, without queue waits, human schedules or manual deployment.
 {{"tree":"{tree}","feasible":true,"spec":"…","reason":"…"}}"#,
             guidance = concat!(
                 include_str!("planner.md"),
@@ -199,7 +205,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             bounds = bounds(job),
             base = initial.base,
             tree = initial.tree,
-            scope = self.scope().await?
+            scope = self.scope(job).await?
         );
         let role = Phase::Review {
             candidate: &initial,
@@ -213,7 +219,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         self.record(job, "plan", &result, route_reason.as_deref())
             .await?;
         runner::confirm_delivery(job, &initial).await?;
-        let mut decision=decode::<Feasibility>(&result.answer,32768)
+        let mut decision=decode::<Feasibility>(&result.answer)
             .filter(|f| f.tree==initial.tree && valid(&f.reason) && (!f.feasible || valid(&f.spec)) && !f.spec.contains('\0'))
             .context("PLN did not supply a valid feasibility decision for this checkout. No implementation started.")?;
         if decision.feasible {
@@ -278,7 +284,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
                 },
                 &format!(
                     "Review history: {}\nHost dev evidence: {}",
-                    json!(history),
+                    crate::full::lean(job.full.as_ref(), json!(history)),
                     self.evidence(job, candidate, round)
                 ),
             )
@@ -338,7 +344,7 @@ Agreed requirements: {scope}
                 communication = self.communication(&job.provider),
                 bounds = bounds(job),
                 tree = candidate.tree,
-                scope = self.scope().await?,
+                scope = self.scope(job).await?,
             ));
         }
         Ok(format!(
@@ -350,14 +356,14 @@ Agreed requirements: {scope}
 Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
-{card}Return one JSON object within 32 KiB for the exact tree.
+{card}Return one JSON object for the exact tree.
 {{"tree":"{tree}","summary":"…","docs":"…"{left}}}"#,
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),
             bounds = bounds(job),
             tree = candidate.tree,
-            scope = self.scope().await?,
+            scope = self.scope(job).await?,
         ))
     }
 
@@ -371,7 +377,7 @@ Write the operator narrative as plain text in summary, and the standalone Markdo
         route_reason: Option<String>,
         message: &str,
     ) -> Result<()> {
-        let narrative=decode::<Narrative>(answer,32768)
+        let narrative=decode::<Narrative>(answer)
             .filter(|n|n.tree==candidate.tree && valid(&n.summary) && (self.plan.agreed || valid(&n.docs)))
             .context("PLN did not supply a valid conclusion and documentation for the approved candidate. Nothing published.")?;
         self.finish(

@@ -29,3 +29,11 @@ CREATE TABLE allowed_commands (
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (project_id,login,command)
 );
+
+-- A research question and its background can be as long as they need.
+ALTER TABLE research_runs DROP CONSTRAINT research_runs_question_check,
+    DROP CONSTRAINT research_runs_context_check,
+    ADD CONSTRAINT research_runs_question_check CHECK (question<>'');
+
+-- A spec of any size can be reviewed.
+ALTER TABLE spec_reviews DROP CONSTRAINT spec_reviews_body_check;

@@ -14,7 +14,6 @@
 
   let { doc, reviews, close }: { doc: SavedDoc; reviews: () => void; close: () => void } = $props()
   const key = untrack(() => [ws.data!.user, ws.project!.id, 'spec-review', doc.id].join('/'))
-  const oversized = untrack(() => new TextEncoder().encode(doc.body).length > 32768)
   let selection = $state(initialSelection('REV'))
   let editing = $state(false)
   let busy = $state(false)
@@ -27,7 +26,6 @@
     if (ws.project!.mode === 'solo') return 'Spec review requires a Team project.'
     if (current?.revision !== doc.revision || current.retired || current.frozen || current.kind !== 'spec')
       return 'This spec changed or is unavailable. Reopen it.'
-    if (oversized) return 'This spec exceeds 32 KiB. Shorten or split it before review.'
     if (editing) return 'Apply or cancel the model edit before sending.'
     return models.resolve('REV', selection).issue
   })

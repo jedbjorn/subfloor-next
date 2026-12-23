@@ -241,10 +241,6 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         .as_str()
         .filter(|s| !s.trim().is_empty())
         .context("Claude Code completed without a final answer")?;
-    ensure!(
-        answer.len() <= 128 * 1024,
-        "Claude Code answer exceeds 128 KiB"
-    );
     let mut telemetry = Telemetry::default();
     telemetry.observe_claude(&event);
     Ok(Reply {

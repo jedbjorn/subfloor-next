@@ -281,7 +281,7 @@ async fn guide_lookups_share_the_limits_and_replies() {
         text(&bad),
         (true, crate::runner::documentation::ARGUMENTS.to_owned())
     );
-    for id in 4..7 {
+    for id in 4..12 {
         let reply = exchange(
             &mut daemon,
             &server,
@@ -290,11 +290,6 @@ async fn guide_lookups_share_the_limits_and_replies() {
         .await;
         assert!(!text(&reply).0, "{id}");
     }
-    let limited = exchange(&mut daemon, &server, call(7, "subfloor_docs", lookup)).await;
-    assert_eq!(
-        text(&limited),
-        (true, crate::runner::documentation::LIMITED.to_owned())
-    );
     // Research is not this job's: the run stops.
     let progress = Progress::quiet();
     let server2 = server.clone();

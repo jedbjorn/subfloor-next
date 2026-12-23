@@ -79,7 +79,9 @@ def run(h, url):
     # An Ask hands over files too, as many as it has. The project stays as it was.
     asked = h.wait_for(api(url + "/runs", {"kind": "ask", "prompt": "Hand me the totals as files"}), "complete")
     assert len(asked["outputs"]) == 30 and "Output warning" not in asked["progress"], asked["progress"]
-    assert not (Path(asked["worktree"]) / ".subfloor-outputs" / asked["id"]).exists()
+    home = next(p["path"] for p in api("state")["projects"] if p["id"] == project)
+    assert not asked["worktree"] and not (Path(home) / ".subfloor-outputs").exists()
+    assert not (h.state / "asides" / asked["id"]).exists()
     sql(f"DELETE FROM outputs WHERE run_id='{asked['id']}'")
 
     video = files["video"]

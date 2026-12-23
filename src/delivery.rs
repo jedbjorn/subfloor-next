@@ -718,7 +718,10 @@ impl Sprint<'_> {
         guidance
     }
 
-    async fn scope(&self) -> Result<String> {
+    /// What every role of this work is held to. A long spec, task or report
+    /// goes in short, with the place of the whole.
+    async fn scope(&self, job: &Job) -> Result<String> {
+        let lean = |value| crate::full::lean(job.full.as_ref(), value);
         let updates = self.updates().await?;
         let all: Vec<_> = updates.iter().map(|(body, _)| body).collect();
         let repair: Vec<_> = updates
@@ -729,9 +732,10 @@ impl Sprint<'_> {
         let mut scope = json!({"assignment": self.request, "accepted_updates_in_order": all,
             "repair_updates_in_order":repair,
             "linked_scope": self.scope,"project_decisions":self.plan.decisions,
-            "spec": self.plan.spec(),"units":self.plan.review_units()});
+            "spec": lean(json!({"spec":self.plan.spec()}))["spec"],
+            "units":lean(json!(self.plan.review_units()))});
         if let Some(part) = &self.plan.part {
-            scope["sprint_unit"] = part.describe();
+            scope["sprint_unit"] = lean(part.describe());
         }
         Ok(scope.to_string())
     }
@@ -975,7 +979,7 @@ Agreed requirements: {scope}
 Major findings: {findings}
 {checks}Host dev evidence: {evidence}
 "#,
-            scope = self.scope().await?,
+            scope = self.scope(job).await?,
             guidance = include_str!("delivery/developer.md"),
             communication = self.dev_communication(&job.provider),
             chat = jobs::CHAT,
@@ -988,11 +992,14 @@ Major findings: {findings}
                 ""
             },
             question = self.plan.question(),
-            findings = round
-                .assessment
-                .as_ref()
-                .context("Missing findings")?
-                .corrections(),
+            findings = crate::full::lean(
+                job.full.as_ref(),
+                round
+                    .assessment
+                    .as_ref()
+                    .context("Missing findings")?
+                    .corrections()
+            ),
             evidence = self.evidence(job, candidate, round)
         );
         // A repair resumed after a limit or a switch keeps its edits on disk.
@@ -1101,7 +1108,7 @@ fn valid(text: &str) -> bool {
     !text.trim().is_empty() && !text.contains('\0')
 }
 
-fn decode<T: serde::de::DeserializeOwned>(text: &str, limit: usize) -> Option<T> {
+fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
     let text = text.trim();
     let raw = if let Some(inner) = text
         .strip_prefix("```json")
@@ -1111,7 +1118,7 @@ fn decode<T: serde::de::DeserializeOwned>(text: &str, limit: usize) -> Option<T>
     } else {
         text
     };
-    if raw.len() > limit || !raw.starts_with('{') {
+    if !raw.starts_with('{') {
         return None;
     }
     serde_json::from_str(raw).ok()

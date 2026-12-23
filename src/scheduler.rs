@@ -198,6 +198,16 @@ pub(crate) fn job_starting() {
     starting(JOB_RESERVE_MB);
 }
 
+/// Whether one more research run may start, beside others when `running`.
+pub(crate) fn research_room(running: bool) -> bool {
+    room(running || !RUNNING.lock().expect("running turns").is_empty())
+}
+
+/// A research run starts now: set its memory aside until it shows.
+pub(crate) fn research_starting() {
+    starting(RESERVE_MB);
+}
+
 /// Wait until this host has room for one more helper beside its lead's turn.
 pub(crate) async fn helper_room() {
     while !room(true) {

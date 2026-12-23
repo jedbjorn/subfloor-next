@@ -137,7 +137,7 @@ Check what this project still needs before I can drive the checkout flow.
 
 All roles have access to the six product manuals shipped with their server build. A matching request supplies the relevant excerpt for that turn. The manual lookup itself uses no network access. Links to the product manual open the corresponding section of the public Subfloor Next documentation. This works from a shared server as well as a local installation, without a GitHub account. The app supplies only the manual destination, without project records or account information. Project **Docs** holds your own specs and records separately. Looking up instructions grants no new access.
 
-In new Codex sessions, in Claude Code and in OpenCode, the lead can also ask for a section during the turn. It can read up to six excerpts of 4 KiB each. OpenCode reaches the lookup and research through the key proxy below, with a separate token that works only for that run's tools. With an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
+In new Codex sessions, in Claude Code and in OpenCode, the lead can also ask for a section during the turn. Each excerpt has at most 4 KiB, and it can read as many as it needs. OpenCode reaches the lookup and research through the key proxy below, with a separate token that works only for that run's tools. With an older Codex chat, put the lookup in your message. **Continue** can reuse a previous section the server selected for your request. For a different procedure, name the new topic.
 
 From the Linux installation directory you can read the manual without signing in, starting the server, accessing the internet or spending model usage.
 
@@ -152,7 +152,7 @@ From the Linux installation directory you can read the manual without signing in
 
 Agents see the skills for their own role and load one when the task calls for it. Type `$skill-name` in a request to apply an available procedure yourself. For example, include `$make-presentation` in a Build and describe the audience and result. Open **Settings → Skills** to read the instructions. The completed turn lists which skills were included.
 
-Project admins can create a skill for everyone or selected members, and choose which roles it is for. Other roles are not offered it; naming it with `$` still works. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. The combined instructions have a 32 KiB limit.
+Project admins can create a skill for everyone or selected members, and choose which roles it is for. Other roles are not offered it; naming it with `$` still works. Choose **Manual** to invoke it by name, or choose **Ask**, **Build**, **Sprint** or **Every prompt** for an automatic trigger. Reserve automatic use for short instructions that matter on every matching turn. Skills up to 8 KiB, 32 KiB together, go to the agent whole. Of longer or further ones it gets the name and description, and opens what it needs.
 
 Built-in skills are read-only. Add a project procedure under its own name to cover local practice. Disable it when it stops being useful. A skill supplies instructions. The role and current permissions still determine what the host can do.
 
@@ -260,7 +260,7 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 
 Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
 
-PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
+PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. A long report reaches it in pages, the answer first. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
 
 ## Appearance and motion
 

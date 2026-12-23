@@ -9,6 +9,8 @@ use crate::{
     vault::{detect, scrub},
 };
 use anyhow::Result;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -39,7 +41,13 @@ pub struct Files {
     pub login: String,
     pub chat: Uuid,
     pub run: Uuid,
+    /// An Ask in the project's own folder, which finds them beside it.
+    pub aside: bool,
 }
+
+/// Where an Ask in the project's own folder has its output folder and its
+/// long texts: in its sandbox's own temporary folder, never in the project.
+pub(crate) const ASIDE: &str = "/tmp/.subfloor-outputs";
 
 fn root() -> Option<PathBuf> {
     crate::runner::state().map(|s| s.join("texts"))
@@ -83,17 +91,16 @@ pub(crate) fn size(bytes: u64) -> String {
     }
 }
 
-fn notice(name: Option<&str>, bytes: u64, cut: bool) -> String {
+fn notice(place: Option<&str>, bytes: u64, cut: bool) -> String {
     let lost = if cut {
         " The server had no room for more of it."
     } else {
         ""
     };
-    match name {
-        Some(name) => format!(
-            "[Shortened from {}.{lost} The whole text is in {}: search it or open the part you need.]",
+    match place {
+        Some(place) => format!(
+            "[Shortened from {}.{lost} The whole text is in {place}: search it or open the part you need.]",
             size(bytes),
-            path(name)
         ),
         None => format!("[Shortened from {}.{lost}]", size(bytes)),
     }
@@ -106,6 +113,7 @@ impl Files {
             login: login.into(),
             chat,
             run,
+            aside: false,
         }
     }
 
@@ -124,7 +132,12 @@ impl Files {
         let saved = keep(self.chat, &name, text)
             .inspect_err(|e| eprintln!("Could not keep a long text: {e}"))
             .is_ok();
-        ends(text, saved.then_some(name.as_str()), limit)
+        let place = if self.aside {
+            format!("{ASIDE}/{FOLDER}/{name}")
+        } else {
+            path(&name)
+        };
+        ends(text, saved.then_some(place.as_str()), limit)
     }
 
     /// Put the chat's kept texts into the folder a turn works in.
@@ -178,9 +191,35 @@ impl Files {
     }
 }
 
+/// Data for a prompt with each long text in it cut to its beginning and end
+/// and the place of the whole. Without `files` there is no such place.
+pub(crate) fn lean(files: Option<&Files>, mut value: Value) -> Value {
+    fn walk(files: Option<&Files>, what: &str, value: &mut Value) {
+        match value {
+            Value::String(text) if text.len() > WHOLE => {
+                *text = match files {
+                    // The same text keeps its name in every prompt.
+                    Some(files) => {
+                        let hash = Sha256::digest(text.as_bytes());
+                        let name =
+                            format!("{what}-{:02x}{:02x}{:02x}.md", hash[0], hash[1], hash[2]);
+                        files.short(&files.name(&name), text, WHOLE)
+                    }
+                    None => ends(text, None, WHOLE),
+                };
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| walk(files, what, v)),
+            Value::Object(fields) => fields.iter_mut().for_each(|(k, v)| walk(files, k, v)),
+            _ => {}
+        }
+    }
+    walk(files, "text", &mut value);
+    value
+}
+
 /// The beginning and the end of a text, with the notice between them.
-fn ends(text: &str, name: Option<&str>, limit: usize) -> String {
-    let notice = notice(name, text.len() as u64, false);
+fn ends(text: &str, place: Option<&str>, limit: usize) -> String {
+    let notice = notice(place, text.len() as u64, false);
     let room = limit.saturating_sub(notice.len() + 4);
     let head = text.floor_char_boundary(room * 2 / 3);
     let tail = text.ceil_char_boundary(text.len() - room / 3);
@@ -211,11 +250,18 @@ fn keep(chat: Uuid, name: &str, text: &str) -> io::Result<()> {
 pub(crate) async fn expire(app: &App) -> Result<()> {
     let Some(root) = root() else { return Ok(()) };
     let busy: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT DISTINCT conversation_id FROM runs WHERE status IN ('queued','running')",
+        "SELECT DISTINCT conversation_id FROM runs
+         WHERE status IN ('queued','running') AND conversation_id IS NOT NULL",
     )
     .fetch_all(&app.db)
     .await?;
     tokio::task::spawn_blocking(move || sweep(&root, &busy)).await?;
+    // Left behind by an Ask that was cut off.
+    let active: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM runs WHERE status IN ('queued','running')")
+            .fetch_all(&app.db)
+            .await?;
+    crate::outputs::sweep_aside(&active).await;
     Ok(())
 }
 
@@ -447,7 +493,7 @@ impl Log {
         if bytes <= limit as u64 {
             return Ok(text);
         }
-        let notice = notice(self.name.as_deref(), bytes, self.cut);
+        let notice = notice(self.name.as_deref().map(path).as_deref(), bytes, self.cut);
         let room = limit.saturating_sub(notice.len() + 1);
         let start = text.ceil_char_boundary(text.len().saturating_sub(room));
         Ok(format!("{notice}\n{}", lines(&text[start..], true)))
@@ -497,7 +543,11 @@ impl Kept {
         if self.bytes <= limit as u64 && !self.cut {
             return self.end(limit);
         }
-        let notice = notice(self.name.as_deref(), self.bytes, self.cut);
+        let notice = notice(
+            self.name.as_deref().map(path).as_deref(),
+            self.bytes,
+            self.cut,
+        );
         let summary = match files {
             Some(files) => match self.excerpt() {
                 Ok(excerpt) => files.summary(what, excerpt).await,

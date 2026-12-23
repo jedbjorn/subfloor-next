@@ -13,6 +13,7 @@
 //! admin rule for decisions are the app's; each leaves a receipt on the turn
 //! (`run_record_writes`). A harness only carries the calls (`lead_tools`).
 mod read;
+pub(crate) use read::{cut, page};
 mod write;
 
 use crate::{

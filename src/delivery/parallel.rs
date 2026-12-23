@@ -33,14 +33,7 @@ impl Part {
         }
         unit
     }
-
-    pub(super) fn guidance(&self) -> String {
-        format!("Sprint unit: {}\n", self.describe())
-    }
 }
-
-/// The most of one earlier unit's own account a later unit is given.
-const RESULT: usize = 4096;
 
 impl Plan {
     /// Whether this sprint's units run side by side.
@@ -84,7 +77,7 @@ impl Plan {
             .filter(|u| u.state == State::Done)
             .collect();
         done.sort_by_key(|u| u.order);
-        let results = done.into_iter().map(|u| u.result(RESULT)).collect();
+        let results = done.into_iter().map(|u| u.result()).collect();
         let mut plan: Plan = serde_json::from_value(serde_json::to_value(self)?)?;
         plan.stage = "development".into();
         plan.parallel = false;

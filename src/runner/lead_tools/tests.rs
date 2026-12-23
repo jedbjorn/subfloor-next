@@ -149,16 +149,9 @@ fn guide_lookups_are_limited_and_never_replayed() {
         (bad.ok, bad.text.as_str()),
         (false, documentation::ARGUMENTS)
     );
-    // Refused calls count: the sixth is still answered, the seventh is not.
-    assert!(call(&query, true, false).unwrap().ok);
-    assert!(call(&query, true, false).unwrap().ok);
-    let over = call(&query, true, false).unwrap();
-    assert_eq!(
-        (over.ok, over.text.as_str()),
-        (false, documentation::LIMITED)
-    );
-    for _ in 8..=MAX_REQUESTS {
-        assert!(!call(&query, true, false).unwrap().ok);
+    // As many as the work needs; only a turn that never stops asking ends.
+    for _ in 5..=MAX_REQUESTS {
+        assert!(call(&query, true, false).unwrap().ok);
     }
     assert!(call(&query, true, false).is_err());
 }

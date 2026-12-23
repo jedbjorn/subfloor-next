@@ -122,11 +122,9 @@ def check(h, project, fresh):
     request(runs, launch(frozen), status=409)
     request(f"{docs}/{frozen}/history", status=404)
     request(docs, {**request(f"{docs}/{frozen}"), "frozen": False}, status=409)
-    oversize = add("Oversize", body + "x")
-    assert "32 KiB" in request(runs, launch(oversize), status=400)["error"]
     assert sql("SELECT count(*) FROM conversations") == "0"
     assert sql("SELECT count(*) FROM run_requests") == "0"
-    print("✓ Ineligible, oversized, foreign, modified and stale requests leave no chats or receipts", flush=True)
+    print("✓ Ineligible, foreign, modified and stale requests leave no chats or receipts", flush=True)
 
     request(url + "/presets", {"role": "REV", "workload": "medium", "provider": "codex",
                                 "model": "spec-review-test", "effort": "high"})
@@ -188,6 +186,13 @@ def check(h, project, fresh):
     assert request(detail) == {**pending, "status": "complete", "answered": True,
                                "body": body, "answer": result["answer"], "current_revision": 2}
     assert sql(f"SELECT count(*) FROM model_usage WHERE run_id='{rid}'") == "1"
+    # A longer one comes short, with the whole of it as a file beside.
+    longer = add("Longer", body + "The last requirement. " * 4000)
+    result = wait(request(runs, launch(longer, selection={"workload": "medium"})), "complete")
+    prompt = (Path(h.env["CODEX_HOME"]) / "review-input").read_text()
+    assert "[Shortened from " in prompt and "/tmp/.subfloor-outputs/full/" in prompt and body not in prompt, prompt[-3000:]
+    kept, = (h.state / "texts" / result["conversation_id"]).iterdir()
+    assert kept.read_text().rstrip().endswith("The last requirement.") and body in kept.read_text()
     print("✓ One fixture turn per receipt, one exact 32 KiB input with dependencies, isolated membership and cancellation", flush=True)
 
     # Ordinary REV words and follow-ups never acquire a saved association.

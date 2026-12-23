@@ -478,7 +478,6 @@ LEAD_URL = "http://127.0.0.1:4319/subfloor/mcp"
 LEAD_SERVER = {"type": "remote", "url": LEAD_URL, "headers": {"Authorization": "Bearer {env:SF_TOOLS_TOKEN}"},
                "codemode": False, "timeout": {"execution": 300000}}
 DUPLICATE = "Duplicate or simultaneous tool request refused."
-LIMITED = "Guide lookup limit reached for this turn."
 RESEARCH_LIMIT = "This turn already started 10 research runs. Use research_result to read them."
 BLOG_URL = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
 lead_ids = itertools.count(2)
@@ -591,7 +590,8 @@ def lead_tools(request, prompt, names):
         assert not lead_call("subfloor_docs", {"query": "é" * 200})[0]
         assert lead_call("subfloor_docs", {"query": "live drive"})[0]
         assert lead_call("subfloor_docs", {"query": "share a project"})[0]
-        assert lead_call("subfloor_docs", {"query": "jobs"}) == (False, LIMITED)
+        for _ in range(6):
+            assert lead_call("subfloor_docs", {"query": "jobs"})[0]
         return " Guide bounds held."
     if "TOOL_UNOFFERED" in request:
         # A tool no lead is offered (the research agent's web search): the

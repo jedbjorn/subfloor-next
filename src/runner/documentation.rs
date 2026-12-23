@@ -5,9 +5,7 @@ use super::Job;
 use serde_json::{Value, json};
 
 pub(crate) const NAME: &str = "subfloor_docs";
-pub(crate) const LIMIT: usize = 6;
 pub(crate) const ARGUMENTS: &str = "Pass only a short query string.";
-pub(crate) const LIMITED: &str = "Guide lookup limit reached for this turn.";
 
 pub(crate) fn enabled(job: &Job) -> bool {
     // Stream snapshots and text-only consultations never receive this tool.
@@ -18,9 +16,7 @@ pub(crate) fn enabled(job: &Job) -> bool {
 }
 
 pub(crate) fn description() -> String {
-    format!(
-        "Read Subfloor guides by topic or page#section. Cite the returned help link. Up to {LIMIT} calls per turn. No secrets."
-    )
+    "Read Subfloor guides by topic or page#section. Cite the returned help link. No secrets.".into()
 }
 
 pub(crate) fn schema() -> Value {

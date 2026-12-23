@@ -333,8 +333,32 @@ pub(crate) fn staging(tree: &FsPath, rid: Uuid) -> PathBuf {
     tree.join(".subfloor-outputs").join(rid.to_string())
 }
 
+/// Stands in for the checkout of an Ask that reads the project's own folder:
+/// nothing is ever put into that one.
+pub(crate) fn aside(rid: Uuid) -> Option<PathBuf> {
+    Some(crate::runner::state()?.join("asides").join(rid.to_string()))
+}
+
+/// Remove those no turn uses any more.
+pub(crate) async fn sweep_aside(active: &[Uuid]) {
+    let Some(root) = crate::runner::state().map(|s| s.join("asides")) else {
+        return;
+    };
+    let Ok(mut list) = fs::read_dir(root).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = list.next_entry().await {
+        if !active
+            .iter()
+            .any(|id| entry.file_name() == id.to_string().as_str())
+        {
+            let _ = fs::remove_dir_all(entry.path()).await;
+        }
+    }
+}
+
 /// That folder for an Ask, whose project files stay read-only: made here,
-/// and the only place in the checkout it can write. None when an earlier
+/// and the only place it can write. None when an earlier
 /// turn left something else in its place, such as a link out of the checkout.
 pub(crate) fn prepare(tree: &FsPath, rid: Uuid) -> Option<PathBuf> {
     let make = |parent: &std::fs::File, name: &str| {

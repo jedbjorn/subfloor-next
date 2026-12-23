@@ -317,9 +317,14 @@ impl Launch {
             .arg(cwd)
             .arg("/workspace");
         if let Some(folder) = process::handout(job) {
-            let inside =
-                Path::new("/workspace").join(folder.strip_prefix(job.worktree.canonicalize()?)?);
-            cmd.arg("--bind").arg(&folder).arg(inside);
+            if process::aside(job).is_some() {
+                let shelf = folder.parent().context("Missing output folder")?;
+                cmd.arg("--bind").arg(shelf).arg(crate::full::ASIDE);
+            } else {
+                let tree = job.worktree.canonicalize()?;
+                let inside = Path::new("/workspace").join(folder.strip_prefix(tree)?);
+                cmd.arg("--bind").arg(&folder).arg(inside);
+            }
         }
         // Otherwise hide both the repository administration tree and the
         // linked worktree's pointer file.

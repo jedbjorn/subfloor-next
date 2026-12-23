@@ -1,6 +1,7 @@
 //! All child processes share a cancellation boundary and a small environment.
 
 use anyhow::{Context, Result, ensure};
+use std::os::unix::fs::DirBuilderExt;
 use std::{
     collections::VecDeque,
     env,
@@ -190,7 +191,12 @@ pub(super) fn ask_view(
     }
     view.writable
         .extend(scratch.iter().map(|p| (*p).to_owned()));
-    view.writable.extend(handout(job));
+    if let Some(folder) = handout(job) {
+        match aside(job) {
+            Some(_) => view.aside = folder.parent().map(Path::to_owned),
+            None => view.writable.push(folder),
+        }
+    }
     if job.kind == "review" {
         view.writable.push(cwd.to_owned());
         view.fixed.extend(supplied(cwd)?);
@@ -198,10 +204,28 @@ pub(super) fn ask_view(
     Ok(Some(view))
 }
 
-/// The folder an Ask leaves files for the person in, once its checkout exists.
+/// The private folder that stands in for the checkout of an Ask in the
+/// project's own folder, before its chat has a worktree.
+pub(super) fn aside(job: &super::Job) -> Option<PathBuf> {
+    let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
+    if job.worktree.exists() {
+        return None;
+    }
+    let folder = crate::outputs::aside(files.run)?;
+    let made = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder);
+    made.ok().map(|()| folder)
+}
+
+/// The folder an Ask leaves files for the person in.
 pub(super) fn handout(job: &super::Job) -> Option<PathBuf> {
-    let inbox = job.inbox.as_ref().filter(|_| job.kind == "ask")?;
-    crate::outputs::prepare(&job.worktree, inbox.run)
+    let files = job.full.as_ref().filter(|_| job.kind == "ask")?;
+    match aside(job) {
+        Some(tree) => crate::outputs::prepare(&tree, files.run),
+        None => crate::outputs::prepare(&job.worktree, files.run),
+    }
 }
 
 /// What the host put in a review's folder to judge: all but its work copy.

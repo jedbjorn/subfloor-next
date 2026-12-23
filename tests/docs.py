@@ -254,7 +254,7 @@ def exercise(h, project, fresh):
     assert reviewer["answer"].endswith(" Guide: " + LIVE), reviewer["answer"]
     bounds = turn("DOCS_BOUNDS", role="DEV", selection=claude)
     assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
-    print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs: six per turn, "
+    print("✓ Claude ADM, REV and DEV leads look the manual up with subfloor_docs as often as they need, "
           "duplicates and bad queries refused", flush=True)
 
     # OpenCode leads call it over the key proxy's lead route.
@@ -265,4 +265,4 @@ def exercise(h, project, fresh):
     bounds = turn("DOCS_BOUNDS", role="DEV", selection=opencode.DEV)
     assert bounds["answer"].endswith(" Guide bounds held."), bounds["answer"]
     print("✓ OpenCode ADM and DEV leads look the manual up with subfloor_docs over the key proxy's lead "
-          "route: six per turn, duplicates and bad queries refused", flush=True)
+          "route: as often as they need, duplicates and bad queries refused", flush=True)

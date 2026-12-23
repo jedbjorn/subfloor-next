@@ -149,8 +149,6 @@ impl LeadTools {
             );
             let result = if !fresh || busy {
                 Err(REFUSED)
-            } else if self.docs_requests > documentation::LIMIT {
-                Err(documentation::LIMITED)
             } else {
                 documentation::lookup(&args)
             };

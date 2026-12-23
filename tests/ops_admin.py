@@ -49,7 +49,7 @@ if request in choices:
         while not release.exists():
             time.sleep(.025)
         release.unlink()
-    if request.startswith("Steer "):
+    if request.startswith("Steer ") and not later:
         correction = receive("turn/steer")
         reply(correction, turnId=turn)
     emit("item/completed", item={"type":"agentMessage","phase":"final_answer","text":answer})
@@ -61,6 +61,8 @@ ALTERNATE = r'''
 import re
 handle = re.findall(r'(?:"version":1,"turn":"|Setup turn handle: )([a-f0-9-]+)', prompt)[-1]
 answer = json.dumps(dict(version=1, turn=handle, operation={"action":"setup","target":"local"}))
+if "Done so far for this request (host receipts" in prompt:
+    answer = "Done."
 '''
 
 CONFIG = """# subfloor-dev dev-builder tailscale linux guest.example.ts.net install name=Builder
@@ -223,7 +225,8 @@ def exercise(h, project, fresh, root):
         return prompt
 
     def log():
-        return captured(h)
+        # The first step of each turn. After an operation ADM gets another.
+        return [i for i in captured(h) if "Done so far for this request (host receipts" not in i["prompt"]]
 
     def submit(prompt, **overrides):
         return dict({"role":"ADM", "kind":"ask", "prompt":prompt, "setup":True,
@@ -261,17 +264,6 @@ def exercise(h, project, fresh, root):
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
     assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
-    # ADM goes on from receipt to receipt in one message, until it answers.
-    steps = reply("Check Local, then set it up", [
-        {"action": "check", "target": "@Local"},
-        {"action": "setup", "target": "@Local", "verify": h.CHECK}, "Both are done."])
-    mark = len(log())
-    done = wait(api(runs, submit(steps, setup=False)), "complete")
-    inputs = log()[mark:]
-    assert done["setup"] and done["answer"].endswith("\n\nBoth are done."), done["answer"]
-    assert "Verification passed" in done["answer"] and environment(local)["verify"] == h.CHECK
-    assert len(inputs) == 3 and [i["resumed"] for i in inputs] == [False, True, True], len(inputs)
-    assert len({i["handle"] for i in inputs}) == 3 and "Verification passed" in inputs[-1]["prompt"]
     print("✓ Setup requires a current admin, ADM and a retry key. A question gets just its answer", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only
@@ -494,6 +486,17 @@ def exercise(h, project, fresh, root):
     assert (pairing.stat().st_ino, installed.stat().st_ino) == identity
     assert state(other)["verify"] == another["verify"] and state()["verify"] == remote["verify"]
     assert source.read_text() == original and (root / "untracked").exists()
+    # ADM goes on from receipt to receipt in one message, until it answers.
+    steps = reply("Check Builder, then set it up", [
+        {"action": "check", "target": "@Builder"}, another, "Both are done."])
+    mark = len(captured(h))
+    done = wait(cli("admin", other, steps, "--manage"), "complete", project=other)
+    inputs = captured(h)[mark:]
+    assert done["setup"] and done["answer"].endswith("\n\nBoth are done."), done["answer"]
+    assert "Verification passed" in done["answer"] and state(other)["machine_id"] == vm
+    assert [i["resumed"] for i in inputs] == [False, True, True], len(inputs)
+    assert len({i["handle"] for i in inputs}) == 3 and "Verification passed" in inputs[-1]["prompt"]
+    print("✓ One message carried ADM through two setup operations to its answer", flush=True)
     print("✓ Failed switch preserved dev. A second project reused the same trusted runner without pairing", flush=True)
     post_export(h, other)
     import admin_diagnosis

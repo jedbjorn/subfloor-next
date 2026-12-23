@@ -653,8 +653,8 @@ impl Answer {
                     self.message = Some(id.to_owned());
                 }
                 ensure!(
-                    self.text.len() + text.len() <= 128 * 1024,
-                    "OpenCode answer exceeds 128 KiB"
+                    self.text.len() + text.len() <= crate::scheduler::memory::room(),
+                    "OpenCode's answer is larger than the free memory allows"
                 );
                 self.text.push_str(text);
                 progress.message(&self.text);

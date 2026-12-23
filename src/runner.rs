@@ -583,8 +583,10 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     // The peak resident memory of this turn's processes tunes the scheduler.
     let peak = crate::scheduler::memory::Peak::watch(cwd);
+    let aside = process::aside(job);
+    let place = aside.as_deref().unwrap_or(cwd);
     if let Some(full) = &job.full {
-        full.show(cwd).await;
+        full.show(place).await;
     }
     let reply = match job.provider.as_str() {
         "claude" => claude::invoke(job, cwd, progress).await,
@@ -593,7 +595,7 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
         _ => bail!("Unknown provider"),
     };
     if let Some(full) = &job.full {
-        full.hide(cwd).await;
+        full.hide(place).await;
     }
     let mut reply = reply?;
     reply.telemetry.peak_rss(peak.kb());

@@ -854,7 +854,6 @@ async fn listen(
                         progress.message(item["text"].as_str().unwrap_or_default());
                     } else if item["phase"].is_null() || item["phase"] == "final_answer" {
                         let text = item["text"].as_str().unwrap_or_default();
-                        ensure!(text.len() <= 128 * 1024, "Codex response exceeds 128 KiB");
                         answer = text.to_string();
                     }
                 }
