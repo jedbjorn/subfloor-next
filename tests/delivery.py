@@ -596,7 +596,7 @@ def exercise_roles(h, project):
     refresh(90)
     held=wait(turn,"blocked")
     first,=held["delivery"]["rounds"]
-    assert "Both providers" in held["progress"] and usage(held)=="lead"
+    assert held["progress"].startswith("Every model of this preset") and usage(held)=="lead",held["progress"]
     assert not first["reviewer"] and not first.get("verdict") and first["check"]=="passed"
     assert held["diff"] and first["verification"] and first["drive"]["passed"]
     image,=first["drive"]["proofs"]

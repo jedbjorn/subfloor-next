@@ -410,7 +410,9 @@ def routing(url,pid):
     fallback={"provider":"claude","model":"sonnet","effort":"high","allow_unknown":False}
     setting={"role":"DEV","workload":"medium",**primary,"fallback":fallback}
     meter=Path(env["CODEX_HOME"])/"simulated-percent"
-    request(endpoint,{**setting,"fallback":primary},status=400)
+    # A fallback may be another model of the same provider.
+    request(endpoint,{**setting,"fallback":{**primary,"model":"smaller","allow_unknown":False}})
+    request(endpoint,{**setting,"fallback":{**fallback,"standard":True}},status=400)
     request(endpoint,{**setting,"fallback":{**fallback,"model":"--command"}},status=400)
     request(endpoint,setting)
     for who in (None,USER):
@@ -439,14 +441,14 @@ def routing(url,pid):
     request(endpoint,setting)
     request(url+"/runs",{"kind":"ask","prompt":"stale","selection":{"workload":"medium","expected":primary}},status=409)
     auto=ask("report usage",expected_fallback=fallback)
-    assert auto["provider"]=="claude" and auto["model"]=="sonnet" and "unknown usage" in auto["route_reason"]
+    assert auto["provider"]=="claude" and auto["model"]=="sonnet" and "the next fallback" in auto["route_reason"]
     assert not auto["model_override"] and auto["lead_policy"]["primary"]==primary
     saved=request("models")["cache"]["data"]["windows"]
     assert any(w["provider"]=="claude" and w["used"]==22 for w in saved),saved
     assert all(w["provider"]=="codex" for w in request("models",remote=USER)["cache"]["data"]["windows"])
     switched=ask("repeat context",first)
     assert switched["context_stats"]["switched"] and switched["provider"]=="claude"
-    assert "Model switch from codex" in switched["answer"] and "using your fallback" in switched["route_reason"].lower()
+    assert "Model switch from codex" in switched["answer"] and "the next fallback" in switched["route_reason"]
     same=ask("require resume",switched)
     assert same["context_stats"]["resumed"]
     meter.write_text("20")
@@ -457,7 +459,7 @@ def routing(url,pid):
     switched=ask("report usage, high usage",observed)
     assert switched["provider"]=="claude" and switched["route_reason"]
     held=ask("hold both",switched,expected="blocked")
-    assert "Both providers" in held["progress"]
+    assert held["progress"].startswith("Every model of this preset is at 90% usage"),held["progress"]
     manual=ask("force chosen model",provider="codex")
     assert manual["provider"]=="codex" and manual["model_override"] and not manual["lead_policy"]
     held=wait_for(request(url+"/runs",{"kind":"build","prompt":"needs job support",

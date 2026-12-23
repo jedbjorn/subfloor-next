@@ -15,7 +15,7 @@ A role without a saved preset runs on the first model in its row that you can us
 - Astra and Sol run on Codex, Fable, Opus and Sonnet on Claude Code, Kimi and DeepSeek on [OpenCode with your key](#configure-opencode).
 - Each name is the newest version your own lists offer, from Kimi K3.1 Pro and DeepSeek 4.1 Flash up. For Kimi and DeepSeek that is what your vault keys list. Several keys with the same version: Ollama Cloud first, then the maker, then OpenRouter. A free variant is never chosen, because it may train on what it is sent.
 - A model without the named effort takes its nearest one.
-- **Settings → Model presets** shows each role's model and what stands behind it. **Edit** saves your own choice, which always wins, with its own fallback alone. **Back to default** drops it. DevOps has the same under its model.
+- **Settings → Model presets** shows each role's model and what stands behind it. **Edit** saves your own choice, which always wins, with its own fallbacks alone. **Back to default** drops it. DevOps has the same under its model.
 - With nothing connected, a role says what to connect.
 - OpenCode is left out of the row for a checkout it [cannot open](#configure-opencode) and for background job follow-ups.
 
@@ -92,9 +92,9 @@ A project's own key of the same kind (**Settings → Tokens**) replaces the glob
 | Build and sprint | DEV edits files in the conversation checkout, in one or several work units. The host still runs the saved check. |
 | Review, planning, conclusion and read-only reports | A fresh session on the host's read-only copy of the candidate, with the shell and web of an Ask and [a writable copy for tests](#command-access). |
 | DevOps | No files, shell or web, as on the other harnesses. The host carries out the operation it picks. |
-| Not on OpenCode | Background job follow-ups require Codex. Mixed helpers and the maintenance lead require Codex or Claude Code. |
+| Not on OpenCode | Background job follow-ups require Codex. Mixed helpers require Codex or Claude Code. |
 | Effort | Pick one of the levels OpenCode reports for the model, or leave **Default effort**. A level belongs to its model, so another model starts from its own default. |
-| Usage | A saved OpenCode preset has no fallback. In a role's default models it takes its place in the row. The host records token counts where supplied. It has no provider quota reading for this route. |
+| Usage | An OpenCode model can be the first choice or a fallback, in a saved preset and in a role's default models. The host records token counts where supplied. It has no provider quota reading for this route. |
 
 OpenCode can ask for one or more choices during eligible Ask, DEV and repair work. A skip or timeout with OpenCode 2.6.3 stops the attempt and leaves the decision in **Check in**. Continue with an explicit follow-up. A question Subfloor cannot show safely, such as one asking for a password, is never displayed. That attempt also stops, with a note asking you to follow up in chat.
 
@@ -122,7 +122,7 @@ New work can use the refreshed choice. Queued work, active assignments, saved re
 
 ## Usage reserve
 
-When editing a preset, enable **Switch to [alternate provider] at 90% usage** (the server owner moves that percentage in steps of 5 in **Global settings → Server**) and choose its model and effort. Enable **Allow fallback with unknown usage** only if you want to proceed even when the alternate allowance is unavailable. The permission applies to new turns and authorizes sharing the chat's bounded history and project context with the alternate provider. Each provider needs a connected account under your login on this server.
+When editing a preset, choose **Add fallback** and pick a model and effort. Add as many as you like, from any provider, also the same one. They are tried in order when usage reaches 90% (the server owner moves that percentage in steps of 5 in **Global settings → Server**) or a limit hits. A model you pick by hand for a chat or a launch has no fallback. **Use a fallback when its usage is unknown** is on for a new list; turn it off to go on only with a current reading. A fallback gets the chat's bounded history and project context. Each provider needs a connected account under your login on this server.
 
 The host checks applicable reported quota windows at dispatch, including common provider windows and model-specific windows. It attempts a fresh Codex probe for presets using reserve routing. Readings less than five minutes old can establish available capacity. A window already at or above 90% is reserved until its reported reset, or for five minutes if it has no reset timestamp. Expired windows require fresh observations.
 

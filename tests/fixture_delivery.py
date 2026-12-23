@@ -81,10 +81,10 @@ def planner(prompt, tree, scope):
             result["estimate_minutes"]={"invalid":-1}
         return json.dumps(result)
     assert "\nAfter planning: " not in prompt
-    # A mini-sprint has no planning turn and no documents: its request is the spec.
+    # A mini-sprint has no planning turn: its request is the spec.
     mini = prompt.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.")
     if mini:
-        assert scope["spec"] is None and '"docs"' not in prompt.splitlines()[-1]
+        assert scope["spec"] is None
         scope = {**scope, "spec": SPEC}
     assert mini or prompt.startswith("Subfloor. Role PLN. Conclusion.") and scope["spec"] == SPEC
     assert "a + b" in Path("candidate/calculator.py").read_text()
@@ -108,7 +108,7 @@ def planner(prompt, tree, scope):
     assert has_card == (scope["linked_scope"] is not None and "Feature #" in scope["linked_scope"]), prompt.splitlines()[-1]
     card = {"left": "Subtraction, and a\nguide for both." if "PLN_LEFT" in request else ""} if has_card else {}
     return json.dumps({**card,"tree":tree,"summary":"The calculator now adds both inputs. REV checked the result against the saved arithmetic test. No release was performed.",
-                       **({} if mini else {"docs":DOCS})})
+                       "docs":DOCS})
 
 
 def bot_pr(prompt, tree):

@@ -76,11 +76,11 @@ def exercise(h, project, fresh):
     api(save, edit(other, medium=QUALITY), status=409)
     api("projects/" + fresh["id"] + "/delivery-defaults", settings, remote=h.USER, status=404)
     api(save, {**settings, "project": fresh["id"]}, status=409)
-    for invalid in [dict(DIRECT, repairs=1), dict(DIRECT, live_drive=True), dict(DRIVE, repairs=0),
+    for invalid in [dict(DIRECT, repairs=1), dict(DIRECT, live_drive=True),
                     dict(QUALITY, repairs=3),
                     dict(QUALITY, max_units=2), dict(QUALITY, helpers=["question"]), dict(DIRECT, helpers=["medium"])]:
         api(save, edit(initial, quick=invalid), status=400)
-    for invalid in [DIRECT, dict(SPRINT, repairs=0), dict(SPRINT, max_units=0), dict(SPRINT, max_units=11),
+    for invalid in [DIRECT, dict(SPRINT, max_units=0), dict(SPRINT, max_units=11),
                     dict(SPRINT, helpers=["big"])]:
         api(save, edit(initial, sprint=invalid), status=400)
     api(save, edit(initial, quick=dict(QUALITY, extra=True)), raw=True, status=422)
@@ -134,10 +134,6 @@ def exercise(h, project, fresh):
     assert "check" in api(runs, build(), status=400)["error"]
     assert b"check" in reject_cli("build", pid, "Fix it")
     configure(drive=drive.HTTP + """grep -F 'Calculator / Repaired' "$TMPDIR/page"\n""")
-    assert b"automatic repair" in reject_cli("run", pid, "build", "Conflicting request",
-                                              "--live-drive", "--repairs", "0")
-    assert "automatic repair" in api(runs, build(repairs=0, launch=preview("quick", override=True)),
-                                     status=400)["error"]
     api(runs, draft, status=409)
     api(runs, build(reviewer=route("quick")), status=409)
     assert sql("SELECT count(*) FROM run_requests") == sql("SELECT count(*) FROM runs") == "0"
@@ -165,6 +161,11 @@ def exercise(h, project, fresh):
     assert all("Private loopback" in r["drive"]["log"] for r in plan["rounds"])
     assert steps(result) == "lead,review,repair,recheck"
     assert any(r["id"] == saved["id"] for r in state()["mini_sprints"])
+    # The same Live drive without automatic repair: it reports and stops there.
+    only = wait(api(runs, build(prompt="Show Repaired in the live result. DRIVE_FIX", selection=newer, repairs=0,
+                                launch=preview("quick", override=True))), "blocked")
+    assert not only["delivery"]["rounds"][0]["drive"]["passed"] and only["delivery"]["repairs"] == 0
+    assert steps(only) == "lead,review", steps(only)
     configure(drive="echo Verified behavior")
     # The original chat can keep its lead across a default change. A new
     # workload, provider or intentionally direct exception stays local.
@@ -251,7 +252,7 @@ def exercise(h, project, fresh):
                                    from_run=source["id"]),
                     feature_id=feature, prompt="", selection=big, reviewer=big, planner=custom,
                     max_units=3, repairs=1, live_drive=True, **revisions())
-    for change in (dict(planner=None), dict(planner={**custom, "workload": "quick"}),
+    for change in (dict(planner=None),
                    dict(planner={**custom, "continue_from": source["id"]}), dict(reviewer=None),
                    dict(max_units=1), dict(live_drive=False), dict(wake_on_jobs=True)):
         api(runs, {**shortcut, **change}, status=400)
@@ -275,7 +276,7 @@ def exercise(h, project, fresh):
     assert preferences()["sprint"] == SPRINT
     api(save, edit(preferences(), sprint=dict(SPRINT, live_drive=False, repairs=0)))
     added = wait(cli("sprint", pid, "1", "--live-drive"), "verified")["delivery"]
-    assert added["repairs"] == 1 and added["rounds"][0]["drive"]["passed"]
+    assert added["repairs"] == 0 and added["rounds"][0]["drive"]["passed"]
     assert preferences()["sprint"]["repairs"] == 0
     reject_cli("sprint", pid, "/sprint #1 without live drive", "--live-drive")
     api(save, edit(preferences(), sprint=None))

@@ -100,7 +100,7 @@ def exercise(h, project, fresh):
             asked = prompt.index(REQUEST)
             assert prompt.index("Procedures for this turn within existing permissions:") < prompt.index(text) < asked
             # What changes from turn to turn comes after it.
-            for later in ("Launch form now: ", "Current project dev facts"):
+            for later in ("You can start: ", "Current project dev facts"):
                 assert later not in prompt or prompt.index(text) < prompt.index(later) < asked, (key, later)
             block = prompt[prompt.index(text) + len(text):asked]
             assert (FACTS in block) == bool(facts[key]), key
@@ -201,7 +201,7 @@ def exercise(h, project, fresh):
         say["opening"]: "What should it do? I read the calculator and its open flag on totals.",
         say["goal"]: f"Here is the spec.\n\n**Outcome.** {spec}\n\n**Check.** 2.005 + 1 shows 3.01.\n\nIs half up right?",
         say["agreed"]: "Agreed, half up.\n\n" + launch_form_ui.block(
-            kind="mini-sprint", request=spec, criteria="2.005 + 1 shows 3.01.", presets={"DEV": "medium"}),
+            kind="mini-sprint", request=spec, criteria="2.005 + 1 shows 3.01.", presets={"DEV": "medium"}, go="Go"),
         say["after"]: "It rounds to cents, and REV passed it.",
     }))
     data = {"project": pid, "solo": solo, "feature": totals, "say": say, "spec": spec, "user": h.USER, "path": project["path"]}
@@ -218,4 +218,4 @@ def exercise(h, project, fresh):
     asks = [r["prompt"] for r in rows if r["prompt"].endswith((say["opening"], say["goal"], say["agreed"], say["after"]))]
     assert len(asks) == 4 and [p.count(text) for p in asks] == [1, 0, 0, 0], [p.count(text) for p in asks]
     assert not any(text in r["prompt"] for r in rows if r["prompt"] not in asks)
-    print("✓ The browser took a mini-sprint from its card to work the person confirmed; its task ended there", flush=True)
+    print("✓ The browser took a mini-sprint from its card to work the person said go to; its task ended there", flush=True)

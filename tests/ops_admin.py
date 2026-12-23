@@ -13,6 +13,8 @@ import opencode
 CODEX = r'''
 answers = Path(os.environ["CODEX_HOME"]) / "ops-answers.json"
 choices = json.loads(answers.read_text()) if answers.exists() else {}
+# What PLN manages follows its request.
+request = request.split("\nActive work. You manage ")[0].rstrip("\n")
 if request in choices:
     assert readonly
     response = choices[request]

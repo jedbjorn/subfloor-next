@@ -94,7 +94,7 @@ def exercise(h, project, fresh):
                            "fallback": {"provider": "claude", "model": "sonnet", "effort": "high",
                                         "allow_unknown": False}})
     held = wait(ask("Verify the total", selection={"workload": "medium"}), "blocked")
-    assert held["reserve_held"] and "reached 90%" in held["progress"], held
+    assert held["reserve_held"] and "at 90% usage or more" in held["progress"], held
     over = f"runs/{held['id']}/over-reserve"
     # An agent's process has no owner token; another login does not own the chat.
     conn = http.client.HTTPConnection("127.0.0.1", h.port, timeout=5)

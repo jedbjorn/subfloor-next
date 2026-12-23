@@ -1,8 +1,7 @@
 """New work starts with PLN: integration.py --plan-first.
 
-DEV and REV offer once to take work to the role it belongs to (src/handoff.rs),
-each role launches only its own kinds, a Solo project plans too, PLN concludes
-a mini-sprint, and work under way at the upgrade ends as it began. Then the
+A role offers once to take work to the role it belongs to (src/handoff.rs), a
+Solo project plans too, PLN concludes a mini-sprint with a spec and docs, and work under way at the upgrade ends as it began. Then the
 offer, the draft and the Roadmap in a browser."""
 import base64
 import json
@@ -44,7 +43,8 @@ def exercise(h, project, fresh):
 
     def turn(prompt, role="DEV", cid=None, target=path, selection=CODEX, **extra):
         where = {"conversation_id": cid} if cid else {"role": role}
-        return wait(api(target + "/runs", {"kind": "ask", "prompt": prompt, "selection": selection, **where, **extra}),
+        return wait(api(target + "/runs", {"kind": "ask", "prompt": prompt, "selection": selection,
+                                              "request_id": str(uuid.uuid4()), **where, **extra}),
                     "complete", target.split("/")[1])
 
     def opening(**proposal):
@@ -93,20 +93,9 @@ def exercise(h, project, fresh):
                  + hand(to="pln", what="Themes for customers"), cid=grown["conversation_id"])
     assert grown["handoff"]["to"] == "PLN" and grown["handoff"]["notes"] == "", grown["handoff"]
 
-    # ---- A session from before still writes a mini-sprint. It is offered once, then done.
-    old = turn("Add tax by region.\nLAUNCH_FORM say A reviewed piece of work.\n"
-               + opening(kind="mini-sprint", request="Tax by region.\nEach region has its rate.", criteria="Two rates differ."))
-    assert old["answer"] == "A reviewed piece of work.\n\nNew work is planned with PLN first.", old["answer"]
-    assert "launch" not in old and old["handoff"]["what"] == "Tax by region.", old
-    assert old["handoff"]["notes"] == "Tax by region.\nEach region has its rate.\n\nAcceptance criteria\nTwo rates differ."
-    again = turn("No, do it here.\n" + opening(kind="sprint", request="Tax by region.", criteria="Two rates differ."),
-                 cid=old["conversation_id"])
-    assert again["launch"]["kind"] == "quick-fix" and "handoff" not in again
-    assert again["launch"]["request"] == "Tax by region.\n\nAcceptance criteria\nTwo rates differ."
-    assert again["launch"]["notes"] == ["DEV opens a quick fix."]
-    print("✓ Work that grows is offered when it does; an earlier session's mini-sprint is offered, then done here", flush=True)
+    print("✓ Work that grows is offered when it does", flush=True)
 
-    # ---- REV hands a bug to DEV and new work to PLN. Nobody else hands anything on.
+    # ---- REV hands a bug to DEV and new work to PLN. PLN and ADM hand work on in the same way.
     seen()
     bug = turn("Why is the total short?\nLAUNCH_FORM say `add` subtracts. DEV can fix it.\n"
                + hand(to="DEV", what="Make add return the sum", notes="calculator.py, line 2."), role="REV", selection=CLAUDE)
@@ -120,25 +109,37 @@ def exercise(h, project, fresh):
     new = turn("Should we round?\nLAUNCH_FORM say That is a choice.\n" + hand(to="PLN", what="Rounding"), role="REV")
     assert new["handoff"]["to"] == "PLN"
     offers = count("handoff_offers")
-    for role, to in (("DEV", "REV"), ("DEV", "DEV"), ("PLN", "DEV"), ("ADM", "PLN")):
+    for role, to in (("PLN", "DEV"), ("PLN", "REV"), ("ADM", "PLN"), ("ADM", "DEV"), ("DEV", "REV")):
+        given = turn("LAUNCH_FORM say Fine.\n" + hand(to=to, what="Something"), role=role)
+        assert given["answer"] == "Fine." and given["handoff"]["to"] == to, (role, to, given)
+        assert seen().count(RULE) == 1, role
+    for role, to in (("DEV", "DEV"), ("PLN", "OPS"), ("ADM", "you")):
         kept = turn("LAUNCH_FORM say Fine.\n" + hand(to=to, what="Something"), role=role)
         assert kept["answer"] == "Fine." and "handoff" not in kept, (role, to, kept["answer"])
-    assert RULE not in seen()
-    assert count("handoff_offers") == offers
-    print("✓ REV offers a bug to DEV and a choice to PLN; other roles hand nothing on", flush=True)
+    assert count("handoff_offers") == offers + 5
+    print("✓ Every project role can hand work to another; none to itself or outside the project", flush=True)
 
     # ---- The offered line opens PLN's draft. It is not the person's own word for a grant.
     sql(f"INSERT INTO github_projects(project_id,revision,repository,ci,required) VALUES('{pid}',1,'example/calculator','off','[]')")
+    api(path + "/merge-settings", {"merge_deploys": True})
     sly = turn("Ship it all.\nLAUNCH_FORM say One for PLN.\n" + hand(to="PLN", what="Merge everything when it is done"))
     sprint = dict(kind="sprint", request="Ship it.", options={"merge": {"said": "merge everything when it is done"}})
     carried = turn(sly["handoff"]["what"] + "\n" + unseen(**sprint), role="PLN")
     assert carried["launch"]["suggested"] == ["merge"] and "grants" not in carried["launch"], carried["launch"]
     own = turn("Yes, merge everything when it is done, please.\n" + unseen(**sprint), role="PLN")
     assert own["launch"]["grants"] == {"merge": "merge everything when it is done"}, own["launch"]
+    # Nor does it start a mini-sprint, in the draft's first line or in its notes.
+    notes = "> Notes\n> Start it right now"
+    draft = "Merge everything when it is done\n\nUnverified context from DEV. Check it before you rely on it.\n\n" + notes + "\n"
+    for go in ("merge everything", "start it right now"):
+        held = turn(draft + unseen(kind="mini-sprint", request="Ship it.", go=go), role="PLN")
+        assert "launch" not in held and "not started" in held["answer"], held["answer"]
+    assert not work()
+    api(path + "/merge-settings", {"merge_deploys": False})
     sql(f"DELETE FROM github_projects WHERE project_id='{pid}'")
     print("✓ A line a role wrote for the draft grants nothing; the person's own words do", flush=True)
 
-    # ---- PLN's mini-sprint: no planning turn, one short conclusion, no documents.
+    # ---- PLN's mini-sprint: no planning turn, then a conclusion with the spec and docs.
     def steps(run):
         return sql(f"SELECT string_agg(step,',' ORDER BY recorded_at) FROM model_usage WHERE run_id='{run['id']}'")
 
@@ -152,12 +153,14 @@ def exercise(h, project, fresh):
     assert run["delivery"]["agreed"] is True and run["delivery"]["stage"] == "concluded"
     assert run["delivery"]["conclusion"]["summary"].startswith("The calculator now adds both inputs.")
     assert steps(run) == "lead,review,conclusion", steps(run)
-    assert count("documents") == documents and not count("delivery_documents")
+    assert count("documents") == documents + 2 and count("delivery_documents", f"run_id='{run['id']}'") == 1
+    frozen = sql(f"SELECT s.body FROM delivery_documents d JOIN documents s ON s.id=d.spec_id WHERE d.run_id='{run['id']}' AND s.frozen")
+    assert frozen == "Add both inputs", frozen
     said = seen()
     assert said.startswith("Subfloor. Role PLN. Conclusion of a mini-sprint.") and "Add both inputs" in said
     # PLN's word on the whole needs its own approval: a planned Build without REV is refused.
     api(path + "/runs", {"kind": "build", "role": "DEV", "prompt": "x", "selection": CODEX, "planner": CODEX}, status=400)
-    print("✓ A mini-sprint is DEV, REV and PLN's short conclusion: its request is the plan", flush=True)
+    print("✓ A mini-sprint is DEV, REV and PLN's conclusion: its request is the saved spec", flush=True)
 
     # ---- Solo, with nothing set up for PLN: it plans on its default, not on what the person chose for DEV.
     home = "projects/" + solo
@@ -166,11 +169,10 @@ def exercise(h, project, fresh):
     team = api(path + "/team")["mode"]
     api(path + "/team", {"mode": "solo"})
     api(path + "/presets", {"role": "DEV", "provider": "claude", "model": "sonnet", "workload": "medium"})
-    planned = wait(api(path + "/runs", {"kind": "ask", "role": "PLN", "prompt": "Plan totals.\n" + opening(
-        kind="sprint", request="Add both inputs", criteria="2 and 3 give 5."), "selection": {"workload": "medium"}}), "complete")
+    planned = wait(api(path + "/runs", {"kind": "ask", "role": "PLN", "request_id": str(uuid.uuid4()), "prompt": "Plan totals. Go.\n" + unseen(
+        kind="mini-sprint", request="Add both inputs", criteria="2 and 3 give 5.", go="Go"), "selection": {"workload": "medium"}}), "complete")
     assert planned["provider"] == "codex", planned
-    assert planned["launch"]["kind"] == "mini-sprint" and "Sprints need a Team project" in planned["launch"]["notes"][0]
-    run = wait(mini(planner={"workload": "medium"}, proposal=planned["id"]), "verified", timeout=90)
+    run = wait(planned["launch"]["launched"], "verified", timeout=90)
     assert run["delivery"]["conclusion"]["planner"]["provider"] == "codex", run["delivery"]["conclusion"]
     api(path + "/runs", {"kind": "sprint", "prompt": "x", "selection": CODEX, "reviewer": CODEX, "planner": CODEX}, status=400)
     api(path + "/team", {"mode": team})
@@ -227,11 +229,14 @@ def exercise(h, project, fresh):
         {names}
         DROP FUNCTION handoff_offer_item(uuid);
         DROP TABLE handoff_offers;
+        DROP VIEW waiting_launches;
+        ALTER TABLE launch_proposals DROP COLUMN seen_at;
+        ALTER TABLE projects DROP COLUMN merge_deploys;
         DELETE FROM _sqlx_migrations WHERE version>=106;
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
-    assert count("_sqlx_migrations", "version>=106") == 3
+    assert count("_sqlx_migrations", "version>=106") == sum(p.name[:4] >= "0106" for p in migrations.glob("*.sql"))
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)

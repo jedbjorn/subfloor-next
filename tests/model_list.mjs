@@ -97,13 +97,13 @@ export async function modelList(page, url, { project, claude }, shot) {
   await pickModel(page, 'owner-model')
   assert.deepEqual(await levels(), ['', 'low', 'medium', 'high'])
   await effort.selectOption('high')
-  await page.getByLabel('Switch to Claude Code at 90% usage').check()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   assert.deepEqual((await options(field('Fallback model'))).slice(0, 2), ['Claude Code default', 'Opus · opus'])
   await field('Fallback model').selectOption('haiku')
   assert.deepEqual(await field('Fallback effort').locator('option').evaluateAll(all => all.map(o => o.value)), ['', 'low'])
   await fits()
   await picture('model-list-codex-fallback')
-  await page.getByLabel('Switch to Claude Code at 90% usage').uncheck()
+  await page.getByRole('button', { name: 'Remove fallback' }).click()
   await save()
 
   // Refresh reads the CLI again. Signing out leaves a fixed hint.

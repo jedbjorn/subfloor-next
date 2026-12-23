@@ -258,8 +258,8 @@ Checks V11 V23 P09 P10
 
 1. Open **Chats → PLN → New chat** and choose **Mini-sprint**. Say what you want in a sentence, or just send.
 2. PLN asks what would change the result, drafts a short spec and goes through it with you.
-3. Once you agree, the launch form opens with that spec. Check it and start. Nothing runs before that.
-4. DEV builds it in a new chat, REV reviews it and PLN sums up the result.
+3. Once you agree, say **go**. It starts from that message, and the reply shows what started, on which models, with **Cancel**. Nothing runs before that.
+4. DEV builds it in a new chat, REV reviews it, and PLN sums up the result and saves the spec and docs.
 5. Try the other cards: PLN explores an idea, plans a follow-up or a big feature. REV investigates a problem and changes nothing. ADM adds a machine, sets up the project or looks after it.
 
 Choose a card again to take it back, or ignore the cards and write.
@@ -280,11 +280,11 @@ Checks W26 W24
 ## Let a role open the launch form
 
 1. In a chat, say what you want done. For example, tell DEV **the invoice total comes out one short, fix it**. Settle the details in a message or two.
-2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Mini-sprint** or **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
-3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **Merge approved units** and **YOLO** are on only if you asked for them in your own message; the form quotes your words.
+2. The role's reply opens the launch form over the chat, filled in: **Quick fix** from DEV, **Sprint** from PLN, the scope, who runs it and the options you discussed. One line says what will happen. Anything the server changed is listed under it.
+3. Check it and press **Enter**, or choose the Start button. Nothing runs before that. **YOLO** is on only if you asked for it in your own message; the form quotes your words. **Merge approved units** is on; untick it to merge the pull requests yourself.
 4. **Escape** keeps the proposal on the reply as a card with **Open**. A later proposal replaces it. A form does not open over a message you are typing; use **Open** on the card.
 
-DEV and ADM open a quick fix. PLN opens a mini-sprint, and a sprint in a Team project. REV opens nothing.
+A form from a Build or a turn you did not watch waits in **Check in**. A [mini-sprint](#start-a-role-on-a-task) has no form.
 
 Checks W24 W05 W17 Q05
 
@@ -552,7 +552,7 @@ Checks U07 W07 W08 W09 W10 Q05
 
 1. The **Status** gauge beside **Check in** shows your connection and usage. For Codex, start with **Status → Refresh Codex**. Open **Settings → Model presets → Suggested presets** and choose **Codex**, **Claude Code** or **Both · usage reserve**. Check the model IDs, then **Fill missing presets**. Existing choices marked **Kept** stay intact.
 2. To change one role, pick a workload in **Model presets** and choose **Edit** beside DEV, ADM, REV or PLN. Set the provider, model and effort, then **Save preset**. These choices belong to your login on this project.
-3. An optional fallback can switch a new turn when reported usage reaches the reserve, 90% unless the owner moves it. Past it, **Go over** lets one turn or launch continue. Check the age below each reading. **Unknown** keeps the primary and requires explicit permission for a fallback. The host can pause if neither provider is eligible.
+3. Optional fallbacks, tried in order, can switch a new turn when reported usage reaches the reserve, 90% unless the owner moves it. Past it, **Go over** lets one turn or launch continue. Check the age below each reading. **Unknown** keeps the primary. The preset says whether a fallback with unknown usage may run. The host can pause if neither provider is eligible.
 4. Open **Settings → General → Chat history** to inspect the last dispatch. Compatible sessions continue without an eight-turn reset. Long handoffs may shorten older exchanges, and long chats [compact](models.md#compact-a-long-chat) on their own. Saved chat history remains available. Open **Status** for recent usage by role and any provider switch.
 5. To try another lead in the current conversation, use the model name below the composer.
 
@@ -616,7 +616,7 @@ Checks M12 M13 R06
 1. The Linux operator installs the standalone OpenCode executable on the server, where the host finds it like Codex and Claude Code, then adds an AI provider key with its model IDs in **Global settings → Vault**. Use the instructions in the release’s `docs/models.md`. The key stays in the vault; OpenCode gets only a run token.
 2. Open **Settings → Connections → Refresh**. When OpenCode shows **Configured**, the server can read your settings. This step sends no model request.
 3. In **Settings → Model presets**, edit a role for the selected project and workload. Choose **OpenCode**, one of your models and **Save preset**. You can also switch the lead from a chat.
-4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. OpenCode has no quota reading or background job wake, and a saved OpenCode preset has no fallback. A running or paused sprint can also move a seat to OpenCode with **Switch model** or **Continue…**.
+4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. OpenCode has no quota reading or background job wake. A running or paused sprint can also move a seat to OpenCode with **Switch model** or **Continue…**.
 
 Checks M02 M06 M07 M14 W07
 

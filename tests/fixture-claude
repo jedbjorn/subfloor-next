@@ -1019,7 +1019,7 @@ answer += lead_extra + perm_note
 if "CHECK_IN_QUESTION" in request:
     import checkin
     answer = checkin.final(prompt, request, resumed, answer)
-if "LAUNCH_FORM" in request and readonly:
+if "LAUNCH_FORM" in request and (readonly or "Task type build." in prompt[:80]):
     sys.dont_write_bytecode = True
     import fixture_launch
     answer = fixture_launch.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"), resumed)

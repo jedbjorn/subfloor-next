@@ -106,15 +106,18 @@ export async function planFirst(page, url, data, shot) {
   assert.deepEqual(await primary(data.project, data.vague), ['Plan with PLN'])
   await looks('roadmap-no-spec')
   assert.deepEqual(await primary(data.solo, data.lone), ['Plan with PLN'])
+  // A mini-sprint has no form: a draft that says go, for the person to send.
   await button('Start mini-sprint').click()
-  await page.getByRole('dialog', { name: 'Start mini-sprint' }).waitFor()
-  await page.keyboard.press('Escape')
+  await page.waitForURL(u => u.searchParams.get('draft') === 'PLN')
+  assert.match(await composer.inputValue(), /^Start a mini-sprint for feature #1 as it is written\. Go\.$/)
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  await looks('mini-sprint-draft')
   await page.goto(url + '/?project=' + data.solo + '&tab=sprints')
   await button('Plan with PLN').waitFor()
-  await button('Start mini-sprint').waitFor()
+  assert.equal(await page.getByRole('button', { name: /^Start / }).count(), 0)
   await looks('sprints-solo')
 
-  // ---- A concluded mini-sprint reads as one, with PLN's words and no documents to open.
+  // ---- A concluded mini-sprint reads as one, with PLN's words, its spec and docs.
   await page.goto(url + '/?project=' + data.project + '&review=' + data.mini)
   const review = page.locator('.delivery-review')
   await review.getByText('Mini-sprint concluded').first().waitFor()

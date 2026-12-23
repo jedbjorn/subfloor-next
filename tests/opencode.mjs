@@ -159,8 +159,11 @@ async function presets() {
     await page.keyboard.press('Escape')
   }
   await button('Edit DEV preset').click()
-  await page.getByLabel(/Switch to Claude Code/).check()
+  await page.getByRole('button', { name: 'Add fallback' }).click()
   await provider.selectOption('opencode')
+  // OpenCode can have another provider behind it, and stand behind one.
+  assert.deepEqual(await dialog.getByLabel('Fallback provider').locator('option').allTextContents(), ['Codex', 'Claude Code', 'OpenCode'])
+  await button('Remove fallback').click()
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   assert.equal(await field('Reasoning effort').count(), 0)
   assert(await button('Save preset').isDisabled())

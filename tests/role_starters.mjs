@@ -19,7 +19,6 @@ export async function roleStarters(page, browser, url, data, shot) {
   const mode = name => page.getByRole('group', { name: 'Chat mode' }).getByRole('button', { name })
   const workload = page.getByLabel('Workload', { exact: true })
   const log = page.getByRole('log', { name: 'Conversation' })
-  const form = page.getByRole('dialog', { name: 'Start mini-sprint' })
   const state = async project => (await (await page.request.get(url + '/api/state?project=' + (project ?? data.project))).json())
   const launched = async () => { const s = await state(); return s.mini_sprints.length }
   const posts = []
@@ -118,27 +117,18 @@ export async function roleStarters(page, browser, url, data, shot) {
   assert.equal(posts[0].prompt, say.opening)
   assert.equal(posts[0].kind, 'ask')
 
-  // ---- The spec is settled in chat, then the form opens with it. Only Start launches.
+  // ---- The spec is settled in chat. The person's go starts it, there and then.
   await composer.fill(say.goal)
   await composer.press('Enter')
   await log.getByText('Is half up right?').waitFor({ timeout: 20000 })
   assert(!posts[1].starter && posts[1].conversation_id)
+  assert.equal(await launched(), 0)
   await composer.fill(say.agreed)
   await composer.press('Enter')
-  await form.waitFor({ timeout: 20000 })
-  assert.equal(await form.getByLabel('Scope').inputValue(), data.spec)
-  assert.equal(await form.getByLabel('Acceptance criteria').inputValue(), '2.005 + 1 shows 3.01.')
-  assert.equal(await launched(), 0)
-  await page.waitForTimeout(600)
-  await shot('mini-sprint-form')
-  await page.keyboard.press('Escape')
-  await form.waitFor({ state: 'hidden' })
-  assert.equal(await launched(), 0, 'a dismissed form starts nothing')
+  await page.getByRole('group', { name: 'Started from this reply' }).waitFor({ timeout: 20000 })
+  assert.equal(await page.locator('dialog[open]').count(), 0)
+  await shot('mini-sprint-started')
   assert.equal(posts.length, 3)
-  await page.getByRole('group', { name: 'Proposed launch' }).getByRole('button', { name: 'Open' }).click()
-  await form.getByRole('button', { name: 'Start mini-sprint' }).click()
-  await form.waitFor({ state: 'hidden' })
-  await page.getByRole('group', { name: 'Started from this reply' }).waitFor()
   assert.equal(await launched(), 1)
   const built = async () => (await state()).mini_sprints[0]
   assert.notEqual((await built()).conversation_id, new URL(page.url()).searchParams.get('conversation'), 'DEV builds in its own chat')
@@ -148,5 +138,5 @@ export async function roleStarters(page, browser, url, data, shot) {
   await composer.press('Enter')
   await log.getByText('It rounds to cents').waitFor({ timeout: 20000 })
   assert.equal(await launched(), 1)
-  console.log('✓ Card, talk, spec, form, Start: one reviewed mini-sprint, and nothing before the person started it')
+  console.log('✓ Card, talk, spec, go: one reviewed mini-sprint, and nothing before the person said so')
 }
