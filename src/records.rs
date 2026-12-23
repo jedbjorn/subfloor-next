@@ -2,7 +2,7 @@
 //! searches and reads streams, roadmap features, specs and docs (frozen and
 //! retired too), decisions in every status, flags, the shared records of
 //! concluded deliveries and the skills this turn may load.
-//! `update_project_record` opens, adds to and resolves flags, moves and adds
+//! `update_project_record` opens, files and closes flags, moves and adds
 //! features, saves documents and records decisions.
 //!
 //! Scope is the run's project under its owner's membership, checked on every
@@ -38,12 +38,20 @@ const DUPLICATE: &str = "Duplicate record request refused.";
 const UNAVAILABLE: &str = "Project records are unavailable now. Continue without them.";
 const SHORTENED: &str = "\n[Shortened to 16 KiB. Narrow the request or pass the next page.]";
 
+/// What every role knows about flags. Closing them is in PLN's own texts.
+macro_rules! flag_guidance {
+    () => {
+        "A flag is a problem that outlives this task. Fix what is small and in scope instead, and look for an open flag that already covers the rest. The title says in plain words what goes wrong, never a code; the stream is where it belongs; next is who has to act. "
+    };
+}
+
 /// Guidance where both tools are offered. One text for every kind of turn,
 /// so a chat keeps its native session across Ask, Build, sprint and
 /// reviewed work; a resumed turn gets no extra words. Every word is read on
 /// every new session.
 pub(crate) const GUIDANCE: &str = concat!(
-    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: a blocker is a flag, finished work moves its card. ",
+    "Project records: look up what you need with project_records instead of asking the person to paste it. Keep the project's records current with update_project_record: finished work moves its card. ",
+    flag_guidance!(),
     crate::decisions::decision_guidance!(),
     " In an Ask, change existing records only as the person asked; raise flags and submit decisions as you find them. In reviewed work the host records review findings and moves the card at the end.\n",
     crate::markdown_guidance!()
@@ -70,6 +78,8 @@ pub(crate) struct Grant {
     role: String,
     /// The feature the chat is working on, if any.
     feature: Option<Uuid>,
+    /// A step of reviewed work, which only reads.
+    step: bool,
 }
 
 impl Grant {
@@ -97,6 +107,7 @@ impl Grant {
             run,
             role: role.to_owned(),
             feature,
+            step: false,
         }
     }
 }
@@ -170,7 +181,7 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
             "number":{"type":"integer","description":"Read this item in full."},
             "name":{"type":"string","description":"Skill name, with kind skill."},
             "query":{"type":"string","description":"Words to search for, at most 256 bytes."},
-            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open or resolved for flags; current, frozen, retired, spec or doc for documents."},
+            "status":{"type":"string","description":"Filter: a roadmap status; active, later, proposed, superseded or obsolete for decisions; open, resolved, reported (fixed or duplicate, waiting for PLN) or unfiled (no stream) for flags; current, frozen, retired, spec or doc for documents."},
             "page":{"type":"integer","description":"Page of a list or a long text, from 1."}
         },"additionalProperties":false}),
     }];
@@ -178,18 +189,20 @@ pub(crate) fn specs(write: bool) -> Vec<Spec> {
         specs.push(Spec {
             name: WRITE,
             description:
-                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature, priority), add_to_flag (number, note, priority), resolve_flag (number, note on what cleared it), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
+                "Change this project's records with the authority of the person whose chat this is. Actions: open_flag (title, body, feature or stream, next, priority), add_to_flag (number; and what changes of note, title, feature, stream, next, priority), resolve_flag (number, note with the proof; duplicate_of for a duplicate; from a role other than PLN it reports the flag and PLN closes it), reopen_flag (number, note), move_feature (number, status), add_feature (title, status, stream, summary, criteria), edit_feature (number; and what changes of title, summary, criteria, stream, blockers), save_document (title, body, document_kind, feature; or number, revision and body to revise), record_decision (body with the decision and its reason, words, supersedes). feature defaults to this chat's feature. A decision is noted, waits for a tap or is kept as a hint, and the answer says which. Every change shows on this turn."
                     .into(),
             schema: json!({"type":"object","properties":{
-                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","move_feature","add_feature","edit_feature","save_document","record_decision"]},
+                "action":{"type":"string","enum":["open_flag","add_to_flag","resolve_flag","reopen_flag","move_feature","add_feature","edit_feature","save_document","record_decision"]},
                 "number":{"type":"integer","description":"The flag, feature or document to change."},
                 "title":{"type":"string"},
                 "body":{"type":"string","description":"Flag details, the whole document in Markdown, or the decision with its reason."},
-                "note":{"type":"string","description":"What to add to a flag, or what cleared it."},
+                "note":{"type":"string","description":"What to add to a flag, or the proof that it is settled."},
                 "priority":{"type":"string","enum":["high","medium","low"],"description":"How urgent a flag is; medium when left out."},
-                "feature":{"type":"integer","description":"Number of the feature a new flag or document concerns."},
+                "next":{"type":"string","enum":["person","agent","outside"],"description":"Who has to act on a flag: the person, an agent (when left out), or something outside this project."},
+                "duplicate_of":{"type":"integer","description":"Number of the flag that already covers this one."},
+                "feature":{"type":"integer","description":"Number of the feature a flag or document concerns."},
                 "status":{"type":"string","enum":STATUSES},
-                "stream":{"type":"integer","description":"Stream number of a feature; 0 for none."},
+                "stream":{"type":"integer","description":"Stream number of a feature or a flag; 0 for none. A flag on a feature is in that feature's stream."},
                 "blockers":{"type":"array","items":{"type":"integer"},"description":"Numbers of all features this one waits for. Replaces the list."},
                 "summary":{"type":"string"},
                 "criteria":{"type":"string","description":"Acceptance criteria."},
@@ -219,7 +232,10 @@ pub(crate) struct Turn {
 impl Turn {
     pub(crate) fn new(grant: &Grant, write: bool) -> Self {
         Self {
-            grant: grant.clone(),
+            grant: Grant {
+                step: !write,
+                ..grant.clone()
+            },
             write,
             state: Arc::default(),
         }

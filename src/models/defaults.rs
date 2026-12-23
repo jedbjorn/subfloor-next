@@ -26,6 +26,7 @@ enum Family {
     Sol,
     KimiPro,
     DeepSeekFlash,
+    Glm,
 }
 use Family::*;
 
@@ -38,9 +39,13 @@ const TABLE: [(&str, &str, &[Family]); 5] = [
     ("ADM", "high", &[Sol, Sonnet, DeepSeekFlash]),
 ];
 
-/// The oldest Kimi Pro and DeepSeek Flash these rows accept.
+/// The open-weight families an audit's attackers come from.
+const OPEN: [Family; 3] = [KimiPro, DeepSeekFlash, Glm];
+
+/// The oldest Kimi Pro, DeepSeek Flash and GLM these rows accept.
 const KIMI_PRO: (u32, u32) = (3, 1);
 const DEEPSEEK_FLASH: (u32, u32) = (4, 1);
+const GLM: (u32, u32) = (5, 0);
 /// An id that always means the newest release.
 const NEWEST: (u32, u32) = (u32::MAX, u32::MAX);
 
@@ -104,6 +109,15 @@ fn kimi_pro(name: &str) -> Option<(u32, u32)> {
     Some((number(major)?, number(minor)?))
 }
 
+/// The version in a GLM name (`glm-5.2`, with or without a tag). Its small
+/// and vision variants have more to their names.
+fn glm(name: &str) -> Option<(u32, u32)> {
+    let head = name.split_once(':').map_or(name, |(head, _)| head);
+    let version = head.strip_prefix("glm-")?;
+    let (major, minor) = version.split_once('.').unwrap_or((version, "0"));
+    Some((number(major)?, number(minor)?))
+}
+
 fn number(s: &str) -> Option<u32> {
     (1..=8).contains(&s.len()).then_some(())?;
     s.bytes().all(|b| b.is_ascii_digit()).then_some(())?;
@@ -127,6 +141,7 @@ fn version(family: Family, id: &str) -> Option<(u32, u32)> {
     let (found, floor) = match family {
         KimiPro => (kimi_pro(&full)?, KIMI_PRO),
         DeepSeekFlash => (crate::research::lead::flash_rank(&full)?, DEEPSEEK_FLASH),
+        Glm => (glm(&full)?, GLM),
         _ => return None,
     };
     (found >= floor).then_some(found)
@@ -174,7 +189,7 @@ impl Have {
                 })?;
                 lead("claude", offer, wanted)
             }
-            KimiPro | DeepSeekFlash => {
+            KimiPro | DeepSeekFlash | Glm => {
                 let mut offers: Vec<_> = self
                     .opencode
                     .iter()
@@ -280,9 +295,16 @@ fn rank(account: &accounts::Account) -> u8 {
         "ollama-cloud" => 0,
         "deepseek" => 1,
         _ if of("ollama.com") => 0,
-        _ if ["deepseek.com", "moonshot.ai", "moonshot.cn", "kimi.com"]
-            .iter()
-            .any(|d| of(d)) =>
+        _ if [
+            "deepseek.com",
+            "moonshot.ai",
+            "moonshot.cn",
+            "kimi.com",
+            "z.ai",
+            "bigmodel.cn",
+        ]
+        .iter()
+        .any(|d| of(d)) =>
         {
             1
         }
@@ -298,11 +320,7 @@ async fn keys(app: &App, login: &str) -> Vec<(u8, Offer)> {
     let Ok(accounts) = accounts::list(login, None).await else {
         return Vec::new();
     };
-    let wanted = |id: &String| {
-        [KimiPro, DeepSeekFlash]
-            .iter()
-            .any(|f| version(*f, id).is_some())
-    };
+    let wanted = |id: &String| OPEN.iter().any(|f| version(*f, id).is_some());
     let found: Vec<(u8, String)> = accounts
         .iter()
         .filter(|a| !a.refused)
@@ -388,6 +406,12 @@ pub(crate) async fn warm(app: &App, login: &str) {
 /// row is usable.
 pub(crate) async fn choice(app: &App, login: &str, role: &str) -> Option<(Lead, Option<Fallback>)> {
     policy(current(app, login).await.chain(role))
+}
+
+/// The open-weight models this person's keys serve, one of each family.
+pub(crate) async fn open_weight(app: &App, login: &str) -> Vec<Lead> {
+    let have = current(app, login).await;
+    OPEN.iter().filter_map(|f| have.find(*f, "high")).collect()
 }
 
 /// The same from the last reading, however old, so a page that is read often
@@ -551,6 +575,34 @@ mod tests {
                 (0, "ollama-cloud/deepseek-v4.1-flash"),
             ]),
         }
+    }
+
+    /// One of each open family, in the version its key lists newest. Small,
+    /// vision and free variants do not count.
+    #[test]
+    fn attackers_come_from_open_families() {
+        let have = Have {
+            opencode: keys(&[
+                (0, "ollama-cloud/glm-5.2:cloud"),
+                (2, "openrouter/z-ai/glm-5.1"),
+                (2, "openrouter/z-ai/glm-5.2:free"),
+                (0, "ollama-cloud/glm-5.3-air"),
+                (0, "ollama-cloud/glm-4.6"),
+                (0, "ollama-cloud/deepseek-v4.1-flash"),
+            ]),
+            ..everything()
+        };
+        let found: Vec<_> = OPEN
+            .iter()
+            .filter_map(|f| have.find(*f, "high")?.model)
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "ollama-cloud/deepseek-v4.1-flash",
+                "ollama-cloud/glm-5.2:cloud"
+            ]
+        );
     }
 
     fn models(have: &Have, role: &str) -> Vec<String> {

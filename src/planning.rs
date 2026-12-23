@@ -556,7 +556,11 @@ pub(crate) async fn save_document_in(tx: &mut Tx<'_>, pid: Uuid, d: Document) ->
     };
     Ok(Saved::Changed(id))
 }
-#[derive(Deserialize)]
+/// A field that can be left out (as it is) or sent as null (none).
+fn sent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Uuid>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+#[derive(Deserialize, Default)]
 pub(crate) struct Flag {
     pub id: Option<Uuid>,
     pub revision: Option<i32>,
@@ -568,6 +572,16 @@ pub(crate) struct Flag {
     pub resolved: bool,
     /// high, medium or low. Left out: as it is, medium for a new flag.
     pub priority: Option<String>,
+    /// Its own stream, which counts while its feature has none.
+    #[serde(default, deserialize_with = "sent")]
+    pub stream_id: Option<Option<Uuid>>,
+    /// Who is next: you, agent or outside. Left out: as it is, agent for a
+    /// new flag.
+    pub next_up: Option<String>,
+    /// What a role says became of it: fixed or duplicate. Agents only; it
+    /// goes when the flag closes or opens again.
+    #[serde(skip)]
+    pub reported: Option<Option<&'static str>>,
 }
 pub(crate) const FLAG_RECEIPT: &str =
     "SELECT jsonb_build_object('id',f.id,'number',n.number,'title',f.title)
@@ -585,6 +599,13 @@ async fn save_flag(
 /// Every check of a flag save, inside the caller's `editing` lock.
 pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uuid> {
     check_feature(tx, pid, f.feature_id).await?;
+    if let Some(Some(stream)) = f.stream_id {
+        sqlx::query("SELECT id FROM streams WHERE project_id=$1 AND id=$2")
+            .bind(pid)
+            .bind(stream)
+            .fetch_one(&mut **tx)
+            .await?;
+    }
     validate("This flag", &f.body, 16384)?;
     if !matches!(
         f.priority.as_deref(),
@@ -592,14 +613,27 @@ pub(crate) async fn save_flag_in(tx: &mut Tx<'_>, pid: Uuid, f: Flag) -> Api<Uui
     ) {
         return Err(bad("A flag's priority is high, medium or low."));
     }
+    if !matches!(
+        f.next_up.as_deref(),
+        None | Some("you" | "agent" | "outside")
+    ) {
+        return Err(bad("Next on a flag is you, agent or outside."));
+    }
     let id=current(sqlx::query_scalar(if f.id.is_some(){
-        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,priority=coalesce($8,priority),updated_at=now(),revision=revision+1
+        "UPDATE flags SET feature_id=$1,title=$2,body=$3,resolved=$4,priority=coalesce($8,priority),
+            stream_id=CASE WHEN $9 THEN $10 ELSE stream_id END,next_up=coalesce($11,next_up),
+            reported=CASE WHEN resolved<>$4 THEN NULL WHEN $12 THEN $13 ELSE reported END,
+            updated_at=now(),revision=revision+1
          WHERE project_id=$5 AND id=$6 AND revision=$7 RETURNING id"
     }else{
-        "INSERT INTO flags(feature_id,title,body,resolved,project_id,priority)
-         SELECT $1,$2,$3,$4,$5,coalesce($8,'medium') WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
+        "INSERT INTO flags(feature_id,title,body,resolved,project_id,priority,stream_id,next_up,reported)
+         SELECT $1,$2,$3,$4,$5,coalesce($8,'medium'),CASE WHEN $9 THEN $10 END,coalesce($11,'agent'),CASE WHEN $12 THEN $13 END
+         WHERE $6::uuid IS NULL AND $7::int IS NULL RETURNING id"
     }).bind(f.feature_id).bind(text(&f.title,240)?).bind(f.body).bind(f.resolved)
-        .bind(pid).bind(f.id).bind(f.revision).bind(f.priority).fetch_optional(&mut **tx).await?)?;
+        .bind(pid).bind(f.id).bind(f.revision).bind(f.priority)
+        .bind(f.stream_id.is_some()).bind(f.stream_id.flatten()).bind(f.next_up)
+        .bind(f.reported.is_some()).bind(f.reported.flatten())
+        .fetch_optional(&mut **tx).await?)?;
     Ok(id)
 }
 
@@ -627,9 +661,7 @@ pub async fn snapshot(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, include_specs: bool)
         stream.as_deref().unwrap_or("Unassigned")
     );
     let related = sqlx::query_scalar::<_, String>(
-        "SELECT 'Open flag: #'||n.number||' · '||t.title AS label FROM flags t
-        JOIN flag_numbers n ON n.flag_id=t.id WHERE t.project_id=$2 AND feature_id=$1 AND NOT resolved
-        UNION ALL SELECT 'Dependency ('||f.status||'): #'||n.number||' · '||f.title FROM features f
+        "SELECT 'Dependency ('||f.status||'): #'||n.number||' · '||f.title AS label FROM features f
         JOIN feature_numbers n ON n.project_id=f.project_id AND n.feature_id=f.id
         JOIN feature_blockers b ON b.blocker_id=f.id WHERE b.feature_id=$1 AND f.project_id=$2
         ORDER BY label LIMIT 20",
@@ -641,6 +673,7 @@ pub async fn snapshot(tx: &mut Tx<'_>, pid: Uuid, id: Uuid, include_specs: bool)
     for note in related {
         result.push_str(&format!("{note}\n"));
     }
+    result.push_str(&crate::flags::on_feature(tx, pid, id).await?);
     if !include_specs {
         return Ok(format!("{links}\n{result}"));
     }

@@ -187,8 +187,10 @@ async fn fingerprint(
             "CASE WHEN stream_id IS NULL AND NOT later AND later_changed IS NULL
                 THEN to_jsonb(t)-ARRAY['stream_id','later','later_changed'] ELSE to_jsonb(t) END"
         } else if t.name == "flags" {
-            // The same for a flag of ordinary priority.
-            "CASE WHEN priority='medium' THEN to_jsonb(t)-'priority' ELSE to_jsonb(t) END"
+            // The same for a flag of ordinary priority, and for one nobody filed.
+            "to_jsonb(t)-CASE WHEN priority='medium' THEN ARRAY['priority'] ELSE '{}' END
+                -CASE WHEN stream_id IS NULL AND next_up='agent' AND reported IS NULL
+                    THEN ARRAY['stream_id','next_up','reported'] ELSE '{}' END"
         } else if t.name == "project_skills" {
             // And for a skill for every role.
             "CASE WHEN roles='{}' THEN to_jsonb(t)-'roles' ELSE to_jsonb(t) END"

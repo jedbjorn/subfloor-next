@@ -62,6 +62,9 @@ struct Narrative {
     docs: String,
     #[serde(default)]
     left: Option<String>,
+    /// What PLN settles of the open flags it was shown (`flags`).
+    #[serde(default)]
+    flags: Vec<Value>,
 }
 pub(super) struct Publication {
     planner: Lead,
@@ -88,6 +91,7 @@ impl Publication {
             plan.spec().context("Missing approved spec")?
         };
         let ids = planner_records::conclude(tx, id, spec, &self.narrative.docs).await?;
+        flags::settle(tx, id, &self.narrative.flags).await?;
         Ok(Conclusion {
             planner: self.planner,
             route_reason: self.route_reason,
@@ -335,6 +339,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
         } else {
             ("", "")
         };
+        let (flags, settled) = flags::to_settle(self.app, self.id).await?;
         let of = if self.plan.agreed {
             " of a mini-sprint. Its size is small: keep the guide as short as the change"
         } else {
@@ -349,8 +354,8 @@ While automatic repair is on, each REV request for changes repeats the round. Th
 Write the operator narrative as plain text in summary, and the standalone Markdown guide in docs, beginning with a concise descriptive heading and covering behavior changed by accepted steering. The host freezes the governing spec alongside it.
 {unit_guidance}Agreed requirements: {scope}
 {evidence}
-{card}Return one JSON object for the exact tree.
-{{"tree":"{tree}","summary":"…","docs":"…"{left}}}"#,
+{card}{flags}Return one JSON object for the exact tree.
+{{"tree":"{tree}","summary":"…","docs":"…"{left}{settled}}}"#,
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(),

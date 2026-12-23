@@ -1186,6 +1186,8 @@ pub(crate) async fn enqueue(
             return Err(bad("Choose helpers for a Build or an Ask."));
         }
         crate::helpers::authorize(app, tx, id, login, rid, choices).await?;
+    } else if role == "REV" && t.kind == "ask" {
+        crate::helpers::attackers(app, tx, login, rid, prompt).await?;
     }
     if t.wake_on_jobs {
         sqlx::query("UPDATE runs SET wake_on_jobs=true WHERE id=$1")
