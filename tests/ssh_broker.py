@@ -22,7 +22,8 @@ MACHINES = {"Builder": ("builder.example.ts.net", "builder-ssh"),
             "Detour": ("detour.example.ts.net", "detour-ssh"),
             "Live site": ("live.example.ts.net", "live-ssh"),
             "Untagged": ("untagged.example.ts.net", "untagged-ssh"),
-            "Elsewhere": ("elsewhere.example.ts.net", "elsewhere-ssh")}
+            "Elsewhere": ("elsewhere.example.ts.net", "elsewhere-ssh"),
+            "Studio": ("studio.example.ts.net", "studio-ssh")}
 
 
 def install(h, home):
@@ -45,6 +46,7 @@ def install(h, home):
     (hosts / "aliases.json").write_text(json.dumps(
         {alias: "elsewhere.example.ts.net" if name == "Detour" else address
          for name, (address, alias) in MACHINES.items()}))
+    (hosts / "desktop.py").write_text((h.ROOT / "tests/fixture_desktop.py").read_text())
     script = hosts / "ssh"
     script.write_text((h.ROOT / "tests/ssh_broker_transport.py").read_text())
     script.chmod(0o700)
@@ -63,10 +65,10 @@ def check(h, project, fresh):
     builder = hosts / "builder-ssh"
     out = h.state.parent / "steps"
 
-    def register(target, name):
+    def register(target, name, platform="linux"):
         address, alias = MACHINES[name]
         return api(f"projects/{target}/environments", {"action": "register", "machine": {
-            "name": name, "kind": "tailscale", "address": address, "platform": "linux", "runner": alias}})["id"]
+            "name": name, "kind": "tailscale", "address": address, "platform": platform, "runner": alias}})["id"]
 
     def start(steps, selection=CLAUDE, **person):
         shutil.rmtree(out, ignore_errors=True)
@@ -122,7 +124,7 @@ def check(h, project, fresh):
                                                       **({"wait_seconds": pause} if pause else {})}, **extra}
     output = lambda **args: {"tool": "machine_output", "args": {"id": "$last", **args}}
 
-    ids = {name: register(pid, name) for name in MACHINES if name != "Elsewhere"}
+    ids = {name: register(pid, name) for name in MACHINES if name not in ("Elsewhere", "Studio")}
     register(other, "Elsewhere")
 
     # ---- A command runs on an allowed machine, on all three harnesses.
@@ -257,6 +259,61 @@ def check(h, project, fresh):
     assert all(p["direction"] == "command" for f in found for p in f["places"] if p["surface"] == "machine output")
     print("✓ A vault value in output is removed even where a page cuts it, is not kept with the command, and "
           "both it and an unknown key shape are exposure notices", flush=True)
+
+    # ---- A Windows machine's desktop.
+    studio = hosts / "studio-ssh"
+    desktop = lambda tool="", machine="studio", **args: {"tool": "windows_desktop", "args": {
+        "machine": machine, **({"tool": tool, "args": args} if tool else {})}}
+    register(pid, "Studio", "windows")
+    picture = " [picture of 900008 bytes]"
+    for selection in (CLAUDE, CODEX, OPENCODE):
+        (studio / "typed").unlink(missing_ok=True)
+        (studio / "attached").unlink(missing_ok=True)
+        turn, answers = go([desktop(), desktop("observe"), desktop("act", action="type", text="Ada"),
+                            desktop("observe", machine=""), desktop("act", action="fly"),
+                            desktop("observe", machine="Builder")], selection)
+        ok, manual = answers[0]
+        assert ok and all(f"\n\n{name}: " in manual for name in ("execute_script", "observe", "act", "wait")), manual
+        assert answers[1:] == [[True, "1 edit Name " + picture], [True, "done"], [True, "1 edit Name Ada" + picture],
+                               [False, "Unknown action"],
+                               [False, "Name a Windows machine. This project's machines: Studio (windows)."]], answers[1:]
+        # One connection served the turn, and what changed something is on record.
+        assert len((studio / "attached").read_text().split()) == 1
+        assert [(r[0], r[3], r[4]) for r in rows(turn)] == [
+            ("Studio", 'windows_desktop act {"action":"type","text":"Ada"}', "exited"),
+            ("Studio", 'windows_desktop act {"action":"fly"}', "exited")], rows(turn)
+        until = time.monotonic() + 10
+        pid_there = int((studio / "attached").read_text())
+        while Path(f"/proc/{pid_there}").exists() and time.monotonic() < until:
+            time.sleep(.1)
+        assert not Path(f"/proc/{pid_there}").exists(), "the desktop stayed connected after its turn"
+    print("✓ On all three harnesses a build sees a Windows desktop as text and pictures and types into it, over "
+          "one connection that ends with its turn", flush=True)
+
+    # A desktop that ends mid-call, one that is detached, and one nobody signed in to.
+    turn, answers = go([desktop("act", action="crash"), desktop("act", action="type", text=value),
+                        desktop("observe")])
+    assert answers[0] == [False, "The desktop of Studio did not answer. The connection closed. Look at it again "
+                                 "before you repeat an input."], answers[0]
+    assert answers[2][0] and "[redacted secret]" in answers[2][1] and value not in answers[2][1], answers[2]
+    assert [r[4] for r in rows(turn)] == ["lost", "exited"] and value not in json.dumps(rows(turn)), rows(turn)
+    turn = start([desktop("wait", until="settled")])
+    until = time.monotonic() + 30
+    while not (studio / "waiting").exists() and time.monotonic() < until:
+        time.sleep(.05)
+    env = next(e for e in api(url + "/environments")["environments"] if e["name"] == "Studio")
+    api(url + "/environments", {"action": "detach", "id": env["id"], "revision": env["settings_revision"]})
+    assert seen(1) == [[False, "Stopped: this run may no longer use Studio."]], seen(1)
+    wait(turn, "verified", timeout=60)
+    api(url + "/environments", {"action": "attach", "id": env["id"]})
+    (studio / ".signed-out").touch()
+    turn, answers = go([desktop("observe")])
+    assert answers == [[False, "Desktop control on Studio did not start. It said: Desktop startup failed on port "
+                               "8765: no one is signed in to the desktop"]], answers
+    env = next(e for e in api(url + "/environments")["environments"] if e["name"] == "Studio")
+    api(url + "/environments", {"action": "detach", "id": env["id"], "revision": env["settings_revision"]})
+    print("✓ A desktop that ends, is detached or has nobody signed in says so in one sentence, and a typed vault "
+          "value is neither shown nor kept", flush=True)
 
     # ---- A test box needs this run's lease; `test_box` takes one.
     box = api(f"projects/{pid}/environments", {"action": "register", "machine": {

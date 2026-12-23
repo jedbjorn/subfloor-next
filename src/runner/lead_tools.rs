@@ -152,10 +152,15 @@ impl LeadTools {
                 );
             }
             return Ok(Answer::Ready(match result {
-                Ok(text) => Reply { ok: true, text },
+                Ok(text) => Reply {
+                    ok: true,
+                    text,
+                    images: Vec::new(),
+                },
                 Err(text) => Reply {
                     ok: false,
                     text: text.to_owned(),
+                    images: Vec::new(),
                 },
             }));
         }
@@ -172,6 +177,7 @@ impl LeadTools {
                 Answer::Ready(Reply {
                     ok: false,
                     text: REFUSED.to_owned(),
+                    images: Vec::new(),
                 })
             } else {
                 progress.note(if name == records::WRITE {
@@ -190,6 +196,7 @@ impl LeadTools {
                 Answer::Ready(Reply {
                     ok: false,
                     text: REFUSED.to_owned(),
+                    images: Vec::new(),
                 })
             } else {
                 progress.note(&machines.line(name, &args));
@@ -204,6 +211,7 @@ impl LeadTools {
             return Ok(Answer::Ready(Reply {
                 ok: false,
                 text: REFUSED.to_owned(),
+                images: Vec::new(),
             }));
         };
         self.research_requests += 1;
@@ -218,6 +226,7 @@ impl LeadTools {
             Answer::Ready(Reply {
                 ok: false,
                 text: REFUSED.to_owned(),
+                images: Vec::new(),
             })
         } else {
             progress.note("Researching on the web");

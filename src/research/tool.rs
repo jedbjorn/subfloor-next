@@ -151,16 +151,23 @@ pub(crate) fn specs() -> [Spec; 2] {
 pub(crate) struct Reply {
     pub ok: bool,
     pub text: String,
+    /// PNG pictures that go with the text, in base64.
+    pub images: Vec<String>,
 }
 
 impl Reply {
     fn yes(text: String) -> Self {
-        Self { ok: true, text }
+        Self {
+            ok: true,
+            text,
+            images: Vec::new(),
+        }
     }
     fn no(text: &str) -> Self {
         Self {
             ok: false,
             text: text.to_owned(),
+            images: Vec::new(),
         }
     }
 }

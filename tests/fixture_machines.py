@@ -3,11 +3,26 @@ operator request carries `MACHINES {"steps": [...], "out": folder} END`; each
 step is a tool call, a local shell command or a file to leave or wait for.
 Every result goes to <out>/steps.json where the harness can write it, and
 into the final answer."""
+import base64
 import json
 from pathlib import Path
 import re
 import subprocess
 import time
+
+def told(content):
+    """A result's text, then how large each picture with it is."""
+    text = content[0]["text"]
+    for part in content[1:]:
+        if part["type"] == "inputImage":
+            head, data = part["imageUrl"].split(",", 1)
+            assert head == "data:image/png;base64", head
+        else:
+            assert part["type"] == "image" and part["mimeType"] == "image/png", part["type"]
+            data = part["data"]
+        text += f" [picture of {len(base64.b64decode(data, validate=True))} bytes]"
+    return text
+
 
 def lead(request, call, forge=None):
     """`call(tool, args, call_id)` returns (ok, text). `forge(tool, args)`

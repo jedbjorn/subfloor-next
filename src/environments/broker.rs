@@ -3,6 +3,7 @@
 //! checks both, connects and returns the output. `run_on_machine` runs a
 //! command, `machine_output` follows, reads or stops one, and `test_box`
 //! takes and gives back a test box where the turn has no `sc box`.
+//! `windows_desktop` sees and drives a Windows machine's desktop (`desktop`).
 //!
 //! Who: DEV and ADM editing work, the same rule as for test boxes. An Ask
 //! holds the project's files read-only, which a command elsewhere could get
@@ -38,6 +39,9 @@ use std::{
 };
 use tokio::sync::watch;
 use uuid::Uuid;
+
+mod desktop;
+pub(crate) use desktop::DESKTOP;
 
 pub(crate) const RUN: &str = "run_on_machine";
 pub(crate) const OUTPUT: &str = "machine_output";
@@ -81,6 +85,8 @@ pub(crate) struct Grant {
     names: Vec<String>,
     /// A test box is among them.
     boxes: bool,
+    /// A Windows machine is among them.
+    windows: bool,
 }
 
 /// A machine this run may use, now.
@@ -120,9 +126,11 @@ impl Grant {
             role: role.to_owned(),
             names: Vec::new(),
             boxes: false,
+            windows: false,
         };
         let machines = grant.machines().await?;
         grant.boxes = machines.iter().any(|m| m.test_box);
+        grant.windows = machines.iter().any(|m| m.machine.platform == "windows");
         grant.names = machines.into_iter().map(|m| m.name).collect();
         Ok((!grant.names.is_empty()).then_some(grant))
     }
@@ -130,10 +138,11 @@ impl Grant {
     /// For the session fingerprint: a native session keeps the tools it
     /// started with, so one from before these tools hands off once.
     pub(crate) fn marker(&self) -> &'static str {
-        if self.boxes {
-            "\nmachines, test box"
-        } else {
-            "\nmachines"
+        match (self.boxes, self.windows) {
+            (true, true) => "\nmachines, test box, desktop",
+            (true, false) => "\nmachines, test box",
+            (false, true) => "\nmachines, desktop",
+            (false, false) => "\nmachines",
         }
     }
 
@@ -258,7 +267,7 @@ pub(crate) struct Spec {
     pub schema: Value,
 }
 
-fn specs(boxes: bool) -> Vec<Spec> {
+fn specs(boxes: bool, windows: bool) -> Vec<Spec> {
     let mut specs = vec![
         Spec {
             name: RUN,
@@ -293,6 +302,17 @@ fn specs(boxes: bool) -> Vec<Spec> {
             },"required":["action"],"additionalProperties":false}),
         });
     }
+    if windows {
+        specs.push(Spec {
+            name: DESKTOP,
+            description: "See and use the desktop of this project's Windows machine: screenshots with numbered controls, clicks, typing, keys, waiting, and Python for the rest. Leave tool out once to read what each tool takes. observe first, then act on what it shows. One run holds a desktop at a time.",
+            schema: json!({"type":"object","properties":{
+                "machine":{"type":"string","description":"The machine's name. Not needed when there is one."},
+                "tool":{"type":"string","description":"observe, act, wait or execute_script."},
+                "args":{"type":"object","description":"That tool's own fields."}
+            },"additionalProperties":false}),
+        });
+    }
     specs
 }
 
@@ -325,6 +345,8 @@ struct State {
     /// The request key of a take still in the queue.
     taking: Option<Uuid>,
     beating: bool,
+    /// Open desktops by machine.
+    desktops: HashMap<Uuid, desktop::Session>,
 }
 
 /// The machine tools of one lead turn. Its commands end when it is dropped.
@@ -340,12 +362,14 @@ fn yes(text: impl Into<String>) -> Reply {
     Reply {
         ok: true,
         text: text.into(),
+        images: Vec::new(),
     }
 }
 fn no(text: impl Into<String>) -> Reply {
     Reply {
         ok: false,
         text: text.into(),
+        images: Vec::new(),
     }
 }
 
@@ -388,7 +412,7 @@ struct BoxArgs {
 
 /// Whether `tool` is one of these tools.
 fn named(tool: &str) -> bool {
-    matches!(tool, RUN | OUTPUT | BOX)
+    matches!(tool, RUN | OUTPUT | BOX | DESKTOP)
 }
 
 impl Turn {
@@ -402,11 +426,11 @@ impl Turn {
     }
 
     pub(crate) fn specs(&self) -> Vec<Spec> {
-        specs(self.boxes)
+        specs(self.boxes, self.grant.windows)
     }
 
     pub(crate) fn handles(&self, tool: &str) -> bool {
-        named(tool) && (self.boxes || tool != BOX)
+        named(tool) && (self.boxes || tool != BOX) && (self.grant.windows || tool != DESKTOP)
     }
 
     /// The line the chat shows for a call. Only a name the project has.
@@ -420,6 +444,8 @@ impl Turn {
         match (tool, known) {
             (RUN, Some(name)) => format!("Running a command on {name}"),
             (RUN, None) => "Looking up this project's machines".into(),
+            (DESKTOP, Some(name)) => format!("Using the desktop of {name}"),
+            (DESKTOP, None) => "Using a Windows desktop".into(),
             (OUTPUT, _) => "Reading a machine's output".into(),
             _ => "Using a test box".into(),
         }
@@ -447,6 +473,7 @@ impl Turn {
             let reply = match tool.as_str() {
                 RUN => run(&grant, &state, alive, args).await,
                 OUTPUT => output(&grant, &state, args).await,
+                DESKTOP => desktop::call(&grant, &state, args).await,
                 _ => test_box(&grant, &state, alive, args).await,
             };
             state
@@ -710,7 +737,11 @@ async fn answer(grant: &Grant, started: &Started, from: Option<u64>, wait: u64) 
     if window.dropped > 0 {
         text += &format!("\n[{} more bytes were not kept.]", window.dropped);
     }
-    Reply { ok, text }
+    Reply {
+        ok,
+        text,
+        images: Vec::new(),
+    }
 }
 
 async fn test_box(

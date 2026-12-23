@@ -26,5 +26,8 @@ if (home / ".silent").exists():
     sys.exit(255)
 assert len(command) == 1, command
 os.chdir(home)
+if command == ["dos-win-mcp attach"]:
+    os.execve(sys.executable, [sys.executable, "-I", "-B", str(HERE / "desktop.py")],
+              {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
 os.execve("/usr/bin/setsid", ["setsid", "--wait", "/bin/sh", "-c", command[0]],
           {"HOME": str(home), "USER": "dev", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"})

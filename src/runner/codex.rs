@@ -496,6 +496,17 @@ fn daemon_tools(tools: &LeadTools) -> Vec<Value> {
         .collect()
 }
 
+/// A lead tool's answer: its text, then its pictures.
+fn lead_reply(reply: &crate::research::tool::Reply) -> Value {
+    let mut value = tool_reply(reply.ok, &reply.text);
+    if let Some(items) = value["contentItems"].as_array_mut() {
+        items.extend(reply.images.iter().map(
+            |data| json!({"type":"inputImage","imageUrl":format!("data:image/png;base64,{data}")}),
+        ));
+    }
+    value
+}
+
 fn tool_reply(ok: bool, text: &str) -> Value {
     json!({"success":ok,"contentItems":[{"type":"inputText","text":text}]})
 }
@@ -706,14 +717,14 @@ async fn listen(
                 match daemon.call(tool, key, args, fresh, pending.is_some(), progress)? {
                     Answer::Ready(reply) => {
                         server
-                            .send(&json!({"id":id,"result":tool_reply(reply.ok, &reply.text)}))
+                            .send(&json!({"id":id,"result":lead_reply(&reply)}))
                             .await?;
                     }
                     Answer::Pending(call) => {
                         pending_id = id.clone();
                         pending = Some(Box::pin(async move {
                             let reply = call.await;
-                            tool_reply(reply.ok, &reply.text)
+                            lead_reply(&reply)
                         }));
                     }
                 }

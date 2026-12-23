@@ -467,7 +467,8 @@ def lead_call(tool, arguments, tool_use=None, ask=False, wait=True):
     if result["isError"]:
         part["is_error"] = True
     emit("user", message={"role": "user", "content": [part]}, parent_tool_use_id=None)
-    return not result["isError"], result["content"][0]["text"]
+    import fixture_machines
+    return not result["isError"], fixture_machines.told(result["content"])
 
 
 
@@ -613,9 +614,12 @@ key,prompt = receive_user()
 guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
 MACHINES = ["run_on_machine", "machine_output", "test_box"]
+DESKTOP = "windows_desktop"
 def without_machines(names):
     """The offered tools before the machine tools. Those come last and explain
     themselves, so nothing in the prompt says that they do."""
+    if names[-1:] == [DESKTOP] and "run_on_machine" in names:
+        names = names[:-1]
     for offered in (MACHINES, MACHINES[:2]):
         if names[-len(offered):] == offered:
             return names[:-len(offered)]

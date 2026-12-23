@@ -200,9 +200,12 @@ assert not set(sys.argv).intersection({"--last", "--ephemeral", "--dangerously-b
 RECORDS_WRITE = "Keep the project's records current with update_project_record"
 RECORDS_READ = "with project_records instead of guessing"
 MACHINES = ["run_on_machine", "machine_output", "test_box"]
+DESKTOP = "windows_desktop"
 def without_machines(names):
     """The offered tools before the machine tools. Those come last and explain
     themselves, so nothing in the prompt says that they do."""
+    if names[-1:] == [DESKTOP] and "run_on_machine" in names:
+        names = names[:-1]
     for offered in (MACHINES, MACHINES[:2]):
         if names[-len(offered):] == offered:
             return names[:-len(offered)]
@@ -507,7 +510,7 @@ if "MACHINES {" in request:
         assert frame["id"] == n, frame
         if "error" in frame:
             return frame["error"]
-        return frame["result"]["success"], frame["result"]["contentItems"][0]["text"]
+        return frame["result"]["success"], fixture_machines.told(frame["result"]["contentItems"])
     lead_research += fixture_machines.lead(request, machine_call,
         lambda tool, args: machine_call(tool, args, turn_id=str(uuid.uuid4())))
 if mixed or "MIXED-FORGE" in request:

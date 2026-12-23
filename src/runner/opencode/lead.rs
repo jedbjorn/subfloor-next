@@ -306,9 +306,7 @@ impl Daemon {
         match event {
             Event::Done(reply) => {
                 let open = self.open.take().expect("an open call");
-                let _ = open
-                    .reply
-                    .send(mcp::tool_result(open.rpc, &reply.text, !reply.ok));
+                let _ = open.reply.send(mcp::reply_result(open.rpc, &reply));
             }
             Event::Gone => self.open = None,
             Event::Request(None) => return std::future::pending().await,
@@ -334,7 +332,7 @@ impl Daemon {
                     .call(&call.name, &key, call.arguments, fresh, busy, progress)?
                 {
                     Answer::Ready(r) => {
-                        let _ = reply.send(mcp::tool_result(call.id, &r.text, !r.ok));
+                        let _ = reply.send(mcp::reply_result(call.id, &r));
                     }
                     Answer::Pending(pending) => {
                         self.open = Some(Open {

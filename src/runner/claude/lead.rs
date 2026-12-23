@@ -119,7 +119,7 @@ impl Daemon {
         let (_, _, pending) = self.open.as_mut().expect("an open call");
         let reply = pending.await;
         let (id, rpc, _) = self.open.take().expect("an open call");
-        sdk::mcp_reply(&id, Some(mcp::tool_result(rpc, &reply.text, !reply.ok)))
+        sdk::mcp_reply(&id, Some(mcp::reply_result(rpc, &reply)))
     }
 
     fn list(&self) -> Value {
@@ -177,7 +177,7 @@ impl Daemon {
                     .call(&call.name, &key, call.arguments, fresh, busy, progress)?
                 {
                     Answer::Ready(reply) => {
-                        let result = mcp::tool_result(call.id, &reply.text, !reply.ok);
+                        let result = mcp::reply_result(call.id, &reply);
                         session.send(&sdk::mcp_reply(id, Some(result))).await?;
                     }
                     Answer::Pending(pending) => self.open = Some((id.clone(), call.id, pending)),

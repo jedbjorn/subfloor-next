@@ -102,7 +102,7 @@ fn a_turn_reaches_only_its_projects_machines() {
         }
         let admin = grant(&app, ADMIN, "one", "DEV", "build").await.unwrap();
         let member = grant(&app, MEMBER, "one", "DEV", "sprint").await.unwrap();
-        assert!(admin.boxes && admin.marker() == "\nmachines, test box");
+        assert!(admin.boxes && admin.marker() == "\nmachines, test box, desktop");
         let turn = Turn::new(&admin, true);
         let list = go(&turn, RUN, json!({})).await;
         assert_eq!(
@@ -113,6 +113,8 @@ fn a_turn_reaches_only_its_projects_machines() {
         let theirs = Turn::new(&member, true);
         let members = "This project's machines: Box (linux test box), Builder (linux).";
         assert_eq!(go(&theirs, RUN, json!({})).await.text, members);
+        // Their machines have no Windows desktop; the admin's do.
+        assert!(!theirs.handles(DESKTOP) && turn.handles(DESKTOP) && turn.specs().len() == 4);
         for name in ["Spare", "Elsewhere", "Local", "builder.example.com", "192.0.2.1", "root@Builder"] {
             let reply = go(&theirs, RUN, json!({"machine":name,"command":"true"})).await;
             assert_eq!((reply.ok, reply.text), (false, format!("No such machine here. {members}")), "{name}");
@@ -203,7 +205,7 @@ fn a_turn_reaches_only_its_projects_machines() {
             project: admin.project, login: admin.login.clone(),
         });
         assert!(matches!(offered(&job), Some((_, false))));
-        assert_eq!(Turn::new(&admin, false).specs().len(), 2);
+        assert_eq!(Turn::new(&admin, false).specs().len(), 3);
         assert!(!Turn::new(&admin, false).handles(BOX));
     });
 }

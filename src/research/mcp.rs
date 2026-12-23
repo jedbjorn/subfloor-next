@@ -143,6 +143,20 @@ pub(crate) fn parse(
     }))
 }
 
+/// A lead tool's answer to a `tools/call`: its text, then its pictures.
+pub(crate) fn reply_result(id: Value, reply: &super::tool::Reply) -> Value {
+    let mut value = tool_result(id, &reply.text, !reply.ok);
+    if let Some(content) = value["result"]["content"].as_array_mut() {
+        content.extend(
+            reply
+                .images
+                .iter()
+                .map(|data| json!({"type":"image","data":data,"mimeType":"image/png"})),
+        );
+    }
+    value
+}
+
 /// The answer to a `tools/call`: one text block, a tool error when `is_error`.
 pub(crate) fn tool_result(id: Value, text: &str, is_error: bool) -> Value {
     result(

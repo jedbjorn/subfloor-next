@@ -252,6 +252,7 @@ impl Turn {
         state.answers.get(call).cloned().unwrap_or_else(|| Reply {
             ok: false,
             text: DUPLICATE.to_owned(),
+            images: Vec::new(),
         })
     }
 
@@ -263,6 +264,7 @@ impl Turn {
             return Box::pin(std::future::ready(Reply {
                 ok: false,
                 text: DELIVERY_REFUSED.to_owned(),
+                images: Vec::new(),
             }));
         }
         let grant = self.grant.clone();
@@ -289,10 +291,12 @@ impl Turn {
                 Ok(text) => Reply {
                     ok: true,
                     text: bounded(&text),
+                    images: Vec::new(),
                 },
                 Err(text) => Reply {
                     ok: false,
                     text: bounded(&text),
+                    images: Vec::new(),
                 },
             };
             state
