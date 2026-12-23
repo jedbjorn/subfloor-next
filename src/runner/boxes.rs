@@ -108,7 +108,7 @@ pub enum Outcome {
     Exited(i32),
     /// The connection ended before the host saw the command finish.
     Uncertain,
-    /// The host stopped waiting. The command may still be running.
+    /// The host stopped waiting. A command from `exec` may still be running.
     TimedOut,
 }
 
@@ -182,7 +182,20 @@ pub async fn exec(
     run_on(target, remote, Input::Bytes(input), limit, wait).await
 }
 
-/// The same, with a file from the server's cache streamed on its input.
+/// Run an agent's command. What it started ends with it, also when the wait
+/// runs out or the connection drops.
+pub async fn run(target: &Target, command: &str, limit: usize, wait: Duration) -> Result<Ran> {
+    run_on(
+        target,
+        &super::remote::tied(command),
+        Input::Open,
+        limit,
+        wait,
+    )
+    .await
+}
+
+/// The same as `exec`, with a file from the server's cache streamed on its input.
 pub async fn exec_file(
     target: &Target,
     remote: &str,
@@ -201,6 +214,8 @@ pub async fn exec_file(
 
 enum Input {
     Bytes(Vec<u8>),
+    /// Nothing, and not closed before the command has ended.
+    Open,
     File(tokio::fs::File, u64),
 }
 
@@ -237,6 +252,7 @@ async fn run_on(
     let stderr = child.stderr.take().context("no stderr")?;
     let send = async move {
         match input {
+            Input::Open => return Ok(Some(stdin)),
             Input::Bytes(bytes) => {
                 let _ = stdin.write_all(&bytes).await;
             }
@@ -246,7 +262,7 @@ async fn run_on(
             }
         }
         drop(stdin);
-        Ok::<_, std::io::Error>(())
+        Ok::<_, std::io::Error>(None)
     };
     let work = async {
         let (_, out, err, status) = tokio::try_join!(

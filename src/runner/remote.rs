@@ -8,6 +8,12 @@
 //! On Windows closed input never shows, so there the script watches the SSH
 //! session's own process instead.
 //!
+//! The same holds after a normal end: what a command started ends with it. On
+//! Linux its children are known by the `SF_COMMAND` they inherit, even in a
+//! session of their own; elsewhere only its process group is. On Windows,
+//! OpenSSH keeps a session's processes in a job object that ends with the
+//! script. What a service manager starts is not a child, and stays.
+//!
 //! Output goes to an unlinked file, so a long build costs no memory and
 //! nothing on disk can be read around the scrubber.
 use super::process::ProcessGroup;
@@ -29,8 +35,9 @@ use tokio::{
 
 const POSIX: &str = include_str!("remote/run.sh");
 const WINDOWS: &str = include_str!("remote/run.ps1");
-/// How long the last output may take to arrive after the command ended.
-const DRAIN: Duration = Duration::from_secs(2);
+/// How long the machine may take to end what a finished command left running
+/// (`run.sh` asks, waits 3 seconds, then kills).
+const DRAIN: Duration = Duration::from_secs(5);
 /// The size any file a host process writes may reach (`process::command`).
 const FILE_LIMIT: u64 = 256 * 1024 * 1024;
 /// Read on both sides of a window, so a value cut by its edge is still seen
@@ -181,6 +188,16 @@ fn line(platform: &str, mark: &str) -> String {
     } else {
         format!("exec /bin/sh -c '{POSIX}' sf {mark}")
     }
+}
+
+/// The same for one command given in place, its two outputs kept apart and
+/// its exit code passed on (`boxes::run`). It too ends when its input does.
+pub(super) fn tied(command: &str) -> String {
+    format!(
+        "/bin/sh -c '{POSIX}' sf SF-{} {}",
+        uuid::Uuid::new_v4().simple(),
+        super::boxes::quote(command)
+    )
 }
 
 /// Splits the machine's output into the host's two marker lines and the rest.

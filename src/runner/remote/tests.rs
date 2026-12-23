@@ -73,6 +73,93 @@ async fn stop_ends_the_whole_command() {
     assert_eq!(std::fs::read(&mark).unwrap(), last, "still running");
 }
 
+/// Processes started with this argument, wherever they are now.
+fn running(arg: &str) -> usize {
+    let needle = format!("\0{arg}\0");
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+        .filter(|line| find(line, needle.as_bytes()).is_some())
+        .count()
+}
+
+#[tokio::test]
+async fn nothing_a_command_started_outlives_it() {
+    // A plain child, one in a session of its own, one whose parent is gone
+    // too, and one that ignores the polite signal.
+    let start = |arg: &str| {
+        format!(
+            "{{ sleep {arg} & setsid sleep {arg} & (setsid sh -c 'sleep {arg} & sleep {arg}' &)
+             (trap '' TERM; setsid sleep {arg} &) }} >/dev/null 2>&1
+             until [ $(grep -lsz '^{arg}$' /proc/[0-9]*/cmdline | wc -l) = 5 ]; do sleep 0.05; done
+             echo up; "
+        )
+    };
+    let unique = || format!("300.{}", uuid::Uuid::new_v4().as_u128());
+    let bystander = unique();
+    let mut other = crate::runner::process::command(Path::new("/usr/bin/sleep"), Path::new("/"));
+    let mut other = other.arg(&bystander).spawn().unwrap();
+    for (then, expected) in [
+        ("exit 3", End::Exited(3)),
+        ("wait", End::Stopped),
+        // The machine's side of the connection goes away.
+        ("exec >/dev/null 2>&1; kill -KILL $PPID; wait", End::Lost),
+    ] {
+        let arg = unique();
+        let log = Log::new().unwrap();
+        let stop = async {
+            while expected != End::Stopped || log.window(None, 100).unwrap().total == 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let script = start(&arg) + then;
+        let end = run(client("/bin/sh"), "linux", &script, &log, stop)
+            .await
+            .unwrap();
+        assert_eq!(end, expected);
+        assert_eq!(log.window(None, 100).unwrap().text, "up\n");
+        // A command that ended has nothing left by the time it is reported.
+        let until = Instant::now() + Duration::from_secs(15);
+        while expected != End::Exited(3) && running(&arg) > 0 && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(running(&arg), 0, "{expected:?}");
+    }
+    assert_eq!(running(&bystander), 1);
+    other.kill().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_command_given_in_place_keeps_its_outputs_apart_and_ends_with_its_input() {
+    let arg = format!("300.{}", uuid::Uuid::new_v4().as_u128());
+    let start = format!("{{ sleep {arg} & setsid sleep {arg} & }} >/dev/null 2>&1; echo \"it's\"");
+    let spawn = |then: &str| {
+        client("/bin/sh")
+            .arg(tied(&format!("{start}{then}")))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = spawn("; echo no >&2; exit 5");
+    let _open = child.stdin.take();
+    let out = child.wait_with_output().await.unwrap();
+    assert_eq!(out.status.code(), Some(5));
+    assert_eq!((&*out.stdout, &*out.stderr), (&b"it's\n"[..], &b"no\n"[..]));
+    assert_eq!(running(&arg), 0);
+
+    let mut child = spawn("; wait");
+    let mut line = [0; 5];
+    let mut out = child.stdout.take().unwrap();
+    out.read_exact(&mut line).await.unwrap();
+    assert!(running(&arg) > 0);
+    drop(child.stdin.take());
+    child.wait().await.unwrap();
+    assert_eq!(running(&arg), 0);
+}
+
 #[tokio::test]
 async fn a_machine_that_does_not_answer_never_ran_it() {
     let log = Log::new().unwrap();
