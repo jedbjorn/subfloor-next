@@ -109,7 +109,7 @@
       <p class="small dim">No automatic retry. Check the evidence before continuing.</p>
     {/if}
   {/if}
-  {#if run.card}<CardOutcome run={run.id} card={run.card}/>{/if}
+  {#if run.card}<CardOutcome run={run.id} card={run.card} name="Roadmap card"/>{/if}
   {#if delivery.liberties}<Liberties report={delivery.liberties}/>{/if}
   {#if flags.size}
     <div class="row wrap">

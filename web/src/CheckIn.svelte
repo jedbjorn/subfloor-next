@@ -194,7 +194,7 @@
                 <time datetime={wait.created_at} title={timestamp(wait.created_at, true)}>{timestamp(wait.created_at)}</time></span>
             </div>
             <h4 class="row"><Status state="you" label="Your call" size="dense" decorative/> {featureLabel(wait.card.feature)}</h4>
-            <CardOutcome run={wait.run_id} card={wait.card} named={false}/>
+            <CardOutcome run={wait.run_id} card={wait.card}/>
             <div class="row actions">
               <button class="link" onclick={() => ws.openThread(wait.conversation_id, wait.run_id, wait.project_id)}>Review <ArrowRight size={14}/></button>
             </div>

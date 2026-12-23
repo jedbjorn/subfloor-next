@@ -352,7 +352,7 @@
             </div>
           {/if}
           {#if run.records?.length}<RecordReceipts writes={run.records} revise={canRestore ? restore : undefined}/>{/if}
-          {#if run.card && !pending}<CardOutcome run={run.id} card={run.card}/>{/if}
+          {#if run.card && !pending}<CardOutcome run={run.id} card={run.card} name={featureLabel(run.feature_ref ?? run.card.feature)}/>{/if}
           {#if run.launch && !pending}<LaunchCard proposal={run.launch} disabled={ws.stale} open={() => { arrived = false; launching = run }}/>{/if}
           {#if run.reserve_held && !pending && run.id === ws.runs.at(-1)?.id}<OverReserve run={run.id}/>{/if}
           {#if run.status === 'blocked' && run.route_reason === run.progress && !run.job_parent && !run.spec_review && !run.stream_split}
