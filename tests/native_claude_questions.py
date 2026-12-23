@@ -123,8 +123,13 @@ def respond(handler, body, home, api):
         return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
             findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
     if WORKED in inputs:
+        # Full access: a question reaches the person, and nothing else may ask.
+        if not results:
+            return tool(TOOL, "open", questions=[SCOPE])
+        if "toolu_ran" not in results:
+            return tool("Bash", "ran", command="cd . && x=$(cat calculator.py) && echo \"$x\" | head -5; mkdir -p .git/x .claude 2>/dev/null; echo ran")
         # Too long for REV's prompt: only what its command shows counts as reading it.
-        if results:
+        if "toolu_sum" in results:
             return finish("Fixed the sum.") if "toolu_long" in results else tool(
                 "Write", "long", file_path=str(Path.cwd()/"long.txt"), content="long file\n"*7000)
         return tool("Edit", "sum", file_path=str(Path.cwd()/"calculator.py"),
@@ -257,11 +262,20 @@ def exercise(h, root):
     print("✓ Claude DEV and repair kept their original tools and check. Both isolated REV sessions refused the question, did without a command nobody could check and read the patch",flush=True)
 
     api("server/commands", {"mode":"full"})
-    h.wait_for(api(endpoint, dict(kind="build", prompt=WORKED, selection=dev, reviewer=dev, repairs=0)), "verified")
+    run = api(endpoint, dict(kind="build", prompt=WORKED, selection=dev, reviewer=dev, repairs=0))
+    answer(run, ([1],""), stage="development")
+    done = h.wait_for(run, "verified", timeout=45)
+    assert [q["status"] for q in done["questions"]] == ["sent"], done["questions"]
     *_, worked = calls(WORKED)
+    dev_turn = next(outputs(c) for c in calls(WORKED) if "toolu_long" in outputs(c))
+    assert "Refunds" in str(dev_turn["toolu_open"]) and "ran" in str(dev_turn["toolu_ran"]), dev_turn
+    denied = h.wait_for(api(endpoint, dict(kind="build", prompt=OUTSIDE, selection=dev)), "failed")
+    assert not denied["questions"] and not (home.parent/"outside.txt").exists()
     ran = str(outputs(worked)["toolu_work"])
     assert all(text in ran for text in ("+    return a + b","refused","history-","built 5","temporary")), ran
     api("server/commands", {"mode":"approve"})
+    print("✓ With Full access the installed Claude DEV put its question to the person, used its shell and edits without "
+          "asking and could not write outside its checkout",flush=True)
     print("✓ With Full access the installed Claude REV read the patch and ran the code in its own copy. "
           "The candidate refused its write",flush=True)
 

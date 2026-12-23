@@ -207,7 +207,7 @@ def check(h, project, fresh):
     assert row["commands"] == {"mode": "full", "source": "project"}, row["commands"]
     assert row["answer"].endswith(expected), row["answer"]
     logged = last(claude_log)
-    assert logged["mode"] == "dontAsk" and logged["allow"] == ["Bash", "Edit", "Write"], logged
+    assert logged["mode"] == "manual" and logged["allow"] == ["Bash", "Edit", "Write"], logged
     assert "Bash" in logged["tools"].split(","), logged
     row = wait(launch("Correct addition " + marker, CODEX), "verified", timeout=60)
     assert row["answer"].endswith(expected), row["answer"]
@@ -236,7 +236,7 @@ def check(h, project, fresh):
     server("full")
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "full", "source": "server"}
-    assert last(claude_log)["mode"] == "dontAsk"
+    assert last(claude_log)["mode"] == "manual"
     choose("approve")
     row = wait(launch("Correct addition", CLAUDE), "verified", timeout=60)
     assert row["commands"] == {"mode": "approve", "source": "project"}
@@ -267,7 +267,8 @@ def check(h, project, fresh):
         assert row["delivery"]["yolo"] is True and row["commands"] == {"mode": "full", "source": "yolo"}, row
         seen.setdefault("yolo", row["conversation_id"])
         claude_runs, codex_runs = since(claude_log, marks[0]), since(codex_log, marks[1])
-        assert not [r for r in claude_runs if r["mode"] == "auto"], claude_runs
+        # It never asks the person, so it keeps the mode that refuses questions.
+        assert not [r for r in claude_runs if r["mode"] != "dontAsk"], claude_runs
         assert not [r for r in codex_runs if r["approval"] == "on-request"], codex_runs
         if dev is CLAUDE:
             assert expected in row["answer"], row["answer"]

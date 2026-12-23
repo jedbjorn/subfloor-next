@@ -124,8 +124,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         } else {
             "Read,Glob,Grep,Edit,Write,Bash"
         };
-        // Restricted mode refuses bypassPermissions. dontAsk with allow
-        // rules for the shell and edits is the same: nothing asks.
+        // Restricted mode refuses bypassPermissions. Allow rules for the
+        // shell and edits are the same: nothing asks but a question to the
+        // person, as in an Ask, and the callback refuses the rest.
         match job.commands {
             Mode::Approve => {
                 progress
@@ -134,7 +135,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
             }
             Mode::Full => {
                 progress.note("Claude Code is working with a shell and no command approvals");
-                (tools, "dontAsk")
+                (tools, if interactive { "manual" } else { "dontAsk" })
             }
         }
     };

@@ -363,8 +363,9 @@ else:
     assert option("--permission-prompts") == "none"
 mode = option("--permission-mode")
 # The command mode (src/commands.rs). Editing work has the shell: Approve for
-# me in auto mode (Claude Code's reviewer), Full access as dontAsk with allow
-# rules for the shell and edits (restricted mode refuses bypassPermissions).
+# me in auto mode (Claude Code's reviewer), Full access with allow rules for
+# the shell and edits (restricted mode refuses bypassPermissions), as dontAsk
+# or, where a question may reach the person, in manual mode.
 # An Ask has the shell without edit tools, on a read-only checkout; its Full
 # access allows only the shell. A review, planning, conclusion, report or
 # liberty check is the same on the host's copy of the candidate, beside a
@@ -389,8 +390,8 @@ if investigating:
     assert mode in ("auto", "manual" if interactive else "dontAsk")
     assert builtin_allow == ([] if mode == "auto" else ["Bash"]), allow_rules
 elif shell:
-    assert mode in ("auto", "dontAsk")
-    assert builtin_allow == (["Bash", "Edit", "Write"] if mode == "dontAsk" else []), allow_rules
+    assert mode in ("auto", "manual" if interactive else "dontAsk")
+    assert builtin_allow == ([] if mode == "auto" else ["Bash", "Edit", "Write"]), allow_rules
 else:
     assert not builtin_allow, allow_rules
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
