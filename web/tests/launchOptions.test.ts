@@ -1,30 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allKinds, cardLine, carried, kindsFor, openProposal, otherSwitches, proposed, summary, switchFields, type LaunchProposal } from '../src/launchOptions.ts'
+import { cardLine, carried, formKinds, openProposal, otherSwitches, proposed, summary, switchFields, type LaunchProposal } from '../src/launchOptions.ts'
 
 const fix: LaunchProposal = { kind: 'quick-fix', request: 'Correct the total.' }
 
 test('the summary says who does what and where', () => {
   const base = { review: false, plan: false, units: 1, drive: false, here: true }
   assert.equal(summary({ ...base, kind: 'quick-fix' }), 'DEV builds it, in this chat.')
-  assert.equal(summary({ ...base, kind: 'mini-sprint', review: true, drive: true }),
-    'DEV builds, REV reviews with Live drive and PLN concludes, in this chat.')
+  assert.equal(summary({ ...base, kind: 'sprint', review: true, drive: true }), 'DEV builds and REV reviews with Live drive, in this chat.')
   assert.equal(summary({ ...base, kind: 'sprint', review: true, plan: true, units: 3, here: false }),
     'PLN plans, DEV builds up to 3 units, REV reviews and PLN reports, in a new DEV chat.')
   assert.equal(summary({ ...base, kind: 'sprint', review: true }), 'DEV builds and REV reviews, in this chat.')
   assert.equal(summary({ ...base, kind: 'sprint' }), 'DEV builds, in this chat.')
 })
 
-test('a chat starts what its role can, a page anything', () => {
-  for (const team of [true, false]) {
-    assert.deepEqual(kindsFor('DEV', team), ['quick-fix'])
-    assert.deepEqual(kindsFor('ADM', team), ['quick-fix'])
-    assert.deepEqual(kindsFor('REV', team), [])
-  }
-  assert.deepEqual(kindsFor('PLN', true), ['mini-sprint', 'sprint'])
-  assert.deepEqual(kindsFor('PLN', false), ['mini-sprint'])
-  assert.deepEqual(allKinds(true), ['quick-fix', 'mini-sprint', 'sprint'])
-  assert.deepEqual(allKinds(false), ['quick-fix', 'mini-sprint'])
+test('a mini-sprint has no form', () => {
+  assert.deepEqual(formKinds(true), ['quick-fix', 'sprint'])
+  assert.deepEqual(formKinds(false), ['quick-fix'])
 })
 
 test('a grant is on only with the person\'s words', () => {
@@ -33,7 +25,9 @@ test('a grant is on only with the person\'s words', () => {
   assert.equal(proposed({ ...fix, suggested: ['merge'] }, 'merge'), false)
   assert.equal(proposed({ ...fix, grants: { merge: 'merge them' } }, 'merge'), true)
   // The host never saves a grant under options. Were one there, it still would not count.
-  assert.equal(proposed({ ...fix, options: { merge: true, live_drive: true, repair: false } }, 'merge'), undefined)
+  assert.equal(proposed({ ...fix, options: { yolo: true, live_drive: true, repair: false } }, 'yolo'), undefined)
+  // Merging is part of a sprint: a role can only leave it as it is or turn it off.
+  assert.equal(proposed({ ...fix, options: { merge: false } }, 'merge'), false)
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'live_drive'), true)
   assert.equal(proposed({ ...fix, options: { live_drive: true, repair: false } }, 'repair'), false)
   assert.deepEqual(carried({ ...fix, grants: { merge: 'merge them' } }, { merge: true }),

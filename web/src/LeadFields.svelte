@@ -6,14 +6,14 @@
   import { efforts } from './leadChoices'
   import LeadSearch from './LeadSearch.svelte'
   import { Field } from './lib/ui'
-  let { role, provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate = false,
-    reviewed = false, search = false, workload, chat = false }:
+  let { role, provider = $bindable(), model = $bindable(''), effort = $bindable(''), inherited, source, alternate,
+    search = false, workload, chat = false }:
     { role: Role | 'OPS'; provider: Provider; model: string; effort: string; inherited?: { model: string; effort: string };
-      source?: string; alternate?: boolean; reviewed?: boolean; search?: boolean; workload?: Workload; chat?: boolean } = $props()
+      source?: string; /** What a fallback is called: its own fields, set apart. */ alternate?: string; search?: boolean; workload?: Workload; chat?: boolean } = $props()
   const id = $props.id()
   // Never a valid model ID, so it cannot collide with a listed one.
   const OTHER = ' other'
-  let profile = $derived(!reviewed ? models.opencode : null)
+  let profile = $derived(models.opencode)
   let available = $derived(profile?.status === 'configured')
   let ids = $derived(profile?.models ?? [])
   let issue = $derived(models.issue(provider, model))
@@ -45,6 +45,11 @@
     typing = false
   }
 
+  /** "Model", or "Fallback 2 model". */
+  function named(what: string) {
+    return alternate ? alternate + ' ' + what : what.charAt(0).toUpperCase() + what.slice(1)
+  }
+
   function first() {
     if (!inherited) return 'Choose a model'
     if (inherited.model === providers[provider] + ' default') return inherited.model
@@ -71,10 +76,9 @@
   <LeadSearch {role} {workload} {chat} {provider} model={model.trim() || inherited?.model || ''}
     effort={effort || inherited?.effort || ''} {choose}/>
 {/if}
-<div class={['fields', {alternate, search}]}>
-  {#if !alternate}
+<div class={['fields', { alternate: !!alternate, search }]}>
     <Field dense={search} label="Provider">
-      <select aria-label="Provider" value={provider} onchange={e => choose(e.currentTarget.value as Provider)}>
+      <select aria-label={named('provider')} value={provider} onchange={e => choose(e.currentTarget.value as Provider)}>
         <option value="codex">{providers.codex}</option>
         <option value="claude">{providers.claude}</option>
         {#if profile || provider === 'opencode'}
@@ -82,11 +86,10 @@
         {/if}
       </select>
     </Field>
-  {/if}
   {#if provider === 'opencode'}
     {#if available}
       <Field dense={search} label="Model ID" class="model opencode">
-        <select required aria-label="Model ID" bind:value={model} onchange={() => { effort = '' }}>
+        <select required aria-label={alternate ? named('model') : 'Model ID'} bind:value={model} onchange={() => { effort = '' }}>
           <option value="" disabled>Choose provider/model</option>
           {#each ids as value}<option value={value}>{value}</option>{/each}
           {#if model && !ids.includes(model)}<option value={model} disabled>{model} · Unavailable</option>{/if}
@@ -95,7 +98,7 @@
       </Field>
       {#if levels.length || effort}
         <Field dense={search} label="Reasoning effort">
-          <select bind:value={effort} aria-label="Reasoning effort">
+          <select bind:value={effort} aria-label={alternate ? named('effort') : 'Reasoning effort'}>
             <option value="">Default effort</option>
             {#each levels as level}<option value={level}>{level}</option>{/each}
             {#if effort && !levels.includes(effort)}<option value={effort}>{effort}</option>{/if}
@@ -105,13 +108,13 @@
     {/if}
     {#if issue && (model || !available)}
       <p class="small warn" role="status">{issue}</p>
-    {:else}
-      <p class="small dim">No job wake or fallback.</p>
+    {:else if !alternate}
+      <p class="small dim">No job wake.</p>
     {/if}
   {:else}
     {#snippet modelLabel()}Model{#if inherited && !trimmed && !typing && source}<small>{' · From ' + source}</small>{/if}{/snippet}
     <Field dense={search} label={modelLabel} for={id + '-model'} class="model">
-      <select id={id + '-model'} aria-label={alternate ? 'Fallback model' : 'Model'} required={!inherited}
+      <select id={id + '-model'} aria-label={named('model')} required={!inherited}
         value={custom ? OTHER : trimmed} onchange={e => pick(e.currentTarget.value)}>
         <option value="" disabled={!inherited}>{first()}</option>
         {#each listed as m (m.id)}<option value={m.id}>{optionText(m)}</option>{/each}
@@ -119,7 +122,7 @@
       </select>
       {#if custom}
         <input bind:this={input} placeholder="Enter a model ID" required={!inherited} maxlength="128" bind:value={model}
-          aria-label={alternate ? 'Fallback model ID' : 'Model ID'}
+          aria-label={named('model') + ' ID'}
           autocapitalize="off" autocomplete="off" spellcheck="false"
           onkeydown={e => { if (e.key === 'Enter') e.preventDefault() }}
           oninput={() => { effort = '' }}/>
@@ -142,7 +145,7 @@
       </div>
     </Field>
     <Field dense={search} label="Reasoning effort">
-      <select bind:value={effort} required={!inherit} aria-label={alternate ? 'Fallback effort' : 'Reasoning effort'}>
+      <select bind:value={effort} required={!inherit} aria-label={alternate ? named('effort') : 'Reasoning effort'}>
         <option value="" disabled={!inherit}>{inherit ? 'Inherit · ' + inherited!.effort : 'Choose effort'}</option>
         {#each levels as level}
           <option value={level}>{level}</option>

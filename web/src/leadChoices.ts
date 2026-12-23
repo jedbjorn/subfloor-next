@@ -3,6 +3,15 @@ import { models, workloads, type Lead, type Preset, type Provider, type Workload
 import { workspace as ws } from './workspace.svelte'
 import { effortChoices } from './modelList'
 
+/** A lead as its fields hold it: empty is not chosen. */
+export type ChosenLead = { provider: Provider; model: string; effort: string }
+export const chosen = (lead: Lead): ChosenLead => ({ provider: lead.provider, model: lead.model ?? '', effort: lead.effort ?? '' })
+export const asLead = (lead: ChosenLead): Lead => ({ provider: lead.provider, model: lead.model.trim() || null, effort: lead.effort || null })
+/** A saved fallback from its fields, in order. */
+export function asFallback([first, ...more]: ChosenLead[], allow_unknown: boolean) {
+  return first ? { ...asLead(first), allow_unknown, more: more.map(asLead) } : null
+}
+
 export const codexEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 
 // Manual IDs and starter suggestions can be broader than the exact release

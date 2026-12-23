@@ -1,33 +1,64 @@
 <script lang="ts">
-  // A role's proposal on its message: what it would start and Open, so a
-  // dismissed form is never lost. Once the person starts it, where it went.
+  // What a role proposed on its message, with Open, so a form nobody saw or
+  // a dismissed one is never lost. And what started from it: a form the
+  // person sent, or a mini-sprint on their word, with its models and Stop.
   import Play from '@lucide/svelte/icons/play'
+  import { active, api } from './api'
   import { workspace as ws } from './workspace.svelte'
   import { workLabel } from './delivery'
-  import { Button } from './lib/ui'
+  import Cancel from './Cancel.svelte'
+  import RunStatus from './RunStatus.svelte'
+  import { describeLead } from './models.svelte'
+  import { Button, RoleCode } from './lib/ui'
   import { cardLine, launchKinds, type LaunchProposal } from './launchOptions'
 
-  let { proposal, open, disabled = false }: { proposal: LaunchProposal; open: () => void; disabled?: boolean } = $props()
+  let { turn, proposal, open, disabled = false }: { turn: string; proposal: LaunchProposal; open: () => void; disabled?: boolean } = $props()
   let started = $derived(proposal.launched)
   let work = $derived(started && [...ws.data!.sprints, ...ws.data!.mini_sprints, ...ws.runs].find(run => run.id === started.id))
+  let status = $derived(work?.status ?? started?.status)
+  let waits = $derived(!started && !proposal.replaced && proposal.kind !== 'mini-sprint')
+
+  // On screen in a visible tab counts as looked at: it leaves Check in.
+  $effect(() => {
+    if (!waits || proposal.seen) return
+    const look = () => { if (!document.hidden) void api('/runs/' + turn + '/launch-seen', {}).catch(() => {}) }
+    look()
+    document.addEventListener('visibilitychange', look)
+    return () => document.removeEventListener('visibilitychange', look)
+  })
 </script>
 
 {#if started}
-  <div class="proposal started row wrap small" role="group" aria-label="Started from this reply">
-    <span class="dim">Started · {work ? workLabel(work) : launchKinds[proposal.kind].label}</span>
-    <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>View</button>
+  <div class={['proposal', { card: proposal.said }]} role="group" aria-label="Started from this reply">
+    <div class="row wrap">
+      <span class="grow"><span class="dim">Started ·</span> {work ? workLabel(work)
+        : started.number ? `${started.label} #${started.number}` : launchKinds[proposal.kind].label}</span>
+      {#if proposal.said && status}<RunStatus {status} embedded/>{/if}
+      <button class="link" onclick={() => ws.openThread(started.conversation_id, started.id)}>View</button>
+      {#if proposal.said && active(status) && !disabled}
+        <Cancel run={{ id: started.id, progress: started.stopping ? 'Stopping…' : '' }}/>
+      {/if}
+    </div>
+    {#if proposal.said}
+      <ul class="seats small">
+        {#each started.seats ?? [] as { role, ...lead } (role)}<li><RoleCode code={role}/> {describeLead(lead)}</li>{/each}
+      </ul>
+      <p class="small dim">You said “{proposal.said}”.{#each proposal.notes ?? [] as note}{' ' + note}{/each}</p>
+    {/if}
   </div>
-{:else if !proposal.replaced}
-  <div class="proposal row" role="group" aria-label="Proposed launch">
+{:else if waits}
+  <div class="proposal card row" role="group" aria-label="Proposed launch">
     <span class="what grow"><b>{launchKinds[proposal.kind].label}</b> <span class="dim">· {cardLine(proposal)}</span></span>
     <Button size="sm" {disabled} onclick={open}><Play size={13}/> Open</Button>
   </div>
 {/if}
 
 <style>
-  .proposal { gap: 12px; border: 1px solid var(--line); background: var(--well); border-radius: 10px; padding: 8px 8px 8px 12px; font-size: 13px }
+  .proposal { font-size: 13px; overflow-wrap: anywhere }
+  .card { border: 1px solid var(--line); background: var(--well); border-radius: 10px; padding: 8px 8px 8px 12px }
+  .proposal.row, .row { gap: 6px 12px }
+  .seats { list-style: none; margin: 6px 0 4px; padding: 0; display: grid; gap: 2px; color: var(--soft) }
   .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   b { font-weight: 580 }
-  .started { border: 0; background: none; padding: 0 }
   @media (max-width: 600px) { .what { white-space: normal } }
 </style>

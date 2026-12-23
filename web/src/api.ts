@@ -117,6 +117,8 @@ export type CheckGroup = 'questions' | 'active' | 'recent'
 export type CheckIn = Record<CheckGroup, CheckItem[]> & {
   totals: Record<CheckGroup, number>; merges?: MergeWait[]; messages?: MessageWait[]
   exposures?: Exposure[]; refusals?: Refusal[]; decisions?: WaitingDecision[]; cards?: WaitingCard[]
+  /** Launch forms an agent filled in that the person has not seen. */
+  launches?: WaitingLaunch[]
 }
 /** How a secret reached the agent's context. */
 export type ExposureDirection = 'file' | 'command' | 'person' | 'model' | 'host'
@@ -444,7 +446,7 @@ export interface Run extends WorkRefs {
   /** What the role proposed to start in this turn: the launch form opens with it. */
   launch?: LaunchProposal
   /** The role it offered to take the work to (src/handoff.rs). */
-  handoff?: { to: 'PLN' | 'DEV'; what: string; notes: string; replaced: boolean }
+  handoff?: { to: Role; what: string; notes: string; replaced: boolean }
   spec_review?: {
     document_id: string; revision: number; number?: number; title?: string
     feature_id?: string; feature_ref?: ItemRef
@@ -547,6 +549,16 @@ export interface DeliveryCard {
 }
 
 /** Approved work in Check in: ship its card, or keep it open. */
+export interface WaitingLaunch {
+  run_id: string
+  project_id: string
+  project_name: string
+  conversation_id: string
+  role: Role
+  created_at: string
+  proposal: LaunchProposal
+}
+
 export interface WaitingCard {
   run_id: string
   project_id: string

@@ -2,7 +2,10 @@
 // the on/off options and what a role's proposal carries. The host checked
 // every proposal first (src/launch.rs); this file only lays it out.
 
-/** Something a person can start. A quick fix and a mini-sprint are Builds. */
+import type { Status as RunState } from './api'
+import type { Lead } from './models.svelte'
+
+/** Something that can start. A quick fix and a mini-sprint are Builds. A mini-sprint has no form: a role starts it on the person's word in the chat. */
 export type LaunchKind = 'quick-fix' | 'mini-sprint' | 'sprint'
 export type Seat = 'PLN' | 'DEV' | 'REV'
 type Preset = 'quick' | 'medium' | 'big'
@@ -13,15 +16,9 @@ export const launchKinds: Record<LaunchKind, { label: string; start: string; run
   sprint: { label: 'Sprint', start: 'Start sprint', run: 'sprint', preset: 'big' },
 }
 
-/** What a role's chat can start: new work is planned first. `kinds` in src/launch.rs has the same. */
-export function kindsFor(role: 'DEV' | 'PLN' | 'REV' | 'ADM', team: boolean): LaunchKind[] {
-  if (role === 'PLN') return team ? ['mini-sprint', 'sprint'] : ['mini-sprint']
-  return role === 'REV' ? [] : ['quick-fix']
-}
-
-/** What a person can start from a page of their own. */
-export function allKinds(team: boolean): LaunchKind[] {
-  return team ? ['quick-fix', 'mini-sprint', 'sprint'] : ['quick-fix', 'mini-sprint']
+/** What the form can start. */
+export function formKinds(team: boolean): LaunchKind[] {
+  return team ? ['quick-fix', 'sprint'] : ['quick-fix']
 }
 
 /** What the host saved for a role's proposal, plus what became of it. */
@@ -31,6 +28,8 @@ export interface LaunchProposal {
   criteria?: string
   feature?: { id: string; number: number; title: string }
   presets?: Partial<Record<Seat, Preset>>
+  /** Models the person named for a seat. */
+  models?: Partial<Record<Seat, Lead>>
   units?: number
   /** Plain switches the role set. */
   options?: Record<string, boolean>
@@ -40,7 +39,15 @@ export interface LaunchProposal {
   suggested?: string[]
   /** What the host dropped or corrected. */
   notes?: string[]
-  launched?: { id: string; conversation_id: string; kind: 'build' | 'sprint' }
+  /** The person's go that started it, in their own words. */
+  said?: string
+  launched?: {
+    id: string; conversation_id: string; kind: 'build' | 'sprint'
+    number?: number | null; label?: string | null; status?: RunState; stopping?: boolean
+    seats?: (Lead & { role: Seat })[] | null
+  }
+  /** The person has looked at it. */
+  seen?: boolean
   replaced?: boolean
 }
 
@@ -70,8 +77,7 @@ export interface LaunchSwitch {
 
 export const launchSwitches: LaunchSwitch[] = [
   { key: 'live_drive', field: 'live_drive', label: 'Live drive', kinds: ['mini-sprint', 'sprint'] },
-  { key: 'merge', field: 'merge_approved', label: 'Merge approved units',
-    hint: 'each approved PR merges when its checks pass', kinds: ['sprint'], grant: true },
+  { key: 'merge', field: 'merge_approved', label: 'Merge approved units', kinds: ['mini-sprint', 'sprint'] },
   { key: 'repair', field: 'repairs', label: 'Automatic repair', kinds: ['mini-sprint', 'sprint'], more: true },
   { key: 'wake', field: 'wake_on_jobs', label: 'Wake DEV when jobs finish', kinds: ['quick-fix', 'sprint'], more: true },
   { key: 'yolo', field: 'yolo', label: 'YOLO', kinds: ['mini-sprint', 'sprint'], grant: true, review: true,
@@ -134,9 +140,8 @@ export interface Summary {
 export function summary({ kind, review, plan, units, drive, here }: Summary) {
   const where = here ? 'in this chat' : 'in a new DEV chat'
   const build = kind === 'sprint' && plan && units > 1 ? `DEV builds up to ${units} units` : kind === 'quick-fix' ? 'DEV builds it' : 'DEV builds'
-  const steps = [kind === 'sprint' && plan && 'PLN plans', build,
-    review && (drive ? 'REV reviews with Live drive' : 'REV reviews'),
-    kind === 'sprint' ? plan && 'PLN reports' : kind === 'mini-sprint' && 'PLN concludes']
+  const steps = [plan && 'PLN plans', build,
+    review && (drive ? 'REV reviews with Live drive' : 'REV reviews'), plan && 'PLN reports']
     .filter(Boolean) as string[]
   const line = steps.length > 1 ? steps.slice(0, -1).join(', ') + ' and ' + steps.at(-1) : steps[0]
   return line + ', ' + where + '.'

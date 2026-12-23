@@ -7,7 +7,7 @@
   import MaintenanceDialog from './MaintenanceDialog.svelte'
   import MaintenanceProject from './MaintenanceProject.svelte'
   import { api, ApiError, message } from './api'
-  import { describeLead } from './models.svelte'
+  import { behind, describeLead } from './models.svelte'
   import { workspace as ws } from './workspace.svelte'
   import { matches } from './search'
   import { active, complete, integrationReady, revisions, type Action, type AlertSetting, type Dashboard, type Edit, type EventSetting, type Project } from './maintenance'
@@ -151,7 +151,7 @@
       <div class="lead row">
         <div class="grow">
           <h3>Shared DEV lead</h3>
-          <p>{data.lead ? describeLead(data.lead) : 'No model selected'}</p>
+          <p>{data.lead ? describeLead(data.lead) : 'No model selected'}{#if data.lead?.fallback} · Then {behind(data.lead.fallback).join(' → ')}{/if}</p>
         </div>
         <Button disabled={disabled} onclick={() => show({ kind: 'lead' })}>
           <Settings2 size={15}/> {data.lead ? 'Change lead' : 'Set lead'}

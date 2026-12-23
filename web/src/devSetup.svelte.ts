@@ -5,7 +5,7 @@ import type { DeliveryDefaults } from './deliveryDefaults'
 import type { Selection } from './models.svelte'
 import type { Mode } from './maintenance'
 import type { LaunchKind, LaunchProposal } from './launchOptions'
-import type { RepairLimit, Role, UnitLimit } from './api'
+import type { RepairLimit, UnitLimit } from './api'
 
 /** Everything the launch form holds, so a setup detour can bring it back. */
 export type LaunchValues = {
@@ -14,7 +14,9 @@ export type LaunchValues = {
   /** Seats whose preset the person or a proposal chose: a change of kind keeps them. */
   chosen: { DEV: boolean; REV: boolean; PLN: boolean }
   review: boolean; plan: boolean; drive: boolean; repairs: RepairLimit; maxUnits: UnitLimit
-  wake: boolean; merge: boolean
+  wake: boolean
+  /** Merge approved units. Unset, the project decides. */
+  merge?: boolean
   /** Other switches, by key (`launchOptions.ts`). */
   more: Record<string, boolean>
 }
@@ -23,7 +25,6 @@ export type LaunchDraft = {
   conversation?: string; featureId?: string | null; fromPlan: boolean; snapshot: string
   submitted?: () => void
   proposal?: { run: string; value: LaunchProposal }
-  opener?: Role
 }
 
 type Paused = {

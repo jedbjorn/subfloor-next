@@ -6,7 +6,9 @@
   import LeadFields from './LeadFields.svelte'
   import CheckSequence from './CheckSequence.svelte'
   import { modes as ciModes } from './github'
-  import { describeLead, type Provider } from './models.svelte'
+  import Fallbacks from './Fallbacks.svelte'
+  import { asFallback, asLead, chosen, type ChosenLead } from './leadChoices'
+  import { behind, describeLead, models, type Provider } from './models.svelte'
   import { active, github, hasPR, modes, preparing, sourceLabel, type Action, type Dashboard, type Edit, type Mode } from './maintenance'
   import { Button, Checkbox, Field } from './lib/ui'
 
@@ -26,10 +28,14 @@
   let provider = $state<Provider>(lead?.provider ?? 'codex')
   let model = $state(lead?.model ?? '')
   let effort = $state(lead?.effort ?? '')
+  let fallbacks = $state<ChosenLead[]>(lead?.fallback ? [lead.fallback, ...lead.fallback.more ?? []].map(chosen) : [])
+  let unknown = $state(lead?.fallback?.allow_unknown ?? true)
   let checked = $state(false)
   let title = $derived(choice.kind === 'lead' ? 'Shared maintenance lead' : choice.kind === 'mode'
     ? 'Project maintenance' : !item ? 'Pick up one fix' : pr ? 'Verify PR' : item.state === 'blocked' ? 'Retry fix' : 'Prepare fix')
-  let valid = $derived(/^[a-z0-9][a-z0-9_.:/-]{0,127}$/i.test(model.trim()))
+  let valid = $derived([{ provider, model, effort }, ...fallbacks].every(l =>
+    /^[a-z0-9][a-z0-9_.:/~-]{0,127}$/i.test(l.model.trim()) && (l.effort || l.provider === 'opencode') && !models.issue(l.provider, l.model)))
+  let next = $derived({ ...asLead({ provider, model, effort }), fallback: asFallback(fallbacks, unknown) })
   let latest = $derived(current.projects.find(p => p.id === project?.id))
   let stale = $derived.by(() => {
     if (current.revision !== revision) return true
@@ -45,8 +51,10 @@
   })
   let canFix = $derived(!!lead && !!project?.verify.trim())
   let canDrive = $derived(canFix && !!project?.live_drive.trim())
-  let changed = $derived(provider !== lead?.provider || model.trim() !== lead.model || effort !== lead.effort)
-  let invalid = $derived(disabled || stale || (choice.kind === 'lead' ? !changed || !valid || !effort || provider === 'opencode'
+  const kept = JSON.stringify(lead && { ...asLead(chosen(lead)), fallback: lead.fallback
+    ? asFallback([lead.fallback, ...lead.fallback.more ?? []].map(chosen), lead.fallback.allow_unknown) : null })
+  let changed = $derived(JSON.stringify(next) !== kept)
+  let invalid = $derived(disabled || stale || (choice.kind === 'lead' ? !changed || !valid
     : choice.kind === 'mode' ? mode === project?.mode || (preparing(mode) && !canFix) || (mode === 'drive' && !canDrive)
     : overlap && !checked))
   let warning = $derived.by(() => {
@@ -62,9 +70,8 @@
 
   function submit() {
     if (invalid) return
-    if (choice.kind === 'lead') {
-      if (provider !== 'opencode') save({ lead: { provider, model: model.trim(), effort } })
-    } else if (choice.kind === 'mode') save({ operation: 'set', mode })
+    if (choice.kind === 'lead') save({ lead: next })
+    else if (choice.kind === 'mode') save({ operation: 'set', mode })
     else if (item) save({ operation: pr ? 'verify_pr' : 'prepare', item: item.id })
     else save({ operation: 'pickup' })
   }
@@ -81,9 +88,10 @@
     {#if stale}
       <p class="warn" role="alert">Settings or items changed. Close this dialog and review the latest records.</p>
     {:else if choice.kind === 'lead'}
-      <p>{warning ? 'DEV stops at the usage reserve.' : 'DEV handles fixes across projects and stops at the usage reserve.'}</p>
-      <LeadFields role="DEV" reviewed bind:provider bind:model bind:effort/>
-      {#if model && !valid}
+      {#if !warning}<p>DEV handles fixes across projects.</p>{/if}
+      <LeadFields role="DEV" bind:provider bind:model bind:effort/>
+      <Fallbacks role="DEV" bind:leads={fallbacks} bind:unknown first={provider}/>
+      {#if model && !/^[a-z0-9][^\s]*$/i.test(model.trim())}
         <p class="warn">Enter a model ID starting with a letter or number, without spaces.</p>
       {/if}
     {:else if choice.kind === 'mode' && project}
@@ -134,7 +142,7 @@
     {#if !stale && warning}<p class="warn">{warning}</p>{/if}
     {#if !stale && project && preparing(mode) && lead}
       <div class="facts">
-        <p>DEV · {describeLead(lead)} · Stops at the usage reserve</p>
+        <p>DEV · {describeLead(lead)}{lead.fallback ? ' · Then ' + behind(lead.fallback).join(' → ') : ' · Stops at the usage reserve'}</p>
         <p>REV · Your Medium feature preset · Up to one repair</p>
         <p>Dev check · {project.dev} · <code>{project.verify}</code></p>
         <CheckSequence labels={project.check_labels}/>

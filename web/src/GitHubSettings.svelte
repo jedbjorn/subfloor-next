@@ -44,13 +44,13 @@
     settings?.revision
     mergeSettings.load(ws.project!.id, true)
   })
-  async function setDrafts(on: boolean) {
+  async function set(key: 'draft_prs' | 'merge_deploys', on: boolean) {
     busy = true
     error = notice = ''
-    try { Object.assign(mergeSettings, await api('/projects/' + ws.project!.id + '/merge-settings', { draft_prs: on })) }
+    try { Object.assign(mergeSettings, await api('/projects/' + ws.project!.id + '/merge-settings', { [key]: on })) }
     catch (e) {
       error = message(e)
-      mergeSettings.draft_prs = !on
+      mergeSettings[key] = !on
     }
     finally { busy = false }
   }
@@ -83,8 +83,11 @@
         <code>https://github.com/{settings.repository}</code>
         {#if mergeSettings.github}
           <Checkbox bind:checked={mergeSettings.draft_prs} disabled={busy || ws.stale || !mergeSettings.can_edit}
-            onchange={e => setDrafts(e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
+            onchange={e => set('draft_prs', e.currentTarget.checked)}>Open a draft PR before review</Checkbox>
           <p class="dim small">CI starts right away. The PR says “Not reviewed” until REV approves.</p>
+          <Checkbox bind:checked={mergeSettings.merge_deploys} disabled={busy || ws.stale || !mergeSettings.can_edit}
+            onchange={e => set('merge_deploys', e.currentTarget.checked)}>Merging deploys to production</Checkbox>
+          <p class="dim small">{mergeSettings.merge_deploys ? 'A sprint leaves its pull requests for you to merge.' : 'A sprint merges each approved PR once its checks pass.'}</p>
         {/if}
       {:else if settings.can_bind}
         <Field label="GitHub.com repository">
