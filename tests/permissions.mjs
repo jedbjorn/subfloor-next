@@ -14,6 +14,13 @@ export async function permissions(page, url, { project, conversation, waiting, s
   }
   const state = async () => (await (await page.request.get(url + '/api/state?project=' + project)).json())
   const mine = async () => (await state()).projects.find(p => p.id === project)
+  // Asked from here: waitForFunction takes an async check's promise for a yes.
+  const saved = async mode => {
+    for (let i = 0; (await state()).commands_default !== mode; i++) {
+      assert.ok(i < 60, 'The server default never became ' + mode)
+      await page.waitForTimeout(250)
+    }
+  }
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
 
   // Project settings: two choices, following the server default until unticked.
@@ -58,13 +65,13 @@ export async function permissions(page, url, { project, conversation, waiting, s
   await card.waitFor()
   await button('Full access', card).click()
   await card.getByText('Agents run any command without asking. Credentials stay hidden. Projects use this unless they choose.').waitFor()
-  await page.waitForFunction(async u => (await (await fetch(u)).json()).commands_default === 'full', url + '/api/state')
+  await saved('full')
   await capture(card, 'global-dark')
   await theme('Light')
   await card.waitFor()
   await capture(card, 'global-light')
   await button('Approve for me', card).click()
-  await page.waitForFunction(async u => (await (await fetch(u)).json()).commands_default === 'approve', url + '/api/state')
+  await saved('approve')
   await page.setViewportSize({ width: 390, height: 844 })
   await card.scrollIntoViewIfNeeded()
   await capture(card, 'global-phone')

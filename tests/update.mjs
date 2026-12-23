@@ -98,8 +98,11 @@ try {
     assert.equal(await card().getByRole('button', { name: 'Update', exact: true }).count(), 0)
     // The page marks the result as seen right after showing it. Closed before that
     // lands, it would show once more; wait, so the next check reads it marked.
-    await page.waitForFunction(async () => (await (await fetch('/api/server-update')).json()).outcome === null,
-      undefined, { timeout: 60_000, polling: 500 })
+    // (waitForFunction takes the promise itself for a yes, so ask from here.)
+    for (let i = 0; await page.evaluate(async () => (await (await fetch('/api/server-update')).json()).outcome) !== null; i++) {
+      assert.ok(i < 120, 'The outcome was never marked as seen')
+      await page.waitForTimeout(500)
+    }
     console.log('✓ Update from the page follows the restart and shows the result')
   }
   assert.deepEqual(issues, [])
