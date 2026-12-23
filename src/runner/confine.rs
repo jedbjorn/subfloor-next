@@ -430,7 +430,9 @@ fn masks(profile: Option<&Path>) -> Masks {
         .flat_map(|h| [".netrc", ".git-credentials", ".pgpass", ".pypirc"].map(|f| h.join(f)))
         .chain(secrets)
     {
-        if let Some(file) = existing(&file).filter(|f| !f.is_dir())
+        // An SSH login's folder in /tmp can go away meanwhile: that is no file.
+        if let Some(file) =
+            existing(&file).filter(|f| f.metadata().is_ok_and(|found| !found.is_dir()))
             && !masks.files.contains(&file)
             && !masks.dirs.iter().any(|d| file.starts_with(d))
         {
