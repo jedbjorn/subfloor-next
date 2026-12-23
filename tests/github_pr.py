@@ -504,6 +504,8 @@ def exercise(h, project, other):
     default = {**empty, "can_edit": True, "can_bind": True}
     assert request(settings) == request("projects/" + other["id"] + "/github") == default
     request("projects/" + other["id"] + "/github", remote=h.USER, status=404)
+    # This suite scripts every read of GitHub: automatic drafts have their own (draft_pr.py).
+    request(path + "/merge-settings", {"draft_prs": False})
     binding = {**empty, "repository": REPO}
     request(settings, binding, remote=h.USER, status=403)
     request(settings, binding, remote=h.OWNER, status=403)
