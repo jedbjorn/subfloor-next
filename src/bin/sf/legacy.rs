@@ -1,5 +1,6 @@
 //! Bring a v1 export into a project: a preview, then the same command with
-//! the preview's token. Prints counts and v1 numbers, never a record's text.
+//! the preview's token. Prints counts and v1 numbers, never a record's text,
+//! but for the titles of the flags the owner named to keep.
 use super::{Client, Context, Result, Uuid, Value, request};
 use anyhow::ensure;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
@@ -39,6 +40,41 @@ impl Clear {
         if let Some(token) = report["token"].as_str() {
             println!("Nothing was removed. To remove exactly these, run the command again with");
             println!("  --confirm {token}");
+        }
+        Ok(())
+    }
+}
+
+#[derive(clap::Args)]
+pub(super) struct ClearFlags {
+    project: Uuid,
+    /// Flags to leave exactly as they are, by their number in Next, such as 12,34
+    #[arg(long, value_name = "NUMBERS", value_delimiter = ',')]
+    keep: Vec<i32>,
+    /// Remove what the preview showed, with the token it printed and the same --keep
+    #[arg(long, value_name = "TOKEN")]
+    confirm: Option<String>,
+}
+
+impl ClearFlags {
+    pub(super) async fn execute(self, client: &Client, base: &str) -> Result<()> {
+        let req = client
+            .post(format!(
+                "{base}/projects/{}/legacy/clear-flags",
+                self.project
+            ))
+            .timeout(Duration::from_secs(300))
+            .json(&serde_json::json!({"confirm": self.confirm, "keep": self.keep}));
+        let report = request(req).await?.json::<Value>().await?;
+        print!("{}", cleared_flags(&report));
+        if let Some(token) = report["token"].as_str() {
+            let keep: Vec<String> = self.keep.iter().map(i32::to_string).collect();
+            let keep = match keep.is_empty() {
+                true => String::new(),
+                false => format!("--keep {} ", keep.join(",")),
+            };
+            println!("Nothing was removed. To remove exactly these, run the command again with");
+            println!("  {keep}--confirm {token}");
         }
         Ok(())
     }
@@ -139,6 +175,76 @@ fn cleared(report: &Value) -> String {
     out
 }
 
+fn cleared_flags(report: &Value) -> String {
+    let n = |key: &str| report[key].as_u64().unwrap_or_default() as usize;
+    let list = |key: &str| report[key].as_array().into_iter().flatten();
+    let mut out = String::new();
+    let mut line = |text: String| out += &(text + "\n");
+    let project = report["project"]["name"].as_str().unwrap_or_default();
+    let total = n("open") + n("resolved");
+    if total == 0 {
+        line(format!("{project}: no flags from v1 to remove."));
+    } else {
+        line(format!(
+            "{project}: {} from v1 {}, {} open and {} resolved. {} changed in Next.",
+            plural(total, "flag"),
+            if report["state"] == "preview" {
+                "would go"
+            } else {
+                "removed"
+            },
+            n("open"),
+            n("resolved"),
+            match n("touched") {
+                0 => "None was".into(),
+                1 => "1 of them was".into(),
+                n => format!("{n} of them were"),
+            }
+        ));
+    }
+    let named = list("keep").count();
+    line(format!(
+        "Kept: {} made in Next, and {named} you named{}",
+        plural(n("own"), "flag"),
+        if named == 0 { "." } else { ":" }
+    ));
+    for flag in list("keep") {
+        line(format!(
+            "  #{} · {} ({})",
+            flag["number"],
+            flag["title"].as_str().unwrap_or_default(),
+            if flag["resolved"] == true {
+                "resolved"
+            } else {
+                "open"
+            }
+        ));
+    }
+    if total == 0 {
+        return out;
+    }
+    let active: Vec<String> = list("active")
+        .map(|feature| format!("#{}", feature["number"]))
+        .collect();
+    if !active.is_empty() {
+        line(format!(
+            "At work on a feature with some of these: {}. That work goes on. It may still name them.",
+            active.join(", ")
+        ));
+    }
+    let documents: Vec<String> = list("documents")
+        .map(|source| format!("\"V1 flag #{source}\""))
+        .collect();
+    if !documents.is_empty() {
+        line(format!(
+            "Docs stay, also those with the full text of a long flag: {}. Retire them in Docs if they should go too.",
+            documents.join(", ")
+        ));
+    }
+    line("There is no undo here. v1 still has them, and a newer export leaves them out.".into());
+    out
+}
+
 fn describe(report: &Value) -> String {
     let mut out = String::new();
     let mut line = |text: String| out += &(text + "\n");
@@ -191,6 +297,12 @@ fn describe(report: &Value) -> String {
             line(format!(
                 "{} removed in Next stay removed. Add --decisions-again to propose them again.",
                 plural(n(&topup["removed"]), "decision")
+            ));
+        }
+        if n(&topup["removed_flags"]) > 0 {
+            line(format!(
+                "{} removed in Next stay removed.",
+                plural(n(&topup["removed_flags"]), "flag")
             ));
         }
         if n(&topup["missing"]) > 0 {

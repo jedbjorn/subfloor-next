@@ -2,7 +2,8 @@
 //! added. One that changed in v1 is updated while its Next record still reads
 //! as v1 left it; otherwise the Next version stays and is listed. Nothing is
 //! deleted, and a decision someone settled here is never proposed again. One
-//! removed here (`clear`) comes back only when the owner asks for that.
+//! removed here (`clear`) comes back only when the owner asks for that, and a
+//! removed flag not at all.
 use super::{
     List, Rows, Tx,
     storage::{self, Receipt, failed},
@@ -289,7 +290,9 @@ pub(super) async fn plan(
         Some(Here { row, docs, content })
     };
     let removed = |key: &Key| {
-        let before = old.get(key).filter(|_| key.0 == "decision");
+        let before = old
+            .get(key)
+            .filter(|_| matches!(key.0.as_str(), "decision" | "flag"));
         before.is_some_and(|i| !current.contains_key(id(i)))
     };
 
@@ -330,7 +333,7 @@ pub(super) async fn plan(
     for item in items.iter_mut().filter(|i| i["kind"] != "task") {
         let key = key(item);
         let docs = incoming.docs(&key);
-        let back = again && removed(&key);
+        let back = again && key.0 == "decision" && removed(&key);
         let Some(before) = old.get(&key).filter(|_| !back) else {
             item["outcome"] = json!("new");
             new.insert(id(item).to_owned());
@@ -546,14 +549,18 @@ pub(super) async fn plan(
     });
     let mut summary = rows.summary.clone();
     summary["topup"] = json!({"new":adding,"updated":updating,"kept":keeping,
-        "unchanged":items.len() - adding - updating - keeping,
         "undo":saved.can_undo,
         "missing":old.keys().filter(|k| !now.contains(*k)).count() - skipped});
-    let gone = now.iter().filter(|k| !again && removed(k)).count();
-    if gone > 0 {
-        summary["topup"]["removed"] = json!(gone);
-        summary["topup"]["unchanged"] = json!(items.len() - adding - updating - keeping - gone);
+    let gone = |kind| now.iter().filter(|k| k.0 == kind && removed(k)).count();
+    let decisions = if again { 0 } else { gone("decision") };
+    let flags = gone("flag");
+    for (name, gone) in [("removed", decisions), ("removed_flags", flags)] {
+        if gone > 0 {
+            summary["topup"][name] = json!(gone);
+        }
     }
+    summary["topup"]["unchanged"] =
+        json!(items.len() - adding - updating - keeping - decisions - flags);
 
     let only = |list: &[Value], field: &str| -> Vec<Value> {
         list.iter()

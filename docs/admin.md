@@ -461,6 +461,22 @@ The server owner can remove the decisions an import brought, one project at a ti
 
 There is no undo in Next. The decisions stay in v1, and a newer export doesn't bring them back. To propose them again, add `--decisions-again` to both `import-v1` steps. The last export file works too.
 
+### Start without the old flags
+
+The server owner can remove the flags an import brought too, one project at a time. Name the ones to keep by their number in Next. The first command saves nothing, counts what would go and lists the ones you keep. The second removes exactly that, with the same `--keep`:
+
+```sh
+./scripts/subfloor cli clear-v1-flags PROJECT_ID --keep 12,34
+./scripts/subfloor cli clear-v1-flags PROJECT_ID --keep 12,34 --confirm TOKEN
+```
+
+- Every flag from v1 goes, open or resolved, also one you moved, resolved or added to in Next. The preview counts these.
+- The flags you keep stay exactly as they are, and so does every flag made in Next. Leave `--keep` out to keep none from v1. A number the project doesn't have stops the command.
+- Features, documents and everything else stay. That includes a doc named "V1 flag #…", which holds the full text of a flag over 16 KiB. The preview names these, so you can retire them in **Docs**.
+- Remaining flags keep their numbers, and a removed one's number isn't used again. Work under way goes on, and the preview names its features.
+
+There is no undo in Next. The flags stay in v1, and a newer export doesn't bring them back, so back up first if you may want them.
+
 ### Project skills
 
 The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills**, choose with **Edit** which roles it is for, and **Enable** it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.

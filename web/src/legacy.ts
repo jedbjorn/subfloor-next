@@ -21,7 +21,7 @@ export type Report = {
   source: { name: string; sha256: string }; file_sha256: string; bytes: number
   skipped: Record<string, number>
   // Set once a newer export of the same v1 project came in, or in its preview.
-  topup?: { new: number; updated: number; kept: number; unchanged: number; missing: number; removed?: number; undo: boolean; at?: string }
+  topup?: { new: number; updated: number; kept: number; unchanged: number; missing: number; removed?: number; removed_flags?: number; undo: boolean; at?: string }
   flagged?: string[]
   flagged_skills?: { source_id: number; title: string; kinds: string[] }[]
   counts: {

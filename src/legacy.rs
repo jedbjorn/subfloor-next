@@ -77,6 +77,7 @@ pub fn routes() -> Router<App> {
             "/api/projects/{id}/legacy/clear-decisions",
             post(clear_decisions),
         )
+        .route("/api/projects/{id}/legacy/clear-flags", post(clear_flags))
         .route_layer(middleware::from_fn(owner))
 }
 async fn owner(
@@ -331,6 +332,29 @@ async fn clear_decisions(
 ) -> Api {
     let mut tx = app.db.begin().await?;
     let (report, removed) = clear::decisions(&mut tx, pid, input.confirm.as_deref()).await?;
+    tx.commit().await?;
+    if removed {
+        app.changed();
+    }
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearFlags {
+    confirm: Option<String>,
+    /// Numbers of flags in Next that stay as they are.
+    #[serde(default)]
+    keep: Vec<i32>,
+}
+async fn clear_flags(
+    State(app): State<App>,
+    Path(pid): Path<Uuid>,
+    Json(input): Json<ClearFlags>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let (report, removed) =
+        clear::flags(&mut tx, pid, input.keep, input.confirm.as_deref()).await?;
     tx.commit().await?;
     if removed {
         app.changed();

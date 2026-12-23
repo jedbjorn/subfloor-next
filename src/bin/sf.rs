@@ -201,6 +201,8 @@ enum Action {
     ImportV1(legacy::Command),
     /// Remove the decisions a v1 import brought that nobody touched in Next: a preview first
     ClearV1Decisions(legacy::Clear),
+    /// Remove every flag a v1 import brought, open and resolved, but for --keep: a preview first
+    ClearV1Flags(legacy::ClearFlags),
     /// Show active decisions, conversations and sprint results
     Show {
         project: Uuid,
@@ -827,6 +829,7 @@ async fn main() -> Result<()> {
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::ImportV1(command) => return command.execute(&client, &base).await,
         Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
+        Action::ClearV1Flags(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
         Action::Pr { run, open: true, .. } => {

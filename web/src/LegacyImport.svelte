@@ -202,6 +202,7 @@
           <p>{preview ? '' : 'Last update from v1 · ' + timestamp(topup.at!, true) + ' · '}{topup.new} new · {topup.updated} updated · {topup.kept} kept as in Next · {topup.unchanged} unchanged</p>
           {#if topup.kept}<p class="dim">Kept records changed in v1 and in Next. Filter records by Kept to compare them.</p>{/if}
           {#if topup.removed}<p class="dim">{count(topup.removed, 'decision')} removed in Next {topup.removed === 1 ? 'stays' : 'stay'} removed.</p>{/if}
+          {#if topup.removed_flags}<p class="dim">{count(topup.removed_flags, 'flag')} removed in Next {topup.removed_flags === 1 ? 'stays' : 'stay'} removed.</p>{/if}
           {#if topup.missing}<p class="dim">{count(topup.missing, 'record')} imported earlier {topup.missing === 1 ? 'is' : 'are'} not in this file. Nothing is removed.</p>{/if}
         {/if}
         {#if report.counts.skills}

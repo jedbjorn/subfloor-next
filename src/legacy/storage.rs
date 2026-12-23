@@ -282,10 +282,10 @@ pub(super) async fn record(
     .execute(&mut **tx)
     .await
     .map_err(failed)?;
-    // A skill has no number, and neither has a decision removed here.
+    // A skill has no number, and neither has a decision or flag removed here.
     sqlx::query(
         "INSERT INTO legacy_numbers SELECT * FROM legacy_number_sources
-         WHERE import_id=$1 AND (number IS NOT NULL OR kind NOT IN ('skill','decision')) ON CONFLICT DO NOTHING",
+         WHERE import_id=$1 AND (number IS NOT NULL OR kind NOT IN ('skill','decision','flag')) ON CONFLICT DO NOTHING",
     )
     .bind(import)
     .execute(&mut **tx)
@@ -390,9 +390,13 @@ impl Receipt {
         // Keep the receipt fingerprint on the original v1 metadata. A live
         // ruling's display name is read through the authorized project only,
         // never copied to the ledger or retained once the import is undone.
+        // A flag removed here is not named either.
         for (item, (number, title)) in self.rows.items.iter_mut().zip(self.labels) {
             if item["kind"] == "decision" {
                 item["title"] = json!(title.as_deref().unwrap_or("Name unavailable"));
+            }
+            if item["kind"] == "flag" && number.is_none() && !self.undone {
+                item["title"] = json!("Removed in Next");
             }
             if let Some(number) = number {
                 item["next"] = json!({"number":number,"title":title});
