@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkLabel, concluded, liveRound, matchesWork, outcome, plannerOf, prerequisites, roundName, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
+import { checkLabel, concluded, liveRound, matchesWork, outcome, plannerOf, prerequisites, roundName, routeWhy, stepLimit, turnCount, turnText, workLabel } from '../src/delivery.ts'
 import type { Delivery, Status, WorkUnit } from '../src/api.ts'
 
 test('work search uses the stored assignment number, even with ambiguous scope and prompt text', () => {
@@ -125,4 +125,11 @@ test('only an explicit reviewer verdict can be labeled a stall or rejection', ()
   assert.equal(result('failed', { ...approved, stage: 'failed', rounds: [{ ...last, verdict: 'failed' }] }).label, 'REV rejected')
   assert.equal(result('blocked', { ...approved, stage: 'stalled' }).label, 'Blocked')
   assert.equal(result('failed', { ...approved, stage: 'failed' }).label, 'Failed')
+})
+
+test('A step on a fallback says why', () => {
+  assert.equal(routeWhy('Primary usage reached 90%. Using your fallback.'), 'fallback at the reserve')
+  assert.equal(routeWhy('Codex sol is at 90% usage or more. Using Claude Code opus, the next fallback.'), 'fallback at the reserve')
+  assert.equal(routeWhy('Codex sol is not available. Using Claude Code opus, the next default.'), 'fallback')
+  assert.equal(routeWhy('Primary usage unavailable. Kept the chosen lead.'), '')
 })

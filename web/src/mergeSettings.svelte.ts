@@ -14,8 +14,9 @@ class MergeSettings {
 
   load(project: string, force = false) {
     if (project === this.project && !force) return
+    // Reading the same project again keeps what is shown until the answer.
+    if (project !== this.project) this.github = false
     this.project = project
-    this.github = false
     api<{ github: boolean; follow_checkout: boolean; draft_prs: boolean; merge_deploys: boolean; can_edit: boolean }>('/projects/' + project + '/merge-settings')
       .then(s => { if (this.project === project) Object.assign(this, s) })
       .catch(() => {})

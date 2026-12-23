@@ -115,7 +115,9 @@ impl Wait {
 
 /// Whether CI lets the merge go at this head, under the project's policy.
 /// Off: not required. Advisory: wait for a result, then record it, never
-/// blocking. Required: the selected checks green.
+/// blocking. Required: the selected checks green. Settled: Off, for a merge
+/// nobody asked for one by one (`Row::policy`): whatever GitHub runs has
+/// finished, and nothing is red.
 fn ci_gate(policy: &str, state: Option<&str>) -> Result<&'static str, Wait> {
     match (policy, state) {
         ("off", Some("green")) => Ok("green"),
@@ -124,8 +126,9 @@ fn ci_gate(policy: &str, state: Option<&str>) -> Result<&'static str, Wait> {
         ("advisory", Some("none")) => Ok("none"),
         ("advisory", Some("red")) => Ok("advisory_red"),
         ("advisory", _) => Err(Wait::ChecksRunning),
-        ("required", Some("green")) => Ok("green"),
-        ("required", Some("red")) => Err(Wait::ChecksFailed),
+        ("settled", Some("none")) => Ok("none"),
+        ("required" | "settled", Some("green")) => Ok("green"),
+        ("required" | "settled", Some("red")) => Err(Wait::ChecksFailed),
         _ => Err(Wait::ChecksRunning),
     }
 }
@@ -640,6 +643,8 @@ struct Row {
     bound: Option<String>,
     revision: Option<i64>,
     ci: String,
+    /// REV approved with its red checks in view.
+    judged: bool,
     owner: String,
     approved: bool,
     in_review: bool,
@@ -647,10 +652,24 @@ struct Row {
     merge_grant: Option<Uuid>,
 }
 
+impl Row {
+    /// The CI rule for a merge under this grant. A sprint's standing word
+    /// says "once the checks pass", so it does not run ahead of them where
+    /// CI is Off. The person's own Merge there does not wait.
+    fn policy(&self, grant: &Grant) -> &str {
+        match self.ci.as_str() {
+            "off" if grant.standing && self.judged => "advisory",
+            "off" if grant.standing => "settled",
+            ci => ci,
+        }
+    }
+}
+
 async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
     sqlx::query_as(
         "SELECT p.id,p.project_id,p.repository,p.number,p.branch,p.head_sha,p.approved_tree,
             p.ci_state,p.ci_head,g.repository AS bound,g.revision,coalesce(g.ci,'off') AS ci,
+            coalesce(r.delivery#>>'{rounds,-1,ci,judged}'='true',false) AS judged,
             c.owner_login AS owner,
             coalesce(git_handoff(r,p.project_id,true) AND r.delivery#>>'{rounds,-1,tree}'=p.approved_tree
                 AND EXISTS(SELECT FROM members o WHERE o.project_id=p.project_id AND o.login=c.owner_login),
@@ -671,6 +690,8 @@ async fn load(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Row>> {
 #[derive(sqlx::FromRow)]
 struct Grant {
     id: Uuid,
+    /// Given for a whole sprint, not for this pull request.
+    standing: bool,
     repository: String,
     granted_by: String,
     role: Option<String>,
@@ -679,7 +700,7 @@ struct Grant {
 /// The live grants covering this pull request, with their givers' roles now.
 async fn grants(db: &PgPool, row: &Row) -> sqlx::Result<Vec<Grant>> {
     sqlx::query_as(
-        "SELECT g.id,g.repository,g.granted_by,m.role FROM merge_grants g
+        "SELECT g.id,g.pr_id IS NULL AS standing,g.repository,g.granted_by,m.role FROM merge_grants g
          JOIN pull_requests p ON p.id=$1
          LEFT JOIN members m ON m.project_id=g.project_id AND m.login=g.granted_by
          WHERE g.revoked_at IS NULL AND g.project_id=p.project_id
@@ -933,14 +954,15 @@ async fn pass(app: &App, id: Uuid) -> anyhow::Result<()> {
     }
     let checks =
         (row.ci_head.as_deref() == Some(pr.head.as_str())).then_some(row.ci_state.as_str());
-    let ci = match ci_gate(&row.ci, checks) {
+    let policy = row.policy(grant);
+    let ci = match ci_gate(policy, checks) {
         Ok(ci) => ci,
         Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
     };
     // "No checks" is settled early. A check that appeared since still counts.
     if ci == "none" {
         let now = watch::confirm(app, row.id, &pr.head).await?;
-        match ci_gate(&row.ci, now.as_deref()) {
+        match ci_gate(policy, now.as_deref()) {
             Ok("none") => {}
             Ok(_) => return Ok(wait(app, &row, Some(Wait::ChecksRunning), None).await?),
             Err(w) => return Ok(wait(app, &row, Some(w), None).await?),
@@ -1444,6 +1466,13 @@ mod tests {
         assert_eq!(ci_gate("required", Some("red")), Err(Wait::ChecksFailed));
         assert_eq!(ci_gate("required", Some("none")), Err(Wait::ChecksRunning));
         assert_eq!(ci_gate("required", None), Err(Wait::ChecksRunning));
+        // A sprint's own merges do not run ahead of what GitHub runs.
+        assert_eq!(ci_gate("settled", Some("green")), Ok("green"));
+        assert_eq!(ci_gate("settled", Some("none")), Ok("none"));
+        assert_eq!(ci_gate("settled", Some("red")), Err(Wait::ChecksFailed));
+        for running in [None, Some("pending"), Some("unknown")] {
+            assert_eq!(ci_gate("settled", running), Err(Wait::ChecksRunning));
+        }
     }
 
     #[test]
