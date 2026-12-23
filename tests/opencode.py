@@ -174,7 +174,10 @@ def check(h, project, fresh):
     for role in ("PLN", "REV"):
         reject(role=role)
         request(presets, {**preset, "role": role}, status=400)
-    reject(selection={**DEV, "effort": "low"})
+    reject(selection={**DEV, "effort": "Low; rm"})
+    # The levels are OpenCode's own, for each model.
+    assert request("models/available")["opencode"]["efforts"] == {MODEL: ["low", "medium", "high"], SECOND: []}
+    assert request("models/available", remote=h.USER)["opencode"].get("efforts", {}) == {}
     reject(kind="build", wake_on_jobs=True)
     reject(kind="build", reviewer=DEV)
     reject(kind="sprint", reviewer=CODEX, planner=DEV)
@@ -205,6 +208,28 @@ def check(h, project, fresh):
 
     def session(row):
         return sql(f"SELECT session_id FROM runs WHERE id='{row['id']}'")
+
+    # An effort is OpenCode's own option. It holds in the chat and goes with it.
+    high = wait(launch("report the effort", selection={**DEV, "effort": "high"}), "complete")
+    assert high["effort"] == "high" and "Effort high." in high["answer"], high["answer"]
+    assert usage()["requested_effort"] == "high"
+    held = wait(h.cli("run", pid, "ask", "report the effort", "--conversation", high["conversation_id"]), "complete")
+    assert held["context_stats"]["resumed"] and "Effort high." in held["answer"], held["answer"]
+    lower = wait(h.cli("run", pid, "ask", "report the effort", "--conversation", high["conversation_id"],
+                       "--provider", "opencode", "--model", MODEL), "complete")
+    assert lower["effort"] is None and "Effort default." in lower["answer"], lower["answer"]
+    for model, level, choose in ((MODEL, "max", "low, medium, high"), (SECOND, "low", "it without one")):
+        refused = wait(launch("Declined", selection={**DEV, "model": model, "effort": level}), "failed")
+        assert f"{model} has no {level} effort in OpenCode. Choose {choose}" in refused["progress"], refused["progress"]
+    # A preset's effort belongs to its model.
+    request(presets, {**preset, "effort": "low"})
+    follow = wait(h.cli("run", pid, "ask", "report the effort", "--workload", "quick"), "complete")
+    assert follow["effort"] == "low" and "Effort low." in follow["answer"], follow["answer"]
+    other = wait(h.cli("run", pid, "ask", "Ask about sums", "--workload", "quick",
+                       "--provider", "opencode", "--model", SECOND), "complete")
+    assert other["effort"] is None
+    request(presets, preset)
+    print("✓ Efforts from OpenCode's own list per model, kept on resume, reset, refused by name", flush=True)
 
     # A preset change cannot retarget an existing turn, including across restart.
     sid = session(first)
@@ -342,22 +367,25 @@ def check(h, project, fresh):
     held = wait(launch("Fix addition. LIMIT_DEV_CLAUDE_MID", kind="build", reviewer=CODEX,
                        selection={"workload": "quick", "provider": "claude", "model": "sonnet"}), "blocked")
     assert held["delivery"]["stage"] == "limited" and held["delivery"]["paused"]["seat"] == "DEV", held["delivery"]
-    assert request("models/available")["opencode"] == configured
-    for pick, error in (({"provider": "opencode", "model": MODEL, "effort": "low"},
-                         "OpenCode has no effort setting. Pick it without one."),
+    listed = request("models/available")["opencode"]
+    assert listed.pop("efforts").keys() == set(listed["models"]) and listed == configured
+    for pick, error in (({"provider": "opencode", "model": MODEL, "effort": "max"},
+                         "Pick an effort level this model lists."),
                         ({"provider": "opencode", "model": "demo/unknown"},
                          "That model is not in the current list. Refresh the list and pick again.")):
         assert request(f"runs/{held['id']}/limit", {"choice": "continue", "pick": pick}, status=400)["error"] == error
     error = request(f"runs/{held['id']}/route", {"role": "REV", "provider": "opencode", "model": MODEL}, status=400)
     assert error["error"].startswith("OpenCode can take DEV steps only: planning, review"), error
-    assert h.cli("limit", held["id"], "continue", "--provider", "opencode", "--model", MODEL) == {"ok": True}
+    assert h.cli("limit", held["id"], "continue", "--provider", "opencode", "--model", MODEL,
+                 "--effort", "medium") == {"ok": True}
     moved = wait(held, "verified", timeout=120)
     r = moved["delivery"]["rounds"][0]
     assert (r["developer"]["provider"], r["developer"]["model"]) == ("opencode", MODEL), r
+    assert r["developer"]["effort"] == "medium", r
     assert r["dev_route_reason"] == "switched by you" and r["reviewer"]["provider"] == "codex", r
     assert "partial.txt" in moved["diff"] and "continued on opencode" in moved["diff"]
     sql("UPDATE rate_windows SET reset_at=1 WHERE login='local'")
-    print("✓ Claude Code's DEV paused at its limit continues on OpenCode from the vault's list; REV and effort refused",
+    print("✓ Claude Code's DEV paused at its limit continues on OpenCode from the vault's list; REV and an unlisted effort refused",
           flush=True)
     import drive
     target = next(e for e in request(url + "/environments")["environments"] if e["id"] == project["machine_id"])

@@ -78,6 +78,73 @@ pub(super) fn selected(options: &Value, model: &str) -> Result<()> {
     Ok(())
 }
 
+/// The one select option `id` of a session.
+fn option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
+    options.as_array()?.iter().find(|option| option["id"] == id)
+}
+
+/// The effort levels the selected model offers. OpenCode's own `default`
+/// entry is the same as choosing none.
+pub(super) fn levels(options: &Value) -> Vec<String> {
+    option(options, "effort")
+        .and_then(|option| option["options"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|level| level["value"].as_str())
+        .filter(|level| *level != DEFAULT && crate::models::opencode_effort(level))
+        .take(12)
+        .map(str::to_owned)
+        .collect()
+}
+
+const DEFAULT: &str = "default";
+
+pub(super) async fn choose(
+    cli: &mut Interactive,
+    id: u64,
+    sid: &str,
+    config: &str,
+    value: &str,
+) -> Result<Value> {
+    let set = request(
+        cli,
+        id,
+        "session/set_config_option",
+        json!({"sessionId":sid,"configId":config,"value":value}),
+        "OpenCode rejected the requested provider/model",
+    )
+    .await?;
+    ensure!(
+        set.get("sessionId").is_none_or(|id| id == sid),
+        "OpenCode changed sessions during selection"
+    );
+    Ok(set)
+}
+
+/// A session that only answers what it offers. Returns it with the next
+/// free request ID.
+pub(super) async fn open(cli: &mut Interactive) -> Result<(String, u64)> {
+    let init = request(
+        cli,
+        1,
+        "initialize",
+        json!({"protocolVersion":1,"clientCapabilities":{}}),
+        "initialize",
+    )
+    .await?;
+    compatible(&init)?;
+    let fresh = request(
+        cli,
+        2,
+        "session/new",
+        json!({"cwd":"/workspace","mcpServers":[]}),
+        "session/new",
+    )
+    .await?;
+    let sid = fresh["sessionId"].as_str().filter(|s| session_id(s));
+    Ok((sid.context("Invalid OpenCode session ID")?.to_owned(), 3))
+}
+
 fn compatible(init: &Value) -> Result<&str> {
     let agent = &init["agentInfo"];
     let version = agent["version"]
@@ -99,10 +166,13 @@ fn compatible(init: &Value) -> Result<&str> {
     Ok(version)
 }
 
+/// Apart from the prompts, which count on from the model's request.
+const EFFORT_ID: u64 = 1_000_000;
+
 pub(super) async fn connect(
     cli: &mut Interactive,
     saved: Option<&str>,
-    model: &str,
+    (model, effort): (&str, Option<&str>),
     progress: &Progress,
     interactive: bool,
 ) -> Result<String> {
@@ -160,19 +230,33 @@ pub(super) async fn connect(
             .context("Invalid OpenCode session ID")?
             .to_owned()
     };
-    let set = request(
-        cli,
-        3,
-        "session/set_config_option",
-        json!({"sessionId":sid,"configId":"model","value":model}),
-        "OpenCode rejected the requested provider/model",
-    )
-    .await?;
-    ensure!(
-        set.get("sessionId").is_none_or(|id| id == &sid),
-        "OpenCode changed sessions during selection"
-    );
+    let mut set = choose(cli, 3, &sid, "model", model).await?;
     selected(&set["configOptions"], model)?;
+    // A resumed session keeps its last effort until told otherwise.
+    let wanted = effort.unwrap_or(DEFAULT);
+    let current = |set: &Value| {
+        option(&set["configOptions"], "effort").is_none_or(|o| o["currentValue"] == wanted)
+    };
+    if let Some(effort) = effort {
+        let offered = levels(&set["configOptions"]);
+        ensure!(
+            offered.iter().any(|level| level == effort),
+            "{model} has no {effort} effort in OpenCode. Choose {}",
+            if offered.is_empty() {
+                "it without one".to_owned()
+            } else {
+                offered.join(", ")
+            }
+        );
+    }
+    if !current(&set) {
+        set = choose(cli, EFFORT_ID, &sid, "effort", wanted).await?;
+        selected(&set["configOptions"], model)?;
+        ensure!(
+            current(&set),
+            "OpenCode did not confirm the requested effort. Stopped without replay"
+        );
+    }
     Ok(sid)
 }
 

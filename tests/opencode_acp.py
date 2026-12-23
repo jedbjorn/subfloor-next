@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import threading
 import time
 import urllib.request
 import uuid
@@ -614,6 +615,36 @@ def lead_tools(request, prompt, names):
 
 assert sys.argv[1:] == ["acp", "--log-level", "error"]
 CONFIG = Path("/home/agent/.config/opencode/opencode.json")
+
+
+def choices_for(model, effort="default"):
+    """OpenCode 2.6.3's options for a chosen model: some have no effort."""
+    options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
+    if not model.endswith("-8108"):
+        options.append({"id": "effort", "category": "thought_level", "type": "select", "currentValue": effort,
+                        "options": [{"value": v, "name": v} for v in ("low", "medium", "high", "default")]})
+    return options
+
+
+def listing(config):
+    """What each model offers: no prompt, no key, no network and no checkout."""
+    provider, block = next(iter(config["providers"].items()))
+    assert not list(Path("/workspace").iterdir()) and not Path("/h/forward").exists()
+    assert "fixture-private" not in json.dumps(config)
+    reply(receive("initialize"), protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
+          agentCapabilities={"sessionCapabilities": {"resume": {}}})
+    reply(receive("session/new"), sessionId="ses_levels", configOptions=choices_for(config["model"]))
+    for name in block["models"]:
+        choice = receive("session/set_config_option")
+        assert choice["params"]["configId"] == "model", choice
+        assert choice["params"]["value"].split("/", 1)[1] in block["models"], choice
+        reply(choice, configOptions=choices_for(choice["params"]["value"]))
+    assert not sys.stdin.readline()
+    sys.exit(0)
+
+
+if os.environ["SF_PROXY_TOKEN"] == "none":
+    listing(json.loads(CONFIG.read_text()))
 if "websearch" in json.loads(CONFIG.read_text()):
     research(CONFIG.read_text())
 assert Path.cwd() == Path("/workspace")
@@ -753,7 +784,10 @@ reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"
 start = receive("session/new", "session/resume")
 assert start["params"]["cwd"] == "/workspace" and not start["params"]["mcpServers"]
 memo = Path("/data/fixture-session")
-options = [{"id": "model", "currentValue": model, "options": [{"value": model, "name": model}]}]
+# A resumed session keeps the effort it last had.
+last = Path("/data/fixture-effort")
+effort = last.read_text() if last.exists() else "default"
+options = choices_for(model, effort)
 resumed = start["method"] == "session/resume"
 if lead_names and not resumed:
     lead_connect(lead_names)
@@ -774,14 +808,22 @@ reply(select, configOptions=options)
 if lead_names and resumed:
     # Real 2.6.3 opens a session, new or resumed, without waiting for the
     # server: on a busy computer it connects only now.
-    time.sleep(.5)
-    lead_connect(lead_names)
+    threading.Timer(.5, lead_connect, [lead_names]).start()
+frame = json.loads(sys.stdin.readline() or "null")
+if frame is None:
+    sys.exit(0)  # The host refused what this model offers.
+if frame["method"] == "session/set_config_option":
+    assert frame["params"]["configId"] == "effort" and frame["params"]["value"] != effort, frame
+    effort = frame["params"]["value"]
+    last.write_text(effort)
+    reply(frame, configOptions=choices_for(model, effort))
+    frame = None
 
 updates = []
 prompt = None
 while True:
-    frame = receive("session/prompt")
-    assert frame["params"]["sessionId"] == session
+    frame = frame or receive("session/prompt")
+    assert frame["method"] == "session/prompt" and frame["params"]["sessionId"] == session
     text = frame["params"]["prompt"][0]["text"]
     assert key not in text
     if prompt is None:
@@ -805,6 +847,7 @@ while True:
         message("I’m checking the calculator.")
         assert receive("session/cancel")["params"]["sessionId"] == session
         reply(frame, stopReason="cancelled")
+        frame = None
         continue
     if "mock failure" in request:
         reject(frame)
@@ -840,6 +883,8 @@ while True:
     if "reject next resume" in request:
         Path("/data/reject-resume").touch()
     perm_note = ""
+    if "report the effort" in request:
+        perm_note += f" Effort {effort}."
     if "PERM_POSTURE" in request:
         perm_note += f" Posture {commands}."
     if "PERM_EGRESS" in request:

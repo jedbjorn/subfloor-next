@@ -17,10 +17,11 @@ const development: Workloads = {
 const choices: Record<Role, Workloads> = {
   DEV: development,
   ADM: development,
+  // With both providers, REV is always of another AI family than DEV.
   REV: {
     big: [['Opus', 'high'], ['Astra', 'medium']],
     medium: [['Sonnet', 'high'], ['Sol', 'high']],
-    quick: development.quick,
+    quick: [['Sonnet', 'medium'], ['Sol', 'medium']],
     question: [['Sonnet', 'medium'], ['Sol', 'medium']],
   },
   PLN: {

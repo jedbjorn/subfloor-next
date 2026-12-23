@@ -18,7 +18,10 @@
   onMount(() => { void models.loadAvailable() })
   let preview = $state.raw(untrack(() => snapshot()))
   let ids = $state(suggestedIds(catalog))
-  let choice = $state<Choice>('codex')
+  // What is connected, until the person picks.
+  let picked = $state<Choice>()
+  const lists = (key: 'codex' | 'claude') => ['live', 'cached'].includes(models.available?.[key]?.status ?? '')
+  let choice = $derived<Choice>(picked ?? (lists('claude') ? lists('codex') ? 'both' : 'claude' : 'codex'))
   let busy = $state(false)
   let error = $state('')
   let stale = $state(false)
@@ -62,7 +65,7 @@
   {const host = $derived(models.host(value.provider))}
   {#if value.model}{providers[value.provider]} · {value.model}
   {:else if value.provider === 'codex' && host.model !== 'Codex default'}Codex host · {host.model}
-  {:else}{host.model}{/if}{value.provider === 'opencode' ? '' : ' · ' + (value.effort ?? host.effort)}
+  {:else}{host.model}{/if}{value.provider === 'opencode' && !value.effort ? '' : ' · ' + (value.effort ?? host.effort)}
 {/snippet}
 
 <Card as="section" class="suggested" aria-label="Suggested presets">
@@ -75,7 +78,7 @@
     </div>
     <Segmented label="Providers" class="providers">
       {#each Object.keys(choices) as key}
-        <button disabled={busy} aria-pressed={choice === key} onclick={() => choice = key as Choice}>{choices[key as Choice]}</button>
+        <button disabled={busy} aria-pressed={choice === key} onclick={() => picked = key as Choice}>{choices[key as Choice]}</button>
       {/each}
     </Segmented>
   </div>

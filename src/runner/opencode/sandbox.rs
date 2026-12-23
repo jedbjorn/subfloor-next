@@ -201,6 +201,25 @@ pub(crate) fn offline() -> Command {
     cmd
 }
 
+/// OpenCode's own folders inside the sandbox, and everything it would fetch
+/// or pick up by itself turned off.
+pub(super) fn environment(cmd: &mut Command) {
+    cmd.env("HOME", "/home/agent")
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_CONFIG_HOME", "/home/agent/.config")
+        .env("XDG_DATA_HOME", "/data")
+        .env("XDG_STATE_HOME", "/tmp/state")
+        .env("XDG_CACHE_HOME", "/tmp/cache")
+        .env("XDG_RUNTIME_DIR", "/run")
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+        .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
+        .env("OPENCODE_DISABLE_LSP_DOWNLOAD", "1")
+        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
+        .env("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1")
+        .env("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1")
+        .env("OPENCODE_DISABLE_CLAUDE_CODE", "1");
+}
+
 impl Launch {
     pub(crate) async fn preflight(&self, model: Option<&str>, cwd: &Path) -> Result<()> {
         self.checked(model, cwd).await?;
@@ -309,24 +328,11 @@ impl Launch {
         ])
         .args(&ports)
         .args(["--", "/h/opencode", "acp", "--log-level", "error"])
-        .env("HOME", "/home/agent")
-        .env("PATH", "/usr/bin:/bin")
-        .env("XDG_CONFIG_HOME", "/home/agent/.config")
-        .env("XDG_DATA_HOME", "/data")
-        .env("XDG_STATE_HOME", "/tmp/state")
-        .env("XDG_CACHE_HOME", "/tmp/cache")
-        .env("XDG_RUNTIME_DIR", "/run")
-        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
-        .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
-        .env("OPENCODE_DISABLE_LSP_DOWNLOAD", "1")
-        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
-        .env("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1")
-        .env("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1")
-        .env("OPENCODE_DISABLE_CLAUDE_CODE", "1")
         // process::command clears the inherited environment. The run token
         // stays off disk, off the command line and out of JSONL; it is
         // revoked when the run ends.
         .env("SF_PROXY_TOKEN", token.as_str());
+        environment(&mut cmd);
         if let Some(tools) = daemon.token() {
             // Like the run token: off disk and revoked when the run ends.
             cmd.env(lead::TOKEN_ENV, tools);

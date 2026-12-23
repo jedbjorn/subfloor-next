@@ -262,7 +262,7 @@ enum Action {
         /// One DEV work unit only
         #[arg(long, value_parser=clap::value_parser!(u8).range(1..=10))]
         unit: Option<u8>,
-        /// OpenCode takes DEV only, without an effort
+        /// OpenCode takes DEV only
         #[arg(long, value_parser=["claude","codex","opencode"])]
         provider: String,
         /// A model ID that `sf models` lists for this provider
@@ -425,7 +425,7 @@ struct RunOptions {
     /// Pin the provider for this chat, bypassing automatic fallback
     #[arg(long, value_parser=["codex","claude","opencode"])]
     provider: Option<String>,
-    /// OpenCode requires an allowed provider/model ID and no effort
+    /// OpenCode requires an allowed provider/model ID
     #[arg(long)]
     model: Option<String>,
     #[arg(long)]
@@ -552,10 +552,8 @@ impl RunOptions {
         kind: Kind,
         conversation: Option<Uuid>,
     ) -> Result<Value> {
-        if self.provider.as_deref() == Some("opencode")
-            && (self.model.is_none() || self.effort.is_some())
-        {
-            bail!("OpenCode requires --model provider/model and no --effort.");
+        if self.provider.as_deref() == Some("opencode") && self.model.is_none() {
+            bail!("OpenCode requires --model provider/model.");
         }
         let mut workload = self.workload.clone();
         if workload.is_none()

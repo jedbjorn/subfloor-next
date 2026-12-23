@@ -542,12 +542,17 @@ pub(super) async fn read(
     State(app): State<App>,
     Extension(Operator(login)): Extension<Operator>,
 ) -> Api {
-    let (claude, codex, opencode) = tokio::join!(
+    let (claude, codex, mut opencode, levels) = tokio::join!(
         listing(&app, &login, "claude", false),
         listing(&app, &login, "codex", false),
-        crate::connections::opencode(&app, &login)
+        crate::connections::opencode(&app, &login),
+        crate::runner::opencode::levels(&app.cfg, &login)
     );
-    // OpenCode's list is the vault's, as Settings → Connections shows it.
+    if opencode.is_object() {
+        opencode["efforts"] = json!(levels);
+    }
+    // OpenCode's list is the vault's, as Settings → Connections shows it,
+    // with the effort levels OpenCode itself reports for each model.
     Ok(Json(
         json!({"now":now(),"claude":claude,"codex":codex,"opencode":opencode}),
     ))

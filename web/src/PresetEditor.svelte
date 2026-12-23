@@ -133,7 +133,7 @@
           </div>
           <div class="lead">
             <strong>{lead.expected.model ?? providers[lead.provider] + ' default'}</strong>
-            <small class="dim">{providers[lead.provider]}{lead.provider === 'opencode' ? ' · Manual' : ' · ' + lead.effort + ' effort'}
+            <small class="dim">{providers[lead.provider]}{lead.provider === 'opencode' ? ' · Manual' : ''}{lead.provider === 'opencode' && !lead.expected.effort ? '' : ' · ' + lead.effort + ' effort'}
               {#if preset?.follow_latest && lead.provider === 'codex'} · Following latest{/if}
             </small>
             {#if lead.issue}<small class="warn">{lead.issue}</small>{/if}

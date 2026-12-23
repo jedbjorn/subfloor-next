@@ -15,7 +15,7 @@ export function supportsOpenCode(role: Role) {
 
 export function describeLead(lead: Lead) {
   const provider = providers[lead.provider]
-  if (lead.provider === 'opencode') return provider + ' · ' + (lead.model || 'Choose a model')
+  if (lead.provider === 'opencode') return [provider, lead.model || 'Choose a model', lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
   return [lead.model ? provider : provider + ' default', lead.model, lead.effort && lead.effort + ' effort'].filter(Boolean).join(' · ')
 }
 
@@ -76,7 +76,10 @@ export interface Listing {
   models: ListedModel[]
 }
 type Listed = 'claude' | 'codex'
-interface Available { now: number; claude?: Listing; codex?: Listing }
+interface Available {
+  now: number; claude?: Listing; codex?: Listing
+  opencode?: { efforts?: Record<string, string[]> } | null
+}
 
 function storageKey(role: Role) {
   return ['subfloor.workload', ws.data?.user, ws.project?.id, role].join('/')
@@ -143,6 +146,11 @@ class ModelSettings {
 
   list(provider: Provider) {
     return provider === 'opencode' ? undefined : this.available?.[provider]
+  }
+
+  /** The effort levels OpenCode itself offers for a model, once read. */
+  openLevels(model: string) {
+    return this.available?.opencode?.efforts?.[model] ?? []
   }
 
   /** Seconds since the host read this list, by the host's clock. */
@@ -228,8 +236,10 @@ class ModelSettings {
     // A manual override must name a model. Only following a preset can inherit its ID.
     if (provider === 'opencode') {
       const model = previous ? previous.model : selection.provider ? selection.model : preset?.model
-      const expected: Lead = { provider, model: model || null, effort: null }
-      return { provider, model: model ?? '', effort: 'default', label: describeLead(expected), expected,
+      // Its levels belong to one model: a manual choice brings its own.
+      const effort = previous ? previous.effort : selection.provider ? selection.effort : preset?.effort
+      const expected: Lead = { provider, model: model || null, effort: effort || null }
+      return { provider, model: model ?? '', effort: effort || 'default', label: describeLead(expected), expected,
         alternate: null, issue: this.issue(role, provider, expected.model) }
     }
     const host = this.host(provider)

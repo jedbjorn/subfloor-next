@@ -17,7 +17,7 @@ export const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max']
 // Levels the harness reports for this model, else the provider's full set.
 // An empty or default ID uses what the harness reports for its default.
 export function efforts(provider: Provider, id: string) {
-  if (provider === 'opencode') return []
+  if (provider === 'opencode') return models.openLevels(id)
   const reported = models.listed(provider, id)?.efforts
   if (provider === 'claude') return effortChoices(reported, undefined, claudeEfforts)
   return effortChoices(reported, models.data?.cache?.data?.models.find(m => m.id === id)?.efforts, codexEfforts)
