@@ -56,6 +56,11 @@ def _users(folder):
             try:
                 values = [v.partition(b"=")[2] for v in (entry / "environ").read_bytes().split(b"\0")]
             except PermissionError:
+                # Only there: an agent's sandbox names the folders it hides,
+                # other suites' too, and from a user namespace nobody else's
+                # environment can be read.
+                if (entry / "comm").read_text() != "ssh-agent\n":
+                    continue
                 values = (entry / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
