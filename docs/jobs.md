@@ -47,14 +47,14 @@ The board tracks background waits and follow-up steps under the original assignm
 | Cancelled | A stop request or cancelled/revoked source stopped the job. |
 | Interrupted | The server went down three times in a row while it ran. |
 
-A job that ran when the server went down runs again from the start in its own copy of the files, and its state says **Restarted**. Jobs have no network, so running one again repeats nothing outside. The turn waiting for it continues once, with the final result.
+A job that ran when the server went down runs again from the start in its own copy of the files, and its state says **Restarted**. What a job did over the network, it does again. The turn waiting for it continues once, with the final result.
 
 Use **Stop job** and confirm in the job panel or `sc job kill ID` to cancel queued or running work. A separate chat/sprint cancel applies to the lead and its associated active jobs.
 
 ## Execution boundaries
 
-Each job executes on a disposable local copy of its recorded Git tree in the same kind of isolated Bubblewrap sandbox used for local verification. It gets a private home, scratch storage, system tools and loopback networking. Build products and file edits in the copy are discarded. The host stores the tree ID, job status, exit code and final 32 KiB of combined standard output and error. The log expires 24 hours after finish, leaving the status record.
+Each job executes on a disposable local copy of its recorded Git tree in the same kind of isolated Bubblewrap sandbox used for local verification. It gets a private home, scratch storage, system tools and the server's network, so a job can download packages and call services. It has none of the server's credentials and no SSH. Build products and file edits in the copy are discarded. The host stores the tree ID, job status, exit code and the combined standard output and error. An agent gets a log of up to 15 KB whole. A longer one is shortened to its last lines, a summary marked as such and the path of the whole log, which `sc job tail` also refreshes while the job runs. Logs expire 24 hours after finish, leaving the status record.
 
-Use jobs for standalone local checks that can run with installed tools and the snapshot's files. Provision dependencies beforehand. Remote dev runner checks and configured environment add-ons belong to the normal saved verification flow in [Admin](admin.md). A passing job can inform DEV's work, while Verified requires the assigned environment's actual saved check on the unchanged candidate.
+Use jobs for standalone local checks that can run with installed tools and the snapshot's files. Remote dev runner checks and configured environment add-ons belong to the normal saved verification flow in [Admin](admin.md). A passing job can inform DEV's work, while Verified requires the assigned environment's actual saved check on the unchanged candidate.
 
 Starting an independent job is available through the local server CLI. Agent job creation is available to Codex builds and sprints. The project UI lets each authorized member inspect or stop their own jobs. The agent-side `sc` client uses a turn-local mailbox with its project, chat and owner fixed by the host. Job output is data and the wake instruction comes from the host. The optional continuation belongs to the original agent-started turn.

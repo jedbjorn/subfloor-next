@@ -39,7 +39,7 @@ mod taps;
 mod tests;
 
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use scratch::recover;
+pub(crate) use scratch::{recover, state};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -100,6 +100,8 @@ pub struct Job {
     /// Linked specs and decisions too large for the prompt, for a review's
     /// scope/ folder (planning/scope.rs).
     pub scope: Vec<(String, String)>,
+    /// Where this chat's long texts are kept for its agents.
+    pub full: Option<crate::full::Files>,
 }
 
 impl Job {
@@ -581,12 +583,19 @@ async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result<Outcome> {
     }
     // The peak resident memory of this turn's processes tunes the scheduler.
     let peak = crate::scheduler::memory::Peak::watch(cwd);
-    let mut reply = match job.provider.as_str() {
-        "claude" => claude::invoke(job, cwd, progress).await?,
-        "opencode" => opencode::invoke(job, cwd, progress).await?,
-        "codex" => codex::invoke(job, cwd, progress).await?,
+    if let Some(full) = &job.full {
+        full.show(cwd).await;
+    }
+    let reply = match job.provider.as_str() {
+        "claude" => claude::invoke(job, cwd, progress).await,
+        "opencode" => opencode::invoke(job, cwd, progress).await,
+        "codex" => codex::invoke(job, cwd, progress).await,
         _ => bail!("Unknown provider"),
     };
+    if let Some(full) = &job.full {
+        full.hide(cwd).await;
+    }
+    let mut reply = reply?;
     reply.telemetry.peak_rss(peak.kb());
     reply.telemetry.context = progress.take_context();
     if let Some(window) = reply.telemetry.context.window {
@@ -853,7 +862,8 @@ async fn verify(
         progress.stage("Running the configured checks in separate workspaces");
         let current = || crate::delivery::current(&binding.app, binding.run);
         let candidate = &out;
-        let evidence = checks::run(check, &binding.list, tree, |script| async move {
+        let evidence = checks::run(check, &binding.list, tree, |script, n, limit| async move {
+            let keep = Keep::check(job, n);
             progress.touch();
             current().await?;
             confirm(checkout, candidate).await?;
@@ -865,15 +875,16 @@ async fn verify(
                         &script,
                         &job.packs,
                         dev::Verification::Named,
+                        &keep,
                     )
                     .await?
             } else {
                 let script = local_script(&script, job.bot_pr);
-                verify_copy(checkout, tree, &script, &job.packs, current).await?
+                verify_copy(checkout, tree, &script, &job.packs, keep, current).await?
             };
             confirm(checkout, candidate).await?;
             current().await?;
-            Ok(result.report())
+            Ok(result.report(job.full.as_ref(), limit).await)
         })
         .await?;
         out.verification.push_str(&evidence.log);
@@ -896,10 +907,11 @@ async fn verify(
                 } else {
                     dev::Verification::Direct
                 },
+                &Keep::check(job, 1),
             )
             .await
         {
-            Ok(result) => result.report(),
+            Ok(result) => result.report(job.full.as_ref(), crate::full::WHOLE).await,
             Err(error) => {
                 out.blocked = true;
                 out.verification.push_str(&format!(
@@ -911,12 +923,13 @@ async fn verify(
     } else {
         progress.stage("Running the saved dev check in an isolated local workspace");
         let script = local_script(check, job.bot_pr);
-        match verify_copy(checkout, tree, &script, &job.packs, || {
+        let keep = Keep::check(job, 1);
+        match verify_copy(checkout, tree, &script, &job.packs, keep, || {
             confirm(checkout, &out)
         })
         .await
         {
-            Ok(result) => result.report(),
+            Ok(result) => result.report(job.full.as_ref(), crate::full::WHOLE).await,
             Err(err) => {
                 out.blocked = true;
                 (false, format!("Cannot verify the local candidate. {err}"))
@@ -947,7 +960,14 @@ async fn verify(
 // Both a user-supplied check and an explicit background command may execute
 // project code. Give each a private home, PID tree and loopback. Keep the
 // host's Git administration directory and runtime state outside the sandbox.
-fn sandbox(cwd: &Path, scratch: &scratch::Scratch) -> Result<tokio::process::Command> {
+///
+/// With `online` it reaches the network as an agent's own shell does, without
+/// SSH. Otherwise it has a private loopback only.
+fn sandbox(
+    cwd: &Path,
+    scratch: &scratch::Scratch,
+    online: bool,
+) -> Result<tokio::process::Command> {
     let mut cmd = process::command(Path::new("/usr/bin/bwrap"), cwd);
     let passwd = scratch.path().join("passwd");
     // initdb needs a username. Only provide the sandbox identity.
@@ -964,6 +984,20 @@ fn sandbox(cwd: &Path, scratch: &scratch::Scratch) -> Result<tokio::process::Com
         "--die-with-parent",
         "--new-session",
     ]);
+    if online {
+        cmd.arg("--share-net");
+        // How a program finds a host and trusts its certificate.
+        for path in [
+            "/etc/resolv.conf",
+            "/etc/nsswitch.conf",
+            "/etc/ssl",
+            "/etc/pki",
+            "/etc/ca-certificates",
+        ] {
+            cmd.args(["--ro-bind-try", path, path]);
+        }
+        confine::no_ssh(&mut cmd);
+    }
     for path in [
         "/usr",
         "/bin",
@@ -1015,7 +1049,7 @@ pub async fn background_command(
         .as_ref()
         .map_or((repo, tree), |f| (f.checkout.path.as_path(), &f.tree));
     git::task_copy(repo, tree, &dir).await?;
-    let mut cmd = sandbox(&dir, scratch)?;
+    let mut cmd = sandbox(&dir, scratch, true)?;
     cmd.arg("--").args(argv);
     Ok(cmd)
 }
@@ -1102,6 +1136,7 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     tree: &str,
     script: &str,
     packs: &[String],
+    keep: Keep<'_>,
     authorized: impl FnOnce() -> F,
 ) -> Result<checks::Execution> {
     let _lease = dev::lease(crate::environments::HERE).await;
@@ -1119,9 +1154,9 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
     );
     authorized().await?;
     browser_matches(&dir, packs)?;
-    let mut result = check_dev_mode(&dir, script, packs, true).await?;
+    let mut result = check_dev_mode(&dir, script, packs, true, &keep).await?;
     if let Some(note) = flat.as_ref().and_then(git::Flat::note) {
-        result.log.insert_str(0, &note);
+        result.head += &note;
     }
     if !checkout.copy_matches(&dir, tree).await? {
         return Err(checks::Stop::ChangedFiles.error("The saved check changed project files."));
@@ -1130,9 +1165,39 @@ async fn verify_copy<F: Future<Output = Result<()>> + Send>(
 }
 
 async fn check_dev(cwd: &Path, script: &str, packs: &[String]) -> Result<(bool, String)> {
-    check_dev_mode(cwd, script, packs, false)
-        .await
-        .map(checks::Execution::report)
+    let keep = Keep::loose(false);
+    let result = check_dev_mode(cwd, script, packs, false, &keep).await?;
+    Ok(result.report(None, crate::full::WHOLE).await)
+}
+
+/// Where a check's whole output goes, and whether it reaches the network.
+struct Keep<'a> {
+    files: Option<&'a crate::full::Files>,
+    name: String,
+    online: bool,
+}
+
+impl<'a> Keep<'a> {
+    /// A check no chat reads: its output ends with it.
+    fn loose(online: bool) -> Self {
+        Self {
+            files: None,
+            name: String::new(),
+            online,
+        }
+    }
+
+    /// The nth check of a turn. A dependency bot's code is untrusted: its
+    /// checks stay offline.
+    fn check(job: &'a Job, n: usize) -> Self {
+        let name = format!("check-{n}.log");
+        let files = job.full.as_ref();
+        Self {
+            files,
+            name: files.map_or_else(|| name.clone(), |f| f.name(&name)),
+            online: !job.bot_pr,
+        }
+    }
 }
 
 async fn check_dev_mode(
@@ -1140,9 +1205,10 @@ async fn check_dev_mode(
     script: &str,
     packs: &[String],
     isolated: bool,
+    keep: &Keep<'_>,
 ) -> Result<checks::Execution> {
     let scratch = process::scratch()?;
-    let mut cmd = sandbox(cwd, &scratch)?;
+    let mut cmd = sandbox(cwd, &scratch, keep.online)?;
     cmd.args(crate::components::browser::sandbox_args(packs)?);
     cmd.args(["--", "/bin/sh", "-e", "-s"]);
     let mut setup = check_setup(packs);
@@ -1153,34 +1219,49 @@ async fn check_dev_mode(
         setup.push_str(&format!("printf '%s' '{marker}'\n"));
     }
     setup.push_str(script);
-    let (status, out, err) = process::execute(&mut cmd, setup.as_bytes(), |pipe| {
-        process::capture(pipe, 48 * 1024)
+    let mut log = crate::full::Log::create(keep.files, &keep.name, "local dev check")?;
+    // What comes before the marker belongs to the add-ons' preparation.
+    let mut started = !isolated;
+    let mut before = Vec::new();
+    let status = process::follow(&mut cmd, setup.as_bytes(), |bytes| {
+        if started {
+            return Ok(log.push(bytes)?);
+        }
+        before.extend_from_slice(bytes);
+        let at = before
+            .windows(marker.len())
+            .position(|w| w == marker.as_bytes());
+        if let Some(at) = at {
+            started = true;
+            log.push(&before[..at])?;
+            log.push(&before[at + marker.len()..])?;
+            before = Vec::new();
+        } else if before.len() > 1 << 20 {
+            // Preparation says little; its end is what explains a failure.
+            before.drain(..512 << 10);
+        }
+        Ok(())
     })
     .await?;
-    let mut log = format!("Local dev check ({status})\n{}", out.display());
-    if !err.bytes.is_empty() {
-        log.push_str(&format!("\n{}", err.display()));
+    log.push(&before)?;
+    let log = log.finish()?;
+    let head = format!("Local dev check ({status})\n");
+    if !started {
+        return Err(checks::Stop::NotStarted.error(format!(
+            "The configured check did not start. {head}{}",
+            log.end(crate::full::WHOLE)
+        )));
     }
-    // PostgreSQL TEXT cannot contain a NUL code point, even in a setup error.
-    detect::seen(
-        At::new("check", Direction::Command).detail("local dev check"),
-        &log,
-    );
-    let mut log = scrub::scrub_owned(log.replace('\0', "�"));
-    if isolated {
-        if !log.contains(&marker) {
-            return Err(checks::Stop::NotStarted
-                .error(format!("The configured check did not start. {log}")));
-        }
-        log = log.replacen(&marker, "", 1);
-        if let Some(code @ (126 | 127)) = status.code() {
-            return Err(checks::Stop::Unavailable(code.into())
-                .error(format!("Missing or non-executable dev command. {log}")));
-        }
+    if isolated && let Some(code @ (126 | 127)) = status.code() {
+        return Err(checks::Stop::Unavailable(code.into()).error(format!(
+            "Missing or non-executable dev command. {head}{}",
+            log.end(crate::full::WHOLE)
+        )));
     }
     Ok(checks::Execution {
         passed: status.success(),
         code: status.code().map(i64::from),
+        head,
         log,
     })
 }

@@ -170,13 +170,13 @@ async fn edit(
     change(&app, req).await
 }
 
-/// What the owner sees about CLI updates, for DevOps on a loopback request.
+/// What the owner sees about CLI updates, for DevOps.
 pub(crate) async fn summary(app: &App) -> Api {
     snapshot(app).await
 }
 
-/// Check or update one CLI for DevOps. Only a request the owner made on a
-/// loopback connection reaches here; `revision` is the one DevOps was shown.
+/// Check or update one CLI for DevOps, which only the owner can ask, from any
+/// of their devices. `revision` is the one DevOps was shown.
 pub(crate) async fn start(app: &App, provider: &str, revision: &str, action: &str) -> Api {
     change(
         app,

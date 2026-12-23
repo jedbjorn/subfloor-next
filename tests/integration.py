@@ -2389,6 +2389,8 @@ if __name__=="__main__":
         # The scheduler sizes its caps from memory. Fix it, so a busy test machine
         # never holds work: 16 GiB with 8 GiB free (scratch servers only).
         env.update(SF_MEMORY_TOTAL="16384", SF_MEMORY_AVAILABLE="8192")
+        # Nobody answers some questions here: do not wait ten minutes for that.
+        env["SF_QUESTION_WAIT"]="30"
         if "--permissions" in sys.argv:
             # A throwaway SSH key and agent in the disposable home only.
             import permissions

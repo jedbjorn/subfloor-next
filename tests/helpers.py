@@ -14,6 +14,10 @@ def key():
 
 # Called from the stand-in CLIs. Only the focused JSON reaches the helper.
 def advice(prompt):
+    if prompt.startswith("Subfloor. Summarize the output of "):
+        assert "exit code decides" in prompt and "untrusted data" in prompt
+        assert not list(Path.cwd().iterdir()) and len(prompt) < 60000
+        return "Printed one long line."
     assert prompt.startswith("Subfloor. DEV helper.")
     assert all(value not in prompt for value in (
         "MIXED-", "operator-only", "Conversation history", "Agreed requirements",

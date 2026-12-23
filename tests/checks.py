@@ -1,6 +1,9 @@
 """Single and named dev checks in integration.py's disposable projects and paired guest."""
+import http.server
 import json
+import socketserver
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 from fleet import until
@@ -173,7 +176,19 @@ test -e test_add.py"""
     receipts(first, labels, "passed passed failed skipped")
     assert first["check"] == "failed" and first["verdict"] == "inconclusive"
     assert '"passed":true' in bad["verification"] and "ran-last" not in bad["verification"]
-    assert len(bad["verification"].encode()) <= 65536 and "[output truncated]" in bad["verification"]
+    assert len(bad["verification"].encode()) <= 65536 and "[Shortened from 157 KiB." in bad["verification"]
+    # Whole at its path for each agent, a marked summary where a model is free.
+    assert "/full/" in bad["verification"] and ("Summary written by" in bad["verification"]
+                                               or "First lines:" in bad["verification"])
+    # Checks reach the network, as an agent's own shell does, without SSH.
+    with socketserver.TCPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler) as web:
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        reach = f"""python3 -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:{web.server_address[1]}/").status)'
+python3 -c 'import socket; socket.create_connection(("127.0.0.1", 22), 2)' && exit 9 || true"""
+        configure([], verify=reach, packs=[])
+        assert "\n200\n" in run("verified")["verification"]
+        web.shutdown()
+    configure(configured, verify=h.CHECK, packs=[])
     assert not bad["git_handoff"] and bad["diff"]
     repaired = run(kind="sprint", prompt="REV_REPAIR", reviewer=reviewer, planner=editor,
                    live_drive=True, repairs=1)

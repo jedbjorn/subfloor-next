@@ -77,6 +77,7 @@ impl Fixture {
             browser: None,
             commands: Default::default(),
             scope: Vec::new(),
+            full: None,
             model: Some("sample".into()),
             effort: Some("high".into()),
             timeout: Some(Duration::from_secs(10)),

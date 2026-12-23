@@ -500,8 +500,11 @@ impl Machine {
         header: Value,
         pack: Vec<u8>,
     ) -> Result<Value> {
-        let limit = if let Some(proof) = header["proof_bytes"].as_u64() {
-            drive::reply_limit(usize::try_from(proof)?)
+        let room = header["proof_bytes"]
+            .as_u64()
+            .or(header["log_bytes"].as_u64());
+        let limit = if let Some(room) = room {
+            drive::reply_limit(usize::try_from(room)?)
         } else if header["operation"] == "test" {
             4096
         } else {
@@ -798,6 +801,7 @@ impl Remote {
         script: &str,
         packs: &[String],
         mode: Verification<'_>,
+        keep: &super::Keep<'_>,
     ) -> Result<checks::Execution> {
         let named = matches!(mode, Verification::Named | Verification::Baseline(_));
         let v = self
@@ -830,7 +834,8 @@ impl Remote {
         Ok(checks::Execution {
             passed,
             code,
-            log: format!("Remote dev check · {} · {}\n{}", m.kind, m.platform, log),
+            head: format!("Remote dev check · {} · {}\n", m.kind, m.platform),
+            log: crate::full::Kept::of(keep.files, &keep.name, "remote dev check", log)?,
         })
     }
 
@@ -998,6 +1003,9 @@ impl Remote {
             if m.platform == "linux" {
                 header["setup"] = json!(super::check_setup(packs));
             }
+        } else {
+            // A runner before 1.5.0 returns the first 32 KiB of the output.
+            header["log_bytes"] = json!(crate::scheduler::memory::room() / 4);
         }
         let started = std::time::Instant::now();
         let v = match m.call(&self.state, target.as_ref(), header, pack).await {

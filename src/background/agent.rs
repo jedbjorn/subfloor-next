@@ -76,7 +76,18 @@ impl Agent {
             Request::Start(start) => scope.start(self.project, Some(self.source), start).await,
             Request::List => Ok(json!({"jobs":scope.rows(Some(self.project),None,false).await?})),
             Request::Status { id } => scope.get(id, false).await,
-            Request::Tail { id } => scope.get(id, true).await,
+            Request::Tail { id } => {
+                let job = scope.get(id, true).await?;
+                // The log so far, for an agent that wants more than its end.
+                let cwd = self.app.cfg.state.join("worktrees");
+                crate::full::Files::of(&self.app, &self.login, self.conversation, self.source)
+                    .place(
+                        &super::worker::name(id),
+                        &cwd.join(self.conversation.to_string()),
+                    )
+                    .await;
+                Ok(job)
+            }
             Request::Kill { id } => scope.cancel(id).await,
         }
     }

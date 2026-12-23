@@ -106,7 +106,7 @@ def exercise(h, root):
             turns = api("ops?conversation_id=" + run["conversation_id"])["turns"]
             row = next(t for t in turns if t["id"] == run["id"])
             if row["status"] not in ("queued", "running"):
-                assert row["status"] == expected, row
+                assert expected is None or row["status"] == expected, row
                 return row
             time.sleep(.04)
         raise AssertionError(row)
@@ -327,17 +327,15 @@ def exercise(h, root):
     shown = picture(calls("Check for a server update")[0])["server"]
     assert isinstance(shown["cli_updates"], dict) and {c["cli"] for c in shown["cli_updates"]["clis"]} == \
         {"codex", "claude"}, shown["cli_updates"]
-    # Over the tailnet, CLI updates stay with the server itself and DevOps says so.
-    plan("Update the codex CLI", [{"action": "cli_update", "cli": "codex", "do": "update"}, "unreachable"])
+    # The owner's other devices see and start them just the same.
+    plan("Update the codex CLI", [{"action": "cli_update", "cli": "codex", "do": "update"}, "Done."])
     remote = api("ops/runs", {"prompt": "Update the codex CLI", "request_id": str(uuid.uuid4())}, remote=h.OWNER)
-    refused = wait(remote, "blocked")["answer"]
-    assert refused.endswith("CLI updates can only be seen and started from Subfloor opened on the server itself. "
-                            "Ask DevOps from there, or use Settings → Connections → CLI updates there."), refused
-    assert isinstance(picture(calls("Update the codex CLI")[0])["server"]["cli_updates"], str)
-    assert sql("SELECT count(*) FROM harness_updates WHERE state<>'idle'") == "0"
+    remote = wait(remote, None)["answer"]
+    assert "opened on the server" not in remote, remote
+    assert isinstance(picture(calls("Update the codex CLI")[0])["server"]["cli_updates"], dict)
     print("Server update check: " + checked, flush=True)
     for call in calls():
         assert str(h.state) not in call["prompt"] and str(repos) not in call["prompt"]
         assert h.USER not in call["prompt"] and h.OWNER not in call["prompt"]
-    print("✓ A server update check reports from the host; CLI updates only from a request sent on the server",
+    print("✓ A server update check reports from the host; CLI updates from any of the owner's devices",
           flush=True)

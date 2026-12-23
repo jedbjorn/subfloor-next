@@ -269,12 +269,19 @@ impl Lease<'_> {
                     script,
                     &p.packs,
                     Verification::Baseline(self),
+                    &super::Keep::loose(true),
                 )
                 .await
         } else {
-            super::verify_copy(&snapshot.checkout, &p.head.tree, script, &p.packs, || {
-                self.authorized()
-            })
+            let keep = super::Keep::loose(true);
+            super::verify_copy(
+                &snapshot.checkout,
+                &p.head.tree,
+                script,
+                &p.packs,
+                keep,
+                || self.authorized(),
+            )
             .await
         };
         self.authorized().await?;

@@ -69,6 +69,10 @@ impl Ledger {
             ..Self::default()
         }
     }
+    /// Whether the last step failed.
+    pub fn blocked(&self) -> bool {
+        self.blocked
+    }
     pub fn receipts(&self) -> &str {
         &self.receipts
     }
@@ -120,19 +124,21 @@ struct Session<'a> {
     answer: String,
 }
 
-/// One reply, one operation at most: the project ADM chat.
-pub(crate) async fn apply(
-    app: &App,
-    context: Context,
-    final_reply: &str,
-    shutdown: watch::Receiver<bool>,
-) -> anyhow::Result<Receipt> {
-    let mut ledger = Ledger::default();
-    step(app, context, final_reply, shutdown, &mut ledger).await?;
-    Ok(ledger.receipt())
+/// The most operations one request runs, so a model that goes in circles
+/// comes to an end.
+pub(crate) const MAX_STEPS: usize = 200;
+
+/// The latest receipts of a long request, within a bounded prompt.
+pub(crate) fn recent(receipts: &str) -> String {
+    const KEEP: usize = 48 * 1024;
+    if receipts.len() <= KEEP {
+        return receipts.to_owned();
+    }
+    let start = receipts.ceil_char_boundary(receipts.len() - KEEP);
+    format!("[Earlier receipts omitted]\n{}", &receipts[start..])
 }
 
-/// Apply one step of a request. Server DevOps calls this again with the
+/// Apply one step of a request. ADM and DevOps call this again with the
 /// same ledger after each applied operation.
 pub(crate) async fn step(
     app: &App,
@@ -321,6 +327,18 @@ impl Session<'_> {
         .bind(units(&saved) as i32)
         .execute(&mut *tx)
         .await?;
+        if let Some(p) = &self.project {
+            // `begin` locked the project as this turn knew it, so what differs
+            // now is this operation's own work. The next step starts from it.
+            sqlx::query(
+                "UPDATE runs r SET machine_id=p.machine_id,environment_revision=p.environment_revision
+                 FROM projects p WHERE r.id=$1 AND p.id=$2",
+            )
+            .bind(self.run)
+            .bind(p.id)
+            .execute(&mut *tx)
+            .await?;
+        }
         self.running()?;
         tx.commit().await?;
         self.taken = true;

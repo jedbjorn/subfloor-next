@@ -206,14 +206,20 @@ def wait_for_check(child, timeout):
     raise TimeoutError(f"Stopped after {round(timeout)} seconds.")
 
 
-def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
-    """Bound logs and stop a timed-out command and its children."""
+def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900, end=False):
+    """Bound logs and stop a timed-out command and its children. A log over
+    the limit keeps its beginning, or with `end` its end."""
     output = bytearray()
 
     def drain(pipe):
         with pipe:
             while chunk := os.read(pipe.fileno(), 8192):
-                output.extend(chunk[:max(0, limit + 1 - len(output))])
+                if end:
+                    output.extend(chunk)
+                    if len(output) > 2 * limit:
+                        del output[:-limit - 1]
+                else:
+                    output.extend(chunk[:max(0, limit + 1 - len(output))])
 
     with sp.Popen(command, cwd=cwd, env=env, stdin=stdin, stdout=sp.PIPE,
                   stderr=sp.STDOUT, start_new_session=SYSTEM != "windows") as child:
@@ -232,17 +238,32 @@ def execute(command, cwd, env, *, stdin=sp.DEVNULL, limit=32768, timeout=900):
                 finally:
                     child.kill()
         reader.join(timeout=3)
+    if end and len(output) > limit:
+        return code, "[earlier output discarded]\n" + output[-limit:].decode("utf-8", "replace")
     text = output[:limit].decode("utf-8", "replace")
     if len(output) > limit:
         text += "\n[output truncated]"
     return code, text
 
 
+def check_log(command, repo, env, request):
+    """A check's whole output, as far as the server's answer has room for it."""
+    room = free_room(request.get("log_bytes", 65536))
+    code, log = execute(command, repo, env, limit=room // 2, timeout=None, end=True)
+    # Control characters take six bytes each in the answer.
+    while (size := len(json.dumps(log))) > room:
+        log = "[earlier output discarded]\n" + log[-(len(log) * room // size - 64):]
+    return code, log
+
+
 def proof_room(request):
     """Bytes of proof one reply may carry: what the server has room for, and
     what this machine can hold in memory. Older servers take 8 MiB."""
-    room = request.get("proof_bytes", 8 * 1024 * 1024)
-    require(type(room) is int and room > 0)
+    return free_room(request.get("proof_bytes", 8 * 1024 * 1024))
+
+
+def free_room(room):
+    require(type(room) is int and room >= 1024)
     with contextlib.suppress(OSError, StopIteration, ValueError):
         lines = Path("/proc/meminfo").read_text().splitlines()
         free = next(int(row.split()[1]) for row in lines if row.startswith("MemAvailable:"))
@@ -908,7 +929,7 @@ def verify(request, revit, root):
         if drive:
             observation = observe(command, repo, env, root, proof_room(request))
         else:
-            code, log = execute(command, repo, env, timeout=None)
+            code, log = check_log(command, repo, env, request)
         git("add", "-A", "--", ".")
         unchanged = git("write-tree").strip().decode()==tree
         if drive:

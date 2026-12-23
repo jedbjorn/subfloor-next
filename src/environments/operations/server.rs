@@ -51,7 +51,7 @@ pub(super) struct Handles {
     pub addons: Vec<(String, Addon)>,
     /// Test box revisions by machine, as shown.
     pub boxes: Vec<(Uuid, i64)>,
-    /// CLI update revisions by provider, as shown on a loopback request.
+    /// CLI update revisions by provider, as shown.
     pub cli: Vec<(String, String)>,
 }
 
@@ -332,7 +332,6 @@ pub(super) async fn outside(
     picture: &mut Value,
     handles: &mut Handles,
     addresses: &[String],
-    loopback: bool,
 ) {
     let accounts = crate::connections::accounts(app, LOCAL, true).await;
     let access = app.access();
@@ -455,9 +454,7 @@ pub(super) async fn outside(
         }
         picture["addons"] = json!(list);
     }
-    picture["cli_updates"] = if !loopback {
-        json!(super::upkeep::LOOPBACK)
-    } else {
+    picture["cli_updates"] = {
         match crate::harness_updates::summary(app).await {
             Ok(summary) => {
                 let mut list = Vec::new();

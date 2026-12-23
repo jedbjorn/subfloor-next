@@ -14,6 +14,7 @@ pub(crate) mod child;
 pub(crate) mod lead;
 mod report;
 mod run;
+pub(crate) use run::note;
 pub(crate) mod sandbox;
 pub(crate) mod settings;
 pub(crate) mod tool;

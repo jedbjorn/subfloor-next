@@ -91,6 +91,11 @@ impl Needles {
             .collect()
     }
 
+    /// The longest value, for text that comes in pieces.
+    pub(crate) fn longest(&self) -> usize {
+        self.0.iter().map(|(n, _)| n.len()).max().unwrap_or(0)
+    }
+
     pub(crate) fn contains(&self, text: &str) -> bool {
         self.0.iter().any(|(n, _)| text.contains(n.as_str()))
     }

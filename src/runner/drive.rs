@@ -185,7 +185,7 @@ pub(super) async fn observe(
             }
         }
         super::browser_matches(&dir, packs)?;
-        let mut cmd = sandbox(&dir, &scratch)?;
+        let mut cmd = sandbox(&dir, &scratch, false)?;
         cmd.args(crate::components::browser::sandbox_args(packs)?);
         cmd.args([
             "--ro-bind-try",

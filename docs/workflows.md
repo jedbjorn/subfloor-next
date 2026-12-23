@@ -225,7 +225,7 @@ Checks V07 D12 D14 V05 V19
 
 ## Set up Live drive
 
-1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated workspace with private loopback networking. CI is optional.
+1. As a project admin, choose **Admin → Environments → Configure** on the dev target. Save a **Verification command** such as `python3 -B -m unittest discover` for a Python suite. Local checks run in an isolated copy of the project with the server's network. CI is optional.
 2. Add a **Live drive script** or adapt **Use HTTP example**. Start the candidate, exercise a behavior, log the result and exit nonzero on failure. For example, compare the token totals in a running dashboard with the session records from two projects.
 3. Write any proof images or videos directly into the directory named by `SF_PROOF_DIR`. The host collects up to eight files totaling 8 MiB per round. Choose **Save changes**, then **Check** the environment.
 4. **Live drive** includes REV and automatic repairs. A repairable failed interaction goes back to DEV. The host checks and drives the new candidate on the same dev target. REV needs a passing drive to approve it.
@@ -630,7 +630,7 @@ Checks M02 M06 M07 M14 W07
 
 1. In a Codex Build or sprint, ask DEV to start a long test using `sc job` and report its ID. It runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
 2. For an unreviewed Codex assignment, select **Wake DEV when jobs finish** before sending to authorize one extra model turn. Independent review excludes that wake. Newer work, cancellation, lost jobs or changed environment settings can prevent it.
-3. Open **Chats → Jobs** and choose a job to inspect the log. On a phone, use **Background jobs** in the inbox. **Stop job → Confirm stop** cancels the command. The last 32 KiB of output stays for 24 hours.
+3. Open **Chats → Jobs** and choose a job to inspect the log. On a phone, use **Background jobs** in the inbox. **Stop job → Confirm stop** cancels the command. The output stays for 24 hours.
 4. A passing job shows that its snapshot command succeeded. Check **Review changes** for the separate verification result on the assigned dev environment.
 
 Checks W11 W12 W14

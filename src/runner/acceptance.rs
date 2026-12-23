@@ -214,14 +214,26 @@ impl Snapshot {
         })
     }
 
-    pub async fn verify_named(&self, app: &App, id: Uuid, script: &str) -> Result<(bool, String)> {
-        self.command(app, id, script, super::dev::Verification::Named)
+    pub async fn verify_named(
+        &self,
+        app: &App,
+        id: Uuid,
+        script: &str,
+        limit: usize,
+    ) -> Result<(bool, String)> {
+        self.command(app, id, script, super::dev::Verification::Named, limit)
             .await
     }
 
     pub async fn verify(&self, app: &App, id: Uuid, script: &str) -> Result<(bool, String)> {
-        self.command(app, id, script, super::dev::Verification::Reviewed)
-            .await
+        self.command(
+            app,
+            id,
+            script,
+            super::dev::Verification::Reviewed,
+            crate::full::WHOLE,
+        )
+        .await
     }
 
     async fn command(
@@ -230,10 +242,18 @@ impl Snapshot {
         id: Uuid,
         script: &str,
         mode: super::dev::Verification<'_>,
+        limit: usize,
     ) -> Result<(bool, String)> {
         let result = if let Some(remote) = &self.remote {
             remote
-                .verify(&self.checkout, &self.tree, script, &self.packs, mode)
+                .verify(
+                    &self.checkout,
+                    &self.tree,
+                    script,
+                    &self.packs,
+                    mode,
+                    &super::Keep::loose(true),
+                )
                 .await?
         } else {
             let script = super::local_script(script, self.bot_pr);
@@ -242,11 +262,12 @@ impl Snapshot {
                 &self.tree,
                 &script,
                 &self.packs,
+                super::Keep::loose(!self.bot_pr),
                 async || crate::acceptance::authorized(&app.db, id).await.map(|_| ()),
             )
             .await?
         };
-        Ok(result.report())
+        Ok(result.report(None, limit).await)
     }
 
     pub async fn drive(

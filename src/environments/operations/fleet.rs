@@ -388,9 +388,6 @@ impl Session<'_> {
     }
 
     async fn cli_update(&mut self, cli: &str, verb: CliVerb, handles: &Handles) -> Api<()> {
-        if !self.loopback {
-            return Err(conflict(super::upkeep::LOOPBACK));
-        }
         let revision = handles
             .cli
             .iter()

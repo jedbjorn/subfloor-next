@@ -238,7 +238,7 @@ pub fn configure_disk(state: &Path) {
 
 /// The largest file a command may write: what the disk has free, less a
 /// gigabyte the server and its database need to go on.
-fn file_room(cwd: &Path) -> libc::rlim_t {
+pub(crate) fn file_room(cwd: &Path) -> libc::rlim_t {
     const KEEP: u64 = 1 << 30;
     const LEAST: u64 = 64 << 20;
     let folder = match STATE.get() {
@@ -387,6 +387,48 @@ pub(crate) async fn execute<T, F: Future<Output = Result<T>>>(
         sent.context("the command closed its input before receiving the assignment")?;
     }
     Ok((status, out, err))
+}
+
+/// Run a command whose output and errors arrive on one pipe, in the order it
+/// wrote them, and hand over each piece as it comes.
+pub(crate) async fn follow(
+    cmd: &mut Command,
+    input: &[u8],
+    mut each: impl FnMut(&[u8]) -> Result<()> + Send,
+) -> Result<ExitStatus> {
+    let (reader, writer) = std::io::pipe()?;
+    let mut reader =
+        tokio::net::unix::pipe::Receiver::from_owned_fd(std::os::fd::OwnedFd::from(reader))?;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    // The pipe ends when the command's own ends of it close.
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    let group = ProcessGroup(child.id().context("missing child PID")? as i32);
+    let mut stdin = child.stdin.take().unwrap();
+    let send = async move {
+        // A command that ends early need not read all of its input.
+        let _ = stdin.write_all(input).await;
+        Ok::<_, anyhow::Error>(())
+    };
+    let read = async {
+        let mut buf = vec![0; 64 * 1024];
+        loop {
+            match reader.read(&mut buf).await? {
+                0 => return Ok::<_, anyhow::Error>(()),
+                n => each(&buf[..n])?,
+            }
+        }
+    };
+    let wait = async move {
+        let status = child.wait().await?;
+        drop(group);
+        Ok::<_, anyhow::Error>(status)
+    };
+    let ((), (), status) = tokio::try_join!(send, read, wait)?;
+    Ok(status)
 }
 
 /// A header line, then exactly the given bytes of each file in order, on

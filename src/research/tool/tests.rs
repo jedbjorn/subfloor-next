@@ -67,6 +67,7 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),
+        full: None,
     }
 }
 

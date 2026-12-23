@@ -117,7 +117,7 @@
         </div>
         <div>
           <div class="row small dim">
-            <span class="grow">Output · last 32 KiB</span>
+            <span class="grow">Output · last lines</span>
             <span>Kept for 24 hours</span>
           </div>
           <pre bind:this={tail} onscroll={e => {

@@ -1,5 +1,6 @@
 //! Server DevOps uses the ordinary model queue. Its only workspace is a
 //! fresh, tool-free snapshot. Never bind a server turn to a borrowed project.
+use crate::environments::operations::MAX_STEPS;
 use crate::{
     Api, App, api,
     auth::{LOCAL, LocalConnection, Operator},
@@ -462,9 +463,6 @@ struct Assignment {
     settled: bool,
 }
 
-/// One request may take this many operations before the host stops it.
-const MAX_STEPS: usize = 200;
-
 pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>) -> Result<()> {
     let mut a = sqlx::query_as::<_, Assignment>(
         "SELECT c.id AS conversation_id,r.prompt,r.provider,r.model,r.effort,$3 AS budget,
@@ -556,7 +554,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         } else {
             format!(
                 "Done so far for this request (host receipts, step {step} of at most {MAX_STEPS}). Take the next step, or answer when the goal is done or needs a person.\n{}\n",
-                recent(ledger.receipts())
+                operations::recent(ledger.receipts())
             )
         };
         let prompt = format!(
@@ -622,6 +620,7 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
             browser: None,
             commands: Default::default(),
             scope: Vec::new(),
+            full: None,
         };
         let result = match jobs::dispatch_operations(app, id, LOCAL, &job, &mut stop).await {
             Ok(result) => result,
@@ -666,16 +665,6 @@ pub(crate) async fn execute(app: &App, id: Uuid, mut stop: watch::Receiver<bool>
         }
     }
     finish(app, id, receipt).await
-}
-
-/// The latest receipts of a long request, within a bounded prompt.
-fn recent(receipts: &str) -> String {
-    const KEEP: usize = 48 * 1024;
-    if receipts.len() <= KEEP {
-        return receipts.to_owned();
-    }
-    let start = receipts.ceil_char_boundary(receipts.len() - KEEP);
-    format!("[Earlier receipts omitted]\n{}", &receipts[start..])
 }
 
 async fn still_running(app: &App, id: Uuid) -> Result<bool> {

@@ -25,7 +25,11 @@ if request in choices:
     # Server DevOps hands each receipt back for the next step. These
     # scripted replies take one operation, then report.
     later = "Done so far for this request (host receipts" in prompt
-    if later:
+    if isinstance(response, list):
+        # One per step: this step's own input is already logged.
+        seen = answers.with_name("ops-inputs.jsonl").read_text().splitlines()
+        response = response[sum(json.loads(line)["prompt"].endswith(request) for line in seen) - 1]
+    elif later:
         response = "Done. The receipts above show what changed."
     if isinstance(response, dict):
         if response.get("target", "").startswith("@"):
@@ -257,6 +261,17 @@ def exercise(h, project, fresh, root):
     first = wait(api(runs, submit(reply("What is Local?", "The server itself."), setup=False)), "complete")
     assert first["answer"] == "The server itself." and not first["setup"] and log()[-1]["handle"] != "no-grant"
     assert sql("SELECT count(*) FROM dev_machines WHERE observation IS NOT NULL") == "0"
+    # ADM goes on from receipt to receipt in one message, until it answers.
+    steps = reply("Check Local, then set it up", [
+        {"action": "check", "target": "@Local"},
+        {"action": "setup", "target": "@Local", "verify": h.CHECK}, "Both are done."])
+    mark = len(log())
+    done = wait(api(runs, submit(steps, setup=False)), "complete")
+    inputs = log()[mark:]
+    assert done["setup"] and done["answer"].endswith("\n\nBoth are done."), done["answer"]
+    assert "Verification passed" in done["answer"] and environment(local)["verify"] == h.CHECK
+    assert len(inputs) == 3 and [i["resumed"] for i in inputs] == [False, True, True], len(inputs)
+    assert len({i["handle"] for i in inputs}) == 3 and "Verification passed" in inputs[-1]["prompt"]
     print("✓ Setup requires a current admin, ADM and a retry key. A question gets just its answer", flush=True)
 
     # A failing project cannot be marked ready by the provider. Fix only

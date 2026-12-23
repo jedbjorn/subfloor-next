@@ -18,6 +18,7 @@ mod doc_context;
 pub mod docs;
 mod environments;
 mod exposure;
+mod full;
 mod github;
 mod handoff;
 mod harness_updates;
@@ -608,6 +609,9 @@ async fn daemon() -> Result<()> {
             diagnostics::expire(&app).await?;
             app.markdown.maintain(&app.db).await?;
             background::expire(&app).await?;
+            if let Err(e) = full::expire(&app).await {
+                eprintln!("Could not clear old long texts: {e}");
+            }
         }
         #[allow(unreachable_code)]
         Ok::<(), sqlx::Error>(())

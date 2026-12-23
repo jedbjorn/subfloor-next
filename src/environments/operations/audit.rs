@@ -338,9 +338,7 @@ impl Session<'_> {
                 .map(|p| format!(". {p}"))
                 .unwrap_or_else(|| ".".into())
         ));
-        if !self.loopback {
-            s.push(super::upkeep::LOOPBACK.into());
-        } else if let Ok(summary) = crate::harness_updates::summary(self.app).await {
+        if let Ok(summary) = crate::harness_updates::summary(self.app).await {
             for p in summary.0["providers"].as_array().into_iter().flatten() {
                 s.push(format!(
                     "{} CLI: {}, version {}{}",

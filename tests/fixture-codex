@@ -534,7 +534,7 @@ if mixed or "MIXED-FORGE" in request:
     sys.dont_write_bytecode = True
     import helpers
     helpers.lead(params, session, turn, prompt, request, mixed)
-if snapshot and prompt.startswith("Subfloor. DEV helper."):
+if snapshot and prompt.startswith(("Subfloor. DEV helper.", "Subfloor. Summarize the output of ")):
     sys.dont_write_bytecode = True
     import helpers
     answer = helpers.advice(prompt)

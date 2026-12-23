@@ -390,6 +390,14 @@ pub(crate) fn add_decisions(
 /// (`runner::confine`), so this only says what will work.
 const ASK: &str = " This is an Ask. Run the commands that find the answer: Git history, tests, tool versions, web requests. Project files are read-only here; send output to temporary folders, and a file for the person to this turn's output folder. When the answer is a change, work it out and offer the Build.\n";
 const MEMBER: &str = "This person is a member, not an admin, so you cannot change the project's dev setup for them. Investigate, answer, and say a project admin can do it from their own ADM chat.\n";
+/// What earlier steps of this request did, for the next one.
+fn setup_so_far(receipts: &str) -> String {
+    format!(
+        "\nDone so far for this request (host receipts, which the person sees above your answer). Do not repeat a finished step. Take the next step, or answer when the goal is done or needs a person.\n{}\n",
+        operations::recent(receipts)
+    )
+}
+
 const NO_SETUP: &str =
     "No setup operation can run in this turn. Answer, and say what you would run.";
 
@@ -1007,6 +1015,7 @@ async fn execute(
         browser: None,
         commands: Default::default(),
         scope: Vec::new(),
+        full: (!bot_pr).then(|| crate::full::Files::of(app, &a.owner_login, a.conversation_id, id)),
         timeout: None,
     };
     // The one place a turn or a conducted step gets its command access.
@@ -1198,15 +1207,10 @@ async fn execute(
     }
     // Take the authorized inventory after model routing and login checks.
     let receipt = cut.as_ref().and_then(|c| c.receipt.clone());
-    let setup = if let (true, Some(done)) = (a.setup, &receipt) {
-        // One operation per turn, also across a restart.
-        Some(Err(format!(
-            "This turn's setup operation already ran. The person sees the host's receipt above your answer:\n{done}"
-        )))
-    } else if a.setup {
+    let setup = if a.setup {
         // Changed settings stop an operation, never the person's question.
         Some(
-            operations::snapshot(app, id, false)
+            operations::snapshot(app, id, receipt.is_some())
                 .await
                 .map_err(|e| e.to_string()),
         )
@@ -1248,6 +1252,9 @@ async fn execute(
     };
     job.prompt = ctx.prompt;
     job.session = ctx.session;
+    if let Some(done) = &receipt {
+        job.prompt += &setup_so_far(done);
+    }
     // The planner manages its operator's sprints: in a turn the operator
     // started in this chat, it may set a seat's model on their instruction.
     let routes = if a.role == "PLN"
@@ -1361,6 +1368,9 @@ async fn execute(
         };
         let ctx = context(app, &a, &given, Some(cut)).await?;
         job.prompt = ctx.prompt;
+        if let Some(done) = &receipt {
+            job.prompt += &setup_so_far(done);
+        }
         if let Some(offer) = &routes {
             job.prompt += &offer.guidance;
         }
@@ -1388,20 +1398,66 @@ async fn execute(
     }
     // An ADM reply is one setup operation or an answer. Only a completed
     // reply reaches the parser, and a malformed one runs nothing and never
-    // becomes chat text.
+    // becomes chat text. After an operation the host hands its receipt back
+    // in the same session, until ADM answers or a step fails.
     let mut receipts = None;
     let mut operation = false;
-    if let Some(Ok(snapshot)) = setup {
-        if snapshot.proposes(&result.answer) {
-            operation = true;
-            let receipt = operations::apply(app, snapshot, &result.answer, stop.clone()).await?;
+    let mut receipt = receipt;
+    if let Some(Ok(mut snapshot)) = setup {
+        let mut ledger = operations::Ledger::from_saved(receipt.clone());
+        let mut steps = 0;
+        while snapshot.proposes(&result.answer) {
+            steps += 1;
+            let next =
+                operations::step(app, snapshot, &result.answer, stop.clone(), &mut ledger).await?;
             ensure!(
-                !(receipt.blocked && resume::stopping()),
+                !(ledger.blocked() && resume::stopping()),
                 "The server stopped during a setup operation."
             );
-            receipts = Some(receipt.receipts as i32);
-            result.answer = receipt.answer;
-            result.blocked = receipt.blocked;
+            if !matches!(next, operations::Next::Applied) {
+                break;
+            }
+            if steps == operations::MAX_STEPS {
+                ledger.stop(&format!(
+                    "Stopped after {steps} operations, the most one request runs. Ask ADM to carry on."
+                ));
+                break;
+            }
+            ensure!(
+                !*stop.borrow() && !was_cancelled(app, id).await?,
+                "Turn stopped between setup steps."
+            );
+            snapshot = match operations::snapshot(app, id, ledger.taken).await {
+                Ok(next) => next,
+                Err(e) => {
+                    ledger.stop(&e.to_string());
+                    break;
+                }
+            };
+            job.prompt = format!(
+                "Subfloor. Role ADM. Task type ask.\n{}{}\nCurrent operator request:\n{}",
+                setup_so_far(ledger.receipts()),
+                snapshot.prompt(),
+                a.prompt
+            );
+            job.session = result.session.or(job.session);
+            let direct = runner::Phase::Direct;
+            let step = dispatch_inner(app, id, &a.owner_login, &job, direct, &mut stop, mode(&a));
+            result = step.await?;
+            if let Err(e) = crate::models::record_more(app, id, &result.telemetry).await {
+                eprintln!("Failed to record usage for {id}: {e}");
+            }
+        }
+        if ledger.blocked() {
+            // The reason stands last in the receipts.
+            operation = true;
+            let done = ledger.receipt();
+            receipts = Some(done.receipts as i32);
+            result.answer = done.answer;
+            result.blocked = true;
+            receipt = None;
+        } else if ledger.taken {
+            receipt = Some(ledger.receipts().to_owned());
         }
     } else if a.advice_grant().is_some() && operations::proposal(&result.answer) {
         operation = true;
