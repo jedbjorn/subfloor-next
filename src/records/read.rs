@@ -200,6 +200,14 @@ macro_rules! matching {
     };
 }
 
+/// What approved work left of a card that is still open, after its status.
+macro_rules! delivered {
+    () => {
+        "||coalesce((SELECT CASE WHEN k.state='left' THEN ' · delivered in part, left: '||k.remaining
+             ELSE ' · delivered, awaiting verification' END FROM open_cards k WHERE k.feature_id=f.id),'')"
+    };
+}
+
 /// One line per item and the count of all matches. $1 project, $2 words,
 /// $3 status, $4 limit, $5 the reader's login, $6 the server owner's name.
 const LISTS: [(&str, &str, &str); 6] = [
@@ -223,8 +231,9 @@ const LISTS: [(&str, &str, &str); 6] = [
         "feature",
         "Features",
         concat!(
-            "SELECT 'Feature #'||n.number||' · '||f.title||' · '||f.status
-                ||coalesce(' · Stream #'||sn.number||' · '||s.name,'')
+            "SELECT 'Feature #'||n.number||' · '||f.title||' · '||f.status",
+            delivered!(),
+            "||coalesce(' · Stream #'||sn.number||' · '||s.name,'')
                 ||CASE WHEN o.open>0 THEN ' · '||o.open||' open flag'||CASE WHEN o.open>1 THEN 's' ELSE '' END ELSE '' END,
                 count(*) OVER()
              FROM features f JOIN feature_numbers n ON n.feature_id=f.id
@@ -521,9 +530,12 @@ async fn stream(g: &Grant, n: i32, page: usize) -> Found {
     }
     let cards = related(
         g,
-        "SELECT 'Feature #'||n.number||' · '||f.title||' · '||f.status FROM features f
-         JOIN feature_numbers n ON n.feature_id=f.id WHERE f.project_id=$1 AND f.stream_id=$2
-         ORDER BY f.updated_at DESC,n.number",
+        concat!(
+            "SELECT 'Feature #'||n.number||' · '||f.title||' · '||f.status",
+            delivered!(),
+            " FROM features f JOIN feature_numbers n ON n.feature_id=f.id
+             WHERE f.project_id=$1 AND f.stream_id=$2 ORDER BY f.updated_at DESC,n.number"
+        ),
         id,
     )
     .await?;
@@ -559,12 +571,16 @@ async fn feature(g: &Grant, n: i32, page: usize) -> Found {
         Option<String>,
     );
     let Some((id, title, status, revision, summary, criteria, stream, by)) = sqlx::query_as::<_, Row>(
-        "SELECT f.id,f.title,f.status,f.revision,f.summary,f.criteria,
+        concat!(
+            "SELECT f.id,f.title,f.status",
+            delivered!(),
+            ",f.revision,f.summary,f.criteria,
             (SELECT 'Stream #'||sn.number||' · '||s.name FROM streams s JOIN stream_numbers sn ON sn.stream_id=s.id
              WHERE s.id=f.stream_id AND s.project_id=f.project_id),
             credit(n.changed_by,n.changed_via,(SELECT sole_member($1)),$3)||' '||to_char(n.changed_at AT TIME ZONE 'UTC','YYYY-MM-DD')
          FROM features f JOIN feature_numbers n ON n.feature_id=f.id
-         WHERE f.project_id=$1 AND n.number=$2",
+         WHERE f.project_id=$1 AND n.number=$2"
+        ),
     )
     .bind(g.project)
     .bind(n)

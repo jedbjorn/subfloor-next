@@ -148,6 +148,7 @@ fn database_scoping() {
         frozen_documents_cannot_change(case().await).await;
         decisions_wait_for_a_person(case().await).await;
         flags_features_and_documents_round_trip(case().await).await;
+        delivered_cards_say_so(case().await).await;
         bounded_and_paged(case().await).await;
         reviewed_work_only_reads(case().await).await;
     });
@@ -447,6 +448,66 @@ async fn decisions_wait_for_a_person(c: Case) {
             (ADMIN.into(), "proposed".into(), "same".into(), "PLN".into()),
         ]
     );
+}
+
+/// The Roadmap an agent reads says what approved work left open.
+async fn delivered_cards_say_so(c: Case) {
+    let p = c.project;
+    c.exec(&format!(
+        "INSERT INTO streams(project_id,name) VALUES('{p}','Accounts');
+         INSERT INTO features(project_id,title,status,stream_id) SELECT '{p}',t,'next',s.id
+         FROM streams s, unnest(ARRAY['Login','Export','Idle']) t"
+    ))
+    .await;
+    let g = c.grant(MEMBER, p, "PLN").await;
+    c.exec(&format!(
+        "UPDATE runs SET status='verified' WHERE id='{run}';
+         INSERT INTO delivery_cards(run_id,feature_id,state,remaining)
+         SELECT '{run}',id,'left','CSV files' FROM features WHERE title='Export'",
+        run = g.run
+    ))
+    .await;
+    let g = c.grant(MEMBER, p, "PLN").await;
+    c.exec(&format!(
+        "UPDATE runs SET status='verified' WHERE id='{run}';
+         INSERT INTO delivery_cards(run_id,feature_id,state)
+         SELECT '{run}',id,'kept' FROM features WHERE title='Login'",
+        run = g.run
+    ))
+    .await;
+    let number = async |title: &str| -> i32 {
+        c.scalar(&format!(
+            "SELECT n.number FROM feature_numbers n JOIN features f ON f.id=n.feature_id WHERE f.title='{title}'"
+        ))
+        .await
+    };
+    let waits = " · next · delivered, awaiting verification";
+    let left = " · next · delivered in part, left: CSV files";
+    for args in [
+        json!({"kind": "feature"}),
+        json!({"kind": "stream", "number": 1}),
+    ] {
+        let r = read(&g, args).await;
+        assert!(
+            r.ok && r.text.contains(&format!("Login{waits}"))
+                && r.text.contains(&format!("Export{left}"))
+                && r.text.matches("delivered").count() == 2,
+            "{r:?}"
+        );
+    }
+    let r = read(
+        &g,
+        json!({"kind": "feature", "number": number("Login").await}),
+    )
+    .await;
+    assert!(
+        r.text
+            .contains("Status next · delivered, awaiting verification · revision 1"),
+        "{r:?}"
+    );
+    // A status filter still means the status.
+    let r = read(&g, json!({"kind": "feature", "status": "next"})).await;
+    assert!(r.text.contains("Idle · next · Stream #1"), "{r:?}");
 }
 
 /// Each write goes through the app's checks and leaves one receipt.
