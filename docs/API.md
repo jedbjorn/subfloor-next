@@ -484,13 +484,14 @@ A receipt can include `next` with the target number and original title, plus the
 
 | Method and path | Behavior |
 | --- | --- |
-| POST `/projects/{id}/legacy/preview?activate=false` | Reviewed raw JSON file bytes, `Content-Type: application/json`, up to 16 MiB. Returns preview report and token. `activate=true` opts in to making current legacy decisions active. |
+| POST `/projects/{id}/legacy/preview?activate=false` | Reviewed raw JSON file bytes, `Content-Type: application/json`, up to 16 MiB. Returns preview report and token. `activate=true` opts in to making current legacy decisions active. `decisions=again` in its place, on both steps, proposes the decisions removed by `clear-decisions` once more. |
 | POST `/projects/{id}/legacy/import?activate=false` | Same bytes, same activate choice and `X-Legacy-Preview` token. Returns durable receipt. Exact retries are deduplicated. A changed project or payload requires a new preview. |
 | GET `/projects/{id}/legacy/report` | `{receipt:Report|null}` with the most recent imported or undone receipt. |
 | POST `/projects/{id}/legacy/undo` | `{id}` of receipt. Removes imported records while still pristine and returns an undone receipt. |
+| POST `/projects/{id}/legacy/clear-decisions` | `{}` previews and `{confirm:token}` removes the imported decisions nobody touched in Next: `{state:'preview'|'removed',project,proposed,superseded,kept,own,linked,documents,token}`. `kept` counts imported decisions that stay, `own` the ones made in Next, `linked` the removed ones that named a feature, and `documents` the v1 numbers whose long text stays in a doc. `token` is null when there is nothing to remove. 409 without an import, or when the decisions changed since the preview. |
 
 Report includes `state:'preview'|'imported'|'undone'`, receipt `id`, preview-only `token`, `imported_at`, `undone_at`, `activate`, `can_undo`, `project` identity, `source` label and backup SHA-256, `file_sha256`, `bytes`, `counts`, `skipped` and `items` for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported.
 
-With an import in place, a different file is a newer export. `activate=true` is refused, and an export of another v1 project returns 409. The report then has `topup:{new,updated,kept,unchanged,missing,undo,at}`, and each changed item an `outcome` of `new`, `updated` or `kept`; its preview lists only those items. A preview also has `flagged`, the places the secret check found, and `flagged_skills`, the skills left out because of it. Neither holds a value.
+With an import in place, a different file is a newer export. `activate=true` is refused, and an export of another v1 project returns 409. The report then has `topup:{new,updated,kept,unchanged,missing,undo,at}`, with `removed` when it left out decisions removed in Next, and each changed item an `outcome` of `new`, `updated` or `kept`; its preview lists only those items. A preview also has `flagged`, the places the secret check found, and `flagged_skills`, the skills left out because of it. Neither holds a value.
 
 Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.

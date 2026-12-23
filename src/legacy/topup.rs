@@ -1,7 +1,8 @@
 //! A newer export of the v1 project an import came from. New v1 records are
 //! added. One that changed in v1 is updated while its Next record still reads
 //! as v1 left it; otherwise the Next version stays and is listed. Nothing is
-//! deleted, and a decision someone settled here is never proposed again.
+//! deleted, and a decision someone settled here is never proposed again. One
+//! removed here (`clear`) comes back only when the owner asks for that.
 use super::{
     List, Rows, Tx,
     storage::{self, Receipt, failed},
@@ -256,7 +257,14 @@ pub(super) struct Plan {
     pub summary: Value,
 }
 
-pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows) -> Api<Plan> {
+/// `again` proposes the decisions removed here once more.
+pub(super) async fn plan(
+    tx: &mut Tx<'_>,
+    pid: Uuid,
+    saved: &Receipt,
+    rows: Rows,
+    again: bool,
+) -> Api<Plan> {
     let digests = digests(&rows);
     let bases: HashMap<Key, String> = sqlx::query_as::<_, (String, i64, String)>(
         "SELECT kind,source_id,digest FROM legacy_items WHERE import_id=$1 AND digest IS NOT NULL",
@@ -280,6 +288,10 @@ pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows
         let content = content(&key.0, row, blockers, &docs);
         Some(Here { row, docs, content })
     };
+    let removed = |key: &Key| {
+        let before = old.get(key).filter(|_| key.0 == "decision");
+        before.is_some_and(|i| !current.contains_key(id(i)))
+    };
 
     // The same v1 project numbers its records the same way for good. Another
     // project's records only share the numbers.
@@ -291,6 +303,11 @@ pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows
         };
         both += 1;
         let same = match key.0.as_str() {
+            // Its text is gone here. The hash still tells, or v1's date.
+            "decision" if removed(&key) => match bases.get(&key) {
+                Some(base) => *base == digest(&incoming.content(&key, id(item))),
+                None => before["decision_date"] == item["decision_date"],
+            },
             "decision" => {
                 here(&key).is_some_and(|h| h.row["body"] == incoming.rows[id(item)]["body"])
             }
@@ -313,10 +330,19 @@ pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows
     for item in items.iter_mut().filter(|i| i["kind"] != "task") {
         let key = key(item);
         let docs = incoming.docs(&key);
-        let Some(before) = old.get(&key) else {
+        let back = again && removed(&key);
+        let Some(before) = old.get(&key).filter(|_| !back) else {
             item["outcome"] = json!("new");
             new.insert(id(item).to_owned());
-            new.extend(docs.iter().map(|d| id(d).to_owned()));
+            // The docs with its long text stayed when it was removed.
+            let there = match back {
+                true => long_text(&key, &Value::Null, &project.tables["document"], &imported),
+                false => vec![],
+            };
+            let same = |a: &Value, b: &Value| a["title"] == b["title"] && a["body"] == b["body"];
+            if !docs.iter().all(|d| there.iter().any(|t| same(d, t))) {
+                new.extend(docs.iter().map(|d| id(d).to_owned()));
+            }
             continue;
         };
         let row = incoming.rows[id(item)];
@@ -326,7 +352,7 @@ pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows
             item["status"] = before["status"].clone();
         }
         let Some(here) = here(&key) else {
-            if base.is_some_and(|b| *b != digest(&next)) {
+            if !removed(&key) && base.is_some_and(|b| *b != digest(&next)) {
                 item["outcome"] = json!("kept");
             }
             continue;
@@ -523,6 +549,11 @@ pub(super) async fn plan(tx: &mut Tx<'_>, pid: Uuid, saved: &Receipt, rows: Rows
         "unchanged":items.len() - adding - updating - keeping,
         "undo":saved.can_undo,
         "missing":old.keys().filter(|k| !now.contains(*k)).count() - skipped});
+    let gone = now.iter().filter(|k| !again && removed(k)).count();
+    if gone > 0 {
+        summary["topup"]["removed"] = json!(gone);
+        summary["topup"]["unchanged"] = json!(items.len() - adding - updating - keeping - gone);
+    }
 
     let only = |list: &[Value], field: &str| -> Vec<Value> {
         list.iter()

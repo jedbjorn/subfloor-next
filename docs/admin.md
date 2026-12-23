@@ -445,6 +445,22 @@ The server owner can do the same in a terminal on the server. The first command 
 ./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json --confirm TOKEN
 ```
 
+### Start without the old decisions
+
+The server owner can remove the decisions an import brought, one project at a time, to start with none. The first command saves nothing and counts what would go. The second removes exactly that:
+
+```sh
+./scripts/subfloor cli clear-v1-decisions PROJECT_ID
+./scripts/subfloor cli clear-v1-decisions PROJECT_ID --confirm TOKEN
+```
+
+- Only decisions nobody touched go: still proposed or superseded, as v1 left them. One you accepted, retired, filed, or repeated in a chat stays, and so does every decision made in Next.
+- Streams, features, documents, flags, tasks and skills stay. That includes a doc named "V1 decision #…", which holds the full text of a decision over 16 KiB. The preview names these, so you can retire them in **Docs**.
+- The feature each removed decision named in v1 is no longer linked by accepting it. Its number in Next isn't used again.
+- Nothing counts as turned down, so what Jev learns from is unchanged.
+
+There is no undo in Next. The decisions stay in v1, and a newer export doesn't bring them back. To propose them again, add `--decisions-again` to both `import-v1` steps. The last export file works too.
+
 ### Project skills
 
 The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills**, choose with **Edit** which roles it is for, and **Enable** it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.

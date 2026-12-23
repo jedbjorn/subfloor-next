@@ -282,10 +282,10 @@ pub(super) async fn record(
     .execute(&mut **tx)
     .await
     .map_err(failed)?;
-    // A skill has no number.
+    // A skill has no number, and neither has a decision removed here.
     sqlx::query(
         "INSERT INTO legacy_numbers SELECT * FROM legacy_number_sources
-         WHERE import_id=$1 AND (number IS NOT NULL OR kind<>'skill') ON CONFLICT DO NOTHING",
+         WHERE import_id=$1 AND (number IS NOT NULL OR kind NOT IN ('skill','decision')) ON CONFLICT DO NOTHING",
     )
     .bind(import)
     .execute(&mut **tx)
@@ -313,19 +313,24 @@ pub(super) async fn renew(
         .bind(&summary)
         .execute(&mut **tx)
         .await?;
-    let mut now = latest(tx, pid).await?.ok_or_else(mismatch)?;
     if saved.can_undo {
-        let stamp = target(tx, pid).await?.stamp;
-        let signature = fingerprint(tx, pid, &stamp, &now.rows, false).await?;
-        sqlx::query("UPDATE legacy_imports SET project_stamp=$2,fingerprint=$3 WHERE id=$1")
-            .bind(saved.id)
-            .bind(stamp)
-            .bind(signature)
-            .execute(&mut **tx)
-            .await?;
-        now = latest(tx, pid).await?.ok_or_else(mismatch)?;
+        sign(tx, pid, saved.id).await?;
     }
-    Ok(now.report())
+    Ok(latest(tx, pid).await?.ok_or_else(mismatch)?.report())
+}
+
+/// Take the project as it is now for what undo expects to find.
+pub(super) async fn sign(tx: &mut Tx<'_>, pid: Uuid, import: Uuid) -> Api<()> {
+    let now = latest(tx, pid).await?.ok_or_else(mismatch)?;
+    let stamp = target(tx, pid).await?.stamp;
+    let signature = fingerprint(tx, pid, &stamp, &now.rows, false).await?;
+    sqlx::query("UPDATE legacy_imports SET project_stamp=$2,fingerprint=$3 WHERE id=$1")
+        .bind(import)
+        .bind(stamp)
+        .bind(signature)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn save(tx: &mut Tx<'_>, pid: Uuid, rows: &Rows, token: &str) -> Api<Value> {
@@ -421,7 +426,7 @@ pub(super) async fn latest(tx: &mut Tx<'_>, pid: Uuid) -> Api<Option<Receipt>> {
     let (items, labels) = sqlx::query_as::<_, (Value, Option<i32>, Option<String>)>(
         "SELECT l.details||jsonb_build_object('id',l.id,'kind',l.kind,'source_id',l.source_id),
              n.number,CASE l.kind WHEN 'task' THEN n.checklist_title
-                 WHEN 'decision' THEN decision_title(d.body) ELSE l.details->>'title' END
+                 WHEN 'decision' THEN CASE WHEN $3 OR d.id IS NOT NULL THEN decision_title(d.body) ELSE 'Removed in Next' END ELSE l.details->>'title' END
          FROM legacy_items l LEFT JOIN legacy_numbers n USING(import_id,kind,source_id)
          LEFT JOIN decisions d ON NOT $3 AND l.kind='decision' AND d.project_id=$2 AND d.id=l.id
          WHERE l.import_id=$1 ORDER BY l.kind COLLATE \"C\",l.source_id",

@@ -405,6 +405,8 @@ def check(host, project, fresh, root):
     legacy_bulk.check(host, root)
     import legacy_topup
     legacy_topup.check(host, root)
+    import legacy_clear
+    legacy_clear.check(host, root)
 
 
 def converted(host, root):

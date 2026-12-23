@@ -199,6 +199,8 @@ enum Action {
     /// Preview a v1 export for a project, then import it with --confirm.
     /// A newer export of the same v1 project adds and updates records
     ImportV1(legacy::Command),
+    /// Remove the decisions a v1 import brought that nobody touched in Next: a preview first
+    ClearV1Decisions(legacy::Clear),
     /// Show active decisions, conversations and sprint results
     Show {
         project: Uuid,
@@ -822,6 +824,7 @@ async fn main() -> Result<()> {
         }
         Action::Vault(command) => return command.execute(&client, &base).await,
         Action::ImportV1(command) => return command.execute(&client, &base).await,
+        Action::ClearV1Decisions(command) => return command.execute(&client, &base).await,
         Action::Research(command) => return command.execute(&client, &base).await,
         Action::Acceptance { run, command } => acceptance::build(&client, &base, run, command),
         Action::Pr { run, open: true, .. } => {

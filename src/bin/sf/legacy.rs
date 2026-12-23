@@ -12,6 +12,36 @@ pub(super) struct Command {
     /// Import what the preview showed, with the token it printed
     #[arg(long, value_name = "TOKEN")]
     confirm: Option<String>,
+    /// Also propose again the decisions clear-v1-decisions removed
+    #[arg(long)]
+    decisions_again: bool,
+}
+
+#[derive(clap::Args)]
+pub(super) struct Clear {
+    project: Uuid,
+    /// Remove what the preview showed, with the token it printed
+    #[arg(long, value_name = "TOKEN")]
+    confirm: Option<String>,
+}
+
+impl Clear {
+    pub(super) async fn execute(self, client: &Client, base: &str) -> Result<()> {
+        let req = client
+            .post(format!(
+                "{base}/projects/{}/legacy/clear-decisions",
+                self.project
+            ))
+            .timeout(Duration::from_secs(300))
+            .json(&serde_json::json!({"confirm": self.confirm}));
+        let report = request(req).await?.json::<Value>().await?;
+        print!("{}", cleared(&report));
+        if let Some(token) = report["token"].as_str() {
+            println!("Nothing was removed. To remove exactly these, run the command again with");
+            println!("  --confirm {token}");
+        }
+        Ok(())
+    }
 }
 
 impl Command {
@@ -26,8 +56,16 @@ impl Command {
         } else {
             "preview"
         };
+        let again = if self.decisions_again {
+            "?decisions=again"
+        } else {
+            ""
+        };
         let mut req = client
-            .post(format!("{base}/projects/{}/legacy/{step}", self.project))
+            .post(format!(
+                "{base}/projects/{}/legacy/{step}{again}",
+                self.project
+            ))
             .header("content-type", "application/json")
             .timeout(Duration::from_secs(300))
             .body(bytes);
@@ -46,6 +84,59 @@ impl Command {
 
 fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
+fn cleared(report: &Value) -> String {
+    let n = |key: &str| report[key].as_u64().unwrap_or_default() as usize;
+    let preview = report["state"] == "preview";
+    let mut out = String::new();
+    let mut line = |text: String| out += &(text + "\n");
+    let project = report["project"]["name"].as_str().unwrap_or_default();
+    let total = n("proposed") + n("superseded");
+    if total == 0 {
+        line(format!(
+            "{project}: no untouched decisions from v1 to remove."
+        ));
+    } else {
+        line(format!(
+            "{project}: {} from v1 {}, {} proposed and {} superseded.",
+            plural(total, "untouched decision"),
+            if preview { "would go" } else { "removed" },
+            n("proposed"),
+            n("superseded")
+        ));
+    }
+    line(format!(
+        "Kept: {} from v1 that someone accepted, retired, filed or referred to in Next, and {} made in Next.",
+        n("kept"),
+        n("own")
+    ));
+    if total == 0 {
+        return out;
+    }
+    if n("linked") > 0 {
+        line(format!(
+            "Lost with them: the v1 feature link of {}. The features stay.",
+            plural(n("linked"), "decision")
+        ));
+    }
+    let documents: Vec<String> = report["documents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|source| format!("\"V1 decision #{source}\""))
+        .collect();
+    if !documents.is_empty() {
+        line(format!(
+            "Docs stay, also those with the full text of a long decision: {}. Retire them in Docs if they should go too.",
+            documents.join(", ")
+        ));
+    }
+    line(
+        "There is no undo here. v1 still has them, and import-v1 --decisions-again proposes them again."
+            .into(),
+    );
+    out
 }
 
 fn describe(report: &Value) -> String {
@@ -95,6 +186,12 @@ fn describe(report: &Value) -> String {
                     numbers.join(", ")
                 ));
             }
+        }
+        if n(&topup["removed"]) > 0 {
+            line(format!(
+                "{} removed in Next stay removed. Add --decisions-again to propose them again.",
+                plural(n(&topup["removed"]), "decision")
+            ));
         }
         if n(&topup["missing"]) > 0 {
             line(format!(

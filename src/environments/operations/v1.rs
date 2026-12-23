@@ -646,7 +646,7 @@ impl Session<'_> {
         let export = latest(self.app, k.id).ok_or_else(|| no_export(k))?;
         let mut tx = self.begin(None).await?;
         let (preview, _) =
-            crate::legacy::exchange(&mut tx, k.id, export.bytes, false, None).await?;
+            crate::legacy::exchange(&mut tx, k.id, export.bytes, false, false, None).await?;
         let receipt = if let Some(change) = topped_up(&preview, false) {
             format!(
                 "Previewed newer v1 records for {}: {change} Nothing was saved.",
@@ -690,7 +690,8 @@ impl Session<'_> {
         }
         let mut tx = self.begin(None).await?;
         let (preview, _) =
-            crate::legacy::exchange(&mut tx, k.id, export.bytes.clone(), false, None).await?;
+            crate::legacy::exchange(&mut tx, k.id, export.bytes.clone(), false, false, None)
+                .await?;
         if preview["state"] != "preview" {
             return self
                 .commit(tx, &format!("{} already has this import.", json!(k.name)))
@@ -698,7 +699,8 @@ impl Session<'_> {
         }
         let token = preview["token"].as_str().ok_or_else(stale)?.to_owned();
         let (receipt, _) =
-            crate::legacy::exchange(&mut tx, k.id, export.bytes, false, Some(&token)).await?;
+            crate::legacy::exchange(&mut tx, k.id, export.bytes, false, false, Some(&token))
+                .await?;
         let (outcome, undo, which) = match topped_up(&receipt, true) {
             Some(change) => (
                 format!("Brought newer v1 records into {}: {change}", json!(k.name)),

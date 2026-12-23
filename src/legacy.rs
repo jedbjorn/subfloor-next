@@ -1,6 +1,7 @@
 //! Optional, explicit handoff of a curated v1 knowledge file. A preview
 //! persists nothing. The operator re-sends the same bytes on confirmation.
 //! A newer file from the same v1 project tops an import up (`topup`).
+mod clear;
 mod format;
 pub(crate) mod secrets;
 mod storage;
@@ -72,6 +73,10 @@ pub fn routes() -> Router<App> {
         )
         .route("/api/projects/{id}/legacy/report", get(report))
         .route("/api/projects/{id}/legacy/undo", post(undo))
+        .route(
+            "/api/projects/{id}/legacy/clear-decisions",
+            post(clear_decisions),
+        )
         .route_layer(middleware::from_fn(owner))
 }
 async fn owner(
@@ -126,12 +131,13 @@ async fn transfer(
     body: Upload,
     confirmed: Option<&str>,
 ) -> Api {
-    let activate = match query.as_deref() {
-        None | Some("activate=false") => false,
-        Some("activate=true") => true,
+    let (activate, again) = match query.as_deref() {
+        None | Some("activate=false") => (false, false),
+        Some("activate=true") => (true, false),
+        Some("decisions=again") => (false, true),
         _ => {
             return Err(bad(
-                "Use activate=true or activate=false for the reviewed decisions.",
+                "Use activate=true or activate=false for the reviewed decisions, or decisions=again for the ones removed in Next.",
             ));
         }
     };
@@ -143,7 +149,8 @@ async fn transfer(
         }
     })?;
     let mut tx = app.db.begin().await?;
-    let (result, imported) = exchange(&mut tx, pid, bytes.to_vec(), activate, confirmed).await?;
+    let (result, imported) =
+        exchange(&mut tx, pid, bytes.to_vec(), activate, again, confirmed).await?;
     tx.commit().await?;
     if imported {
         app.changed();
@@ -152,12 +159,14 @@ async fn transfer(
 }
 
 /// Preview (no token) or import (the preview's token) inside the caller's
-/// transaction. Reports whether this call saved a new import.
+/// transaction. `again` also brings back the decisions removed in Next.
+/// Reports whether this call saved a new import.
 pub(crate) async fn exchange(
     tx: &mut Tx<'_>,
     pid: Uuid,
     bytes: Vec<u8>,
     activate: bool,
+    again: bool,
     confirmed: Option<&str>,
 ) -> Api<(Value, bool)> {
     if bytes.len() > MAX_FILE {
@@ -169,7 +178,10 @@ pub(crate) async fn exchange(
     let file = format!("{:x}", Sha256::digest(&bytes));
     let target = storage::target(tx, pid).await?;
     let mut saved = storage::latest(tx, pid).await?.filter(|r| !r.undone);
-    if let Some(saved) = saved.take_if(|s| s.rows.summary["file_sha256"] == file) {
+    // The same file can bring removed decisions back, once per confirmation.
+    if let Some(saved) = saved.take_if(|s| {
+        s.rows.summary["file_sha256"] == file && (!again || confirmed == Some(&s.token))
+    }) {
         if confirmed.is_some_and(|t| t != saved.token || saved.rows.summary["activate"] != activate)
         {
             return Err(conflict(
@@ -181,7 +193,7 @@ pub(crate) async fn exchange(
     let token = match &saved {
         // Work goes on here between a preview and its confirmation. Every
         // record is compared again then, so only the import itself counts.
-        Some(saved) if !activate => confirmation(saved.token.as_bytes(), &file, false),
+        Some(saved) if !activate => confirmation(saved.token.as_bytes(), &file, again),
         Some(_) => {
             return Err(bad(
                 "Decisions from a newer export arrive as proposals. Accept them in Next.",
@@ -212,7 +224,7 @@ pub(crate) async fn exchange(
     rows.summary["file_sha256"] = Value::from(file);
     rows.summary["bytes"] = Value::from(size);
     if let Some(saved) = &saved {
-        let plan = topup::plan(tx, pid, saved, rows).await?;
+        let plan = topup::plan(tx, pid, saved, rows, again).await?;
         if confirmed.is_some() {
             return Ok((plan.save(tx, pid, saved, &token).await?, true));
         }
@@ -304,6 +316,26 @@ async fn undo(
         app.changed();
     }
     Ok(Json(receipt))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Clear {
+    /// The preview's token. Without one, nothing is removed.
+    confirm: Option<String>,
+}
+async fn clear_decisions(
+    State(app): State<App>,
+    Path(pid): Path<Uuid>,
+    Json(input): Json<Clear>,
+) -> Api {
+    let mut tx = app.db.begin().await?;
+    let (report, removed) = clear::decisions(&mut tx, pid, input.confirm.as_deref()).await?;
+    tx.commit().await?;
+    if removed {
+        app.changed();
+    }
+    Ok(Json(report))
 }
 
 // Only an accepted decision can supply feature context. Resolve both ends in
