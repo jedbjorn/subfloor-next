@@ -478,7 +478,7 @@ Use `POST /outputs/{id}/keep` with `{"keep":true}` for a live, finished, non-dri
 
 ## v1 knowledge transfer
 
-Owner and project admin only. A clean personal project is required. Consult [transfer procedure](admin.md#transfer-v1-project-knowledge) and [format and field mapping](research/v1-transfer.md).
+Server owner only. A first import needs a clean personal project. A newer export of the same v1 project can follow at any time. Consult [transfer procedure](admin.md#transfer-v1-project-knowledge) and [format and field mapping](research/v1-transfer.md).
 
 A receipt can include `next` with the target number and original title, plus the initial revision for a document or task checklist. Keep it separate from the v1 source number. A preview has no target yet. After undo, earlier numbers remain historical. Removed decisions no longer expose a ruling through the receipt.
 
@@ -489,4 +489,8 @@ A receipt can include `next` with the target number and original title, plus the
 | GET `/projects/{id}/legacy/report` | `{receipt:Report|null}` with the most recent imported or undone receipt. |
 | POST `/projects/{id}/legacy/undo` | `{id}` of receipt. Removes imported records while still pristine and returns an undone receipt. |
 
-Report includes `state:'preview'|'imported'|'undone'`, receipt `id`, preview-only `token`, `imported_at`, `undone_at`, `activate`, `can_undo`, `project` identity, `source` label and backup SHA-256, `file_sha256`, `bytes`, `counts`, `skipped` and `items` for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported. Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.
+Report includes `state:'preview'|'imported'|'undone'`, receipt `id`, preview-only `token`, `imported_at`, `undone_at`, `activate`, `can_undo`, `project` identity, `source` label and backup SHA-256, `file_sha256`, `bytes`, `counts`, `skipped` and `items` for record identity/status/link metadata. Preview decision text is reviewable context. The receipt retains identity and metadata. No runtime assignments are imported.
+
+With an import in place, a different file is a newer export. `activate=true` is refused, and an export of another v1 project returns 409. The report then has `topup:{new,updated,kept,unchanged,missing,undo,at}`, and each changed item an `outcome` of `new`, `updated` or `kept`; its preview lists only those items. A preview also has `flagged`, the places the secret check found, and `flagged_skills`, the skills left out because of it. Neither holds a value.
+
+Always bind the preview to the actual selected server/project and refresh after an ambiguous submit.

@@ -815,7 +815,8 @@ When v1 runs on this server, ask DevOps “Onboard my v1 projects in ~/Repos.”
 1. Pause the original project. Run `./scripts/subfloor-v1-export --from V1_REPO v1-backup.db --output knowledge.json` to take a private online backup and export it, or pass an existing completed backup as `BACKUP`. Keep the backup intact. Inspect the file and remove secrets and obsolete instructions.
 2. As server owner, open **Existing repo** in a clean personal Next project. Before any chat, job, edit or invitation, use **Admin → Import from v1 → Choose JSON**. Check the server, source, destination, counts and linked records.
 3. Current decisions become proposals unless you select **Activate all current decisions**. Choose **Import records** and confirm. If the response is lost, **Refresh** the receipt. Inspect Docs, Roadmap, task checklists, Decisions and Flags.
-4. **Undo import** is available only before further activity, changes or sharing. Leave chats, sessions, jobs, wakes and credentials in v1. Review skills, machines and unfinished work separately. Switch runtime ownership manually and keep only one runtime active for this project.
+4. **Undo import** is available only before further activity, changes or sharing. Leave chats, sessions, jobs, wakes and credentials in v1. The project's own skills arrive switched off: read and enable them under **Settings → Skills**. Review machines and unfinished work separately. Switch runtime ownership manually and keep only one runtime active for this project.
+5. If v1 changed later, export again and choose **Bring in a newer export**. It adds new records, updates those nobody changed in Next, and lists the rest as kept.
 
 Checks I03 I04 Q01
 

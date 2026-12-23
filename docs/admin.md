@@ -426,6 +426,27 @@ The exporter finds the project's v1 database, copies it to the new private file 
 2. Open **Admin → Import from v1 → Choose JSON**. Check the target server, project, source identity, counts and record links. Inspect the feature, document and decision content. The preview creates no work assignments.
 3. Current legacy decisions import as proposals by default. To enable them immediately, explicitly select **Activate all current decisions** after reviewing their contents. Future agents can receive active decisions and linked draft specs as context. One run takes at most 20 of a feature's active decisions within 16 KiB, and the preview counts features that have more; retire or unlink some before working on those. Choose **Import records** and confirm the preview. The import is atomic and saves a receipt. If a response is lost, **Refresh** the receipt before attempting a new import. Exact retries are deduplicated.
 4. On the finish screen, **Review decisions** opens the imported proposals. Select all or a range with Shift, then accept them in one confirmed step. Accepting changes the project, so **Undo import** is gone afterward. **Docs** hides the checklists made from v1 tasks behind a count and a **Show** switch. Flags keep the v1 open or resolved state and their priority, so nothing needs sorting there. Check **Roadmap**, **Docs**, **Decisions** and **Flags**. An imported spec opens in MD Converter. Feature blockers, frozen and retired docs and superseded decisions carry over. Unfinished and finished tasks become linked checklist documents. A flag, purpose, summary or decision longer than 16 KiB keeps its full text in a linked doc, and Markdown over 1 MiB continues in numbered docs. Sort order, dates, flag parent links, document sequence and successors, and which decision replaced which stay in the import receipt. Use **Environments** to check your separately selected dev setup.
-5. The receipt offers **Undo import** only before later activity, sharing or changes. Confirm to remove the imported records while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.
+5. The receipt offers **Undo import** only before later activity, sharing or changes. Confirm to remove the imported records, with any later update from v1, while the project remains pristine. Choose the file again for a new preview afterward. Retiring v1, migrating hooks or old worktrees, and transferring operational authority to Next remain explicit operator tasks. Keep the original repository and backup intact, and use one active owning runtime per project.
 
-Conversations, sessions, old shell identities, jobs, wakes, skills, operational settings, logins and credentials stay in the legacy archive. Review custom skills manually before adding them to Next. No legacy work is launched by the import. The [v1 transfer notes](research/v1-transfer.md) describe field mapping, supported backup shapes, validation limits and test evidence.
+### Bring in newer v1 records
+
+If v1 changed after the import, export again and choose the new file under **Admin → Import from v1 → Bring in a newer export**, or ask DevOps to export and import the project again. The project can be shared and at work by now. The preview counts what is new, updated, kept and unchanged:
+
+- A record that is new in v1 is added. New decisions always arrive as proposals.
+- A record that changed in v1 is updated only if nobody changed it in Next. Otherwise Next's version is kept and listed. A decision you accepted, dismissed or retired is always kept.
+- Nothing is deleted or added twice, and the same file again changes nothing. An export of another v1 project is refused.
+
+Undo covers the whole import. A project that was still pristine can undo the import and its updates together. A project already in use has no undo, so read the preview first.
+
+The server owner can do the same in a terminal on the server. The first command saves nothing and prints counts, never record text. The second imports exactly that preview:
+
+```sh
+./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json
+./scripts/subfloor cli import-v1 PROJECT_ID knowledge.json --confirm TOKEN
+```
+
+### Project skills
+
+The export includes the skills your team wrote for the project, not the ones v1 shipped. They arrive switched off. Read each one under **Settings → Skills** and choose **Enable** to use it. A name is respelled when Next needs it, so `test_bench` becomes `test-bench`. A skill longer than 8 KiB is shortened and keeps its full text in a linked doc. One that looks like it holds a secret is left out and named in the preview: fix it in v1 and export again.
+
+Conversations, sessions, old shell identities, jobs, wakes, operational settings, logins and credentials stay in the legacy archive. No legacy work is launched by the import. The [v1 transfer notes](research/v1-transfer.md) describe field mapping, supported backup shapes, validation limits and test evidence.
