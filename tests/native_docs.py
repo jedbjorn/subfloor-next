@@ -212,8 +212,7 @@ def exercise(h, root):
     receipt, = run["mixed_helpers"]["calls"]
     assert receipt["status"] == "complete" and not run["jobs"] and not run["diff"]
     review, verdict = calls("local-review")
-    assert {TOOL, "shell"} <= tools(review)
-    assert not tools(review) & (CLOSED | {"exec_command", "shell_command", "write_stdin", "view_image"})
+    assert {TOOL, "exec_command"} <= tools(review) and not tools(review) & CLOSED, tools(review)
     check(verdict, "review", "admin#live-drive")
     attempt, = run["delivery"]["rounds"]
     assert attempt["check"] == "passed" and "did not inspect" in attempt["gaps"]

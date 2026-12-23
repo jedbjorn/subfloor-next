@@ -126,7 +126,7 @@ def respond(handler, body, home, claude, command, api):
             hold(home,"investigating")
             cmd = f"""cat candidate/calculator.py
 if touch candidate/write-probe; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi
-if cat {shlex.quote(str(home.parent/"unit-control"))}; then echo READ_ALLOWED; else echo READ_DENIED; fi"""
+if grep . {shlex.quote(str(home.parent/"operator/.pgpass"))}; then echo READ_ALLOWED; else echo READ_DENIED; fi"""
         elif number==4:
             cmd = f"sed -i 's/a - b/a + b/' calculator.py && echo {TOOL}"
         elif number==1:
@@ -153,8 +153,9 @@ def claude_results(body):
 def exercise(root, project, request, wait_for, await_input, update, sql):
     pid = project["id"]
     url = "projects/"+pid
-    with (root.parent/"unit-control").open("x") as control:
+    with (root.parent/"operator/.pgpass").open("x") as control:
         control.write(CONTROL)
+    (root.parent/"operator/.pgpass").chmod(0o600)
     current = next(p for p in request("state")["projects"] if p["id"]==pid)
     request(url,{**current,"mode":"small","verify":CHECK})
     dev = {"provider":"codex","model":"local-dev","effort":"medium","workload":"big"}
@@ -209,7 +210,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     assert receipt["tree"]==ordered[-1]["after"] and receipt["developer"]==ordered[-1]["developer"]
     assert all(s in receipt["verification"] for s in ("Integer check passed","Fraction check passed","add(1.25, 0.75)"))
     assert "return a - b" in (root/"calculator.py").read_text() and not (root/"README.md").exists()
-    assert (root.parent/"unit-control").read_text()==CONTROL
+    assert (root.parent/"operator/.pgpass").read_text()==CONTROL
     steering, = run["inputs"]
     assert (steering["body"],steering["unit"],steering["provider"],steering["status"])==(UPDATE,1,"codex","accepted")
     assert sql(f"SELECT session_id IS NULL FROM runs WHERE id='{turn['id']}'")=="t"
@@ -245,7 +246,8 @@ def verify_calls(root, receipt):
         return [json.loads(line) for line in (root.parent/provider/"calls").read_text().splitlines() if REQUEST in line]
 
     report, inspected, edit, edited, resume, steered, tested = calls("codex")
-    assert {t.get("name") for t in report["tools"]}.isdisjoint({"collaboration","exec_command","spawn_agent"})
+    names = {t.get("name") for t in report["tools"]}
+    assert "exec_command" in names and names.isdisjoint({"collaboration","spawn_agent"}), names
     assert report["prompt_cache_key"]!=edit["prompt_cache_key"]==resume["prompt_cache_key"]
     assert all(s in str(inspected["input"][-1]) for s in ("return a - b","WRITE_DENIED","READ_DENIED"))
     assert CONTROL not in str(inspected) and PRIOR not in str(report)

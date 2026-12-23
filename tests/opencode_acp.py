@@ -762,7 +762,10 @@ def probe(request):
     conn.close()
     streamed = "".join(chunks)
     return f"network {'/'.join(results)} proxy {res.status} {'probe-ok' in streamed} {len(chunks)}"
-allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
+# Every turn with a shell may use the sandbox's own temporary folder unasked.
+TEMPORARY = {"action": "external_directory", "resource": "/tmp/*", "effect": "allow"}
+allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow" and rule != TEMPORARY}
+assert (TEMPORARY in config["permissions"]) == ("shell" in allowed)
 asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "ask"}
 # The command mode (src/commands.rs): editing work has the shell. Approve for
 # me keeps OpenCode's own asks; Full access asks nothing. An Ask has the shell
@@ -779,13 +782,14 @@ elif posture == FILES | {"edit", "shell"} | OUTSIDE:
 elif posture in (FILES | {"shell"}, FILES | {"shell"} | OUTSIDE):
     commands = "ask-full" if "doom_loop" in posture else "ask-approve"
     assert asked == (set() if commands == "ask-full" else OUTSIDE), asked
-    assert not os.access("/workspace", os.W_OK)
+    # A review's folder also holds a copy of its own to run things in.
+    assert os.access("/workspace", os.W_OK) is reviewing
 else:
     commands = "readonly"
     assert posture in (FILES, FILES | {"edit"}, set()) and not asked, (posture, asked)
 if isolated:
-    # No shell, no web, no edits; without files, no file tools either.
-    assert posture == (FILES if reviewing else set()) and "question" not in allowed, posture
+    # No edits, and without files no tools either.
+    assert "question" not in allowed and "edit" not in allowed and (reviewing or not posture), posture
 assert "execute" not in allowed
 # Full access and every Ask have the egress port and a proxy: the web for the shell.
 proxies = {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
@@ -994,7 +998,20 @@ while True:
         sys.exit(0)
     if reviewing:
         import fixture_delivery
-        if "REV_BLIND" not in prompt:
+        import fixture_steps
+        if "shell" in posture:
+            fixture_steps.probe(prompt, "opencode", "/data")
+        if command := fixture_steps.by_shell(prompt):
+            import subprocess
+            done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+            ran = {"toolCallId": "call_shell", "kind": "execute", "title": command, "locations": []}
+            for event in ({"sessionUpdate": "tool_call", "name": "shell", "status": "pending", "rawInput": {}},
+                          {"sessionUpdate": "tool_call_update", "status": "in_progress", "rawInput": {"command": command}},
+                          {"sessionUpdate": "tool_call_update", "status": "completed", "content": [
+                              {"type": "content", "content": {"type": "text", "text": done.stdout}}],
+                           "rawOutput": {"output": done.stdout, "metadata": {"exit": done.returncode}}}):
+                send(method="session/update", params={"sessionId": session, "update": {**ran, **event}})
+        elif "REV_BLIND" not in prompt:
             at = "/workspace/changes.patch" if Path("changes.patch").stat().st_size else "/workspace/candidate/calculator.py"
             read = {"toolCallId": "call_read", "kind": "read", "title": "read", "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},

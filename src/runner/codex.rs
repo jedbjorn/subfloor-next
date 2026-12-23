@@ -1,17 +1,20 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
 //! accept input only for its current turn, and ignore all background threads.
-//! Review runs read-only with no approvals. Editing work follows the
+//! Editing work follows the
 //! command mode (commands.rs): Approve for me runs in Codex's workspace-write
 //! sandbox, asks for approval on request and routes requests to Codex's
 //! auto reviewer; one that reaches this host goes to the person in Check in.
 //! Full access runs with no sandbox and no approvals. An Ask does the same
 //! from Codex's read-only sandbox. Whatever Codex then lets a command do,
-//! the process it runs in cannot write the project (confine.rs).
+//! the process it runs in cannot write the project (confine.rs). A review
+//! runs like editing work, on that same read-only host, in a fresh thread
+//! without the account's skills or instructions.
 use super::approval;
 use super::{
     Job, Progress, Reply,
     lead_tools::{Answer, LeadTools},
     process::{self, Interactive},
+    reading::Reading,
     session_id,
 };
 use crate::{commands::Mode, models::Telemetry, questions, steering};
@@ -52,28 +55,28 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
 /// What a turn asks of Codex's sandbox and approvals.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Policy {
-    /// Review and snapshots.
+    /// Snapshots, and the review of a Dependabot PR.
     ReadOnly,
     /// An Ask, Approve for me. Full access uses `Full`, on a read-only host.
     Ask,
     /// A Dependabot repair: its own permission profile (inspection.rs) edits
     /// the private checkout only, with no shell, network or approvals.
     Repair,
-    /// Editing work, Approve for me.
+    /// Editing work and review, Approve for me.
     Approve,
-    /// Editing work, Full access.
+    /// Editing work and review, Full access.
     Full,
 }
 
 impl Policy {
     fn of(job: &Job) -> Self {
-        if job.isolated() {
+        if job.isolated() && !job.shell() {
             Self::ReadOnly
         } else if job.bot_pr {
             Self::Repair
         } else if job.commands == Mode::Full {
             Self::Full
-        } else if job.investigates() {
+        } else if job.kind == "ask" {
             Self::Ask
         } else {
             Self::Approve
@@ -166,6 +169,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     cmd.env("XDG_RUNTIME_DIR", runtime.path())
         .env("TMPDIR", scratch.path())
         .args(["app-server", "--listen", "stdio://"]);
+    if view.is_some() {
+        process::caches(&mut cmd, scratch.path());
+    }
     for setting in settings(questions::enabled(job), feature.is_some(), Policy::of(job)) {
         cmd.args(["-c", setting]);
     }
@@ -176,6 +182,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         progress.note("Codex started without native delegation");
     }
     if job.isolated() || job.bot_pr {
+        inspection::fresh(&mut cmd);
+    }
+    if !job.shell() {
         inspection::restrict(&mut cmd);
         if job.kind == "review" {
             inspection::probe(cwd).await?;
@@ -353,7 +362,9 @@ async fn run(
     delegation: bool,
 ) -> Result<Reply> {
     let isolated = job.isolated();
-    let restricted = isolated || job.bot_pr;
+    // Without a shell of its own a turn gets a permission profile instead.
+    let restricted = !job.shell();
+    let fresh = isolated || job.bot_pr;
     let helpers = job.helpers();
     ensure!(
         helpers.is_none() || job.session.is_none(),
@@ -381,7 +392,7 @@ async fn run(
             "Cannot inspect Codex tool configuration"
         );
         posture(&config["config"], delegation)?;
-        if restricted {
+        if fresh {
             ensure!(
                 config["config"]["mcp_servers"].is_object(),
                 "Cannot verify Codex integrations. Prompt withheld."
@@ -414,6 +425,10 @@ async fn run(
             // Codex's own reviewer decides most requests.
             params["approvalsReviewer"] = json!("auto_review");
         }
+        if fresh {
+            inspection::without_skills(&mut server, cwd, &mut params).await?;
+            inspection::proofs(cwd, &mut tools).await;
+        }
         None
     };
     if let Some(model) = &job.model {
@@ -435,7 +450,7 @@ async fn run(
         }
         tools.extend(daemon_tools(&LeadTools::new(job)));
         params["dynamicTools"] = Value::Array(tools);
-        params["ephemeral"] = json!(restricted || helpers.is_some());
+        params["ephemeral"] = json!(fresh || helpers.is_some());
         "thread/start"
     };
     let thread = rpc(&mut server, 3, method, params).await;
@@ -446,8 +461,11 @@ async fn run(
     } else {
         thread?
     };
+    if fresh {
+        inspection::without_instructions(&thread)?;
+    }
     ensure!(
-        helpers.is_none() || thread["thread"]["ephemeral"] == true,
+        !(fresh || helpers.is_some()) || thread["thread"]["ephemeral"] == true,
         "Codex did not confirm an ephemeral session. Prompt withheld."
     );
     let session = session_id(&thread["thread"]["id"], job.session)?;
@@ -541,6 +559,7 @@ async fn listen(
     let mut serial = 4i64;
     let mut answer = String::new();
     let mut review_read = false;
+    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let mut streaming: Option<(String, bool)> = None;
     let mut compacted = false;
     let mut issue = None;
@@ -749,7 +768,8 @@ async fn listen(
             && params["threadId"] == thread
             && params["turnId"] == turn
             && params["namespace"].is_null()
-            && (params["tool"] == "shell" || (!repair && params["tool"] == "inspect_proof"))
+            && ((params["tool"] == "shell" && !job.shell())
+                || (!repair && params["tool"] == "inspect_proof"))
         {
             progress.note(if repair {
                 "Inspecting the candidate for repair"
@@ -841,6 +861,12 @@ async fn listen(
                 Some("commandExecution") if item["status"] == "failed" => {
                     issue = sandbox_error(item["aggregatedOutput"].as_str().unwrap_or_default())
                         .or(issue);
+                }
+                Some("commandExecution") if item["exitCode"] == 0 => {
+                    review_read |= reading
+                        .as_ref()
+                        .zip(item["aggregatedOutput"].as_str())
+                        .is_some_and(|(reading, output)| reading.shown(output));
                 }
                 Some("contextCompaction") => compacted = true,
                 _ => {}
@@ -1030,6 +1056,25 @@ mod tests {
         assert!(posture(&read(json!(false), json!(false)), false).is_err());
         assert!(posture(&read(json!(true), Value::Null), false).is_err());
         assert!(posture(&read(json!(true), json!(true)), false).is_err());
+    }
+
+    // A review runs like editing work; only a Dependabot PR's has no shell.
+    #[test]
+    fn a_review_follows_the_command_mode_like_editing_work() {
+        for (mode, policy) in [(Mode::Approve, Policy::Approve), (Mode::Full, Policy::Full)] {
+            for kind in ["review", "build", "sprint"] {
+                let mut job = crate::runner::test_job(kind, "codex", false);
+                job.commands = mode;
+                assert_eq!(Policy::of(&job), policy, "{kind}");
+                job.bot_pr = true;
+                let confined = if kind == "review" {
+                    Policy::ReadOnly
+                } else {
+                    Policy::Repair
+                };
+                assert_eq!(Policy::of(&job), confined, "{kind}");
+            }
+        }
     }
 
     // The prompt is withheld unless Codex confirms what the mode asked for.

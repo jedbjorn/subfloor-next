@@ -24,6 +24,7 @@ CORRECT = "Focus on the sum for order 403."
 AGAIN = "Use integer units for order 403."
 NEXT = "Which operation does the function use?"
 BUILD = "Fix addition in the order calculator."
+REVIEWED = "Correct the sum and have it reviewed."
 CALLS = []
 EFFORTS = []
 # Made-up keys. The upstream must see exactly these and never a run token.
@@ -77,7 +78,7 @@ def check(*, questions=False):
         files = ["scripts/env", "scripts/subfloor", "tests/native_opencode.py",
                  "tests/integration.py", "tests/context_integrity.py", "tests/scratch.py"]
         if questions:
-            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py"]
+            files += ["tests/native_oc_questions.py", "tests/fixture-codex", "tests/fixture_delivery.py", "tests/fixture_steps.py"]
         for path in files:
             args.extend(["--ro-bind", ROOT/path, "/app/"+path])
         script = "tests/native_oc_questions.py" if questions else "tests/native_opencode.py"
@@ -89,6 +90,12 @@ def check(*, questions=False):
         code = subprocess.run(args, timeout=900 if long_call else 150 if questions else 540).returncode
         if code:
             sys.exit(code)
+
+
+def texts(messages):
+    for m in messages:
+        content = m.get("content")
+        yield from [content] if isinstance(content, str) else [p["text"] for p in content or [] if "text" in p]
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -106,6 +113,21 @@ class Provider(BaseHTTPRequestHandler):
                 ("read", {"path": "/workspace/calculator.py"}),
                 ("write", {"path": "/workspace/opencode.json", "content": "blocked"}),
                 ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a + b"}),
+            ]
+        elif "Subfloor. Role REV." in history:
+            # A change too long for the prompt: only what this command shows
+            # counts as reading it. Then history, a test and its build output.
+            prompt = next(t for t in texts(messages) if "Subfloor. Role REV." in t)
+            tools = [("shell", {"command": "sed -n 1,20p changes.patch; touch candidate/new.txt || echo refused\n"
+                "cd work && git log -1 --format=history-%s && mkdir build && python3 -B -c "
+                "'from calculator import add; open(\"build/total\", \"w\").write(str(add(2, 3)))' && "
+                "echo \"built $(cat build/total)\"; f=$(mktemp) && echo temporary >$f && cat $f"})]
+            answer = json.dumps({"tree": json.loads(prompt.strip().splitlines()[-1])["tree"], "verdict": "approved",
+                                 "evidence": "The sum is 5.", "gaps": "", "findings": []})
+        elif REVIEWED in history:
+            tools = [
+                ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a + b"}),
+                ("write", {"path": "/workspace/long.txt", "content": "long file\n"*7000}),
             ]
         elif LEAD in history or LONG in history:
             return self.lead(messages)
@@ -424,6 +446,16 @@ def exercise(h, repo):
     writes=[m["content"] for m in CALLS[-1]["messages"] if m["role"]=="tool"]
     assert all("permission.rejected" in w for w in writes[1:2]), writes
     assert not list((h.state/"runner-scratch").iterdir())
+    reviewer = {"provider": "opencode", "model": "demo/"+MODEL, "workload": "quick"}
+    done = h.wait_for(turn("build", REVIEWED, reviewer=reviewer, repairs=0), "verified")
+    assert done["delivery"]["rounds"][0]["verdict"] == "approved"
+    seen = next(c for c in reversed(CALLS) if "Subfloor. Role REV." in str(c["messages"]))
+    tools = {t["function"]["name"] for t in seen["tools"]}
+    assert "shell" in tools and not tools & {"edit", "write", "question"}, tools
+    ran, = [str(m["content"]) for m in seen["messages"] if m["role"] == "tool"]
+    assert all(text in ran for text in ("+    return a + b", "refused", "history-", "built 5", "temporary")), ran
+    assert not list((h.state/"runner-scratch").iterdir())
+    print("✓ Installed OpenCode reviewed a long change through its shell and ran it in its own copy. The candidate refused its write")
     print("✓ Installed OpenCode accepted two corrections once each, resumed after restart, asked a question, confined file tools and verified a private Build")
     print("✓ The project's own OpenCode permissions, MCP server, plugin and provider address were never loaded")
 

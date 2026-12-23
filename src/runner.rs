@@ -31,6 +31,7 @@ pub(crate) mod limits;
 pub(crate) mod opencode;
 mod pack;
 pub(crate) mod process;
+mod reading;
 pub(crate) mod remote;
 mod scratch;
 mod taps;
@@ -91,8 +92,7 @@ pub struct Job {
     pub machines: Option<crate::environments::broker::Grant>,
     /// The owner's own browser, in their chats.
     pub browser: Option<crate::operator_browser::Grant>,
-    /// Command access (commands.rs) for editing work and Ask. Review and
-    /// the tool-less kinds ignore it.
+    /// Command access (commands.rs) for every turn with a shell.
     pub commands: crate::commands::Mode,
     /// Linked specs and decisions too large for the prompt, for a review's
     /// scope/ folder (planning/scope.rs).
@@ -100,16 +100,17 @@ pub struct Job {
 }
 
 impl Job {
-    /// Whether this turn gets a shell. Review, the tool-less kinds and a
-    /// Dependabot repair (which must never run package scripts) do not.
+    /// Whether this turn gets a shell. The tool-less kinds and the steps on
+    /// a Dependabot PR (which must never run package scripts) do not.
     pub(crate) fn shell(&self) -> bool {
-        !self.isolated() && !self.bot_pr
+        !self.snapshot() && !self.bot_pr
     }
 
-    /// An Ask: a shell to look at anything, on a host whose files the
+    /// An Ask, or a delivery's review, planning, conclusion, report or
+    /// liberty check: a shell to look at anything, on a host whose files the
     /// operating system keeps read-only (`confine::ReadOnly`).
     pub(crate) fn investigates(&self) -> bool {
-        self.kind == "ask" && self.shell()
+        matches!(self.kind.as_str(), "ask" | "review") && self.shell()
     }
 
     pub(crate) fn helpers(&self) -> Option<&crate::helpers::Grant> {
@@ -125,8 +126,8 @@ impl Job {
         )
     }
 
-    // Isolated turns start without a native workspace. Only review gets
-    // explicit inspection tools for a copy of the candidate.
+    // Isolated turns start fresh, away from the project's checkout. Review
+    // gets a copy of the candidate, the others an empty folder.
     fn isolated(&self) -> bool {
         self.kind == "review" || self.snapshot()
     }
@@ -153,6 +154,10 @@ pub struct Outcome {
     pub blocked: bool,
     pub success: bool,
 }
+
+/// Beside a review's read-only `candidate/`: its own writable copy, for
+/// tests and builds that write where the project is. Dropped with the step.
+const WORK: &str = "work";
 
 struct Reply {
     review_read: bool,
@@ -717,6 +722,10 @@ async fn deliver(job: &Job, phase: Phase<'_>, progress: &Progress) -> Result<Out
         let code = root.join("candidate");
         tokio::fs::create_dir(&code).await?;
         git::task_copy(&checkout.path, &candidate.tree, &code).await?;
+        if job.shell() {
+            let work = root.join(WORK);
+            git::work_copy(&checkout, &candidate.tree, &work).await?;
+        }
         tokio::fs::write(root.join("changes.patch"), &candidate.diff).await?;
         if !job.scope.is_empty() {
             let dir = root.join("scope");

@@ -140,6 +140,61 @@ pub(super) async fn task_tree(dir: &Path, edits: bool) -> Result<String> {
 // Materialize just this tree in a disposable directory. An agent's job can
 // generate build files without racing the next turn or mutating its candidate.
 pub(super) async fn task_copy(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
+    files(repo, tree, dir).await?;
+    fs::File::create_new(dir.join(".git")).await?;
+    Ok(())
+}
+
+/// A second copy for a review to run things in, with the candidate's history:
+/// a repository of its own at the base revision with the candidate staged.
+/// It reads the project's objects and has none of its settings, remotes or
+/// hooks, so nothing done in it reaches the project.
+pub(super) async fn work_copy(from: &Checkout, tree: &str, dir: &Path) -> Result<()> {
+    fs::create_dir(dir).await?;
+    files(&from.path, tree, dir).await?;
+    let format = query(&from.path, &["rev-parse", "--show-object-format"]).await?;
+    let format = format!("--object-format={format}");
+    query(
+        dir,
+        &[
+            "init",
+            "--quiet",
+            "--template=",
+            "--initial-branch=candidate",
+            &format,
+        ],
+    )
+    .await?;
+    let objects = objects(&from.path).await?;
+    let own = dir.join(".git");
+    fs::create_dir_all(own.join("objects/info")).await?;
+    fs::write(
+        own.join("objects/info/alternates"),
+        format!("{}\n", objects.display()),
+    )
+    .await?;
+    let shallow = objects.with_file_name("shallow");
+    if fs::try_exists(&shallow).await? {
+        fs::copy(&shallow, own.join("shallow")).await?;
+    }
+    query(dir, &["update-ref", "HEAD", &from.base]).await?;
+    query(dir, &["read-tree", tree]).await?;
+    query(dir, &["update-index", "-q", "--refresh"]).await?;
+    Ok(())
+}
+
+/// Where a checkout's repository keeps its objects.
+pub(super) async fn objects(path: &Path) -> Result<PathBuf> {
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+    ];
+    Ok(fs::canonicalize(query(path, &args).await?).await?)
+}
+
+async fn files(repo: &Path, tree: &str, dir: &Path) -> Result<()> {
     ensure!(
         matches!(tree.len(), 40 | 64) && tree.bytes().all(|c| c.is_ascii_hexdigit()),
         "Invalid job tree"
@@ -155,7 +210,6 @@ pub(super) async fn task_copy(repo: &Path, tree: &str, dir: &Path) -> Result<()>
         .args(["checkout-index", "--all"])
         .arg(format!("--prefix={}/", dir.display()));
     process::output(&mut checkout, 16384).await?;
-    fs::File::create_new(dir.join(".git")).await?;
     Ok(())
 }
 
@@ -726,6 +780,47 @@ mod tests {
 #[cfg(test)]
 mod sync_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_reviews_work_copy_has_the_history_and_never_reaches_the_project() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).await?;
+        initialize(&repo).await?;
+        let first = commit(&repo, "sum.py", "a - b").await;
+        let base = commit(&repo, "other.py", "1").await;
+        query(
+            &repo,
+            &["remote", "add", "origin", "https://private.example/x"],
+        )
+        .await?;
+        fs::write(repo.join("sum.py"), "a + b").await?;
+        fs::write(repo.join("new.py"), "2").await?;
+        let checkout = Checkout {
+            path: fs::canonicalize(&repo).await?,
+            base: base.clone(),
+        };
+        let tree = checkout.snapshot().await?;
+        let before = query(&repo, &["count-objects", "-v"]).await?;
+        let work = root.path().join("work");
+        work_copy(&checkout, &tree, &work).await?;
+        // The candidate is what is staged, on the project's own history.
+        let log = query(&work, &["log", "--format=%H"]).await?;
+        assert!(log.starts_with(&base) && log.contains(&first));
+        assert_eq!(query(&work, &["write-tree"]).await?, tree);
+        assert_eq!(
+            query(&work, &["status", "--porcelain"]).await?,
+            "A  new.py\nM  sum.py"
+        );
+        assert_eq!(query(&work, &["remote"]).await?, "");
+        // Whatever a review does there stays there.
+        fs::write(work.join("sum.py"), "untrusted").await?;
+        commit(&work, "built.txt", "output").await;
+        assert_eq!(query(&repo, &["count-objects", "-v"]).await?, before);
+        assert_eq!(checkout.snapshot().await?, tree);
+        assert_eq!(query(&repo, &["rev-parse", "HEAD"]).await?, base);
+        Ok(())
+    }
 
     async fn commit(repo: &Path, name: &str, text: &str) -> String {
         fs::write(repo.join(name), text).await.unwrap();

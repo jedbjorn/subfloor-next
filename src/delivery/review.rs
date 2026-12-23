@@ -237,7 +237,7 @@ impl Sprint<'_> {
         } else {
             ""
         };
-        let changes=inline.unwrap_or("The changes exceed the 64 KiB inline limit. The complete patch is on disk. Read changes.patch in ranges using sed or the Read tool (shell output limited to 64 KiB per command). Also inspect repair.patch on rechecks. If the required changes cannot be assessed in full, return inconclusive.");
+        let changes=inline.unwrap_or("The changes exceed the 64 KiB inline limit. The complete patch is on disk. Read changes.patch in ranges. Also inspect repair.patch on rechecks. If the required changes cannot be assessed in full, return inconclusive.");
         let (guide, fields) = if self.plan.legacy {
             (
                 "Use the four keys shown. In gaps give actionable major findings for changes_requested. Keep low observations in evidence.",
@@ -255,7 +255,7 @@ impl Sprint<'_> {
             )
         };
         Ok(format!(
-            r#"Subfloor. Role REV. Fresh independent read-only review.
+            r#"Subfloor. Role REV. Fresh independent review.
 {guidance}
 {yolo}{communication}
 {bounds}
@@ -289,7 +289,7 @@ Host dev evidence: {evidence}
                 ""
             },
             communication = self.communication(&job.provider),
-            bounds = READ_ONLY,
+            bounds = bounds(job),
             base = candidate.base,
             proofs = round.proof_guide(job),
             tree = candidate.tree,

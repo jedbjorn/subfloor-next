@@ -2,12 +2,13 @@
 //! file tools to the working directory and ignores settings files. Ask and
 //! editing work get the shell (commands.rs): Approve for me runs in auto
 //! mode, where Claude Code's own reviewer stops risky commands and the host
-//! asks the person; Full access runs with no approvals. An Ask has no edit
-//! tools and every file is read-only to its processes (confine.rs). Review
-//! keeps read-only file tools and snapshots have none. No browser or
+//! asks the person; Full access runs with no approvals. An Ask or a review
+//! has no edit tools and the project is read-only to its processes
+//! (confine.rs). The review of a Dependabot PR keeps read-only file tools and
+//! snapshots have none. No browser or
 //! delegation tools.
 
-use super::{Job, Progress, Reply, approval, process, session_id};
+use super::{Job, Progress, Reply, approval, process, reading::Reading, session_id};
 use crate::{commands::Mode, models::Telemetry, questions, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -65,6 +66,9 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         cmd.env("XDG_RUNTIME_DIR", runtime.path())
             .env("TMPDIR", scratch.path())
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+        if view.is_some() {
+            process::caches(&mut cmd, scratch.path());
+        }
         Ok::<_, anyhow::Error>(cmd)
     };
     let help = process::output(cli()?.arg("--help"), 65536)
@@ -88,7 +92,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     let (tools, mode) = if job.snapshot() {
         progress.note("Claude Code is reading the snapshot without tools");
         ("", "dontAsk")
-    } else if job.kind == "review" {
+    } else if job.kind == "review" && !job.shell() {
         progress.note("Claude Code is investigating with read-only file tools");
         ("Read,Glob,Grep", "dontAsk")
     } else if job.investigates() {
@@ -211,7 +215,11 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     // Error text, usage metadata and permission failures may include prompt
     // or tool data. Expose only fixed messages and allowlisted metric fields.
-    if event["type"] != "result" || event["subtype"] != "success" || event["is_error"] != false {
+    let unchecked = job.kind == "review" && unchecked(&event);
+    if event["type"] != "result"
+        || event["subtype"] != "success"
+        || (event["is_error"] != false && !unchecked)
+    {
         // The CLI reports API and sign-in failures, then exits non-zero. The
         // reported cause is more useful than the exit status.
         let _ = session.close().await;
@@ -222,7 +230,12 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
         }
         bail!(reason);
     }
-    session.finish().await?;
+    if unchecked {
+        // That exits non-zero too.
+        let _ = session.close().await;
+    } else {
+        session.finish().await?;
+    }
     if event["permission_denials"]
         .as_array()
         .is_some_and(|denials| {
@@ -339,6 +352,7 @@ async fn stream(
     let mut fault = Value::Null;
     let mut compacted = false;
     let mut review_read = false;
+    let reading = (job.kind == "review" && job.shell()).then(|| Reading::new(cwd));
     let mut open = false;
     let mut interrupt: Option<steering::Input> = None;
     let mut awaiting = None;
@@ -532,7 +546,8 @@ async fn stream(
                 }
             }
             Some("user") if job.kind == "review" && open => {
-                review_read |= read_patch(&event, cwd);
+                review_read |=
+                    read_patch(&event, cwd) || reading.as_ref().is_some_and(|r| ran(&event, r));
             }
             Some("assistant") if event["error"].is_null() => {
                 if let Some(input) = inbox {
@@ -989,8 +1004,10 @@ fn read_patch(event: &Value, cwd: &Path) -> bool {
             }
             // With no changes, only a real text file under the isolated
             // source directory can demonstrate implementation access.
-            path.canonicalize()
-                .is_ok_and(|file| file.starts_with(cwd.join("candidate")) && file.is_file())
+            path.canonicalize().is_ok_and(|file| {
+                (file.starts_with(cwd.join("candidate")) || file.starts_with(cwd.join(super::WORK)))
+                    && file.is_file()
+            })
         })
         && file["content"]
             .as_str()
@@ -1002,6 +1019,53 @@ fn read_patch(event: &Value, cwd: &Path) -> bool {
                     && part["content"].as_str().is_some_and(|s| !s.is_empty())
             })
         })
+}
+
+/// A finished answer that Claude Code marks as an error only because its
+/// reviewer could not be reached for some command, which then did not run. A
+/// review does without that command.
+fn unchecked(result: &Value) -> bool {
+    result["terminal_reason"] == "completed"
+        && result["api_error_status"].is_null()
+        && result["errors"].as_array().is_some_and(|errors| {
+            !errors.is_empty()
+                && errors.iter().all(|e| {
+                    e.as_str()
+                        .is_some_and(|e| e.ends_with("[auto_mode_unchecked]"))
+                })
+        })
+}
+
+#[test]
+fn a_command_nobody_could_check_does_not_discard_a_review() {
+    // As Claude Code 2.1.357 reports it.
+    let result = json!({"type":"result","subtype":"success","is_error":true,"terminal_reason":"completed",
+        "api_error_status":null,"errors":["Auto mode could not check some actions Claude tried, so they did not run: Bash. To run them, use another permission mode. [auto_mode_unchecked]"]});
+    assert!(unchecked(&result));
+    for (key, value) in [
+        ("terminal_reason", json!("max_turns")),
+        ("api_error_status", json!(529)),
+        ("errors", json!([])),
+        ("errors", json!(["Overloaded"])),
+        ("errors", json!(["a [auto_mode_unchecked]", "Overloaded"])),
+    ] {
+        let mut other = result.clone();
+        other[key] = value;
+        assert!(!unchecked(&other), "{key}");
+    }
+}
+
+/// The same through the shell: a command that succeeded and what it printed.
+fn ran(event: &Value, reading: &Reading) -> bool {
+    event["isReplay"] != true
+        && event["message"]["content"].as_array().is_some_and(|parts| {
+            parts
+                .iter()
+                .any(|p| p["type"] == "tool_result" && p["is_error"] != true)
+        })
+        && event["tool_use_result"]["stdout"]
+            .as_str()
+            .is_some_and(|text| reading.shown(text))
 }
 
 #[test]

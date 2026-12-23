@@ -456,7 +456,7 @@ Final change from base {base} (complete in changes.patch, code in candidate/):
 {diff}
 Return one JSON object within 8 KiB:
 {{"items":[{{"id":1,"mark":"confirmed","note":"…"}}],"undeclared":[{{"what":"…","where":"…","why":"…"}}]}}"#,
-            bounds = READ_ONLY,
+            bounds = bounds(job),
             // The project records tool comes with the step: say how to use it.
             records = if self.records {
                 crate::records::READ_GUIDANCE

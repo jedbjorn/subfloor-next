@@ -12,6 +12,7 @@ import uuid
 
 import opencode
 import ops_admin
+import steps
 
 CLAUDE = {"provider": "claude", "workload": "medium", "model": "sonnet"}
 CODEX = {"provider": "codex", "workload": "medium"}
@@ -217,6 +218,10 @@ def exercise(h, project, fresh):
         fixed = [t.partition("\nCandidate patches: ")[0] for t in review]
         assert review and all(t.count(posture) == t.count(AGENTS) == 1 and CANDIDATE not in t for t in fixed), fixed
     print("✓ A candidate that rewrote the instruction files was reviewed under the base revision's, on both harnesses", flush=True)
+
+    # ---- What a sprint's judging steps can do
+    steps.exercise(h, project, (CODEX, CLAUDE, OPENCODE))
+    prompts()
 
     # ---- Parent folders: the server owner's own turns only
     folder = home / "work"

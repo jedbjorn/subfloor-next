@@ -212,7 +212,8 @@ def wrapper(provider, executable, home, *args):
             data=json.loads(raw)
             self.rfile=io.BytesIO(raw)
             inputs=data["messages" if claude else "input"]
-            with log_lock, (home/"calls").open("ab") as out:
+            # A read-only turn can write only its own account's profile.
+            with log_lock, ((config if member.exists() else home)/"calls").open("ab") as out:
                 out.write(raw+b"\n")
             if (home/"native-bot-repair").exists() and (home/"native-code-mode").exists():
                 assert not claude and "Authorization" not in self.headers

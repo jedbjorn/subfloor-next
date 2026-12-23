@@ -1,10 +1,11 @@
-//! Codex read-only mode on its own still allows host reads. Isolate every
-//! inspection command. Only PR repairs need a native environment, limited
+//! What an independent step leaves out of Codex, and the confined inspection
+//! of a Dependabot PR, whose packages nobody has looked at yet: no native
+//! shell and every command isolated. Only PR repairs need a native environment, limited
 //! to patching the private checkout with no native shell or delegation.
 use super::{Interactive, process, rpc};
 use crate::{
     outputs,
-    runner::{Progress, drive},
+    runner::{Progress, drive, reading},
     vault::detect::Direction,
 };
 use anyhow::{Context, Result, ensure};
@@ -12,14 +13,26 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    ffi::CString,
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    os::unix::fs::MetadataExt,
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::Path,
     time::Duration,
 };
 use tokio::{fs, io::AsyncReadExt, process::Command, time::timeout};
 use uuid::Uuid;
+
+/// A fresh look: none of the account's own instructions, skills or goals.
+pub(super) fn fresh(cmd: &mut Command) {
+    for setting in [
+        "features.goals=false",
+        "skills.bundled.enabled=false",
+        "notify=[]",
+        "instructions=\"\"",
+        "developer_instructions=\"\"",
+        "compact_prompt=\"\"",
+    ] {
+        cmd.args(["-c", setting]);
+    }
+}
 
 // Keep the code-mode host on (see codex::settings). Its nested tools use the
 // same router and permission profile. Without an environment, apply_patch
@@ -34,12 +47,6 @@ pub(super) fn restrict(cmd: &mut Command) {
         "features.computer_use=false",
         "features.browser_use=false",
         "features.request_permissions_tool=false",
-        "features.goals=false",
-        "skills.bundled.enabled=false",
-        "notify=[]",
-        "instructions=\"\"",
-        "developer_instructions=\"\"",
-        "compact_prompt=\"\"",
     ] {
         cmd.args(["-c", setting]);
     }
@@ -73,13 +80,12 @@ pub(super) async fn probe_repair(cwd: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn configure(
+/// Turn off the account's skills for this thread.
+pub(super) async fn without_skills(
     server: &mut Interactive,
     cwd: &Path,
     params: &mut Value,
-    kind: &str,
-    tools: &mut Vec<Value>,
-) -> Result<String> {
+) -> Result<()> {
     // Don't insert account skills or their paths into the review context.
     // These are per-thread overrides. Nothing is written to the CLI profile.
     let listing = rpc(server, 5, "skills/list", json!({"cwds":[cwd]})).await?;
@@ -94,6 +100,17 @@ pub(super) async fn configure(
         disabled.push(json!({"path":path,"enabled":false}));
     }
     params["config"]["skills"] = json!({"bundled":{"enabled":false},"config":disabled});
+    Ok(())
+}
+
+pub(super) async fn configure(
+    server: &mut Interactive,
+    cwd: &Path,
+    params: &mut Value,
+    kind: &str,
+    tools: &mut Vec<Value>,
+) -> Result<String> {
+    without_skills(server, cwd, params).await?;
     // A unique name prevents a profile on disk from extending this policy
     // through table merging. Verify the negotiated result before turn/start.
     let profile = format!("subfloor_{}", Uuid::new_v4().simple());
@@ -123,10 +140,17 @@ pub(super) async fn configure(
         "inputSchema":{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"}}},
             "required":["command"],"additionalProperties":false}
     }));
-    if !repair
-        && fs::symlink_metadata(cwd.join("proofs"))
-            .await
-            .is_ok_and(|dir| dir.is_dir())
+    if !repair {
+        proofs(cwd, tools).await;
+    }
+    Ok(profile)
+}
+
+/// The tool that shows a Live drive's pictures, when this review has any.
+pub(super) async fn proofs(cwd: &Path, tools: &mut Vec<Value>) {
+    if fs::symlink_metadata(cwd.join("proofs"))
+        .await
+        .is_ok_and(|dir| dir.is_dir())
     {
         tools.push(json!({
             "name":"inspect_proof","type":"function","deferLoading":false,
@@ -135,7 +159,6 @@ pub(super) async fn configure(
                 "required":["name"],"additionalProperties":false}
         }));
     }
-    Ok(profile)
 }
 
 pub(super) fn confirm(thread: &Value, profile: &str, repair: Option<&Path>) -> Result<()> {
@@ -151,6 +174,11 @@ pub(super) fn confirm(thread: &Value, profile: &str, repair: Option<&Path>) -> R
             && thread["activePermissionProfile"]["extends"].is_null(),
         "Codex did not confirm an isolated session. Update the installed CLI. Prompt withheld."
     );
+    without_instructions(thread)
+}
+
+/// An independent step takes no instructions from the account's profile.
+pub(super) fn without_instructions(thread: &Value) -> Result<()> {
     ensure!(
         thread["instructionSources"] == json!([]),
         "Codex loaded account instructions. Use a dedicated Codex profile without global AGENTS.md or choose another provider. Prompt withheld."
@@ -251,75 +279,6 @@ struct Inspection {
     patch_read: bool,
 }
 
-// A receipt confirms an observed read, never coverage. Usually only
-// changes.patch counts. With an empty diff REV must instead inspect existing
-// code. Watch only real directories in the private copy, never symlinks.
-fn watch_patch(cwd: &Path) -> Option<OwnedFd> {
-    let patch = cwd.join("changes.patch");
-    // SAFETY: take unique ownership only of a newly allocated descriptor.
-    let fd = unsafe {
-        let raw = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
-        if raw < 0 {
-            return None;
-        }
-        OwnedFd::from_raw_fd(raw)
-    };
-    let add = |path: &Path, kind: u32| -> Option<()> {
-        let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-        let mask = libc::IN_ACCESS | libc::IN_DONT_FOLLOW | kind;
-        // SAFETY: path is a NUL-terminated string valid for this call.
-        let watch = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) };
-        (watch >= 0).then_some(())
-    };
-    if std::fs::metadata(&patch).ok()?.len() > 0 {
-        add(&patch, libc::IN_ONESHOT)?;
-    } else {
-        let mut dirs = vec![cwd.join("candidate")];
-        // Bound both the host's watch set and the scan. Reads outside the
-        // observed set cannot authorize approval.
-        for _ in 0..4096 {
-            let Some(dir) = dirs.pop() else { break };
-            if add(&dir, libc::IN_ONLYDIR).is_none() {
-                break;
-            }
-            for entry in std::fs::read_dir(dir).ok()?.flatten() {
-                if dirs.len() >= 4096 {
-                    break;
-                }
-                if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    dirs.push(entry.path())
-                }
-            }
-        }
-    }
-    Some(fd)
-}
-
-fn accessed(fd: OwnedFd) -> bool {
-    use std::io::Read;
-    let mut file = std::fs::File::from(fd);
-    let mut bytes = [0u8; 8192];
-    // inotify_event consists of wd, mask, cookie, len and len bytes of name.
-    while let Ok(n) = file.read(&mut bytes) {
-        if n == 0 {
-            break;
-        }
-        let mut events = &bytes[..n];
-        while events.len() >= 16 {
-            let mask = u32::from_ne_bytes(events[4..8].try_into().unwrap());
-            let len = u32::from_ne_bytes(events[12..16].try_into().unwrap()) as usize;
-            if mask & libc::IN_ACCESS != 0 && mask & libc::IN_ISDIR == 0 {
-                return true;
-            }
-            let Some(rest) = events.get(16 + len..) else {
-                return false;
-            };
-            events = rest;
-        }
-    }
-    false
-}
-
 async fn execute(cwd: &Path, argv: &[&str]) -> Result<Inspection> {
     inspect(cwd, argv, false).await
 }
@@ -364,7 +323,7 @@ async fn inspect(cwd: &Path, argv: &[&str], repair: bool) -> Result<Inspection> 
         None
     } else {
         let root = cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || watch_patch(&root)).await?
+        tokio::task::spawn_blocking(move || reading::watch(&root)).await?
     };
     let (status, out, _) = timeout(
         Duration::from_secs(10),
@@ -375,7 +334,9 @@ async fn inspect(cwd: &Path, argv: &[&str], repair: bool) -> Result<Inspection> 
     let text = out.display();
     Ok(Inspection {
         success: status.success(),
-        patch_read: status.success() && !text.trim().is_empty() && watch.is_some_and(accessed),
+        patch_read: status.success()
+            && !text.trim().is_empty()
+            && watch.as_ref().is_some_and(reading::accessed),
         text,
     })
 }

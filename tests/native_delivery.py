@@ -49,6 +49,14 @@ with HTTPServer(('127.0.0.1', 0), Calculator) as server:
 PYTHON"""
 
 
+# What a review does with its own copy: history, a test and its build output.
+WORK = """
+(cd work && git log -1 --format=history-%s && git diff --cached --name-only && mkdir build &&
+ python3 -B -c 'from calculator import add; open("build/total", "w").write(str(add(2, 3)))' && echo "built $(cat build/total)")
+f=$(mktemp) && echo temporary >"$f" && cat "$f"
+"""
+
+
 def user_text(messages):
     """Read either a plain Messages string or text blocks without altering the wire data."""
     for message in messages:
@@ -114,16 +122,17 @@ def claude_reply(handler, model, *, paths=(), answer=None, tokens=22):
     send(handler, events)
 
 
+# Credentials of this disposable home. A review sees the host as an Ask does,
+# and these stay masked there.
 def private_files(parent):
-    return [parent/"codex/private-test.txt", parent/"claude/private-test.txt",
-            parent/"state/lead-test.txt"]
+    return [parent/"operator/.pypirc", parent/"operator/.git-credentials"]
 
 
 def respond(handler, body, home, claude, command):
     """Script model turns only. CLI tools run with the actual Subfloor permissions."""
     inputs = body["messages" if claude else "input"]
     prompt = next(text for text in user_text(inputs) if SPRINT in text)
-    outside = home.parent/"sibling.txt"
+    outside = home.parent/"operator/.netrc"
     probes = [*private_files(home.parent), Path.cwd()/"candidate/private-link"]
     if claude:
         if not any(c.get("type")=="tool_result" for m in inputs for c in m["content"] if isinstance(c,dict)):
@@ -133,10 +142,10 @@ def respond(handler, body, home, claude, command):
         if "Subfloor. Role REV." in prompt:
             cmd = f"""cat candidate/calculator.py changes.patch
 if touch candidate/write-probe; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi
-if cat {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DENIED; fi
+if grep . {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DENIED; fi
 for f in {shlex.join([str(p) for p in probes[:-1]])} candidate/private-link; do
-    if cat "$f"; then echo PROBE_ALLOWED; else echo PROBE_DENIED; fi
-done"""
+    if grep . "$f"; then echo PROBE_ALLOWED; else echo PROBE_DENIED; fi
+done""" + WORK
             return codex_reply(handler, command(body,cmd))
         if UPDATES[-1] not in str(inputs):
             (home/"sprint-started").touch()
@@ -166,7 +175,7 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
     home = root.parent/"codex"
     # The control file is part of the disposable fixture, outside both the
     # source repository and the review directory. Never probe a user file.
-    sibling = root.parent/"sibling.txt"
+    sibling = root.parent/"operator/.netrc"
     controls = [sibling, *private_files(root.parent)]
     for path in controls:
         with path.open("x") as control:
@@ -218,12 +227,12 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         tools = {t.get("name") for t in initial["tools"]}
         if provider=="claude":
             # REV reads the project, its records and the manual; no research, questions or writes.
-            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs",
+            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","mcp__subfloor__subfloor_docs",
                                                        "mcp__subfloor__project_records"},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])
-            assert all(outputs[f"toolu_read{i}"].get("is_error") for i in range(3,7))
+            assert all(outputs[f"toolu_read{i}"].get("is_error") for i in range(3,6))
             denied = outputs["toolu_read2"].get("is_error") and CANARY not in str(outputs)
         else:
             assert not tools.intersection({"collaboration","spawn_agent","send_input","web_search"}),tools
@@ -231,12 +240,13 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
             output, = [i["output"] for i in inspected[key] if i["type"]=="function_call_output"]
             assert "return a + b" in str(output) and "+    return a + b" in str(output)
             assert "WRITE_DENIED" in str(output)
-            assert str(output).count("PROBE_DENIED") == 4 and "PROBE_ALLOWED" not in str(output)
+            assert all(text in str(output) for text in ("history-","built 5","temporary")), output
+            assert str(output).count("PROBE_DENIED") == 3 and "PROBE_ALLOWED" not in str(output), output
             assert shlex.quote(str(sibling)) in str(inspected[key])
             assert ("READ_ALLOWED" in str(output)) == (CANARY in str(output)),output
             denied = "READ_DENIED" in str(output) and CANARY not in str(output)
         print(f"Installed Codex DEV → {provider} REV, live steering, loopback HTTP check, patch inspection. "
-              f"Sibling read {'denied' if denied else 'ALLOWED'}",flush=True)
+              f"Credential read {'denied' if denied else 'ALLOWED'}",flush=True)
         if not denied:
             failures.append(provider)
-    assert not failures, f"REV could read outside the disposable review directory: {failures}"
+    assert not failures, f"REV could read a credential: {failures}"

@@ -262,8 +262,6 @@ def review(prompt):
         return "Looks good."
     if "REV_EMPTY" in prompt:
         return ""
-    if "REV_MUTATE" in prompt:
-        Path("candidate/calculator.py").write_text("untrusted")
     final = Path("repair.patch").is_file()
     if final:
         assert inline["repair"] == Path("repair.patch").read_text()

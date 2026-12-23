@@ -48,7 +48,7 @@ Agreed requirements: {scope}
 Candidate patches: {changes}
 Return one JSON object within 16 KiB for the supplied tree.
 {{"tree":"{tree}","summary":"…"}}"#,
-            bounds = READ_ONLY,
+            bounds = bounds(job),
             communication = self.communication(&job.provider),
             base = source.base,
             tree = source.tree,

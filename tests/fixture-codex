@@ -152,10 +152,14 @@ if "features.code_mode=true" in sys.argv:
     fixture_research.run()
     sys.exit(0)
 isolated = "features.shell_tool=false" in sys.argv
-mixed = not isolated and "features.multi_agent_v2=false" in sys.argv
+# A delivery's review, planning, conclusion, report or liberty check: a shell on
+# a read-only host, in a fresh thread. Only a Dependabot PR's has none.
+judging = not isolated and Path("candidate").is_dir() and Path("changes.patch").is_file()
+fresh = isolated or judging
+mixed = not fresh and "features.multi_agent_v2=false" in sys.argv
 pr_repair = isolated and Path(".git").is_file()
 snapshot = isolated and not pr_repair and not Path("candidate").exists()
-reviewing = isolated and not pr_repair and not snapshot
+reviewing = judging or isolated and not pr_repair and not snapshot
 if snapshot:
     assert Path.cwd().parent.name == "runner-scratch" and not list(Path.cwd().iterdir())
 elif not unit:
@@ -167,7 +171,7 @@ for setting in ('agents.max_threads=5', 'agents.max_depth=1',
                 'features.hooks=false', 'features.apps=false', 'features.plugins=false',
                 'sandbox_workspace_write.network_access=false'):
     assert setting in sys.argv
-if mixed or isolated:
+if mixed or fresh:
     assert "--enable" not in sys.argv
     assert {"features.multi_agent=false", "features.multi_agent_v2=false"}.issubset(sys.argv)
 else:
@@ -180,7 +184,7 @@ if not previous:
     # Catalog models are code_mode_only: every tool call needs the host, and
     # only agents.enabled withholds collaboration tools from them.
     assert launched("features.code_mode_host", False) is True
-    assert launched("agents.enabled", True) is not (mixed or isolated)
+    assert launched("agents.enabled", True) is not (mixed or fresh)
     assert launched("tools.experimental_request_user_input.enabled", True) is launched(
         "features.default_mode_request_user_input", False)
 if isolated:
@@ -223,7 +227,7 @@ receive("initialized")
 reply(receive("config/read"), config={"mcp_servers":{"untrusted":{"command":"ignored"}},
       "features":{"code_mode_host":launched("features.code_mode_host", True)},
       "agents":{"enabled":launched("agents.enabled", True)}})
-if isolated:
+if fresh:
     reply(receive("skills/list"), data=[{"skills":[{"path":"/private/skill"}]}])
 frame = json.loads(sys.stdin.readline())
 params = frame["params"]
@@ -233,7 +237,8 @@ assert Path(params["cwd"]) == Path.cwd()
 # approvals on request, routed to Codex's auto reviewer; Full access is no
 # sandbox and no approvals. An Ask is read-only with approvals on request, or
 # has no Codex sandbox at all with Full access: either way the host gives its
-# processes a read-only checkout. Review and restricted turns never ask.
+# processes a read-only checkout. A review runs like editing work, in a folder
+# whose candidate/ the host keeps read-only. Restricted turns never ask.
 assert f'approval_policy="{params["approvalPolicy"]}"' in sys.argv
 if params["approvalPolicy"] == "on-request":
     assert params["sandbox"] == ("workspace-write" if os.access(".", os.W_OK) else "read-only")
@@ -259,7 +264,7 @@ if resumed:
     if uuid.UUID(session).int == 1:
         session = str(uuid.uuid4())
 else:
-    assert frame["method"] == "thread/start" and params["ephemeral"] is (isolated or mixed)
+    assert frame["method"] == "thread/start" and params["ephemeral"] is (fresh or mixed)
     session = str(uuid.uuid4())
 thread = {"id":session}
 expected = []
@@ -268,11 +273,15 @@ if mixed:
     expected = ["consult_helper"]
     thread["ephemeral"] = True
 isolation = {}
+if fresh:
+    assert not resumed
+    assert params["config"]["skills"]["config"] == [{"path":"/private/skill","enabled":False}]
+    isolation = dict(instructionSources=[])
+    thread["ephemeral"] = True
 if isolated:
-    assert not resumed and "sandbox" not in params
+    assert "sandbox" not in params
     assert params["selectedCapabilityRoots"] == []
     expected = [] if snapshot else ["shell", "inspect_proof"] if reviewing and Path("proofs").is_dir() else ["shell"]
-    assert params["config"]["skills"]["config"] == [{"path":"/private/skill","enabled":False}]
     policy = params["permissions"]
     files = {":root":"none"}
     roots = []
@@ -287,8 +296,12 @@ if isolated:
         thread["environments"] = []
     assert params["config"]["permissions"][policy] == {"filesystem":files,"network":{"enabled":False}}
     isolation = dict(activePermissionProfile={"id":policy}, runtimeWorkspaceRoots=roots, instructionSources=[])
-    thread["ephemeral"] = True
     readonly = not pr_repair
+elif judging:
+    assert params["sandbox"] in ("workspace-write", "danger-full-access")
+    assert os.access(".", os.W_OK) and not os.access("candidate", os.W_OK)
+    expected = ["inspect_proof"] if Path("proofs").is_dir() else []
+    readonly = True
 else:
     assert params["sandbox"] in ("read-only", "workspace-write", "danger-full-access")
     readonly = not os.access(".", os.W_OK)
@@ -297,7 +310,7 @@ codex_posture = {"read-only": "readOnly", "workspace-write": "workspaceWrite",
                  "danger-full-access": "dangerFullAccess"}.get(params.get("sandbox"), "readOnly")
 if "approvalsReviewer" in params:
     isolation["approvalsReviewer"] = params["approvalsReviewer"]
-sandbox = {"type":"readOnly" if readonly else "workspaceWrite", "networkAccess":False,
+sandbox = {"type":"readOnly" if readonly and not judging else "workspaceWrite", "networkAccess":False,
            "writableRoots":[], "excludeSlashTmp":True}
 if codex_posture == "dangerFullAccess":
     sandbox = {"type":"dangerFullAccess"}
@@ -563,6 +576,18 @@ if unit:
     emit("turn/completed",turn={"id":turn,"status":"completed"})
     sys.exit(0)
 
+def ran(command):
+    """One command of the native shell, as codex-cli 0.178.0 reports it."""
+    done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
+    emit("item/completed",item={"type":"commandExecution","command":command,"status":"completed",
+         "exitCode":done.returncode,"aggregatedOutput":done.stdout+done.stderr})
+    return done.stdout
+if judging:
+    sys.dont_write_bytecode = True
+    import fixture_steps
+    fixture_steps.probe(prompt, "codex", home_dir)
+    if fixture_steps.by_shell(prompt):
+        ran(fixture_steps.by_shell(prompt))
 if "\nAssigned unit: " in prompt:
     import fixture_units
     item=fixture_units.assignment(prompt)
@@ -596,19 +621,9 @@ if reviewing or prompt.startswith("Subfloor. Role DEV. One authorized repair."):
         assert read["id"] == 93 and read["result"]["success"]
         assert "minimist" in read["result"]["contentItems"][0]["text"]
     if reviewing and "REV_UNCHANGED_READ" in prompt:
-        print(json.dumps({"id":91,"method":"item/tool/call","params":{
-            "threadId":session,"turnId":turn,"tool":"shell","callId":"inspect-source",
-            "arguments":{"command":["cat","candidate/calculator.py"]}}}),flush=True)
-        read = json.loads(sys.stdin.readline())
-        assert read["id"] == 91 and read["result"]["success"]
-        assert "a - b" in read["result"]["contentItems"][0]["text"]
-    if reviewing and "REV_LARGE_READ" in prompt:
-        print(json.dumps({"id":90,"method":"item/tool/call","params":{
-            "threadId":session,"turnId":turn,"tool":"shell","callId":"first-lines",
-            "arguments":{"command":["sed","-n","1,50p","changes.patch"]}}}),flush=True)
-        read = json.loads(sys.stdin.readline())
-        assert read["id"] == 90 and read["result"]["success"]
-        assert "+    return a + b" in read["result"]["contentItems"][0]["text"]
+        assert "a - b" in ran("cat candidate/calculator.py")
+    if reviewing and "REV_LARGE_READ" in prompt and "REV_BY_SHELL" not in prompt:
+        assert "+    return a + b" in ran("sed -n 1,50p changes.patch")
     if reviewing and "REV_RESERVE" in prompt:
         emit("account/rateLimits/updated",rateLimits={"limitId":"codex","secondary":{
              "windowDurationMins":10080,"resetsAt":int(time.time())+600,"usedPercent":96}})

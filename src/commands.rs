@@ -4,8 +4,8 @@
 //! and Full access (no command approvals, no harness sandbox). A project
 //! chooses one or follows the server default. In both, the credential mask
 //! (runner/confine.rs), the vault and the key proxy stay, an Ask
-//! cannot write project files (runner/confine.rs) and review steps stay
-//! read-only. The runners apply the mode per harness.
+//! cannot write project files (runner/confine.rs) and a review cannot write
+//! the candidate it judges. The runners apply the mode per harness.
 use crate::{
     Api, App,
     auth::{LOCAL, Operator},

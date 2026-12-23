@@ -7,10 +7,12 @@
 //!
 //! An Ask mounts the checkout read-only, with its Git history readable
 //! (`history`). Editing work sees no Git metadata. A review mounts only the
-//! host's copy of the candidate, read-only, with file tools and no shell or
-//! web. A turn that needs no files gets an empty folder and no file tools.
+//! folder the host made for it: what it judges read-only, its own copy to run
+//! things in writable, and the project's objects for that copy's history. The
+//! review of a Dependabot PR has file tools and no shell or web. A turn that
+//! needs no files gets an empty folder and no file tools.
 //!
-//! An Ask and Full access add the web for the shell: a second forwarded port to the
+//! An Ask, a review and Full access add the web for the shell: a second forwarded port to the
 //! egress proxy (`research::egress`), with `HTTPS_PROXY` set to it and a
 //! lease for this run. That proxy carries HTTPS (and plain HTTP on port 80)
 //! to public addresses only and refuses loopback, private and tailnet ones,
@@ -19,7 +21,7 @@
 use super::{Launch, forward, lead};
 use crate::{
     questions,
-    runner::{Job, process},
+    runner::{Job, WORK, process},
     vault::{accounts::Account, providers, proxy},
 };
 use anyhow::{Context, Result, ensure};
@@ -273,6 +275,7 @@ impl Launch {
             .as_deref()
             .context("Choose an OpenCode provider/model")?;
         let files = Files::of(job);
+        let review = job.kind == "review" && job.shell();
         let token = self.token(account)?;
         let config = scratch.join("opencode.json");
         let shell = job.shell().then_some(job.commands);
@@ -308,7 +311,7 @@ impl Launch {
             .arg("--bind")
             .arg(data)
             .arg("/data")
-            .arg(if files == Files::Edit {
+            .arg(if files == Files::Edit || review {
                 "--bind"
             } else {
                 "--ro-bind"
@@ -317,7 +320,16 @@ impl Launch {
             .arg("/workspace");
         // Otherwise hide both the repository administration tree and the
         // linked worktree's pointer file.
-        if job.isolated() {
+        if review {
+            for path in process::supplied(cwd)? {
+                let name = path.file_name().context("Invalid review folder")?;
+                let inside = Path::new("/workspace").join(name);
+                cmd.arg("--ro-bind").arg(&path).arg(inside);
+            }
+            let shared = cwd.join(WORK).join(".git/objects/info/alternates");
+            let objects = PathBuf::from(fs::read_to_string(shared)?.trim_end());
+            cmd.arg("--ro-bind").arg(&objects).arg(&objects);
+        } else if job.isolated() {
             // The host made this folder: it holds no Git metadata to hide.
         } else if job.investigates() && history(&mut cmd, cwd, &job.repo, scratch)? {
         } else if cwd.join(".git").is_dir() {
@@ -331,6 +343,17 @@ impl Launch {
             let empty = scratch.join("empty");
             fs::write(&empty, "")?;
             cmd.arg("--ro-bind").arg(empty).arg("/workspace/.git");
+        }
+        if job.shell() {
+            // What the host's own check of this project sees too.
+            for path in [
+                "/usr/include",
+                "/usr/libexec",
+                "/usr/local",
+                "/etc/alternatives",
+            ] {
+                cmd.args(["--ro-bind-try", path, path]);
+            }
         }
         let mut ports = vec![proxy::SANDBOX_PORT.to_string()];
         if let Some((socket, _)) = &egress {
@@ -357,6 +380,9 @@ impl Launch {
         // revoked when the run ends.
         .env("SF_PROXY_TOKEN", token.as_str());
         environment(&mut cmd);
+        if job.shell() {
+            cmd.env("PATH", "/usr/local/bin:/usr/bin:/bin");
+        }
         if let Some(tools) = daemon.token() {
             // Like the run token: off disk and revoked when the run ends.
             cmd.env(lead::TOKEN_ENV, tools);
@@ -379,7 +405,8 @@ impl Launch {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Files {
     Edit,
-    /// An Ask or a review: the folder is mounted read-only.
+    /// An Ask or a review: no edit tools, and what it looks at is mounted
+    /// read-only.
     Read,
     /// A turn whose whole input is its prompt.
     None,
@@ -434,6 +461,9 @@ pub(super) fn settings(
         for action in ["external_directory", "doom_loop"] {
             permissions.push(json!({"action":action,"resource":"*","effect":asks}));
         }
+        // The sandbox's own temporary folder is no other project's.
+        permissions
+            .push(json!({"action":"external_directory","resource":"/tmp/*","effect":"allow"}));
     }
     if files == Files::Edit {
         permissions.push(json!({"action":"edit","resource":"*","effect":"allow"}));
@@ -527,7 +557,7 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
         )
         .is_err()
     );
-    // The shell per mode; an Ask has it without edits.
+    // The shell per mode; an Ask or a review has it without edits.
     use crate::commands::Mode;
     let rules = |files, shell| {
         let cfg = settings(
@@ -550,7 +580,8 @@ fn generated_config_holds_only_the_run_token_reference() -> Result<()> {
             .iter()
             .all(|r| !r.starts_with("shell"))
     );
-    // A review reads, a turn on its prompt alone has no tools of its own.
+    // A Dependabot PR's review reads, a turn on its prompt alone has no tools
+    // of its own.
     let read = ["*:*:deny", "read:*:allow", "glob:*:allow", "grep:*:allow"];
     assert_eq!(rules(Files::Read, None), read);
     assert_eq!(rules(Files::None, None), read[..1]);

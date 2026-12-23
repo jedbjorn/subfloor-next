@@ -184,11 +184,16 @@ def exercise(h, project):
     assert sql(f"SELECT session_id IS NULL FROM runs WHERE id='{trailing['id']}'")=="t"
     print("✓ Long questions survive follow-up history, investigation stop, empty candidate blocked and trailing report isolated",flush=True)
 
-    # The inspection copy is disposable. Editing it invalidates a report.
+    # The inspection copy is disposable and read-only to the step. Should
+    # anything change it, the host drops the report.
     # A separate edit to the real checkout stops the next assignment while
     # retaining the completed investigation against the previous snapshot.
     scratch=h.state/"runner-scratch"
-    corrupt=verify("UNITS_CHAIN UNITS_MUTATE_REPORT","blocked")
+    corrupt=launch("UNITS_CHAIN UNITS_DELAY_REPORT")
+    h.await_input(corrupt,lambda row:row["delivery"].get("active_unit")==2 and any(scratch.rglob("candidate/calculator.py")))
+    for copy in scratch.rglob("candidate/calculator.py"):
+        copy.write_text(copy.read_text()+"# untrusted\n")
+    corrupt=wait(corrupt,"blocked")
     assert states(corrupt)==["stopped","pending","pending"] and "Review copy changed" in corrupt["progress"],corrupt
     assert "a - b" in Path(corrupt["worktree"],"calculator.py").read_text()
     turn=launch("UNITS_CHAIN UNITS_DELAY_REPORT")

@@ -133,8 +133,8 @@ const SETTINGS: &[&str] = &[
     "prompts",
 ];
 
-/// The read-only host of one Ask turn, or None for editing work and the
-/// isolated kinds, which have their own confinement.
+/// The read-only host of one Ask turn or review, or None for editing work and
+/// the turns without a shell, which have their own confinement.
 pub(super) fn ask_view(
     job: &super::Job,
     cwd: &Path,
@@ -185,12 +185,41 @@ pub(super) fn ask_view(
         named.or_else(|| home.map(|h| h.join(folder)))
     };
     if let Some(data) = data {
-        view.settings = SETTINGS.iter().map(|name| data.join(name)).collect();
+        view.fixed = SETTINGS.iter().map(|name| data.join(name)).collect();
         view.writable.push(data);
     }
     view.writable
         .extend(scratch.iter().map(|p| (*p).to_owned()));
+    if job.kind == "review" {
+        view.writable.push(cwd.to_owned());
+        view.fixed.extend(supplied(cwd)?);
+    }
     Ok(Some(view))
+}
+
+/// What the host put in a review's folder to judge: all but its work copy.
+pub(super) fn supplied(cwd: &Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(cwd)? {
+        let entry = entry?;
+        if entry.file_name() != super::WORK {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
+/// Download and build caches the usual tools must be able to write. On a
+/// read-only host they go with the turn's scratch.
+pub(super) fn caches(cmd: &mut Command, scratch: &Path) {
+    for (key, name) in [
+        ("GOCACHE", "go-build"),
+        ("UV_CACHE_DIR", "uv"),
+        ("YARN_CACHE_FOLDER", "yarn"),
+        ("npm_config_cache", "npm"),
+    ] {
+        cmd.env(key, scratch.join(name));
+    }
 }
 
 pub(crate) fn command(executable: &Path, cwd: &Path) -> Command {

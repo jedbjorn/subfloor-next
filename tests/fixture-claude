@@ -366,13 +366,15 @@ mode = option("--permission-mode")
 # me in auto mode (Claude Code's reviewer), Full access as dontAsk with allow
 # rules for the shell and edits (restricted mode refuses bypassPermissions).
 # An Ask has the shell without edit tools, on a read-only checkout; its Full
-# access allows only the shell. Review and snapshots have no shell; a
-# Dependabot repair edits files without one.
+# access allows only the shell. A review, planning, conclusion, report or
+# liberty check is the same on the host's copy of the candidate, beside a
+# writable one. Snapshots and the steps on a Dependabot PR have no shell.
 tools = option("--tools").split(",")
 shell = "Bash" in tools
 investigating = shell and "Edit" not in tools
 readonly = investigating or (not shell and mode != "acceptEdits")
-assert not investigating or not os.access(".", os.W_OK), "an Ask in a writable checkout"
+judging = reviewing and shell
+assert not investigating or not os.access("candidate" if judging else ".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
 builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
 if investigating:
@@ -918,6 +920,15 @@ if "hold for steering" in request or request.startswith("Long running"):
         if "finish now" in message:
             break
 
+if judging:
+    import subprocess
+    import fixture_steps
+    fixture_steps.probe(prompt, "claude", _config)
+    if command := fixture_steps.by_shell(prompt):
+        done = subprocess.run(["sh","-c",command],capture_output=True,text=True)
+        emit("user", message={"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"toolu_shell","content":done.stdout,"is_error":False}]},
+            tool_use_result={"stdout":done.stdout,"stderr":done.stderr,"interrupted":False,"isImage":False})
 if assigned:
     answer=fixture_units.deliver(prompt,assigned,readonly,resumed)
 elif readonly:
@@ -934,7 +945,7 @@ elif readonly:
             emit("user", message={"role":"user","content":[
                 {"type":"tool_result","tool_use_id":"toolu_read","content":path.read_text()}]},
                 tool_use_result={"type":"text","file":{"filePath":str(path),"content":path.read_text()}})
-        if "REV_LARGE_READ" in prompt:
+        if "REV_LARGE_READ" in prompt and "REV_BY_SHELL" not in prompt:
             path = Path.cwd()/"changes.patch"
             excerpt = path.read_text()[:4096]
             assert "+    return a + b" in excerpt

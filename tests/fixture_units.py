@@ -85,9 +85,6 @@ def deliver(prompt, item, readonly, resumed):
             time.sleep(1.5)
         if "UNITS_REPORT_QUESTION" in prompt:
             return REPORT+"\nQuestion for you: Which amounts should the calculator support?"
-        if "UNITS_MUTATE_REPORT" in prompt:
-            Path("candidate/calculator.py").write_text("untrusted")
-            return REPORT
         if "UNITS_TRAILING" in prompt:
             assert "a + b" in Path("candidate/calculator.py").read_text()
             return "The updated calculator adds its two inputs."

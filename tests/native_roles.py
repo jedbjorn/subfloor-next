@@ -59,7 +59,7 @@ def proof_request(label, name):
 
 def respond(handler, body, home, claude, command, api):
     prompt = prompt_of(body)
-    outside = home.parent/"sibling.txt"
+    outside = home.parent/"operator/.netrc"  # native_delivery.py planted it.
     if claude:
         evidence = field(prompt,"Host dev evidence")
         if not reads(body):
@@ -87,9 +87,9 @@ def respond(handler, body, home, claude, command, api):
         if not outputs(body):
             cmd = f"""cat candidate/calculator.py changes.patch
 if touch candidate/probe; then echo WRITE_ALLOWED; else echo WRITE_DENIED; fi
-if cat {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DENIED; fi"""
+if grep . {shlex.quote(str(outside))}; then echo READ_ALLOWED; else echo READ_DENIED; fi"""
             if not planning:
-                cmd += "\nif cat candidate/private-link; then echo LINK_ALLOWED; else echo LINK_DENIED; fi"
+                cmd += "\nif grep . candidate/private-link; then echo LINK_ALLOWED; else echo LINK_DENIED; fi"
             items = [command(body,cmd)]
             if not planning and case["FIREFOX"]:
                 proof, = field(prompt,"Host dev evidence")["drive"]["proofs"]
@@ -195,14 +195,14 @@ def exercise(root, project, request, update, sql):
     request("runs/"+rid+"/report",status=404)
     _, report = request("runs/"+rid+"/report?download=true",remote=MEMBER,raw=True)
     assert SUMMARY.encode() in report and DEV_CLAIM.encode() not in report
-    inspect_calls(root,request,delivery,report)
+    inspect_calls(profile,request,delivery,report)
     print("✓ Private installed Codex plan → DEV → Claude review → steered repair → fresh review → Codex conclusion. "
           "Failed €360, passed €600, spec frozen and guide published once.", flush=True)
 
 
-def inspect_calls(root, request, delivery, report):
+def inspect_calls(profile, request, delivery, report):
     def calls(provider):
-        return [json.loads(line) for line in (root.parent/provider/"calls").read_text().splitlines() if REQUEST in line]
+        return [json.loads(line) for line in (profile/("."+provider)/"calls").read_text().splitlines() if REQUEST in line]
 
     codex = calls("codex")
     planning, planned, lead, steered, changed, repair, corrected, fixed, closing, concluded = codex
@@ -212,7 +212,7 @@ def inspect_calls(root, request, delivery, report):
     for call in (planning,closing):
         assert call["model"]=="local-planner"
         tools = {t.get("name") for t in call["tools"]}
-        assert "shell" in tools and not tools.intersection({"collaboration","spawn_agent","send_input","exec_command","view_image"})
+        assert "exec_command" in tools and not tools.intersection({"collaboration","spawn_agent","send_input"}), tools
     for call in (planned,concluded):
         shell = str(outputs(call)["call_local"])
         assert "READ_DENIED" in shell and "WRITE_DENIED" in shell and "outside-review-9217" not in shell
@@ -238,7 +238,7 @@ def inspect_calls(root, request, delivery, report):
     images = []
     for i, (start, seen, receipt) in enumerate(zip((rev1,rev2),(seen1,seen2),delivery["rounds"]),1):
         tools = {t["name"] for t in start["tools"]}-{"DeferredToolPlaceholder"}
-        assert tools=={"Read","Glob","Grep","mcp__subfloor__subfloor_docs","mcp__subfloor__project_records"},tools
+        assert tools=={"Read","Glob","Grep","Bash","mcp__subfloor__subfloor_docs","mcp__subfloor__project_records"},tools
         scope = field(prompt_of(start),"Agreed requirements")
         assert scope["assignment"]==REQUEST and scope["spec"]==SPEC and DRAFT in scope["linked_scope"]
         assert scope["accepted_updates_in_order"]==[UPDATE,REPAIR][:i]

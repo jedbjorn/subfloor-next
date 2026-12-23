@@ -286,7 +286,7 @@ Use distinct outcomes and titles, a title up to 240 bytes and a task up to 4096.
 }
 
 impl Plan {
-    /// Whether unit `id` is a read-only report, which OpenCode cannot write.
+    /// Whether unit `id` is a read-only report.
     pub(super) fn report_unit(&self, id: usize) -> bool {
         self.units
             .iter()
@@ -400,7 +400,8 @@ impl Sprint<'_> {
         let delta = unit.task.kind == Kind::Build && startup.is_none();
         let mut prompt = if unit.task.kind == Kind::Report {
             format!(
-                "Subfloor. Role DEV. Read-only report. Investigate the assigned unit in candidate/ and changes.patch. Report what you observed, where, the open risks and what will help the build, privately and in at most 8 KiB. {READ_ONLY}\n{yolo}{communication}{chat}{question}\nAgreed requirements: {scope}",
+                "Subfloor. Role DEV. Read-only report. Investigate the assigned unit in candidate/ and changes.patch. Report what you observed, where, the open risks and what will help the build, privately and in at most 8 KiB. {bounds}\n{yolo}{communication}{chat}{question}\nAgreed requirements: {scope}",
+                bounds = bounds(job),
                 yolo = self.plan.yolo_guidance(),
                 communication = self.communication(&job.provider),
                 chat = jobs::CHAT,

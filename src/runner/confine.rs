@@ -35,7 +35,10 @@
 //!
 //! An Ask turn (`ReadOnly`) sees the same host with every file read-only,
 //! whatever its harness or command mode: only a `/tmp` of its own, its
-//! private scratch and the harness's data stay writable. The system's
+//! private scratch and the harness's data stay writable. A delivery's review,
+//! planning, conclusion, report and liberty check run the same way in a
+//! folder of their own, where only what the host put there to judge stays
+//! read-only. The system's
 //! container sockets are hidden there too (the account's own are under the
 //! hidden runtime folder), since a container could write what it cannot.
 use anyhow::{Result, ensure};
@@ -66,16 +69,18 @@ struct Masks {
     own: Option<PathBuf>,
 }
 
-/// The host seen by an Ask turn: nothing in the project can be written.
+/// The host seen by an Ask turn or a review: nothing in the project can be
+/// written.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct ReadOnly {
     /// Checkouts, state and the harness itself, wherever they live.
     pub keep: Vec<PathBuf>,
     /// The harness's own data and this turn's scratch.
     pub writable: Vec<PathBuf>,
-    /// The harness's settings, instructions and extensions inside its data:
-    /// they would outlive the turn and steer later sessions.
-    pub settings: Vec<PathBuf>,
+    /// What stays read-only inside those: the harness's settings,
+    /// instructions and extensions, which would outlive the turn and steer
+    /// later sessions, and what a review judges.
+    pub fixed: Vec<PathBuf>,
     /// `(copy, path)`: a private copy the harness may change in place of a
     /// single file it shares with the person's other sessions.
     pub copies: Vec<(PathBuf, PathBuf)>,
@@ -469,7 +474,7 @@ fn arguments(cwd: &Path, masks: &Masks, ask: Option<&ReadOnly>) -> Vec<OsString>
         args.extend([OsString::from("--ro-bind"), "/dev/null".into(), file.into()]);
     }
     // Last, over a member's own profile too.
-    for path in ask.iter().flat_map(|view| &view.settings) {
+    for path in ask.iter().flat_map(|view| &view.fixed) {
         if let Some(path) = existing(path) {
             args.extend([
                 OsString::from("--ro-bind"),
@@ -649,7 +654,7 @@ mod tests {
         let view = ReadOnly {
             keep: vec![root.join("repo")],
             writable: vec![root.join("data"), root.join("temp"), root.join("absent")],
-            settings: vec![root.join("data/config")],
+            fixed: vec![root.join("data/config")],
             copies: vec![(root.join("temp/shared"), root.join("shared"))],
         };
         let script = "cat file; w() { (echo x > \"$1\") 2>/dev/null && echo \"$1 written\"; }; \

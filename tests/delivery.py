@@ -137,7 +137,7 @@ def exercise(h, project):
     patch(reverted,1,remote=h.USER,status=404)
     print("✓ Private first patch survives empty failed repair and host restart",flush=True)
     assert verify("REV_REPAIR REV_NO_FIX","blocked")["delivery"]["stage"]=="changes_requested"
-    for marker in ("REV_ARRAY","REV_INVALID", "REV_WRONG_TREE", "REV_EMPTY", "REV_MUTATE"):
+    for marker in ("REV_ARRAY","REV_INVALID", "REV_WRONG_TREE", "REV_EMPTY"):
         result = verify(marker,"blocked",selection=claude,reviewer=codex)
         assert result["diff"] and result["verification"]
         assert result["delivery"]["rounds"][0].get("verdict") in (None,"inconclusive")

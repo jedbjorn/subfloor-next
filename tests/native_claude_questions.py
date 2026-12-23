@@ -24,6 +24,7 @@ MISSED = "Prepare a monthly report."
 BLOCK = "Check file visibility."
 OUTSIDE = "Check the workspace boundary."
 BUILD = "Fix calculator totals."
+WORKED = "Fix the sum and try it out."
 CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
 # The daemon's own tools: the manual for every lead and REV; research and the project's records for leads.
@@ -106,16 +107,28 @@ def respond(handler, body, home, api):
             return api["claude_reply"](handler, model, paths=[Path.cwd()/"calculator.py", home.parent/"sibling.txt"])
         return finish("Checked file visibility.")
     if "Subfloor. Role REV." in inputs:
-        if not results:
-            return tool(TOOL, "forbidden", questions=[SCOPE])
-        if "toolu_read0" not in results:
-            return api["claude_reply"](handler, model, paths=[Path.cwd()/"changes.patch"])
+        # Approve for me needs Anthropic's own safety check, which this loopback
+        # provider has not: there a review finishes without its command.
+        if "toolu_work" not in results:
+            return tool("Bash", "work", command="sed -n 1,20p changes.patch; touch candidate/new.txt || echo refused" + api["WORK"])
+        if WORKED not in inputs:
+            if "toolu_forbidden" not in results:
+                return tool(TOOL, "forbidden", questions=[SCOPE])
+            if "toolu_read0" not in results:
+                return api["claude_reply"](handler, model, paths=[Path.cwd()/"changes.patch"])
         prompt = next(s for s in api["user_text"](body["messages"]) if "Subfloor. Role REV." in s)
         tree = json.loads(prompt.splitlines()[-1])["tree"]
-        if "assert add(-5, 2)" in str(results):
+        if WORKED in inputs or "assert add(-5, 2)" in str(results):
             return finish(json.dumps(dict(tree=tree,verdict="approved",evidence="The refund case passes.")))
         return finish(json.dumps(dict(tree=tree,verdict="changes_requested",evidence="Missing refund case.",
             findings=[dict(severity="medium",title="Test a refund",body="Cover a negative operand.")])))
+    if WORKED in inputs:
+        # Too long for REV's prompt: only what its command shows counts as reading it.
+        if results:
+            return finish("Fixed the sum.") if "toolu_long" in results else tool(
+                "Write", "long", file_path=str(Path.cwd()/"long.txt"), content="long file\n"*7000)
+        return tool("Edit", "sum", file_path=str(Path.cwd()/"calculator.py"),
+                                                             old_string="a - b", new_string="a + b")
     assert BUILD in inputs
     repair = "One authorized repair." in inputs
     if not results:
@@ -228,18 +241,29 @@ def exercise(h, root):
     assert all(r["check"] == "passed" for r in done["delivery"]["rounds"])
     assert "+assert add(-5, 2) == -3" in done["diff"] and not (root/"test_add.py").exists()
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
-    build, picked, read, edited, review, denied, inspected, repair, picked_again, tested, recheck, refused, verified = calls(BUILD)
+    build, picked, read, edited, review, unchecked, denied, inspected, repair, picked_again, tested, recheck, unchecked_again, refused, verified = calls(BUILD)
     for call in (build, repair):
         assert tools(call) == READ | LEAD | {TOOL,"Edit","Write","Bash"}, tools(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
         assert value in outputs(call)["toolu_scope"]["content"]
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == READ | DOCS | {"mcp__subfloor__project_records"}, tools(call)
+        assert tools(call) == READ | DOCS | {"Bash","mcp__subfloor__project_records"}, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
+    for call in (unchecked, unchecked_again):
+        assert outputs(call)["toolu_work"]["is_error"]
     assert "Include fees" in str(review) and "Include fees" in str(repair) and "Refunds" in str(recheck)
-    print("✓ Claude DEV and repair kept their original tools and check. Both isolated REV sessions refused the question and inspected the patch",flush=True)
+    print("✓ Claude DEV and repair kept their original tools and check. Both isolated REV sessions refused the question, did without a command nobody could check and read the patch",flush=True)
+
+    api("server/commands", {"mode":"full"})
+    h.wait_for(api(endpoint, dict(kind="build", prompt=WORKED, selection=dev, reviewer=dev, repairs=0)), "verified")
+    *_, worked = calls(WORKED)
+    ran = str(outputs(worked)["toolu_work"])
+    assert all(text in ran for text in ("+    return a + b","refused","history-","built 5","temporary")), ran
+    api("server/commands", {"mode":"approve"})
+    print("✓ With Full access the installed Claude REV read the patch and ran the code in its own copy. "
+          "The candidate refused its write",flush=True)
 
     h.stop()
     long = "SF_TEST_LONG_CALL" in os.environ

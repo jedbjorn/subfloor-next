@@ -63,7 +63,7 @@ def hold(name):
 def check(prompt):
     """The liberty check: a confirmed, a not-found and an undeclared liberty."""
     assert prompt.startswith(CHECK) and Path("changes.patch").is_file()
-    assert "Do not edit files" in prompt
+    assert "candidate/ is read-only" in prompt
     claimed = json.loads(prompt.split("\nDeclared liberties: ")[1].splitlines()[0])
     if "YOLO_CHECK_HOLD" in prompt:
         hold("yolo-check")

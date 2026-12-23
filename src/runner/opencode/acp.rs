@@ -2,7 +2,7 @@
 //! arbitrary provider errors or accept a result on behalf of another ID.
 use super::{approve::Approvals, forms::Forms, lead::Daemon};
 use crate::{
-    runner::{Job, Progress, process::Interactive},
+    runner::{Job, Progress, WORK, process::Interactive, reading::Reading},
     steering,
 };
 use anyhow::{Context, Result, ensure};
@@ -667,11 +667,14 @@ impl Answer {
 
 /// Whether a review opened what it judges: OpenCode's own `read` of
 /// changes.patch that ended with text, or with no change to read, of a file
-/// under candidate/. A requested path or the model's word is no receipt.
+/// under candidate/, or a command that showed it (`Reading`). A requested path
+/// or the model's word is no receipt.
 pub(super) struct Receipt {
     root: PathBuf,
-    /// Top-level `read` calls still running, and the path each names.
-    calls: HashMap<String, String>,
+    /// Top-level `read` and `shell` calls still running, and the path each
+    /// `read` names.
+    calls: HashMap<String, Option<String>>,
+    shell: Reading,
     pub(super) read: bool,
 }
 
@@ -680,6 +683,7 @@ impl Receipt {
         Self {
             root: root.to_owned(),
             calls: HashMap::new(),
+            shell: Reading::new(root),
             read: false,
         }
     }
@@ -698,9 +702,11 @@ impl Receipt {
         let Some(id) = update["toolCallId"].as_str() else {
             return;
         };
-        if update["sessionUpdate"] == "tool_call" && update["name"] == "read" {
+        let name = update["name"].as_str();
+        if update["sessionUpdate"] == "tool_call" && matches!(name, Some("read" | "shell")) {
             if self.calls.len() < 4096 {
-                self.calls.insert(id.into(), String::new());
+                let path = (name == Some("read")).then(String::new);
+                self.calls.insert(id.into(), path);
             }
         } else if update["sessionUpdate"] != "tool_call_update" {
             return;
@@ -709,13 +715,24 @@ impl Receipt {
             return;
         };
         let input = &update["rawInput"];
-        if let Some(named) = input["filePath"].as_str().or(input["path"].as_str()) {
+        if let Some(path) = path
+            && let Some(named) = input["filePath"].as_str().or(input["path"].as_str())
+        {
             *path = named.to_owned();
         }
         match update["status"].as_str() {
             Some("completed") => {
-                let path = self.calls.remove(id).unwrap_or_default();
-                self.read = self.judged(&path) && said(&update["content"], &update["rawOutput"]);
+                let texts = texts(&update["content"], &update["rawOutput"]);
+                self.read = match self.calls.remove(id).flatten() {
+                    Some(path) => {
+                        self.judged(&path) && texts.iter().any(|text| !text.trim().is_empty())
+                    }
+                    None => {
+                        let exit = &update["rawOutput"]["metadata"]["exit"];
+                        exit.as_i64().is_none_or(|code| code == 0)
+                            && texts.iter().any(|text| self.shell.shown(text))
+                    }
+                };
             }
             Some("failed") => {
                 self.calls.remove(id);
@@ -737,18 +754,23 @@ impl Receipt {
         if !patch.metadata().is_ok_and(|m| m.len() == 0) {
             return path == patch;
         }
-        path.canonicalize()
-            .is_ok_and(|file| file.starts_with(self.root.join("candidate")) && file.is_file())
+        path.canonicalize().is_ok_and(|file| {
+            ["candidate", WORK]
+                .iter()
+                .any(|copy| file.starts_with(self.root.join(copy)))
+                && file.is_file()
+        })
     }
 }
 
-/// Whether a finished tool call returned any text.
-fn said(content: &Value, output: &Value) -> bool {
-    let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    content
-        .as_array()
-        .is_some_and(|parts| parts.iter().any(|p| text(&p["content"]["text"])))
-        || text(&output["output"])
+/// Every text a finished tool call returned.
+fn texts<'a>(content: &'a Value, output: &'a Value) -> Vec<&'a str> {
+    let parts = content.as_array().into_iter().flatten();
+    parts
+        .map(|part| &part["content"]["text"])
+        .chain([&output["output"]])
+        .filter_map(Value::as_str)
+        .collect()
 }
 
 #[test]
@@ -788,6 +810,8 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
         "+line"
     ));
     assert!(read("ses_1", "read", "changes.patch", "completed", "+line"));
+    // A command counts by what it showed.
+    assert!(read("ses_1", "shell", "", "completed", "1\t+line"));
     for (session, name, path, status, text) in [
         (
             "ses_1",
@@ -832,6 +856,9 @@ fn a_review_receipt_needs_a_finished_read_of_the_patch() {
             "+line",
         ),
         ("ses_1", "read", "/etc/changes.patch", "completed", "+line"),
+        ("ses_1", "shell", "", "completed", "5 changes.patch"),
+        ("ses_1", "shell", "", "failed", "+line"),
+        ("ses_2", "shell", "", "completed", "+line"),
     ] {
         assert!(
             !read(session, name, path, status, text),

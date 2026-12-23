@@ -196,7 +196,7 @@ While automatic repair is on, each REV request for changes repeats the round. Th
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),
             units = self.plan.planning_units(split),
-            bounds = READ_ONLY,
+            bounds = bounds(job),
             base = initial.base,
             tree = initial.tree,
             scope = self.scope().await?
@@ -336,7 +336,7 @@ Agreed requirements: {scope}
 {{"tree":"{tree}","summary":"…"{left}}}"#,
                 yolo = self.plan.yolo_guidance(),
                 communication = self.communication(&job.provider),
-                bounds = READ_ONLY,
+                bounds = bounds(job),
                 tree = candidate.tree,
                 scope = self.scope().await?,
             ));
@@ -355,7 +355,7 @@ Write the operator narrative as plain text in summary, and the standalone Markdo
             guidance = include_str!("conclusion.md"),
             yolo = self.plan.yolo_guidance(),
             communication = self.communication(&job.provider),
-            bounds = READ_ONLY,
+            bounds = bounds(job),
             tree = candidate.tree,
             scope = self.scope().await?,
         ))
