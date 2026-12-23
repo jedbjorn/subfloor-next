@@ -250,12 +250,14 @@ pub(crate) async fn items(app: &App, login: &str, local: bool) -> Vec<Item> {
     if let Some(accounts) = crate::connections::accounts(app, login, local).await {
         items.extend(connection_items(&accounts, now(), owner));
     }
-    // The vault is the owner's alone; members never learn it exists.
-    if owner && let Some((locked, entries)) = crate::vault::notices().await {
-        items.extend(vault_items(locked, &entries, now()));
+    // Each person's own keys. Only the owner can act on a locked vault.
+    if let Some((locked, entries)) = crate::vault::notices(login).await {
+        let own = vault_items(locked, &entries, now()).into_iter();
+        items.extend(own.filter(|i| owner || i.source != "vault-locked"));
     }
-    // Only the owner can change the web switch or add its key.
-    if owner && let Ok(status) = crate::research::settings::status(&app.db).await {
+    // Only the owner can change the web switch. A member without the key it
+    // needs sees that in Research, not as a badge.
+    if owner && let Ok(status) = crate::research::settings::status(&app.db, login).await {
         items.extend(research_items(status.not_ready().is_some()));
     }
     // Test boxes are the owner's; members see a box's state on its card.

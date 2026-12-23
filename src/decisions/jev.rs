@@ -503,7 +503,7 @@ async fn ask(m: &Material, until: Instant, limited: &mut bool) -> Result<Judged,
         return Err(Unjudged::Secret);
     }
     let vault = vault::get().ok_or(Unjudged::NoKey)?;
-    let key = match vault.resolve(KIND, None, None).await {
+    let key = match vault.resolve(crate::auth::LOCAL, KIND, None, None).await {
         Ok(Some(key)) => key,
         Ok(None) | Err(Error::NoValue | Error::Locked(_) | Error::KeyFile) => {
             return Err(Unjudged::NoKey);

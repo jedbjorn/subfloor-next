@@ -157,11 +157,14 @@ pub(super) async fn import(
         .unwrap_or_default()
         .to_owned();
     let models = super::routes::models(&legacy.models, &id).map_err(|_| bad(FIELDS))?;
-    let existing = vault.candidates(p.kind, alias.as_deref(), None).await?;
+    let existing = vault
+        .candidates(LOCAL, p.kind, alias.as_deref(), None)
+        .await?;
     if !existing.is_empty() {
         return Err(conflict(EXISTS));
     }
     let entry = NewEntry {
+        owner: LOCAL.to_owned(),
         name: format!("OpenCode {id} (imported)"),
         provider: p,
         project: None,

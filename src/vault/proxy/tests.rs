@@ -2,6 +2,7 @@
 //! an in-memory key source, and a fake upstream on 127.0.0.1. Nothing here
 //! leaves loopback, and no lease can be minted this way in production.
 use super::*;
+use crate::auth::LOCAL;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, UnixStream},
@@ -20,6 +21,7 @@ const ECHO_KEY: &str = "sk-test-echo-key-0004";
 // ---- in-memory key source ----
 
 struct Entry {
+    login: &'static str,
     kind: &'static str,
     alias: Option<String>,
     project: Option<Uuid>,
@@ -40,6 +42,7 @@ struct Fake {
 impl Keys for Arc<Fake> {
     async fn resolve(
         &self,
+        login: &str,
         kind: &'static str,
         alias: Option<String>,
         project: Option<Uuid>,
@@ -51,7 +54,10 @@ impl Keys for Arc<Fake> {
         let Some(e) = entries
             .iter()
             .filter(|e| {
-                e.kind == kind && e.alias == alias && (e.project.is_none() || e.project == project)
+                e.login == login
+                    && e.kind == kind
+                    && e.alias == alias
+                    && (e.project.is_none() || e.project == project)
             })
             .max_by_key(|e| e.project.is_some())
         else {
@@ -66,6 +72,7 @@ impl Keys for Arc<Fake> {
             base_url: e.base_url.clone(),
             models: vec![],
             value: Secret(Zeroizing::new(value)),
+            member: e.login != LOCAL,
         }))
     }
     async fn touch(&self, id: Uuid) {
@@ -232,9 +239,21 @@ impl Rig {
         project: Option<Uuid>,
         value: &str,
     ) -> Uuid {
+        self.add_for(LOCAL, kind, alias, project, value)
+    }
+
+    fn add_for(
+        &self,
+        login: &'static str,
+        kind: &'static str,
+        alias: Option<&str>,
+        project: Option<Uuid>,
+        value: &str,
+    ) -> Uuid {
         let id = Uuid::new_v4();
         let base_url = alias.map(|a| format!("{}/{a}", self.up.origin));
         self.fake.entries.lock().unwrap().push(Entry {
+            login,
             kind,
             alias: alias.map(str::to_owned),
             project,
@@ -354,14 +373,10 @@ fn bases_never_target_the_daemon() {
 }
 
 #[tokio::test]
-async fn leases_are_owner_only_and_hashed() {
+async fn leases_fit_their_kind_and_are_hashed() {
     let r = rig().await;
     let ttl = Duration::from_secs(60);
     let p = &r.proxy;
-    assert!(
-        p.lease("someone@example.test", None, "openai", None, ttl)
-            .is_none()
-    );
     assert!(p.lease(LOCAL, None, "github", None, ttl).is_none());
     assert!(p.lease(LOCAL, None, "custom", None, ttl).is_none());
     assert!(p.lease(LOCAL, None, "openai", Some("x"), ttl).is_none());
@@ -961,6 +976,58 @@ async fn rotation_and_project_overrides_apply_per_request() {
 }
 
 #[tokio::test]
+async fn a_run_opens_only_its_own_persons_keys() {
+    const ONE: &str = "one@example.com";
+    const TWO: &str = "two@example.com";
+    let r = rig().await;
+    let ttl = Duration::from_secs(60);
+    let project = Uuid::new_v4();
+    let lease = |login| {
+        r.proxy
+            .lease(login, Some(project), "openai", None, ttl)
+            .unwrap()
+    };
+    let path = "/openai/responses";
+    r.add("openai", None, None, KEY);
+    let (own, one, two) = (lease(LOCAL), lease(ONE), lease(TWO));
+    // The owner's key never stands in for a member's.
+    for member in [&one, &two] {
+        fixed(r.post(path, member).send().await.unwrap(), 424, NO_KEY).await;
+    }
+    r.add_for(ONE, "openai", None, None, KEY_NEW);
+    r.add_for(TWO, "openai", None, Some(project), PROJECT_KEY);
+    for lease in [&own, &one, &two] {
+        assert_eq!(r.post(path, lease).send().await.unwrap().status(), 200);
+    }
+    let seen: Vec<String> = {
+        let seen = r.up.seen.lock().unwrap();
+        seen.iter().map(|s| presented_key(&s.headers)).collect()
+    };
+    assert_eq!(seen, [KEY, KEY_NEW, PROJECT_KEY]);
+    // Leaving one project ends that project's tokens, leaving the last one
+    // all of them; other people's stay.
+    let elsewhere = r.proxy.lease(ONE, None, "openai", None, ttl).unwrap();
+    r.proxy.leases.withdraw(ONE, Some(project));
+    fixed(r.post(path, &one).send().await.unwrap(), 401, BAD_TOKEN).await;
+    let ok = r.post(path, &elsewhere).send().await.unwrap();
+    assert_eq!(ok.status(), 200);
+    r.proxy.leases.withdraw(ONE, None);
+    let gone = r.post(path, &elsewhere).send().await.unwrap();
+    fixed(gone, 401, BAD_TOKEN).await;
+    assert_eq!(r.post(path, &two).send().await.unwrap().status(), 200);
+    // A member's own endpoint must be public; the owner's may be local.
+    r.add_for(ONE, "openai-compatible", Some("near"), None, KEY_NEW);
+    let near = r
+        .proxy
+        .lease(ONE, None, "openai-compatible", Some("near"), ttl)
+        .unwrap();
+    let hits = r.hits();
+    let refused = r.post("/near/chat/completions", &near);
+    fixed(refused.send().await.unwrap(), 424, BAD_BASE).await;
+    assert_eq!(r.hits(), hits);
+}
+
+#[tokio::test]
 async fn vault_states_get_fixed_errors() {
     let r = rig().await;
     let lease = r.lease("openai", None, None);
@@ -1070,11 +1137,6 @@ async fn research_route_takes_only_its_own_lease_kind() {
         Default::default(),
     ));
     let weak = || Arc::downgrade(&child);
-    assert!(
-        r.proxy
-            .research_lease("someone@example.test", weak(), ttl)
-            .is_none()
-    );
     let research = r.proxy.research_lease(LOCAL, weak(), ttl).unwrap();
     let provider = r.lease("deepseek", None, None);
     let token = research.token().expose().to_owned();
@@ -1204,12 +1266,6 @@ async fn lead_route_takes_only_its_own_lease_kind() {
     let ttl = Duration::from_secs(60);
     let server: Arc<dyn ToolServer> = Arc::new(Echo);
     let weak = || Arc::downgrade(&server);
-    // Owner runs only, as for provider and research leases.
-    assert!(
-        r.proxy
-            .tools_lease("someone@example.test", Route::Lead, weak(), ttl)
-            .is_none()
-    );
     let lead = r
         .proxy
         .tools_lease(LOCAL, Route::Lead, weak(), ttl)

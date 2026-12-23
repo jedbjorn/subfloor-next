@@ -3,6 +3,7 @@
 //! The value lives only in memory, is never formatted, logged or returned,
 //! and reaches exactly one child: the sandboxed push, through a pipe.
 use crate::{
+    auth::LOCAL,
     login::program,
     runner::process,
     vault::{self, Secret},
@@ -14,12 +15,12 @@ use zeroize::Zeroizing;
 
 pub(crate) const SIGNED_OUT: &str = "GitHub isn't signed in on this server. Run gh auth login on the server, or add a GitHub token to this project's vault.";
 
-/// The project's `github` vault entry, if the vault can open one. A locked
+/// The project's `github` vault entry (the server owner's), if the vault can open one. A locked
 /// vault, an emptied entry or any other vault error falls back to the gh
 /// login without a message: the call then behaves exactly as before.
 pub(crate) async fn project_token(project: Uuid) -> Option<(Uuid, Secret)> {
     let found = vault::get()?
-        .resolve("github", None, Some(project))
+        .resolve(LOCAL, "github", None, Some(project))
         .await
         .ok()??;
     // github entries are project-scoped only; never use another scope.

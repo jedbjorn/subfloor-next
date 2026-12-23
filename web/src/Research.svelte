@@ -9,7 +9,7 @@
   type Option = { id: 'native' | 'ollama' | 'brave' | 'tavily'; label: string; key: 'present' | 'missing' | 'rejected' | null }
   type Settings = { backend: Option['id']; revision: number; options: Option[]; ready: boolean; message?: string }
 
-  /** Opens the Vault add form for a client's kind; owner only. */
+  /** Opens the Vault add form for a client's kind. */
   let { addKey }: { addKey?: (kind: string) => void } = $props()
   const kinds: Record<string, string> = { ollama: 'ollama-cloud', brave: 'brave', tavily: 'tavily' }
   let data = $state.raw<Settings>()
@@ -18,7 +18,8 @@
   let error = $state('')
   let owner = $derived(!!ws.data?.is_owner)
   let chosen = $derived(data?.options.find(o => o.id === data?.backend))
-  let missing = $derived((data?.options ?? []).filter(o => o.key === 'missing'))
+  // A member adds the key the chosen client needs; the owner may add any.
+  let missing = $derived((data?.options ?? []).filter(o => o.key === 'missing' && (owner || o.id === data?.backend)))
 
   function show(next: Settings) {
     data = next
@@ -115,7 +116,7 @@
       </span>
     </div>
     {#if data.message}<p class="warn small">{data.message}</p>{/if}
-    {#if owner && addKey && missing.length}
+    {#if addKey && missing.length}
       <ul class="keys" aria-label="Clients without a key">
         {#each missing as option (option.id)}
           <li class="row">

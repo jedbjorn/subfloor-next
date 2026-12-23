@@ -55,7 +55,7 @@ export const failures: Record<string, string> = {
   no_lead: 'Research needs Codex, Claude Code or an OpenCode key. Ask DevOps.',
   lead_unavailable: 'Your chosen research lead is not available now.',
   member: 'Members can research only while the web setting is Native.',
-  key_missing: "Research is paused until the chosen client's key is back in the Vault.",
+  key_missing: "Research is paused until you add your key for the chosen client in Settings → Vault.",
   key_rejected: "Research is paused because the provider rejected the chosen client's key.",
   vault_locked: 'Research is paused because the vault is locked.',
   posture: 'The harness did not confirm the research settings, so nothing was sent.',

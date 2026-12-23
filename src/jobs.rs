@@ -889,10 +889,10 @@ async fn execute(
                 && !a.delivery.as_ref().is_some_and(|d| d.multi()),
             "Choose OpenCode for manual development or ADM"
         );
-        // Owner runs only; the first run token is minted here and the
+        // On this person's own keys; the first run token is minted here and the
         // launch (with its lease) lives exactly as long as this run.
         let launch = runner::opencode::Launch::new(
-            &app.cfg,
+            app,
             &a.owner_login,
             Some(a.project_id),
             a.model.as_deref(),

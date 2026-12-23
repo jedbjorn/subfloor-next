@@ -26,10 +26,10 @@ impl Account {
     }
 }
 
-/// Every AI provider entry usable in `project` (its own entries plus global
-/// ones), one per kind and alias. A project entry overrides the base URL;
+/// Every AI provider entry of `login` usable in `project` (its own entries
+/// plus global ones), one per kind and alias. A project entry overrides the base URL;
 /// models always come from the global entry, as in `Vault::resolve`.
-pub(crate) async fn list(project: Option<Uuid>) -> Result<Vec<Account>, Error> {
+pub(crate) async fn list(login: &str, project: Option<Uuid>) -> Result<Vec<Account>, Error> {
     let Some(vault) = super::get() else {
         return Ok(vec![]);
     };
@@ -49,11 +49,14 @@ pub(crate) async fn list(project: Option<Uuid>) -> Result<Vec<Account>, Error> {
         ),
     >(
         "SELECT kind, alias, base_url, project_id, models FROM vault_entries
-         WHERE kind = ANY($1) AND (project_id IS NULL OR project_id=$2)
+         WHERE kind = ANY($1) AND (project_id IS NULL OR project_id=$2) AND owner_login=$3
+           AND ($3='local' OR EXISTS(SELECT FROM members m
+                WHERE m.login=$3 AND ($2::uuid IS NULL OR m.project_id=$2)))
          ORDER BY kind, alias, project_id NULLS FIRST",
     )
     .bind(&kinds)
     .bind(project)
+    .bind(login)
     .fetch_all(&vault.db)
     .await?;
     let mut out: Vec<Account> = Vec::new();

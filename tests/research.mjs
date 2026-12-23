@@ -109,16 +109,15 @@ try {
   }
   console.log('✓ After the key is deleted the choice stays Brave: Not ready, fixed message, amber Research badge, light and dark')
 
-  // A member reads the state but cannot change it or add keys.
+  // A member reads the state and can add the key it needs, not change it.
   const url = await serve(socket, host, member, servers)
   const guest = await open(url, '/?project=' + project + '&global=1')
   const view = await research(guest)
   assert(await view.getByLabel('Web').isDisabled())
-  assert.equal(await view.getByRole('button').count(), 0)
-  assert.equal(await segment(guest, 'Vault').count(), 0)
+  assert.deepEqual(await view.getByRole('button').allTextContents(), ['Add key'])
   await chip(guest).getByText('Not ready').waitFor()
   assert.equal(await guest.locator('.badge.settings').count(), 0)
-  console.log('✓ A member sees the state read-only, with no Add key and no badge')
+  console.log('✓ A member cannot change the web setting, is offered the key it needs and gets no badge')
 
   for (let n = -1; n !== pending.length;) { n = pending.length; await Promise.all(pending) }
   assert.deepEqual(issues, [])

@@ -193,6 +193,14 @@ pub(crate) struct Claimed {
 /// seat of its own role; only a step of the chat's role moves the chat's label.
 pub(crate) async fn claim(app: &App, id: Uuid, lane: Option<i32>) -> sqlx::Result<Option<Claimed>> {
     let mut tx = app.db.begin().await?;
+    // A step's envelope first, then the step and the chat: the order a cancel
+    // and a model switch take, so none of them waits for another in a circle.
+    sqlx::query(
+        "SELECT 1 FROM runs WHERE id=(SELECT parent_run FROM runs WHERE id=$1) FOR NO KEY UPDATE",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     if let Some(lane) = lane {
         // A team change waits for this share lock, so it never drains a
         // seat a turn is taking.

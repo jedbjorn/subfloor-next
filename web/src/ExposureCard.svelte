@@ -65,7 +65,7 @@
   {#if error}<p class="alert small" role="alert">{error}</p>{/if}
   <div class="row actions">
     {#if open}
-      {#if rotate && ws.data?.is_owner}
+      {#if rotate}
         <button class="link open" onclick={goRotate}>Rotate <ArrowRight size={14}/></button>
       {/if}
       <button class="link aside" disabled={busy} onclick={handle}>{busy ? 'Saving…' : 'Mark handled'}</button>

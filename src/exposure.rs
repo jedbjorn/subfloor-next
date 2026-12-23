@@ -116,8 +116,9 @@ async fn store(
     let reopen = "f.status='handled' AND f.handled_by<>'rotation'";
     let sql = format!(
         "INSERT INTO exposure_findings AS f
-            (project_id,fingerprint,rule,entry_id,entry_name,sightings,seen_by,status,handled_by,handled_at)
-         VALUES ($1,$2,$3,$4,(SELECT name FROM vault_entries WHERE id=$4),jsonb_build_array($5::jsonb),
+            (project_id,fingerprint,rule,entry_id,entry_name,entry_owner,sightings,seen_by,status,handled_by,handled_at)
+         VALUES ($1,$2,$3,$4,(SELECT name FROM vault_entries WHERE id=$4),
+            (SELECT owner_login FROM vault_entries WHERE id=$4),jsonb_build_array($5::jsonb),
             CASE WHEN $6::text IS NULL THEN '{{}}'::text[] ELSE ARRAY[$6::text] END,
             -- A value already rotated out (its grace window) needs no rotation.
             CASE WHEN $7 THEN 'handled' ELSE 'open' END,
@@ -128,6 +129,7 @@ async fn store(
             entry_id=coalesce(f.entry_id,EXCLUDED.entry_id),
             rule=CASE WHEN f.entry_id IS NULL AND EXCLUDED.entry_id IS NOT NULL THEN NULL ELSE f.rule END,
             entry_name=coalesce(EXCLUDED.entry_name,f.entry_name),
+            entry_owner=coalesce(EXCLUDED.entry_owner,f.entry_owner),
             sightings=(SELECT coalesce(jsonb_agg(e ORDER BY i),'[]') FROM
                 jsonb_array_elements(EXCLUDED.sightings||f.sightings) WITH ORDINALITY t(e,i) WHERE i<=10),
             seen_by=CASE WHEN EXCLUDED.seen_by<@f.seen_by THEN f.seen_by ELSE f.seen_by||EXCLUDED.seen_by END,
@@ -161,6 +163,15 @@ pub(crate) async fn record(
     let place = resolve(&app.db, scope).await?;
     store(&app.db, &place, kind, fingerprint, sighting).await?;
     // Badges and Check in read on the next workspace update.
+    if let Kind::Vault { entry, .. } = kind
+        && let Some(holder) =
+            sqlx::query_scalar::<_, String>("SELECT owner_login FROM vault_entries WHERE id=$1")
+                .bind(entry)
+                .fetch_optional(&app.db)
+                .await?
+    {
+        app.private_changed(&holder);
+    }
     match (&place.owner, place.project) {
         (Some(owner), Some(_)) => {
             app.private_changed(owner);
@@ -204,10 +215,12 @@ async fn close_rotated(db: &PgPool) -> sqlx::Result<()> {
 }
 
 /// The visibility rule over finding alias `f` and `m`, the caller's
-/// membership of the finding's project. `$1` is the login, `$2` owner.
+/// membership of the finding's project. `$1` is the login, `$2` owner. A
+/// vault value's finding is for the person whose entry it is.
 fn may_see(f: &str) -> String {
     format!(
-        "CASE WHEN {f}.entry_id IS NOT NULL OR {f}.project_id IS NULL THEN $2
+        "CASE WHEN {f}.entry_id IS NOT NULL THEN coalesce({f}.entry_owner,'local')=$1
+         WHEN {f}.project_id IS NULL THEN $2
          ELSE coalesce(m.role='admin',false) OR (m.login IS NOT NULL AND $1=ANY({f}.seen_by)) END"
     )
 }
@@ -218,7 +231,8 @@ async fn visible(db: &PgPool, login: &str, only: Option<Uuid>) -> sqlx::Result<V
     close_rotated(db).await?;
     let sql = format!(
         "SELECT jsonb_strip_nulls(jsonb_build_object(
-            'id',f.id,'project_id',f.project_id,'project_name',p.name,
+            'id',f.id,'project_id',CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,
+            'project_name',CASE WHEN $2 OR m.login IS NOT NULL THEN p.name END,
             'kind',CASE WHEN f.entry_id IS NULL THEN 'shape' ELSE 'vault' END,
             'rule',f.rule,'entry_id',f.entry_id,'entry_name',coalesce(v.name,f.entry_name),
             'entry_exists',CASE WHEN f.entry_id IS NOT NULL THEN v.id IS NOT NULL END,
@@ -268,7 +282,7 @@ pub(crate) async fn recent(db: &PgPool, login: &str) -> sqlx::Result<Vec<Value>>
 pub(crate) async fn attention(db: &PgPool, login: &str) -> sqlx::Result<Vec<(Option<Uuid>, i64)>> {
     close_rotated(db).await?;
     let sql = format!(
-        "SELECT f.project_id,floor(extract(epoch FROM f.first_seen))::bigint
+        "SELECT CASE WHEN $2 OR m.login IS NOT NULL THEN f.project_id END,floor(extract(epoch FROM f.first_seen))::bigint
          FROM exposure_findings f LEFT JOIN members m ON m.project_id=f.project_id AND m.login=$1
          WHERE f.status='open' AND ({}) ORDER BY f.first_seen LIMIT 200",
         may_see("f")

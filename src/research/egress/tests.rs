@@ -120,12 +120,7 @@ async fn spare_port() -> u16 {
 async fn tokens_are_required_and_checked() {
     let daemon = spare_port().await;
     let t = setup(Limits::default(), &[], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
-    assert!(
-        t.egress
-            .lease("someone@example.com", Duration::from_secs(60))
-            .is_none()
-    );
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let target = format!("127.0.0.1:{}", t.echo);
     let (other, _) = mint().unwrap();
     for auth in [
@@ -157,7 +152,7 @@ async fn tokens_are_required_and_checked() {
     let (_, code) = connect(&t.path, "10.0.0.1:443", "").await;
     assert_eq!(code, 407);
     // Expired and revoked leases.
-    let short = t.egress.lease(LOCAL, Duration::from_millis(50)).unwrap();
+    let short = t.egress.lease(Duration::from_millis(50)).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         connect(&t.path, &target, &basic(short.token())).await.1,
@@ -172,7 +167,7 @@ async fn tokens_are_required_and_checked() {
 async fn private_destinations_and_other_ports_are_refused() {
     let daemon = spare_port().await;
     let t = setup(Limits::default(), &[], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let auth = basic(lease.token());
     for target in [
         "127.0.0.1:443".to_owned(),
@@ -240,7 +235,7 @@ async fn private_destinations_and_other_ports_are_refused() {
     // A hooked port with nothing listening.
     let dead = spare_port().await;
     let t2 = setup(Limits::default(), &[dead], daemon).await;
-    let l2 = t2.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let l2 = t2.egress.lease(Duration::from_secs(60)).unwrap();
     assert_eq!(
         connect(&t2.path, &format!("127.0.0.1:{dead}"), &basic(l2.token()))
             .await
@@ -252,7 +247,7 @@ async fn private_destinations_and_other_ports_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = socket_path(dir.path());
     tokio::spawn(strict.clone().serve(bind(&path).unwrap()));
-    let l3 = strict.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let l3 = strict.lease(Duration::from_secs(60)).unwrap();
     assert_eq!(
         connect(&path, &format!("127.0.0.1:{}", t.echo), &basic(l3.token()))
             .await
@@ -266,7 +261,7 @@ async fn private_destinations_and_other_ports_are_refused() {
 async fn an_allowed_tunnel_carries_bytes_both_ways_and_is_audited() {
     let daemon = spare_port().await;
     let t = setup(Limits::default(), &[], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let target = format!("127.0.0.1:{}", t.echo);
     // Bytes sent right behind the head are forwarded too.
     let (mut s, code, _) = ask(
@@ -320,7 +315,7 @@ async fn plain_http_get_is_forwarded_in_origin_form_without_proxy_headers() {
             .unwrap();
     });
     let t = setup(Limits::default(), &[web_port], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let (s, code, _) = ask(
         &t.path,
         &format!(
@@ -359,7 +354,7 @@ async fn plain_http_get_is_forwarded_in_origin_form_without_proxy_headers() {
 async fn at_most_eight_tunnels_per_lease() {
     let daemon = spare_port().await;
     let t = setup(Limits::default(), &[], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let auth = basic(lease.token());
     let target = format!("127.0.0.1:{}", t.echo);
     let mut open = Vec::new();
@@ -372,7 +367,7 @@ async fn at_most_eight_tunnels_per_lease() {
     assert_eq!(code, 429);
     assert!(body_of(s).await.ends_with(OVER));
     // Another lease has its own slots.
-    let other = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let other = t.egress.lease(Duration::from_secs(60)).unwrap();
     assert_eq!(
         connect(&t.path, &target, &basic(other.token())).await.1,
         200
@@ -406,7 +401,7 @@ async fn the_byte_cap_closes_tunnels_and_refuses_new_ones() {
         daemon,
     )
     .await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let auth = basic(lease.token());
     let target = format!("127.0.0.1:{}", t.echo);
     let (mut s, code) = connect(&t.path, &target, &auth).await;
@@ -428,7 +423,7 @@ async fn the_byte_cap_closes_tunnels_and_refuses_new_ones() {
 async fn dropping_the_lease_closes_its_tunnels() {
     let daemon = spare_port().await;
     let t = setup(Limits::default(), &[], daemon).await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let (mut s, code) = connect(
         &t.path,
         &format!("127.0.0.1:{}", t.echo),
@@ -456,7 +451,7 @@ async fn idle_tunnels_and_silent_clients_are_closed() {
         daemon,
     )
     .await;
-    let lease = t.egress.lease(LOCAL, Duration::from_secs(60)).unwrap();
+    let lease = t.egress.lease(Duration::from_secs(60)).unwrap();
     let (mut s, code) = connect(
         &t.path,
         &format!("127.0.0.1:{}", t.echo),

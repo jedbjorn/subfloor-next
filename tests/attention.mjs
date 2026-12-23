@@ -123,9 +123,9 @@ try {
     await flag(globalEntry(page), 'none')
     const segment = await globalSettings(page)
     await flag(segment('Connections'), 'none')
-    assert.equal(await segment('Vault').count(), 0)
+    await flag(segment('Vault'), 'none')
     const res = await page.request.get(url + '/api/vault')
-    assert.equal(res.status(), 403)
+    assert.deepEqual((await res.json()).entries, [])
     console.log('✓ A member sees none of the owner’s sign-in or vault notifications')
   } else if (phase === 'vault') {
     const page = await open(local, '/?project=' + project)

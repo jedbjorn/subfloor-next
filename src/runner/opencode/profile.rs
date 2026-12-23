@@ -3,8 +3,7 @@
 //! a run token from the key proxy instead. Never parse native CLI config,
 //! interpolate an operator's login into a path, or launch a CLI for status.
 use crate::{
-    Config,
-    auth::LOCAL,
+    App, Config,
     vault::{
         accounts::{self, Account},
         proxy,
@@ -20,12 +19,8 @@ use std::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-/// Members' OpenCode is off: vault keys serve the server owner's runs only.
-pub(crate) const MEMBER: &str =
-    "OpenCode uses the server owner's vault keys and is not yet available to collaborators.";
 const NO_ACCOUNT: &str =
     "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode.";
-const NO_MODEL: &str = "Choose an OpenCode provider/model listed on a key in Settings → Vault.";
 const UNAVAILABLE: &str = "The vault is unavailable. Check Settings → Vault.";
 /// Lease lifetime beyond the turn timeout.
 const MARGIN: Duration = Duration::from_secs(60);
@@ -239,17 +234,22 @@ fn node_launcher(path: &Path) -> bool {
             .is_ok_and(|()| &head == b"#!")
 }
 
-/// Vault accounts for an owner run in `project`.
+/// `login`'s own vault accounts for a run in `project`. There is no fallback
+/// to anyone else's.
 async fn accounts(login: &str, project: Option<Uuid>) -> Result<Vec<Account>> {
-    ensure!(login == LOCAL, MEMBER);
-    accounts::list(project).await.ok().context(UNAVAILABLE)
+    accounts::list(login, project)
+        .await
+        .ok()
+        .context(UNAVAILABLE)
 }
 
 fn pick(list: Vec<Account>, model: Option<&str>) -> Result<Account> {
     let model = model.context("Choose an OpenCode provider/model")?;
     ensure!(!list.is_empty(), NO_ACCOUNT);
     let id = accounts::pick(&list, model).map(|a| (a.kind, a.id.clone()));
-    let (kind, id) = id.context(NO_MODEL)?;
+    let (kind, id) = id.with_context(|| {
+        format!("Add a key that lists {model} in Settings → Vault to use it with OpenCode.")
+    })?;
     Ok(list
         .into_iter()
         .find(|a| a.kind == kind && a.id == id)
@@ -271,22 +271,24 @@ pub(crate) struct Launch {
     pub(super) forwarder: PathBuf,
     pub(super) socket: PathBuf,
     pub(super) home: PathBuf,
+    /// Whose run it is: only this person's keys serve it.
+    pub(super) login: String,
     project: Option<Uuid>,
     timeout: Duration,
     held: Mutex<Option<Held>>,
 }
 
 impl Launch {
-    /// For the server owner only. Mints the first run token when `model`
-    /// names a vault-backed provider; later turns renew it.
+    /// For a run of `login`. Mints the first run token when `model` names a
+    /// vault-backed provider; later turns renew it.
     pub(crate) async fn new(
-        cfg: &Config,
+        app: &App,
         login: &str,
         project: Option<Uuid>,
         model: Option<&str>,
         timeout: Duration,
     ) -> Result<Self> {
-        ensure!(login == LOCAL, MEMBER);
+        let cfg = &app.cfg;
         let binary = binary(cfg)?;
         let forwarder = forwarder()
             .context("The Subfloor executable changed on disk. Restart Subfloor to use OpenCode")?;
@@ -294,7 +296,11 @@ impl Launch {
             .context("The vault key proxy is not running. Restart Subfloor to use OpenCode")?
             .to_owned();
         let root = cfg.state.join("profiles");
-        let home = root.join("local/opencode");
+        // Sessions stay in the person's own profile, never named by login.
+        let home = crate::connections::profile_path(&app.db, cfg, login)
+            .await?
+            .unwrap_or_else(|| root.join("local"))
+            .join("opencode");
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -308,6 +314,7 @@ impl Launch {
             forwarder,
             socket,
             home,
+            login: login.to_owned(),
             project,
             timeout,
             held: Mutex::default(),
@@ -321,7 +328,7 @@ impl Launch {
 
     /// The vault account serving `model` for this run's project.
     pub(super) async fn account(&self, model: Option<&str>) -> Result<Account> {
-        pick(accounts(LOCAL, self.project).await?, model)
+        pick(accounts(&self.login, self.project).await?, model)
     }
 
     /// Recheck a lead choice against the vault, e.g. before a repair turn.
@@ -339,7 +346,7 @@ impl Launch {
         if !fresh {
             *held = None;
             let lease = proxy::lease(
-                LOCAL,
+                &self.login,
                 self.project,
                 account.kind,
                 account.alias.as_deref(),
@@ -358,7 +365,7 @@ impl Launch {
     }
 }
 
-/// `(provider ids, provider/model ids)` the server owner may choose.
+/// `(provider ids, provider/model ids)` `login` may choose: their own keys'.
 pub(crate) async fn models(
     cfg: &Config,
     login: &str,

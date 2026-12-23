@@ -250,7 +250,6 @@ impl Launch {
             .then(|| {
                 let socket = crate::research::egress::socket()?;
                 let lease = crate::research::egress::lease(
-                    crate::auth::LOCAL,
                     job.timeout + std::time::Duration::from_secs(300),
                 )?;
                 Some((socket, lease))

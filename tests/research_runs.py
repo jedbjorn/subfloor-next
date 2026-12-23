@@ -18,10 +18,9 @@ from vault_upstream import Upstream, route
 # Obviously fake.
 BRAVE = "BSA-test-research-brave-7d1f2a9c"
 BLOG = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
-NO_LEAD = "Research needs Codex, Claude Code or an OpenCode key. Ask DevOps."
 SECRET = "That brief contains a vault value. Remove it."
 KEY_REJECTED = "Research is paused because the provider rejected the chosen client's key."
-MEMBER = "Members can research only while the web setting is Native."
+KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 BUDGET = "The research went past its search budget."
 POSTURE = "The harness did not confirm the research settings, so nothing was sent."
 UNOFFERED = "Claude Code called a Subfloor tool this chat does not offer."
@@ -162,9 +161,10 @@ def exercise(h, api, home, fakes, project, fresh):
     assert next(x for x in picked["leads"] if x["id"] == "sol")["effort"] == "low"
     assert api("research/leads", {"choice": None}, method="PUT")["choice"] is None
     member = api("research/leads", remote=h.USER)
-    assert member["selected"] is None and member["message"] == NO_LEAD
-    assert [x["reason"] for x in member["leads"] if x["id"] != "sol"] == [
-        "Members research with their own Codex for now."] * 2
+    # A member's leads are their own accounts: here only their Claude Code.
+    assert member["selected"] in ("sonnet", None), member
+    reasons = {x["id"]: x["reason"] for x in member["leads"]}
+    assert reasons["flash"] == OPENCODE_OFF and reasons["sol"] == "Sign in to Codex under Connections.", reasons
     print("✓ Research leads: DeepSeek Flash → Sol → Sonnet with fixed reasons, Sol latest, own pick checked",
           flush=True)
 
@@ -316,11 +316,11 @@ def exercise(h, api, home, fakes, project, fresh):
 
     # ---- members ----
     theirs = finish(api, start(api, "Member question", remote=h.USER), "failed", remote=h.USER)
-    assert theirs["failure"] == "member" and theirs["message"] == MEMBER and theirs["number"] == 1
+    assert theirs["failure"] == "key_missing" and theirs["message"] == KEY_MISSING and theirs["number"] == 1
     settings = api("research/settings")
     api("research/settings", {"revision": settings["revision"], "backend": "native"}, method="PUT")
-    theirs = finish(api, start(api, "Member question", remote=h.USER), "failed", remote=h.USER)
-    assert theirs["failure"] == "no_lead" and theirs["message"] == NO_LEAD
+    theirs = finish(api, start(api, "Member question", remote=h.USER), "complete", remote=h.USER)
+    assert theirs["lead"]["provider"] == "claude" and theirs["mode"] == "native", theirs
     api(f"research/{first['id']}", remote=h.USER, status=404)
     api(f"research/{first['id']}/cancel", {}, remote=h.USER, status=404)
     api(f"research/{first['id']}", remote=h.USER, method="DELETE", status=404)
@@ -329,7 +329,7 @@ def exercise(h, api, home, fakes, project, fresh):
     api(f"research/{theirs['id']}", status=404)
     assert theirs["id"] not in statuses(api)
     start(api, "q", remote=h.USER, status=400, follow_up=first["id"])
-    print("✓ Members see only their own runs; client keys and missing Codex give fixed reasons", flush=True)
+    print("✓ Members see only their own runs; a missing key gives its reason, and their own Claude Code runs natively", flush=True)
 
     # ---- delete and leaks ----
     api(f"research/{broken['id']}", method="DELETE")
@@ -722,7 +722,7 @@ def opencode(h, api, fakes, project):
     assert by["flash"]["model"] == "deepseek/deepseek-flash", by["flash"]
     assert leads["automatic"] == "flash" and leads["selected"] == "flash", leads
     member = {x["id"]: x for x in api("research/leads", remote=h.USER)["leads"]}
-    assert member["flash"]["reason"] == "Members research with their own Codex for now."
+    assert member["flash"]["reason"] == "Add a DeepSeek or Ollama Cloud key in the Vault."
 
     # An ordinary OpenCode run still has no web tool, research server, proxy
     # or egress port, only the lead tools' server (the fake asserts its

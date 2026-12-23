@@ -581,9 +581,6 @@ async fn opencode_listed(app: &App, login: &str, run: Uuid, seat: &str, lead: &L
     if seat != "DEV" {
         return Err(bad(OPENCODE_READ_ONLY));
     }
-    if login != crate::auth::LOCAL {
-        return Err(bad(crate::runner::opencode::MEMBER));
-    }
     if lead.effort.is_some() {
         return Err(bad("OpenCode has no effort setting. Pick it without one."));
     }

@@ -23,7 +23,7 @@ use super::{
     Error, Resolved, Secret, Vault,
     providers::{self, Ai, Auth, PROVIDERS, Provider},
 };
-use crate::{auth::LOCAL, research::child::Child};
+use crate::research::{child::Child, net};
 use anyhow::Context;
 use axum::{
     Router,
@@ -84,7 +84,7 @@ const MALFORMED: &str = "Subfloor vault proxy: malformed request.";
 const BAD_TOKEN: &str = "Subfloor vault proxy: this run token is not valid.";
 const TOO_LARGE: &str = "Subfloor vault proxy: the request body is larger than 32 MiB.";
 const BUSY: &str = "Subfloor vault proxy: too many requests in flight. Retry shortly.";
-const LOCKED: &str = "Subfloor vault: the vault is locked. Restore vault.key or reset the vault key in Settings → Vault.";
+const LOCKED: &str = "Subfloor vault: the vault is locked. The server owner can restore vault.key or reset the vault key in Settings → Vault.";
 const NO_KEY: &str =
     "Subfloor vault: no key is stored for this provider. Add one in Settings → Vault.";
 const NO_VALUE: &str =
@@ -170,6 +170,7 @@ impl Route {
 pub(super) trait Keys: Send + Sync + 'static {
     fn resolve(
         &self,
+        login: &str,
         kind: &'static str,
         alias: Option<String>,
         project: Option<Uuid>,
@@ -187,11 +188,12 @@ pub(super) trait Keys: Send + Sync + 'static {
 impl Keys for &'static Vault {
     async fn resolve(
         &self,
+        login: &str,
         kind: &'static str,
         alias: Option<String>,
         project: Option<Uuid>,
     ) -> Result<Option<Resolved>, Error> {
-        Vault::resolve(self, kind, alias.as_deref(), project).await
+        Vault::resolve(self, login, kind, alias.as_deref(), project).await
     }
     async fn touch(&self, id: Uuid) {
         let _ = Vault::touch(self, id).await;
@@ -286,6 +288,15 @@ impl Registry {
             .expect("lease registry")
             .retain(|g| !same(&g.hash, hash));
     }
+
+    /// Drop `login`'s leases for `project`, or all of them. Requests under
+    /// way end with them.
+    fn withdraw(&self, login: &str, project: Option<Uuid>) {
+        self.0
+            .lock()
+            .expect("lease registry")
+            .retain(|g| g.login != login || (project.is_some() && g.project != project));
+    }
 }
 
 /// A run's proxy token. Dropping it revokes the token and ends its streams.
@@ -339,10 +350,27 @@ fn mint(prefix: &str) -> Option<(Secret, [u8; 32])> {
 
 // ---- the proxy ----
 
+/// The client for provider requests. With `public` it connects to public
+/// addresses only, for a base URL a member chose.
+pub(super) fn builder(public: bool) -> reqwest::ClientBuilder {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .referer(false);
+    if public {
+        client.dns_resolver(Arc::new(net::Pinned(net::policy())))
+    } else {
+        client
+    }
+}
+
 pub(super) struct Proxy<K> {
     keys: K,
     leases: Arc<Registry>,
     client: reqwest::Client,
+    /// For the base URLs of members' own openai-compatible entries.
+    public: reqwest::Client,
     slots: Arc<Semaphore>,
     /// Test-only upstream origins (see `providers::test_origins`).
     origins: HashMap<&'static str, String>,
@@ -357,19 +385,18 @@ impl<K: Keys> Proxy<K> {
         origins: HashMap<&'static str, String>,
         daemon_port: u16,
     ) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .referer(false)
-            .connect_timeout(CONNECT)
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build()
-            .context("vault proxy client")?;
+        let client = |public| {
+            builder(public)
+                .connect_timeout(CONNECT)
+                .pool_idle_timeout(Duration::from_secs(60))
+                .build()
+                .context("vault proxy client")
+        };
         Ok(Self {
             keys,
             leases: Arc::default(),
-            client,
+            client: client(false)?,
+            public: client(true)?,
             slots: Arc::new(Semaphore::new(IN_FLIGHT)),
             origins,
             daemon_port,
@@ -377,8 +404,9 @@ impl<K: Keys> Proxy<K> {
         })
     }
 
-    /// Mint a run token for an owner run. None for a non-owner login, a kind
-    /// without an AI upstream, or an alias that does not fit the kind.
+    /// Mint a run token for a run of `login`. It opens only that person's own
+    /// keys, looked up per request. None for a kind without an AI upstream
+    /// or an alias that does not fit the kind.
     pub(super) fn lease(
         &self,
         login: &str,
@@ -387,9 +415,6 @@ impl<K: Keys> Proxy<K> {
         alias: Option<&str>,
         ttl: Duration,
     ) -> Option<Lease> {
-        if login != LOCAL {
-            return None;
-        }
         let p = providers::find(kind).filter(|p| p.ai.is_some())?;
         let alias = match (p.kind == "openai-compatible", alias) {
             (true, Some(a)) => Some(super::routes::alias(a).ok()?),
@@ -403,9 +428,8 @@ impl<K: Keys> Proxy<K> {
         self.grant(login, project, scope, PROVIDER_PREFIX, ttl)
     }
 
-    /// Mint a research MCP token for an owner's client-mode research run.
-    /// The route answers with `child`'s web tools until the lease is
-    /// dropped. None for a non-owner login.
+    /// Mint a research MCP token for `login`'s client-mode research run.
+    /// The route answers with `child`'s web tools until the lease is dropped.
     pub(super) fn research_lease(
         &self,
         login: &str,
@@ -415,9 +439,8 @@ impl<K: Keys> Proxy<K> {
         self.tools_lease(login, Route::Research, child, ttl)
     }
 
-    /// Mint a tool token for an owner run: `route` answers through `server`
-    /// until the lease is dropped or the server is gone. None for a
-    /// non-owner login.
+    /// Mint a tool token for a run of `login`: `route` answers through
+    /// `server` until the lease is dropped or the server is gone.
     pub(super) fn tools_lease(
         &self,
         login: &str,
@@ -425,9 +448,6 @@ impl<K: Keys> Proxy<K> {
         server: Weak<dyn ToolServer>,
         ttl: Duration,
     ) -> Option<Lease> {
-        if login != LOCAL {
-            return None;
-        }
         let listed = Arc::new(AtomicBool::new(false));
         let scope = Scope::Tools {
             route,
@@ -487,7 +507,9 @@ impl<K: Keys> Proxy<K> {
     /// The upstream base for a resolved entry, or None when it may not be used.
     fn base(&self, p: &Provider, ai: &Ai, r: &Resolved) -> Option<String> {
         let base = if p.kind == "openai-compatible" {
-            r.base_url.clone()?
+            r.base_url
+                .clone()
+                .filter(|b| !r.member || net::policy().provider(b))?
         } else {
             providers::rebase(ai.upstream, self.origins.get(p.kind).map(String::as_str))
         };
@@ -526,7 +548,7 @@ impl<K: Keys> Proxy<K> {
         else {
             return reply(StatusCode::UNAUTHORIZED, BAD_TOKEN);
         };
-        if pass.login != LOCAL || *granted != p.kind || *granted_alias != alias {
+        if *granted != p.kind || *granted_alias != alias {
             return reply(StatusCode::UNAUTHORIZED, BAD_TOKEN);
         }
         let declared = h
@@ -544,7 +566,11 @@ impl<K: Keys> Proxy<K> {
         // The vault's own conditions use statuses providers do not send, so
         // OpenCode reports them without retrying and Subfloor can tell them
         // apart from the provider's answers: 423 locked, 424 no usable key.
-        let resolved = match self.keys.resolve(p.kind, alias, pass.project).await {
+        let resolved = match self
+            .keys
+            .resolve(&pass.login, p.kind, alias, pass.project)
+            .await
+        {
             Ok(Some(r)) => r,
             Ok(None) => return reply(StatusCode::FAILED_DEPENDENCY, NO_KEY),
             Err(Error::Locked(_)) => return reply(StatusCode::LOCKED, LOCKED),
@@ -568,7 +594,12 @@ impl<K: Keys> Proxy<K> {
             return reply(StatusCode::FAILED_DEPENDENCY, UNREADABLE);
         };
         self.touch(resolved.id);
-        let send = self.client.post(url).headers(headers).body(body).send();
+        let client = if resolved.member && p.kind == "openai-compatible" {
+            &self.public
+        } else {
+            &self.client
+        };
+        let send = client.post(url).headers(headers).body(body).send();
         let mut live = pass.live;
         let until = pass.expires;
         let upstream = tokio::select! {
@@ -638,10 +669,7 @@ impl<K: Keys> Proxy<K> {
         else {
             return refused();
         };
-        let Some(server) = server
-            .upgrade()
-            .filter(|_| pass.login == LOCAL && *granted == route)
-        else {
+        let Some(server) = server.upgrade().filter(|_| *granted == route) else {
             return refused();
         };
         let declared = h
@@ -954,7 +982,15 @@ pub(crate) fn socket() -> Option<&'static Path> {
     PROXY.get().map(|(_, path)| path.as_path())
 }
 
-/// Mint a run token for an owner run of `kind` (and `alias` for
+/// End `login`'s run tokens for `project` now, or every one of them with
+/// None: they left the project, or their last one.
+pub(crate) fn withdraw(login: &str, project: Option<Uuid>) {
+    if let Some((proxy, _)) = PROXY.get() {
+        proxy.leases.withdraw(login, project);
+    }
+}
+
+/// Mint a run token for `login`'s run on `kind` (and `alias` for
 /// openai-compatible) in `project`. Keep the Lease for the run's lifetime;
 /// dropping it revokes the token. `ttl` is capped at 48 hours.
 pub(crate) fn lease(
@@ -967,13 +1003,13 @@ pub(crate) fn lease(
     PROXY.get()?.0.lease(login, project, kind, alias, ttl)
 }
 
-/// Mint a research MCP token for an owner's client-mode research run on
+/// Mint a research MCP token for `login`'s client-mode research run on
 /// OpenCode. Keep the Lease for the run; dropping it revokes the token.
 pub(crate) fn research_lease(login: &str, child: Weak<Child>, ttl: Duration) -> Option<Lease> {
     PROXY.get()?.0.research_lease(login, child, ttl)
 }
 
-/// Mint a lead-tools MCP token for an owner's ordinary OpenCode run: the
+/// Mint a lead-tools MCP token for `login`'s ordinary OpenCode run: the
 /// lead route answers through `server`. Keep the Lease for the run; dropping
 /// it revokes the token.
 pub(crate) fn lead_lease(

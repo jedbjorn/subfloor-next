@@ -1007,7 +1007,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
         );
         if job.opencode.is_none() {
             // A switch to OpenCode mid-run: open its launch now, as a run
-            // that started on it would have, for the server owner only.
+            // that started on it would have, on this person's own keys.
             let project = sqlx::query_scalar::<_, Uuid>(
                 "SELECT c.project_id FROM runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=$1",
             )
@@ -1016,7 +1016,7 @@ async fn select(sprint: &Sprint<'_>, job: &mut Job, kind: &str, lead: Lead) -> R
             .await?;
             job.opencode = Some(
                 crate::runner::opencode::Launch::new(
-                    &app.cfg,
+                    app,
                     login,
                     Some(project),
                     lead.model.as_deref(),

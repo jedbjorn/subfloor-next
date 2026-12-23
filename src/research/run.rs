@@ -10,9 +10,7 @@ use super::{
     web,
 };
 use crate::{
-    App,
-    auth::LOCAL,
-    connections,
+    App, connections,
     models::reserve,
     resume,
     runner::{
@@ -236,11 +234,11 @@ async fn prompt(app: &App, a: &Assignment, child: &Child) -> Result<String> {
     Ok(out)
 }
 
-/// Open the chosen client's global key, at the point of use.
-async fn client(backend: Backend, limits: web::Limits) -> Result<Child, Failure> {
+/// Open `login`'s global key for the chosen client, at the point of use.
+async fn client(login: &str, backend: Backend, limits: web::Limits) -> Result<Child, Failure> {
     let kind = backend.vault_kind().ok_or(Failure::KeyMissing)?;
     let vault = crate::vault::get().ok_or(Failure::VaultLocked)?;
-    let resolved = match vault.resolve(kind, None, None).await {
+    let resolved = match vault.resolve(login, kind, None, None).await {
         Ok(Some(r)) => r,
         Ok(None) | Err(crate::vault::Error::NoValue) => return Err(Failure::KeyMissing),
         Err(crate::vault::Error::Locked(_) | crate::vault::Error::KeyFile) => {
@@ -269,7 +267,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     .await?
     .context("research run not running")?;
     // The web switch as it is now.
-    let status = settings::status(&app.db).await?;
+    let status = settings::status(&app.db, &a.login).await?;
     let native = status.backend == Backend::Native;
     sqlx::query("UPDATE research_runs SET mode=$2, backend=$3 WHERE id=$1")
         .bind(id)
@@ -279,10 +277,6 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
         .await?;
     if let Some(message) = status.not_ready() {
         return Ok(fail(app, id, Failure::not_ready(message)).await?);
-    }
-    // Client keys serve the owner's runs only.
-    if !native && a.login != LOCAL {
-        return Ok(fail(app, id, Failure::Member).await?);
     }
     let lead = match lead::dispatch(app, &a.login).await? {
         Ok(lead) => lead,
@@ -305,7 +299,7 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     let mut child = if native {
         Child::native(limits)
     } else {
-        match client(status.backend, limits).await {
+        match client(&a.login, status.backend, limits).await {
             Ok(child) => child,
             Err(failure) => return Ok(fail(app, id, failure).await?),
         }
@@ -314,15 +308,14 @@ pub(super) async fn execute(app: &App, id: Uuid, stop: watch::Receiver<bool>) ->
     // A sandboxed native harness reaches the web only through this run's
     // egress lease, revoked when the run ends.
     if native && matches!(lead.provider.as_str(), "claude" | "opencode") {
-        match egress::lease(&a.login, wall + LEASE_MARGIN) {
+        match egress::lease(wall + LEASE_MARGIN) {
             Some(lease) => child = child.with_egress(lease),
             None => return Ok(fail(app, id, Failure::Harness).await?),
         }
     }
-    // OpenCode gets the owner's vault key only as a key-proxy run token.
+    // OpenCode gets the person's vault key only as a key-proxy run token.
     let opencode = if lead.provider == "opencode" {
-        match runner::opencode::Launch::new(&app.cfg, &a.login, None, lead.model.as_deref(), wall)
-            .await
+        match runner::opencode::Launch::new(app, &a.login, None, lead.model.as_deref(), wall).await
         {
             Ok(launch) => Some(launch),
             Err(e) => {

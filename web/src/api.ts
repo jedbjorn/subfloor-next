@@ -499,7 +499,7 @@ export interface WaitingDecision extends ItemRef {
   decision: DecisionSubmission
 }
 
-/** OpenCode as served from the owner's vault: provider ids (names only), `<id>/<model>`
+/** OpenCode as served from your own vault keys: provider ids (names only), `<id>/<model>`
  * choices, whether a legacy plaintext account.json awaits import, or the collaborator message. */
 export type OpenCodeProfile = {
   status: 'configured' | 'unavailable'; models: string[]; providers?: string[]; legacy?: boolean; message?: string

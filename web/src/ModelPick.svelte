@@ -30,7 +30,7 @@
     <option value="claude">{providers.claude}</option>
     <option value="codex">{providers.codex}</option>
     {#if profile}
-      <option value="opencode" disabled={!openReady}>{providers.opencode}{openReady ? '' : ' · Check Connections'}</option>
+      <option value="opencode" disabled={!openReady}>{providers.opencode}{openReady ? '' : profile.message ? ' · Check Connections' : ' · Add a key'}</option>
     {/if}
   </select>
   <select aria-label="Model" value={model} disabled={!listed.length}

@@ -38,6 +38,8 @@
   /** A vault kind whose add form opens when Vault mounts, from Research → Add key. */
   let vaultAdd = $state<string>()
   let section = $derived(global ? (globalSection === 'general' ? undefined : globalSection) : ws.route.settings)
+  // Members keep their own keys there once they are in a project.
+  let vault = $derived(!!ws.data && (ws.data.is_owner || ws.data.projects.length > 0))
   let areas = $derived({ ...attention.levels.areas,
     tokens: (ws.project && attention.levels.projectTokens[ws.project.id]) || 'none',
     github: (ws.project && attention.levels.projectGithub[ws.project.id]) || 'none' } as Record<string, Level>)
@@ -88,10 +90,8 @@
       {/if}
       <NavItem pressed={ws.route.settings === 'connections'} onclick={() => ws.navigate({ settings: 'connections', preset: undefined })}
         aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
-      {#if ws.data!.is_owner}
-        <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
-          aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
-      {/if}
+      <NavItem pressed={ws.route.settings === 'tokens'} onclick={() => ws.navigate({ settings: 'tokens', preset: undefined })}
+        aria-describedby={areas.tokens === 'none' ? undefined : 'settings-tokens-status'}>Tokens{@render flag('tokens')}</NavItem>
     </Tabs>
   </div>
 {/snippet}
@@ -118,7 +118,7 @@
           <NavItem pressed={globalSection === 'general'} onclick={() => show('general')}>General</NavItem>
           <NavItem pressed={globalSection === 'connections'} onclick={() => show('connections')}
             aria-describedby={areas.connections === 'none' ? undefined : 'settings-connections-status'}>Connections{@render flag('connections')}</NavItem>
-          {#if ws.data!.is_owner}
+          {#if vault}
             <NavItem pressed={globalSection === 'vault'} onclick={() => { vaultAdd = undefined; show('vault') }}
               aria-describedby={areas.vault === 'none' ? undefined : 'settings-vault-status'}>Vault{@render flag('vault')}</NavItem>
           {/if}
@@ -144,17 +144,17 @@
         <p class="alert" role="alert">Couldn’t open GitHub settings. Reload this page to try again.</p>
       {/await}
     {:else if section === 'connections'}
-      <Connections openVault={global && ws.data?.is_owner ? () => globalSection = 'vault' : undefined}/>
-    {:else if section === 'vault' && ws.data?.is_owner}
+      <Connections openVault={global && vault ? () => globalSection = 'vault' : undefined}/>
+    {:else if section === 'vault' && vault}
       <Vault add={vaultAdd} rotate={ws.route.rotate}/>
     {:else if section === 'research' && global}
-      <Research addKey={ws.data?.is_owner ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
+      <Research addKey={vault ? kind => { vaultAdd = kind; globalSection = 'vault' } : undefined}/>
     {:else if section === 'server' && global && ws.data?.is_owner}
       <ServerUpdate/>
       <ServerTurns/>
       <ServerLimits/>
       <DecisionSettings addKey={() => { vaultAdd = 'typesafe'; globalSection = 'vault' }}/>
-    {:else if section === 'tokens' && ws.data?.is_owner && ws.project}
+    {:else if section === 'tokens' && ws.project}
       {#key ws.project.id}<Vault project={ws.project.id} rotate={ws.route.rotate}/>{/key}
     {:else}
       <div class={['panels', { personal: global }]}>

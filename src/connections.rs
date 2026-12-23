@@ -167,12 +167,11 @@ pub async fn profile(app: &App, login: &str) -> Result<Option<PathBuf>> {
 
 // Only report provider ids and model IDs from vault metadata. Reading
 // settings never starts OpenCode, contacts the provider, opens a key or
-// implies successful auth. Collaborators get one fixed message.
+// implies successful auth. A member sees their own keys' providers.
 pub(crate) async fn opencode(app: &App, login: &str) -> Value {
-    use crate::runner::opencode::{Executable, MEMBER, MISSING, UNTRUSTED, locate};
+    use crate::runner::opencode::{Executable, MISSING, UNTRUSTED, locate};
     let blocked = match locate(&app.cfg) {
         Executable::Off => return Value::Null,
-        _ if login != LOCAL => Some(MEMBER),
         Executable::Missing => Some(MISSING),
         Executable::Untrusted => Some(UNTRUSTED),
         Executable::Found(_) => None,
@@ -180,7 +179,7 @@ pub(crate) async fn opencode(app: &App, login: &str) -> Value {
     if let Some(message) = blocked {
         return json!({"status":"unavailable","models":[],"providers":[],"message":message});
     }
-    let legacy = crate::vault::import::legacy_found(&app.cfg.state);
+    let legacy = login == LOCAL && crate::vault::import::legacy_found(&app.cfg.state);
     match crate::runner::opencode::models(&app.cfg, login, None).await {
         Ok((providers, models)) => json!({
             "status": if models.is_empty() { "unavailable" } else { "configured" },

@@ -177,7 +177,7 @@ impl Session<'_> {
                 (extract(epoch FROM expires_at-now())/86400)::bigint,
                 (extract(epoch FROM now()-last_used_at)/86400)::bigint,
                 check_status,sealed IS NULL
-             FROM vault_entries ORDER BY coalesce(rotated_at,created_at),lower(name) LIMIT 200",
+             FROM vault_entries WHERE owner_login='local' ORDER BY coalesce(rotated_at,created_at),lower(name) LIMIT 200",
         )
         .fetch_all(&self.app.db)
         .await?;

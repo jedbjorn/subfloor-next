@@ -118,7 +118,7 @@ Set variables before starting the host. Restart when idle to change them.
 | `SF_STATE` | `$XDG_STATE_HOME/subfloor-next` or `~/.local/state/subfloor-next`. Private, mode 0700, outside project checkouts. |
 | `SF_PORT` | `39170` on IPv4 loopback, or the port stored in `$SF_STATE/port` when 39170 was taken at the first start. Setting it overrides both. |
 | `SF_CLAUDE`, `SF_CODEX` | `claude` and `codex` on the host PATH. Use an absolute path for another installation. |
-| `SF_OPENCODE` | Unset by default: the host finds `opencode` on PATH or in `~/.opencode/bin`. Set an absolute path to use another standalone executable, or `off` to hide OpenCode. [Add an AI provider key and its models in the vault](https://jedbjorn.github.io/subfloor-next/help/models.html#configure-opencode). Server owner only. |
+| `SF_OPENCODE` | Unset by default: the host finds `opencode` on PATH or in `~/.opencode/bin`. Set an absolute path to use another standalone executable, or `off` to hide OpenCode. [Add an AI provider key and its models in the vault](https://jedbjorn.github.io/subfloor-next/help/models.html#configure-opencode). Each person adds their own. |
 | `SF_ALLOW_HARNESS_UPDATES`, `SF_STARTUP_HARNESS_UPDATES` | Unset by default. Server owner opt-in for [native CLI updates when idle](https://jedbjorn.github.io/subfloor-next/help/models.html#update-a-shared-cli). |
 | `SF_GH` | `/usr/bin/gh` for optional GitHub reads. Use a trusted GitHub CLI belonging to the server owner. |
 | `SF_GITHUB_EVENTS_CONFIG` | Optional absolute path to the owner’s private [GitHub App webhook profile](https://jedbjorn.github.io/subfloor-next/help/delivery.html#respond-to-events-from-github). Enable individual projects separately. |

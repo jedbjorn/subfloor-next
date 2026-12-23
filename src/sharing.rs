@@ -165,9 +165,36 @@ async fn member(
     tx.commit().await?;
     if m.role == "remove" {
         app.markdown.revoke(project, &m.login);
+        withdraw_keys(&app, project, &m.login).await?;
     }
     app.access_changed();
     Ok(Json(json!({"ok":true,"status":status})))
+}
+
+/// A removed member's runs stop using their keys now, not when the run's
+/// cancellation lands: the run tokens end, and so does research they started
+/// from this project, or all of it once they are in no project. Their vault
+/// entries stay sealed and unusable, like their chats and sign-ins, and
+/// return with a new membership.
+async fn withdraw_keys(app: &App, project: Uuid, login: &str) -> sqlx::Result<()> {
+    let left: bool = sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM members WHERE login=$1)")
+        .bind(login)
+        .fetch_one(&app.db)
+        .await?;
+    crate::vault::proxy::withdraw(login, (!left).then_some(project));
+    let research: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM research_runs WHERE login=$1 AND status IN ('queued','running')
+           AND ($2 OR project_id=$3)",
+    )
+    .bind(login)
+    .bind(left)
+    .bind(project)
+    .fetch_all(&app.db)
+    .await?;
+    for id in research {
+        crate::research::stop(app, login, id).await?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

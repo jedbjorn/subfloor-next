@@ -223,7 +223,7 @@ pub(super) fn provider_error(frame: &Value, id: u64, model: &str, host: &str) ->
             "The provider kept rate limiting {alias} after repeated retries. Wait, or check the plan's limits, then try again"
         )),
         (-32603, Some("provider.invalid-request"), Some(423)) => Some(
-            "The Subfloor vault is locked. Restore vault.key or reset the vault key in Settings → Vault"
+            "The Subfloor vault is locked. The server owner can restore vault.key or reset the vault key in Settings → Vault"
                 .to_owned(),
         ),
         (-32603, Some("provider.invalid-request"), Some(424)) => Some(format!(

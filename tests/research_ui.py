@@ -6,7 +6,7 @@ from vault_upstream import PROVIDER_TEXT, Upstream, route
 
 # Obviously fake, typed into the browser by tests/research.mjs.
 BRAVE = "BSA-test-ui-brave-5c7e9a1b"
-KEY_MISSING = "Research is paused until the chosen client's key is back in the Vault."
+KEY_MISSING = "Research is paused until you add your key for the chosen client in Settings → Vault."
 
 
 def check(h, project, fresh):
