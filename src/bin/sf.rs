@@ -235,9 +235,8 @@ enum Action {
         /// Request one follow-up when this build's background jobs finish
         #[arg(long)]
         wake_on_jobs: bool,
-        /// Confirm saved DEV helper presets for this pinned Codex Build, e.g. quick,medium
-        #[arg(long, value_delimiter=',', value_parser=["quick","medium","big"],
-            conflicts_with="wake_on_jobs", requires_all=["provider","model","effort"])]
+        /// Confirm saved DEV presets this turn may ask for advice, e.g. quick,medium
+        #[arg(long, value_delimiter=',', value_parser=["quick","medium","big"])]
         consult: Vec<String>,
         /// Link a new chat to a feature number or UUID and its active specs
         #[arg(long)]
@@ -918,11 +917,11 @@ async fn main() -> Result<()> {
                 json!({"workload":h.plan_workload.as_deref().unwrap_or("big"),
                 "provider":h.plan_provider,"model":h.plan_model,"effort":h.plan_effort})
             });
-            let mut selection = options
+            let selection = options
                 .selection(&client, &base, project, kind, conversation)
                 .await?;
             let choices =
-                helpers::confirm(&client, &base, project, kind, &mut selection, &consult).await?;
+                helpers::confirm(&client, &base, project, kind, &consult).await?;
             options.submit(&client, &base, project,
                 json!({"kind":kind.to_possible_value().unwrap().get_name(),"prompt":prompt,
                     "conversation_id":conversation,"role":role,"wake_on_jobs":wake_on_jobs,"selection":selection,"mixed_helpers":choices,

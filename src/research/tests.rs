@@ -169,6 +169,8 @@ fn a_run_can_be_made_larger_or_smaller() {
         minutes: 180,
     };
     assert!(usual.ok() && large.ok());
+    let quick = super::Size::QUICK;
+    assert!(quick.ok() && quick.minutes <= 5);
     let limits = large.limits();
     assert_eq!((limits.searches, limits.fetches), (200, 480));
     assert_eq!(limits.wall.as_secs(), 180 * 60);

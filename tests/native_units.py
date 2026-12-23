@@ -247,7 +247,7 @@ def verify_calls(root, receipt):
 
     report, inspected, edit, edited, resume, steered, tested = calls("codex")
     names = {t.get("name") for t in report["tools"]}
-    assert "exec_command" in names and names.isdisjoint({"collaboration","spawn_agent"}), names
+    assert {"exec_command","collaboration"} <= names, names
     assert report["prompt_cache_key"]!=edit["prompt_cache_key"]==resume["prompt_cache_key"]
     assert all(s in str(inspected["input"][-1]) for s in ("return a - b","WRITE_DENIED","READ_DENIED"))
     assert CONTROL not in str(inspected) and PRIOR not in str(report)

@@ -377,17 +377,6 @@ fn bounded_answer(raw: &str, question: Option<&str>) -> String {
     format!("{}{}", &clean[..keep], tail)
 }
 
-/// A fresh editing thread's startup. The handoff was written for the
-/// primary lead; a lead on another harness is not offered research
-/// (`research::tool::offered`), so its guidance must not promise it.
-pub(super) fn fresh_startup(handoff: &str, research: bool) -> String {
-    if research {
-        handoff.to_owned()
-    } else {
-        handoff.replacen(crate::research::GUIDANCE, "", 1)
-    }
-}
-
 async fn millis(app: &App) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT run_ms(clock_timestamp())")
         .fetch_one(&app.db)
@@ -403,7 +392,7 @@ impl Sprint<'_> {
                 "Subfloor. Role DEV. Read-only report. Investigate the assigned unit in candidate/ and changes.patch. Report what you observed, where, the open risks and what will help the build, privately and in at most 8 KiB. {bounds}\n{yolo}{communication}{chat}{question}\nAgreed requirements: {scope}",
                 bounds = bounds(job),
                 yolo = self.plan.yolo_guidance(),
-                communication = self.communication(&job.provider),
+                communication = self.communication(),
                 chat = jobs::CHAT,
                 question = self.plan.question(),
                 scope = self.scope().await?
@@ -413,9 +402,6 @@ impl Sprint<'_> {
         };
         if !delta {
             if unit.task.kind == Kind::Build {
-                if job.provider == "codex" && job.session.is_none() {
-                    prompt.push_str("\nDelegate to up to five native helpers if useful and available. Integrate their work.");
-                }
                 let updates: Vec<_> = self
                     .updates()
                     .await?
@@ -534,6 +520,9 @@ impl Sprint<'_> {
             INVALID
         );
         let report = unit.task.kind == Kind::Report;
+        if report {
+            job.background = None;
+        }
         let builds: Vec<usize> = earlier
             .iter()
             .copied()
@@ -607,10 +596,7 @@ impl Sprint<'_> {
                 .handoff
                 .as_deref()
                 .context("Missing DEV work unit context")?;
-            let mut prompt = fresh_startup(handoff, crate::research::tool::offered(job).is_some());
-            prompt = self
-                .guidance
-                .rewrite(prompt, &self.written_for, &job.provider);
+            let mut prompt = handoff.to_owned();
             let before = previous.as_ref().map_or(&primary, |(lead, _)| lead);
             if before != &lead {
                 prompt.push_str(&format!("\nModel switch from {} ({}) to {} ({}). Continue the same conversation from operator messages and final answers.",
@@ -819,19 +805,6 @@ mod tests {
             heading_title("資料\n[link](https://site.test)\u{202e}"),
             r"資料 \[link\]\(https\:\/\/site\.test\)"
         );
-    }
-
-    #[test]
-    fn fresh_startup_promises_research_only_with_the_tools() {
-        let handoff = format!(
-            "Subfloor. Role DEV.\n{}{}\nCurrent operator request:\nX",
-            crate::research::GUIDANCE,
-            crate::checkin::GUIDANCE
-        );
-        assert_eq!(fresh_startup(&handoff, true), handoff);
-        let other = fresh_startup(&handoff, false);
-        assert!(!other.contains(crate::research::GUIDANCE));
-        assert!(other.contains(crate::checkin::GUIDANCE) && other.ends_with("X"));
     }
 
     #[test]

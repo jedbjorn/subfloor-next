@@ -204,13 +204,6 @@ impl Sprint<'_> {
         primary: &Lead,
         policy: Option<Policy>,
     ) -> Result<(Lead, Option<String>)> {
-        let policy = match policy {
-            Some(policy) => {
-                let tree = job.worktree.exists().then_some(&job.worktree);
-                Some(policy.fitting(tree.unwrap_or(&job.repo)).await)
-            }
-            None => None,
-        };
         let primary = policy.as_ref().map_or(primary, |p| &p.primary);
         if self.plan.maintenance_base.is_none() {
             for (lead, by) in self.pinned(seat, unit).await? {

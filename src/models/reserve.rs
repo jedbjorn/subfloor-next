@@ -288,11 +288,10 @@ pub async fn choose(
     login: &str,
     home: Option<&Path>,
     policy: Policy,
-    needs_jobs: bool,
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
     if policy.fallback.standard {
-        return row(app, login, home, policy, needs_jobs, run).await;
+        return row(app, login, home, policy, run).await;
     }
     let primary = policy.primary;
     let fallback = policy.fallback;
@@ -303,10 +302,6 @@ pub async fn choose(
         Capacity::Unknown => (
             Some(primary),
             "Primary usage unavailable. Kept the chosen lead.".into(),
-        ),
-        Capacity::Reserved if needs_jobs => (
-            None,
-            format!("Codex usage is at {at}% or more. The job follow-up requires Codex."),
         ),
         Capacity::Reserved => {
             alternate(check(app, login, home, &fallback.lead).await?, fallback, at)
@@ -326,7 +321,6 @@ async fn row(
     login: &str,
     home: Option<&Path>,
     policy: Policy,
-    needs_jobs: bool,
     run: Uuid,
 ) -> sqlx::Result<(Option<Lead>, String)> {
     use super::defaults::{CONNECT, name, usable};
@@ -335,9 +329,6 @@ async fn row(
     let mut full = None;
     let leads = std::iter::once(&policy.primary).chain(policy.fallback.leads());
     for lead in leads {
-        if needs_jobs && lead.provider != "codex" {
-            continue;
-        }
         let why = if !usable(app, login, home, lead).await {
             format!("{} is not available.", name(lead))
         } else if check(app, login, home, lead).await? == Capacity::Reserved {
@@ -357,14 +348,12 @@ async fn row(
     if held(app, run).await? {
         return Ok((Some(full), over(at)));
     }
-    let what = if needs_jobs {
-        format!("Codex usage is at {at}% or more. The job follow-up requires Codex.")
-    } else {
+    Ok((
+        None,
         format!(
             "Every default model for this role is at {at}% usage or more, or not available. Go over, choose another model or wait for a reset."
-        )
-    };
-    Ok((None, what))
+        ),
+    ))
 }
 
 fn over(at: i32) -> String {
@@ -472,9 +461,8 @@ pub async fn route(
     login: &str,
     home: Option<&Path>,
     policy: Policy,
-    needs_jobs: bool,
 ) -> sqlx::Result<Option<Lead>> {
-    let (choice, reason) = choose(app, login, home, policy, needs_jobs, run).await?;
+    let (choice, reason) = choose(app, login, home, policy, run).await?;
     if reason.is_empty() {
         return Ok(choice);
     }

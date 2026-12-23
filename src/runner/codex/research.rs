@@ -200,7 +200,7 @@ pub(super) async fn invoke(
         .await
         .context("Codex could not start a research session.")?;
     inspection::confirm(&thread, &profile, None).map_err(posture_error)?;
-    sandbox(&thread, cwd, super::Policy::ReadOnly).map_err(posture_error)?;
+    sandbox(&thread, cwd, super::Policy::ReadOnly, None).map_err(posture_error)?;
     let session = session_id(&thread["thread"]["id"], None)?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});

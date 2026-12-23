@@ -87,7 +87,7 @@ pub struct Job {
     /// The project records tools for a project turn; `records::offered`
     /// decides per turn.
     pub records: Option<crate::records::Grant>,
-    /// The machine tools for editing work; `broker::offered` decides per
+    /// The project's other machines; `broker::offered` decides per
     /// turn.
     pub machines: Option<crate::environments::broker::Grant>,
     /// The owner's own browser, in their chats.
@@ -113,17 +113,8 @@ impl Job {
         matches!(self.kind.as_str(), "ask" | "review") && self.shell()
     }
 
-    pub(crate) fn helpers(&self) -> Option<&crate::helpers::Grant> {
-        self.mixed
-            .as_ref()
-            .filter(|_| self.kind == "build" && self.provider == "codex" && self.inbox.is_some())
-    }
-
     fn snapshot(&self) -> bool {
-        matches!(
-            self.kind.as_str(),
-            "snapshot" | "consultation" | "ops" | "research"
-        )
+        matches!(self.kind.as_str(), "snapshot" | "ops" | "research")
     }
 
     // Isolated turns start fresh, away from the project's checkout. Review
@@ -527,14 +518,6 @@ pub async fn run(
         (job.kind == "research") == job.research.is_some(),
         "Invalid research permissions"
     );
-    if job.provider == "opencode" {
-        // Research has its own posture. Helper consultations and background
-        // jobs belong to the other harnesses.
-        ensure!(
-            job.kind != "consultation" && job.background.is_none(),
-            "OpenCode takes no helper consultations or background jobs"
-        );
-    }
     let progress = Progress::new(progress, readings);
     // A value stored or rotated before this run is already in the needle set.
     scrub::settle().await;

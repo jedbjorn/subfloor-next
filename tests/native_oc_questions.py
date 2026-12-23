@@ -33,8 +33,7 @@ COLOR = dict(header="Color Preference", question="Which color do you prefer?", t
 RECORDED = "Pick the chart color."
 UNSUPPORTED = "OpenCode asked something Subfloor cannot show. Tell it how to go on in chat."
 BLOCKED = {
-    "Assess the archive.": [dict(FORMAT, question="What is your password?")],
-    "Check the shared folder.": [dict(FORMAT, question="Grant access to all folders?")],
+    "Assess the archive.": [dict(FORMAT, question="Is ghp_"+"a1B2"*9+" the right one?")],
     "Look at the report template.": [dict(FORMAT, secret=True)],
     "Compare both layouts.": [FORMAT, FORMAT],
 }
@@ -75,18 +74,18 @@ class Provider(oc.Provider):
                 return [question(*fields)], "Unexpected continuation."
         if DENY in history:
             return [
-                ("read", {"path": "/workspace/calculator.py"}),
-                ("shell", {"command": "ls calculator.py; (echo x > /workspace/unwanted) 2>/dev/null || echo refused"}),
-                ("write", {"path": "/workspace/unwanted", "content": "blocked"}),
-                ("edit", {"path": "/workspace/calculator.py", "oldString": "a - b", "newString": "a * b"}),
+                ("read", {"path": "calculator.py"}),
+                ("shell", {"command": "ls calculator.py; (echo x > unwanted) 2>/dev/null || echo refused"}),
+                ("write", {"path": "unwanted", "content": "blocked"}),
+                ("edit", {"path": "calculator.py", "oldString": "a - b", "newString": "a * b"}),
             ], "Checked project file access."
         assert BUILD in history or PARTIAL in history
         if "One authorized repair." in history:
             return [question(FORMAT),
-                    ("write", {"path":"/workspace/test_add.py",
+                    ("write", {"path":"test_add.py",
                                "content":"# missing addition regression test\nfrom calculator import add\nassert add(1,2)==3\n"})], "Added a test."
-        edits = [("read", {"path":"/workspace/calculator.py"}),
-                 ("edit", {"path":"/workspace/calculator.py", "oldString":"a - b", "newString":"a + b"})]
+        edits = [("read", {"path":"calculator.py"}),
+                 ("edit", {"path":"calculator.py", "oldString":"a - b", "newString":"a + b"})]
         if PARTIAL in history:
             return [*edits, question(FORMAT)], "Unexpected continuation."
         return [question(FORMAT), *edits], "Fixed totals."
@@ -149,7 +148,7 @@ def exercise(h, repo):
     initial, picked, custom, redirected, again = calls(ASK)
     # The manual, research and the records, from Subfloor's own MCP server, for a PLN/DEV/ADM lead.
     lead = oc.LEAD_TOOLS
-    assert tools(initial) == {"read","glob","grep","question","shell"} | lead, tools(initial)
+    assert tools(initial) == {"read","glob","grep","question"} | oc.WORK | lead, tools(initial)
     assert all(c["tools"] == initial["tools"] for c in (picked,custom,redirected,again))
     assert "Keep headings compact" in outputs(picked)[0] and "Trends, Forecast, Refunds" in outputs(picked)[0]
     assert "Include a subtotal" in outputs(custom)[1] and AFTER in str(redirected["messages"])
@@ -189,7 +188,7 @@ def exercise(h, repo):
     attempts = outputs(calls(DENY)[-1])
     assert len(attempts) == 4 and "a - b" in attempts[0] and "refused" in attempts[1]
     assert all("error" in result for result in attempts[2:]), attempts
-    print("✓ Secret, permission, duplicate and unsupported fields were refused and stopped visibly. An Ask ran a command and could not write the project", flush=True)
+    print("✓ Secret, duplicate and unsupported fields were refused and stopped visibly. An Ask ran a command and could not write the project", flush=True)
 
     colored = ask(RECORDED)
     url, (color,) = pending(colored)
@@ -224,7 +223,7 @@ def exercise(h, repo):
     assert "test_add.py" in done["diff"] and "+    return a + b" in done["diff"]
     assert "a - b" in (repo/"calculator.py").read_text() and not (repo/"test_add.py").exists()
     dev, picked, read, edited, repair, typed, written = calls(BUILD)
-    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit","shell"}, tools(dev)
+    assert tools(dev) - {"opencode_worktree_remove"} == tools(initial) | {"write","edit"}, tools(dev)
     assert all(c["tools"] == dev["tools"] for c in (picked,read,edited,repair,typed,written))
     assert "Keep headings compact" in outputs(picked)[0] and "Keep headings compact" in str(repair["messages"])
     assert "Preserve the footer" in outputs(typed)[0]

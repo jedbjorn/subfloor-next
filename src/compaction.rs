@@ -4,7 +4,8 @@
 //! - At launch the harness gets its auto-compact limit: Claude Code
 //!   `--autocompact 500000` on a model with a 1M window (smaller windows keep
 //!   Claude Code's own automatic compaction), Codex
-//!   `model_auto_compact_token_limit = 250000`.
+//!   `model_auto_compact_token_limit = 250000`. OpenCode takes no such limit:
+//!   it compacts by itself near the model's window, and the host at 500000.
 //! - After a turn that ended at or above that limit without the harness
 //!   compacting, the host queues one compaction as a backstop.
 //! - A large chat (150k+) that has gone quiet is compacted shortly before its
@@ -46,7 +47,8 @@ pub(crate) const IDLE_AUTO: bool = true;
 /// answers, newest first, within this many bytes.
 pub(crate) const HISTORY_BYTES: i32 = 256 * 1024;
 
-/// The prompt cache life in minutes, as v1 measured it per harness.
+/// The prompt cache life in minutes, as v1 measured it per harness. OpenCode's
+/// depends on the provider behind it, so it has none and no idle compaction.
 pub(crate) fn cache_minutes(provider: &str) -> Option<i64> {
     match provider {
         "claude" => Some(60),
@@ -68,7 +70,7 @@ pub(crate) fn idle_minutes(provider: &str) -> Option<i64> {
 /// `window`, or None when the harness keeps its own automatic behaviour.
 pub(crate) fn limit(provider: &str, window: Option<i64>) -> Option<i64> {
     match provider {
-        "claude" => window
+        "claude" | "opencode" => window
             .filter(|w| *w >= CLAUDE_LARGE_WINDOW)
             .map(|_| CLAUDE_TRIGGER),
         "codex" => Some(CODEX_TRIGGER),
@@ -78,7 +80,7 @@ pub(crate) fn limit(provider: &str, window: Option<i64>) -> Option<i64> {
 
 /// Whether the host can ask `provider` to compact a session now.
 pub(crate) fn manual(provider: &str) -> bool {
-    matches!(provider, "claude" | "codex")
+    matches!(provider, "claude" | "codex" | "opencode")
 }
 
 /// The line added to the first request after a compaction. It goes into the
@@ -139,7 +141,7 @@ mod tests {
         assert_eq!(limit("claude", Some(200_000)), None);
         assert_eq!(limit("claude", None), None);
         assert_eq!(limit("codex", None), Some(250_000));
-        assert_eq!(limit("opencode", Some(1_000_000)), None);
+        assert_eq!(limit("opencode", Some(1_000_000)), Some(500_000));
         assert_eq!(
             (cache_minutes("claude"), idle_minutes("claude")),
             (Some(60), Some(50))

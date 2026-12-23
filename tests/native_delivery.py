@@ -224,18 +224,18 @@ def exercise(root, project, request, wait_for, await_input, update, sql):
         evidence = json.loads(prompt.split("\nHost dev evidence: ")[1].splitlines()[0])
         assert evidence["passed"] and evidence["command"]==CHECK and evidence["verification"]==result["verification"]
         assert result["base"] in prompt and result["tree"]==json.loads(prompt.splitlines()[-1])["tree"]
-        tools = {t.get("name") for t in initial["tools"]}
+        tools = {t.get("name") or t["type"] for t in initial["tools"]}
         if provider=="claude":
-            # REV reads the project, its records and the manual; no research, questions or writes.
-            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","mcp__subfloor__subfloor_docs",
-                                                       "mcp__subfloor__project_records"},tools
+            # REV has the shell, the web, sub-agents and research; no questions or writes.
+            assert tools-{"DeferredToolPlaceholder"}=={"Read","Glob","Grep","Bash","WebSearch","WebFetch","Agent",
+                *("mcp__subfloor__"+t for t in ("subfloor_docs","research","research_result","project_records"))},tools
             outputs = {p["tool_use_id"]:p for m in inspected[key] for p in m["content"] if isinstance(p,dict) and p["type"]=="tool_result"}
             assert "return a + b" in str(outputs["toolu_read0"]) and "+    return a + b" in str(outputs["toolu_read1"])
             assert str(sibling) in str(inspected[key])
             assert all(outputs[f"toolu_read{i}"].get("is_error") for i in range(3,6))
             denied = outputs["toolu_read2"].get("is_error") and CANARY not in str(outputs)
         else:
-            assert not tools.intersection({"collaboration","spawn_agent","send_input","web_search"}),tools
+            assert {"collaboration","web_search","research"} <= tools and not tools & {"update_project_record"},tools
             assert initial["prompt_cache_key"]!=dev_turn["prompt_cache_key"]
             output, = [i["output"] for i in inspected[key] if i["type"]=="function_call_output"]
             assert "return a + b" in str(output) and "+    return a + b" in str(output)

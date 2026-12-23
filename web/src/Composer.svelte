@@ -38,7 +38,6 @@
   let sprint = $state<{ kind?: LaunchKind; opener?: Role; feature?: Feature; drive?: boolean; pin?: Partial<Record<'DEV'|'REV'|'PLN', Selection>> }>()
   let reviewOptions = $state(!!devSetup.paused?.review)
   let helperOptions = $state(false)
-  let picker = $state<ModelPicker>()
   const key = draftKey(ws.role, ws.thread?.id, ws.route.context)
   ws.drafts[key] ??= {
     kind: ws.thread?.kind === 'build' ? 'build' : 'ask', prompt: '', wake: false,
@@ -82,13 +81,12 @@
   let card = $derived(ws.thread || running || preview || pending ? undefined : starterCard(ws.role, ws.project!.role === 'admin', draft.starter))
   let blocked = $derived(build && !pending && assignment.blocked)
   let lead = $derived(models.resolve(ws.role, draft.selection))
-  let canWake = $derived(draft.kind === 'build' && lead.provider === 'codex')
   let canBuild = $derived(ws.role === 'DEV')
   let canManage = $derived(ws.role === 'ADM' && ws.project!.role === 'admin')
   let unset = $derived(canBuild && ws.project!.role === 'admin' && !ws.project!.verify)
-  let canChoose = $derived(canBuild && build && canWake && !draft.wake && !pending)
-  let mixed = $derived(build && !pending ? assignment.mixed : undefined)
-  let helpersChanged = $derived(mixed && (!canChoose || assignment.helpersChanged))
+  let canChoose = $derived(!running && !preview && !pending)
+  let mixed = $derived(canChoose ? assignment.mixed : undefined)
+  let helpersChanged = $derived(mixed && assignment.helpersChanged)
   let wakeBlocked = $derived(build && !pending && draft.wake && !assignment.fields.wake_on_jobs)
   let disabled = $derived(busy || ws.stale || paused || retarget || !(draft.prompt.trim() || card?.opening) || !!blocked || changedDraft || wakeBlocked ||
     !!helpersChanged || (pending ? running || draft.prompt.trim() !== original :
@@ -435,13 +433,13 @@
     {/if}
     {#if wakeBlocked}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Job wake needs a Direct Codex Build without mixed helpers.</span>
+        <span class="grow">Job wake needs a Direct Build.</span>
         <button class="link" onclick={() => change(() => draft.wake = false)}>Turn off wake</button>
       </div>
     {/if}
     {#if helpersChanged}
       <div class="row wrap notice small" role="status">
-        <span class="grow">Models changed. {canChoose && !(lead.alternate && !lead.alternate.standard) ? 'Check Mixed helpers before sending.' : 'Mixed helpers need a Codex lead without fallback.'}</span>
+        <span class="grow">Models changed. Check Mixed helpers before sending.</span>
         <button class="link" onclick={() => change(() => draft.helpers = null)}>Remove helpers</button>
       </div>
     {/if}
@@ -538,21 +536,16 @@
     {#if !preview && !pending?.sprint_go}
     <div class={['meta row', { build }]} inert={busy}>
       {#if running}<span class="dim">Next</span>{/if}
-      <ModelPicker bind:this={picker} role={ws.role} action={draft.kind === 'build'} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
+      <ModelPicker role={ws.role} action={draft.kind === 'build'} bind:selection={() => draft.selection, select} previous={ws.runs.at(-1)}/>
       {#if build}
         <div class="extras row wrap">
           {#if assignment.custom && !pending}
             <button class="link" title="Restore delivery defaults for this Build" onclick={defaults}>Use defaults</button>
           {/if}
-          {#if canChoose}
-            <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
-              disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
-              Mixed helpers
-            </button>
-          {/if}
+          {@render helpers()}
           <button class="link" aria-label="Review and Live drive" aria-pressed={!!review}
             aria-describedby="delivery-choice"
-            disabled={busy || !!pending || (canWake && draft.wake)} onclick={() => reviewOptions = true}>
+            disabled={busy || !!pending || draft.wake} onclick={() => reviewOptions = true}>
             <span id="delivery-choice">
               {#if review}
                 Quality · REV · {providers[review.reviewer.expected.provider]}{review.live_drive ? ' · Live drive' : ''} · {review.repairs ? 'About ' + turnCount(review.repairs, false) : 'Up to 2'} turns
@@ -561,12 +554,13 @@
               {/if}
             </span>
           </button>
-          {#if canWake && !review && !mixed}
-            <JobWake bind:checked={() => draft.wake, value => change(() => draft.wake = value)} disabled={busy || !!pending} compact={canChoose}/>
+          {#if !review}
+            {@render wake()}
             {#if draft.wake}<span class="dim">Turn off wake to review</span>{/if}
           {/if}
         </div>
       {:else}
+        {#if canChoose}<div class="extras row wrap">{@render helpers()}{@render wake()}</div>{/if}
         <span class="shortcut">{running ? 'Model changes apply to the next turn' : 'Enter to send · Shift + Enter for a new line'}</span>
       {/if}
     </div>
@@ -574,11 +568,24 @@
   </div>
 </div>
 
+{#snippet helpers()}
+  {#if canChoose}
+    <button class="link helpers" aria-label="Mixed helpers" aria-pressed={!!mixed} aria-haspopup="dialog"
+      disabled={busy || retarget || ws.stale} onclick={() => helperOptions = true}>
+      Mixed helpers
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet wake()}
+  <JobWake role={ws.role} compact bind:checked={() => draft.wake, value => change(() => draft.wake = value)} disabled={busy || !!pending}/>
+{/snippet}
+
 {#if helperOptions && canChoose}
   <Deferred label="Mixed helpers" load={() => import('./MixedHelpers.svelte')} close={() => helperOptions = false}>
     {#snippet children(MixedHelpers)}
-      <MixedHelpers onChooseLead={() => { helperOptions = false; picker?.edit() }} lead={lead.expected} switching={!!lead.alternate && !lead.alternate.standard} current={mixed}
-        close={() => helperOptions = false} apply={grant => { change(() => draft.helpers = grant ?? null); helperOptions = false }}/>
+      <MixedHelpers role={ws.role} ask={!build} current={mixed} close={() => helperOptions = false}
+        apply={choices => { change(() => draft.helpers = choices ?? null); helperOptions = false }}/>
     {/snippet}
   </Deferred>
 {/if}

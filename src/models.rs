@@ -213,32 +213,6 @@ pub(crate) struct Policy {
     pub fallback: Fallback,
 }
 
-impl Policy {
-    /// The same row without its OpenCode models when OpenCode cannot open
-    /// this checkout (a link out of it, another repository in it).
-    pub(crate) async fn fitting(mut self, checkout: &std::path::Path) -> Self {
-        let own = |lead: &Lead| lead.provider == "opencode";
-        if !self.fallback.standard
-            || !std::iter::once(&self.primary)
-                .chain(self.fallback.leads())
-                .any(own)
-            || opencode::fits(checkout).await
-        {
-            return self;
-        }
-        let mut leads = vec![self.primary.clone()];
-        leads.extend(self.fallback.leads().cloned());
-        let mut rest = leads.into_iter().filter(|lead| !own(lead));
-        if let Some(primary) = rest.next() {
-            // The last one left stands behind itself: the row still routes.
-            self.fallback.lead = rest.next().unwrap_or_else(|| primary.clone());
-            self.fallback.more = rest.collect();
-            self.primary = primary;
-        }
-        self
-    }
-}
-
 #[derive(sqlx::FromRow)]
 struct Stored {
     #[sqlx(flatten)]
@@ -588,7 +562,9 @@ impl Telemetry {
         add(&mut self.reasoning, "reasoningOutputTokens");
         add(&mut self.cache_write, "cacheWriteInputTokens");
     }
-    pub fn observe_claude(&mut self, event: &Value) {
+    /// `before` is what the session had used before this turn, by model;
+    /// without it only the lead's own use counts. `lead` is its model.
+    pub fn observe_claude(&mut self, event: &Value, before: Option<&Value>, lead: Option<&str>) {
         if event["type"] != "result" {
             return;
         }
@@ -600,6 +576,7 @@ impl Telemetry {
         self.model = event["model"]
             .as_str()
             .or(sole_model)
+            .or(lead)
             .filter(|s| model_id(s))
             .map(str::to_owned);
         self.effort = event["effort"]
@@ -611,6 +588,24 @@ impl Telemetry {
         self.cached = count("cache_read_input_tokens");
         self.cache_write = count("cache_creation_input_tokens");
         self.output = count("output_tokens");
+        // The lead and its sub-agents, over the whole session.
+        if let (Some(before), Some(models)) = (before, event["modelUsage"].as_object())
+            && !models.is_empty()
+        {
+            let sum = |usage: &Value, key: &str| -> i64 {
+                (usage.as_object().into_iter().flatten())
+                    .filter_map(|(_, model)| model[key].as_i64())
+                    .sum()
+            };
+            for (total, key) in [
+                (&mut self.input, "inputTokens"),
+                (&mut self.cached, "cacheReadInputTokens"),
+                (&mut self.cache_write, "cacheCreationInputTokens"),
+                (&mut self.output, "outputTokens"),
+            ] {
+                *total = Some((sum(&event["modelUsage"], key) - sum(before, key)).max(0));
+            }
+        }
     }
 
     /// What a host-issued compaction spent, in this table's terms.
@@ -830,15 +825,29 @@ mod tests {
     }
 
     #[test]
-    fn claude_totals_do_not_imply_a_lead_model() {
+    fn claude_counts_the_lead_and_its_sub_agents_of_this_turn() {
         let mut t = Telemetry::default();
         t.observe_claude(
             &json!({"type":"result","modelUsage":{"first":{},"second":{}},
             "usage":{"input_tokens":100,"cache_read_input_tokens":9,"output_tokens":16}}),
+            None,
+            None,
         );
         assert_eq!(
-            (t.input, t.cached, t.output, t.model),
+            (t.input, t.cached, t.output, t.model.take()),
             (Some(100), Some(9), Some(16), None)
+        );
+        // `modelUsage` runs over the whole session: earlier turns are taken off.
+        let used = |input: i64, output: i64| json!({"inputTokens":input,"outputTokens":output,"cacheReadInputTokens":input});
+        t.observe_claude(
+            &json!({"type":"result","modelUsage":{"claude-opus-5-6":used(900, 90),"claude-haiku-5-5":used(50, 5)},
+            "usage":{"input_tokens":100,"output_tokens":16}}),
+            Some(&json!({"claude-opus-5-6":used(700, 70)})),
+            Some("claude-opus-5-6"),
+        );
+        assert_eq!(
+            (t.input, t.cached, t.output, t.model.as_deref()),
+            (Some(250), Some(250), Some(25), Some("claude-opus-5-6"))
         );
     }
 

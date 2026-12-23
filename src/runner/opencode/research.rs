@@ -26,7 +26,7 @@
 //! search-provider form stops the run as a posture failure.
 use super::{
     acp, forward, offline,
-    sandbox::{Files, settings},
+    sandbox::{Files, QUIET, settings},
 };
 use crate::{
     models::Telemetry,
@@ -460,7 +460,7 @@ pub(super) async fn invoke(
         .model
         .as_deref()
         .context("Choose an OpenCode provider/model")?;
-    let account = launch.checked(Some(model), cwd, cwd).await?;
+    let account = launch.checked(Some(model), cwd).await?;
     let native = child.native_mode();
     let scratch = process::scratch()?;
     let generated = config(&account, model, native)?;
@@ -470,22 +470,18 @@ pub(super) async fn invoke(
     let written: Value = serde_json::from_slice(&std::fs::read(&file)?)?;
     ensure!(confirm_config(&written, native), Posture);
     let token = launch.token(&account)?;
+    let address = format!("http://{}", proxy::AUTHORITY);
     let mut env: Vec<(&str, &str)> = vec![
+        (forward::URL_ENV, address.as_str()),
         ("XDG_CONFIG_HOME", "/home/agent/.config"),
         ("XDG_DATA_HOME", "/tmp/data"),
         ("XDG_STATE_HOME", "/tmp/state"),
         ("XDG_CACHE_HOME", "/tmp/cache"),
-        ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
-        ("OPENCODE_DISABLE_MODELS_FETCH", "1"),
-        ("OPENCODE_DISABLE_LSP_DOWNLOAD", "1"),
-        ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
-        ("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1"),
-        ("OPENCODE_DISABLE_EXTERNAL_SKILLS", "1"),
-        ("OPENCODE_DISABLE_CLAUDE_CODE", "1"),
         // The token stays off disk and off the command line; it is revoked
         // when the run ends.
         ("SF_PROXY_TOKEN", token.as_str()),
     ];
+    env.extend(QUIET);
     let args = ["acp", "--log-level", "error"];
     // Client mode: the daemon's tools for this run only, revoked with the lease.
     let research = if native {
@@ -563,7 +559,14 @@ pub(super) async fn invoke(
     });
     let mut cli = process::Interactive::spawn(&mut cmd)
         .context("OpenCode did not start. Check Bubblewrap and OpenCode on the server.")?;
-    let sid = acp::connect(&mut cli, None, (model, None), progress, false).await?;
+    let sid = acp::connect(
+        &mut cli,
+        (Path::new(sandbox::WORKSPACE), None),
+        (model, None),
+        progress,
+        false,
+    )
+    .await?;
     if let Some(lease) = &research {
         ensure!(super::lead::connected(lease).await, Posture);
     }

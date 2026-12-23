@@ -181,7 +181,7 @@ LIMIT = "This turn already started 10 research runs. Use research_result to read
 def lead(session, turn, request, prompt):
     """A lead calling the research tools. Markers in the operator request pick
     the script; returns text for the final answer."""
-    offered = "Use research when the user asks" in prompt
+    offered = "Start research when the person asks for it" in prompt
 
     def call(n, tool, args, call_id=None):
         print(json.dumps({"id": n, "method": "item/tool/call", "params": {
@@ -211,16 +211,10 @@ def lead(session, turn, request, prompt):
         assert "(reported by the model)" in body and "## Sources" not in body
         assert len(body.encode()) <= 16 * 1024
 
-    if "RESEARCH_REFUSED" in request:
-        # REV and other turns without the tools: a call is declined.
-        assert not offered
-        call(70, "research", {"question": "Is this offered?"})
-        assert answer(70)["error"]["code"] == -32601
-        return " No research tool."
     assert offered, "research guidance missing"
     if "RESEARCH_LEAD" in request:
         call(71, "research", {"question": "What changed in the latest stable Rust release?",
-                              "context": "Calculator project upgrade"})
+                              "context": "Calculator project upgrade", "size": "quick"})
         first = text(answer(71))
         started = head(first)
         assert started["lead"] == "Sol · gpt-6.2-sol · medium", started
@@ -232,7 +226,7 @@ def lead(session, turn, request, prompt):
     if "RESEARCH_LIMIT" in request:
         bodies = []
         for n in range(10):
-            call(80 + n, "research", {"question": f"Limit question {n}"}, f"limit-{n}")
+            call(80 + n, "research", {"question": f"Limit question {n}", "size": "deep"}, f"limit-{n}")
             bodies.append(text(answer(80 + n)))
             finished(bodies[-1])
         call(93, "research", {"question": "One more question"}, "limit-10")
@@ -260,7 +254,7 @@ def claude_lead(request, prompt, call, start):
     """A Claude Code lead calling the research tools over the SDK MCP server.
     `call(tool, args, tool_use, ask)` returns (ok, text); `start` sends a call
     without waiting. Markers in the operator request pick the script."""
-    offered = "Use research when the user asks" in prompt
+    offered = "Start research when the person asks for it" in prompt
 
     def head(body):
         return json.loads(body.split("\n", 1)[0])
@@ -272,15 +266,10 @@ def claude_lead(request, prompt, call, start):
         assert "(reported by the model)" in body and "## Sources" not in body
         assert len(body.encode()) <= 16 * 1024
 
-    if "RESEARCH_REFUSED" in request:
-        # REV and other turns without the tools: the host stops the run.
-        assert not offered
-        call("research", {"question": "Is this offered?"}, "toolu_refused")
-        raise AssertionError("the host answered a tool it did not offer")
     assert offered, "research guidance missing"
     if "RESEARCH_LEAD" in request:
         ok, first = call("research", {"question": "What changed in the latest stable Rust release?",
-                                      "context": "Calculator project upgrade"}, "toolu_lead_71", True)
+                                      "context": "Calculator project upgrade", "size": "quick"}, "toolu_lead_71", True)
         assert ok, first
         started = head(first)
         assert started["lead"] == "Sol · gpt-6.2-sol · medium", started
@@ -291,7 +280,7 @@ def claude_lead(request, prompt, call, start):
     if "RESEARCH_LIMIT" in request:
         bodies = []
         for n in range(10):
-            ok, body = call("research", {"question": f"Limit question {n}"}, f"toolu_limit_{n}")
+            ok, body = call("research", {"question": f"Limit question {n}", "size": "deep"}, f"toolu_limit_{n}")
             assert ok, body
             finished(body)
             bodies.append(body)

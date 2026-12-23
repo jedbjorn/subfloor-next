@@ -12,7 +12,7 @@
     const n = calls.filter(call => call.status === status).length
     return n ? n + ' ' + status : ''
   }).filter(Boolean).join(' · '))
-  const phases = { lead: 'DEV', repair: 'Repair 1', repair2: 'Repair 2' }
+  const phases = { lead: '', repair: 'Repair 1', repair2: 'Repair 2' }
   const labels = { running: 'Running', complete: 'Complete', failed: 'Failed', held: 'Held', cancelled: 'Cancelled' }
   function count(n: number | null) { return n == null ? 'Unknown' : n.toLocaleString() }
 </script>
@@ -31,7 +31,7 @@
     {#each calls as call}
       <div>
         <div class="row wrap">
-          <strong class="grow">{phases[call.phase]} · {workloads[call.workload]}</strong>
+          <strong class="grow">{phases[call.phase]}{call.phase === 'lead' ? '' : ' · '}{workloads[call.workload]}</strong>
           <Status state={helperStates[call.status]} label={labels[call.status]} size="dense" live={false} written/>
         </div>
         <p>{helperLabel(call)}</p>
@@ -42,7 +42,7 @@
       </div>
     {/each}
     <div>
-      <strong>Allowed for this Build</strong>
+      <strong>Allowed helpers</strong>
       {#each receipt.choices as choice}
         <p>{workloads[choice.workload]} · {helperLabel(choice.expected)}</p>
         {#if choice.expected_fallback}<p>{fallbackLabel(choice.expected_fallback)}</p>{/if}

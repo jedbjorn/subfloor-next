@@ -663,7 +663,7 @@ def probe(h, get, entry, error, pid):
     assert stat.S_ISSOCK(meta.st_mode) and meta.st_mode & 0o777 == 0o600
     host = {"host": "127.0.0.1:4319"}
     bogus = "sfp_" + "A" * 43
-    assert proxy_call(h, "POST", "/openai/responses", {"host": f"127.0.0.1:{h.port}"})[0] == 403
+    assert proxy_call(h, "POST", "/openai/responses", {"host": f"localhost:{h.port}"})[0] == 403
     assert proxy_call(h, "POST", "/openai/responses", {**host, "origin": "http://evil.test"})[0] == 403
     assert proxy_call(h, "OPTIONS", "/openai/responses", host)[0] == 405
     assert proxy_call(h, "GET", "/openai/responses", {**host, "upgrade": "websocket"})[0] == 404

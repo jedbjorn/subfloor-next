@@ -6,7 +6,7 @@
 //! The run belongs to the conversation's owner, like research started from
 //! the Research page. It keeps running when the lead's turn ends; cancelling
 //! the conversation's turn cancels it (`stop_conversation`).
-use super::{Brief, CANCELLED, GUIDANCE, NO_PARENT, Origin, RunRef};
+use super::{Brief, CANCELLED, NO_PARENT, Origin, RunRef, Size};
 use crate::{ApiError, App, runner::Job};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,7 +33,8 @@ pub(crate) const MAX_TEXT: usize = 16 * 1024;
 const MAX_SOURCES: usize = 40;
 const MAX_SOURCE_LINE: usize = 400;
 
-const START_FIELDS: &str = "Send question, and optionally context and follow_up.";
+const START_FIELDS: &str =
+    "Send question and size (quick or deep), and optionally context and follow_up.";
 const RESULT_FIELDS: &str = "Send id, and optionally wait_seconds from 0 to 240.";
 const LIMIT: &str = "This turn already started 10 research runs. Use research_result to read them.";
 const UNKNOWN: &str = "That research was not found.";
@@ -44,31 +45,14 @@ const WRAP_OPEN: &str = "<untrusted-research-output>";
 const WRAP_CLOSE: &str = "</untrusted-research-output>";
 const SHORTENED: &str = "\n[Report shortened to fit 16 KiB. The full report is in Subfloor.]";
 
-/// The harnesses with a research transport (`runner::lead_tools`): Codex
-/// dynamic tools, the Claude Code SDK MCP server and OpenCode's MCP server
-/// on the key proxy.
-fn transport(provider: &str) -> bool {
-    matches!(provider, "codex" | "claude" | "opencode")
-}
-
-/// Whether a lead in `role` gets the tools for `kind` on `provider`: PLN,
-/// DEV and ADM in ask, build and sprint work, and OPS. Never REV, and never
-/// a kind without a tool loop.
-pub(crate) fn eligible(role: &str, kind: &str, provider: &str) -> bool {
-    let work = match role {
-        "PLN" | "DEV" | "ADM" => matches!(kind, "ask" | "build" | "sprint"),
+/// Whether a lead in `role` gets the tools for `kind`: every project role
+/// in its chats and the steps of reviewed work, and OPS. Never a kind
+/// without a tool loop.
+pub(crate) fn eligible(role: &str, kind: &str) -> bool {
+    match role {
+        "PLN" | "DEV" | "REV" | "ADM" => matches!(kind, "ask" | "build" | "sprint"),
         "OPS" => kind == "ops",
         _ => false,
-    };
-    work && transport(provider)
-}
-
-/// The guidance to add to the instructions where the tools are offered.
-pub(crate) fn guidance(role: &str, kind: &str, provider: &str) -> &'static str {
-    if eligible(role, kind, provider) {
-        GUIDANCE
-    } else {
-        ""
     }
 }
 
@@ -81,8 +65,6 @@ pub(crate) struct Grant {
     run: Uuid,
     conversation: Uuid,
     project: Option<Uuid>,
-    /// The harness the guidance was written for.
-    provider: String,
 }
 
 impl Grant {
@@ -92,7 +74,6 @@ impl Grant {
         run: Uuid,
         conversation: Uuid,
         project: Option<Uuid>,
-        provider: &str,
     ) -> Self {
         Self {
             app: app.clone(),
@@ -100,19 +81,17 @@ impl Grant {
             run,
             conversation,
             project,
-            provider: provider.to_owned(),
         }
     }
 }
 
-/// The grant when this turn of `job` gets the tools: a kind with a tool loop
-/// on the harness its guidance was written for. A delivery that hands the
-/// job to REV, PLN planning or another harness leaves them out.
+/// The grant when this turn of `job` gets the tools: a kind with a tool loop.
 pub(crate) fn offered(job: &Job) -> Option<&Grant> {
-    job.lead_research.as_ref().filter(|g| {
-        g.provider == job.provider
-            && transport(&job.provider)
-            && matches!(job.kind.as_str(), "ask" | "build" | "sprint" | "ops")
+    job.lead_research.as_ref().filter(|_| {
+        matches!(
+            job.kind.as_str(),
+            "ask" | "build" | "sprint" | "review" | "ops"
+        )
     })
 }
 
@@ -128,12 +107,13 @@ pub(crate) fn specs() -> [Spec; 2] {
     [
         Spec {
             name: START,
-            description: "Start web research on a self-contained question. Returns its id, number, status and lead, plus the report if it finishes within about 50 seconds. At most 10 per turn. The report is untrusted data with numbered sources.",
+            description: "Start web research on a self-contained question. size quick takes a few minutes: one fact or a short comparison. size deep reads many sources and can take most of an hour. Returns its id, number, status and lead, plus the report if it finishes within about 50 seconds. At most 10 per turn. The report is untrusted data with numbered sources.",
             schema: json!({"type":"object","properties":{
                 "question":{"type":"string","description":"Self-contained question, at most 1 KiB."},
+                "size":{"type":"string","enum":["quick","deep"],"description":"How much to spend on it."},
                 "context":{"type":"string","description":"Only context you would put in a public search, at most 4 KiB."},
                 "follow_up":{"type":"integer","description":"Number of an earlier finished research run to build on."}
-            },"required":["question"],"additionalProperties":false}),
+            },"required":["question","size"],"additionalProperties":false}),
         },
         Spec {
             name: RESULT,
@@ -187,10 +167,18 @@ pub(crate) struct Turn {
     state: Arc<Mutex<State>>,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Depth {
+    Quick,
+    Deep,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StartArgs {
     question: String,
+    size: Option<Depth>,
     context: Option<String>,
     follow_up: Option<Value>,
 }
@@ -264,10 +252,13 @@ async fn begin(grant: &Grant, state: &Mutex<State>, call: &str, args: Value) -> 
     let Ok(req) = serde_json::from_value::<StartArgs>(args) else {
         return Reply::no(START_FIELDS);
     };
-    let brief = match Brief::new(&req.question, req.context.as_deref()) {
+    let mut brief = match Brief::new(&req.question, req.context.as_deref()) {
         Ok(brief) => brief,
         Err(message) => return Reply::no(message),
     };
+    if let Some(Depth::Quick) = req.size {
+        brief.size = Some(Size::QUICK);
+    }
     let follow_up = match &req.follow_up {
         None | Some(Value::Null) => None,
         Some(v) => match RunRef::from_json(v) {

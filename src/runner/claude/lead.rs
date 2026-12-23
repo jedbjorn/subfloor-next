@@ -7,15 +7,12 @@
 use super::{
     super::{
         Job, Progress,
-        lead_tools::{Answer, LeadTools},
+        lead_tools::{Answer, LeadTools, Open},
         process::Interactive,
     },
     POSTURE, sdk,
 };
-use crate::research::{
-    mcp::{self, Message},
-    tool::Pending,
-};
+use crate::research::mcp::{self, Message};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -31,15 +28,13 @@ pub(super) const TOOL_TURNS: &str = "200";
 /// Only a broken harness gets here.
 const MAX_MESSAGES: usize = 10_000;
 
-/// The open call: its control request id, JSON-RPC id and pending answer.
-type Open = (Value, Value, Pending);
-
 pub(super) struct Daemon {
     tools: LeadTools,
     names: Vec<String>,
     seen: HashSet<String>,
     messages: usize,
-    open: Option<Open>,
+    /// The open calls: control request ID and JSON-RPC ID.
+    open: Open<(Value, Value)>,
 }
 
 impl Daemon {
@@ -55,7 +50,7 @@ impl Daemon {
             names,
             seen: HashSet::new(),
             messages: 0,
-            open: None,
+            open: Open::default(),
         }
     }
 
@@ -79,8 +74,10 @@ impl Daemon {
     }
 
     /// `--settings` for this run: allow rules for the daemon tools, so no
-    /// permission mode asks the user or refuses them.
-    /// `allow` adds built-in tools that run without asking (Full access).
+    /// permission mode asks the user or refuses them. `allow` adds built-in
+    /// tools that run without asking. A sub-agent runs here, in this
+    /// checkout: not in Anthropic's cloud and not in a worktree of its own,
+    /// which would leave its edits out of the candidate.
     pub(super) fn settings(&self, allow: &[&str]) -> String {
         let mut settings = json!({"disableAllHooks":true,"autoMemoryEnabled":false});
         let mut rules: Vec<String> = allow.iter().map(|t| (*t).to_owned()).collect();
@@ -90,35 +87,35 @@ impl Daemon {
         if !rules.is_empty() {
             settings["permissions"] = json!({ "allow": rules });
         }
+        if allow.contains(&super::AGENT) {
+            settings["permissions"]["deny"] =
+                json!(["Agent(isolation:remote)", "Agent(isolation:worktree)"]);
+        }
         settings.to_string()
     }
 
-    /// The control request id of the open call, if any.
-    pub(super) fn open_id(&self) -> Option<&Value> {
-        self.open.as_ref().map(|(id, _, _)| id)
+    /// Whether this control request's call is still open.
+    pub(super) fn opened(&self, id: &Value) -> bool {
+        self.open.any(|(open, _)| open == id)
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.open.is_some()
+        !self.open.is_empty()
     }
 
-    /// The CLI cancelled the open call; a started research run keeps going.
+    /// The CLI cancelled an open call; a started research run keeps going.
     pub(super) fn cancel(&mut self, id: &Value) {
-        if self.open_id() == Some(id) {
-            self.open = None;
-        }
+        self.open.retain(|(open, _)| open != id);
     }
 
     /// The interrupted message ended; the CLI waits for no tool answer.
     pub(super) fn abandon(&mut self) {
-        self.open = None;
+        self.open.clear();
     }
 
-    /// Wait for the open call, then the control response that answers it.
+    /// Wait for an open call, then the control response that answers it.
     pub(super) async fn finished(&mut self) -> Value {
-        let (_, _, pending) = self.open.as_mut().expect("an open call");
-        let reply = pending.await;
-        let (id, rpc, _) = self.open.take().expect("an open call");
+        let ((id, rpc), reply) = self.open.next().await;
         sdk::mcp_reply(&id, Some(mcp::reply_result(rpc, &reply)))
     }
 
@@ -171,16 +168,15 @@ impl Daemon {
                     .filter(|s| !s.is_empty() && s.len() <= 256)
                     .map_or_else(|| format!("rpc:{}", call.id), str::to_owned);
                 let fresh = self.seen.insert(key.clone());
-                let busy = self.busy();
                 match self
                     .tools
-                    .call(&call.name, &key, call.arguments, fresh, busy, progress)?
+                    .call(&call.name, &key, call.arguments, fresh, progress)?
                 {
                     Answer::Ready(reply) => {
                         let result = mcp::reply_result(call.id, &reply);
                         session.send(&sdk::mcp_reply(id, Some(result))).await?;
                     }
-                    Answer::Pending(pending) => self.open = Some((id.clone(), call.id, pending)),
+                    Answer::Pending(pending) => self.open.push((id.clone(), call.id), pending),
                 }
                 Ok(true)
             }

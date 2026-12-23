@@ -115,16 +115,22 @@ impl<'a> Scope<'a> {
     async fn start(&self, project: Uuid, source: Option<Uuid>, req: Start) -> Api<Value> {
         req.validate()?;
         // Never accept a path over HTTP or from the harness. A CLI command
-        // uses committed HEAD. An agent job uses its private worktree snapshot.
-        let cwd = sqlx::query_scalar::<_,String>(
-            "SELECT CASE WHEN $3::uuid IS NULL THEN p.path ELSE r.worktree END
+        // uses committed HEAD. An agent's job uses a snapshot of the checkout
+        // it works in or, for an Ask, looks at.
+        let cwd = sqlx::query_scalar::<_, String>(
+            "SELECT CASE WHEN $3::uuid IS NULL OR r.worktree='' THEN p.path ELSE r.worktree END
              FROM projects p JOIN members m ON m.project_id=p.id
              LEFT JOIN conversations c ON c.project_id=p.id AND c.owner_login=m.login AND c.id=$4
              LEFT JOIN runs r ON r.conversation_id=c.id AND r.id=$3
              WHERE p.id=$1 AND m.login=$2 AND ($3 IS NULL OR
-                (r.status='running' AND r.kind<>'ask' AND NOT r.cancel_requested AND r.worktree<>''))")
-            .bind(project).bind(self.login).bind(source).bind(self.conversation)
-            .fetch_one(&self.app.db).await?;
+                (r.status='running' AND NOT r.cancel_requested))",
+        )
+        .bind(project)
+        .bind(self.login)
+        .bind(source)
+        .bind(self.conversation)
+        .fetch_one(&self.app.db)
+        .await?;
         let tree = runner::job_tree(FilePath::new(&cwd), source.is_some())
             .await
             .map_err(|_| bad("Could not snapshot the job checkout."))?;

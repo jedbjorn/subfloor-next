@@ -49,7 +49,7 @@ Candidate patches: {changes}
 Return one JSON object within 16 KiB for the supplied tree.
 {{"tree":"{tree}","summary":"…"}}"#,
             bounds = bounds(job),
-            communication = self.communication(&job.provider),
+            communication = self.communication(),
             base = source.base,
             tree = source.tree,
             scope = self.scope().await?

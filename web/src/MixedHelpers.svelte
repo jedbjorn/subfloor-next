@@ -1,54 +1,47 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import type { Role } from './api'
   import Dialog from './Dialog.svelte'
   import { workspace as ws } from './workspace.svelte'
-  import { workloads, type Lead } from './models.svelte'
-  import { helperChoices, helperLabel, fallbackLabel, matchesGrant, sameChoice, type HelperChoice, type HelperGrant } from './mixed'
+  import { workloads } from './models.svelte'
+  import { helperChoices, helperLabel, fallbackLabel, sameChoice, stillSaved, type HelperChoice } from './mixed'
   import { Button, Checkbox } from './lib/ui'
 
-  let { lead, switching, current, apply, close, onChooseLead }: {
-    lead: Lead; switching: boolean; current?: HelperGrant
-    apply: (grant?: HelperGrant) => void; close: () => void; onChooseLead: () => void
+  let { role, ask, current, apply, close }: {
+    role: Role; ask: boolean; current?: HelperChoice[]
+    apply: (choices?: HelperChoice[]) => void; close: () => void
   } = $props()
 
-  const initial = untrack(() => ({ lead, choices: helperChoices() }))
-  let selected = $state<HelperChoice['workload'][]>(untrack(() => initial.choices
-    .filter(option => current?.choices.some(choice => sameChoice(choice, option))).map(option => option.workload)))
-  let changed = $derived(!matchesGrant(initial, lead))
-  let disabled = $derived(!selected.length || switching || changed || ws.stale)
+  const initial = helperChoices()
+  let selected = $state<HelperChoice['workload'][]>(untrack(() => initial
+    .filter(option => current?.some(choice => sameChoice(choice, option))).map(option => option.workload)))
+  let changed = $derived(!stillSaved(initial))
+  let disabled = $derived(!selected.length || changed || ws.stale)
 
   function allow() {
     if (disabled) return
-    apply({ lead: initial.lead, choices: initial.choices.filter(choice => selected.includes(choice.workload)) })
+    apply(initial.filter(choice => selected.includes(choice.workload)))
   }
 </script>
 
 <Dialog title="Mixed helpers" {close}>
   <div class="fields small">
-    <h3>DEV · {helperLabel(initial.lead)}</h3>
-    {#if switching}
-      <p class="warn">Pin the Codex lead first. Select Apply to chat to turn off automatic switching.</p>
-      <div><button class="link" onclick={onChooseLead}>Choose lead model</button></div>
-    {:else}
-      {#if initial.choices.length}
-        <p><strong>One at a time</strong>, repairs included. DEV shares text for advice only. Charges may apply.</p>
-      {/if}
-      <div class="choices" role="group" aria-label="Allowed DEV presets">
-        {#each initial.choices as choice}
-          <label class={{ selected: selected.includes(choice.workload) }}>
-            <Checkbox bind:group={selected} value={choice.workload}/>
-            <span>
-              <strong>{workloads[choice.workload]}</strong>
-              <span>{helperLabel(choice.expected)}</span>
-              {#if choice.expected_fallback}<small>{fallbackLabel(choice.expected_fallback)}</small>{/if}
-            </span>
-          </label>
-        {:else}
-          <p>Save a Codex or Claude Code preset for DEV. Choose Quick fix or larger.</p>
-        {/each}
-        <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: 'quick' })}>Edit presets</button>
-      </div>
-    {/if}
+    {#if initial.length}<p>{role} can ask these models for advice. They read the project and change nothing.</p>{/if}
+    <div class="choices" role="group" aria-label="Allowed DEV presets">
+      {#each initial as choice}
+        <label class={{ selected: selected.includes(choice.workload) }}>
+          <Checkbox bind:group={selected} value={choice.workload}/>
+          <span>
+            <strong>{workloads[choice.workload]}</strong>
+            <span>{helperLabel(choice.expected)}</span>
+            {#if choice.expected_fallback}<small>{fallbackLabel(choice.expected_fallback)}</small>{/if}
+          </span>
+        </label>
+      {:else}
+        <p>Save a preset for DEV first. Choose Quick fix or larger.</p>
+      {/each}
+      <button class="link" onclick={() => ws.navigate({ tab: 'Settings', settings: 'presets', preset: 'quick' })}>Edit presets</button>
+    </div>
   </div>
   {#snippet footer()}
     {#if changed}<p class="warn small" role="status">Models changed. Reopen Mixed helpers.</p>{/if}
@@ -56,7 +49,7 @@
     <div class="actions">
       {#if current}<button class="link" onclick={() => apply()}>Turn off</button>{/if}
       <Button onclick={close}>Cancel</Button>
-      <Button variant="primary" {disabled} onclick={allow}>Allow for this Build</Button>
+      <Button variant="primary" {disabled} onclick={allow}>Allow for this {ask ? 'Ask' : 'Build'}</Button>
     </div>
   {/snippet}
 </Dialog>

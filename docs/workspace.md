@@ -227,7 +227,7 @@ The same secret seen again in a project adds to one notice with a count, first a
 OpenCode never holds a real AI provider key. Each run gets a throwaway run token instead, and a key proxy inside Subfloor swaps it for the current vault key on the way to the provider.
 
 - It listens only on a private socket in the state directory (`vault-proxy.sock`, owner-only), not on a network port.
-- OpenCode's sandbox has no network of its own. A small forwarder inside the sandbox (Subfloor's own program) listens on the sandbox's private loopback address and passes bytes unchanged to that socket, which is the sandbox's only way out. OpenCode therefore cannot reach the Subfloor API, other programs on the server, your network or the internet.
+- A small forwarder (Subfloor's own program) starts OpenCode, listens on a free loopback port for that run alone and passes bytes to that socket. The rest of the run has the computer's network, as on the other harnesses.
 - A run token works for one run, one provider and the keys of the person whose run it is (their project entry, else their global one). It stops working when the run ends or its time runs out, and any answer still streaming is cut off.
 - The key is looked up for every request, so a rotated key applies to the next request without restarting anything.
 - Only the one request path OpenCode uses for each provider is forwarded, to the provider's fixed address (or the base URL of an OpenAI-compatible entry). Redirects are not followed, and only the headers the provider needs are passed on, in both directions.
@@ -254,12 +254,12 @@ OpenCode never holds a real AI provider key. Each run gets a throwaway run token
 - With **Native**, a Claude Code run gets only its web search and page tools, in a sandbox with no checkout and no files. It reaches the internet only through the server's egress proxy, which refuses this machine, its local network and the tailnet; the run lists each host it reached. If the server cannot build that sandbox, Sonnet is shown as unavailable.
 - With a client, a Claude Code run gets only the server's own search and page tools and no network sandbox.
 - With **Native**, an OpenCode run gets only its own page and search tools in that same sandbox, and the server checks each request before it runs. OpenCode's search sends your queries to Exa's hosted search service, not to the model provider; picking a search client stops that.
-- With a client, an OpenCode run stays offline like any OpenCode run and gets only the server's own search and page tools for that run.
+- With a client, an OpenCode run has no network and gets only the server's own search and page tools for that run.
 - Members research with their own accounts: their Codex, their Claude Code, or DeepSeek Flash and a search client with their own keys.
 
 Choose **Research** in the navigation drawer to start research without a lead and to open, cancel or delete your runs. Pick the lead in **Global settings → Research**: **Automatic**, or one default with its model and effort.
 
-PLN, DEV and ADM chats in Asks, Builds and sprints, and DevOps, can research when the work needs current outside facts or you ask for it. In this version Codex, Claude Code and OpenCode leads can. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. Reviewers never research. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
+Every role can research, in chats, Builds and each step of a sprint, and DevOps too: when you ask for it, or when the work truly needs current outside facts. Nobody has to approve it. The agent picks a size: **quick** for one fact or a short comparison (up to 8 searches, 15 pages and 5 minutes), **deep** for many sources (your usual size). For a simple lookup an agent uses its own web search instead. A lead starts at most 10 runs per turn and reads each report as untrusted data with numbered sources. The run appears under the turn and in **Check in** while it runs, and keeps going if the turn ends. Stopping the turn stops its research. Reports live with your runs, not in the chat. Open one to read its sources, **Save to Docs** or **Follow up**. When a provider gains research, an open chat on it starts one fresh session on its next turn, with the chat history replayed.
 
 ## Appearance and motion
 

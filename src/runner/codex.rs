@@ -1,18 +1,19 @@
 //! One stdio app-server per active assignment. Resume the exact native thread,
-//! accept input only for its current turn, and ignore all background threads.
+//! accept input only for its current turn, and of Codex's own helpers' threads
+//! take only their usage and approval requests.
 //! Editing work follows the
 //! command mode (commands.rs): Approve for me runs in Codex's workspace-write
 //! sandbox, asks for approval on request and routes requests to Codex's
 //! auto reviewer; one that reaches this host goes to the person in Check in.
-//! Full access runs with no sandbox and no approvals. An Ask does the same
-//! from Codex's read-only sandbox. Whatever Codex then lets a command do,
-//! the process it runs in cannot write the project (confine.rs). A review
-//! runs like editing work, on that same read-only host, in a fresh thread
-//! without the account's skills or instructions.
+//! Full access runs with no sandbox and no approvals. An Ask and a review do
+//! the same on a host whose files stay read-only (confine.rs), a review in a
+//! fresh thread without the account's skills or instructions. In an Ask
+//! Codex's sandbox writes only the temporary folder: workspace-write would
+//! first create files in the checkout, which no Ask can.
 use super::approval;
 use super::{
     Job, Progress, Reply,
-    lead_tools::{Answer, LeadTools},
+    lead_tools::{Answer, LeadTools, Open},
     process::{self, Interactive},
     reading::Reading,
     session_id,
@@ -21,6 +22,7 @@ use crate::{commands::Mode, models::Telemetry, questions, steering};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     path::Path,
     time::{Duration, Instant},
 };
@@ -57,14 +59,14 @@ async fn capabilities(job: &Job, cwd: &Path) -> Result<Option<&'static str>> {
 enum Policy {
     /// Snapshots, and the review of a Dependabot PR.
     ReadOnly,
-    /// An Ask, Approve for me. Full access uses `Full`, on a read-only host.
-    Ask,
     /// A Dependabot repair: its own permission profile (inspection.rs) edits
     /// the private checkout only, with no shell, network or approvals.
     Repair,
+    /// An Ask, Approve for me: reads everything, writes its temporary folder.
+    Ask,
     /// Editing work and review, Approve for me.
     Approve,
-    /// Editing work and review, Full access.
+    /// Any turn with a shell, Full access.
     Full,
 }
 
@@ -101,11 +103,20 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
             "approval_policy=\"never\""
         },
         "allow_login_shell=false",
-        "sandbox_workspace_write.network_access=false",
+        // The web is open; only a Dependabot PR's repair stays offline.
+        if policy == Policy::Approve {
+            "sandbox_workspace_write.network_access=true"
+        } else {
+            "sandbox_workspace_write.network_access=false"
+        },
         "sandbox_workspace_write.writable_roots=[]",
         "sandbox_workspace_write.exclude_slash_tmp=true",
         "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-        "web_search=\"disabled\"",
+        if policy.asks() || policy == Policy::Full {
+            "web_search=\"live\""
+        } else {
+            "web_search=\"disabled\""
+        },
         // The host supplies the project's instruction files to every harness
         // (project_guidance.rs), without v1's generated ones.
         "project_doc_max_bytes=0",
@@ -117,8 +128,8 @@ fn settings(questions: bool, delegation: bool, policy: Policy) -> Vec<&'static s
         "features.remote_control=false",
         "features.memories=false",
         "features.remote_plugin=false",
-        "agents.max_threads=5",
-        "agents.max_depth=1",
+        // Codex's own default stops at three sub-agents.
+        "agents.max_threads=16",
     ];
     settings.extend(if questions {
         [
@@ -157,7 +168,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     if let Some(child) = &job.research {
         return research::invoke(job, child, cwd, progress).await;
     }
-    let feature = if job.isolated() || job.bot_pr || job.helpers().is_some() {
+    let feature = if !job.shell() {
         None
     } else {
         capabilities(job, cwd).await?
@@ -177,7 +188,7 @@ pub(super) async fn invoke(job: &Job, cwd: &Path, progress: &Progress) -> Result
     }
     if let Some(name) = feature {
         cmd.args(["--enable", name]);
-        progress.note("Codex started with native delegation available (up to 5 helpers)");
+        progress.note("Codex started with native delegation available");
     } else {
         progress.note("Codex started without native delegation");
     }
@@ -320,17 +331,22 @@ fn receipt(frame: &Value, turn: &str) -> Result<bool> {
 // The prompt is withheld unless Codex confirms the requested sandbox,
 // approval policy and checkout. A reviewer of "user" is accepted for Approve
 // for me: every request then reaches this host and the person, never fewer.
-fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
+fn sandbox(response: &Value, cwd: &Path, policy: Policy, profile: Option<&str>) -> Result<()> {
     let sandbox = &response["sandbox"];
     let reviewed = matches!(
         response["approvalsReviewer"].as_str(),
         Some("auto_review" | "guardian_subagent" | "user")
     );
     let valid = match policy {
-        Policy::ReadOnly | Policy::Ask => {
-            sandbox["type"] == "readOnly"
-                && sandbox["networkAccess"] == false
-                && (policy == Policy::ReadOnly || reviewed)
+        Policy::ReadOnly => sandbox["type"] == "readOnly" && sandbox["networkAccess"] == false,
+        // The older sandbox names cannot say this one; the profile's name does.
+        Policy::Ask => {
+            reviewed
+                && sandbox["type"] != "dangerFullAccess"
+                && response["activePermissionProfile"]["id"]
+                    .as_str()
+                    .is_some_and(|id| Some(id) == profile)
+                && response["activePermissionProfile"]["extends"].is_null()
         }
         Policy::Repair | Policy::Approve => {
             sandbox["type"] == "workspaceWrite"
@@ -338,7 +354,7 @@ fn sandbox(response: &Value, cwd: &Path, policy: Policy) -> Result<()> {
                 && sandbox["writableRoots"]
                     .as_array()
                     .is_some_and(Vec::is_empty)
-                && sandbox["networkAccess"] == false
+                && sandbox["networkAccess"] == (policy == Policy::Approve)
                 && (policy == Policy::Repair || reviewed)
         }
         Policy::Full => sandbox["type"] == "dangerFullAccess",
@@ -365,11 +381,6 @@ async fn run(
     // Without a shell of its own a turn gets a permission profile instead.
     let restricted = !job.shell();
     let fresh = isolated || job.bot_pr;
-    let helpers = job.helpers();
-    ensure!(
-        helpers.is_none() || job.session.is_none(),
-        "Mixed helpers require a fresh session"
-    );
     let initialize = json!({
         "clientInfo":{"name":"subfloor","title":"Subfloor","version":env!("CARGO_PKG_VERSION")},
         "capabilities":{"experimentalApi":true}
@@ -416,11 +427,19 @@ async fn run(
     let profile = if restricted {
         Some(inspection::configure(&mut server, cwd, &mut params, &job.kind, &mut tools).await?)
     } else {
-        params["sandbox"] = json!(match policy {
-            Policy::ReadOnly | Policy::Ask => "read-only",
-            Policy::Repair | Policy::Approve => "workspace-write",
-            Policy::Full => "danger-full-access",
-        });
+        let mut profile = None;
+        match policy {
+            Policy::Ask => {
+                profile = Some(inspection::permit(
+                    &mut params,
+                    json!({":root":"read",":tmpdir":"write"}),
+                    true,
+                ));
+            }
+            Policy::ReadOnly => params["sandbox"] = json!("read-only"),
+            Policy::Repair | Policy::Approve => params["sandbox"] = json!("workspace-write"),
+            Policy::Full => params["sandbox"] = json!("danger-full-access"),
+        }
         if policy.asks() {
             // Codex's own reviewer decides most requests.
             params["approvalsReviewer"] = json!("auto_review");
@@ -429,7 +448,7 @@ async fn run(
             inspection::without_skills(&mut server, cwd, &mut params).await?;
             inspection::proofs(cwd, &mut tools).await;
         }
-        None
+        profile
     };
     if let Some(model) = &job.model {
         params["model"] = json!(model);
@@ -445,18 +464,15 @@ async fn run(
         params["excludeTurns"] = json!(true);
         "thread/resume"
     } else {
-        if let Some(grant) = helpers {
-            tools.push(grant.tool());
-        }
         tools.extend(daemon_tools(&LeadTools::new(job)));
         params["dynamicTools"] = Value::Array(tools);
-        params["ephemeral"] = json!(fresh || helpers.is_some());
+        params["ephemeral"] = json!(fresh);
         "thread/start"
     };
     let thread = rpc(&mut server, 3, method, params).await;
-    let thread = if let Some(profile) = profile {
+    let thread = if let (true, Some(profile)) = (restricted, &profile) {
         let thread = thread.context("Codex could not start an isolated session. Check app-server support for permission profiles and dynamic tools.")?;
-        inspection::confirm(&thread, &profile, (!isolated).then_some(cwd))?;
+        inspection::confirm(&thread, profile, (!isolated).then_some(cwd))?;
         thread
     } else {
         thread?
@@ -465,11 +481,11 @@ async fn run(
         inspection::without_instructions(&thread)?;
     }
     ensure!(
-        !(fresh || helpers.is_some()) || thread["thread"]["ephemeral"] == true,
+        !fresh || thread["thread"]["ephemeral"] == true,
         "Codex did not confirm an ephemeral session. Prompt withheld."
     );
     let session = session_id(&thread["thread"]["id"], job.session)?;
-    sandbox(&thread, cwd, policy)?;
+    sandbox(&thread, cwd, policy, profile.as_deref())?;
     let telemetry = Telemetry::codex_session(&thread);
     let mut params = json!({"threadId":session,"input":[{"type":"text","text":job.prompt}]});
     if let Some(effort) = &job.effort {
@@ -516,34 +532,14 @@ fn daemon_tools(tools: &LeadTools) -> Vec<Value> {
 
 /// A lead tool's answer: its text, then its pictures.
 fn lead_reply(reply: &crate::research::tool::Reply) -> Value {
-    let mut value = tool_reply(reply.ok, &reply.text);
+    let mut value =
+        json!({"success":reply.ok,"contentItems":[{"type":"inputText","text":reply.text}]});
     if let Some(items) = value["contentItems"].as_array_mut() {
         items.extend(reply.images.iter().map(
             |data| json!({"type":"inputImage","imageUrl":format!("data:{};base64,{data}", crate::relay::picture(data).unwrap_or("image/png"))}),
         ));
     }
     value
-}
-
-fn tool_reply(ok: bool, text: &str) -> Value {
-    json!({"success":ok,"contentItems":[{"type":"inputText","text":text}]})
-}
-
-// Opening a question or recording a correction can wait on a run lock
-// held by the consultation. Keep polling it and leave its one reply for
-// the normal request-ID and turn handling in listen.
-async fn alongside_helper<T>(
-    pending: &mut Option<crate::helpers::Consultation<'_>>,
-    operation: impl Future<Output = T>,
-) -> T {
-    tokio::pin!(operation);
-    if let Some(helper) = pending {
-        tokio::select! {
-            outcome = &mut operation => return outcome,
-            reply = helper.as_mut() => *helper = Box::pin(std::future::ready(reply)),
-        }
-    }
-    operation.await
 }
 
 async fn listen(
@@ -566,18 +562,17 @@ async fn listen(
     let Start { session, mut early } = start;
     let thread = session.to_string();
     let inbox = job.inbox.as_ref();
-    // At most one consultation and one question belong to this turn. Poll
-    // them alongside provider events without a queue or detached worker.
-    let mut pending: Option<crate::helpers::Consultation<'_>> = None;
-    let mut pending_id = Value::Null;
+    // The open tool calls by request ID, polled alongside provider events.
+    let mut open: Open<Value> = Open::default();
+    // What Codex's own helpers used, by thread.
+    let mut helpers: HashMap<String, Telemetry> = HashMap::new();
     let mut question: Option<input::Waiting<'_>> = None;
     let mut question_requests = 0;
     // Approve for me: one approval request at a time, put to the person.
     let mut approval: Option<(Value, questions::Pending<'_>)> = None;
     let mut approvals = 0;
-    let mut seen_calls = std::collections::HashSet::new();
-    let mut seen_ids = std::collections::HashSet::new();
-    let mut helper_requests = 0;
+    let mut seen_calls = HashSet::new();
+    let mut seen_ids = HashSet::new();
     // A started research run outlives this turn; only the wait is dropped.
     let mut daemon = LeadTools::new(job);
     loop {
@@ -586,9 +581,8 @@ async fn listen(
         } else {
             tokio::select! {
                 frame=server.recv()=>(Instant::now(),frame?),
-                result=async { pending.as_mut().unwrap().await }, if pending.is_some()=>{
-                    pending = None;
-                    server.send(&json!({"id":pending_id.take(),"result":result})).await?;
+                (id, reply)=open.next(), if !open.is_empty()=>{
+                    server.send(&json!({"id":id,"result":lead_reply(&reply)})).await?;
                     continue;
                 }
                 reply=async { (&mut question.as_mut().unwrap().reply).await }, if question.is_some()=>{
@@ -617,8 +611,7 @@ async fn listen(
             }
         };
         let params = &frame["params"];
-        // The person's own message is an item too. An ephemeral thread (mixed
-        // helpers) cannot be resumed.
+        // The person's own message is an item too.
         if matches!(
             frame["method"].as_str(),
             Some(
@@ -632,7 +625,7 @@ async fn listen(
             && params["item"]["type"] != "userMessage"
             && let Some(input) = inbox
         {
-            input.began(job.mixed.is_none().then_some(session)).await?;
+            input.began(Some(session)).await?;
         }
         let rpc_id = request_id(&frame);
         if frame.get("method").is_some()
@@ -641,7 +634,7 @@ async fn listen(
             ensure!(
                 question.as_ref().is_none_or(|q| q.id != *id)
                     && approval.as_ref().is_none_or(|(a, _)| a != id)
-                    && pending_id != *id,
+                    && !open.any(|open| open == id),
                 "Codex reused a pending request ID"
             );
         }
@@ -663,26 +656,24 @@ async fn listen(
                 params["itemId"].as_str().unwrap_or_default(),
                 params["approvalId"].as_str().unwrap_or_default()
             );
-            if params["threadId"] == thread
-                && params["turnId"] == turn
+            // A helper of Codex's own asks the same person.
+            if (params["threadId"] != thread || params["turnId"] == turn)
                 && valid_id(&key, 512)
                 && seen_ids.insert(id.clone())
                 && approval.is_none()
                 && question.is_none()
                 && in_flight.is_none()
                 && let Some(what) = what
-                && let Some(reply) = alongside_helper(
-                    &mut pending,
-                    approval::ask(
+                && let Some(reply) = open
+                    .alongside(approval::ask(
                         job,
                         &thread,
                         &key,
                         "Codex",
                         &what,
                         params["reason"].as_str(),
-                    ),
-                )
-                .await?
+                    ))
+                    .await?
             {
                 progress.note("Codex is waiting for your answer on a command");
                 approval = Some((id.clone(), reply));
@@ -708,19 +699,15 @@ async fn listen(
                 && frame.get("error").is_none()
                 && question.is_none()
                 && in_flight.is_none()
-                && let Some(waiting) = alongside_helper(
-                    &mut pending,
-                    input::open(job, &thread, id, params, received),
-                )
-                .await?
+                && let Some(waiting) = open
+                    .alongside(input::open(job, &thread, id, params, received))
+                    .await?
             {
                 question = Some(waiting);
                 continue;
             }
         }
-        let grant = job.helpers().filter(|_| params["tool"] == "consult_helper");
-        let tool = params["tool"].as_str().filter(|t| daemon.handles(t));
-        if (tool.is_some() || grant.is_some())
+        if let Some(tool) = params["tool"].as_str().filter(|t| daemon.handles(t))
             && frame["method"] == "item/tool/call"
             && params["threadId"] == thread
             && params["turnId"] == turn
@@ -728,36 +715,14 @@ async fn listen(
             && let Some(key) = params["callId"].as_str().filter(|s| valid_id(s, 256))
             && let Some(id) = rpc_id
         {
-            // Share replay protection across tools, never the consultation
-            // allowance. Bound rejected requests as well as successful calls.
             let fresh = seen_calls.insert(key.to_owned()) & seen_ids.insert(id.clone());
-            if let Some(tool) = tool {
-                let args = params["arguments"].clone();
-                match daemon.call(tool, key, args, fresh, pending.is_some(), progress)? {
-                    Answer::Ready(reply) => {
-                        server
-                            .send(&json!({"id":id,"result":lead_reply(&reply)}))
-                            .await?;
-                    }
-                    Answer::Pending(call) => {
-                        pending_id = id.clone();
-                        pending = Some(Box::pin(async move {
-                            let reply = call.await;
-                            lead_reply(&reply)
-                        }));
-                    }
+            match daemon.call(tool, key, params["arguments"].clone(), fresh, progress)? {
+                Answer::Ready(reply) => {
+                    server
+                        .send(&json!({"id":id,"result":lead_reply(&reply)}))
+                        .await?;
                 }
-                continue;
-            }
-            helper_requests += 1;
-            ensure!(helper_requests <= 1000, "Too many helper tool requests");
-            if !fresh || pending.is_some() {
-                server
-                    .send(&json!({"id":id,"result":tool_reply(false, super::lead_tools::REFUSED)}))
-                    .await?;
-            } else if let Some(grant) = grant {
-                pending_id = id.clone();
-                pending = Some(grant.consult(job, &progress.readings, params["arguments"].clone()));
+                Answer::Pending(call) => open.push(id.clone(), call),
             }
             continue;
         }
@@ -786,7 +751,7 @@ async fn listen(
             && frame["id"] == serial
         {
             let accepted = receipt(&frame, turn)?;
-            alongside_helper(&mut pending, inbox.unwrap().settle(id, accepted)).await?;
+            open.alongside(inbox.unwrap().settle(id, accepted)).await?;
             in_flight = None;
             if accepted {
                 // A response produced before this correction cannot be the
@@ -805,6 +770,12 @@ async fn listen(
         }
         super::taps::codex(&frame, progress);
         if params["threadId"] != thread {
+            if frame["method"] == "thread/tokenUsage/updated"
+                && let Some(helper) = params["threadId"].as_str()
+            {
+                let used = helpers.entry(helper.to_owned()).or_default();
+                used.codex_request(&params["tokenUsage"]);
+            }
             continue;
         }
         if (params.get("turnId").is_some() || params.get("item").is_some())
@@ -878,7 +849,7 @@ async fn listen(
                 issue = sandbox_error(msg).or(issue);
             }
             "turn/completed" if params["turn"]["id"] == turn => {
-                drop(pending.take());
+                open.clear();
                 if let Some(input) = inbox {
                     if let Some(id) = in_flight {
                         // The terminal notification can precede the reply to
@@ -926,6 +897,9 @@ async fn listen(
         "Codex completed without an answer"
     );
     server.finish().await?;
+    for used in helpers.into_values() {
+        telemetry.after(used);
+    }
     Ok(Reply {
         review_read,
         answer,
@@ -1006,27 +980,6 @@ fn error_hint(message: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn consultation_survives_fast_input_and_unblocks_waiting_input() {
-        let (release, wait) = tokio::sync::oneshot::channel();
-        let (commit, committed) = tokio::sync::oneshot::channel();
-        let mut pending: Option<crate::helpers::Consultation<'_>> = Some(Box::pin(async move {
-            let reply = wait.await.unwrap();
-            commit.send(()).unwrap();
-            reply
-        }));
-        timeout(Duration::from_secs(1), async {
-            // A fast correction must not wait for the helper's response.
-            assert_eq!(alongside_helper(&mut pending, async { 7 }).await, 7);
-            release.send(json!({"success": true})).unwrap();
-            // Opening a question can require the helper to commit first.
-            alongside_helper(&mut pending, committed).await.unwrap();
-            assert_eq!(pending.take().unwrap().await, json!({"success": true}));
-        })
-        .await
-        .unwrap();
-    }
-
     // Codex 0.178 catalog models are code_mode_only. A disabled host made
     // every tool fail, including the guide, helper and review tools.
     #[test]
@@ -1062,9 +1015,14 @@ mod tests {
     #[test]
     fn a_review_follows_the_command_mode_like_editing_work() {
         for (mode, policy) in [(Mode::Approve, Policy::Approve), (Mode::Full, Policy::Full)] {
-            for kind in ["review", "build", "sprint"] {
+            for kind in ["ask", "review", "build", "sprint"] {
                 let mut job = crate::runner::test_job(kind, "codex", false);
                 job.commands = mode;
+                let policy = if (mode, kind) == (Mode::Approve, "ask") {
+                    Policy::Ask
+                } else {
+                    policy
+                };
                 assert_eq!(Policy::of(&job), policy, "{kind}");
                 job.bot_pr = true;
                 let confined = if kind == "review" {
@@ -1082,18 +1040,19 @@ mod tests {
     fn each_mode_needs_its_own_confirmed_sandbox_and_approvals() {
         let cwd = Path::new("/work");
         let approve = json!({"cwd":"/work","approvalPolicy":"on-request","approvalsReviewer":"auto_review",
-            "sandbox":{"type":"workspaceWrite","excludeSlashTmp":true,"writableRoots":[],"networkAccess":false}});
+            "sandbox":{"type":"workspaceWrite","excludeSlashTmp":true,"writableRoots":[],"networkAccess":true}});
         let full =
             json!({"cwd":"/work","approvalPolicy":"never","sandbox":{"type":"dangerFullAccess"}});
         let read = json!({"cwd":"/work","approvalPolicy":"never","sandbox":{"type":"readOnly","networkAccess":false}});
-        sandbox(&approve, cwd, Policy::Approve).unwrap();
-        sandbox(&full, cwd, Policy::Full).unwrap();
-        sandbox(&read, cwd, Policy::ReadOnly).unwrap();
+        sandbox(&approve, cwd, Policy::Approve, None).unwrap();
+        sandbox(&full, cwd, Policy::Full, None).unwrap();
+        sandbox(&read, cwd, Policy::ReadOnly, None).unwrap();
         // A repair edits its checkout and never asks.
         let mut repair = approve.clone();
         repair["approvalPolicy"] = json!("never");
         repair["approvalsReviewer"] = Value::Null;
-        sandbox(&repair, cwd, Policy::Repair).unwrap();
+        repair["sandbox"]["networkAccess"] = json!(false);
+        sandbox(&repair, cwd, Policy::Repair, None).unwrap();
         for (response, policy) in [
             (&repair, Policy::Approve),
             (&repair, Policy::ReadOnly),
@@ -1107,21 +1066,41 @@ mod tests {
             (&read, Policy::Approve),
             (&read, Policy::Full),
         ] {
-            assert!(sandbox(response, cwd, policy).is_err(), "{policy:?}");
+            assert!(sandbox(response, cwd, policy, None).is_err(), "{policy:?}");
+        }
+        // An Ask runs under the profile it asked for, and no other.
+        let mut ask = approve.clone();
+        ask["sandbox"] = json!({"type":"readOnly","networkAccess":true});
+        ask["activePermissionProfile"] = json!({"id":"subfloor_1","extends":null});
+        sandbox(&ask, cwd, Policy::Ask, Some("subfloor_1")).unwrap();
+        for profile in [None, Some("subfloor_2")] {
+            assert!(sandbox(&ask, cwd, Policy::Ask, profile).is_err());
+        }
+        for (path, value) in [
+            ("/sandbox/type", json!("dangerFullAccess")),
+            ("/activePermissionProfile/extends", json!(":workspace")),
+            ("/activePermissionProfile", Value::Null),
+        ] {
+            let mut weaker = ask.clone();
+            *weaker.pointer_mut(path).unwrap() = value;
+            assert!(sandbox(&weaker, cwd, Policy::Ask, Some("subfloor_1")).is_err());
         }
         let mut user = approve.clone();
         user["approvalsReviewer"] = json!("user");
-        sandbox(&user, cwd, Policy::Approve).unwrap();
+        sandbox(&user, cwd, Policy::Approve, None).unwrap();
         for (path, value) in [
             ("/approvalPolicy", json!("never")),
             ("/approvalsReviewer", Value::Null),
-            ("/sandbox/networkAccess", json!(true)),
+            ("/sandbox/networkAccess", json!(false)),
             ("/sandbox/writableRoots", json!(["/"])),
             ("/cwd", json!("/elsewhere")),
         ] {
             let mut weaker = approve.clone();
             *weaker.pointer_mut(path).unwrap_or_else(|| panic!("{path}")) = value;
-            assert!(sandbox(&weaker, cwd, Policy::Approve).is_err(), "{path}");
+            assert!(
+                sandbox(&weaker, cwd, Policy::Approve, None).is_err(),
+                "{path}"
+            );
         }
         let launch = settings(false, false, Policy::Approve);
         assert!(launch.contains(&"approval_policy=\"on-request\""));

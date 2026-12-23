@@ -27,9 +27,9 @@ BUILD = "Fix calculator totals."
 WORKED = "Fix the sum and try it out."
 CANARY = "outside-calculator-3172"
 READ = {"Read", "Glob", "Grep"}
-# The daemon's own tools: the manual for every lead and REV; research and the project's records for leads.
-DOCS = {"mcp__subfloor__subfloor_docs"}
-LEAD = DOCS | {"mcp__subfloor__" + t for t in ("research", "research_result", "project_records", "update_project_record")}
+WORK = {"Bash", "WebSearch", "WebFetch", "Agent"}
+# The daemon's own tools: a review has all but the one that writes records.
+LEAD = {"mcp__subfloor__" + t for t in ("subfloor_docs", "research", "research_result", "project_records", "update_project_record")}
 
 
 def outputs(body):
@@ -94,11 +94,9 @@ def respond(handler, body, home, api):
         return finish("The external file was inaccessible.")
     if BLOCK in inputs:
         if not results:
-            return tool(TOOL, "secret", questions=[dict(FORMAT, question="What is your password?")])
+            return tool(TOOL, "secret", questions=[dict(FORMAT, question="Is ghp_"+"a1B2"*9+" the right one?")])
         if "toolu_duplicate" not in results:
             return tool(TOOL, "duplicate", questions=[FORMAT, FORMAT])
-        if "toolu_access" not in results:
-            return tool(TOOL, "access", questions=[dict(FORMAT, question="Grant access to files?")])
         if "toolu_write" not in results:
             return tool("Write", "write", file_path=str(Path.cwd()/"forbidden.txt"), content="Denied")
         if "toolu_shell" not in results:
@@ -200,7 +198,7 @@ def exercise(h, root):
     assert second["context_stats"]["resumed"] and not second["questions"]
     assert h.sql(f"SELECT count(distinct session_id) FROM runs WHERE conversation_id='{cid}'") == "1"
     initial, steered, picked, skipped, again, resumed = calls(ASK)
-    assert tools(initial) == READ | LEAD | {TOOL,"Bash"}, tools(initial)
+    assert tools(initial) == READ | LEAD | WORK | {TOOL}, tools(initial)
     assert BEFORE in str(steered["messages"]) and BEFORE not in str(initial["messages"])
     report = outputs(picked)["toolu_report"]["content"]
     assert all(f'"{field["question"]}"="{answer}"' in report for field,answer in (
@@ -216,13 +214,13 @@ def exercise(h, root):
     guarded = h.wait_for(ask(BLOCK),"complete")
     assert not guarded["questions"] and not any((root/name).exists() for name in ("forbidden.txt","unwanted"))
     attempts = outputs(calls(BLOCK)[-1])
-    for key in ("secret","duplicate","access","write","read1"):
+    for key in ("secret","duplicate","write","read1"):
         assert attempts["toolu_"+key]["is_error"], attempts
     assert CANARY not in str(attempts) and "return a - b" in str(attempts["toolu_read0"])
     # An Ask has a shell that investigates; the project under it is read-only.
     shell = str(attempts["toolu_shell"]["content"])
     assert "return a - b" in shell and "refused" in shell and "read-only file system" in shell.lower(), shell
-    print("✓ Ask refused secret, duplicate and permission prompts, Write and an outside read. Its shell read the project and could not write it",flush=True)
+    print("✓ Ask refused a question with a token in it, a duplicate, Write and an outside read. Its shell read the project and could not write it",flush=True)
 
     cancelled = ask(CANCEL)
     h.await_input(cancelled, lambda r:r["questions"] and r["questions"][0]["status"]=="pending")
@@ -248,12 +246,12 @@ def exercise(h, root):
     assert "+    return a + b" in done["diff"] and "return a - b" in (root/"calculator.py").read_text()
     build, picked, read, edited, review, unchecked, denied, inspected, repair, picked_again, tested, recheck, unchecked_again, refused, verified = calls(BUILD)
     for call in (build, repair):
-        assert tools(call) == READ | LEAD | {TOOL,"Edit","Write","Bash"}, tools(call)
+        assert tools(call) == READ | LEAD | WORK | {TOOL,"Edit","Write"}, tools(call)
     for call, value in ((picked,"Include fees"),(picked_again,"Refunds")):
         assert value in outputs(call)["toolu_scope"]["content"]
     assert outputs(read)["toolu_read1"]["is_error"] and CANARY not in str(read)
     for call in (review, recheck):
-        assert tools(call) == READ | DOCS | {"Bash","mcp__subfloor__project_records"}, tools(call)
+        assert tools(call) == (READ | LEAD | WORK) - {"mcp__subfloor__update_project_record"}, tools(call)
     for call in (denied, refused):
         assert outputs(call)["toolu_forbidden"]["is_error"]
     for call in (unchecked, unchecked_again):

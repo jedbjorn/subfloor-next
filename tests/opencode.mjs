@@ -268,7 +268,7 @@ async function chats() {
 async function delivery() {
   await page.goto(url + '&draft=DEV')
   await button('Quick fix').click()
-  assert.equal(await field('Wake DEV when jobs finish').count(), 0)
+  await field('Wake DEV when jobs finish').waitFor()
   await button('Review and Live drive').click()
   await dialog.getByLabel(/Independent review/).check()
   await button('Choose REV model').click()
@@ -289,7 +289,7 @@ async function delivery() {
   await field('Scope').fill('Correct the calculator total')
   await field('Acceptance criteria').fill('Two plus three returns five.')
   await field('DEV workload').selectOption('quick')
-  assert.equal(await field('Wake DEV when jobs finish').count(), 0)
+  assert(await field('Wake DEV when jobs finish').isDisabled())
   await button('Choose PLN model').click()
   await offered()
   await button('Cancel edit').click()

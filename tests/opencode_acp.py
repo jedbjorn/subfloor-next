@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -16,7 +17,9 @@ import urllib.request
 import uuid
 
 
-FIXTURES = {}  # The tests' shared fixtures by name (tests/opencode.py): the sandbox has only this file.
+FIXTURES = {}  # The tests' shared fixtures by name (tests/opencode.py): a closed sandbox has only this file.
+# The forwarder's address: a free port, except in the research sandbox.
+PORT = int(os.environ["SF_PROXY_URL"].rsplit(":", 1)[1])
 
 
 class Shared(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -61,6 +64,9 @@ def reject(frame):
     sys.exit(0)
 
 
+TOKEN = "ghp_" + "a1B2" * 9  # Shaped like a real one.
+
+
 def questions(request):
     choices = [{"label":label,"description":title} for label,title in
                (("Orders","All sales"), ("Credits","All refunds"), ("Fees","Shipping costs"))]
@@ -88,11 +94,11 @@ def questions(request):
 
     for rid, extra in enumerate([
         {"sessionId":"ses_other"}, {"toolCallId":"unknown"}, {"mode":"url"}, {"approval":True},
-        {"message":"Sign in"}, {"requestedSchema":dict(schema, properties={"q0":dict(prop, secret=True)})},
+        {"message":TOKEN}, {"requestedSchema":dict(schema, properties={"q0":dict(prop, secret=True)})},
         {"requestedSchema":dict(schema, properties={"q0":dict(prop, description="Another question?")})},
         {"requestedSchema":dict(schema, properties={"q0":dict(prop, minItems=3)})},
         {"requestedSchema":dict(schema, properties={"q0":dict(prop, items={"anyOf":[
-            dict(values[0], **{"const":"api_key"}), *values[1:]]})})},
+            dict(values[0], **{"const":TOKEN}), *values[1:]]})})},
     ], start=20):
         tool = f"call_{rid}"
         offer(tool)
@@ -199,7 +205,7 @@ def research(raw):
     provider = model.split("/")[0]
     assert list(config["providers"]) == [provider]
     assert config["providers"][provider]["settings"] == {
-        "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": f"http://127.0.0.1:4319/{provider}"}
+        "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": "{env:SF_PROXY_URL}/" + provider}
     rules = config["permissions"]
     assert rules[0] == {"action": "*", "resource": "*", "effect": "deny"}
     opened = {(r["action"], r["effect"]) for r in rules if r["effect"] != "deny"}
@@ -257,7 +263,7 @@ def research(raw):
 
     init = receive("initialize")
     assert init["params"]["clientCapabilities"] == {"fs": {"readTextFile": False, "writeTextFile": False},
-                                                    "terminal": False}
+                                                    "terminal": False, "_meta": {"opencode/child-session-updates": True}}
     reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
           agentCapabilities={"sessionCapabilities": {"resume": {}}})
     start = receive("session/new")
@@ -474,10 +480,10 @@ def http_client(port):
 
 
 # The daemon's lead tools: one config MCP server on the key proxy's lead route.
-LEAD_URL = "http://127.0.0.1:4319/subfloor/mcp"
+LEAD_URL = "{env:SF_PROXY_URL}/subfloor/mcp"
 LEAD_SERVER = {"type": "remote", "url": LEAD_URL, "headers": {"Authorization": "Bearer {env:SF_TOOLS_TOKEN}"},
                "codemode": False, "timeout": {"execution": 300000}}
-DUPLICATE = "Duplicate or simultaneous tool request refused."
+DUPLICATE = "Duplicate tool request refused."
 LIMITED = "Guide lookup limit reached for this turn."
 RESEARCH_LIMIT = "This turn already started 10 research runs. Use research_result to read them."
 BLOG_URL = "https://blog.rust-lang.org/2026/11/27/Rust-1.100.0/"
@@ -486,7 +492,7 @@ held = []
 
 
 def lead_http(message, auth=None):
-    conn = http.client.HTTPConnection("127.0.0.1", 4319, timeout=300)
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=300)
     bearer = "Bearer " + os.environ.get("SF_TOOLS_TOKEN", "") if auth is None else auth
     conn.request("POST", "/subfloor/mcp", json.dumps(message),
                  {"content-type": "application/json", "authorization": bearer})
@@ -518,7 +524,7 @@ def lead_connect(names):
     bearer = {"authorization": "Bearer " + os.environ["SF_TOOLS_TOKEN"], "content-type": "application/json"}
     for path, body in (("/research/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
                        (f"/{provider}/chat/completions", {"model": model.split("/", 1)[1], "messages": []})):
-        conn = http.client.HTTPConnection("127.0.0.1", 4319, timeout=30)
+        conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
         conn.request("POST", path, json.dumps(body), bearer)
         res = conn.getresponse()
         res.read()
@@ -541,8 +547,8 @@ def lead_call(tool, arguments, rid=None, wait=True):
         "name": tool, "arguments": arguments, "_meta": {"ai.opencode/sessionID": session, "progressToken": rid}}}
     if not wait:
         body = json.dumps(message).encode()
-        s = socket.create_connection(("127.0.0.1", 4319))
-        s.sendall(b"POST /subfloor/mcp HTTP/1.1\r\nHost: 127.0.0.1:4319\r\nContent-Type: application/json\r\n"
+        s = socket.create_connection(("127.0.0.1", PORT))
+        s.sendall(f"POST /subfloor/mcp HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\n".encode() + b"Content-Type: application/json\r\n"
                   b"Authorization: Bearer " + os.environ["SF_TOOLS_TOKEN"].encode() +
                   b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
         held.append(s)
@@ -566,7 +572,7 @@ def lead_tools(request, prompt, names):
     """Markers in the operator request pick a script; returns text for the
     final answer."""
     offered = "subfloor_research" in names
-    assert offered == ("Use research when the user asks" in prompt) or resumed, (names, prompt[:80])
+    assert offered == ("Start research when the person asks for it" in prompt) or resumed, (names, prompt[:80])
 
     def head(body):
         return json.loads(body.split("\n", 1)[0])
@@ -595,14 +601,14 @@ def lead_tools(request, prompt, names):
         return " Guide bounds held."
     if "TOOL_UNOFFERED" in request:
         # A tool no lead is offered (the research agent's web search): the
-        # host stops the run. OpenCode has no REV chats to try research on.
+        # host stops the run.
         lead_call("web_search", {"query": "rust"}, wait=False)
         assert not sys.stdin.readline()
         sys.exit(0)
     assert offered, "research guidance missing"
     if "RESEARCH_LEAD" in request:
         ok, first = lead_call("research", {"question": "What changed in the latest stable Rust release?",
-                                           "context": "Calculator project upgrade"}, 71)
+                                           "context": "Calculator project upgrade", "size": "quick"}, 71)
         assert ok, first
         started = head(first)
         assert started["lead"].startswith("Sol · "), started
@@ -634,8 +640,13 @@ def lead_tools(request, prompt, names):
     raise AssertionError(request)
 
 
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", "/home/agent/.config"), "opencode/opencode.json")
+DATA = Path(os.environ["XDG_DATA_HOME"]) if "XDG_DATA_HOME" in os.environ else None
+if sys.argv[1:3] == ["session", "export"]:
+    # What the host's compaction, or sub-agents, used (`session export ID --standalone`).
+    print((DATA / "fixture-export").read_text())
+    sys.exit(0)
 assert sys.argv[1:] == ["acp", "--log-level", "error"]
-CONFIG = Path("/home/agent/.config/opencode/opencode.json")
 
 
 def choices_for(model, effort="default"):
@@ -645,6 +656,33 @@ def choices_for(model, effort="default"):
         options.append({"id": "effort", "category": "thought_level", "type": "select", "currentValue": effort,
                         "options": [{"value": v, "name": v} for v in ("low", "medium", "high", "default")]})
     return options
+
+
+def compact(init):
+    """The host's compaction: the saved session, /compact as its one prompt,
+    without tools, files or network. Frames as OpenCode 2.6.3 sends them."""
+    config = json.loads(CONFIG.read_text())
+    assert [r["effect"] for r in config["permissions"]] == ["deny"] and "mcp" not in config
+    reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
+          agentCapabilities={"sessionCapabilities": {"resume": {}}})
+    start = receive("session/resume")
+    sid = start["params"]["sessionId"]
+    assert (DATA / "fixture-session").read_text() == sid
+    options = choices_for(config["model"])
+    reply(start, configOptions=options)
+    reply(receive("session/set_config_option"), configOptions=options)
+    frame = receive("session/prompt")
+    assert frame["params"]["prompt"] == [{"type": "text", "text": "/compact"}]
+    for status in ("started", "completed"):
+        send(method="session/update", params={"sessionId": sid, "update": {
+            "sessionUpdate": "session_info_update", "_meta": {"opencode/compaction": {"status": status}}}})
+    (DATA / "fixture-export").write_text(json.dumps({"messages": [
+        {"time": {"created": 1}, "tokens": {"input": 9999, "output": 9, "reasoning": 0, "cache": {"read": 0}}},
+        {"time": {"created": int(time.time() * 1000)}, "tokens": {
+            "input": 400, "output": 30, "reasoning": 5, "cache": {"read": 60000}}}]}))
+    reply(frame, stopReason="end_turn", usage=None)
+    sys.stdin.read()
+    sys.exit(0)
 
 
 def listing(config):
@@ -666,9 +704,8 @@ def listing(config):
 
 if os.environ["SF_PROXY_TOKEN"] == "none":
     listing(json.loads(CONFIG.read_text()))
-if "websearch" in json.loads(CONFIG.read_text()):
+if Path.cwd() == Path("/workspace"):
     research(CONFIG.read_text())
-assert Path.cwd() == Path("/workspace")
 # The read-only roles: a review gets the host's copy of the candidate, DevOps
 # and a split plan nothing but their prompt.
 reviewing = Path("candidate/.test-repository").is_file() and Path("changes.patch").is_file()
@@ -677,9 +714,6 @@ isolated = reviewing or snapshot
 if not snapshot:
     assert Path("candidate/.test-repository" if reviewing else ".test-repository").read_text() == \
         "Subfloor integration test"
-assert Path.home() == Path("/home/agent") 
-# An Ask reads Git history through a cleaned config; other turns see no .git.
-assert not Path(".git/config").exists() or "fixture" not in Path(".git/config").read_text()
 assert not set(os.environ).intersection({
     "DATABASE_URL", "SF_STATE", "CODEX_HOME", "SF_DATABASE_URL", "OPENAI_API_KEY", "SSH_AUTH_SOCK"})
 # Only a run token: no provider key in the environment or the config.
@@ -687,14 +721,14 @@ token = os.environ["SF_PROXY_TOKEN"]
 assert token.startswith("sfp_") and len(token) == 47
 assert "SF_OPENCODE_KEY" not in os.environ
 assert not any("fixture-private" in v for v in os.environ.values())
-raw = Path.home().joinpath(".config/opencode/opencode.json").read_text()
+raw = CONFIG.read_text()
 assert token not in raw and "fixture-private" not in raw and "12345" not in raw
 config = json.loads(raw)
 model = config["model"]
 provider = model.split("/")[0]
 assert list(config["providers"]) == [provider]
 assert config["providers"][provider]["settings"] == {
-    "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": f"http://127.0.0.1:4319/{provider}"}
+    "apiKey": "{env:SF_PROXY_TOKEN}", "baseURL": "{env:SF_PROXY_URL}/" + provider}
 # The daemon's lead tools, exactly as the job is entitled: a config server
 # on the key proxy's lead route with an `sfl_` token, or none at all.
 lead_names = [r["action"] for r in config["permissions"]
@@ -706,6 +740,8 @@ RECORD_NAMES = ["subfloor_project_records", "subfloor_update_project_record"]
 MACHINE_NAMES = ["subfloor_run_on_machine", "subfloor_machine_output", "subfloor_test_box"]
 plain_names = lead_names
 if plain_names[-1:] == ["subfloor_operator_browser"]:
+    plain_names = plain_names[:-1]
+if plain_names[-1:] == ["subfloor_consult_helper"]:
     plain_names = plain_names[:-1]
 if plain_names[-1:] == ["subfloor_windows_desktop"] and MACHINE_NAMES[0] in plain_names:
     plain_names = plain_names[:-1]
@@ -732,25 +768,22 @@ if lead_names:
 else:
     assert "mcp" not in config and "SF_TOOLS_TOKEN" not in os.environ
 assert config["policies"] == policies, config["policies"]
-# Ordinary runs have no web tool or research server.
-assert "websearch" not in config and "SF_RESEARCH_TOKEN" not in os.environ
+assert "SF_RESEARCH_TOKEN" not in os.environ
 # Hostile provider text: it must never reach the operator.
 key = "provider text fixture-private " + token
 
 
 def probe(request):
-    """From inside the sandbox: the host and the internet are unreachable;
-    only the forwarder on 127.0.0.1:4319 answers, through the key proxy."""
+    """The computer's network is open; the provider answers through the
+    forwarder and the key proxy."""
     daemon = int(request.split("network ")[1].split()[0])
-    results = []
-    for host, port in (("127.0.0.1", daemon), ("10.255.255.1", 80), ("1.1.1.1", 443)):
-        try:
-            socket.create_connection((host, port), timeout=1).close()
-            results.append("open")
-        except OSError:
-            results.append("closed")
-    Path("/data/probe-token").write_text(token)
-    conn = http.client.HTTPConnection("127.0.0.1", 4319, timeout=10)
+    try:
+        socket.create_connection(("127.0.0.1", daemon), timeout=1).close()
+        reached = "open"
+    except OSError:
+        reached = "closed"
+    (DATA / "probe-token").write_text(token)
+    conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
     body = json.dumps({"model": model.split("/", 1)[1], "stream": True,
                        "messages": [{"role": "user", "content": "probe"}]})
     conn.request("POST", f"/{provider}/chat/completions", body,
@@ -761,48 +794,36 @@ def probe(request):
         chunks.append(chunk.decode())
     conn.close()
     streamed = "".join(chunks)
-    return f"network {'/'.join(results)} proxy {res.status} {'probe-ok' in streamed} {len(chunks)}"
-# Every turn with a shell may use the sandbox's own temporary folder unasked.
-TEMPORARY = {"action": "external_directory", "resource": "/tmp/*", "effect": "allow"}
-allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow" and rule != TEMPORARY}
-assert (TEMPORARY in config["permissions"]) == ("shell" in allowed)
+    return f"network {reached} proxy {res.status} {'probe-ok' in streamed} {len(chunks)}"
+
+
+allowed = {rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"}
 asked = {rule["action"] for rule in config["permissions"] if rule["effect"] == "ask"}
-# The command mode (src/commands.rs): editing work has the shell. Approve for
-# me keeps OpenCode's own asks; Full access asks nothing. An Ask has the shell
-# without edits, on a read-only workspace.
+# The command mode (src/commands.rs): every turn with a shell has the web and
+# OpenCode's own sub-agents too. Approve for me keeps OpenCode's ask about a
+# repeated failing call; Full access asks nothing. An Ask has no edit tools,
+# and its mounts are read-only.
 FILES = {"read", "glob", "grep"}
-OUTSIDE = {"external_directory", "doom_loop"}
+WORK = {"shell", "external_directory", "webfetch", "websearch", "subagent"}
 posture = allowed - {"question"} - set(lead_names)
-if posture == FILES | {"edit", "shell"}:
-    commands = "approve"
-    assert asked == OUTSIDE, asked
-elif posture == FILES | {"edit", "shell"} | OUTSIDE:
-    commands = "full"
-    assert not asked, asked
-elif posture in (FILES | {"shell"}, FILES | {"shell"} | OUTSIDE):
-    commands = "ask-full" if "doom_loop" in posture else "ask-approve"
-    assert asked == (set() if commands == "ask-full" else OUTSIDE), asked
+if "shell" in posture:
+    commands = ("" if "edit" in posture else "ask-") + ("full" if "doom_loop" in posture else "approve")
+    assert posture == FILES | WORK | ({"edit"} & posture) | ({"doom_loop"} & posture), posture
+    assert asked == (set() if commands.endswith("full") else {"doom_loop"}), asked
+    assert config["websearch"] == {"provider": "exa"}
     # A review's folder also holds a copy of its own to run things in.
-    assert os.access("/workspace", os.W_OK) is reviewing
+    assert os.access(".", os.W_OK) is (reviewing or "edit" in posture)
+    shell = subprocess.run([config["shell"], "-c", "env"], capture_output=True, text=True, check=True).stdout
+    assert not [l for l in shell.splitlines() if l.startswith(("SF_PROXY", "SF_TOOLS", "OPENCODE_", "XDG_CONFIG", "XDG_DATA"))], shell
 else:
     commands = "readonly"
     assert posture in (FILES, FILES | {"edit"}, set()) and not asked, (posture, asked)
+    assert "websearch" not in config and "shell" not in config
 if isolated:
     # No edits, and without files no tools either.
     assert "question" not in allowed and "edit" not in allowed and (reviewing or not posture), posture
 assert "execute" not in allowed
-# Full access and every Ask have the egress port and a proxy: the web for the shell.
-proxies = {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
-if commands == "full" or commands.startswith("ask"):
-    assert len(proxies) == 4 and os.environ["NO_PROXY"] == "127.0.0.1,localhost", proxies
-    socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
-else:
-    assert not proxies, proxies
-    try:
-        socket.create_connection(("127.0.0.1", 4320), timeout=1).close()
-        raise AssertionError("an OpenCode run without Full access has an egress port")
-    except ConnectionRefusedError:
-        pass
+assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
 if "edit" not in allowed:
     try:
         Path("candidate/calculator.py" if reviewing else "probe" if snapshot else "calculator.py").open("a").close()
@@ -814,17 +835,20 @@ if "edit" not in allowed:
         raise AssertionError("Ask checkout is writable")
 
 init = receive("initialize")
-caps = {"fs":{"readTextFile":False,"writeTextFile":False},"terminal":False}
+if not init["params"]["clientCapabilities"]:
+    compact(init)
+caps = {"fs":{"readTextFile":False,"writeTextFile":False},"terminal":False,
+        "_meta":{"opencode/child-session-updates":True}}
 if "question" in allowed:
     caps["elicitation"] = {"form":{}}
 assert init["params"]["clientCapabilities"] == caps
 reply(init, protocolVersion=1, agentInfo={"name": "OpenCode", "version": "2.6.3"},
       agentCapabilities={"sessionCapabilities": {"resume": {}}})
 start = receive("session/new", "session/resume")
-assert start["params"]["cwd"] == "/workspace" and not start["params"]["mcpServers"]
-memo = Path("/data/fixture-session")
+assert start["params"]["cwd"] == str(Path.cwd()) and not start["params"]["mcpServers"]
+memo = DATA / "fixture-session"
 # A resumed session keeps the effort it last had.
-last = Path("/data/fixture-effort")
+last = DATA / "fixture-effort"
 effort = last.read_text() if last.exists() else "default"
 options = choices_for(model, effort)
 resumed = start["method"] == "session/resume"
@@ -833,7 +857,7 @@ if lead_names and not resumed:
 if resumed:
     session = start["params"]["sessionId"]
     assert memo.read_text() == session
-    if Path("/data/reject-resume").exists():
+    if (DATA / "reject-resume").exists():
         reject(start)
     reply(start, configOptions=options)
 else:
@@ -882,7 +906,7 @@ while True:
     message(key, "agent_thought_chunk")
     if "hold for steering" in request and "finish now" not in text:
         if "leave the token" in request:
-            Path("/data/probe-token").write_text(token)
+            (DATA / "probe-token").write_text(token)
         message("I’m checking the calculator.")
         assert receive("session/cancel")["params"]["sessionId"] == session
         reply(frame, stopReason="cancelled")
@@ -920,61 +944,51 @@ while True:
         assert not sys.stdin.readline()
         sys.exit(0)
     if "reject next resume" in request:
-        Path("/data/reject-resume").touch()
+        (DATA / "reject-resume").touch()
     perm_note = ""
     if "report the effort" in request:
         perm_note += f" Effort {effort}."
+    if "CONTEXT=" in request:
+        # What the last request read, for the chat's Compact button.
+        send(method="session/update", params={"sessionId": session, "update": {
+            "sessionUpdate": "usage_update", "used": int(request.split("CONTEXT=", 1)[1].split()[0]), "size": 200000}})
     if "PERM_POSTURE" in request:
         perm_note += f" Posture {commands}."
-    if "PERM_EGRESS" in request:
-        # Full access: the web through the egress proxy only. The server's
-        # own port is refused there and unreachable directly.
-        port = int(request.split("PERM_EGRESS", 1)[1].split()[0])
-        proxy = os.environ.get("HTTPS_PROXY", "")
-        if proxy.startswith("http://sf:") and proxy.endswith("@127.0.0.1:4320"):
-            token = proxy[len("http://sf:"):].rsplit("@", 1)[0]
-            import base64
-            with socket.create_connection(("127.0.0.1", 4320), timeout=5) as relay:
-                auth = base64.b64encode(f"sf:{token}".encode()).decode()
-                relay.sendall(f"CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
-                              f"Proxy-Authorization: Basic {auth}\r\n\r\n".encode())
-                head = relay.recv(4096).decode(errors="replace")
-            perm_note += " Egress refuses loopback." if "destination refused" in head else " Egress: " + head[:60]
-        else:
-            perm_note += " No egress."
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=2).close()
-            perm_note += " SERVER REACHED."
-        except OSError:
-            perm_note += " No direct network."
+    if "PERM_NETWORK" in request:
+        # The same network as this computer's, without a proxy.
+        port = int(request.split("PERM_NETWORK", 1)[1].split()[0])
+        socket.create_connection(("127.0.0.1", port), timeout=2).close()
+        perm_note += " Network open."
+    if "PERM_MASK" in request:
+        import fixture_permissions
+        perm_note += fixture_permissions.mask_report(request)
     if "PERM_SH " in request:
-        import subprocess
         script = request.split("PERM_SH ", 1)[1].split(" PERM_SH_END", 1)[0]
-        done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=30)
+        done = subprocess.run([config["shell"], "-c", script], capture_output=True, text=True, timeout=30)
         perm_note += " Shell " + "; ".join(done.stdout.split("\n")).strip("; ") + "."
-    if "PERM_OUTSIDE" in request:
-        # OpenCode 2.6.3 asks before a path outside the checkout; a refusal
+    if "PERM_LOOP" in request:
+        # OpenCode 2.6.3 asks before the same call a third time; a refusal
         # ends the prompt and the host's next prompt says what was refused.
         assert commands == "approve"
-        tid = "call_outside"
+        tid = "call_loop"
         send(method="session/update", params={"sessionId": session, "update": {
-            "sessionUpdate": "tool_call", "toolCallId": tid, "name": "shell", "title": "cat /etc/hostname",
-            "kind": "execute", "status": "pending", "locations": [], "rawInput": {"command": "cat /etc/hostname"}}})
+            "sessionUpdate": "tool_call", "toolCallId": tid, "name": "shell", "title": "make",
+            "kind": "execute", "status": "pending", "locations": [], "rawInput": {"command": "make"}}})
         send(id=7, method="session/request_permission", params={"sessionId": session, "toolCall": {
-            "toolCallId": tid, "name": "external_directory", "title": "/etc", "kind": "other",
-            "status": "pending", "locations": [], "rawInput": {"filepath": "/etc/hostname"}}, "options": OPTIONS})
+            "toolCallId": tid, "name": "doom_loop", "title": "shell", "kind": "other",
+            "status": "pending", "locations": [], "rawInput": {"command": "make"}}, "options": OPTIONS})
         answer = json.loads(sys.stdin.readline())
         assert answer["id"] == 7, answer
         chosen = answer["result"]["outcome"]
         assert chosen["outcome"] == "selected" and chosen["optionId"] in ("once", "reject"), answer
         if chosen["optionId"] == "once":
-            perm_note += " Read outside after approval."
+            perm_note += " Tried again after approval."
         else:
             reply(frame, stopReason="cancelled", usage={"inputTokens": 10, "outputTokens": 2, "totalTokens": 12})
             frame = receive("session/prompt")
             text = frame["params"]["prompt"][0]["text"]
-            assert text.startswith("The person did not allow this in Check in: external_directory /etc\n"), text
-            perm_note += " Finished without the outside read."
+            assert text.startswith("The person did not allow this in Check in: doom_loop shell\n"), text
+            perm_note += " Finished another way."
     if "TOOL_LEAK " in request:
         value = request.split("TOOL_LEAK ", 1)[1].split()[0]
         read = {"toolCallId": "call_env", "kind": "read", "title": ".env", "locations": []}
@@ -990,19 +1004,27 @@ while True:
         # The steps of tests/fixture_machines.py; this sandbox writes no result file.
         script = json.loads(request.split("MACHINES ", 1)[1].split(" END", 1)[0])
         lead_extra += " Machines " + json.dumps([lead_call(s["tool"], s["args"]) for s in script["steps"]])
+    if commands.startswith("ask-") and ("ASK_JOB" in request or request.startswith("Check the background job results")):
+        import fixture_jobs
+        lead_extra += fixture_jobs.ask(request, config["shell"])
+    if "CONSULT " in request:
+        import fixture_helpers
+        lead_extra += fixture_helpers.consult(request, lead_call)
     limit_seat = "REV" if reviewing else "DEV" if "edit" in allowed else "PLN"
     if f"LIMIT_{limit_seat}_OPENCODE" in prompt:
         send(id=frame["id"], error={"code": -32603, "message": "Internal error: rate limited " + key,
                                     "data": {"service": "session", "errorName": "provider.rate-limit",
                                              "status": 429, "retryAfterMs": 3600000}})
         sys.exit(0)
-    if reviewing:
+    if prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:")):
+        import fixture_helpers
+        answer = fixture_helpers.advice(prompt, resumed)
+    elif reviewing:
         import fixture_delivery
         import fixture_steps
         if "shell" in posture:
-            fixture_steps.probe(prompt, "opencode", "/data")
+            fixture_steps.probe(prompt, "opencode", str(DATA))
         if command := fixture_steps.by_shell(prompt):
-            import subprocess
             done = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
             ran = {"toolCallId": "call_shell", "kind": "execute", "title": command, "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "shell", "status": "pending", "rawInput": {}},
@@ -1012,7 +1034,7 @@ while True:
                            "rawOutput": {"output": done.stdout, "metadata": {"exit": done.returncode}}}):
                 send(method="session/update", params={"sessionId": session, "update": {**ran, **event}})
         elif "REV_BLIND" not in prompt:
-            at = "/workspace/changes.patch" if Path("changes.patch").stat().st_size else "/workspace/candidate/calculator.py"
+            at = str(Path.cwd() / ("changes.patch" if Path("changes.patch").stat().st_size else "candidate/calculator.py"))
             read = {"toolCallId": "call_read", "kind": "read", "title": "read", "locations": []}
             for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},
                           {"sessionUpdate": "tool_call_update", "status": "in_progress", "rawInput": {"filePath": at}},
@@ -1061,7 +1083,7 @@ while True:
             if "REV_BLIND" in request or "REV_LARGE_READ" in request:
                 Path("notes.txt").write_text("long fixture file\n" * 6000)
             answer = "Changed calculator.py."
-    elif "probe the sandbox network" in request:
+    elif "probe the network" in request:
         answer = probe(request)
     elif "ask for decision" in request:
         answer = "Question for you: Which currency?"

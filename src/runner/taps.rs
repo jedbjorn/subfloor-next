@@ -95,7 +95,8 @@ impl Taps {
 
     /// One OpenCode frame, a child session's included.
     pub(super) fn opencode(&mut self, frame: &Value, progress: &Progress) {
-        if frame["method"] != "session/update" {
+        if frame["method"] != "session/update" && frame["method"] != "opencode/session/child_update"
+        {
             return;
         }
         let update = &frame["params"]["update"];

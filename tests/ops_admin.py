@@ -471,7 +471,8 @@ def exercise(h, project, fresh, root):
     assert not environment(vm, other)["active"] and not environment(vm, other)["verify"]
     row = wait(cli("admin", other, reply("Continue with the project test", another), "--manage",
                    "--conversation", partial["conversation_id"]), "complete", project=other)
-    assert log()[-1]["resumed"] and partial["answer"] in log()[-1]["prompt"]
+    # The attached machine brings its tools, so the chat goes on in a new session.
+    assert not log()[-1]["resumed"] and partial["answer"] in log()[-1]["prompt"]
     assert "Attached" not in row["answer"] and "forged" not in log()[-1]["prompt"]
     assert "pairing" not in row["answer"] and "Registered" not in row["answer"]
     assert "Verification passed" in row["answer"] and state(other)["machine_id"] == vm

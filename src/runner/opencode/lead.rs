@@ -20,12 +20,13 @@
 //! call past `timeout.execution` is cancelled with `notifications/cancelled`.
 use super::super::{
     Job, Progress,
-    lead_tools::{self, Answer, LeadTools},
+    lead_tools::{self, Answer, LeadTools, Open},
 };
+use super::sandbox::PROXY;
 use crate::{
     research::{
         mcp::{self, Call, Message},
-        tool::{Pending, Reply},
+        tool::Reply,
     },
     vault::proxy::{self, ToolServer},
 };
@@ -110,13 +111,6 @@ impl ToolServer for Server {
     }
 }
 
-/// The open call: its JSON-RPC id, where the answer goes, and the answer.
-struct Open {
-    rpc: Value,
-    reply: oneshot::Sender<Value>,
-    pending: Pending,
-}
-
 /// The lead tools of one OpenCode run.
 pub(super) struct Daemon {
     tools: LeadTools,
@@ -127,7 +121,8 @@ pub(super) struct Daemon {
     calls: Option<mpsc::Receiver<Request>>,
     seen: HashSet<String>,
     messages: usize,
-    open: Option<Open>,
+    /// The open calls: JSON-RPC ID and where the answer goes.
+    open: Open<(Value, oneshot::Sender<Value>)>,
 }
 
 impl Daemon {
@@ -142,7 +137,7 @@ impl Daemon {
             calls: None,
             seen: HashSet::new(),
             messages: 0,
-            open: None,
+            open: Open::default(),
         }
     }
 
@@ -202,7 +197,7 @@ impl Daemon {
         }
         cfg["mcp"] = json!({"servers": {SERVER: {
             "type": "remote",
-            "url": format!("http://{}{}", proxy::AUTHORITY, proxy::LEAD_PATH),
+            "url": format!("{PROXY}{}", proxy::LEAD_PATH),
             "headers": {"Authorization": format!("Bearer {{env:{TOKEN_ENV}}}")},
             "codemode": false,
             "timeout": {"execution": TIMEOUT_MS},
@@ -237,7 +232,7 @@ impl Daemon {
             && servers.as_object().is_some_and(|s| s.len() == 1)
             && server["type"] == "remote"
             && server["codemode"] == false
-            && server["url"] == format!("http://{}{}", proxy::AUTHORITY, proxy::LEAD_PATH)
+            && server["url"] == format!("{PROXY}{}", proxy::LEAD_PATH)
     }
 
     /// Before the prompt: OpenCode read the tool list through this run's
@@ -265,7 +260,7 @@ impl Daemon {
     /// names one.
     pub(super) fn screen(&self, frame: &Value) -> Result<()> {
         let update = &frame["params"]["update"];
-        if frame["method"] == "session/update" && update["sessionUpdate"] == "tool_call" {
+        if update["sessionUpdate"] == "tool_call" {
             let name = update["name"].as_str().unwrap_or_default();
             ensure!(
                 !name.starts_with(&tool_name("")) || self.names.iter().any(|n| n == name),
@@ -278,43 +273,33 @@ impl Daemon {
     /// The prompt ended; OpenCode waits for no tool answer. A started
     /// research run keeps going.
     pub(super) fn abandon(&mut self) {
-        self.open = None;
+        self.open.clear();
     }
 
-    /// Answer the next call, finish the open one, or drop it when OpenCode
-    /// cancelled it. Pending forever without a server. Cancel safe: every
-    /// step after a wake is synchronous.
+    /// Answer the next call, finish an open one, or drop those OpenCode
+    /// cancelled. Pending forever without a server. Cancel safe: every step
+    /// after a wake is synchronous.
     pub(super) async fn serve(&mut self, progress: &Progress) -> Result<()> {
         let Some(calls) = &mut self.calls else {
             return std::future::pending().await;
         };
         enum Event {
-            Done(Reply),
-            Gone,
+            Done((Value, oneshot::Sender<Value>), Reply),
             Request(Option<Request>),
         }
-        let event = match &mut self.open {
-            // A cancellation or a refusal goes before the open answer.
-            Some(open) => tokio::select! {
-                biased;
-                request = calls.recv() => Event::Request(request),
-                () = open.reply.closed() => Event::Gone,
-                reply = &mut open.pending => Event::Done(reply),
-            },
-            None => Event::Request(calls.recv().await),
+        // A cancellation or a refusal goes before an open answer.
+        let event = tokio::select! {
+            biased;
+            request = calls.recv() => Event::Request(request),
+            (call, reply) = self.open.next(), if !self.open.is_empty() => Event::Done(call, reply),
         };
+        self.open.retain(|(_, reply)| !reply.is_closed());
         match event {
-            Event::Done(reply) => {
-                let open = self.open.take().expect("an open call");
-                let _ = open.reply.send(mcp::reply_result(open.rpc, &reply));
+            Event::Done((rpc, to), reply) => {
+                let _ = to.send(mcp::reply_result(rpc, &reply));
             }
-            Event::Gone => self.open = None,
             Event::Request(None) => return std::future::pending().await,
-            Event::Request(Some(Request::Cancel(id))) => {
-                if self.open.as_ref().is_some_and(|o| o.rpc == id) {
-                    self.open = None;
-                }
-            }
+            Event::Request(Some(Request::Cancel(id))) => self.open.retain(|(rpc, _)| *rpc != id),
             Event::Request(Some(Request::Call(call, reply))) => {
                 self.messages += 1;
                 ensure!(
@@ -326,21 +311,14 @@ impl Daemon {
                 // the process, so a repeated id is a replay.
                 let key = format!("rpc:{}", call.id);
                 let fresh = self.seen.insert(key.clone());
-                let busy = self.open.is_some();
                 match self
                     .tools
-                    .call(&call.name, &key, call.arguments, fresh, busy, progress)?
+                    .call(&call.name, &key, call.arguments, fresh, progress)?
                 {
                     Answer::Ready(r) => {
                         let _ = reply.send(mcp::reply_result(call.id, &r));
                     }
-                    Answer::Pending(pending) => {
-                        self.open = Some(Open {
-                            rpc: call.id,
-                            reply,
-                            pending,
-                        });
-                    }
+                    Answer::Pending(pending) => self.open.push((call.id, reply), pending),
                 }
             }
         }

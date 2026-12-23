@@ -26,14 +26,13 @@ fn app() -> App {
     }
 }
 
-fn grant(provider: &str) -> Grant {
+fn grant() -> Grant {
     Grant::new(
         &app(),
         "local",
         Uuid::from_u128(1),
         Uuid::from_u128(2),
         Some(Uuid::from_u128(3)),
-        provider,
     )
 }
 
@@ -71,99 +70,60 @@ fn job(kind: &str, provider: &str, grant: Option<Grant>) -> Job {
 }
 
 #[test]
-fn offered_to_planners_builders_admins_and_ops_never_reviewers() {
-    for role in ["PLN", "DEV", "ADM"] {
+fn every_role_researches_in_chats_and_reviewed_work() {
+    for role in ["PLN", "DEV", "REV", "ADM"] {
         for kind in ["ask", "build", "sprint"] {
-            assert!(eligible(role, kind, "codex"), "{role} {kind}");
+            assert!(eligible(role, kind), "{role} {kind}");
         }
-        for kind in ["review", "ops", "snapshot", "consultation", "research"] {
-            assert!(!eligible(role, kind, "codex"), "{role} {kind}");
+        for kind in ["ops", "snapshot", "research"] {
+            assert!(!eligible(role, kind), "{role} {kind}");
         }
     }
-    assert!(eligible("OPS", "ops", "codex"));
-    assert!(!eligible("OPS", "ask", "codex"));
-    for kind in ["ask", "build", "sprint", "review", "ops"] {
-        assert!(!eligible("REV", kind, "codex"), "REV {kind}");
-    }
-    // Claude Code leads get the same tools over SDK MCP, OpenCode leads over
-    // the key proxy's lead route; other harnesses get none.
-    for provider in ["claude", "opencode"] {
-        assert!(eligible("DEV", "build", provider) && eligible("OPS", "ops", provider));
-        assert!(!eligible("REV", "ask", provider) && !eligible("DEV", "review", provider));
-    }
-    assert!(!eligible("DEV", "build", "helper") && !eligible("OPS", "ops", "other"));
-    assert_eq!(guidance("PLN", "ask", "codex"), GUIDANCE);
-    assert_eq!(guidance("REV", "ask", "codex"), "");
-    assert_eq!(guidance("DEV", "ask", "claude"), GUIDANCE);
-    assert_eq!(guidance("REV", "ask", "claude"), "");
-    assert_eq!(guidance("DEV", "ask", "opencode"), GUIDANCE);
-    assert_eq!(guidance("REV", "ask", "opencode"), "");
+    assert!(eligible("OPS", "ops") && !eligible("OPS", "ask"));
 }
 
 #[tokio::test]
-async fn offered_only_on_the_grants_harness_in_a_tool_loop() {
-    assert!(offered(&job("build", "codex", Some(grant("codex")))).is_some());
-    assert!(offered(&job("ask", "codex", Some(grant("codex")))).is_some());
-    assert!(offered(&job("ops", "codex", Some(grant("codex")))).is_some());
-    // A delivery hands the same job to REV, PLN planning or a helper.
-    for kind in ["review", "snapshot", "consultation", "research"] {
-        assert!(
-            offered(&job(kind, "codex", Some(grant("codex")))).is_none(),
-            "{kind}"
-        );
+async fn offered_with_a_grant_in_a_tool_loop() {
+    for kind in ["ask", "build", "sprint", "review", "ops"] {
+        assert!(offered(&job(kind, "codex", Some(grant()))).is_some());
+        assert!(offered(&job(kind, "codex", None)).is_none());
     }
-    assert!(offered(&job("ask", "claude", Some(grant("claude")))).is_some());
-    assert!(offered(&job("build", "opencode", Some(grant("opencode")))).is_some());
-    assert!(offered(&job("review", "opencode", Some(grant("opencode")))).is_none());
-    assert!(offered(&job("build", "opencode", Some(grant("codex")))).is_none());
-    // Rerouted to a harness the guidance was not written for.
-    assert!(offered(&job("build", "claude", Some(grant("codex")))).is_none());
-    assert!(offered(&job("build", "codex", Some(grant("claude")))).is_none());
-    assert!(offered(&job("build", "codex", None)).is_none());
-}
-
-#[test]
-fn guidance_changes_the_session_fingerprint() {
-    // jobs::context hashes the instructions into the session scope, so a
-    // chat started before the tools existed hands off once to a fresh
-    // native session that offers them.
-    let before = "Subfloor. Role PLN. Task type ask.\n".to_owned();
-    for provider in ["codex", "claude", "opencode"] {
-        let after = format!("{before}{}", guidance("PLN", "ask", provider));
-        assert_ne!(before, after, "{provider}");
+    for kind in ["snapshot", "research"] {
+        assert!(offered(&job(kind, "codex", Some(grant()))).is_none());
     }
-    assert!(GUIDANCE.ends_with('\n') && GUIDANCE.lines().count() == 1);
     // Tool definitions carry no run data, so resumed sessions match.
     let names: Vec<_> = specs().iter().map(|s| s.name).collect();
     assert_eq!(names, [START, RESULT]);
     for spec in specs() {
         assert_eq!(spec.schema["additionalProperties"], false);
-        assert!(spec.description.len() < 300);
+        assert!(spec.description.len() < 400);
     }
-    assert_eq!(
-        specs()[0].schema["required"],
-        json!(["question"]),
-        "only the question is required"
-    );
+    assert_eq!(specs()[0].schema["required"], json!(["question", "size"]));
 }
 
 #[tokio::test]
 async fn limits_refusals_and_replays() {
-    let turn = Turn::new(&grant("codex"));
+    let turn = Turn::new(&grant());
     // Malformed calls are refused before anything starts, and a replay of
     // the same call id gets the first answer.
     let bad = turn
-        .call(START, "a", json!({"question": "q", "extra": 1}))
+        .call(
+            START,
+            "a",
+            json!({"question": "q", "size": "quick", "extra": 1}),
+        )
         .await;
     assert_eq!(bad, Reply::no(START_FIELDS));
     assert_eq!(turn.replay("a"), bad);
-    let empty = turn.call(START, "b", json!({"question": "  "})).await;
+    let empty = turn
+        .call(START, "b", json!({"question": "  ", "size": "quick"}))
+        .await;
     assert_eq!(empty.text, super::super::QUESTION);
     let long = turn
         .call(
             START,
             "c",
-            json!({"question": "q", "context": "x".repeat(4097)}),
+            json!({"question": "q", "size": "deep", "context": "x".repeat(4097)}),
         )
         .await;
     assert_eq!(long.text, super::super::CONTEXT);
@@ -171,16 +131,20 @@ async fn limits_refusals_and_replays() {
         .call(
             START,
             "d",
-            json!({"question": "q", "follow_up": "not a run"}),
+            json!({"question": "q", "size": "deep", "follow_up": "not a run"}),
         )
         .await;
     assert_eq!(parent.text, NO_PARENT);
     // An open call that is repeated is refused, not started twice.
     assert_eq!(turn.replay("never-answered"), Reply::no(DUPLICATE));
-    // Three starts per turn: the fourth is refused before the database.
+    // Ten starts per turn: the next is refused before the database.
     turn.state.lock().unwrap().starts = MAX_STARTS;
     let fourth = turn
-        .call(START, "e", json!({"question": "What is new?"}))
+        .call(
+            START,
+            "e",
+            json!({"question": "What is new?", "size": "quick"}),
+        )
         .await;
     assert_eq!(fourth, Reply::no(LIMIT));
     assert_eq!(turn.replay("e"), fourth);

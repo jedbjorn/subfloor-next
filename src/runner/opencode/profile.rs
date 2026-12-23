@@ -273,6 +273,8 @@ pub(crate) struct Launch {
     pub(super) forwarder: PathBuf,
     pub(super) socket: PathBuf,
     pub(super) home: PathBuf,
+    /// Not the server owner: a home of the chat's own.
+    pub(super) member: bool,
     /// Whose run it is: only this person's keys serve it.
     pub(super) login: String,
     project: Option<Uuid>,
@@ -298,8 +300,9 @@ impl Launch {
             .to_owned();
         let root = cfg.state.join("profiles");
         // Sessions stay in the person's own profile, never named by login.
-        let home = crate::connections::profile_path(&app.db, cfg, login)
-            .await?
+        let profile = crate::connections::profile_path(&app.db, cfg, login).await?;
+        let member = profile.is_some();
+        let home = profile
             .unwrap_or_else(|| root.join("local"))
             .join("opencode");
         std::fs::DirBuilder::new()
@@ -315,6 +318,7 @@ impl Launch {
             forwarder,
             socket,
             home,
+            member,
             login: login.to_owned(),
             project,
             timeout,

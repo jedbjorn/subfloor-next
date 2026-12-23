@@ -231,7 +231,7 @@ def exercise(h, project, fresh):
         COMMIT;""")
     assert not count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'")
     h.launch()
-    assert count("_sqlx_migrations", "version>=106") == 3
+    assert count("_sqlx_migrations", "version>=106") == sum(int(m.name[:4]) >= 106 for m in migrations.glob("*.sql"))
     assert count("project_seats", f"project_id='{solo}' AND role='PLN' AND state='open'") == 1
     for run in (going, queued):
         run = wait(run, "verified", timeout=120)

@@ -628,7 +628,7 @@ pub(super) async fn invoke(
                     "Claude Code answer exceeds 128 KiB"
                 );
                 let mut telemetry = Telemetry::default();
-                telemetry.observe_claude(&event);
+                telemetry.observe_claude(&event, None, None);
                 return Ok(Reply {
                     review_read: false,
                     answer: answer.to_owned(),

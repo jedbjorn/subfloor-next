@@ -310,13 +310,27 @@ const RULES: &[&str] = &[
     "writeOnly",
 ];
 
+/// Field names that turn a form into something other than a question.
+const PROTECTED: &[&str] = &[
+    "approval",
+    "apikey",
+    "credential",
+    "password",
+    "permission",
+    "secret",
+    "token",
+];
+
 /// Accept keys beyond those read unless the name asks for protected input
 /// or, in OpenCode's schema, the key is a value rule.
 fn extras(object: &Value, read: &[&str], schema: bool) -> bool {
     object.as_object().is_some_and(|o| {
         o.keys().all(|k| {
+            let name = k.to_lowercase().replace(['_', '-'], "");
             read.contains(&k.as_str())
-                || (questions::safe(k, 64) && !(schema && RULES.contains(&k.as_str())))
+                || (questions::safe(k, 64)
+                    && !PROTECTED.iter().any(|p| name.contains(p))
+                    && !(schema && RULES.contains(&k.as_str())))
         })
     })
 }
@@ -553,6 +567,11 @@ mod tests {
     use super::*;
 
     /// Verbatim OpenCode 2.6.3 frames from a real gpt-oss:20b question.
+    /// Shaped like a real token.
+    fn secret() -> String {
+        format!("ghp_{}", "a1B2".repeat(9))
+    }
+
     fn recorded() -> Value {
         serde_json::from_str(include_str!("fixtures/question.json")).unwrap()
     }
@@ -856,20 +875,13 @@ mod tests {
         type Change = Box<dyn Fn(&mut Value)>;
         let schema: Vec<Change> = vec![
             Box::new(|r| r["elicitation"]["params"]["mode"] = json!("url")),
-            Box::new(|r| r["elicitation"]["params"]["message"] = json!("Sign in")),
             Box::new(|r| r["elicitation"]["params"]["approval"] = json!(true)),
             Box::new(|r| {
                 props_with(r, |p| {
-                    p["q0"]["description"] = json!("What is your password?")
+                    p["q0"]["description"] = json!(format!("Use {}?", secret()))
                 })
             }),
-            Box::new(|r| props_with(r, |p| p["q0"]["title"] = json!("API token"))),
-            Box::new(|r| props_with(r, |p| p["q0"]["oneOf"][0]["const"] = json!("api_key"))),
-            Box::new(|r| {
-                props_with(r, |p| {
-                    p["q0"]["oneOf"][1]["title"] = json!("Paste a secret")
-                })
-            }),
+            Box::new(|r| props_with(r, |p| p["q0"]["title"] = json!(secret()))),
             Box::new(|r| props_with(r, |p| p["q0"]["oneOf"][1]["const"] = json!("red"))),
             Box::new(|r| props_with(r, |p| p["q0"]["oneOf"][1]["title"] = json!("RED"))),
             Box::new(|r| props_with(r, |p| p["q0"]["secret"] = json!(true))),

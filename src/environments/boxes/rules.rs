@@ -16,9 +16,10 @@ pub fn lane(login: &str) -> i16 {
     if login == crate::auth::LOCAL { 0 } else { 2 }
 }
 
-/// DEV and ADM editing runs only. REV, PLN, Ask and research never take.
+/// Every project role, in its own chat and in a sprint's DEV work. Planning,
+/// review and conclusion steps never take.
 pub fn may_take(role: &str, kind: &str) -> bool {
-    matches!(role, "DEV" | "ADM") && matches!(kind, "build" | "sprint")
+    matches!(role, "ADM" | "PLN" | "REV" | "DEV") && matches!(kind, "ask" | "build" | "sprint")
 }
 
 #[derive(Clone, Debug)]
@@ -275,13 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn only_dev_and_adm_editing_runs_take() {
-        assert!(may_take("DEV", "build") && may_take("DEV", "sprint") && may_take("ADM", "build"));
+    fn project_roles_take_and_steps_do_not() {
+        for role in ["ADM", "PLN", "REV", "DEV"] {
+            assert!(
+                ["ask", "build", "sprint"]
+                    .iter()
+                    .all(|kind| may_take(role, kind))
+            );
+        }
         for (role, kind) in [
-            ("REV", "build"),
-            ("PLN", "build"),
-            ("DEV", "ask"),
-            ("ADM", "ask"),
+            ("REV", "review"),
+            ("PLN", "review"),
             ("OPS", "build"),
             ("DEV", "research"),
         ] {

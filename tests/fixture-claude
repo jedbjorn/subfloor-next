@@ -378,20 +378,23 @@ judging = reviewing and shell
 assert not investigating or not os.access("candidate" if judging else ".", os.W_OK), "an Ask in a writable checkout"
 allow_rules = (json.loads(option("--settings")).get("permissions") or {}).get("allow", [])
 builtin_allow = [r for r in allow_rules if not r.startswith("mcp__")]
+# Beside the shell: the web and sub-agents, which answer within the turn.
+BESIDE = ["WebSearch", "WebFetch", "Agent"]
+assert (os.environ.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS") == "1") is shell
 if investigating:
-    files = "Read,Glob,Grep,Bash"
+    files = "Read,Glob,Grep,Bash,WebSearch,WebFetch,Agent"
 elif readonly:
     assert mode == ("manual" if interactive else "dontAsk")
     files = "" if snapshot else "Read,Glob,Grep"
 else:
     assert not (snapshot or reviewing)
-    files = "Read,Glob,Grep,Edit,Write" + (",Bash" if shell else "")
+    files = "Read,Glob,Grep,Edit,Write" + (",Bash,WebSearch,WebFetch,Agent" if shell else "")
 if investigating:
     assert mode in ("auto", "manual" if interactive else "dontAsk")
-    assert builtin_allow == ([] if mode == "auto" else ["Bash"]), allow_rules
+    assert builtin_allow == ([] if mode == "auto" else ["Bash"]) + BESIDE, allow_rules
 elif shell:
     assert mode in ("auto", "manual" if interactive else "dontAsk")
-    assert builtin_allow == ([] if mode == "auto" else ["Bash", "Edit", "Write"]), allow_rules
+    assert builtin_allow == ([] if mode == "auto" else ["Edit", "Write", "Bash"]) + BESIDE, allow_rules
 else:
     assert not builtin_allow, allow_rules
 assert option("--tools") == files + (",AskUserQuestion" if interactive else "")
@@ -404,7 +407,6 @@ if _config.is_dir():
 LEAD = "subfloor"
 lead_server = servers()
 assert lead_server in ({}, {LEAD: {"type": "sdk", "name": LEAD}}), lead_server
-assert not {"WebSearch", "WebFetch"} & set(option("--tools").split(","))
 assert not {"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} & set(os.environ)
 assert option("--output-format") == "stream-json"
 assert json.loads(option("--settings"))["disableAllHooks"]
@@ -417,6 +419,10 @@ first = sys.stdin.readline()
 # Lines the CLI read while it waited for one control response.
 held = []
 daemon_tools = []
+
+
+# A sub-agent works in this checkout: no cloud and no worktree of its own.
+rules = {"deny": ["Agent(isolation:remote)", "Agent(isolation:worktree)"]} if shell else {}
 
 
 def lead_ask(request):
@@ -492,15 +498,16 @@ if lead_server:
     daemon_tools = [t["name"] for t in listed]
     assert daemon_tools, "a server without tools"
     settings = json.loads(option("--settings"))
-    assert settings["permissions"] == {"allow": builtin_allow + [f"mcp__{LEAD}__{t}" for t in daemon_tools]}, settings
+    assert settings["permissions"] == {
+        "allow": builtin_allow + [f"mcp__{LEAD}__{t}" for t in daemon_tools], **rules}, settings
     print(json.dumps({"type": "control_response", "response": {"subtype": "success",
           "request_id": hello["request_id"], "response": {"commands": [], "agents": [], "models": []}}}),
           flush=True)
     first = held.pop(0) if held else sys.stdin.readline()
     first = first if isinstance(first, str) else json.dumps(first)
 else:
-    assert json.loads(option("--settings")).get("permissions") == ({"allow": builtin_allow} if builtin_allow else None)
-if json.loads(first or "{}").get("type") == "control_request":
+    assert json.loads(option("--settings")).get("permissions") == ({"allow": builtin_allow, **rules} if builtin_allow else None)
+if json.loads(first or "{}").get("request", {}).get("subtype") == "initialize":
     # Model listing, as Claude Code 2.1.353 answers it: an initialize control
     # request before any message. A signed-out profile still lists models but
     # reports tokenSource none. fixture-models.json replaces the list.
@@ -527,6 +534,14 @@ if json.loads(first or "{}").get("type") == "control_request":
         "response": {"models": listed, "account": account, "claude_code_version": "2.1.353", "pid": 1}}}), flush=True)
     assert sys.stdin.readline() == "", "listing must not send a message"
     sys.exit(0)
+if json.loads(first or "{}").get("request", {}).get("subtype") == "get_usage":
+    # What the session used before this turn, as Claude Code 2.1.357 says it.
+    assert "--resume" in args and shell
+    asked = json.loads(first)["request_id"]
+    print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": asked,
+          "response": {"session": {"model_usage": {}}}}}), flush=True)
+    first = held.pop(0) if held else sys.stdin.readline()
+    first = first if isinstance(first, str) else json.dumps(first)
 pending = [first]
 def receive_user():
     data = json.loads(pending.pop() if pending else sys.stdin.readline())
@@ -618,6 +633,7 @@ guides = not snapshot or prompt.startswith("Subfloor. Role OPS.")
 RECORDS = ["project_records", "update_project_record"]
 MACHINES = ["run_on_machine", "machine_output", "test_box"]
 DESKTOP = "windows_desktop"
+HELPER = "consult_helper"
 BROWSER = "operator_browser"
 def without_machines(names):
     """The offered tools before the machine tools. Those come last and explain
@@ -631,8 +647,10 @@ def without_machines(names):
 every_tool = daemon_tools
 # The owner's browser is the very last, in any chat of theirs.
 daemon_tools = every_tool[:-1] if every_tool[-1:] == [BROWSER] else every_tool
+mixed = daemon_tools[-1:] == [HELPER]
+daemon_tools = daemon_tools[:-1] if mixed else daemon_tools
 offered_here, daemon_tools = daemon_tools, without_machines(daemon_tools)
-assert daemon_tools == offered_here or not readonly
+assert daemon_tools == offered_here or not judging
 if "--resume" in args:
     tail = daemon_tools[1:]
     # Both records tools, or reading only in a delivery's turns.
@@ -642,17 +660,15 @@ if "--resume" in args:
             break
     assert daemon_tools[:1] == ["subfloor_docs"] and tail in ([], ["research", "research_result"]), daemon_tools
 else:
-    researching = "Use research when the user asks" in prompt
+    researching = "Start research when the person asks for it" in prompt
     records = (RECORDS if "Keep the project's records current with update_project_record" in prompt
                else RECORDS[:1] if "with project_records instead of guessing" in prompt else [])
     assert daemon_tools == (["subfloor_docs"] if guides else []) + (["research", "research_result"] if researching else []) + records, \
         (daemon_tools, prompt[:80])
 lead_names = [f"mcp__{LEAD}__{t}" for t in every_tool]
 lead_listed = [{"name": LEAD, "status": "connected", "source": "sdk"}] if daemon_tools else []
-advice = prompt.startswith("Subfloor. DEV helper.")
-assert ("--no-session-persistence" in args) is advice
-if advice:
-    assert snapshot and option("--max-turns") == "1"
+advice = prompt.startswith(("Subfloor. You advise another agent", "The agent asks on:"))
+assert ("--no-session-persistence" in args) is (snapshot and guides)
 
 request = prompt.split("Current operator request:\n")[-1]
 if (_config / "posture.log").is_file():
@@ -685,7 +701,9 @@ if "require resume" in request:
 if "require fresh" in request:
     assert not resumed
 session = str(uuid.UUID(option("--resume")) if resumed else uuid.uuid4())
-permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else option("--tools").split(",")) + lead_names,
+# Claude Code lists its Agent tool under its older name.
+permissions = dict(cwd=str(Path.cwd()), tools=([] if snapshot else [
+                       "Task" if t == "Agent" else t for t in option("--tools").split(",")]) + lead_names,
                    permissionMode="default" if mode == "manual" else mode, mcp_servers=lead_listed,
                    additional_directories=[])
 emit("system", subtype="init", user_message_uuids=[key], **permissions)
@@ -870,7 +888,7 @@ if "DOCS_TOOL" in request:
     lead_extra = " Guide: " + link
 if "DOCS_BOUNDS" in request:
     LIMITED = "Guide lookup limit reached for this turn."
-    DUPLICATE = "Duplicate or simultaneous tool request refused."
+    DUPLICATE = "Duplicate tool request refused."
     assert lead_call("subfloor_docs", {"query": "jobs"}, "toolu_docs_1")[0]
     assert lead_call("subfloor_docs", {"query": "jobs"}, "toolu_docs_1") == (False, DUPLICATE)
     assert lead_call("subfloor_docs", {"query": "jobs", "path": "/etc"}) == (False, "Pass only a short query string.")
@@ -888,6 +906,14 @@ if "MACHINES {" in request:
     sys.dont_write_bytecode = True
     import fixture_machines
     lead_extra = fixture_machines.lead(request, lead_call)
+if readonly and ("ASK_JOB" in request or request.startswith("Check the background job results")):
+    sys.dont_write_bytecode = True
+    import fixture_jobs
+    lead_extra += fixture_jobs.ask(request)
+if "CONSULT " in request:
+    sys.dont_write_bytecode = True
+    import fixture_helpers
+    lead_extra = fixture_helpers.consult(request, lead_call)
 if "report usage" in request:
     emit("rate_limit_event",rate_limit_info={"status":"allowed_warning","resetInfo":"discard-me",
          "rateLimitType":"five_hour","resetsAt":int(time.time())+3600,"utilization":.94 if "high usage" in request else .22})
@@ -934,11 +960,11 @@ if assigned:
     answer=fixture_units.deliver(prompt,assigned,readonly,resumed)
 elif readonly:
     if snapshot:
-        assert not resumed and (advice or prompt.startswith("Subfloor. Role PLN. Stream split."))
+        assert not resumed and prompt.startswith("Subfloor. Role PLN. Stream split.")
     if advice:
         sys.dont_write_bytecode = True
-        import helpers
-        answer = helpers.advice(prompt)
+        import fixture_helpers
+        answer = fixture_helpers.advice(prompt, resumed)
     elif reviewing:
         assert not resumed
         if "REV_UNCHANGED_READ" in prompt:
@@ -1027,11 +1053,15 @@ if "ROLE_MSG" in prompt:
     sys.dont_write_bytecode = True
     import fixture_messages
     answer = fixture_messages.final(prompt, request, Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
+spent = {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11, **context_usage}
 print(json.dumps({
     "type": "result", "subtype": "success", "is_error": False, "result": answer,
     "session_id": session, "num_turns": 1,
     "user_message_uuids": [key],
-    "usage": {"input_tokens": 23, "cache_read_input_tokens": 7, "output_tokens": 11, **context_usage},
-    "modelUsage": {"claude-fixture": context_window},
+    "usage": spent,
+    "modelUsage": {"claude-fixture": {
+        "inputTokens": spent["input_tokens"], "outputTokens": spent["output_tokens"],
+        "cacheReadInputTokens": spent["cache_read_input_tokens"],
+        "cacheCreationInputTokens": spent.get("cache_creation_input_tokens", 0), **context_window}},
     "effort": next((a.split("=", 1)[1] for a in args if a.startswith("--effort=")), None)
 }))

@@ -42,9 +42,6 @@ pub fn routes() -> Router<App> {
         .route("/api/machines/{machine}/test-box/snapshots", get(snapshots))
 }
 
-/// Guidance for a DEV lead whose project has a test box attached.
-pub const GUIDANCE: &str = "A test box is attached to this project: a disposable Linux machine for install and system tests. sc box take [fresh] --why \"one line\" [--for 45m] waits in a fair queue until the box is yours. sc box put copies this checkout with its uncommitted changes to ~/work there. sc box run [--timeout SECONDS] -- COMMAND ARGS runs one command as the box account, with sudo available. If a result is reported as uncertain, check the box before you repeat anything. sc box extend 30m adds time; sc box list shows each box and its mode. A snapshot box is reset when you release it. On a rolling box undo everything you create, from packages to tailscale serve routes; the host gives leftovers back to you once. Never store credentials, keys or tokens on any box. Release it with sc box release before you finish.\n";
-
 /// What a releasing agent reads when the host finds changes.
 const CLEANUP: &str = "These changes appeared on the box during your run. Remove the ones you made with sc box run, then run sc box release again. For any you believe predate you or are OS churn, say why in one line with sc box release --note. Whatever is still there after that goes to the owner for review.";
 
@@ -200,18 +197,6 @@ pub async fn looks(app: &App) -> sqlx::Result<Vec<String>> {
     )
     .fetch_all(&app.db)
     .await
-}
-
-/// Whether a project has a test box its DEV leads should hear about.
-pub async fn offered(app: &App, project: Uuid) -> bool {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM test_boxes b JOIN project_environments e ON e.machine_id=b.machine_id
-            WHERE e.project_id=$1)",
-    )
-    .bind(project)
-    .fetch_one(&app.db)
-    .await
-    .unwrap_or(false)
 }
 
 // ---------- Owner actions ----------
@@ -435,11 +420,14 @@ fn line(text: &str, limit: usize, message: &'static str) -> Api<String> {
 }
 
 impl Caller {
-    /// The run's role, kind and worktree, if it is still running.
+    /// The run's role, kind and checkout, if it is still running. An Ask
+    /// looks at the project's own.
     async fn facts(&self) -> Api<(String, String, String)> {
         let row = sqlx::query_as::<_, (String, String, bool, String)>(
-            "SELECT c.role,r.kind,r.status='running' AND NOT r.cancel_requested,r.worktree
+            "SELECT c.role,r.kind,r.status='running' AND NOT r.cancel_requested,
+                    CASE WHEN r.worktree='' THEN p.path ELSE r.worktree END
              FROM runs r JOIN conversations c ON c.id=r.conversation_id
+             JOIN projects p ON p.id=c.project_id
              JOIN members m ON m.project_id=c.project_id AND m.login=c.owner_login
              WHERE r.id=$1 AND c.id=$2 AND c.project_id=$3 AND c.owner_login=$4",
         )
@@ -906,9 +894,6 @@ impl Caller {
     }
 
     async fn put(&self, worktree: &str) -> Api<Value> {
-        if worktree.is_empty() {
-            return Err(conflict("This run has no checkout to send."));
-        }
         let (machine, target, _) = self.holding().await?;
         let put = transport::put(&target, std::path::Path::new(worktree), self.project)
             .await
@@ -991,7 +976,7 @@ impl Caller {
 }
 
 fn denied_box() -> crate::ApiError {
-    conflict("Only DEV and ADM build runs may take test boxes.")
+    conflict("This step does not take test boxes.")
 }
 
 /// Refusal messages are stored as the fixed sentences the host wrote; map

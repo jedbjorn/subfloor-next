@@ -136,7 +136,7 @@ Checks M20 D20 U13
 1. In **Chats → DEV → New chat → Ask**, try “Where does this project calculate the total?” Ask runs commands to find out and never edits files. For test suggestions, choose **ADM → New chat → Suggest checks**.
 2. For a quick change, select **DEV → Build**. Sending the request starts one DEV turn and any saved check. The first edit uses a separate worktree from committed HEAD. Follow-ups keep that worktree. Uncommitted edits stay in the source checkout.
 3. To add a reviewer in Solo or Team, choose **Review & Live drive → Independent review with REV** before sending. Confirm the saved check and REV model. Optionally add [Live drive](#set-up-live-drive). Choose **Apply options**.
-4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. A supported Codex lead can use up to five native helpers at once, one level deep. Claude Code uses restricted file tools. Open **Review changes** to inspect the result.
+4. Send the message. It appears under **Sprints → Builds** as a numbered quick fix. Every harness can use its own sub-agents. Open **Review changes** to inspect the result.
 
 Checks W01 W02 W03 W15 W17
 
@@ -176,11 +176,11 @@ Checks W23 V22 V16 W17 Q06
 ![Ready to send](preview/delivery-quality-phone.png)
 ![Sprint settings](preview/delivery-sprint.png)
 
-## Let DEV consult another model
+## Let an agent consult another model
 
-1. Save DEV choices in **Settings → Model presets**. Start a Codex **Build**. The usual mode lets Codex run up to five native helpers at once. For advice from other models, open **Mixed helpers**. If the lead has a fallback, use **Choose lead model → Apply to chat** to pin Codex first.
-2. Select the saved workloads DEV can choose from. Check their providers, efforts and fallback rules. Choose **Allow for this Build**. This option starts a fresh lead session with the clean chat history. Review your request and send it.
-3. DEV can consult helpers one at a time across development and repairs. A request waits while the computer is short of memory or busy. Each uses only the brief and excerpt DEV supplies. DEV integrates the result and the usual verification still applies.
+1. Save DEV choices in **Settings → Model presets**. Open a Build or an Ask with any role and any model, then open **Mixed helpers**.
+2. Select the saved presets the agent can ask. Check their providers, efforts and fallback rules. Choose **Allow for this Build** (or **Ask**). Review your request and send it.
+3. The agent asks a helper a question. The helper reads the project itself, changes nothing and answers briefly; the agent can ask it on. Several can work at once, across development and repairs. The agent integrates the advice and the usual verification still applies.
 4. Open **Mixed helpers** in chat or Review to see the calls, status and reported input and output tokens. **Status** shows the selected result in Review or the latest turn in chat. An unknown count can still represent paid usage.
 
 Checks W03 M16 M05 M06 W07
@@ -616,7 +616,7 @@ Checks M12 M13 R06
 1. The Linux operator installs the standalone OpenCode executable on the server, where the host finds it like Codex and Claude Code, then adds an AI provider key with its model IDs in **Global settings → Vault**. Use the instructions in the release’s `docs/models.md`. The key stays in the vault; OpenCode gets only a run token.
 2. Open **Settings → Connections → Refresh**. When OpenCode shows **Configured**, the server can read your settings. This step sends no model request.
 3. In **Settings → Model presets**, edit a role for the selected project and workload. Choose **OpenCode**, one of your models and **Save preset**. You can also switch the lead from a chat.
-4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. OpenCode has no quota reading or background job wake, and a saved OpenCode preset has no fallback. A running or paused sprint can also move a seat to OpenCode with **Switch model** or **Continue…**.
+4. Ask a read-only question or start a DEV Build. You can steer the lead and resume a compatible session. OpenCode has no quota reading, and a saved OpenCode preset has no fallback. A running or paused sprint can also move a seat to OpenCode with **Switch model** or **Continue…**.
 
 Checks M02 M06 M07 M14 W07
 
@@ -628,8 +628,8 @@ Checks M02 M06 M07 M14 W07
 
 ## Run a background job
 
-1. In a Codex Build or sprint, ask DEV to start a long test using `sc job` and report its ID. It runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
-2. For an unreviewed Codex assignment, select **Wake DEV when jobs finish** before sending to authorize one extra model turn. Independent review excludes that wake. Newer work, cancellation, lost jobs or changed environment settings can prevent it.
+1. In any Ask, Build or sprint, ask the agent to start a long test using `sc job` and report its ID. It runs locally on a snapshot of the candidate. A job started separately by the operator uses the source repository’s committed HEAD.
+2. For an Ask or an unreviewed Build, select **Wake DEV when jobs finish** before sending to authorize one extra model turn. Independent review excludes that wake. Newer work, cancellation, lost jobs or changed environment settings can prevent it.
 3. Open **Chats → Jobs** and choose a job to inspect the log. On a phone, use **Background jobs** in the inbox. **Stop job → Confirm stop** cancels the command. The last 32 KiB of output stays for 24 hours.
 4. A passing job shows that its snapshot command succeeded. Check **Review changes** for the separate verification result on the assigned dev environment.
 

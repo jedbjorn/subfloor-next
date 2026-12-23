@@ -92,10 +92,9 @@ impl Grant {
 /// Every kind of turn a person talks to, so a chat's native session keeps
 /// its tools.
 pub(crate) fn offered(job: &Job) -> Option<&Grant> {
-    job.browser.as_ref().filter(|_| {
-        matches!(job.provider.as_str(), "codex" | "claude" | "opencode")
-            && matches!(job.kind.as_str(), "ask" | "build" | "sprint")
-    })
+    job.browser
+        .as_ref()
+        .filter(|_| matches!(job.kind.as_str(), "ask" | "build" | "sprint"))
 }
 
 pub(crate) fn schema() -> Value {
@@ -121,7 +120,8 @@ struct Args {
 #[derive(Default)]
 struct State {
     answers: HashMap<String, Reply>,
-    relay: Option<Relay>,
+    /// One browser: calls take turns.
+    relay: Arc<tokio::sync::Mutex<Option<Relay>>>,
 }
 
 pub(crate) struct Turn {
@@ -167,8 +167,9 @@ async fn answer(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
         return said(false, FIELDS);
     };
     // Out of the turn's state while in use: a dropped call closes it.
-    let open = state.lock().unwrap().relay.take();
-    let mut relay = match open {
+    let place = state.lock().unwrap().relay.clone();
+    let mut place = place.lock().await;
+    let mut relay = match place.take() {
         Some(relay) => relay,
         None => match tokio::time::timeout(START, start(&grant.program)).await {
             Ok(Ok(relay)) => relay,
@@ -197,7 +198,7 @@ async fn answer(grant: &Grant, state: &Mutex<State>, args: Value) -> Reply {
             );
         }
     };
-    state.lock().unwrap().relay = Some(relay);
+    *place = Some(relay);
     if tool.is_empty() {
         return said(true, relay::manual(&value));
     }

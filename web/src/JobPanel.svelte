@@ -126,7 +126,7 @@
           }}>{current.expired ? 'Output expired.' : current.log || (active(current.state) ? 'Waiting for output…' : 'No output recorded.')}</pre>
         </div>
         {#if current.source_run}
-          <small class="dim">{current.follow_up_status ? 'DEV follow-up · ' + current.follow_up_status : wakeLabel[current.wake]}</small>
+          <small class="dim">{current.follow_up_status ? 'Follow-up · ' + current.follow_up_status : wakeLabel[current.wake]}</small>
         {/if}
         {#if active(current.state)}
           <div class="actions">

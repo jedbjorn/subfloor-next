@@ -177,7 +177,6 @@ def check(h, project, fresh):
     # The levels are OpenCode's own, for each model.
     assert request("models/available")["opencode"]["efforts"] == {MODEL: ["low", "medium", "high"], SECOND: []}
     assert request("models/available", remote=h.USER)["opencode"].get("efforts", {}) == {}
-    reject(kind="build", wake_on_jobs=True)
     reject(kind="build", reviewer={**DEV, "model": "demo/unknown"})
     reject(kind="sprint", reviewer=CODEX, planner={**DEV, "model": "demo/unknown"})
     request(presets, {**preset, "fallback": CODEX}, status=400)
@@ -228,6 +227,31 @@ def check(h, project, fresh):
     assert other["effort"] is None
     request(presets, preset)
     print("✓ Efforts from OpenCode's own list per model, kept on resume, reset, refused by name", flush=True)
+
+    # OpenCode asks another model, itself included, from an Ask of any role.
+    quick = {"workload": "quick", "expected": {"provider": "opencode", "model": MODEL, "effort": None},
+             "expected_fallback": None}
+    turn = wait(launch("CONSULT quick", role="PLN", request_id=str(uuid.uuid4()), mixed_helpers=[quick]), "complete")
+    assert "Consulted twice." in turn["answer"], turn["answer"]
+    calls = turn["mixed_helpers"]["calls"]
+    assert [(c["provider"], c["model"], c["status"]) for c in calls] == [("opencode", MODEL, "complete")] * 2, calls
+    assert all(c["input_tokens"] and c["output_tokens"] for c in calls), calls
+    print("✓ An OpenCode lead consulted an OpenCode helper in the same read-only checkout and asked it on", flush=True)
+
+    # Compact works as on the other harnesses, and the chat goes on in its session.
+    full = wait(launch("CONTEXT=150000 "), "complete")
+    chat = "conversations/" + full["conversation_id"]
+    assert request(chat + "/context")["compact"]["available"]
+    request(chat + "/compact", {})
+    until = time.monotonic() + 30
+    while (row := sql(f"""SELECT status||' '||tokens_before||' '||input_tokens||' '||output_tokens FROM chat_compactions
+                          WHERE conversation_id='{full["conversation_id"]}' AND status NOT IN ('queued','running')""")) == "":
+        assert time.monotonic() < until
+        time.sleep(.2)
+    assert row.startswith("done 150000 "), row
+    after = wait(launch("require resume.", conversation_id=full["conversation_id"]), "complete")
+    assert after["context_stats"]["regrounded"], after["context_stats"]
+    print("✓ Compact on an OpenCode chat: receipt, usage and the same session after", row, flush=True)
 
     # A preset change cannot retarget an existing turn, including across restart.
     sid = session(first)
@@ -395,9 +419,8 @@ def check(h, project, fresh):
     assert [r["provider"] for r in request("models")["recent"][:4]] == ["claude", "codex", "opencode", "claude"]
     print("✓ Verified private Build, independent REV, DEV repair, Live drive and single-unit Team sprint", flush=True)
 
-    # The network probe: no route to the host or the internet from the
-    # sandbox; the forwarder reaches only the key proxy, which swaps the run
-    # token for the vault key, streams the answer and forgets the token after
+    # A turn has this computer's network, as on the other harnesses. The
+    # forwarder reaches only the key proxy, which swaps the run token for the vault key, streams the answer and forgets the token after
     # the run. A rotated key applies to the next request without a restart.
     upstream = Upstream()
     try:
@@ -406,9 +429,9 @@ def check(h, project, fresh):
         probe = {**DEV, "model": "probe/net"}
         tokens = []
         for expected in (PROBE_KEY, PROBE_ROTATED):
-            done = wait(launch(f"probe the sandbox network {h.port} now", selection=probe), "complete")
+            done = wait(launch(f"probe the network {h.port} now", selection=probe), "complete")
             words = done["answer"].split()
-            assert words[:5] == ["network", "closed/closed/closed", "proxy", "200", "True"], done["answer"]
+            assert words[:5] == ["network", "open", "proxy", "200", "True"], done["answer"]
             assert int(words[5]) >= 2, "the answer did not stream through the forwarder"
             seen = upstream.seen[-1]
             assert seen["path"] == "/v1/chat/completions"
@@ -429,7 +452,7 @@ def check(h, project, fresh):
         assert len(upstream.seen) == 2
     finally:
         upstream.close()
-    print("✓ No network in the sandbox, run token swapped for the vault key, streamed, revoked after the run, rotation without restart", flush=True)
+    print("✓ The network is open, run token swapped for the vault key, streamed, revoked after the run, rotation without restart", flush=True)
 
     # Members use their own vault keys (member_keys.py), never the owner's.
     # Their own pre-vault account.json is never read, imported or deleted.

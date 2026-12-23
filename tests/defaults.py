@@ -201,9 +201,10 @@ def exercise(h, project, fresh):
     cli_args = ["build", pid, "MIXED-CALL", "--workload", "quick", "--request-id", key()]
     turn = cli(*cli_args)
     assert api(runs, seen) == {k: first[k] for k in ("id", "conversation_id")}
+    # A lead with a fallback can have helpers too.
     guarded = model("DEV", route("quick", "new-dev", fallback=alternate))
-    api(runs, build(selection=guarded, mixed_helpers=[current]), status=400)
-    assert b"fallback" in reject_cli("build", pid, "Incompatible", "--workload", "quick")
+    backed = wait(api(runs, build(selection=guarded, mixed_helpers=[current], prompt="MIXED-CALL")), "verified")
+    assert len(backed["mixed_helpers"]["calls"]) == 1 and backed["lead_policy"]["fallback"] == alternate, backed
     auto = wait(turn, "verified")
     assert auto["mixed_helpers"]["choices"] == [current]
     assert [c["model"] for c in auto["mixed_helpers"]["calls"]] == ["advice-two"]

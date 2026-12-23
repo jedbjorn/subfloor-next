@@ -1,12 +1,13 @@
 <script lang="ts">
   import { Checkbox } from './lib/ui'
 
-  let { checked = $bindable(), disabled = false, compact = false }: { checked: boolean; disabled?: boolean; compact?: boolean } = $props()
+  let { checked = $bindable(), role = 'DEV', disabled = false, compact = false }:
+    { checked: boolean; role?: string; disabled?: boolean; compact?: boolean } = $props()
 </script>
 
-<Checkbox bind:checked {disabled} aria-label="Wake DEV when jobs finish" title="Request one DEV follow-up after all jobs finish."
+<Checkbox bind:checked {disabled} aria-label="Wake {role} when jobs finish" title="Request one {role} follow-up after all jobs finish."
   class={['job-wake', { compact }]}>
-  <span>Wake DEV when jobs finish</span>
+  <span>Wake {role} when jobs finish</span>
   {#if compact}<span>Job wake</span>{/if}
 </Checkbox>
 

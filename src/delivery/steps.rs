@@ -363,17 +363,17 @@ impl Sprint<'_> {
             self.plan.paused = None;
         }
         let kind = job.kind.clone();
+        if !matches!(next, Next::Develop | Next::Unit(_) | Next::Repair(_)) {
+            job.background = None;
+        }
         match next {
             Next::Plan => {
                 job.inbox = None;
-                job.background = None;
                 job.session = None;
-                job.lead_research = None;
                 job.mixed = None;
                 self.plan_step(job, context.post_plan.as_ref(), stop).await
             }
             Next::Assess => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 let initial = self.prepared_pr(job).await?;
@@ -394,7 +394,6 @@ impl Sprint<'_> {
                 self.candidate_ready(job, candidate, reason, 0).await
             }
             Next::Unit(id) => {
-                job.background = None;
                 let Some(done) = self.develop_unit(job, *id, context, stop).await? else {
                     return Ok(());
                 };
@@ -402,19 +401,16 @@ impl Sprint<'_> {
                 self.candidate_ready(job, candidate, reason, 0).await
             }
             Next::Check(attempt) => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 self.check_step(job, *attempt, stop).await
             }
             Next::Review(attempt) => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 self.review_step(job, *attempt, stop).await
             }
             Next::Repair(attempt) => {
-                job.background = None;
                 job.session = None;
                 let saved = self.saved_candidate(*attempt).await?;
                 let repaired = self.repair(job, &kind, &saved, *attempt, stop).await?;
@@ -423,13 +419,11 @@ impl Sprint<'_> {
                     .await
             }
             Next::Sync => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 self.sync_step(job).await
             }
             Next::Conclude => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 if self.plan.parallel {
@@ -444,13 +438,11 @@ impl Sprint<'_> {
                 self.conclude(job, &saved, stop).await
             }
             Next::Liberties => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 self.liberty_step(job, stop).await
             }
             Next::Settle => {
-                job.background = None;
                 job.session = None;
                 job.inbox = None;
                 self.settle_step(job).await
@@ -906,20 +898,11 @@ impl Sprint<'_> {
             select(self, job, &kind, lead.clone()).await?;
             // Another provider cannot resume this session: start it fresh
             // from the conversation, as a work unit would.
-            let research = crate::research::tool::offered(job).is_some();
             if job.session.take().is_some() {
-                let handoff = handoff.context("Missing DEV handoff for a model switch")?;
-                job.prompt = units::fresh_startup(handoff, research);
-            } else if !research {
-                // The prompt was written for the first lead. Promise research
-                // only where this one has the tools.
-                job.prompt = job.prompt.replacen(crate::research::GUIDANCE, "", 1);
+                job.prompt = handoff
+                    .context("Missing DEV handoff for a model switch")?
+                    .to_owned();
             }
-            job.prompt = self.guidance.rewrite(
-                std::mem::take(&mut job.prompt),
-                &self.written_for,
-                &job.provider,
-            );
             sqlx::query(
                 "UPDATE runs SET provider=$2,model=$3,effort=$4,route_reason=$5 WHERE id=$1",
             )

@@ -2,7 +2,11 @@
 //! database, so a restart picks up exactly where the server stopped.
 use super::status::LATEST;
 use super::*;
-use crate::{App, runner::context, vault::detect};
+use crate::{
+    App,
+    runner::{context, opencode},
+    vault::detect,
+};
 use anyhow::{Context, Result};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -15,7 +19,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(600);
 /// a resumable session of a harness the host can ask, nothing queued or
 /// running in the chat, and its reading taken on that same model.
 const READY: &str = "FROM chat_context x JOIN conversations c ON c.id=x.conversation_id";
-const READY_WHERE: &str = "r.resumable AND c.role<>'OPS' AND r.provider IN ('claude','codex')
+const READY_WHERE: &str = "r.resumable AND c.role<>'OPS' AND r.provider IN ('claude','codex','opencode')
     AND x.provider=r.provider AND x.model=coalesce(r.model,'')
     AND NOT EXISTS(SELECT FROM runs a WHERE a.conversation_id=c.id AND a.status IN ('queued','running'))";
 
@@ -46,7 +50,7 @@ pub(crate) async fn sweep(app: &App) -> sqlx::Result<bool> {
         sqlx::query(&format!(
             "INSERT INTO chat_compactions(conversation_id,cause,provider,model,run_id,tokens_before,activity_at)
              SELECT c.id,'idle',r.provider,r.model,r.id,x.context_tokens,x.model_activity_at {READY} {LATEST}
-             WHERE {READY_WHERE} AND x.context_tokens >= $1
+             WHERE {READY_WHERE} AND r.provider IN ('claude','codex') AND x.context_tokens >= $1
                AND x.model_activity_at <= now() - make_interval(mins => CASE r.provider WHEN 'claude' THEN $2 ELSE $3 END)
                AND x.model_activity_at > now() - make_interval(mins => CASE r.provider WHEN 'claude' THEN $4 ELSE $5 END)
              ON CONFLICT DO NOTHING"
@@ -140,6 +144,7 @@ pub(super) async fn request(
 #[derive(sqlx::FromRow)]
 struct Job {
     conversation_id: Uuid,
+    project_id: Option<Uuid>,
     owner_login: String,
     cause: String,
     provider: String,
@@ -247,7 +252,7 @@ async fn settle(app: &App, id: Uuid, status: &str, detail: &str) -> sqlx::Result
 
 async fn attempt(app: &App, id: Uuid) -> Result<()> {
     let job = sqlx::query_as::<_, Job>(&format!(
-        "SELECT k.conversation_id,c.owner_login,k.cause,k.provider,
+        "SELECT k.conversation_id,c.project_id,c.owner_login,k.cause,k.provider,
             x.model_activity_at IS NOT DISTINCT FROM k.activity_at AS activity_at_current,
             coalesce(x.model_activity_at > now() - make_interval(mins => $2::int * (k.provider='claude')::int
                 + $3::int * (k.provider='codex')::int),false) AS inside_cache,
@@ -302,7 +307,15 @@ async fn attempt(app: &App, id: Uuid) -> Result<()> {
             .context("Project directory unavailable")?
     };
     let profile = crate::connections::profile(app, &job.owner_login).await?;
+    let model = job.latest_model.as_deref();
+    let opencode = if job.provider == "opencode" {
+        let (login, project) = (&job.owner_login, job.project_id);
+        Some(opencode::Launch::new(app, login, project, model, TIME_LIMIT).await?)
+    } else {
+        None
+    };
     let spec = context::Compaction {
+        opencode,
         executable: if job.provider == "codex" {
             app.cfg.codex.clone()
         } else {

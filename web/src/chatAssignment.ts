@@ -1,5 +1,5 @@
 import { models } from './models.svelte'
-import { helperChoices, matchesGrant } from './mixed'
+import { helperChoices, stillSaved } from './mixed'
 import { needsSetup } from './deliveryDefaults'
 import { starterCard } from './starters'
 import { workspace as ws, type Assignment, type Draft } from './workspace.svelte'
@@ -24,19 +24,15 @@ export function chatAssignment(draft: Draft) {
   const saved = build && draft.helpers === undefined && expected?.helpers.length ? expected.helpers : []
   const eligible = saved.length ? helperChoices() : []
   const choices = saved.flatMap(slot => eligible.filter(option => option.workload === slot))
-  const mixed = !build ? undefined : draft.helpers === undefined
-    ? saved.length ? { lead: selection.expected, choices } : undefined : draft.helpers ?? undefined
-  const incompatible = !!mixed && (selection.expected.provider !== 'codex' ||
-    !!selection.expected_fallback && !selection.expected_fallback.standard)
-  const helpersChanged = !!mixed && (incompatible || choices.length !== saved.length ||
-    !!draft.helpers && !matchesGrant(draft.helpers, selection.expected))
+  const mixed = draft.helpers === undefined ? saved.length ? choices : undefined : draft.helpers ?? undefined
+  const helpersChanged = !!mixed && (choices.length !== saved.length || !!draft.helpers && !stillSaved(draft.helpers))
   const custom = build && (draft.review !== undefined || draft.helpers !== undefined || draft.wake)
   const fields: Omit<Assignment, 'prompt'> = {
     kind: draft.kind, role: ws.role, conversation_id: ws.thread?.id ?? null,
     feature_id: !ws.thread ? ws.route.context : undefined,
     starter: !ws.thread && !build && card?.opening ? card.key : undefined,
-    selection, wake_on_jobs: build && !review && !mixed && selection.expected.provider === 'codex' && draft.wake,
-    mixed_helpers: mixed?.choices, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
+    selection, wake_on_jobs: !review && draft.wake,
+    mixed_helpers: mixed, reviewer: review?.reviewer, live_drive: review?.live_drive, repairs: review?.repairs,
     yolo: review && 'yolo' in review && review.yolo ? true : undefined,
     expected_environment_revision: build ? project.environment_revision : undefined,
     expected_plan_revision: build && linked ? project.plan_revision : undefined,

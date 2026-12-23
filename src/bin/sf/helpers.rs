@@ -1,13 +1,14 @@
-//! Interactive, per-Build confirmation. A changed preset is rejected at POST.
+//! Interactive confirmation of the models one turn may ask for advice. A
+//! changed preset is rejected at POST.
 use super::{Client, Kind, Result, Uuid, Value, json, request};
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use std::io::{IsTerminal, Write};
 
 fn label(value: &Value) -> String {
-    let provider = if value["provider"] == "codex" {
-        "Codex"
-    } else {
-        "Claude Code"
+    let provider = match value["provider"].as_str() {
+        Some("codex") => "Codex",
+        Some("opencode") => "OpenCode",
+        _ => "Claude Code",
     };
     let model = value["model"].as_str().unwrap_or("CLI default");
     let effort = value["effort"].as_str().unwrap_or("default");
@@ -19,16 +20,16 @@ pub(super) async fn confirm(
     base: &str,
     project: Uuid,
     kind: Kind,
-    selection: &mut Value,
     workloads: &[String],
 ) -> Result<Value> {
     if workloads.is_empty() {
         return Ok(Value::Null);
     }
-    ensure!(
-        matches!(kind, Kind::Build) && selection["provider"] == "codex",
-        "Use --consult on a Build with --provider codex, --model and --effort."
-    );
+    let turn = match kind {
+        Kind::Ask => "Ask",
+        Kind::Build => "Build",
+        Kind::Sprint => bail!("Use --consult on an Ask or a Build."),
+    };
     ensure!(
         workloads.len() <= 3
             && workloads
@@ -63,22 +64,13 @@ pub(super) async fn confirm(
         }
         lead
     };
-    selection["expected"] = resolve(selection);
-    eprintln!(
-        "Mixed helpers for this Build
-  Lead  {}",
-        label(&selection["expected"])
-    );
+    eprintln!("Mixed helpers for this {turn}");
     let mut choices = Vec::new();
     for workload in workloads {
         let saved = presets
             .iter()
             .find(|p| p["role"] == "DEV" && p["workload"] == *workload)
             .with_context(|| format!("Save a DEV {workload} preset first."))?;
-        ensure!(
-            matches!(saved["provider"].as_str(), Some("codex" | "claude")),
-            "Choose Codex or Claude Code helper presets."
-        );
         let primary = resolve(saved);
         let mut fallback = Value::Null;
         eprintln!("  {workload}  {}", label(&primary));
@@ -94,22 +86,11 @@ pub(super) async fn confirm(
         }
         choices.push(json!({"workload":workload,"expected":primary,"expected_fallback":fallback}));
     }
-    eprintln!(
-        "A fresh Codex session replaces native delegation. DEV sends each helper a brief and snippet. Helpers have no tools."
-    );
-    eprintln!(
-        "Consultations run one at a time and wait while the computer is busy. Each can run for 45 seconds."
-    );
-    eprintln!(
-        "Further calls stop at 500,000 reported helper tokens. In-flight usage may exceed that limit."
-    );
-    eprintln!(
-        "At the usage reserve a helper needs an eligible fallback. Unknown primary usage proceeds."
-    );
-    eprint!("Type yes to authorize these choices for this Build only > ");
+    eprintln!("They read the project and change nothing. Calls may be charged.");
+    eprint!("Type yes to allow them for this {turn} > ");
     std::io::stderr().flush()?;
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
-    ensure!(answer.trim() == "yes", "Build cancelled.");
+    ensure!(answer.trim() == "yes", "Cancelled.");
     Ok(Value::Array(choices))
 }

@@ -449,7 +449,7 @@ impl Sprint<'_> {
         job.prompt = format!(
             r#"Subfloor. Role REV. Liberty check.
 {bounds}
-{records}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one confirmed when the final change shows it, or not_found, with a short note. Then list anything material in the change that goes beyond the request and was not declared, with where it is. Routine implementation detail, tests and formatting do not count. One pass is enough.
+{records}{research}The team delivered this work without stopping to ask and declared the liberties it took: choices beyond the request. Mark each one confirmed when the final change shows it, or not_found, with a short note. Then list anything material in the change that goes beyond the request and was not declared, with where it is. Routine implementation detail, tests and formatting do not count. One pass is enough.
 Request: {request}
 Declared liberties: {claimed}
 Final change from base {base} (complete in changes.patch, code in candidate/):
@@ -463,6 +463,7 @@ Return one JSON object within 8 KiB:
             } else {
                 ""
             },
+            research = crate::research::GUIDANCE,
             request = json!(self.request.chars().take(4096).collect::<String>()),
             claimed = json!(claimed),
             base = candidate.base,
