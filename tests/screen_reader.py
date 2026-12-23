@@ -5,6 +5,7 @@ AT-SPI, so a test can look up a control's place and use the real mouse there.
 Only the suite's private session bus is used: no launcher, no user service.
 """
 import atexit
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,10 @@ class ScreenReader:
         command = re.search(r"^Exec=(\S+)", SERVICE.read_text(), re.M)[1]
         registry = subprocess.Popen([command], stdout=subprocess.DEVNULL)
         atexit.register(registry.terminate)
+        # A client that gets a key while its last reader leaves crashes in GTK,
+        # so one reader stays as long as the test does.
+        stays = subprocess.Popen([sys.executable, "-B", __file__, "--stay"])
+        atexit.register(stays.terminate)
 
     def look(self, name="", role="", window="Subfloor"):
         """The [role, name] of all this window shows, in reading order, and a box for each match."""
@@ -80,5 +85,22 @@ def look(window, name, role):
     print(json.dumps([shown, boxes]))
 
 
+def stay():
+    """Read every program that comes, and never leave."""
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi, GLib
+    Atspi.set_timeout(2000, 5000)
+    while True:
+        # A program that starts or ends meanwhile is read at the next turn.
+        with contextlib.suppress(GLib.Error):
+            desktop = Atspi.get_desktop(0)
+            desktop.clear_cache()
+            for i in range(desktop.get_child_count()):
+                if app := desktop.get_child_at_index(i):
+                    app.get_child_count()
+        time.sleep(.1)
+
+
 if __name__ == "__main__":
-    look(*sys.argv[1:])
+    stay() if sys.argv[1:] == ["--stay"] else look(*sys.argv[1:])
