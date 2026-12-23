@@ -139,7 +139,7 @@ An explicit chat override bypasses reserve routing for that selection. A blocked
 
 For a cross-provider switch, open [Choose a lead](#choose-a-lead), pick the model for the next turn and apply it to the chat. The running agent keeps any new steering. If you want a second opinion while DEV keeps control, use [Mixed helpers](#consult-other-models-during-a-build).
 
-[DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose Codex or Claude Code for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
+[DevOps](admin.md#give-devops-a-server-goal) is a separate server conversation. Choose any model you can use for the chat. The optional **Also use for new DevOps chats** setting applies on the next send. The host gives the agent a short replay of recent conversation and the available machine inventory. Project presets and project history stay separate.
 
 Open **Settings → General → Chat history** from the selected chat to inspect its last dispatch. The same panel is in **Global settings** under the Subfloor logo. Compatible native sessions resume with the next request and relevant new context such as decision updates. The panel shows whether the CLI reported native compaction and cached input tokens. See [Compact a long chat](#compact-a-long-chat). A cache hit depends on the provider.
 

@@ -88,7 +88,7 @@ type Run = {
 | POST `/projects/{id}` | Project admin. `{name,mode,verify,environment_revision?,dev?}`. The environment editor handles registered targets. Returns updated project. |
 | POST `/preferences` | Partial `Preferences` changes for the authenticated operator. Omitted values remain saved. Renderer options and app theme are independent. An older client's `history_kib` is ignored: the history budget is a fixed 256 KiB. |
 | GET `/conversations/{id}/context` | Chat owner. The status line: `last_message_at`, `context_tokens`, `cached_tokens`, `cache_write_tokens`, `context_window`, `limit`, `burn`, `model_activity_at`, `cache_minutes`, `idle_minutes`, `large`, `floor`, `compact:{supported,available,busy,pending}`, the latest 50 `compactions` and `server_time`. Sizes from another model before a switch read as null. |
-| POST `/conversations/{id}/compact` | Chat owner. `{}` queues a manual compaction of the chat's saved Claude Code or Codex session. 409 while a turn runs, while one is queued, with no saved session or under 100k tokens. |
+| POST `/conversations/{id}/compact` | Chat owner. `{}` queues a manual compaction of the chat's saved session. 409 while a turn runs, while one is queued, with no saved session or under 100k tokens. |
 | GET `/projects/{id}/members` | Admin roster including invitations and current members. |
 | POST `/projects/{id}/members` | Admin only `{login,role:'admin'|'user'|'remove'}`. Creates an invitation or changes/revokes membership. |
 | GET `/projects/{id}/team` | `{mode,seats}` for a member. |

@@ -77,7 +77,7 @@ An escalation or a request wakes the receiver's chat right away, behind your own
 
 A missing device, application login, required package or unverified host key needs a person. Creating a VM, installing system packages, billing, rotating a key, changing a member's access and anything tagged production stay outside agent authority.
 
-The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent uses Codex or Claude Code and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. A repository read is a fixed Git query for branch, change counts and recent commit subjects. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.
+The DevOps model button changes the current conversation. Choose **Also use for new DevOps chats** to save that model on the next send. The agent runs on any connected provider and can look up the product guides. It has no shell and opens no files itself: it picks typed operations and the host runs them. A repository read is a fixed Git query for branch, change counts and recent commit subjects. Folders must sit in the server account's home, outside hidden folders, Subfloor's state and credential stores. The host checks every operation against current authority and writes its receipt. Send a correction as a follow-up after the current turn.
 
 The terminal can start and continue the same private conversations. Use the ID of the specific OPS chat when continuing.
 

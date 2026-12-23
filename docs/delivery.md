@@ -430,7 +430,7 @@ Use this when the bot already opened a pull request. The server checks the propo
 
 1. Choose the **Local** Linux dev target. Use a clean checkout with its own standard Git directory and SHA-1 object format at the PR’s base commit. Save a check that works with the tools available in the isolated runner. For **Fixes + Live drive**, save a scenario too.
 2. Open **Admin → Maintenance**. Set your DEV lead and choose a reviewed mode for the project. Choose **Sync GitHub**, locate the bot PR by number and choose **Verify PR**. A confirmed request can use your provider accounts.
-3. Open the linked Build. The shared lead inspects the verified candidate. The project’s REV judges it against the update, dev results and any Live drive evidence. REV can request one grouped repair. If DEV changes the tree, treat the result as a separate local candidate. Its successful check applies to that repair alone. Use a separate PR for the repaired code.
+3. Open the linked Build. Your lead inspects the verified candidate. The project’s REV judges it against the update, dev results and any Live drive evidence. REV can request one grouped repair. If DEV changes the tree, treat the result as a separate local candidate. Its successful check applies to that repair alone. Use a separate PR for the repaired code.
 4. Use **Git handoff** to compare the PR again before integration. A reopened PR at the same revision needs a fresh comparison, which costs no model call. A changed head or base needs fresh verification. Required CI needs a passing result on the selected commit. After merging outside Subfloor, [check the integrated commit on dev](#verify-the-integrated-commit-on-dev).
 
 ### Supported updates
