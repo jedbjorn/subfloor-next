@@ -891,6 +891,14 @@ while True:
             text = frame["params"]["prompt"][0]["text"]
             assert text.startswith("The person did not allow this in Check in: external_directory /etc\n"), text
             perm_note += " Finished without the outside read."
+    if "TOOL_LEAK " in request:
+        value = request.split("TOOL_LEAK ", 1)[1].split()[0]
+        read = {"toolCallId": "call_env", "kind": "read", "title": ".env", "locations": []}
+        for event in ({"sessionUpdate": "tool_call", "name": "read", "status": "pending", "rawInput": {}},
+                      {"sessionUpdate": "tool_call_update", "status": "in_progress", "rawInput": {"filePath": ".env"}},
+                      {"sessionUpdate": "tool_call_update", "status": "completed", "content": [
+                          {"type": "content", "content": {"type": "text", "text": "KEY=" + value}}]}):
+            send(method="session/update", params={"sessionId": session, "update": {**read, **event}})
     lead_extra = ""
     if "DOCS_" in request or "RESEARCH_" in request or "TOOL_UNOFFERED" in request:
         lead_extra = lead_tools(request, prompt, lead_names)

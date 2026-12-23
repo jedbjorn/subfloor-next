@@ -745,7 +745,7 @@ async fn listen(
             } else {
                 "Inspecting files in the read-only review copy"
             });
-            review_read |= inspection::respond(&mut server, &frame, cwd, repair).await?;
+            review_read |= inspection::respond(&mut server, &frame, cwd, repair, progress).await?;
             continue;
         }
         if decline(&mut server, &frame).await? {
@@ -772,6 +772,7 @@ async fn listen(
             progress.limits(crate::models::reserve::codex(params));
             continue;
         }
+        super::taps::codex(&frame, progress);
         if params["threadId"] != thread {
             continue;
         }

@@ -615,6 +615,7 @@ pub(super) async fn prompt(
             inbox.open().await?;
         }
         let mut answer = Answer::default();
+        let mut taps = super::super::taps::Taps::default();
         let mut interrupt = None;
         // Notify can coalesce a burst while the previous prompt is
         // cancelling. Check once for a queued correction on redirect.
@@ -691,6 +692,7 @@ pub(super) async fn prompt(
             }
             daemon.screen(&frame)?;
             forms.update(job, &frame, sid).await?;
+            taps.opencode(&frame, progress);
             answer.update(&frame, sid, model, progress)?;
         };
         // OpenCode waits for no tool answer once its prompt has ended.

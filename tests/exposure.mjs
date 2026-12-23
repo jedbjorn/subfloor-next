@@ -18,7 +18,7 @@ page.setDefaultTimeout(10000)
 page.on('pageerror', e => issues.push(e.message))
 
 async function shot(name) {
-  await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/exposure-' + name + '.png', animations: 'disabled' })
+  if (process.env.SF_SCREENSHOTS) await page.screenshot({ path: process.env.SF_SCREENSHOTS + '/exposure-' + name + '.png', animations: 'disabled' })
 }
 async function theme(value) {
   const res = await page.request.post(local + '/api/preferences', { data: { theme: value } })

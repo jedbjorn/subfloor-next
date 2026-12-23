@@ -33,6 +33,7 @@ mod pack;
 pub(crate) mod process;
 pub(crate) mod remote;
 mod scratch;
+mod taps;
 #[cfg(test)]
 mod tests;
 
@@ -347,6 +348,17 @@ impl Progress {
             At::new(surface, direction).scope(self.scope).detail(detail),
             text,
         );
+    }
+
+    /// What one of the agent's own tools showed it (`taps`). Code and logs are
+    /// full of `password = …`, so here only a real key counts.
+    fn tool_output(&self, direction: Direction, detail: &str, text: &str) {
+        let surface = match direction {
+            Direction::File => "file",
+            _ => "command",
+        };
+        let at = At::new(surface, direction).scope(self.scope);
+        detect::seen(at.detail(detail).real(), text);
     }
 
     /// Progress nobody reads, for unit tests.

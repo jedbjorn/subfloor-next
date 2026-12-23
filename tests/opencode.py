@@ -20,6 +20,20 @@ ENTRY = "Demo OpenCode"
 NO_KEY = "Add an AI provider key with its model IDs in Settings → Vault to use OpenCode."
 
 
+def file_exposure(h, launch):
+    """A key in a file OpenCode read is a finding, beside the message that named it."""
+    token = "ghp" + "_" + uuid.uuid4().hex + uuid.uuid4().hex[:12]
+    run = h.wait_for(launch("TOOL_LEAK " + token), "complete")
+    until = time.monotonic() + 15
+    places = []
+    while time.monotonic() < until and not any(p[0] == "file" for p in places):
+        places = [(p["surface"], p["detail"], p["run"]) for f in h.request("exposure")["findings"] for p in f["places"]]
+        time.sleep(.1)
+    assert ("file", ".env", run["id"]) in places, places
+    for f in h.request("exposure")["findings"]:
+        h.request("exposure/" + f["id"] + "/handle", {})
+
+
 def without_opencode(h):
     """This computer may have OpenCode on PATH: stand in for each such folder
     with links to everything else in it."""
@@ -259,6 +273,7 @@ def check(h, project, fresh):
     h.await_input(cancelled)
     request("runs/" + cancelled["id"] + "/cancel", {})
     assert not wait(cancelled, "cancelled")["answer"]
+    file_exposure(h, launch)
     print("✓ Typed steering, private cancellation, retry and cross-provider history without partial text", flush=True)
 
     chart = launch("Choose two chart series")

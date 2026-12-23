@@ -646,6 +646,11 @@ if "require resume" in request:
     assert resumed
 if "require fresh" in request:
     assert not resumed
+if "TOOL_LEAK" in request:
+    # A helper's command, in its own thread. No output, then the made-up value.
+    emit("item/completed",item={"type":"commandExecution","command":"ls"})
+    emit("item/completed",threadId=str(uuid.uuid4()),item={"type":"commandExecution","command":"cat .env","status":"completed",
+        "aggregatedOutput":"password = Example12345678\nKEY=" + vault_echo()[0] + "\n"})
 if "native compact" in request:
     emit("item/completed", item={"type":"contextCompaction"})
 fixture_compaction.codex_turn(request, emit, session)
